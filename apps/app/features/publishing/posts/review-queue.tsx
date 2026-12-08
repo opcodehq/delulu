@@ -60,7 +60,7 @@ export function ReviewQueue() {
     <div className="divide-y rounded-lg border">
       {reviews.data.data.map((review) => (
         <div className="flex items-center gap-4 px-4 py-3" key={review.id}>
-          <Link className="min-w-0 flex-1" href={`/post/${review.postId}`}>
+          <Link className="min-w-0 flex-1" href={`/review/${review.postId}`}>
             <p className="truncate font-medium text-sm">
               Post {review.postId.slice(0, 8)}
             </p>
@@ -71,7 +71,11 @@ export function ReviewQueue() {
               </span>
             </div>
           </Link>
-          <ReviewActions compact postId={review.postId} />
+          <ReviewActions
+            compact
+            postId={review.postId}
+            revisionId={review.revisionId ?? null}
+          />
         </div>
       ))}
     </div>

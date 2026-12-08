@@ -8,6 +8,9 @@ import {
 } from "./shared.js";
 
 export type MediaPageQuery = EndpointQuery<ApiClient["media"]["list"]>;
+export type MediaUploadInput = EndpointPayload<
+  ApiClient["media"]["uploads"]
+>[number] & { readonly sizeBytes: number };
 
 export const createMediaEffects = defineResourceEffects(({ client }) => ({
   list: (workspaceId: string, query: MediaPageQuery = {}) =>
@@ -23,7 +26,7 @@ export const createMediaEffects = defineResourceEffects(({ client }) => ({
   uploads: (workspaceId: string) =>
     mutationEffect({
       mutationKey: workspaceKeys.resource(workspaceId, "media"),
-      effect: (payload: EndpointPayload<ApiClient["media"]["uploads"]>) =>
+      effect: (payload: readonly MediaUploadInput[]) =>
         client.media.uploads({ params: { workspaceId }, payload }),
     }),
   import: (workspaceId: string) =>

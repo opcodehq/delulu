@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { TokenCipher } from "@delulu/core";
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { Effect, Option } from "effect";
-import { Command, Flag } from "effect/unstable/cli";
-import { SqlClient } from "effect/unstable/sql";
+import { Command, Flag } from "effect/cli";
+import { SqlClient } from "effect/sql";
 import { OUTPUT_DIR } from "./config";
 import { runInspect } from "./inspect";
 import { PgLive } from "./pg";
@@ -21,11 +21,11 @@ const loadAllow = (path: string | undefined): AllowList => {
   return JSON.parse(readFileSync(path, "utf8")) as AllowList;
 };
 
-const snapshotFlag = Flag.string("snapshot").pipe(
+const snapshotFlag = Flag.String("snapshot").pipe(
   Flag.withAlias("s"),
   Flag.withDescription("Path to the `npx convex export` ZIP snapshot")
 );
-const confirmDatabaseFlag = Flag.string("confirm-database").pipe(
+const confirmDatabaseFlag = Flag.String("confirm-database").pipe(
   Flag.optional,
   Flag.withDescription(
     "Confirm a non-local DB host (must equal the DATABASE_URL host)"
@@ -56,11 +56,11 @@ const run = Command.make(
   )
 );
 
-const sampleSizeFlag = Flag.integer("sample-size").pipe(
+const sampleSizeFlag = Flag.Int("sample-size").pipe(
   Flag.withDefault(50),
   Flag.withDescription("Rows per table for sampled deep-equality (check 4)")
 );
-const allowFlag = Flag.string("allow").pipe(
+const allowFlag = Flag.String("allow").pipe(
   Flag.optional,
   Flag.withDescription(
     "Path to a JSON allow-list documenting accepted quota diffs (check 6)"

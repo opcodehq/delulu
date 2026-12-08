@@ -11,6 +11,7 @@ import { AppLink as Link } from "@/shell/navigation/app-link";
 import { useApiClient } from "@/shell/providers/api-client";
 import { useWorkspace } from "@/shell/providers/workspace";
 import { useMutationAtom } from "@/shell/state/resources";
+import { usePermissions } from "@/shell/use-permissions";
 
 interface PostCardProps {
   post: Post;
@@ -19,6 +20,7 @@ interface PostCardProps {
 
 export function PostCard({ post, layout = "grid" }: PostCardProps) {
   const { workspaceId } = useWorkspace();
+  const { canCreate } = usePermissions();
   const { resources } = useApiClient();
   const analytics = useAnalytics();
   const remove = useMutationAtom(resources.posts.remove(workspaceId ?? ""));
@@ -34,6 +36,9 @@ export function PostCard({ post, layout = "grid" }: PostCardProps) {
   )?.scheduledAt;
 
   const handleDelete = async () => {
+    if (!canCreate) {
+      return;
+    }
     try {
       await remove.mutateAsync(post.id);
       analytics.capture(POST_DELETED, {
@@ -48,6 +53,9 @@ export function PostCard({ post, layout = "grid" }: PostCardProps) {
     }
   };
   const handleRetry = async () => {
+    if (!canCreate) {
+      return;
+    }
     try {
       const failed = post.targets.filter(
         (target) => target.status === "failed"
@@ -80,24 +88,27 @@ export function PostCard({ post, layout = "grid" }: PostCardProps) {
           <Button asChild size="sm" variant="outline">
             <Link href={`/post/${post.id}`}>Open</Link>
           </Button>
-          {post.targets.some((target) => target.status === "failed") && (
+          {canCreate &&
+            post.targets.some((target) => target.status === "failed") && (
+              <Button
+                disabled={retry.isPending}
+                onClick={handleRetry}
+                size="sm"
+                variant="outline"
+              >
+                Retry
+              </Button>
+            )}
+          {canCreate && (
             <Button
-              disabled={retry.isPending}
-              onClick={handleRetry}
+              disabled={remove.isPending}
+              onClick={handleDelete}
               size="sm"
-              variant="outline"
+              variant="destructive"
             >
-              Retry
+              Delete
             </Button>
           )}
-          <Button
-            disabled={remove.isPending}
-            onClick={handleDelete}
-            size="sm"
-            variant="destructive"
-          >
-            Delete
-          </Button>
         </div>
       </CardContent>
     </Card>

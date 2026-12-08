@@ -72,7 +72,8 @@ export default function PostsClient() {
       "draft"
     )
   );
-  const { canApprove, isPersonal, canCreate } = usePermissions();
+  const { canApprove, isPersonal, canCreate, canViewAccounts } =
+    usePermissions();
   const {
     workspaceId,
     isPending: isWorkspacePending,
@@ -109,18 +110,21 @@ export default function PostsClient() {
   });
   const connectionsQuery = useResourceAtom({
     suspense: false,
+    throwOnError: false,
     ...resources.connections.list(workspaceId ?? "", { limit: 100 }),
-    enabled: Boolean(workspaceId),
+    enabled: Boolean(workspaceId) && canViewAccounts,
     staleTime: 60_000,
   });
 
   const connectionsMap = useMemo(() => {
     const map = new Map<string, ConnectionView>();
-    for (const connection of connectionsQuery.data?.data ?? []) {
+    for (const connection of canViewAccounts
+      ? (connectionsQuery.data?.data ?? [])
+      : []) {
       map.set(connection.id, connection);
     }
     return map;
-  }, [connectionsQuery.data]);
+  }, [canViewAccounts, connectionsQuery.data]);
 
   const filteredPosts = (posts.data?.data ?? []).filter((post) => {
     if (!debouncedSearchTerm) {

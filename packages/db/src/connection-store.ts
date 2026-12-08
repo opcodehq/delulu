@@ -8,7 +8,7 @@ import {
 } from "@delulu/connections";
 import { TokenCipher, TokenCipherError } from "@delulu/core";
 import { Effect } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 
 /** Shared PostgreSQL adapter for publishing token reads, rotations, and locks. */
 export const makePostgresConnectionStore = Effect.gen(function* () {

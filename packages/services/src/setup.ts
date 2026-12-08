@@ -2,9 +2,10 @@ import { ConflictError } from "@delulu/contracts";
 import type { UserId, WorkspaceId } from "@delulu/core";
 import { isPaidPlan } from "@delulu/payments/plans";
 import { Context, Effect, Layer } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { ClerkAdminService } from "./clerk-admin";
 import { EntitlementPolicy } from "./entitlements";
+import { workspaceSubscriptionActive } from "./workspace-billing";
 
 export type OptionalSetupStepState = "completed" | "skipped";
 export type OnboardingGoal = "publish" | "auto_dm";
@@ -100,6 +101,47 @@ export class SetupService extends Context.Service<
         workspaceId: WorkspaceId,
         userId: UserId
       ) {
+        const ownership = yield* sql<{
+          agencyId: string | null;
+        }>`SELECT agency_id FROM workspaces WHERE id = ${workspaceId} AND deleted_at IS NULL`.pipe(
+          Effect.orDie
+        );
+        if (ownership[0]?.agencyId) {
+          const connected = yield* sql<{
+            platform: string;
+          }>`SELECT DISTINCT platform FROM active_connections WHERE workspace_id = ${workspaceId} ORDER BY platform`.pipe(
+            Effect.orDie
+          );
+          // Customer onboarding is agency-owned; a client's personal completion
+          // flags and subscription never activate or charge this workspace.
+          const funded = yield* workspaceSubscriptionActive(workspaceId).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql)
+          );
+          const community = yield* entitlements.isCommunity;
+          const subscriptions = yield* sql<{
+            plan: string;
+            status: string;
+          }>`SELECT s.plan, s.status FROM subscriptions s JOIN workspaces w ON w.billing_account_id = s.billing_account_id WHERE w.id = ${workspaceId}`.pipe(
+            Effect.orDie
+          );
+          return {
+            workspaceId,
+            connectedPlatforms: connected.map((row) => row.platform),
+            subscription: {
+              plan: subscriptions[0]?.plan ?? "AGENCY",
+              status:
+                community || funded
+                  ? "active"
+                  : (subscriptions[0]?.status ?? "unfunded"),
+              paid: community || funded,
+            },
+            optionalSteps: {},
+            goal: null,
+            webStep: "complete" as const,
+            outstandingAction: null,
+            onboardingComplete: true,
+          };
+        }
         const [connections, subscriptions, users] = yield* Effect.all([
           sql<{
             platform: string;

@@ -1,8 +1,34 @@
-import { Context, Effect, Layer, Predicate } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { Context, Effect, Layer, Predicate, Schema } from "effect";
+import { SqlClient } from "effect/sql";
 import { JobService } from "./jobs";
 
 export type MessageChannel = "transactional" | "lifecycle";
+
+export class MessageDeliveryFailure extends Schema.TaggedError<MessageDeliveryFailure>()(
+  "MessageDeliveryFailure",
+  {
+    message: Schema.String,
+    outcome: Schema.Literals(["rejected", "unknown"]),
+  }
+) {}
+
+export const MessageAudience = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("billing_account"),
+    billingAccountId: Schema.String,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("workspace"),
+    billingAccountId: Schema.String,
+    workspaceIds: Schema.Array(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("cancellation_receipt"),
+    billingAccountId: Schema.String,
+    requestId: Schema.String,
+  }),
+]);
+export type MessageAudience = typeof MessageAudience.Type;
 
 export interface TransactionalEmailSender {
   readonly email: string;
@@ -11,6 +37,7 @@ export interface TransactionalEmailSender {
 
 export interface LifecycleProviderApi {
   readonly name: "loops" | "noop";
+  readonly supportsIdempotency?: boolean;
   readonly identify: (input: {
     readonly userId: string;
     readonly email: string;
@@ -31,6 +58,7 @@ export class LifecycleProvider extends Context.Service<
 
 export interface TransactionalEmailProviderApi {
   readonly name: "cloudflare-email" | "noop";
+  readonly supportsIdempotency?: boolean;
   readonly send: (input: {
     readonly from?: TransactionalEmailSender;
     readonly to: string;
@@ -94,6 +122,7 @@ export class MessagingService extends Context.Service<
       readonly event: string;
       readonly properties?: Readonly<Record<string, unknown>>;
       readonly idempotencyKey?: string;
+      readonly billingAccountId?: string;
     }) => Effect.Effect<void>;
     readonly preferences: (userId: string) => Effect.Effect<{
       readonly productLifecycleEnabled: boolean;
@@ -114,6 +143,7 @@ export class MessagingService extends Context.Service<
       readonly replyTo?: string;
       readonly idempotencyKey: string;
       readonly metadata?: Readonly<Record<string, unknown>>;
+      readonly audience?: MessageAudience;
     }) => Effect.Effect<{ readonly status: "queued" }>;
     readonly deliver: (messageId: string) => Effect.Effect<void>;
   }
@@ -222,6 +252,7 @@ export class MessagingService extends Context.Service<
         readonly event: string;
         readonly properties?: Readonly<Record<string, unknown>>;
         readonly idempotencyKey?: string;
+        readonly billingAccountId?: string;
       }) {
         if (yield* deliveryExists(input.idempotencyKey)) {
           return;
@@ -235,8 +266,8 @@ export class MessagingService extends Context.Service<
           properties: input.properties ?? {},
         };
         const cancellation = yield* sql<{ pending: boolean }>`SELECT EXISTS(
-          SELECT 1 FROM cancellation_requests WHERE billing_owner_user_id = ${input.userId}
-            AND status IN ('scheduled','effective','deleting')
+          SELECT 1 FROM cancellation_requests c JOIN subscriptions s ON s.billing_account_id = c.billing_account_id AND s.provider_subscription_id = c.provider_subscription_id WHERE ${input.billingAccountId ? sql`c.billing_account_id = ${input.billingAccountId}` : sql`c.billing_owner_user_id = ${input.userId}`}
+            AND c.status IN ('scheduled','effective','deleting','deleted')
         ) AS pending`.pipe(Effect.orDie);
         const allowedDuringCancellation = cancellationAllowedEvents.has(
           input.event
@@ -256,6 +287,14 @@ export class MessagingService extends Context.Service<
           messageType: input.event,
           provider: lifecycleProvider.name,
           payload,
+          metadata: input.billingAccountId
+            ? {
+                audience: {
+                  kind: "billing_account",
+                  billingAccountId: input.billingAccountId,
+                },
+              }
+            : undefined,
         });
       });
       const updatePreferences = Effect.fn("MessagingService.updatePreferences")(
@@ -312,6 +351,7 @@ export class MessagingService extends Context.Service<
           readonly replyTo?: string;
           readonly idempotencyKey: string;
           readonly metadata?: Readonly<Record<string, unknown>>;
+          readonly audience?: MessageAudience;
         }) {
           if (yield* deliveryExists(input.idempotencyKey)) {
             return { status: "queued" as const };
@@ -330,7 +370,10 @@ export class MessagingService extends Context.Service<
               text: input.text,
               replyTo: input.replyTo,
             },
-            metadata: input.metadata,
+            metadata: {
+              ...input.metadata,
+              ...(input.audience ? { audience: input.audience } : {}),
+            },
           });
           return { status: "queued" as const };
         }
@@ -343,24 +386,113 @@ export class MessagingService extends Context.Service<
           idempotencyKey: string;
           payload: unknown;
           attempts: number;
+          userId: string;
+          metadata: Record<string, unknown>;
+          deliveryOutcome: string | null;
         }>`
-            UPDATE message_deliveries SET attempts = attempts + 1
-            WHERE id = ${messageId} AND status IN ('queued','failed')
-            RETURNING id, idempotency_key, payload, attempts`.pipe(
+            SELECT id, idempotency_key, payload, attempts, user_id, metadata, delivery_outcome FROM message_deliveries
+            WHERE id = ${messageId} AND status IN ('queued','failed')`.pipe(
           Effect.orDie
         );
         for (const row of claimed) {
           const payload = row.payload as DeliveryPayload;
+          if (row.metadata.audience !== undefined) {
+            const decoded = Schema.decodeUnknownOption(MessageAudience)(
+              row.metadata.audience
+            );
+            const audience = decoded._tag === "Some" ? decoded.value : null;
+            const email =
+              payload.kind === "transactional" ? payload.to : payload.email;
+            const financial = audience
+              ? sql`EXISTS (SELECT 1 FROM billing_accounts a WHERE a.id = ${audience.billingAccountId} AND (a.owner_user_id = ${row.userId} OR EXISTS (SELECT 1 FROM billing_account_members m WHERE m.billing_account_id = a.id AND m.user_id = ${row.userId} AND m.role IN ('owner','admin'))))`
+              : sql`false`;
+            const scope = audience
+              ? audience.kind === "billing_account"
+                ? financial
+                : audience.kind === "cancellation_receipt"
+                  ? sql`EXISTS (SELECT 1 FROM cancellation_recipients r JOIN cancellation_requests c ON c.id = r.cancellation_request_id WHERE c.id = ${audience.requestId} AND c.billing_account_id = ${audience.billingAccountId} AND c.status = 'deleted' AND r.user_id = ${row.userId} AND r.email = ${email} AND r.is_payer = false)`
+                  : audience.workspaceIds.length === 0
+                    ? sql`false`
+                    : sql`NOT EXISTS (SELECT 1 FROM unnest(${audience.workspaceIds}::text[]) requested(id) WHERE NOT EXISTS (SELECT 1 FROM live_workspace_members m JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = ${row.userId} AND w.id = requested.id AND w.billing_account_id = ${audience.billingAccountId} AND w.deleted_at IS NULL))`
+              : sql`false`;
+            const allowed = yield* sql<{
+              allowed: boolean;
+            }>`SELECT EXISTS (SELECT 1 FROM users u WHERE u.id = ${row.userId} AND u.email = ${email}) AND (${scope}) AS allowed`.pipe(
+              Effect.orDie
+            );
+            if (!allowed[0]?.allowed) {
+              yield* sql`UPDATE message_deliveries SET status = 'suppressed', suppression_reason = 'recipient_no_longer_authorized' WHERE id = ${row.id} AND status IN ('queued','failed')`.pipe(
+                Effect.orDie
+              );
+              continue;
+            }
+          }
+          if (payload.kind === "track") {
+            const preference = yield* preferences(row.userId);
+            const decoded = Schema.decodeUnknownOption(MessageAudience)(
+              row.metadata.audience
+            );
+            const audience = decoded._tag === "Some" ? decoded.value : null;
+            const cancelled = yield* sql<{ pending: boolean }>`SELECT EXISTS (
+              SELECT 1 FROM cancellation_requests c JOIN subscriptions s ON s.billing_account_id = c.billing_account_id AND s.provider_subscription_id = c.provider_subscription_id
+              WHERE ${audience ? sql`c.billing_account_id = ${audience.billingAccountId}` : sql`c.billing_owner_user_id = ${row.userId}`}
+              AND c.status IN ('scheduled','effective','deleting','deleted')) AS pending`.pipe(
+              Effect.orDie
+            );
+            const reason = preference.productLifecycleEnabled
+              ? cancelled[0]?.pending &&
+                !cancellationAllowedEvents.has(payload.event)
+                ? "cancellation_pending"
+                : null
+              : "product_lifecycle_disabled";
+            if (reason) {
+              yield* sql`UPDATE message_deliveries SET status = 'suppressed', suppression_reason = ${reason} WHERE id = ${row.id} AND status IN ('queued','failed')`.pipe(
+                Effect.orDie
+              );
+              continue;
+            }
+          }
+          const supportsIdempotency =
+            (payload.kind === "transactional"
+              ? transactionalEmailProvider.supportsIdempotency
+              : lifecycleProvider.supportsIdempotency) === true;
+          if (
+            !supportsIdempotency &&
+            ["started", "unknown"].includes(row.deliveryOutcome ?? "")
+          ) {
+            yield* sql`UPDATE message_deliveries SET status = 'failed', delivery_outcome = 'unknown', last_error = 'The provider outcome requires confirmation before sending this message again' WHERE id = ${row.id} AND status IN ('queued','failed')`.pipe(
+              Effect.orDie
+            );
+            continue;
+          }
+          const attempted = yield* sql<{
+            token: string;
+          }>`UPDATE message_deliveries SET attempts = attempts + 1, delivery_attempt_id = COALESCE(delivery_attempt_id, gen_random_uuid()), delivery_started_at = COALESCE(delivery_started_at, now()), delivery_outcome = 'started'
+            WHERE id = ${row.id} AND status IN ('queued','failed') AND (delivery_outcome IS NULL OR delivery_outcome = 'rejected' OR ${supportsIdempotency}) RETURNING delivery_attempt_id::text AS token`.pipe(
+            Effect.orDie
+          );
+          if (!attempted[0]) {
+            continue;
+          }
+          const attemptToken = attempted[0].token;
           const delivery =
             payload.kind === "identify"
               ? lifecycleProvider.identify(payload)
               : payload.kind === "track"
                 ? lifecycleProvider.track(payload)
                 : transactionalEmailProvider.send({
-                    ...payload,
+                    from: payload.from,
+                    to: payload.to,
+                    subject: payload.subject,
+                    html: payload.html,
+                    text: payload.text,
+                    replyTo: payload.replyTo,
                     idempotencyKey: row.idempotencyKey,
                   });
-          const result = yield* delivery.pipe(Effect.result);
+          const result = yield* delivery.pipe(
+            Effect.timeout("30 seconds"),
+            Effect.result
+          );
           if (result._tag === "Success") {
             const messageId =
               Predicate.isObject(result.success) &&
@@ -368,16 +500,24 @@ export class MessagingService extends Context.Service<
                 ? result.success.messageId
                 : null;
             yield* sql`UPDATE message_deliveries SET status = 'sent', sent_at = now(),
-                last_error = NULL, provider_message_id = ${messageId}
+                last_error = NULL, delivery_outcome = 'succeeded', provider_message_id = ${messageId}
                 , provider_response = ${JSON.stringify(messageId ? { messageId } : {})}::jsonb
-                WHERE id = ${row.id}`.pipe(Effect.orDie);
-          } else {
-            yield* sql`UPDATE message_deliveries SET
-                status = 'failed',
-                last_error = ${String(result.failure)} WHERE id = ${row.id}`.pipe(
+                WHERE id = ${row.id} AND delivery_attempt_id = ${attemptToken}::uuid AND status IN ('queued','failed')`.pipe(
               Effect.orDie
             );
-            return yield* Effect.die(result.failure);
+          } else {
+            const rejected =
+              result.failure instanceof MessageDeliveryFailure &&
+              result.failure.outcome === "rejected";
+            yield* sql`UPDATE message_deliveries SET
+                status = 'failed',
+                delivery_outcome = ${rejected ? "rejected" : "unknown"},
+                last_error = ${rejected ? result.failure.message : "The provider did not confirm delivery; verify its outcome before resending"} WHERE id = ${row.id} AND delivery_attempt_id = ${attemptToken}::uuid AND status IN ('queued','failed')`.pipe(
+              Effect.orDie
+            );
+            if (rejected || supportsIdempotency) {
+              return yield* Effect.die(result.failure);
+            }
           }
         }
       });

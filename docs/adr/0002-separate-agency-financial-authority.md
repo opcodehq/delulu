@@ -1,0 +1,3 @@
+# Separate agency financial authority from workspace and brand authority
+
+Agency financial accounts and explicit financial memberships are independent from brand administration and existing user-paid workspaces. The additive migration preserves personal payers and subscriptions; agency accounts remain unfunded and cannot be attached to legacy payer-based workspace charging until account-based entitlements and usage are implemented. This delays agency billing activation but prevents pooled personal or unrelated agency charges and avoids turning a staff member's payment identity into permanent customer access.

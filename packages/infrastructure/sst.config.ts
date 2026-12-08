@@ -38,6 +38,53 @@ export default $config({
     // URL can't be abused directly.
     const YOUTUBE_TRIMMER_AUTH = new sst.Secret("YoutubeTrimmerAuthSecret");
 
+    // Private link resolver: only the authenticated transcription function can invoke it.
+    const resolverRepo = new awsx.ecr.Repository("InstagramResolverRepo", {
+      lifecyclePolicy: {
+        rules: [
+          {
+            tagStatus: "any",
+            maximumNumberOfImages: 5,
+            description: "Keep last 5 images",
+          },
+        ],
+      },
+    });
+    const resolverImage = new awsx.ecr.Image("InstagramResolverImage", {
+      repositoryUrl: resolverRepo.url,
+      context: "../../instagram-resolver",
+      dockerfile: "../../instagram-resolver/Dockerfile",
+      platform: "linux/arm64",
+    });
+    const resolverRole = new aws.iam.Role("InstagramResolverRole", {
+      assumeRolePolicy: JSON.stringify({
+        Version: "2012-10-17",
+        Statement: [
+          {
+            Effect: "Allow",
+            Principal: { Service: "lambda.amazonaws.com" },
+            Action: "sts:AssumeRole",
+          },
+        ],
+      }),
+    });
+    new aws.iam.RolePolicyAttachment("InstagramResolverLogs", {
+      role: resolverRole.name,
+      policyArn:
+        "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+    });
+    const resolverFunction = new aws.lambda.Function(
+      "InstagramResolverFunction",
+      {
+        packageType: "Image",
+        imageUri: resolverImage.imageUri,
+        role: resolverRole.arn,
+        architectures: ["arm64"],
+        memorySize: 1024,
+        timeout: 45,
+      }
+    );
+
     // ============================================================================
     // TRANSCRIPTION FUNCTION (Sorted extension)
     // ============================================================================
@@ -58,11 +105,18 @@ export default $config({
           POSTGRES_DATABASE_URL,
           DODO_PAYMENTS_API_KEY,
         ],
-        timeout: "120 seconds",
+        timeout: "180 seconds",
         memory: "1024 MB",
+        permissions: [
+          {
+            actions: ["lambda:InvokeFunction"],
+            resources: [resolverFunction.arn],
+          },
+        ],
         environment: {
           ENVIRONMENT: isProduction ? "production" : "development",
           DATABASE_URL: POSTGRES_DATABASE_URL.value,
+          INSTAGRAM_RESOLVER_FUNCTION_NAME: resolverFunction.name,
         },
       }
     );

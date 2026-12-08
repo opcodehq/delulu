@@ -1,7 +1,7 @@
 import {
   ConflictError,
+  ForbiddenError,
   NotFoundError,
-  type QuotaExceededError,
   type WorkspaceFileView,
 } from "@delulu/contracts";
 import {
@@ -15,8 +15,12 @@ import {
   type WorkspaceId,
 } from "@delulu/core";
 import { Context, Effect, Layer } from "effect";
-import { SqlClient } from "effect/unstable/sql";
-import { QuotaGuard } from "./quota";
+import { SqlClient } from "effect/sql";
+import { type ProductQuotaError, QuotaGuard } from "./quota";
+import {
+  lockBillingAccount,
+  refreshAccountStorageUsage,
+} from "./quota-reservations";
 import { R2Service } from "./r2";
 
 type FileView = typeof WorkspaceFileView.Type;
@@ -74,17 +78,16 @@ export class WorkspaceFileService extends Context.Service<
         readonly uploadUrl: string;
         readonly uploadHeaders: Readonly<Record<string, string>>;
       },
-      ConflictError | NotFoundError
+      ConflictError | NotFoundError | ProductQuotaError
     >;
     readonly completeUpload: (
       workspaceId: WorkspaceId,
       fileId: string,
       versionId: string,
-      userId: UserId,
-      billingOwnerUserId: string
+      userId: UserId
     ) => Effect.Effect<
       FileView,
-      ConflictError | NotFoundError | QuotaExceededError
+      ConflictError | NotFoundError | ProductQuotaError
     >;
     readonly download: (
       workspaceId: WorkspaceId,
@@ -97,15 +100,11 @@ export class WorkspaceFileService extends Context.Service<
     readonly remove: (
       workspaceId: WorkspaceId,
       fileId: string,
-      userId: UserId,
-      billingOwnerUserId: string
-    ) => Effect.Effect<
-      void,
-      ConflictError | NotFoundError | QuotaExceededError
-    >;
+      userId: UserId
+    ) => Effect.Effect<void, ConflictError | NotFoundError | ProductQuotaError>;
     readonly runDeletionCleanup: (
       limit: number
-    ) => Effect.Effect<number, ConflictError | QuotaExceededError>;
+    ) => Effect.Effect<number, ConflictError | ProductQuotaError>;
   }
 >()("@delulu/services/WorkspaceFileService") {
   static readonly layer = Layer.effect(
@@ -186,17 +185,17 @@ export class WorkspaceFileService extends Context.Service<
           const fileId = makeId(WorkspaceFileId);
           const versionId = makeId(WorkspaceFileVersionId);
           const bucketKey = `workspaces/${input.workspaceId}/files/${fileId}/versions/${versionId}`;
-          yield* sql
+          const stagingKey = `uploads/${crypto.randomUUID()}`;
+          const upload = yield* sql
             .withTransaction(
               Effect.gen(function* () {
+                yield* quota.requireActive(input.workspaceId);
                 yield* sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${input.workspaceId}:${input.userId}`}, 0))`;
                 const pending = yield* sql<{
                   count: string;
-                }>`SELECT count(*)::text AS count
-                  FROM workspace_files WHERE workspace_id = ${input.workspaceId}
-                    AND owner_user_id = ${input.userId} AND status = 'pending'
-                    AND upload_expires_at > now()
-                    AND deleted_at IS NULL`;
+                }>`SELECT count(*)::text AS count FROM workspace_files
+              WHERE workspace_id=${input.workspaceId} AND owner_user_id=${input.userId}
+                AND status='pending' AND deleted_at IS NULL`;
                 if (
                   Number(pending[0]?.count ?? 0) >= MAX_PENDING_UPLOADS_PER_USER
                 ) {
@@ -205,12 +204,20 @@ export class WorkspaceFileService extends Context.Service<
                     resource: "workspace-file",
                   });
                 }
-                yield* sql`INSERT INTO workspace_files (id, workspace_id, owner_user_id, logical_path,
-            filename, visibility, source, status) VALUES (${fileId}, ${input.workspaceId}, ${input.userId},
-            ${logicalPath}, ${input.filename}, ${input.visibility}, ${input.source}, 'pending')`;
-                yield* sql`INSERT INTO workspace_file_versions (id, file_id, version, bucket_key, mime_type,
-            size_bytes, sha256, created_by_user_id) VALUES (${versionId}, ${fileId}, 1, ${bucketKey},
-            ${input.mimeType}, ${input.sizeBytes}, ${input.sha256}, ${input.userId})`;
+                const reservationId = yield* quota.reserveUpload({
+                  workspaceId: input.workspaceId,
+                  sizeBytes: input.sizeBytes,
+                  idempotencyKey: `workspace-file-upload:${versionId}`,
+                });
+                const ticket = yield* r2.presignVerifiedPut(stagingKey, {
+                  contentType: input.mimeType,
+                  sizeBytes: input.sizeBytes,
+                });
+                yield* sql`INSERT INTO workspace_files (id,workspace_id,owner_user_id,logical_path,filename,visibility,source,status,upload_expires_at)
+              VALUES (${fileId},${input.workspaceId},${input.userId},${logicalPath},${input.filename},${input.visibility},${input.source},'pending',${new Date(new Date(ticket.expiresAt).getTime() + 120_000)})`;
+                yield* sql`INSERT INTO workspace_file_versions (id,file_id,version,bucket_key,mime_type,size_bytes,sha256,created_by_user_id,upload_bucket_key,storage_reservation_id)
+              VALUES (${versionId},${fileId},1,${bucketKey},${input.mimeType},${input.sizeBytes},${input.sha256},${input.userId},${stagingKey},${reservationId})`;
+                return ticket;
               })
             )
             .pipe(
@@ -223,9 +230,6 @@ export class WorkspaceFileService extends Context.Service<
                 )
               )
             );
-          const upload = yield* r2.presignVerifiedPut(bucketKey, {
-            contentType: input.mimeType,
-          });
           return {
             file: yield* get(input.workspaceId, fileId, input.userId),
             versionId,
@@ -239,69 +243,130 @@ export class WorkspaceFileService extends Context.Service<
           workspaceId: WorkspaceId,
           fileId: string,
           versionId: string,
-          userId: UserId,
-          billingOwnerUserId: string
+          userId: UserId
         ) {
           const versions =
-            yield* sql<Row>`SELECT v.bucket_key, v.size_bytes::text, v.mime_type, v.sha256
-          FROM workspace_file_versions v JOIN workspace_files f ON f.id = v.file_id
-          WHERE f.workspace_id = ${workspaceId} AND f.id = ${fileId} AND v.id = ${versionId}
-            AND (f.visibility = 'workspace' OR f.owner_user_id = ${userId})
-            AND f.deleted_at IS NULL LIMIT 1`.pipe(Effect.orDie);
-          const version = versions[0];
-          if (!version) {
+            yield* sql<Row>`SELECT v.*, f.status, f.current_version_id
+            FROM workspace_file_versions v JOIN workspace_files f ON f.id=v.file_id
+            WHERE f.workspace_id=${workspaceId} AND f.id=${fileId} AND v.id=${versionId}
+              AND (f.visibility='workspace' OR f.owner_user_id=${userId}) AND f.deleted_at IS NULL`.pipe(
+              Effect.orDie
+            );
+          const initial = versions[0];
+          if (!initial) {
             return yield* new NotFoundError({
               message: "File upload not found",
               resource: "workspace-file",
             });
           }
-          const metadata = yield* r2.head(String(version.bucketKey));
-          const actualSha256 = yield* r2.hashSha256(String(version.bucketKey));
           if (
-            metadata.size !== Number(version.sizeBytes) ||
-            metadata.contentType !== String(version.mimeType) ||
-            actualSha256 !== String(version.sha256)
+            initial.status === "available" &&
+            initial.currentVersionId === versionId
           ) {
+            return yield* get(workspaceId, fileId, userId);
+          }
+          if (!initial.uploadBucketKey) {
             return yield* new ConflictError({
-              message: "Uploaded file integrity metadata does not match",
+              message:
+                "This upload started before the upload update. Start a new upload to continue.",
               resource: "workspace-file",
             });
           }
-          yield* sql
+          const metadata = initial.uploadEtag
+            ? null
+            : yield* r2.head(String(initial.uploadBucketKey));
+          const selected = yield* sql
             .withTransaction(
               Effect.gen(function* () {
-                const files = yield* sql<Row>`SELECT status, current_version_id
-                  FROM workspace_files WHERE id = ${fileId} AND workspace_id = ${workspaceId}
-                    AND (visibility = 'workspace' OR owner_user_id = ${userId})
-                    AND deleted_at IS NULL FOR UPDATE`;
-                const file = files[0];
-                if (!file) {
+                yield* quota.requireActive(workspaceId);
+                const files =
+                  yield* sql<Row>`SELECT status,current_version_id FROM workspace_files WHERE id=${fileId} AND workspace_id=${workspaceId}
+              AND (visibility='workspace' OR owner_user_id=${userId}) AND deleted_at IS NULL FOR UPDATE`;
+                if (!files[0]) {
                   return yield* new NotFoundError({
                     message: "File upload not found",
                     resource: "workspace-file",
                   });
                 }
                 if (
-                  file.status === "available" &&
-                  String(file.currentVersionId) === versionId
+                  files[0].status === "available" &&
+                  files[0].currentVersionId === versionId
                 ) {
-                  return;
+                  return null;
                 }
-                if (file.status !== "pending") {
+                if (files[0].status !== "pending") {
                   return yield* new ConflictError({
-                    message: "File upload is not pending",
+                    message: "File upload is no longer pending",
                     resource: "workspace-file",
                   });
                 }
-                yield* quota.reserveMediaStorage({
-                  billingOwnerUserId,
-                  delta: metadata.size,
-                });
-                yield* sql`UPDATE workspace_files SET current_version_id = ${versionId}, status = 'available'
-                WHERE id = ${fileId} AND workspace_id = ${workspaceId} AND status = 'pending'`;
+                const rows =
+                  yield* sql<Row>`SELECT * FROM workspace_file_versions WHERE id=${versionId} AND file_id=${fileId} FOR UPDATE`;
+                const version = rows[0]!;
+                if (version.uploadEtag) {
+                  return version;
+                }
+                if (
+                  !metadata?.etag ||
+                  metadata.size !== Number(version.sizeBytes) ||
+                  metadata.contentType !== String(version.mimeType)
+                ) {
+                  return yield* new ConflictError({
+                    message: "Uploaded file integrity metadata does not match",
+                    resource: "workspace-file",
+                  });
+                }
+                const updated =
+                  yield* sql<Row>`UPDATE workspace_file_versions SET upload_etag=${metadata.etag} WHERE id=${versionId} RETURNING *`;
+                return updated[0]!;
               })
             )
             .pipe(Effect.catchTag("SqlError", Effect.die));
+          if (selected) {
+            yield* r2.sealUpload({
+              sourceKey: String(selected.uploadBucketKey),
+              destinationKey: String(selected.bucketKey),
+              expectedETag: String(selected.uploadEtag),
+              expectedSize: Number(selected.sizeBytes),
+              contentType: String(selected.mimeType),
+              expectedSha256: String(selected.sha256),
+            });
+            yield* sql
+              .withTransaction(
+                Effect.gen(function* () {
+                  const account = yield* quota.lock(workspaceId);
+                  const files =
+                    yield* sql<Row>`SELECT status,current_version_id,deleted_at FROM workspace_files WHERE id=${fileId} AND workspace_id=${workspaceId} FOR UPDATE`;
+                  if (
+                    files[0]?.status === "available" &&
+                    files[0].currentVersionId === versionId
+                  ) {
+                    return;
+                  }
+                  if (
+                    !files[0] ||
+                    files[0].deletedAt !== null ||
+                    files[0].status !== "pending"
+                  ) {
+                    return yield* new ConflictError({
+                      message: "File upload was cancelled before finalization",
+                      resource: "workspace-file",
+                    });
+                  }
+                  yield* quota.commitUpload(
+                    selected.storageReservationId === null
+                      ? null
+                      : String(selected.storageReservationId)
+                  );
+                  yield* sql`UPDATE workspace_files SET current_version_id=${versionId},status='available' WHERE id=${fileId}`;
+                  yield* refreshAccountStorageUsage(account.accountId).pipe(
+                    Effect.provideService(SqlClient.SqlClient, sql),
+                    Effect.orDie
+                  );
+                })
+              )
+              .pipe(Effect.catchTag("SqlError", Effect.die));
+          }
           return yield* get(workspaceId, fileId, userId);
         }
       );
@@ -328,7 +393,8 @@ export class WorkspaceFileService extends Context.Service<
       });
       const processDeletion = Effect.fn("WorkspaceFileService.processDeletion")(
         function* (fileId: string) {
-          const rows = yield* sql<Row>`SELECT d.file_id, v.bucket_key
+          const rows =
+            yield* sql<Row>`SELECT d.file_id, d.billing_account_id, v.bucket_key, v.upload_bucket_key, v.storage_reservation_id
             FROM workspace_file_deletions d
             LEFT JOIN workspace_file_versions v ON v.file_id = d.file_id
             WHERE d.file_id = ${fileId}`.pipe(Effect.orDie);
@@ -338,7 +404,12 @@ export class WorkspaceFileService extends Context.Service<
           const deletion = Effect.gen(function* () {
             for (const row of rows) {
               if (row.bucketKey !== null) {
-                yield* r2.remove(String(row.bucketKey));
+                if (row.uploadBucketKey) {
+                  yield* r2.retireUpload(String(row.bucketKey));
+                  yield* r2.retireUpload(String(row.uploadBucketKey));
+                } else {
+                  yield* r2.remove(String(row.bucketKey));
+                }
               }
             }
           });
@@ -352,22 +423,38 @@ export class WorkspaceFileService extends Context.Service<
           yield* sql
             .withTransaction(
               Effect.gen(function* () {
+                yield* lockBillingAccount({
+                  accountId: String(rows[0]!.billingAccountId),
+                }).pipe(
+                  Effect.provideService(SqlClient.SqlClient, sql),
+                  Effect.mapError(
+                    (error) => new ForbiddenError({ message: error.message })
+                  )
+                );
                 const jobs =
-                  yield* sql<Row>`SELECT billing_owner_user_id, reserved_bytes::text
+                  yield* sql<Row>`SELECT billing_account_id, reserved_bytes::text
                   FROM workspace_file_deletions WHERE file_id = ${fileId} FOR UPDATE`;
                 const job = jobs[0];
                 if (!job) {
                   return;
                 }
-                const reservedBytes = Number(job.reservedBytes);
-                if (reservedBytes > 0) {
-                  yield* quota.reserveMediaStorage({
-                    billingOwnerUserId: String(job.billingOwnerUserId),
-                    delta: -reservedBytes,
-                  });
+                for (const row of rows) {
+                  yield* quota.releaseUpload(
+                    row.storageReservationId === null
+                      ? null
+                      : String(row.storageReservationId)
+                  );
                 }
                 yield* sql`UPDATE workspace_files SET status = 'deleted', deleted_at = now()
                   WHERE id = ${fileId}`;
+                yield* refreshAccountStorageUsage(
+                  String(job.billingAccountId)
+                ).pipe(
+                  Effect.provideService(SqlClient.SqlClient, sql),
+                  Effect.mapError(
+                    (error) => new ForbiddenError({ message: error.message })
+                  )
+                );
                 yield* sql`DELETE FROM workspace_file_deletions WHERE file_id = ${fileId}`;
               })
             )
@@ -378,12 +465,12 @@ export class WorkspaceFileService extends Context.Service<
       const remove = Effect.fn("WorkspaceFileService.remove")(function* (
         workspaceId: WorkspaceId,
         fileId: string,
-        userId: UserId,
-        billingOwnerUserId: string
+        userId: UserId
       ) {
         yield* sql
           .withTransaction(
             Effect.gen(function* () {
+              const account = yield* quota.lock(workspaceId);
               const rows = yield* sql<Row>`SELECT f.status
                 FROM workspace_files f
                 WHERE f.workspace_id = ${workspaceId} AND f.id = ${fileId}
@@ -403,8 +490,8 @@ export class WorkspaceFileService extends Context.Service<
               yield* sql`UPDATE workspace_files SET status = 'processing'
                 WHERE id = ${fileId}`;
               yield* sql`INSERT INTO workspace_file_deletions
-                (file_id, billing_owner_user_id, reserved_bytes)
-                VALUES (${fileId}, ${billingOwnerUserId},
+                (file_id, billing_account_id, billing_owner_user_id, reserved_bytes)
+                VALUES (${fileId}, ${account.accountId}, ${account.ownerUserId},
                   ${file.status === "available" ? Number(totals[0]?.versionBytes ?? 0) : 0})
                 ON CONFLICT (file_id) DO NOTHING`;
             })
@@ -416,24 +503,29 @@ export class WorkspaceFileService extends Context.Service<
         "WorkspaceFileService.runDeletionCleanup"
       )(function* (limit: number) {
         const boundedLimit = Math.max(0, Math.min(limit, 100));
-        yield* sql
-          .withTransaction(
-            Effect.gen(function* () {
-              const expired = yield* sql<Row>`SELECT id, owner_user_id
-                FROM workspace_files WHERE status = 'pending'
-                  AND deleted_at IS NULL AND upload_expires_at <= now()
-                ORDER BY upload_expires_at FOR UPDATE SKIP LOCKED LIMIT ${boundedLimit}`;
-              for (const file of expired) {
-                yield* sql`UPDATE workspace_files SET status = 'processing'
-                  WHERE id = ${String(file.id)} AND status = 'pending'`;
-                yield* sql`INSERT INTO workspace_file_deletions
-                  (file_id, billing_owner_user_id, reserved_bytes)
-                  VALUES (${String(file.id)}, ${String(file.ownerUserId)}, 0)
-                  ON CONFLICT (file_id) DO NOTHING`;
-              }
-            })
-          )
-          .pipe(Effect.orDie);
+        const expired = yield* sql<{
+          id: string;
+          workspaceId: string;
+        }>`SELECT id, workspace_id FROM workspace_files WHERE status = 'pending' AND deleted_at IS NULL AND upload_expires_at <= now() ORDER BY upload_expires_at LIMIT ${boundedLimit}`.pipe(
+          Effect.orDie
+        );
+        for (const file of expired) {
+          yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                const account = yield* quota.lock(file.workspaceId);
+                const locked = yield* sql<{
+                  id: string;
+                }>`SELECT id FROM workspace_files WHERE id = ${file.id} AND status = 'pending' AND deleted_at IS NULL AND upload_expires_at <= now() FOR UPDATE SKIP LOCKED`;
+                if (!locked[0]) {
+                  return;
+                }
+                yield* sql`UPDATE workspace_files SET status = 'processing' WHERE id = ${file.id}`;
+                yield* sql`INSERT INTO workspace_file_deletions (file_id, billing_account_id, billing_owner_user_id, reserved_bytes) VALUES (${file.id}, ${account.accountId}, ${account.ownerUserId}, 0) ON CONFLICT (file_id) DO NOTHING`;
+              })
+            )
+            .pipe(Effect.catchTag("SqlError", Effect.die));
+        }
         const rows =
           yield* sql<Row>`SELECT file_id FROM workspace_file_deletions
           ORDER BY updated_at LIMIT ${boundedLimit}`.pipe(Effect.orDie);

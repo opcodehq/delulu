@@ -14,6 +14,19 @@ import { WorkspaceRole } from "./workspace-member";
 const ROLES = WorkspaceRole.literals;
 
 describe("roleScopeCeiling", () => {
+  it("limits approvers to publishing reads and review decisions", () => {
+    expect(roleScopeCeiling.approver).toEqual([
+      "posts:read",
+      "reviews:read",
+      "reviews:write",
+    ]);
+    expect(rolePermissions.approver.approve).toBe(true);
+    expect(rolePermissions.approver.createPost).toBe(false);
+    expect(rolePermissions.approver.publishDirect).toBe(false);
+    expect(rolePermissions.approver.manageConnections).toBe(false);
+    expect(rolePermissions.approver.manageMembers).toBe(false);
+    expect(rolePermissions.approver.manageBilling).toBe(false);
+  });
   it("viewer holds exactly the read scopes", () => {
     expect([...roleScopeCeiling.viewer].sort()).toEqual(
       SCOPES.filter((scope) => scope.endsWith(":read")).sort()

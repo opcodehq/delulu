@@ -8,12 +8,12 @@ import { Config, Redacted } from "effect";
 export const DEFAULT_DATABASE_URL =
   "postgres://delulu:delulu@localhost:5432/delulu";
 
-export const DatabaseUrl = Config.redacted("DATABASE_URL").pipe(
+export const DatabaseUrl = Config.Redacted("DATABASE_URL").pipe(
   Config.withDefault(Redacted.make(DEFAULT_DATABASE_URL))
 );
 
 /** Only `verify`/`report` need the secret — no plaintext token in the pipeline (§4.3). */
-export const EncryptionSecret = Config.redacted("ENCRYPTION_SECRET");
+export const EncryptionSecret = Config.Redacted("ENCRYPTION_SECRET");
 
 /** Frozen pre-cutover schema. Later schemas retire tables required by this importer. */
 export const EXPECTED_MIGRATION_HEAD = 13;

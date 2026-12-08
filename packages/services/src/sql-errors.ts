@@ -1,4 +1,4 @@
-import { SqlError } from "effect/unstable/sql";
+import { SqlError } from "effect/sql";
 
 const readCode = (candidate: unknown): string | undefined => {
   if (candidate && typeof candidate === "object" && "code" in candidate) {

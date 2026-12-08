@@ -161,6 +161,10 @@ export interface Env {
   readonly AS_ISSUER?: string;
   readonly API_RESOURCE?: string;
   readonly APP_BASE_URL?: string;
+  readonly DELULU_ARTICLE_PUBLISHING_ENABLED?: string;
+  readonly WORDPRESS_COM_CLIENT_ID?: string;
+  readonly WORDPRESS_COM_CLIENT_SECRET?: string;
+  readonly WORDPRESS_COM_REDIRECT_URI?: string;
   readonly AS_SIGNING_KEY?: string;
   readonly AS_SIGNING_KEY_BASE64?: string;
   readonly AS_SIGNING_KID?: string;

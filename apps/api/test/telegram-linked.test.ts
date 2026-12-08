@@ -1,6 +1,6 @@
 import { IdentityService } from "@delulu/services";
 import { Effect, Layer } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { afterEach, expect, it, vi } from "vitest";
 import { makePgLayer } from "../src/base-layer";
 import type { Env } from "../src/env";

@@ -43,6 +43,14 @@ avoided. Don't be afraid to change existing code — don't take shortcuts by
 bolting on local, one-off logic to solve a problem that already has a
 shared solution elsewhere.
 
+Keep the architecture as small as the current product requires. Reuse existing
+services and storage before introducing new infrastructure. New tables or
+abstractions must solve a concrete current requirement; do not build generic
+provider, workflow or plugin frameworks for hypothetical future features.
+Keep rollout compatibility code isolated and identify when it can be removed.
+Group related schema changes when safe; never rewrite applied migration history
+merely to reduce the migration count.
+
 ## Button Sizing
 
 - Use the design system's default button height and text size for standard

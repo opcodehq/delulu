@@ -1,18 +1,22 @@
 import { MediaId, rollupPostStatus } from "@delulu/core";
 import {
+  ArticleService,
   AutomationService,
   BillingReconciliation,
   CancellationService,
   ClerkAdminService,
   type DurableJob,
-  EntitlementPolicy,
   JobService,
   LifecycleService,
+  lockBillingAccount,
+  MediaService,
   MessagingService,
+  QuotaGuard,
   R2Service,
+  refreshAccountStorageUsage,
 } from "@delulu/services";
 import { Effect, type Layer, Schema } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { publishTarget } from "../../../packages/worker/publish-target";
 import type { AppServices } from "./app";
 
@@ -26,72 +30,99 @@ export const executeJob = (
     const r2 = yield* R2Service;
     const sql = yield* SqlClient.SqlClient;
     const clerk = yield* ClerkAdminService;
-    const entitlements = yield* EntitlementPolicy;
     switch (job.payload._tag) {
+      case "RecoverMediaUpload":
+        return yield* (yield* MediaService).cleanupUpload(
+          job.workspaceId,
+          job.payload.mediaId
+        );
+      case "PublishArticle":
+        return yield* (yield* ArticleService).executePublication(
+          job.workspaceId,
+          job.payload.publicationId
+        );
       case "PublishTarget": {
-        const subscriptions = (yield* entitlements.isCommunity)
-          ? [{ active: true }]
-          : yield* sql<{ active: boolean }>`SELECT EXISTS(
-              SELECT 1 FROM subscriptions s JOIN workspaces w
-                ON w.billing_owner_user_id = s.billing_owner_user_id
-              WHERE w.id = ${job.workspaceId} AND s.status IN ('active','trialing')
-                AND NOT EXISTS (SELECT 1 FROM cancellation_requests c
-                  WHERE c.billing_owner_user_id = s.billing_owner_user_id
-                    AND c.status IN ('effective','deleting','deleted'))
-            ) AS active`;
-        if (!subscriptions[0]?.active) {
-          return yield* Effect.fail(new Error("Subscription is not active"));
-        }
         return yield* Effect.promise(() => publishTarget(job, layer));
       }
 
       case "DeleteMediaObject": {
+        const mediaId = job.payload.mediaId;
         const rows = yield* sql<
           Record<string, unknown>
-        >`SELECT m.bucket_key, m.size_bytes,
-              w.billing_owner_user_id FROM media m JOIN workspaces w ON w.id = m.workspace_id
-              WHERE m.id = ${job.payload.mediaId}`;
+        >`SELECT m.bucket_key, m.upload_bucket_key, m.storage_reservation_id, m.size_bytes,
+              w.billing_account_id FROM media m JOIN workspaces w ON w.id = m.workspace_id
+              WHERE m.id = ${mediaId} AND m.workspace_id = ${job.workspaceId} AND m.deleted_at IS NOT NULL`;
         const row = rows[0];
         if (row) {
-          yield* r2.remove(String(row.bucketKey));
-          yield* sql`UPDATE subscriptions SET media_storage_bytes = (
-                SELECT COALESCE(sum(m.size_bytes), 0) FROM media m JOIN workspaces w ON w.id = m.workspace_id
-                WHERE w.billing_owner_user_id = ${String(row.billingOwnerUserId)} AND m.deleted_at IS NULL AND w.deleted_at IS NULL)
-                WHERE billing_owner_user_id = ${String(row.billingOwnerUserId)}`;
+          if (row.uploadBucketKey) {
+            yield* r2.retireUpload(String(row.bucketKey));
+            yield* r2.retireUpload(String(row.uploadBucketKey));
+          } else {
+            yield* r2.remove(String(row.bucketKey));
+          }
+          yield* sql.withTransaction(
+            Effect.gen(function* () {
+              yield* lockBillingAccount({
+                accountId: String(row.billingAccountId),
+              });
+              yield* (yield* QuotaGuard).releaseUpload(
+                row.storageReservationId === null
+                  ? null
+                  : String(row.storageReservationId)
+              );
+              yield* sql`UPDATE media SET storage_charge_released_at = COALESCE(storage_charge_released_at, now()) WHERE id = ${mediaId} AND deleted_at IS NOT NULL`;
+              yield* refreshAccountStorageUsage(String(row.billingAccountId));
+            })
+          );
         }
 
         return;
       }
       case "ReclaimMedia": {
         const mediaId = job.payload.mediaId;
-        const referenced = yield* sql<{ exists: boolean }>`SELECT EXISTS(
-              SELECT 1 FROM posts WHERE workspace_id = ${job.workspaceId} AND deleted_at IS NULL
-              AND status IN ('draft','pending_review','changes_requested','scheduled','publishing')
-              AND content::text LIKE ${`%${mediaId}%`}
-            ) AS exists`;
-        if (referenced[0]?.exists) {
-          return Date.now() + 24 * 60 * 60 * 1000;
-        }
-        yield* sql.withTransaction(
+        return yield* sql.withTransaction(
           Effect.gen(function* () {
-            yield* sql`UPDATE media SET deleted_at = now()
-                    WHERE id = ${mediaId} AND deleted_at IS NULL`;
-            yield* jobs.enqueue({
-              workspaceId: job.workspaceId,
-              payload: {
-                _tag: "DeleteMediaObject",
-                mediaId,
-              },
-              runAt: new Date(),
-              idempotencyKey: `delete-media:${mediaId}`,
-            });
+            yield* lockBillingAccount({ workspaceId: job.workspaceId });
+            const referenced = yield* sql<{ exists: boolean }>`SELECT EXISTS(
+              SELECT 1 FROM posts p JOIN post_revisions r ON r.post_id = p.id
+              WHERE p.workspace_id = ${job.workspaceId} AND p.deleted_at IS NULL
+                AND ((r.id = p.draft_revision_id AND (p.draft_revision_id <> p.selected_revision_id
+                    OR p.status IN ('draft','pending_review','changes_requested','scheduled','publishing')))
+                  OR (r.id = p.selected_revision_id AND EXISTS (
+                    SELECT 1 FROM post_targets t WHERE t.post_id = p.id
+                      AND t.revision_id = r.id AND t.superseded_at IS NULL
+                      AND t.status IN ('pending', 'publishing', 'failed'))))
+                AND r.content::text LIKE ${`%${mediaId}%`}
+            ) OR EXISTS (
+              SELECT 1 FROM articles a JOIN article_revisions r ON r.article_id = a.id
+              WHERE a.workspace_id = ${job.workspaceId} AND r.content::text LIKE ${`%${mediaId}%`}
+            ) AS exists`;
+            if (referenced[0]?.exists) {
+              return Date.now() + 24 * 60 * 60 * 1000;
+            }
+            yield* sql.withTransaction(
+              Effect.gen(function* () {
+                yield* sql`UPDATE media SET deleted_at = now()
+                    WHERE id = ${mediaId} AND workspace_id = ${job.workspaceId} AND deleted_at IS NULL`;
+                yield* jobs.enqueue({
+                  workspaceId: job.workspaceId,
+                  payload: {
+                    _tag: "DeleteMediaObject",
+                    mediaId,
+                  },
+                  runAt: new Date(),
+                  idempotencyKey: `delete-media:${mediaId}`,
+                });
+              })
+            );
+            return;
           })
         );
-        return;
       }
       case "SweepPendingMedia": {
         yield* sql.withTransaction(
           Effect.gen(function* () {
+            yield* lockBillingAccount({ workspaceId: job.workspaceId });
             const stale = yield* sql<{
               id: string;
             }>`UPDATE media SET deleted_at = now(), status = 'failed'
@@ -133,9 +164,14 @@ export const executeJob = (
           billingOwnerUserId: job.payload.ownerId,
         });
         return;
+      case "ReconcileBillingAccount":
+        yield* (yield* BillingReconciliation).runAccount(
+          job.payload.billingAccountId
+        );
+        return;
       case "ExpireReservation":
         yield* sql`UPDATE quota_reservations SET status = 'expired'
-              WHERE id = ${job.payload.reservationId} AND status = 'pending' AND expires_at <= now()`;
+              WHERE id = ${job.payload.reservationId} AND status = 'pending' AND NOT hold_until_settled AND expires_at <= now()`;
         return;
       case "CancellationDeadline":
         return yield* (yield* CancellationService).runRetention(
@@ -144,6 +180,10 @@ export const executeJob = (
       case "LifecycleDeadline":
         return yield* (yield* LifecycleService).runScheduled(
           job.payload.ownerId
+        );
+      case "AccountLifecycleDeadline":
+        return yield* (yield* LifecycleService).runAccountScheduled(
+          job.payload.billingAccountId
         );
       case "RepairAutomation":
         yield* (yield* AutomationService).repairTrigger(
@@ -193,6 +233,11 @@ export const failJob = (
           }
         })
       );
+    } else if (job.payload._tag === "PublishArticle") {
+      yield* sql`UPDATE article_publications SET
+        status = CASE WHEN status = 'running' THEN 'unknown' ELSE 'failed' END,
+        error = 'Publication execution stopped without a confirmed result. Check the site before taking further action.', updated_at = now()
+        WHERE id = ${job.payload.publicationId} AND workspace_id = ${job.workspaceId} AND status IN ('queued','running')`;
     } else if (job.payload._tag === "DeliverMessage") {
       yield* sql`UPDATE message_deliveries SET status = 'dead', last_error = ${error}
         WHERE id = ${job.payload.messageId} AND status <> 'sent'`;

@@ -1,4 +1,8 @@
-import { Authentication, UnauthorizedError } from "@delulu/contracts";
+import {
+  Authentication,
+  ForbiddenError,
+  UnauthorizedError,
+} from "@delulu/contracts";
 import {
   type AuthContext,
   CurrentAuth,
@@ -10,15 +14,21 @@ import {
   ApiKeyVerifier,
   AsTokenService,
   AuthConfig,
+  AuthorizationService,
   ClerkTokenVerifier,
   classifyBearer,
   EntitlementPolicy,
   IdentityService,
+  MembershipService,
+  QuotaGuard,
   RateLimiterService,
   type RateTier,
 } from "@delulu/services";
 import { Effect, Layer, Option, Redacted, Schema } from "effect";
-import { SqlClient, SqlSchema } from "effect/unstable/sql";
+import { HttpServerRequest } from "effect/http";
+import { SqlClient, SqlSchema } from "effect/sql";
+
+const workspacePathPattern = /^\/v1\/workspaces\/([^/]+)(?:\/|$)/;
 
 /**
  * The Authentication middleware implementation: bearer dispatch → the matching
@@ -36,6 +46,9 @@ export const AuthenticationLive = Layer.effect(
     const limiter = yield* RateLimiterService;
     const config = yield* AuthConfig;
     const entitlements = yield* EntitlementPolicy;
+    const memberships = yield* MembershipService;
+    const authorization = yield* AuthorizationService;
+    const quota = yield* QuotaGuard;
 
     // Resolve the plan's per-minute API rate for an API key's workspace.
     const planForWorkspace = SqlSchema.findOneOption({
@@ -43,7 +56,7 @@ export const AuthenticationLive = Layer.effect(
       Result: Schema.Struct({ plan: Schema.String }),
       execute: (workspaceId) =>
         sql`SELECT s.plan FROM workspaces w
-            JOIN subscriptions s ON s.billing_owner_user_id = w.billing_owner_user_id
+            JOIN subscriptions s ON s.billing_account_id = w.billing_account_id
             WHERE w.id = ${workspaceId}`,
     });
 
@@ -116,6 +129,39 @@ export const AuthenticationLive = Layer.effect(
         }
 
         yield* limiter.limit(rateKey, tier);
+        if (
+          auth.credential !== "session" &&
+          !(yield* entitlements.isCommunity)
+        ) {
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          const pathWorkspace = workspacePathPattern.exec(
+            new URL(request.url, "https://api.invalid").pathname
+          )?.[1];
+          const workspaceId = pathWorkspace
+            ? yield* Effect.try({
+                try: () => decodeURIComponent(pathWorkspace),
+                catch: () =>
+                  new ForbiddenError({ message: "Invalid workspace path" }),
+              })
+            : auth.boundWorkspaceId;
+          if (workspaceId) {
+            yield* authorization.enforceWorkspaceBinding(auth, workspaceId);
+            const membership = yield* memberships.resolve({
+              workspaceId,
+              userId: auth.userId,
+            });
+            if (Option.isNone(membership)) {
+              return yield* new ForbiddenError({
+                message: "You are not a member of this workspace",
+              });
+            }
+            yield* quota.charge({
+              workspaceId,
+              resource: "apiRequestsPerMonth",
+              idempotencyKey: `api-request:${crypto.randomUUID()}`,
+            });
+          }
+        }
 
         const userId: UserId = auth.userId;
         return yield* httpEffect.pipe(

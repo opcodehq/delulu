@@ -39,6 +39,7 @@ function isSocialEvent(
 
 // Define the context type
 interface CalendarDndContextType {
+  readOnly: boolean;
   activeEvent: CalendarEvent | null;
   activeId: UniqueIdentifier | null;
   activeView: "month" | "week" | "day" | null;
@@ -58,6 +59,7 @@ interface CalendarDndContextType {
 
 // Create the context
 const CalendarDndContext = createContext<CalendarDndContextType>({
+  readOnly: false,
   activeEvent: null,
   activeId: null,
   activeView: null,
@@ -73,11 +75,13 @@ export const useCalendarDnd = () => useContext(CalendarDndContext);
 
 // Props for the provider
 interface CalendarDndProviderProps {
+  readOnly?: boolean;
   children: ReactNode;
   onEventUpdate: (event: CalendarEvent) => void;
 }
 
 export function CalendarDndProvider({
+  readOnly = false,
   children,
   onEventUpdate,
 }: CalendarDndProviderProps) {
@@ -129,6 +133,9 @@ export function CalendarDndProvider({
   const dndContextId = useId();
 
   const handleDragStart = (event: DragStartEvent) => {
+    if (readOnly) {
+      return;
+    }
     const { active } = event;
 
     // Add safety check for data.current
@@ -176,6 +183,9 @@ export function CalendarDndProvider({
   };
 
   const handleDragOver = (event: DragOverEvent) => {
+    if (readOnly) {
+      return;
+    }
     const { over } = event;
 
     if (over && activeEvent && over.data.current) {
@@ -257,6 +267,9 @@ export function CalendarDndProvider({
     }
 
     try {
+      if (readOnly) {
+        return;
+      }
       // Safely access data with checks
       if (!(active.data.current && over.data.current)) {
         throw new Error("Missing data in drag event");
@@ -365,6 +378,7 @@ export function CalendarDndProvider({
     >
       <CalendarDndContext.Provider
         value={{
+          readOnly,
           activeEvent,
           activeId,
           activeView,
@@ -378,7 +392,7 @@ export function CalendarDndProvider({
         {children}
 
         <DragOverlay adjustScale={false} dropAnimation={null}>
-          {activeEvent && activeView && (
+          {!readOnly && activeEvent && activeView && (
             <div
               style={{
                 height: eventHeight ? `${eventHeight}px` : "auto",

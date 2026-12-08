@@ -1,4 +1,5 @@
 import { DateTime, Schema } from "effect";
+import type { WorkspaceRole } from "./workspace-member";
 
 export const PooledQuotaResource = Schema.Literals([
   "socialAccounts",
@@ -20,6 +21,13 @@ export const PooledUsage = Schema.Struct({
   transcriptionsUsed: Schema.Number,
 });
 export type PooledUsage = typeof PooledUsage.Type;
+
+/** Operational counts for one workspace; edge API counters are not attributed. */
+export const WorkspaceUsage = Schema.Struct({
+  ...PooledUsage.fields,
+  apiRequestsPerMonth: Schema.NullOr(Schema.Number),
+});
+export type WorkspaceUsage = typeof WorkspaceUsage.Type;
 
 export const emptyPooledUsage = (): PooledUsage => ({
   socialAccounts: 0,
@@ -110,12 +118,12 @@ export const BillingWebhookEvent = Schema.Union([
 ]);
 export type BillingWebhookEvent = typeof BillingWebhookEvent.Type;
 
-export class BillingStateError extends Schema.TaggedErrorClass<BillingStateError>()(
+export class BillingStateError extends Schema.TaggedError<BillingStateError>()(
   "BillingStateError",
   { message: Schema.String, reason: Schema.String, retryable: Schema.Boolean }
 ) {}
 
-export class BillingConcurrencyError extends Schema.TaggedErrorClass<BillingConcurrencyError>()(
+export class BillingConcurrencyError extends Schema.TaggedError<BillingConcurrencyError>()(
   "BillingConcurrencyError",
   { message: Schema.String, retryable: Schema.Boolean }
 ) {}
@@ -128,7 +136,7 @@ export const transferIsExpired = (
 export const canInitiateBillingTransfer = (input: {
   readonly actorUserId: string;
   readonly currentBillingOwnerUserId: string;
-  readonly actorRole: "owner" | "admin" | "editor" | "viewer";
+  readonly actorRole: WorkspaceRole;
 }): boolean =>
   input.actorRole === "owner" ||
   input.actorUserId === input.currentBillingOwnerUserId;

@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { Model } from "effect/unstable/schema";
+import { Model } from "effect/schema";
 import { entityFields, JsonObject } from "./shared";
 
 export const WebhookDeliveryId = Schema.String.pipe(
@@ -29,7 +29,7 @@ export class WebhookDelivery extends Model.Class<WebhookDelivery>(
   processedAt: Schema.NullOr(Schema.DateTimeUtcFromDate),
 }) {}
 
-export class WebhookIngressError extends Schema.TaggedErrorClass<WebhookIngressError>()(
+export class WebhookIngressError extends Schema.TaggedError<WebhookIngressError>()(
   "WebhookIngressError",
   {
     reason: Schema.Literals([

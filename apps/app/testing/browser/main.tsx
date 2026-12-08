@@ -7,8 +7,14 @@ import "@/app/styles.css";
 import { DesignSystemProvider } from "@delulu/design-system";
 import { NuqsTestingAdapter } from "nuqs/adapters/testing";
 import { createRoot } from "react-dom/client";
+import { AgencyBillingClient } from "@/features/agency/agency-billing-client";
+import { AgencyClient } from "@/features/agency/agency-client";
+import { AgencyCustomersClient } from "@/features/agency/agency-customers-client";
+import { AgencyInvitationClient } from "@/features/agency/agency-invitation-client";
 import { AnalyticsClient } from "@/features/analytics/analytics-client";
+import { ArticlesClient } from "@/features/articles/articles-client";
 import { FlowBuilder } from "@/features/automations/flow-builder/flow-builder";
+import { CancellationFlow } from "@/features/billing/cancellation-flow";
 import ConnectedAccounts from "@/features/connections/connected-accounts";
 import { DashboardClient } from "@/features/dashboard/dashboard-client";
 import { OrganizationSettings } from "@/features/organization/organization-settings";
@@ -19,6 +25,7 @@ import { StoreProvider } from "@/features/publishing/store-provider";
 import { SharedPostPage } from "@/features/sharing/shared-post-page";
 import { AppShell } from "@/shell/app-shell";
 import { PageLoading } from "@/shell/loading";
+import { PublicBrandPreview } from "@/testing/browser/brand-preview";
 import { ControlPreview } from "@/testing/browser/control-preview";
 import { DmPreview } from "@/testing/browser/dm-preview";
 import { installFixtures, pending, requests } from "@/testing/browser/fixtures";
@@ -59,8 +66,18 @@ function App() {
   const route = usePathname();
   return (
     <DesignSystemProvider>
-      <NuqsTestingAdapter>
-        {route.startsWith("/share/") ? (
+      <NuqsTestingAdapter
+        hasMemory
+        onUrlUpdate={({ queryString, options }) => {
+          const update =
+            options.history === "push" ? "pushState" : "replaceState";
+          history[update](null, "", `${location.pathname}${queryString}`);
+        }}
+        searchParams={location.search}
+      >
+        {route.startsWith("/b/") ? (
+          <PublicBrandPreview key={route} slug={route.slice(3)} />
+        ) : route.startsWith("/share/") ? (
           <SharedPostPage token={route.slice("/share/".length)} />
         ) : route === "/linkedin-account-select" ? (
           <LinkedInAccountSelect />
@@ -80,14 +97,36 @@ function App() {
               <ChartPreview />
             ) : route === "/socials" ? (
               <ConnectedAccounts />
-            ) : route === "/post" ? (
+            ) : route === "/post" || route.startsWith("/post/") ? (
               <StoreProvider>
-                <PostCreator />
+                <PostCreator
+                  postId={
+                    route.startsWith("/post/")
+                      ? route.slice("/post/".length)
+                      : undefined
+                  }
+                />
               </StoreProvider>
             ) : route === "/organization" ? (
               <OrganizationSettings />
+            ) : route.startsWith("/agency/retention-preview/") ? (
+              <main className="max-w-2xl p-4">
+                <h1>Account retention</h1>
+                <CancellationFlow agencyId={route.split("/").at(-1)} />
+              </main>
+            ) : route === "/agency" ? (
+              <AgencyClient />
+            ) : route === "/articles" ||
+              route === "/articles/wordpress-callback" ? (
+              <ArticlesClient />
             ) : route === "/posts" ? (
               <PostsClient />
+            ) : route === "/agency/customers" ? (
+              <AgencyCustomersClient />
+            ) : route === "/agency/billing" ? (
+              <AgencyBillingClient />
+            ) : route === "/agency/invitations" ? (
+              <AgencyInvitationClient />
             ) : route === "/calendar" ? (
               <CalendarClient />
             ) : route === "/automations/new" ? (

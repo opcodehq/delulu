@@ -1,7 +1,8 @@
 import { makeTokenCipher, TokenCipher } from "@delulu/core";
+import { makePostgresTypes } from "@delulu/db/postgres-types";
 import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Layer, Redacted } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { describe, expect, it } from "vitest";
 import {
   AutomationKvNamespace,
@@ -17,8 +18,10 @@ import {
 import { IdentityService } from "../../src/identity";
 import { JobService } from "../../src/jobs";
 import { LifecycleService } from "../../src/lifecycle";
+import { communityProductQuota } from "./product-policy";
 
 const Pg = PgClient.layer({
+  types: makePostgresTypes(),
   url: Redacted.make(
     process.env.DATABASE_URL ?? "postgres://delulu:delulu@localhost:5432/delulu"
   ),
@@ -65,6 +68,7 @@ const makeLayer = (cacheMode: "warm" | "cold" | "outage" = "warm") => {
   const Connections = ConnectionsService.layer.pipe(
     Layer.provide([
       State,
+      communityProductQuota,
       Namespace,
       Layer.succeed(
         TokenCipher,
@@ -74,8 +78,10 @@ const makeLayer = (cacheMode: "warm" | "cold" | "outage" = "warm") => {
         LifecycleService,
         LifecycleService.of({
           record: () => Effect.void,
+          recordAccount: () => Effect.void,
           syncWorkspace: () => Effect.void,
           runScheduled: () => Effect.succeed(null),
+          runAccountScheduled: () => Effect.succeed(null),
         })
       ),
     ])

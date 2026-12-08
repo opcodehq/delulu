@@ -1,5 +1,7 @@
 "use client"
 
+import { usePortalContainer } from "../../providers/portal-container"
+
 import * as React from "react"
 import * as MenubarPrimitive from "@radix-ui/react-menubar"
 import { Icon } from "../../providers/icon"
@@ -38,7 +40,8 @@ function MenubarGroup({
 function MenubarPortal({
   ...props
 }: React.ComponentProps<typeof MenubarPrimitive.Portal>) {
-  return <MenubarPrimitive.Portal data-slot="menubar-portal" {...props} />
+  const inheritedContainer = usePortalContainer()
+  return <MenubarPrimitive.Portal container={inheritedContainer} data-slot="menubar-portal" {...props} />
 }
 
 function MenubarRadioGroup({

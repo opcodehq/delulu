@@ -1,24 +1,35 @@
-import { Context, Effect, Layer } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { Context, DateTime, Effect, Layer } from "effect";
+import { SqlClient } from "effect/sql";
 import { JobService } from "./jobs";
 import { MessagingService } from "./messaging";
+import { resolveBillingAccount } from "./workspace-billing";
+
+interface AccountEvent {
+  readonly billingAccountId: string;
+  readonly event: string;
+  readonly properties?: Readonly<Record<string, unknown>>;
+  readonly idempotencyKey?: string;
+  readonly touchActivity?: boolean;
+}
 
 export class LifecycleService extends Context.Service<
   LifecycleService,
   {
-    readonly record: (input: {
-      readonly billingOwnerUserId: string;
-      readonly event: string;
-      readonly properties?: Readonly<Record<string, unknown>>;
-      readonly idempotencyKey?: string;
-      readonly touchActivity?: boolean;
-    }) => Effect.Effect<void>;
+    readonly record: (
+      input: Omit<AccountEvent, "billingAccountId"> & {
+        readonly billingOwnerUserId: string;
+      }
+    ) => Effect.Effect<void>;
+    readonly recordAccount: (input: AccountEvent) => Effect.Effect<void>;
     readonly syncWorkspace: (input: {
       readonly workspaceId: string;
       readonly event?: string;
       readonly idempotencyKey?: string;
     }) => Effect.Effect<void>;
     readonly runScheduled: (ownerId: string) => Effect.Effect<number | null>;
+    readonly runAccountScheduled: (
+      billingAccountId: string
+    ) => Effect.Effect<number | null>;
   }
 >()("@delulu/services/LifecycleService") {
   static readonly layer = Layer.effect(
@@ -26,49 +37,88 @@ export class LifecycleService extends Context.Service<
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const jobs = yield* JobService;
-      const scheduleOwner = (ownerId: string) =>
-        Effect.gen(function* () {
-          yield* jobs.enqueue({
-            workspaceId: ownerId,
-            payload: { _tag: "LifecycleDeadline", ownerId },
-            runAt: new Date(),
-            idempotencyKey: `lifecycle:${ownerId}`,
-          });
-          yield* jobs.enqueue({
-            workspaceId: ownerId,
-            payload: { _tag: "BillingReconcile", ownerId },
-            runAt: new Date(),
-            idempotencyKey: `billing-reconcile:${ownerId}`,
-          });
-        });
       const messaging = yield* MessagingService;
-      const record = Effect.fn("LifecycleService.record")(function* (input: {
-        billingOwnerUserId: string;
-        event: string;
-        properties?: Readonly<Record<string, unknown>>;
-        idempotencyKey?: string;
-        touchActivity?: boolean;
-      }) {
-        const rows =
-          input.touchActivity === false
-            ? yield* sql<{ email: string | null }>`SELECT email FROM users
-              WHERE id = ${input.billingOwnerUserId}`.pipe(Effect.orDie)
-            : yield* sql<{ email: string | null }>`UPDATE users
-              SET last_active_at = now() WHERE id = ${input.billingOwnerUserId}
-              RETURNING email`.pipe(Effect.orDie);
-        if (input.touchActivity !== false) {
-          yield* scheduleOwner(input.billingOwnerUserId);
+      const subject = (accountId: string) =>
+        resolveBillingAccount({ accountId }).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.orDie
+        );
+      const personal = (ownerUserId: string) =>
+        resolveBillingAccount({ ownerUserId }).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.orDie
+        );
+      const recipients = (accountId: string) =>
+        sql<{ userId: string; email: string }>`WITH financial AS (
+      SELECT owner_user_id AS user_id FROM billing_accounts WHERE id = ${accountId} AND owner_user_id IS NOT NULL
+      UNION SELECT user_id FROM billing_account_members WHERE billing_account_id = ${accountId} AND role IN ('owner','admin')
+    ) SELECT u.id AS user_id, u.email FROM financial f JOIN users u ON u.id = f.user_id WHERE u.email IS NOT NULL`.pipe(
+          Effect.orDie
+        );
+      const scheduleAccount = Effect.fn("LifecycleService.scheduleAccount")(
+        function* (accountId: string) {
+          yield* jobs.enqueue({
+            workspaceId: accountId,
+            payload: {
+              _tag: "AccountLifecycleDeadline",
+              billingAccountId: accountId,
+            },
+            runAt: new Date(),
+            idempotencyKey: `lifecycle-account:${accountId}`,
+          });
+          yield* jobs.enqueue({
+            workspaceId: accountId,
+            payload: {
+              _tag: "ReconcileBillingAccount",
+              billingAccountId: accountId,
+            },
+            runAt: new Date(),
+            idempotencyKey: `billing-reconcile-account:${accountId}`,
+          });
         }
-        const email = rows[0]?.email;
-        if (!email) {
-          return;
+      );
+      const recordAccount = Effect.fn("LifecycleService.recordAccount")(
+        function* (input: AccountEvent) {
+          const account = yield* subject(input.billingAccountId);
+          if (input.touchActivity !== false) {
+            yield* sql`UPDATE billing_accounts SET last_active_at = now() WHERE id = ${account.accountId} AND last_active_at < now() - interval '5 minutes'`.pipe(
+              Effect.orDie
+            );
+            if (account.kind === "personal") {
+              yield* sql`UPDATE users SET last_active_at = now() WHERE id = ${account.ownerUserId} AND last_active_at < now() - interval '5 minutes'`.pipe(
+                Effect.orDie
+              );
+            }
+            yield* scheduleAccount(account.accountId);
+          }
+          for (const recipient of yield* recipients(account.accountId)) {
+            yield* messaging.track({
+              userId: recipient.userId,
+              email: recipient.email,
+              event: input.event,
+              properties: {
+                ...input.properties,
+                billing_account_id: account.accountId,
+              },
+              billingAccountId: account.accountId,
+              idempotencyKey: input.idempotencyKey
+                ? account.kind === "personal"
+                  ? input.idempotencyKey
+                  : `${input.idempotencyKey}:${account.accountId}:${recipient.userId}`
+                : undefined,
+            });
+          }
         }
-        yield* messaging.track({
-          userId: input.billingOwnerUserId,
-          email,
-          event: input.event,
-          properties: input.properties,
-          idempotencyKey: input.idempotencyKey,
+      );
+      const record = Effect.fn("LifecycleService.record")(function* (
+        input: Omit<AccountEvent, "billingAccountId"> & {
+          readonly billingOwnerUserId: string;
+        }
+      ) {
+        return yield* recordAccount({
+          ...input,
+          billingAccountId: (yield* personal(input.billingOwnerUserId))
+            .accountId,
         });
       });
       const syncWorkspace = Effect.fn("LifecycleService.syncWorkspace")(
@@ -78,124 +128,129 @@ export class LifecycleService extends Context.Service<
           idempotencyKey?: string;
         }) {
           const rows = yield* sql<{
-            billingOwnerUserId: string;
+            billingAccountId: string;
+            ownerUserId: string | null;
             email: string | null;
             connections: string;
             instagramConnections: string;
             instagramAutomations: string;
-          }>`SELECT w.billing_owner_user_id, u.email,
-            (SELECT count(*)::text FROM active_connections c WHERE c.workspace_id = w.id) AS connections,
-            (SELECT count(*)::text FROM active_connections c WHERE c.workspace_id = w.id AND lower(c.platform) = 'instagram') AS instagram_connections,
-            (SELECT count(*)::text FROM automations a WHERE a.workspace_id = w.id AND lower(a.platform) = 'instagram') AS instagram_automations
-            FROM workspaces w JOIN users u ON u.id = w.billing_owner_user_id
-            WHERE w.id = ${input.workspaceId}`.pipe(Effect.orDie);
-          const row = rows[0];
-          if (!row?.email) {
-            return;
-          }
-          yield* sql`UPDATE users SET last_active_at = now() WHERE id = ${row.billingOwnerUserId}`.pipe(
+          }>`SELECT w.billing_account_id, a.owner_user_id, u.email,
+        (SELECT count(*)::text FROM active_connections c WHERE c.workspace_id = w.id) AS connections,
+        (SELECT count(*)::text FROM active_connections c WHERE c.workspace_id = w.id AND lower(c.platform) = 'instagram') AS instagram_connections,
+        (SELECT count(*)::text FROM automations m WHERE m.workspace_id = w.id AND lower(m.platform) = 'instagram') AS instagram_automations
+        FROM workspaces w JOIN billing_accounts a ON a.id = w.billing_account_id LEFT JOIN users u ON u.id = a.owner_user_id WHERE w.id = ${input.workspaceId} AND w.deleted_at IS NULL`.pipe(
             Effect.orDie
           );
-          yield* scheduleOwner(row.billingOwnerUserId);
+          const row = rows[0];
+          if (!row) {
+            return;
+          }
           const attributes = {
             connected_account_count: Number(row.connections),
             instagram_connected: Number(row.instagramConnections) > 0,
             has_instagram_automation: Number(row.instagramAutomations) > 0,
           };
-          yield* messaging.identify({
-            userId: row.billingOwnerUserId,
-            email: row.email,
-            attributes,
-            idempotencyKey: `workspace:${input.workspaceId}:identify:${input.idempotencyKey ?? crypto.randomUUID()}`,
-          });
-          if (input.event) {
-            yield* messaging.track({
-              userId: row.billingOwnerUserId,
+          if (row.ownerUserId && row.email) {
+            yield* messaging.identify({
+              userId: row.ownerUserId,
               email: row.email,
-              event: input.event,
-              properties: attributes,
-              idempotencyKey: input.idempotencyKey,
+              attributes,
+              idempotencyKey: `workspace:${input.workspaceId}:identify:${input.idempotencyKey ?? crypto.randomUUID()}`,
             });
           }
+          // Activity comes from a recorded workspace mutation, never an arbitrary
+          // client-supplied account or a read-only dashboard request.
+          yield* recordAccount({
+            billingAccountId: row.billingAccountId,
+            event: input.event ?? "workspace_updated",
+            properties: { ...attributes, workspace_id: input.workspaceId },
+            idempotencyKey: input.idempotencyKey,
+          });
         }
       );
-      const runScheduled = Effect.fn("LifecycleService.runScheduled")(
-        function* (ownerId: string) {
-          const owners = yield* sql<{
-            lastActiveAt: Date;
-          }>`SELECT u.last_active_at FROM users u
-            JOIN subscriptions s ON s.billing_owner_user_id = u.id
-            WHERE u.id = ${ownerId} AND s.status IN ('active','trialing')`.pipe(
-            Effect.orDie
-          );
-          if (!owners[0]) {
-            return null;
-          }
-          const inactive = yield* sql<{
-            id: string;
-            days: number;
-            bucket: string;
-          }>`SELECT u.id,
-              floor(EXTRACT(EPOCH FROM (now() - u.last_active_at)) / 86400)::integer AS days,
-              to_char(now(), 'IYYY-IW') AS bucket
-            FROM users u JOIN subscriptions s ON s.billing_owner_user_id = u.id
-            WHERE u.id = ${ownerId} AND s.status IN ('active','trialing') AND (
-              u.last_active_at BETWEEN now() - interval '8 days' AND now() - interval '7 days'
-              OR u.last_active_at BETWEEN now() - interval '15 days' AND now() - interval '14 days'
-              OR u.last_active_at BETWEEN now() - interval '31 days' AND now() - interval '30 days'
-            )`.pipe(Effect.orDie);
-          for (const user of inactive) {
-            yield* record({
-              billingOwnerUserId: user.id,
-              event: "user_inactive",
-              properties: { inactive_days: user.days },
-              idempotencyKey: `inactive:${user.id}:${user.days}:${user.bucket}`,
-              touchActivity: false,
-            });
-          }
-          const weekly = yield* sql<{
-            id: string;
-            bucket: string;
+      const runAccountScheduled = Effect.fn(
+        "LifecycleService.runAccountScheduled"
+      )(function* (accountId: string) {
+        const rows = yield* sql<{
+          lastActiveAt: Date;
+          ownerUserId: string | null;
+        }>`SELECT a.last_active_at, a.owner_user_id FROM billing_accounts a JOIN subscriptions s ON s.billing_account_id = a.id
+        WHERE a.id = ${accountId} AND s.status IN ('active','trialing') AND NOT EXISTS (SELECT 1 FROM cancellation_requests c WHERE c.billing_account_id = a.id AND c.provider_subscription_id = s.provider_subscription_id AND c.status IN ('scheduled','effective','deleting','deleted'))`.pipe(
+          Effect.orDie
+        );
+        const row = rows[0];
+        if (!row) {
+          return null;
+        }
+        const now = DateTime.toEpochMillis(yield* DateTime.now);
+        const inactiveDays = Math.floor(
+          (now - row.lastActiveAt.getTime()) / 86_400_000
+        );
+        const bucketRows = yield* sql<{
+          bucket: string;
+        }>`SELECT to_char(now(), 'IYYY-IW') AS bucket`.pipe(Effect.orDie);
+        const bucket = bucketRows[0]!.bucket;
+        const identity = row.ownerUserId ?? accountId;
+        if ([7, 14, 30].includes(inactiveDays)) {
+          yield* recordAccount({
+            billingAccountId: accountId,
+            event: "user_inactive",
+            properties: { inactive_days: inactiveDays },
+            idempotencyKey: `inactive:${identity}:${inactiveDays}:${bucket}`,
+            touchActivity: false,
+          });
+        }
+        if (inactiveDays < 7) {
+          const usage = yield* sql<{
             posts: string;
+            articles: string;
             automations: string;
-          }>`SELECT u.id, to_char(now(), 'IYYY-IW') AS bucket,
-              (SELECT count(*)::text FROM posts p JOIN workspaces w ON w.id = p.workspace_id
-                WHERE w.billing_owner_user_id = u.id AND p.created_at >= now() - interval '7 days') AS posts,
-              (SELECT count(*)::text FROM automation_runs r JOIN workspaces w ON w.id = r.workspace_id
-                WHERE w.billing_owner_user_id = u.id AND r.started_at >= now() - interval '7 days') AS automations
-            FROM users u JOIN subscriptions s ON s.billing_owner_user_id = u.id
-            WHERE u.id = ${ownerId} AND s.status IN ('active','trialing')
-              AND u.last_active_at >= now() - interval '7 days'`.pipe(
+          }>`SELECT
+          (SELECT count(*)::text FROM posts p JOIN workspaces w ON w.id = p.workspace_id WHERE w.billing_account_id = ${accountId} AND p.created_at >= now() - interval '7 days') AS posts,
+          (SELECT count(*)::text FROM articles p JOIN workspaces w ON w.id = p.workspace_id WHERE w.billing_account_id = ${accountId} AND p.created_at >= now() - interval '7 days') AS articles,
+          (SELECT count(*)::text FROM automation_runs r JOIN workspaces w ON w.id = r.workspace_id WHERE w.billing_account_id = ${accountId} AND r.started_at >= now() - interval '7 days') AS automations`.pipe(
             Effect.orDie
           );
-          for (const user of weekly) {
-            yield* record({
-              billingOwnerUserId: user.id,
-              event: "weekly_usage_digest",
-              properties: {
-                posts_created: Number(user.posts),
-                automation_runs: Number(user.automations),
-              },
-              idempotencyKey: `weekly:${user.id}:${user.bucket}`,
-              touchActivity: false,
-            });
-          }
-          const now = Date.now();
-          const monday = new Date(now);
-          monday.setUTCHours(0, 0, 0, 0);
-          monday.setUTCDate(
-            monday.getUTCDate() + ((8 - monday.getUTCDay()) % 7 || 7)
-          );
-          const deadlines = [
+          yield* recordAccount({
+            billingAccountId: accountId,
+            event: "weekly_usage_digest",
+            properties: {
+              posts_created: Number(usage[0]?.posts ?? 0),
+              articles_created: Number(usage[0]?.articles ?? 0),
+              automation_runs: Number(usage[0]?.automations ?? 0),
+            },
+            idempotencyKey: `weekly:${identity}:${bucket}`,
+            touchActivity: false,
+          });
+        }
+        const monday = new Date(now);
+        monday.setUTCHours(0, 0, 0, 0);
+        monday.setUTCDate(
+          monday.getUTCDate() + ((8 - monday.getUTCDay()) % 7 || 7)
+        );
+        return Math.min(
+          ...[
             monday.getTime(),
             ...[7, 14, 30].map(
-              (days) => owners[0].lastActiveAt.getTime() + days * 86_400_000
+              (days) => row.lastActiveAt.getTime() + days * 86_400_000
             ),
-          ].filter((deadline) => deadline > now);
-          return Math.min(...deadlines);
+          ].filter((deadline) => deadline > now)
+        );
+      });
+      const runScheduled = Effect.fn("LifecycleService.runScheduled")(
+        function* (ownerId: string) {
+          return yield* runAccountScheduled(
+            (yield* personal(ownerId)).accountId
+          );
         }
       );
-      return LifecycleService.of({ record, syncWorkspace, runScheduled });
+      return LifecycleService.of({
+        record,
+        recordAccount,
+        syncWorkspace,
+        runScheduled,
+        runAccountScheduled,
+      });
     })
   );
 }

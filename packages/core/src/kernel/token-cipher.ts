@@ -3,7 +3,7 @@ import { Config, Context, Effect, Layer, Redacted, Schema } from "effect";
 export const CipherVersion = Schema.Literal("v1");
 export type CipherVersion = typeof CipherVersion.Type;
 
-export class TokenCipherError extends Schema.TaggedErrorClass<TokenCipherError>()(
+export class TokenCipherError extends Schema.TaggedError<TokenCipherError>()(
   "TokenCipherError",
   {
     operation: Schema.Literals(["encrypt", "decrypt"]),
@@ -131,7 +131,7 @@ export class TokenCipher extends Context.Service<
 >()("@delulu/core/TokenCipher") {
   static readonly layer = Layer.effect(
     TokenCipher,
-    Config.redacted("ENCRYPTION_SECRET").pipe(
+    Config.Redacted("ENCRYPTION_SECRET").pipe(
       Effect.map((secret) =>
         TokenCipher.of(makeTokenCipher(Redacted.value(secret)))
       )

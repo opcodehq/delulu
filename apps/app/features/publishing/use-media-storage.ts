@@ -34,14 +34,18 @@ export function useMediaStorage() {
       throw new Error("Select a workspace before uploading media");
     }
     const [ticket] = await requestUpload.mutateAsync([
-      { filename: file.name, contentType: file.type },
+      { filename: file.name, contentType: file.type, sizeBytes: file.size },
     ]);
     if (!ticket) {
       throw new Error("The API did not return an upload ticket");
     }
     const response = await fetch(ticket.uploadUrl, {
       method: "PUT",
-      headers: { "content-type": file.type },
+      headers: Object.fromEntries(
+        Object.entries(ticket.uploadHeaders ?? {}).filter(
+          ([name]) => name.toLowerCase() !== "content-length"
+        )
+      ),
       body: file,
     });
     if (!response.ok) {

@@ -36,7 +36,7 @@ export function DraggableSocialPostEvent({
   isFirstDay = true,
   isLastDay = true,
 }: DraggableSocialPostEventProps) {
-  const { activeId } = useCalendarDnd();
+  const { activeId, readOnly } = useCalendarDnd();
   const elementRef = useRef<HTMLDivElement>(null);
   const [dragHandlePosition, setDragHandlePosition] = useState<{
     x: number;
@@ -51,6 +51,7 @@ export function DraggableSocialPostEvent({
 
   const { attributes, listeners, setNodeRef, transform, isDragging } =
     useDraggable({
+      disabled: readOnly,
       id: `${event.id}-${view}`,
       data: {
         event,
@@ -90,7 +91,7 @@ export function DraggableSocialPostEvent({
   };
 
   // Don't render if this event is being dragged
-  if (isDragging || activeId === `${event.id}-${view}`) {
+  if (!readOnly && (isDragging || activeId === `${event.id}-${view}`)) {
     return (
       <div
         className="opacity-0"

@@ -8,7 +8,7 @@ import type {
 import { promotionContentTypes } from "@delulu/core/publishing/post";
 import { useAtomValue } from "@effect/atom-react";
 import { Exit, Predicate, Schema } from "effect";
-import { Atom } from "effect/unstable/reactivity";
+import { Atom } from "effect/reactivity";
 import type { NodePositions } from "@/features/automations/flow-builder/hooks/use-automation-state";
 import type {
   AutomationStep,
@@ -35,7 +35,22 @@ export interface InlineAutomationConfig {
 }
 
 // Define the store's state types
+interface PostEditorTarget {
+  readonly connectionId: string;
+  readonly groupId: string;
+  readonly scheduledAt: string | null;
+  readonly attempts?: number;
+  readonly status?: string;
+  readonly settings: {
+    readonly platform: ProviderSetting["type"];
+    readonly values: ProviderSetting["settings"];
+  };
+}
+
 interface PostState {
+  draftVersion?: number;
+  selectedPublicationStatus?: string;
+  publicationStarted: boolean;
   date: Date | undefined;
   time: string | null;
   post: FullPostType;
@@ -77,6 +92,9 @@ interface PostActions {
         readonly isDefault: boolean;
         readonly segments: readonly {
           readonly text: string;
+          readonly title?: string;
+          readonly tags?: readonly string[];
+          readonly delayMinutes?: number;
           readonly media: readonly {
             readonly id: string;
             readonly altText?: string;
@@ -85,15 +103,10 @@ interface PostActions {
           }[];
         }[];
       }[];
-      targets: readonly {
-        readonly connectionId: string;
-        readonly groupId: string;
-        readonly scheduledAt: string | null;
-        readonly settings: {
-          readonly platform: ProviderSetting["type"];
-          readonly values: ProviderSetting["settings"];
-        };
-      }[];
+      draftVersion?: number;
+      status?: string;
+      targets: readonly PostEditorTarget[];
+      draftTargets?: readonly PostEditorTarget[];
     },
     mediaById: ReadonlyMap<string, EditorMediaDetail>,
     connections?: readonly {
@@ -109,6 +122,7 @@ interface PostActions {
 }
 
 const initialState: PostState = {
+  publicationStarted: false,
   date: undefined,
   time: "00:00",
   shouldReset: false,
@@ -257,6 +271,7 @@ const actions: PostActions = {
       };
     }),
   loadPost: (postData, mediaById, connections = []) => {
+    const targets = postData.draftTargets ?? postData.targets;
     const defaultGroup =
       postData.groups.find((group) => group.isDefault) ?? postData.groups[0];
     const groupById = new Map(
@@ -268,17 +283,17 @@ const actions: PostActions = {
       socialId?: string
     ) =>
       (group?.segments ?? []).map((segment, order) => ({
-        title: "",
+        title: segment.title ?? "",
+        delayMinutes: segment.delayMinutes,
         text: segment.text,
         media: hydrateEditorMedia(segment.media, mediaById),
         name: order === 0 ? name : `PART_${order + 1}`,
         order,
-        tags: [],
+        tags: [...(segment.tags ?? [])],
         socialId,
       }));
     const scheduledAt =
-      postData.targets.find((target) => target.scheduledAt)?.scheduledAt ??
-      null;
+      targets.find((target) => target.scheduledAt)?.scheduledAt ?? null;
     const scheduledDate = scheduledAt ? new Date(scheduledAt) : undefined;
     const providerSettings: Record<string, ProviderSetting> = {};
     const connectionById = new Map(
@@ -296,15 +311,15 @@ const actions: PostActions = {
         socialType: target.settings.platform,
       };
     };
-    for (const target of postData.targets) {
+    for (const target of targets) {
       providerSettings[target.connectionId] = {
         socialProviderId: target.connectionId,
         type: target.settings.platform,
         settings: target.settings.values,
       } as ProviderSetting;
     }
-    const selectedSocialProviders = postData.targets.map(socialProviderFor);
-    const alternativeContent = postData.targets.flatMap((target) => {
+    const selectedSocialProviders = targets.map(socialProviderFor);
+    const alternativeContent = targets.flatMap((target) => {
       const group = groupById.get(target.groupId);
       if (!group || group.id === defaultGroup?.id) {
         return [];
@@ -322,6 +337,14 @@ const actions: PostActions = {
       ];
     });
     setState({
+      draftVersion: postData.draftVersion,
+      selectedPublicationStatus: postData.status,
+      publicationStarted: postData.targets.some(
+        (target) =>
+          (target.attempts ?? 0) > 0 ||
+          target.status === "published" ||
+          target.status === "publishing"
+      ),
       post: {
         id: postData.id,
         content: hydrateGroup(defaultGroup, "DEFAULT"),

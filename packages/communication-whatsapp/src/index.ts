@@ -26,7 +26,9 @@ export interface WhatsAppProviderConfig {
 }
 
 export interface WhatsAppProviderOptions {
-  readonly fetch?: typeof globalThis.fetch;
+  readonly fetch?: (
+    ...args: Parameters<typeof globalThis.fetch>
+  ) => ReturnType<typeof globalThis.fetch>;
 }
 
 export interface WhatsAppMediaMetadata {

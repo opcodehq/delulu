@@ -1,5 +1,5 @@
 import { Api } from "@delulu/contracts";
-import { CurrentAuth, emptyPooledUsage } from "@delulu/core";
+import { CurrentAuth } from "@delulu/core";
 import {
   AgentRuntimeProvider,
   AnalyticsService,
@@ -13,8 +13,8 @@ import {
   WorkspaceAccessService,
 } from "@delulu/services";
 import { DateTime, Effect, Layer } from "effect";
-import { HttpApiBuilder } from "effect/unstable/httpapi";
-import { SqlClient } from "effect/unstable/sql";
+import { HttpApiBuilder } from "effect/http-api";
+import { SqlClient } from "effect/sql";
 import { AuthenticationLive } from "./auth-middleware";
 
 /** `GET /health` — liveness plus a `SELECT 1` database probe. */
@@ -118,14 +118,7 @@ export const MeHandlers = HttpApiBuilder.group(
             yield* Effect.all([
               setup.status(access.workspaceId, auth.userId),
               analytics.operational(access.workspaceId),
-              billing.usage(access.billingOwnerUserId).pipe(
-                Effect.catchTag("NotFoundError", () =>
-                  Effect.succeed({
-                    billingOwnerUserId: access.billingOwnerUserId,
-                    usage: emptyPooledUsage(),
-                  })
-                )
-              ),
+              billing.workspaceUsage(access.workspaceId),
               sql<{
                 accountCount: string;
                 expiringSoon: string;

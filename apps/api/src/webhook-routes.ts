@@ -8,7 +8,7 @@ import {
   WebhookIngressService,
 } from "@delulu/services";
 import { Effect, Predicate } from "effect";
-import { HttpRouter, HttpServerResponse } from "effect/unstable/http";
+import { HttpRouter, HttpServerResponse } from "effect/http";
 
 const header = (
   request: { readonly headers: unknown },

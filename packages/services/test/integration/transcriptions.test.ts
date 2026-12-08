@@ -1,3 +1,4 @@
+import { makePostgresTypes } from "@delulu/db/postgres-types";
 import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Layer, Redacted } from "effect";
 import { describe, expect, it } from "vitest";
@@ -6,6 +7,7 @@ import { TranscriptionService } from "../../src/transcriptions";
 import { provisionPaidSubscription } from "./paid-subscription";
 
 const Pg = PgClient.layer({
+  types: makePostgresTypes(),
   url: Redacted.make(
     process.env.DATABASE_URL ?? "postgres://delulu:delulu@localhost:5432/delulu"
   ),

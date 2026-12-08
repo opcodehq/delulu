@@ -5,11 +5,7 @@ import {
   WorkspaceRole,
 } from "@delulu/core";
 import { Schema } from "effect";
-import {
-  HttpApiEndpoint,
-  HttpApiGroup,
-  OpenApi,
-} from "effect/unstable/httpapi";
+import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api";
 import {
   ConflictErrorResponse,
   ForbiddenErrorResponse,
@@ -41,6 +37,8 @@ export const MediaRefInput = Schema.Struct({
 });
 export const PostSegmentInput = Schema.Struct({
   text: Schema.String,
+  title: Schema.optional(Schema.String),
+  tags: Schema.optional(Schema.Array(Schema.String)),
   media: Schema.Array(MediaRefInput),
   delayMinutes: Schema.optional(Schema.Number),
 });
@@ -56,6 +54,8 @@ export const PostTargetInput = Schema.Struct({
   scheduledAt: Schema.NullOr(Schema.String),
 });
 export const PostWrite = Schema.Struct({
+  expectedDraftVersion: Schema.optional(Schema.Number),
+  replaceSelectedRevision: Schema.optional(Schema.Boolean),
   groups: Schema.Array(PostGroupInput),
   targets: Schema.Array(PostTargetInput),
   intent: Schema.optional(
@@ -67,6 +67,7 @@ export const PostWrite = Schema.Struct({
 });
 
 export const TargetView = Schema.Struct({
+  revisionId: Schema.optional(Schema.NullOr(Schema.String)),
   id: Schema.String,
   connectionId: Schema.String,
   groupId: Schema.String,
@@ -80,6 +81,12 @@ export const TargetView = Schema.Struct({
   attempts: Schema.Number,
 });
 export const PostView = Schema.Struct({
+  draftVersion: Schema.optional(Schema.Number),
+  draftRevisionId: Schema.optional(Schema.NullOr(Schema.String)),
+  selectedRevisionId: Schema.optional(Schema.NullOr(Schema.String)),
+  hasUnselectedChanges: Schema.optional(Schema.Boolean),
+  selectedGroups: Schema.optional(Schema.Array(PostGroupInput)),
+  draftTargets: Schema.optional(Schema.Array(PostTargetInput)),
   id: Schema.String,
   workspaceId: Schema.String,
   status: Schema.Literals([
@@ -190,6 +197,7 @@ export const PostsGroup = HttpApiGroup.make("posts")
   .annotate(OpenApi.Title, "Posts");
 
 export const ReviewView = Schema.Struct({
+  revisionId: Schema.optional(Schema.NullOr(Schema.String)),
   id: Schema.String,
   postId: Schema.String,
   status: Schema.Literals(["pending", "approved", "rejected"]),
@@ -205,11 +213,16 @@ export const ReviewAction = Schema.Union([
   }),
   Schema.Struct({
     action: Schema.Literal("approve"),
+    expectedRevisionId: Schema.optional(Schema.String),
     comment: Schema.optional(Schema.String),
     missedSlot: Schema.optional(Schema.Literals(["publish_now", "reschedule"])),
     scheduledAt: Schema.optional(Schema.String),
   }),
-  Schema.Struct({ action: Schema.Literal("reject"), reason: Schema.String }),
+  Schema.Struct({
+    action: Schema.Literal("reject"),
+    expectedRevisionId: Schema.optional(Schema.String),
+    reason: Schema.String,
+  }),
   Schema.Struct({ action: Schema.Literal("withdraw") }),
   Schema.Struct({ action: Schema.Literal("comment"), comment: Schema.String }),
 ]);
@@ -301,6 +314,7 @@ export const MediaGroups = HttpApiGroup.make("media")
         Schema.Struct({
           filename: Schema.String,
           contentType: Schema.String,
+          sizeBytes: Schema.optional(Schema.Number),
           width: Schema.optional(Schema.Number),
           height: Schema.optional(Schema.Number),
           durationSeconds: Schema.optional(Schema.Number),
@@ -313,6 +327,10 @@ export const MediaGroups = HttpApiGroup.make("media")
           mediaId: Schema.String,
           bucketKey: Schema.String,
           uploadUrl: Schema.String,
+          uploadHeaders: Schema.optional(
+            Schema.Record(Schema.String, Schema.String)
+          ),
+          expiresAt: Schema.optional(Schema.String),
         })
       ),
       error: domainErrors,
@@ -438,7 +456,7 @@ export const WorkspaceView = Schema.Struct({
   name: Schema.String,
   slug: Schema.NullOr(Schema.String),
   isPersonal: Schema.Boolean,
-  billingOwnerUserId: Schema.String,
+  billingOwnerUserId: Schema.NullOr(Schema.String),
   /** Whether post share links may be opened by anyone, not only members. */
   publicShareLinks: Schema.Boolean,
 });

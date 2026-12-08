@@ -3,7 +3,7 @@ import {
   type WebhookProvider,
 } from "@delulu/core/domain/webhook-delivery";
 import { Context, Effect, Layer } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 
 export type DeliveryClaim =
   | { readonly _tag: "Acquired"; readonly deliveryId: string }

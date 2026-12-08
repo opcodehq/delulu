@@ -8,7 +8,7 @@ import type { ConnectionView, PostView } from "@/shared/workspace-views";
 
 /** First non-empty segment of text across all groups. */
 export function getPostExcerpt(post: PostView): string {
-  const text = post.groups
+  const text = (post.selectedGroups ?? post.groups)
     .flatMap((group) => group.segments)
     .find((segment) => segment.text.trim())?.text;
   return text?.trim() || "Untitled post";
@@ -16,7 +16,7 @@ export function getPostExcerpt(post: PostView): string {
 
 /** First media reference id (for a preview thumbnail), if any. */
 export function getPostFirstMediaId(post: PostView): string | undefined {
-  for (const group of post.groups) {
+  for (const group of post.selectedGroups ?? post.groups) {
     for (const segment of group.segments) {
       if (segment.media.length > 0) {
         return segment.media[0]?.id;

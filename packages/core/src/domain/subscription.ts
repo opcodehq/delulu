@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import { Model } from "effect/unstable/schema";
+import { Model } from "effect/schema";
 import { SubscriptionId, UserId } from "../kernel/ids";
 import {
   BigIntValue,
@@ -10,7 +10,7 @@ import {
 
 export class Subscription extends Model.Class<Subscription>("Subscription")({
   ...entityFields(SubscriptionId),
-  billingOwnerUserId: UserId,
+  billingOwnerUserId: Schema.NullOr(UserId),
   providerCustomerId: Schema.NullOr(Schema.String),
   providerSubscriptionId: Schema.NullOr(Schema.String),
   plan: Schema.String,
@@ -23,7 +23,7 @@ export class Subscription extends Model.Class<Subscription>("Subscription")({
   dmsSkipped: BigIntValue,
   transcriptionsUsed: BigIntValue,
 }) {}
-export class SubscriptionError extends Schema.TaggedErrorClass<SubscriptionError>()(
+export class SubscriptionError extends Schema.TaggedError<SubscriptionError>()(
   "SubscriptionError",
   domainErrorFields
 ) {}

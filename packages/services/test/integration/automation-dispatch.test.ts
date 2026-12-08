@@ -1,6 +1,7 @@
+import { makePostgresTypes } from "@delulu/db/postgres-types";
 import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Layer, Redacted } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { describe, expect, it } from "vitest";
 import { DeploymentConfig } from "../../src/deployment";
 import {
@@ -10,9 +11,14 @@ import {
 } from "../../src/dm-dispatch";
 import { EntitlementPolicy } from "../../src/entitlements";
 import { IdentityService } from "../../src/identity";
+import { QuotaGuard } from "../../src/quota";
+import { PooledQuotaReservations } from "../../src/quota-reservations";
+import { requestFingerprint } from "../../src/request-fingerprint";
 import { provisionPaidSubscription } from "./paid-subscription";
+import { productTestAuthConfig, productTestJobs } from "./product-policy";
 
 const Pg = PgClient.layer({
+  types: makePostgresTypes(),
   url: Redacted.make(
     process.env.DATABASE_URL ?? "postgres://delulu:delulu@localhost:5432/delulu"
   ),
@@ -36,7 +42,14 @@ const layerFor = (send: ProviderDmService["Type"]["send"]) => {
       })
     )
   );
+  const Reservations = PooledQuotaReservations.layer.pipe(
+    Layer.provide([productTestAuthConfig, productTestJobs])
+  );
+  const Quota = QuotaGuard.layer.pipe(
+    Layer.provide([productTestAuthConfig, Entitlements, Reservations])
+  );
   const Dispatch = DmDispatchService.layer.pipe(
+    Layer.provide([Quota, Reservations]),
     Layer.provide(Provider),
     Layer.provide(Entitlements)
   );
@@ -140,5 +153,145 @@ describe("automation DM dispatch", () => {
       sent: expectedSent,
       reserved: "0",
     });
+  });
+});
+
+describe("durable DM capacity and request identity", () => {
+  it("allows one actual provider call for concurrent duplicate deliveries", async () => {
+    let calls = 0;
+    const layer = layerFor(() =>
+      Effect.gen(function* () {
+        calls++;
+        yield* Effect.sleep("20 millis");
+        return { messageId: "confirmed" };
+      })
+    );
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const input = yield* seededInput;
+        const dispatch = yield* DmDispatchService;
+        const outcomes = yield* Effect.all(
+          Array.from({ length: 8 }, () =>
+            dispatch.sendOnce(input).pipe(Effect.result)
+          ),
+          { concurrency: "unbounded" }
+        );
+        expect(
+          outcomes.some(
+            (r) => r._tag === "Success" && r.success._tag === "Sent"
+          )
+        ).toBe(true);
+        expect(calls).toBe(1);
+      }).pipe(Effect.provide(layer))
+    );
+  });
+  it("never resends a stale claimed delivery and settles its held capacity once", async () => {
+    let calls = 0;
+    const layer = layerFor(() => {
+      calls++;
+      return Effect.succeed({ messageId: "unexpected" });
+    });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const input = yield* seededInput;
+        const dispatch = yield* DmDispatchService;
+        const sql = yield* SqlClient.SqlClient;
+        const workspace = (yield* sql<{
+          workspaceId: string;
+        }>`SELECT workspace_id FROM automations WHERE id=${input.automationId}`)[0]!
+          .workspaceId;
+        const id = crypto.randomUUID();
+        const fingerprint = yield* requestFingerprint({
+          connectionId: input.connectionId,
+          recipientId: input.recipientId,
+          message: input.message,
+          buttons: input.buttons,
+        });
+        yield* sql`INSERT INTO quota_reservations(id,workspace_id,billing_owner_user_id,resource,amount,idempotency_key,expires_at,billing_period_start,hold_until_settled)
+        VALUES(${id},${workspace},${input.billingOwnerUserId},'dmsSent',1,${crypto.randomUUID()},now()-interval '1 day',date_trunc('month',now()),true)`;
+        yield* sql`INSERT INTO automation_dm_dispatches(provider,event_id,automation_id,platform_user_id,step_id,status,request_fingerprint,quota_reservation_id,updated_at)
+        VALUES(${input.provider},${input.eventId},${input.automationId},${input.recipientId},${input.stepId},'reserved',${fingerprint},${id},now()-interval '1 hour')`;
+        expect((yield* dispatch.sendOnce(input))._tag).toBe("Duplicate");
+        expect((yield* dispatch.sendOnce(input))._tag).toBe("Duplicate");
+        expect(calls).toBe(0);
+        expect(
+          (yield* sql<{
+            status: string;
+            sent: string;
+            reserved: string;
+          }>`SELECT d.status,s.dms_sent::text AS sent,s.dms_reserved::text AS reserved FROM automation_dm_dispatches d JOIN quota_reservations r ON r.id=d.quota_reservation_id JOIN subscriptions s ON s.billing_account_id=r.billing_account_id WHERE r.id=${id}`)[0]
+        ).toEqual({ status: "ambiguous", sent: "1", reserved: "0" });
+        expect(
+          (yield* dispatch
+            .sendOnce({ ...input, message: "changed" })
+            .pipe(Effect.flip)).retryable
+        ).toBe(false);
+      }).pipe(Effect.provide(layer))
+    );
+  });
+  it("counts legacy in-flight deliveries while admitting a new request", async () => {
+    let calls = 0;
+    const layer = layerFor(() => {
+      calls++;
+      return Effect.succeed({ messageId: "unexpected" });
+    });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const input = yield* seededInput;
+        const dispatch = yield* DmDispatchService;
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE subscriptions SET dms_sent=1099,dms_sent_period_start=date_trunc('month',now()) WHERE billing_owner_user_id=${input.billingOwnerUserId}`;
+        yield* sql`INSERT INTO automation_dm_dispatches(provider,event_id,automation_id,platform_user_id,step_id,status) VALUES(${input.provider},${input.eventId},${input.automationId},${input.recipientId},${input.stepId},'reserved')`;
+        expect(
+          (yield* dispatch.sendOnce({ ...input, eventId: crypto.randomUUID() }))
+            ._tag
+        ).toBe("Skipped");
+        expect(calls).toBe(0);
+      }).pipe(Effect.provide(layer))
+    );
+  });
+  it("retries a confirmed unsent attempt without charging it and binds the request payload", async () => {
+    const keys: string[] = [];
+    const layer = layerFor((input) => {
+      keys.push(input.idempotencyKey);
+      return keys.length === 1
+        ? Effect.fail(
+            new ProviderDmError({
+              message: "not sent",
+              deliveryState: "not_sent",
+              retryable: true,
+            })
+          )
+        : Effect.succeed({ messageId: "confirmed" });
+    });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const input = yield* seededInput;
+        const dispatch = yield* DmDispatchService;
+        const sql = yield* SqlClient.SqlClient;
+        expect((yield* dispatch.sendOnce(input).pipe(Effect.result))._tag).toBe(
+          "Failure"
+        );
+        expect(
+          (yield* dispatch
+            .sendOnce({ ...input, message: "different" })
+            .pipe(Effect.flip)).retryable
+        ).toBe(false);
+        expect((yield* dispatch.sendOnce(input))._tag).toBe("Sent");
+        expect(keys).toHaveLength(2);
+        expect(keys[0]).toBe(keys[1]);
+        expect(
+          (yield* sql<{
+            status: string;
+            count: string;
+          }>`SELECT r.status,count(*)::text AS count FROM quota_reservations r JOIN workspaces w ON w.id=r.workspace_id WHERE w.billing_owner_user_id=${input.billingOwnerUserId} GROUP BY r.status ORDER BY r.status`).map(
+            (r) => [r.status, r.count]
+          )
+        ).toEqual([
+          ["committed", "1"],
+          ["released", "1"],
+        ]);
+      }).pipe(Effect.provide(layer))
+    );
   });
 });

@@ -22,3 +22,15 @@ configuration; webhook messages must use the planned durable ingress instead.
 The shared WhatsApp POST route returns 503 until that ingress is implemented.
 Use `/live` for process liveness; `/health` retains the existing database
 readiness probe and response contract in both environments.
+
+
+Article publishing is opt-in on hosted deployments: `DELULU_ARTICLE_PUBLISHING_ENABLED=true`
+enables the article/CMS routes after account funding, quota and lifecycle migrations
+are deployed and verified together. It defaults to false. Self-hosted deployments
+retain their existing article availability. Enabling this flag does not bypass
+workspace authorization, funded account entitlement or account quota checks.
+
+The guarded media upload protocol requires declared byte sizes and returned signed
+headers. Release the coordinated frontend and client versions before enforcing the
+new server command. Missing sizes return 422 with an update/refresh instruction;
+old pending uploads must be restarted. Ready legacy assets remain readable.

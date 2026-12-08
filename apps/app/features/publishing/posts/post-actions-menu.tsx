@@ -47,6 +47,7 @@ import { useAppRouter as useRouter } from "@/shell/navigation/route-transition";
 import { useApiClient } from "@/shell/providers/api-client";
 import { useWorkspaceSelection } from "@/shell/providers/workspace";
 import { useMutationAtom } from "@/shell/state/resources";
+import { usePermissions } from "@/shell/use-permissions";
 
 interface PostActionsMenuProps {
   post: PostView;
@@ -62,6 +63,7 @@ export function PostActionsMenu({
   trigger,
 }: PostActionsMenuProps) {
   const router = useRouter();
+  const { canCreate } = usePermissions();
   const { workspaceId } = useWorkspaceSelection();
   const { resources } = useApiClient();
   const analytics = useAnalytics();
@@ -84,16 +86,26 @@ export function PostActionsMenu({
     post.status === "partially_failed" ||
     post.targets.some((target) => target.status === "failed");
   const canPublish =
-    hasTargets && (post.status === "draft" || post.status === "scheduled");
+    canCreate &&
+    hasTargets &&
+    !post.hasUnselectedChanges &&
+    (post.status === "draft" || post.status === "scheduled");
   const canSchedule =
-    hasTargets && (post.status === "draft" || post.status === "scheduled");
+    canCreate &&
+    hasTargets &&
+    !post.hasUnselectedChanges &&
+    (post.status === "draft" || post.status === "scheduled");
 
   const buildPayload = (scheduledAt: string | null) => ({
-    groups: post.groups.map((group) => ({
+    expectedDraftVersion: post.draftVersion,
+    replaceSelectedRevision: true,
+    groups: (post.selectedGroups ?? post.groups).map((group) => ({
       id: group.id,
       isDefault: group.isDefault,
       segments: group.segments.map((segment) => ({
         text: segment.text,
+        title: segment.title,
+        tags: segment.tags,
         media: segment.media.map((ref) => ({ ...ref })),
         ...(segment.delayMinutes === undefined
           ? {}
@@ -110,6 +122,9 @@ export function PostActionsMenu({
   });
 
   const handlePublishNow = async () => {
+    if (!canCreate) {
+      return;
+    }
     try {
       await update.mutateAsync(buildPayload(new Date().toISOString()));
       toast.success("Post queued to publish now");
@@ -121,6 +136,9 @@ export function PostActionsMenu({
   };
 
   const handleSchedule = async () => {
+    if (!canCreate) {
+      return;
+    }
     if (!scheduleDate) {
       return;
     }
@@ -136,6 +154,9 @@ export function PostActionsMenu({
   };
 
   const handleRetry = async () => {
+    if (!canCreate) {
+      return;
+    }
     try {
       const failed = post.targets.filter(
         (target) => target.status === "failed"
@@ -151,6 +172,9 @@ export function PostActionsMenu({
   };
 
   const handleDelete = async () => {
+    if (!canCreate) {
+      return;
+    }
     try {
       await remove.mutateAsync(post.id);
       analytics.capture(POST_DELETED, {
@@ -165,6 +189,10 @@ export function PostActionsMenu({
       });
     }
   };
+
+  if (!(canCreate || onPreview)) {
+    return null;
+  }
 
   return (
     <>
@@ -188,15 +216,19 @@ export function PostActionsMenu({
               Preview
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem onSelect={() => router.push(`/post/${post.id}`)}>
-            <Icon icon={PencilEdit02Icon} size={16} />
-            Edit
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => setShareOpen(true)}>
-            <Icon icon={Share08Icon} size={16} />
-            Share preview
-          </DropdownMenuItem>
-          {hasFailedTargets && (
+          {canCreate && (
+            <DropdownMenuItem onSelect={() => router.push(`/post/${post.id}`)}>
+              <Icon icon={PencilEdit02Icon} size={16} />
+              Edit
+            </DropdownMenuItem>
+          )}
+          {canCreate && (
+            <DropdownMenuItem onSelect={() => setShareOpen(true)}>
+              <Icon icon={Share08Icon} size={16} />
+              Share preview
+            </DropdownMenuItem>
+          )}
+          {canCreate && hasFailedTargets && (
             <DropdownMenuItem
               disabled={retry.isPending}
               onSelect={(event) => {
@@ -231,18 +263,22 @@ export function PostActionsMenu({
               {post.status === "scheduled" ? "Reschedule…" : "Schedule…"}
             </DropdownMenuItem>
           )}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            onSelect={() => setDeleteOpen(true)}
-            variant="destructive"
-          >
-            <Icon icon={Delete02Icon} size={16} />
-            Delete
-          </DropdownMenuItem>
+          {canCreate && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onSelect={() => setDeleteOpen(true)}
+                variant="destructive"
+              >
+                <Icon icon={Delete02Icon} size={16} />
+                Delete
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <Dialog onOpenChange={setScheduleOpen} open={scheduleOpen}>
+      <Dialog onOpenChange={setScheduleOpen} open={scheduleOpen && canCreate}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
@@ -268,11 +304,11 @@ export function PostActionsMenu({
 
       <ShareDialog
         onOpenChange={setShareOpen}
-        open={shareOpen}
+        open={shareOpen && canCreate}
         postId={post.id}
       />
 
-      <AlertDialog onOpenChange={setDeleteOpen} open={deleteOpen}>
+      <AlertDialog onOpenChange={setDeleteOpen} open={deleteOpen && canCreate}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete this post?</AlertDialogTitle>

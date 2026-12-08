@@ -1,7 +1,7 @@
 import { ValidationError } from "@delulu/contracts";
 import DodoPayments from "dodopayments";
 import { Config, Context, Effect, Layer } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 
 export class TranscriptionCheckoutConfig extends Context.Service<
   TranscriptionCheckoutConfig,
@@ -14,12 +14,12 @@ export class TranscriptionCheckoutConfig extends Context.Service<
   static readonly layer = Layer.effect(
     TranscriptionCheckoutConfig,
     Effect.gen(function* () {
-      const apiKey = yield* Config.string("DODO_PAYMENTS_API_KEY");
-      const environment = yield* Config.literals(
+      const apiKey = yield* Config.String("DODO_PAYMENTS_API_KEY");
+      const environment = yield* Config.Literals(
         ["test_mode", "live_mode"],
         "DODO_PAYMENTS_ENVIRONMENT"
       ).pipe(Config.withDefault("test_mode"));
-      const returnUrl = yield* Config.string("APP_BASE_URL").pipe(
+      const returnUrl = yield* Config.String("APP_BASE_URL").pipe(
         Config.withDefault("http://localhost:3000")
       );
       return TranscriptionCheckoutConfig.of({ apiKey, environment, returnUrl });

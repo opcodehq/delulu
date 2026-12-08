@@ -2,6 +2,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
+import { fixturePort } from "./fixture-origin";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = path.resolve(here, "../..");
@@ -14,6 +15,11 @@ export default defineConfig({
     host: "127.0.0.1",
     port: 4173,
     fs: { allow: [path.resolve(app, "../..")] },
+  },
+  preview: {
+    host: "127.0.0.1",
+    port: fixturePort,
+    strictPort: true,
   },
   build: {
     outDir: path.resolve(app, ".cache/browser-build"),

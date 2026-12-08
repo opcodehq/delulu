@@ -1,13 +1,19 @@
 import { Schema } from "effect";
-import { Model } from "effect/unstable/schema";
+import { Model } from "effect/schema";
 import { MediaId, PostGroupId } from "../kernel/ids";
 
 export const MediaRef = Schema.Struct({
   id: MediaId,
   altText: Schema.optional(Schema.String),
+  thumbnailMediaId: Schema.optional(MediaId),
+  thumbnailTimestamp: Schema.optional(
+    Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))
+  ),
 });
 export const PostSegment = Schema.Struct({
   text: Schema.String,
+  title: Schema.optional(Schema.String),
+  tags: Schema.optional(Schema.Array(Schema.String)),
   media: Schema.Array(MediaRef),
   delayMinutes: Schema.optional(
     Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))

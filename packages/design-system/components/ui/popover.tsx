@@ -1,5 +1,7 @@
 "use client"
 
+import { usePortalContainer } from "../../providers/portal-container"
+
 import * as React from "react"
 import * as PopoverPrimitive from "@radix-ui/react-popover"
 
@@ -23,8 +25,9 @@ function PopoverContent({
   sideOffset = 4,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Content>) {
+  const inheritedContainer = usePortalContainer()
   return (
-    <PopoverPrimitive.Portal>
+    <PopoverPrimitive.Portal container={inheritedContainer}>
       <PopoverPrimitive.Content
         data-slot="popover-content"
         align={align}

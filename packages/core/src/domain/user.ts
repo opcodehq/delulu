@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import { Model } from "effect/unstable/schema";
+import { Model } from "effect/schema";
 import { UserId } from "../kernel/ids";
 import {
   BigIntValue,
@@ -21,7 +21,7 @@ export class User extends Model.Class<User>("User")({
   transcriptionsUsed: BigIntValue,
   transcriptionsPeriodStart: Schema.NullOr(Schema.DateTimeUtcFromDate),
 }) {}
-export class UserError extends Schema.TaggedErrorClass<UserError>()(
+export class UserError extends Schema.TaggedError<UserError>()(
   "UserError",
   domainErrorFields
 ) {}

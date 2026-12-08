@@ -1,6 +1,6 @@
 import type { TokenCipher } from "@delulu/core";
 import { Data, Effect } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { OUTPUT_DIR } from "../config";
 import { readManifest } from "../manifest";
 import { readSnapshot } from "../snapshot/reader";

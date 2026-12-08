@@ -6,7 +6,7 @@ import {
   WorkspaceRole,
 } from "@delulu/core";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
-import { SqlClient, SqlSchema } from "effect/unstable/sql";
+import { SqlClient, SqlSchema } from "effect/sql";
 import { hashApiKey, parseApiKey } from "./api-key-format";
 import { timingSafeEqual } from "./crypto";
 
@@ -57,7 +57,7 @@ export class ApiKeyVerifier extends Context.Service<
         execute: (prefix) =>
           sql`SELECT k.id, k.workspace_id, k.key_hash, k.role, k.scopes, k.revoked_at, k.expires_at, m.user_id AS created_by_user_id
               FROM api_keys k
-              JOIN workspace_members m ON m.id = k.created_by_member_id
+              JOIN live_workspace_members m ON m.id = k.created_by_member_id
               WHERE k.key_prefix = ${prefix}`,
       });
 

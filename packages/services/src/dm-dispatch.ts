@@ -1,10 +1,15 @@
 import type { AutomationButton, AutomationId } from "@delulu/core";
-import { getPlanLimits } from "@delulu/payments/plans";
 import { Context, Effect, Layer, Schema } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { EntitlementPolicy } from "./entitlements";
+import { QuotaGuard } from "./quota";
+import { PooledQuotaReservations } from "./quota-reservations";
+import {
+  canonicalRequestJson,
+  requestFingerprint,
+} from "./request-fingerprint";
 
-export class ProviderDmError extends Schema.TaggedErrorClass<ProviderDmError>()(
+export class ProviderDmError extends Schema.TaggedError<ProviderDmError>()(
   "ProviderDmError",
   {
     message: Schema.String,
@@ -12,7 +17,7 @@ export class ProviderDmError extends Schema.TaggedErrorClass<ProviderDmError>()(
     deliveryState: Schema.Literals(["not_sent", "unknown"]),
   }
 ) {}
-export class DmDispatchError extends Schema.TaggedErrorClass<DmDispatchError>()(
+export class DmDispatchError extends Schema.TaggedError<DmDispatchError>()(
   "DmDispatchError",
   { message: Schema.String, retryable: Schema.Boolean }
 ) {}
@@ -54,7 +59,11 @@ export type SendDmOnceResult =
   | { readonly _tag: "Duplicate" };
 
 type Reservation =
-  | { readonly _tag: "Reserved"; readonly billingOwnerUserId: string }
+  | {
+      readonly _tag: "Reserved";
+      readonly accountId: string;
+      readonly reservationId: string | null;
+    }
   | { readonly _tag: "Skipped" }
   | { readonly _tag: "Duplicate" };
 
@@ -75,144 +84,168 @@ export class DmDispatchService extends Context.Service<
       const sql = yield* SqlClient.SqlClient;
       const provider = yield* ProviderDmService;
       const entitlements = yield* EntitlementPolicy;
+      const quota = yield* QuotaGuard;
+      const reservations = yield* PooledQuotaReservations;
       const persistenceError = (message = "Unable to reserve DM delivery") =>
         new DmDispatchError({ message, retryable: true });
-
+      const refreshReserved = (
+        accountId: string
+      ) => sql`UPDATE subscriptions SET dms_reserved = (
+      SELECT COALESCE(sum(amount),0) FROM quota_reservations WHERE billing_account_id = ${accountId} AND resource = 'dmsSent' AND status = 'pending' AND (hold_until_settled OR expires_at > now()) AND billing_period_start = date_trunc('month',now())
+    ) WHERE billing_account_id = ${accountId}`;
       const reserve = Effect.fn("DmDispatchService.reserve")(function* (
         input: SendDmOnceInput
       ): Effect.fn.Return<Reservation, DmDispatchError> {
+        const fingerprint = yield* requestFingerprint({
+          connectionId: input.connectionId,
+          recipientId: input.recipientId,
+          recipientCommentId: input.recipientCommentId,
+          message: input.message,
+          buttons: input.buttons,
+        });
         return yield* sql
           .withTransaction(
             Effect.gen(function* () {
-              const claimed = yield* sql<{ status: string }>`
-                INSERT INTO automation_dm_dispatches
-                  (provider, event_id, automation_id, platform_user_id, step_id, status)
-                VALUES
-                  (${input.provider}, ${input.eventId}, ${input.automationId}, ${input.recipientId}, ${input.stepId}, 'reserved')
-                ON CONFLICT (provider, event_id, automation_id, platform_user_id, step_id)
-                DO UPDATE SET status = 'reserved', error = NULL, failure_state = NULL
-                WHERE (automation_dm_dispatches.status = 'failed'
-                    AND automation_dm_dispatches.failure_state = 'not_sent')
-                  OR (automation_dm_dispatches.status = 'reserved'
-                    AND automation_dm_dispatches.updated_at < now() - interval '5 minutes')
-                RETURNING status`;
-              if (!claimed[0]) {
-                const existing = yield* sql<{ status: string }>`SELECT status
-                  FROM automation_dm_dispatches
-                  WHERE provider = ${input.provider} AND event_id = ${input.eventId}
-                    AND automation_id = ${input.automationId}
-                    AND platform_user_id = ${input.recipientId}
-                    AND step_id = ${input.stepId}`;
-                if (existing[0]?.status === "reserved") {
-                  return yield* new DmDispatchError({
-                    message: "DM delivery is already in progress",
-                    retryable: true,
-                  });
+              const automations = yield* sql<{
+                workspaceId: string;
+              }>`SELECT a.workspace_id FROM automations a JOIN active_connections c ON c.id = a.connection_id AND c.workspace_id = a.workspace_id WHERE a.id = ${input.automationId} AND a.connection_id = ${input.connectionId} AND a.enabled = true`;
+              if (!automations[0]) {
+                return yield* new DmDispatchError({
+                  message: "Automation or connection is unavailable",
+                  retryable: false,
+                });
+              }
+              const workspaceId = automations[0].workspaceId;
+              const account = yield* quota.lock(workspaceId);
+              const community = yield* entitlements.isCommunity;
+              if (!community) {
+                yield* quota.requireActive(workspaceId);
+              }
+              const rows = yield* sql<{
+                status: string;
+                failureState: string | null;
+                updatedAt: Date;
+                createdAt: Date;
+                requestFingerprint: string | null;
+                quotaReservationId: string | null;
+              }>`SELECT status, failure_state, updated_at, created_at, request_fingerprint, quota_reservation_id FROM automation_dm_dispatches WHERE provider = ${input.provider} AND event_id = ${input.eventId} AND automation_id = ${input.automationId} AND platform_user_id = ${input.recipientId} AND step_id = ${input.stepId} FOR UPDATE`;
+              const prior = rows[0];
+              if (
+                prior?.requestFingerprint &&
+                prior.requestFingerprint !== fingerprint
+              ) {
+                return yield* new DmDispatchError({
+                  message:
+                    "This delivery request was already used with different content",
+                  retryable: false,
+                });
+              }
+              if (prior?.status === "reserved") {
+                if (prior.updatedAt.getTime() > Date.now() - 300_000) {
+                  return yield* persistenceError(
+                    "DM delivery is already in progress"
+                  );
+                }
+                if (prior.quotaReservationId) {
+                  yield* reservations.commit(prior.quotaReservationId);
+                } else if (!community) {
+                  yield* sql`UPDATE subscriptions SET dms_sent = dms_sent + CASE WHEN ${prior.createdAt} >= date_trunc('month',now()) THEN 1 ELSE 0 END, dms_reserved = GREATEST(0,dms_reserved - 1) WHERE billing_account_id = ${account.accountId}`;
+                }
+                yield* sql`UPDATE automation_dm_dispatches SET status = 'ambiguous', failure_state = 'unknown', error = 'The previous delivery has no confirmed outcome; it will not be sent again automatically' WHERE provider = ${input.provider} AND event_id = ${input.eventId} AND automation_id = ${input.automationId} AND platform_user_id = ${input.recipientId} AND step_id = ${input.stepId}`;
+                if (!community) {
+                  yield* refreshReserved(account.accountId);
                 }
                 return { _tag: "Duplicate" } as const;
               }
-
-              const community = yield* entitlements.isCommunity;
-              const rows = community
-                ? yield* sql<{
-                    billingOwnerUserId: string;
-                    plan: string | null;
-                  }>`SELECT w.billing_owner_user_id, NULL::text AS plan
-                  FROM automations a
-                  JOIN workspaces w ON w.id = a.workspace_id
-                  WHERE a.id = ${input.automationId}`
-                : yield* sql<{
-                    billingOwnerUserId: string;
-                    plan: string;
-                  }>`SELECT w.billing_owner_user_id, s.plan
-                  FROM automations a
-                  JOIN workspaces w ON w.id = a.workspace_id
-                  JOIN subscriptions s ON s.billing_owner_user_id = w.billing_owner_user_id
-                  WHERE a.id = ${input.automationId}
-                  FOR UPDATE OF s`;
-              const quota = rows[0];
-              if (!quota) {
-                return yield* persistenceError(
-                  "Automation quota owner is missing"
-                );
+              if (
+                prior &&
+                !(
+                  prior.status === "failed" && prior.failureState === "not_sent"
+                )
+              ) {
+                return { _tag: "Duplicate" } as const;
               }
-
-              if (community) {
-                return {
-                  _tag: "Reserved",
-                  billingOwnerUserId: quota.billingOwnerUserId,
-                } as const;
+              let reservationId: string | null = null;
+              if (!community) {
+                const reservation = yield* reservations
+                  .reserve({
+                    id: crypto.randomUUID(),
+                    workspaceId,
+                    resource: "dmsSent",
+                    amount: 1,
+                    idempotencyKey: `dm:${crypto.randomUUID()}`,
+                    holdUntilSettled: true,
+                    scheduleExpiry: false,
+                  })
+                  .pipe(
+                    Effect.catchTag("QuotaExceededError", () =>
+                      Effect.succeed(null)
+                    )
+                  );
+                if (!reservation) {
+                  yield* sql`INSERT INTO automation_dm_dispatches(provider,event_id,automation_id,platform_user_id,step_id,status,request_fingerprint) VALUES(${input.provider},${input.eventId},${input.automationId},${input.recipientId},${input.stepId},'skipped',${fingerprint}) ON CONFLICT(provider,event_id,automation_id,platform_user_id,step_id) DO UPDATE SET status='skipped'`;
+                  yield* sql`UPDATE subscriptions SET dms_skipped = dms_skipped + 1 WHERE billing_account_id = ${account.accountId}`;
+                  return { _tag: "Skipped" } as const;
+                }
+                reservationId = reservation.id;
               }
-
-              yield* sql`UPDATE subscriptions
-                SET dms_sent = 0, dms_skipped = 0, dms_reserved = 0,
-                    dms_sent_period_start = date_trunc('month', now())
-                WHERE billing_owner_user_id = ${quota.billingOwnerUserId}
-                  AND (dms_sent_period_start IS NULL
-                    OR dms_sent_period_start < date_trunc('month', now()))`;
-              const usage = yield* sql<{ sent: string; reserved: string }>`
-                SELECT dms_sent::text AS sent, dms_reserved::text AS reserved
-                FROM subscriptions
-                WHERE billing_owner_user_id = ${quota.billingOwnerUserId}`;
-              const current =
-                Number(usage[0]?.sent ?? 0) + Number(usage[0]?.reserved ?? 0);
-              const limit = getPlanLimits(quota.plan).dmsPerMonth;
-              const softLimit = dmSoftLimit(limit);
-              if (softLimit !== -1 && current >= softLimit) {
-                yield* sql`UPDATE subscriptions SET dms_skipped = dms_skipped + 1
-                  WHERE billing_owner_user_id = ${quota.billingOwnerUserId}`;
-                yield* sql`UPDATE automation_dm_dispatches SET status = 'skipped'
-                  WHERE provider = ${input.provider} AND event_id = ${input.eventId}
-                    AND automation_id = ${input.automationId}
-                    AND platform_user_id = ${input.recipientId}
-                    AND step_id = ${input.stepId}`;
-                return { _tag: "Skipped" } as const;
+              yield* sql`INSERT INTO automation_dm_dispatches(provider,event_id,automation_id,platform_user_id,step_id,status,request_fingerprint,quota_reservation_id) VALUES(${input.provider},${input.eventId},${input.automationId},${input.recipientId},${input.stepId},'reserved',${fingerprint},${reservationId}) ON CONFLICT(provider,event_id,automation_id,platform_user_id,step_id) DO UPDATE SET status='reserved', failure_state=NULL,error=NULL,request_fingerprint=${fingerprint},quota_reservation_id=${reservationId}`;
+              if (!community) {
+                yield* refreshReserved(account.accountId);
               }
-              yield* sql`UPDATE subscriptions SET dms_reserved = dms_reserved + 1
-                WHERE billing_owner_user_id = ${quota.billingOwnerUserId}`;
               return {
                 _tag: "Reserved",
-                billingOwnerUserId: quota.billingOwnerUserId,
+                accountId: account.accountId,
+                reservationId,
               } as const;
             })
           )
-          .pipe(Effect.mapError(() => persistenceError()));
-      });
-
-      const recordFailure = Effect.fn("DmDispatchService.recordFailure")(
-        function* (
-          input: SendDmOnceInput,
-          billingOwnerUserId: string,
-          failure: ProviderDmError
-        ) {
-          yield* sql
-            .withTransaction(
-              Effect.gen(function* () {
-                yield* failure.deliveryState === "unknown"
-                  ? sql`UPDATE subscriptions
-                      SET dms_reserved = greatest(0, dms_reserved - 1),
-                          dms_sent = dms_sent + 1
-                      WHERE billing_owner_user_id = ${billingOwnerUserId}`
-                  : sql`UPDATE subscriptions
-                      SET dms_reserved = greatest(0, dms_reserved - 1)
-                      WHERE billing_owner_user_id = ${billingOwnerUserId}`;
-                yield* sql`UPDATE automation_dm_dispatches
-                  SET status = ${failure.deliveryState === "unknown" ? "ambiguous" : "failed"},
-                      failure_state = ${failure.deliveryState}, error = ${failure.message}
-                  WHERE provider = ${input.provider} AND event_id = ${input.eventId}
-                    AND automation_id = ${input.automationId}
-                    AND platform_user_id = ${input.recipientId}
-                    AND step_id = ${input.stepId}`;
-              })
+          .pipe(
+            Effect.mapError((error) =>
+              error instanceof DmDispatchError ? error : persistenceError()
             )
-            .pipe(
-              Effect.mapError(() =>
-                persistenceError("Unable to record provider failure")
+          );
+      });
+      const settle = Effect.fn("DmDispatchService.settle")(function* (
+        input: SendDmOnceInput,
+        reservation: Extract<Reservation, { _tag: "Reserved" }>,
+        result: { messageId: string } | ProviderDmError
+      ) {
+        yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              yield* sql`SELECT id FROM billing_accounts WHERE id = ${reservation.accountId} FOR UPDATE`;
+              const rows = yield* sql<{
+                status: string;
+              }>`SELECT status FROM automation_dm_dispatches WHERE provider = ${input.provider} AND event_id = ${input.eventId} AND automation_id = ${input.automationId} AND platform_user_id = ${input.recipientId} AND step_id = ${input.stepId} FOR UPDATE`;
+              if (rows[0]?.status === "sent") {
+                return;
+              }
+              const failure = result instanceof ProviderDmError ? result : null;
+              if (reservation.reservationId) {
+                if (failure?.deliveryState === "not_sent") {
+                  yield* reservations.release(reservation.reservationId);
+                } else {
+                  yield* reservations.commit(reservation.reservationId);
+                }
+                yield* refreshReserved(reservation.accountId);
+              }
+              if (failure) {
+                yield* sql`UPDATE automation_dm_dispatches SET status=${failure.deliveryState === "unknown" ? "ambiguous" : "failed"},failure_state=${failure.deliveryState},error=${failure.message} WHERE provider=${input.provider} AND event_id=${input.eventId} AND automation_id=${input.automationId} AND platform_user_id=${input.recipientId} AND step_id=${input.stepId}`;
+              } else if ("messageId" in result) {
+                yield* sql`UPDATE automation_dm_dispatches SET status='sent',provider_message_id=${result.messageId},failure_state=NULL,error=NULL WHERE provider=${input.provider} AND event_id=${input.eventId} AND automation_id=${input.automationId} AND platform_user_id=${input.recipientId} AND step_id=${input.stepId}`;
+                yield* sql`UPDATE automations SET total_triggered=total_triggered+1,total_dms_sent=total_dms_sent+1 WHERE id=${input.automationId}`;
+              }
+            })
+          )
+          .pipe(
+            Effect.mapError(() =>
+              persistenceError(
+                "The DM outcome could not be recorded; it will not be sent again automatically"
               )
-            );
-        }
-      );
-
+            )
+          );
+      });
       const sendOnce = Effect.fn("DmDispatchService.sendOnce")(function* (
         input: SendDmOnceInput
       ) {
@@ -223,50 +256,21 @@ export class DmDispatchService extends Context.Service<
         if (reservation._tag === "Skipped") {
           return { _tag: "Skipped", reason: "quota" } as const;
         }
-        const idempotencyKey = [
+        const idempotencyKey = canonicalRequestJson([
           input.provider,
           input.eventId,
           input.automationId,
           input.recipientId,
           input.stepId,
-        ].join(":");
+        ]);
         const result = yield* provider
           .send({ ...input, idempotencyKey })
           .pipe(Effect.result);
         if (result._tag === "Failure") {
-          yield* recordFailure(
-            input,
-            reservation.billingOwnerUserId,
-            result.failure
-          );
+          yield* settle(input, reservation, result.failure);
           return yield* result.failure;
         }
-        yield* sql
-          .withTransaction(
-            Effect.gen(function* () {
-              yield* sql`UPDATE subscriptions
-                SET dms_reserved = greatest(0, dms_reserved - 1),
-                    dms_sent = dms_sent + 1
-                WHERE billing_owner_user_id = ${reservation.billingOwnerUserId}`;
-              yield* sql`UPDATE automation_dm_dispatches
-                SET status = 'sent', provider_message_id = ${result.success.messageId}
-                WHERE provider = ${input.provider} AND event_id = ${input.eventId}
-                  AND automation_id = ${input.automationId}
-                  AND platform_user_id = ${input.recipientId}
-                  AND step_id = ${input.stepId}`;
-              yield* sql`UPDATE automations
-                SET total_triggered = total_triggered + 1,
-                    total_dms_sent = total_dms_sent + 1
-                WHERE id = ${input.automationId}`;
-            })
-          )
-          .pipe(
-            Effect.mapError(() =>
-              persistenceError(
-                "DM was sent but its receipt could not be recorded"
-              )
-            )
-          );
+        yield* settle(input, reservation, result.success);
         return { _tag: "Sent", messageId: result.success.messageId } as const;
       });
       return DmDispatchService.of({ sendOnce });

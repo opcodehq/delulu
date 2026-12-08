@@ -7,7 +7,7 @@ Staging and real OAuth/publishing checks run only when requested.
 
 ## Setup and commands
 
-Use Node >=22.12 and pnpm 10.8.0 from the repository root:
+Use Node >=22.19 and pnpm 10.8.0 from the repository root:
 
 ```sh
 pnpm install --frozen-lockfile
@@ -17,8 +17,13 @@ pnpm --filter app typecheck
 pnpm verify:browser
 ```
 
-The browser command builds and owns a fixture preview on **127.0.0.1:4180**;
-keep that port free. Each test gets a new browser context. Chromium is pinned
+The browser command builds and owns a fixture preview on **127.0.0.1:4180** by
+default; keep that port free. Parallel worktrees can set `DELULU_BROWSER_PORT`
+to different ports (for example, `DELULU_BROWSER_PORT=4182 pnpm verify:browser`).
+The preview, test base URL and outbound-request guard use the same local origin.
+Each run needs its own worktree/build/report directories; concurrent runs in the
+same worktree are unsupported. The server refuses to reuse an occupied port.
+Each test gets a new browser context. Chromium is pinned
 through the Playwright lockfile. On a machine with Chrome already installed,
 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/google-chrome pnpm verify:browser`
 is available; CI uses Playwright's pinned browser instead.
@@ -84,7 +89,7 @@ a replacement for this layer.
 ## Evidence and performance
 
 Open the local HTML report with
-`pnpm --filter app exec playwright show-report .cache/browser-report`.
+`pnpm --filter app exec playwright show-report testing/browser/.cache/browser-report`.
 Failed tests retain screenshots and traces under `apps/app/.cache/browser-results`.
 CI uploads both directories as `browser-verification` for 14 days, even on failure.
 For exploratory screenshots and baseline reports use gitignored `.context/`.

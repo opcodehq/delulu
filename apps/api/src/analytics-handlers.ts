@@ -2,7 +2,7 @@ import { Api } from "@delulu/contracts";
 import { CurrentAuth } from "@delulu/core";
 import { AnalyticsService, WorkspaceAccessService } from "@delulu/services";
 import { Effect, Layer } from "effect";
-import { HttpApiBuilder } from "effect/unstable/httpapi";
+import { HttpApiBuilder } from "effect/http-api";
 import { AuthenticationLive } from "./auth-middleware";
 
 export const AnalyticsHandlers = HttpApiBuilder.group(

@@ -2,7 +2,7 @@ import { NotFoundError } from "@delulu/contracts";
 import { makeId, SubscriptionId, TranscriptionId } from "@delulu/core";
 import { SORTED_LIMITS } from "@delulu/payments/product-ids";
 import { Context, DateTime, Effect, Layer } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 
 export interface TranscriptionRecord {
   readonly id: string;

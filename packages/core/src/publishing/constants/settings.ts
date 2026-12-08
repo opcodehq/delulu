@@ -133,5 +133,6 @@ export const PLATFORM_DEFAULT_SETTINGS = {
  */
 export const PLATFORMS_WITH_REQUIRED_SETTINGS = [
   "TIKTOK",
+  "PINTEREST",
   // Add more platforms here as needed
 ] as const;

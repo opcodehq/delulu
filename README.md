@@ -123,7 +123,7 @@ module boundaries and local navigation measurements.
 
 ### Prerequisites
 
-- Node.js 22.12 or newer
+- Node.js 22.19 or newer
 - pnpm 10.8.0 through Corepack
 - Docker
 

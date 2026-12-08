@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { fixtureOrigin } from "./fixture-origin";
 
 export default defineConfig({
   testDir: "./tests",
@@ -15,7 +16,7 @@ export default defineConfig({
     ["html", { outputFolder: ".cache/browser-report", open: "never" }],
   ],
   use: {
-    baseURL: "http://127.0.0.1:4180",
+    baseURL: fixtureOrigin,
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
     launchOptions: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
@@ -36,7 +37,7 @@ export default defineConfig({
   webServer: {
     command: "pnpm build:fixtures && pnpm preview:fixtures",
     cwd: process.cwd(),
-    url: "http://127.0.0.1:4180",
+    url: fixtureOrigin,
     reuseExistingServer: false,
     timeout: 180_000,
   },

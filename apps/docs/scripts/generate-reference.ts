@@ -1,7 +1,7 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Api } from "@delulu/contracts";
-import { OpenApi } from "effect/unstable/httpapi";
+import { OpenApi } from "effect/http-api";
 
 const root = path.resolve(import.meta.dirname, "..");
 const output = path.join(root, "content/docs/api-reference/generated");

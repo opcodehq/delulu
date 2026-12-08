@@ -1,5 +1,7 @@
 "use client"
 
+import { usePortalContainer } from "../../providers/portal-container"
+
 import * as React from "react"
 import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { Icon } from "../../providers/icon"
@@ -22,7 +24,8 @@ function DialogTrigger({
 function DialogPortal({
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Portal>) {
-  return <DialogPrimitive.Portal data-slot="dialog-portal" {...props} />
+  const inheritedContainer = usePortalContainer()
+  return <DialogPrimitive.Portal container={inheritedContainer} data-slot="dialog-portal" {...props} />
 }
 
 function DialogClose({

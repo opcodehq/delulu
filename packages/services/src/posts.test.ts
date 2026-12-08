@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   decodePostContentForView,
+  decodePostTargetPlanForView,
   decodePostTargetSettingsForView,
   postRequiresTarget,
 } from "./posts";
@@ -41,5 +42,27 @@ describe("postRequiresTarget", () => {
     expect(postRequiresTarget("schedule")).toBe(true);
     expect(postRequiresTarget("publish_now")).toBe(true);
     expect(postRequiresTarget(undefined)).toBe(true);
+  });
+});
+
+describe("backfilled draft target plans", () => {
+  it("normalizes legacy provider defaults while preserving target selection and schedule", () => {
+    expect(
+      decodePostTargetPlanForView([
+        {
+          connectionId: "connection_legacy",
+          groupId: "post_group_legacy",
+          settings: { platform: "LINKEDIN", values: {} },
+          scheduledAt: "2026-12-08T12:00:00+00:00",
+        },
+      ])
+    ).toEqual([
+      {
+        connectionId: "connection_legacy",
+        groupId: "post_group_legacy",
+        settings: { platform: "LINKEDIN", values: { visibility: "PUBLIC" } },
+        scheduledAt: "2026-12-08T12:00:00+00:00",
+      },
+    ]);
   });
 });

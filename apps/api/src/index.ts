@@ -1,13 +1,13 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { PostWrite } from "@delulu/contracts";
-import { WorkspaceId } from "@delulu/core";
+import { WorkspaceId, type WorkspaceRole } from "@delulu/core";
 import {
   AgentWorkspaceService,
   JobIntent,
   PostService,
 } from "@delulu/services";
 import { Effect, Schema } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { buildWebHandler } from "./app";
 import { parseChannelGrant } from "./channel-grant";
 import {
@@ -213,7 +213,7 @@ export class AgentContentBridge extends WorkerEntrypoint<Env> {
       const members = yield* sql<{
         userId: string;
         memberId: string;
-        role: "owner" | "admin" | "editor" | "viewer";
+        role: WorkspaceRole;
         workspaceName: string;
       }>`SELECT u.id AS user_id, wm.id AS member_id, wm.role, w.name AS workspace_name
           FROM users u
@@ -301,7 +301,7 @@ export class AgentContentBridge extends WorkerEntrypoint<Env> {
         memberId: string;
         userId: string;
         agentWorkspaceId: string;
-        role: "owner" | "admin" | "editor" | "viewer";
+        role: WorkspaceRole;
       }>`SELECT wm.id AS member_id, wm.role, u.id AS user_id, aw.id AS agent_workspace_id FROM users u
           JOIN workspace_members wm ON wm.user_id = u.id
           JOIN agent_workspaces aw ON aw.user_id = u.id AND aw.workspace_id = wm.workspace_id

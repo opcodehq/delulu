@@ -7,6 +7,10 @@
     ".": {
       "import": "./src/index.ts",
       "types": "./src/index.ts"
+    },
+    "./postgres-types": {
+      "import": "./src/postgres-types.ts",
+      "types": "./src/postgres-types.ts"
     }
   },
   "scripts": {
@@ -21,9 +25,10 @@
   "dependencies": {
     "@delulu/connections": "workspace:*",
     "@delulu/core": "workspace:*",
-    "@effect/platform-node": "4.0.0-beta.97",
+    "@effect/platform-node": "catalog:",
     "@effect/sql-pg": "catalog:",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "redis": "catalog:"
   },
   "devDependencies": {
     "@delulu/typescript-config": "workspace:*",

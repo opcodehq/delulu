@@ -1,12 +1,6 @@
-import {
-  Effect,
-  Option,
-  Schema,
-  SchemaIssue,
-  SchemaTransformation,
-} from "effect";
-import { Model } from "effect/unstable/schema";
-import { SqlModel } from "effect/unstable/sql";
+import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect";
+import { Model } from "effect/schema";
+import { SqlModel } from "effect/sql";
 
 export const entityFields = <S extends Schema.Top>(id: S) => ({
   id: Model.GeneratedByApp(id),
@@ -33,37 +27,47 @@ export const repository = Effect.fn("repository")(
 );
 
 /**
- * JSONB-backed field for node-pg.
+ * JSONB-backed database field.
  *
  * Encodes to a JSON string so top-level arrays are not sent as Postgres array
  * literals (`[]` → `{}`). Decodes from either a JSON string or an
- * already-parsed value (default node-pg jsonb parser).
+ * already-parsed database value.
  */
 export const JsonColumn = <S extends Schema.Top>(schema: S) =>
   Schema.Unknown.pipe(
     Schema.decodeTo(
       schema,
-      SchemaTransformation.transformOrFail({
-        decode: (input) => {
+      SchemaTransformation.transformEffect({
+        decode: (input, options) => {
           try {
             const value = typeof input === "string" ? JSON.parse(input) : input;
             return Effect.succeed(value);
           } catch (cause) {
             return Effect.fail(
-              new SchemaIssue.InvalidValue(Option.some(input), {
-                message: cause instanceof Error ? cause.message : String(cause),
-              })
+              new SchemaIssue.InvalidValue(
+                {
+                  message:
+                    cause instanceof Error ? cause.message : String(cause),
+                },
+                input,
+                options
+              )
             );
           }
         },
-        encode: (value) => {
+        encode: (value, options) => {
           try {
             return Effect.succeed(JSON.stringify(value));
           } catch (cause) {
             return Effect.fail(
-              new SchemaIssue.InvalidValue(Option.some(value), {
-                message: cause instanceof Error ? cause.message : String(cause),
-              })
+              new SchemaIssue.InvalidValue(
+                {
+                  message:
+                    cause instanceof Error ? cause.message : String(cause),
+                },
+                value,
+                options
+              )
             );
           }
         },
@@ -74,4 +78,11 @@ export const JsonColumn = <S extends Schema.Top>(schema: S) =>
 export const JsonObject = JsonColumn(
   Schema.Record(Schema.String, Schema.Unknown)
 );
-export const BigIntValue = Schema.BigIntFromString;
+export const BigIntValue = Model.Field({
+  select: Schema.Union([Schema.BigInt, Schema.BigIntFromString]),
+  insert: Schema.BigIntFromString,
+  update: Schema.BigIntFromString,
+  json: Schema.BigIntFromString,
+  jsonCreate: Schema.BigIntFromString,
+  jsonUpdate: Schema.BigIntFromString,
+});

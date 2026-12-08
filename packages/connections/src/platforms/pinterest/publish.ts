@@ -1,131 +1,128 @@
-import {
-  getValidMediaUrls,
-  type MediaType,
-  type SocialPublishInputType,
-} from "@delulu/core/publishing/post";
+import { pinterestSettingsSchema } from "@delulu/core/publishing/pinterest";
+import type { SocialPublishInputType } from "@delulu/core/publishing/post";
 import axios from "axios";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import {
+  ambiguousPublish,
   type ConnectionError,
+  fromUnknownCreate,
   fromUnknownHttp,
   invalidMedia,
   profileNotFound,
   publishRejected,
 } from "../../errors";
 import { ConnectionStore } from "../../services/connection-store";
-import type {
-  PlatformPublisher,
-  PostResult,
-  PublishContext,
-} from "../../types";
+import type { PlatformPublisher, PostResult } from "../../types";
 import { API_BASE, PROVIDER, TITLE_LIMIT } from "./constants";
 
-interface PinterestProfile {
-  id: string;
-  accessToken: string;
-}
-
-const getProfile = (
-  socialProviderId: string
-): Effect.Effect<PinterestProfile, ConnectionError, ConnectionStore> =>
-  Effect.gen(function* () {
-    const store = yield* ConnectionStore;
-    const profile =
-      yield* store.getSocialProviderWithDecryptedTokens(socialProviderId);
-    if (!profile?.accessToken) {
-      return yield* Effect.fail(profileNotFound(PROVIDER));
-    }
-    return { id: profile._id, accessToken: profile.accessToken };
-  });
-
-const getUserBoards = (
-  accessToken: string
-): Effect.Effect<{ id: string }[], ConnectionError> =>
-  Effect.tryPromise({
-    try: () =>
-      axios
-        .get(`${API_BASE}/boards`, {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        })
-        .then((r) => (r.data.items ?? []) as { id: string }[]),
-    catch: (e) => fromUnknownHttp(PROVIDER, e),
-  });
-
-const createPin = (
-  media: MediaType,
-  text: string,
-  boardId: string,
-  accessToken: string
-): Effect.Effect<{ id: string; link: string }, ConnectionError> => {
-  if (!media.url) {
-    return Effect.fail(invalidMedia(PROVIDER, "Media URL is required"));
-  }
-  const pinData = {
-    link: media.url,
-    title: text.slice(0, TITLE_LIMIT) || "Pin",
-    description: text || "",
-    board_id: boardId,
-    media_source: { source_type: "image_url", url: media.url },
-  };
-  return Effect.tryPromise({
-    try: () =>
-      axios
-        .post(`${API_BASE}/pins`, pinData, {
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            "Content-Type": "application/json",
-          },
-        })
-        .then((r) => r.data as { id: string; link: string }),
-    catch: (e) => fromUnknownHttp(PROVIDER, e),
-  });
-};
+const PinResponse = Schema.Struct({
+  id: Schema.String.check(Schema.isPattern(/^\d+$/)),
+});
 
 const publishContent = (
   content: SocialPublishInputType,
-  profile: PinterestProfile
+  accessToken: string,
+  profileId: string
 ): Effect.Effect<PostResult, ConnectionError> =>
   Effect.gen(function* () {
-    const firstContent = content.content[0];
-    if (!firstContent) {
-      return yield* Effect.fail(
-        invalidMedia(PROVIDER, "No content to publish")
-      );
+    const segment = content.content[0];
+    if (
+      !segment ||
+      content.content.length !== 1 ||
+      segment.media.length !== 1 ||
+      segment.media[0]?.mediaType !== "IMAGE" ||
+      !segment.media[0].url
+    ) {
+      return yield* invalidMedia(PROVIDER, "Publish exactly one image per Pin");
     }
-    const image = getValidMediaUrls(firstContent.media).find(
-      (m) => m.mediaType === "IMAGE" && m.url
+    const image = segment.media[0];
+    const setting = content.providerSettings;
+    const parsed = pinterestSettingsSchema.safeParse(
+      setting?.type === "PINTEREST" && setting.socialProviderId === profileId
+        ? setting.settings
+        : {}
     );
-    if (!image) {
-      return yield* Effect.fail(
-        invalidMedia(PROVIDER, "Pinterest requires an image")
+    if (!(parsed.success && parsed.data.boardId)) {
+      return yield* publishRejected(
+        PROVIDER,
+        "Select a valid board and destination link before publishing"
       );
     }
-
-    const boards = yield* getUserBoards(profile.accessToken);
-    if (boards.length === 0) {
-      return yield* Effect.fail(
-        publishRejected(PROVIDER, "No boards available")
+    if (segment.title && segment.title.length > TITLE_LIMIT) {
+      return yield* publishRejected(
+        PROVIDER,
+        `Pin titles must be at most ${TITLE_LIMIT} characters`
       );
     }
-    const pin = yield* createPin(
-      image as MediaType,
-      firstContent.text,
-      boards[0].id,
-      profile.accessToken
+    const settings = parsed.data;
+    // A missing or revoked board must fail rather than choose another destination.
+    yield* Effect.tryPromise({
+      try: () =>
+        axios.get(`${API_BASE}/boards/${settings.boardId}`, {
+          headers: { Authorization: `Bearer ${accessToken}` },
+          maxRedirects: 0,
+          timeout: 30_000,
+        }),
+      catch: (error) => fromUnknownHttp(PROVIDER, error),
+    });
+    const response = yield* Effect.tryPromise({
+      try: () =>
+        axios
+          .post(
+            `${API_BASE}/pins`,
+            {
+              board_id: settings.boardId,
+              ...(settings.boardSectionId
+                ? { board_section_id: settings.boardSectionId }
+                : {}),
+              ...(settings.destinationLink
+                ? { link: settings.destinationLink }
+                : {}),
+              title:
+                segment.title || segment.text.slice(0, TITLE_LIMIT) || "Pin",
+              description: segment.text,
+              ...(image.altText ? { alt_text: image.altText } : {}),
+              media_source: { source_type: "image_url", url: image.url },
+            },
+            {
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+                "Content-Type": "application/json",
+              },
+              maxRedirects: 0,
+              timeout: 30_000,
+            }
+          )
+          .then((result) => result.data as unknown),
+      catch: (error) => fromUnknownCreate(PROVIDER, error),
+    });
+    const pin = yield* Schema.decodeUnknownEffect(PinResponse)(response).pipe(
+      Effect.mapError(() => ambiguousPublish(PROVIDER))
     );
     return {
       platformPostId: pin.id,
       postId: content.postId,
-      platformId: profile.id,
-      platformPostUrl: pin.link,
+      platformId: profileId,
+      platformPostUrl: `https://www.pinterest.com/pin/${pin.id}/`,
       postedAt: new Date(),
-    } satisfies PostResult;
+    };
   });
 
 export const pinterestPublisher: PlatformPublisher = {
   id: "PINTEREST",
-  publish: (ctx: PublishContext) =>
-    getProfile(ctx.socialProviderId).pipe(
-      Effect.flatMap((profile) => publishContent(ctx.content, profile))
-    ),
+  publish: (ctx) =>
+    Effect.gen(function* () {
+      const store = yield* ConnectionStore;
+      const profile = yield* store.getSocialProviderWithDecryptedTokens(
+        ctx.socialProviderId
+      );
+      if (!profile?.accessToken) {
+        return yield* profileNotFound(PROVIDER);
+      }
+      return yield* publishContent(
+        ctx.content,
+        profile.accessToken,
+        profile._id
+      );
+    }),
 };

@@ -86,7 +86,12 @@ export function ReviewBanner({
             )}
           </div>
 
-          {isPending && canApprove && <ReviewActions postId={postId} />}
+          {isPending && canApprove && (
+            <ReviewActions
+              postId={postId}
+              revisionId={review.data?.revisionId ?? null}
+            />
+          )}
         </div>
       </CardContent>
     </Card>

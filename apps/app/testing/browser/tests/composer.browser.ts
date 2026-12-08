@@ -98,3 +98,48 @@ test("customizing a channel opens its own clearly labelled version", async ({
     page.getByRole("tabpanel").getByRole("textbox", { name: "Post content" })
   ).toHaveValue("Shared announcement");
 });
+
+test("media uploads declare their exact size and forward the single-write capability", async ({
+  page,
+}) => {
+  await page.goto("/post?accounts");
+  await chip(page, "Swaraj Bachu").click();
+  await expect(chip(page, "Swaraj Bachu")).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jp1sAAAAASUVORK5CYII=",
+    "base64"
+  );
+  await page
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: png });
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.fixtureConfig?.mediaUploadWrites?.map((w) => w.stage)
+      )
+    )
+    .toEqual(["prepare", "put", "complete"]);
+  const writes = await page.evaluate(
+    () => window.fixtureConfig!.mediaUploadWrites!
+  );
+  expect(writes[0]!.payload).toEqual([
+    {
+      filename: "photo.png",
+      contentType: "image/png",
+      sizeBytes: png.byteLength,
+    },
+  ]);
+  expect(writes[1]!.headers).toEqual({
+    "content-type": "image/png",
+    "if-none-match": "*",
+  });
+  expect(writes[1]!.size).toBe(png.byteLength);
+  expect(writes[2]!.payload).toEqual([{ mediaId: "media_123456789012" }]);
+  await expect(
+    page.getByRole("button", { name: "Remove media", exact: true })
+  ).toBeVisible();
+});

@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import { Model } from "effect/unstable/schema";
+import { Model } from "effect/schema";
 import { MemberId, UserId, WorkspaceId } from "../kernel/ids";
 import { domainErrorFields, entityFields, repository } from "./shared";
 
@@ -8,6 +8,7 @@ export const WorkspaceRole = Schema.Literals([
   "admin",
   "editor",
   "viewer",
+  "approver",
 ]);
 export type WorkspaceRole = typeof WorkspaceRole.Type;
 export class WorkspaceMember extends Model.Class<WorkspaceMember>(
@@ -18,7 +19,7 @@ export class WorkspaceMember extends Model.Class<WorkspaceMember>(
   userId: UserId,
   role: WorkspaceRole,
 }) {}
-export class WorkspaceMemberError extends Schema.TaggedErrorClass<WorkspaceMemberError>()(
+export class WorkspaceMemberError extends Schema.TaggedError<WorkspaceMemberError>()(
   "WorkspaceMemberError",
   domainErrorFields
 ) {}

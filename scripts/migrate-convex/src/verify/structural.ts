@@ -1,6 +1,6 @@
 import { PlatformSettings, validateContentGraph } from "@delulu/core";
 import { Effect, Schema } from "effect";
-import type { SqlClient, SqlError } from "effect/unstable/sql";
+import type { SqlClient, SqlError } from "effect/sql";
 import type { Manifest } from "../manifest";
 import type { Snapshot } from "../snapshot/reader";
 import {

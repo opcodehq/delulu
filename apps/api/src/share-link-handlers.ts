@@ -7,8 +7,8 @@ import {
   WorkspaceAccessService,
 } from "@delulu/services";
 import { Effect, Layer } from "effect";
-import type { HttpServerRequest } from "effect/unstable/http";
-import { HttpApiBuilder } from "effect/unstable/httpapi";
+import type { HttpServerRequest } from "effect/http";
+import { HttpApiBuilder } from "effect/http-api";
 import { AuthenticationLive } from "./auth-middleware";
 
 /**

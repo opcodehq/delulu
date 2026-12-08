@@ -11,7 +11,7 @@ import {
   WorkspaceMember,
 } from "@delulu/core";
 import { Context, Effect, Layer, Option, Schema } from "effect";
-import { SqlClient, SqlSchema } from "effect/unstable/sql";
+import { SqlClient, SqlSchema } from "effect/sql";
 import { isUniqueViolation } from "./sql-errors";
 
 export interface ClerkProfile {
@@ -75,7 +75,7 @@ export class IdentityService extends Context.Service<
         Request: Schema.String,
         Result: Workspace,
         execute: (userId) =>
-          sql`SELECT * FROM workspaces WHERE billing_owner_user_id = ${userId} AND is_personal = true ORDER BY created_at LIMIT 1`,
+          sql`SELECT * FROM workspaces WHERE billing_owner_user_id = ${userId} AND is_personal = true AND deleted_at IS NULL ORDER BY created_at LIMIT 1`,
       });
 
       const getByExternalId = (externalId: string) =>
@@ -121,6 +121,16 @@ export class IdentityService extends Context.Service<
           .withTransaction(
             Effect.gen(function* () {
               yield* sql`SELECT pg_advisory_xact_lock(hashtextextended(${userId}, 0))`;
+              const accounts = yield* sql<{
+                id: string;
+              }>`SELECT ensure_personal_billing_account(${userId}) AS id`;
+              const accountId = accounts[0]!.id;
+              yield* sql`SELECT id FROM billing_accounts WHERE id = ${accountId} FOR UPDATE`;
+              const purging =
+                yield* sql`SELECT id FROM cancellation_requests WHERE billing_account_id = ${accountId} AND status = 'deleting' LIMIT 1`;
+              if (purging[0]) {
+                return;
+              }
               const personalWorkspaces = yield* sql<{
                 id: string;
               }>`SELECT id FROM workspaces

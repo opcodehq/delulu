@@ -6,9 +6,18 @@ import type { Effect } from "effect";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPublicApiClient } from "@/shell/public-api-client";
 
-export type SharedPost = Effect.Success<
-  ReturnType<ApiClient["publicShares"]["view"]>
->;
+const readSharedPost = (
+  client: ApiClient,
+  token: string,
+  signedIn: boolean
+) => {
+  const request = { params: { token } };
+  return signedIn
+    ? client.shareLinks.view(request)
+    : client.publicShares.view(request);
+};
+
+export type SharedPost = Effect.Success<ReturnType<typeof readSharedPost>>;
 export type SharedComment = SharedPost["comments"][number];
 
 export type SharedPostState =
@@ -56,12 +65,7 @@ export function useSharedPost(token: string) {
   const load = useCallback(async () => {
     const request = ++latestRequest.current;
     try {
-      const params = { params: { token } };
-      const post = await runEffect(
-        signedIn
-          ? client.shareLinks.view(params)
-          : client.publicShares.view(params)
-      );
+      const post = await runEffect(readSharedPost(client, token, signedIn));
       if (request === latestRequest.current) {
         setState({ status: "ready", post });
       }

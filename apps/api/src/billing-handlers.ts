@@ -6,11 +6,13 @@ import {
   BillingService,
   CancellationService,
   EntitlementPolicy,
+  requireFirstPartySession,
+  requirePersonalBillingOwner,
   WorkspaceAccessService,
 } from "@delulu/services";
 import { Effect, Layer } from "effect";
-import { HttpApiBuilder } from "effect/unstable/httpapi";
-import { SqlClient } from "effect/unstable/sql";
+import { HttpApiBuilder } from "effect/http-api";
+import { SqlClient } from "effect/sql";
 import { AuthenticationLive } from "./auth-middleware";
 
 const page = (query: {
@@ -56,18 +58,31 @@ export const BillingHandlers = HttpApiBuilder.group(
           message: "Only the workspace owner or current payer can view billing",
         });
       }
-      return resolved;
+      const billingOwnerUserId = yield* requirePersonalBillingOwner(
+        resolved.workspace
+      );
+      return {
+        ...resolved,
+        workspace: { ...resolved.workspace, billingOwnerUserId },
+      };
     });
     const payerAccess = Effect.fn("BillingHandlers.payerAccess")(function* (
       workspaceId: string
     ) {
       const resolved = yield* access(workspaceId);
+      yield* requireFirstPartySession(resolved.auth);
       if (resolved.auth.userId !== resolved.workspace.billingOwnerUserId) {
         return yield* new ForbiddenError({
           message: "Only the current payer can manage cancellation",
         });
       }
-      return resolved;
+      const billingOwnerUserId = yield* requirePersonalBillingOwner(
+        resolved.workspace
+      );
+      return {
+        ...resolved,
+        workspace: { ...resolved.workspace, billingOwnerUserId },
+      };
     });
 
     return handlers

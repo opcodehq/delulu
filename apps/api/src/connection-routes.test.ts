@@ -5,7 +5,7 @@ import {
   SetupService,
 } from "@delulu/services";
 import { Effect, Layer } from "effect";
-import { HttpRouter } from "effect/unstable/http";
+import { HttpRouter } from "effect/http";
 import { describe, expect, it, vi } from "vitest";
 import { ConnectionRoutes } from "./connection-routes";
 

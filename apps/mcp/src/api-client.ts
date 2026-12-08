@@ -282,6 +282,7 @@ export class DeluluApiClient {
     workspaceId?: string;
     filename: string;
     contentType: string;
+    sizeBytes: number;
     altText?: string;
   }) {
     const workspaceId = await this.resolveWorkspaceId(input.workspaceId);
@@ -292,6 +293,7 @@ export class DeluluApiClient {
           {
             filename: input.filename,
             contentType: input.contentType,
+            sizeBytes: input.sizeBytes,
             altText: input.altText,
           },
         ],

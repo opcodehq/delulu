@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import { Model } from "effect/unstable/schema";
+import { Model } from "effect/schema";
 import { TransactionId, UserId } from "../kernel/ids";
 import {
   BigIntValue,
@@ -11,14 +11,14 @@ import {
 
 export class Transaction extends Model.Class<Transaction>("Transaction")({
   ...entityFields(TransactionId),
-  billingOwnerUserId: UserId,
+  billingOwnerUserId: Schema.NullOr(UserId),
   providerTransactionId: Schema.String,
   amountMinor: BigIntValue,
   currency: Schema.String,
   status: Schema.String,
   metadata: JsonObject,
 }) {}
-export class TransactionError extends Schema.TaggedErrorClass<TransactionError>()(
+export class TransactionError extends Schema.TaggedError<TransactionError>()(
   "TransactionError",
   domainErrorFields
 ) {}

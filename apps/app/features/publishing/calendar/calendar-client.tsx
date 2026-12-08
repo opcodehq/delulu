@@ -10,13 +10,22 @@ import { DottedSeparator } from "@delulu/design-system/components/ui/dotted-sepa
 import { Icon } from "@delulu/design-system/providers/icon";
 import { CalendarPlus } from "@delulu/icons";
 import { Effect } from "effect";
-import { useCallback, useMemo } from "react";
+import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
+import type { ConnectionView, PostView } from "@/shared/workspace-views";
 import { Header } from "@/shell/navigation/header";
 import { useAppRouter as useRouter } from "@/shell/navigation/route-transition";
 import { useApiClient } from "@/shell/providers/api-client";
 import { useWorkspaceSelection } from "@/shell/providers/workspace";
 import { useMutationAtom, useResourceAtom } from "@/shell/state/resources";
+import { usePermissions } from "@/shell/use-permissions";
+
+const PostViewPreviewDialog = lazy(() =>
+  import("@/features/publishing/posts/post-view-preview-dialog").then(
+    (module) => ({ default: module.PostViewPreviewDialog })
+  )
+);
+const previewConnections = new Map<string, ConnectionView>();
 
 interface TargetMutation {
   postId: string;
@@ -26,6 +35,8 @@ interface TargetMutation {
 
 export function CalendarClient() {
   const router = useRouter();
+  const { canCreate } = usePermissions();
+  const [previewPost, setPreviewPost] = useState<PostView | null>(null);
   const analytics = useAnalytics();
   const { workspaceId, isPending: isWorkspacePending } =
     useWorkspaceSelection();
@@ -44,7 +55,7 @@ export function CalendarClient() {
   const updateTarget = useMutationAtom({
     mutationKey: ["workspace", workspaceId, "posts"],
     effect: ({ postId, targetId, scheduledAt }: TargetMutation) => {
-      if (!workspaceId) {
+      if (!(workspaceId && canCreate)) {
         return Effect.fail(new Error("Select a workspace before rescheduling"));
       }
       return resources.posts
@@ -55,7 +66,7 @@ export function CalendarClient() {
   const removePost = useMutationAtom({
     mutationKey: ["workspace", workspaceId, "posts"],
     effect: (postId: string) => {
-      if (!workspaceId) {
+      if (!(workspaceId && canCreate)) {
         return Effect.fail(new Error("Select a workspace before deleting"));
       }
       return resources.posts.remove(workspaceId).effect(postId);
@@ -79,7 +90,7 @@ export function CalendarClient() {
     () =>
       (scheduledPosts.data?.data ?? []).flatMap((post) => {
         const title =
-          post.groups
+          (post.selectedGroups ?? post.groups)
             .flatMap((group) => group.segments)
             .find((segment) => segment.text.trim())?.text ?? "Untitled post";
         return post.targets.flatMap((target) => {
@@ -106,7 +117,7 @@ export function CalendarClient() {
   const handleEventUpdate = useCallback(
     async (event: CalendarEvent) => {
       const target = targetByEventId.get(event.id);
-      if (!target) {
+      if (!(target && canCreate)) {
         return;
       }
       try {
@@ -125,13 +136,13 @@ export function CalendarClient() {
         });
       }
     },
-    [analytics, targetByEventId, updateTarget]
+    [analytics, canCreate, targetByEventId, updateTarget]
   );
 
   const handleEventDelete = useCallback(
     async (eventId: string) => {
       const target = targetByEventId.get(eventId);
-      if (!target) {
+      if (!(target && canCreate)) {
         return;
       }
       try {
@@ -147,16 +158,18 @@ export function CalendarClient() {
         });
       }
     },
-    [analytics, removePost, targetByEventId]
+    [analytics, canCreate, removePost, targetByEventId]
   );
 
   const header = (
     <>
       <Header page="Calendar" pages={["Content"]}>
-        <Button onClick={() => router.push("/post")}>
-          <Icon icon={CalendarPlus} size={16} />
-          Create Post
-        </Button>
+        {canCreate && (
+          <Button onClick={() => router.push("/post")}>
+            <Icon icon={CalendarPlus} size={16} />
+            Create Post
+          </Button>
+        )}
       </Header>
       <DottedSeparator fullBleed />
     </>
@@ -203,19 +216,41 @@ export function CalendarClient() {
         <EventCalendar
           events={events}
           initialView="week"
-          onEventCreate={(start) =>
-            router.push(`/post?scheduledAt=${start.getTime()}`)
-          }
+          onEventCreate={(start) => {
+            if (canCreate) {
+              router.push(`/post?scheduledAt=${start.getTime()}`);
+            }
+          }}
           onEventDelete={handleEventDelete}
           onEventSelect={(event) => {
             const target = targetByEventId.get(event.id);
-            if (target) {
+            if (!target) {
+              return;
+            }
+            if (canCreate) {
               router.push(`/post/${target.postId}`);
+            } else {
+              setPreviewPost(
+                scheduledPosts.data?.data.find(
+                  (post) => post.id === target.postId
+                ) ?? null
+              );
             }
           }}
           onEventUpdate={handleEventUpdate}
+          readOnly={!canCreate}
         />
       </div>
+      {previewPost && (
+        <Suspense fallback={null}>
+          <PostViewPreviewDialog
+            connections={previewConnections}
+            onOpenChange={(open) => !open && setPreviewPost(null)}
+            open
+            post={previewPost}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

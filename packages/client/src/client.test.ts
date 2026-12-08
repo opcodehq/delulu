@@ -40,8 +40,11 @@ describe("createApiClient", () => {
       getToken: () => `token-${++tokenCount}`,
     });
 
-    await runEffect(client.me.current());
-    await runEffect(client.me.current());
+    const first = await runEffect(client.me.current());
+    const second = await runEffect(client.me.current());
+
+    expect(first.user.email).toBe("person@example.com");
+    expect(second).toEqual(first);
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock.mock.calls[0]?.[0].toString()).toBe(

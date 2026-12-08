@@ -1,4 +1,5 @@
 import { verifyToken } from "@clerk/backend";
+import { makePostgresTypes } from "@delulu/db/postgres-types";
 import { SORTED_LIMITS } from "@delulu/payments/product-ids";
 import { IdentityService, TranscriptionService } from "@delulu/services";
 import { PgClient } from "@effect/sql-pg";
@@ -10,9 +11,19 @@ import {
 } from "effect";
 import Groq from "groq-sdk";
 import { Resource } from "sst";
+import { resolveInstagramMedia } from "./instagram-resolver";
 import { getTranscriptionDatabaseUrl } from "./transcription-database";
+import {
+  downloadTranscriptionMedia,
+  TranscriptionMediaError,
+} from "./transcription-media";
+import {
+  parseTranscriptionRequest,
+  TranscriptionInputError,
+} from "./transcription-request";
 
 const Pg = PgClient.layer({
+  types: makePostgresTypes(),
   url: Redacted.make(getTranscriptionDatabaseUrl()),
   maxConnections: 3,
   transformQueryNames: EffectString.camelToSnake,
@@ -35,12 +46,6 @@ interface LambdaEvent {
   headers: Record<string, string>;
   body?: string;
   isBase64Encoded?: boolean;
-}
-
-interface TranscriptionRequest {
-  videoUrl: string;
-  reelId: string;
-  reelUrl: string;
 }
 
 // ============================================================================
@@ -97,10 +102,18 @@ export async function handler(event: LambdaEvent) {
     );
 
     // 2. Parse request body
-    const body: TranscriptionRequest = JSON.parse(event.body || "{}");
-    if (!(body.videoUrl && body.reelId && body.reelUrl)) {
+    let body: ReturnType<typeof parseTranscriptionRequest>;
+    try {
+      const raw = event.isBase64Encoded
+        ? Buffer.from(event.body || "", "base64").toString("utf8")
+        : event.body || "{}";
+      body = parseTranscriptionRequest(JSON.parse(raw));
+    } catch (error) {
       return jsonResponse(400, {
-        error: "Missing required fields: videoUrl, reelId, reelUrl",
+        error:
+          error instanceof TranscriptionInputError
+            ? error.message
+            : "Invalid JSON body",
       });
     }
 
@@ -179,52 +192,21 @@ export async function handler(event: LambdaEvent) {
       });
     }
 
-    // 6. Download video from Instagram CDN
-    const parsedUrl = new URL(body.videoUrl);
-    if (
-      !(
-        parsedUrl.hostname.includes("cdninstagram.com") ||
-        parsedUrl.hostname.includes("fbcdn.net")
-      )
-    ) {
-      return jsonResponse(400, { error: "Invalid video URL" });
-    }
-
-    console.log(`[Transcription] Downloading video for reel ${body.reelId}`);
-    const videoResponse = await fetch(body.videoUrl);
-    if (!videoResponse.ok) {
-      return jsonResponse(502, {
-        error: "Failed to download video from Instagram",
-      });
-    }
-
-    const MAX_VIDEO_SIZE = 100 * 1024 * 1024; // 100MB
-    const contentLength = Number.parseInt(
-      videoResponse.headers.get("content-length") ?? "0",
-      10
-    );
-    if (contentLength > MAX_VIDEO_SIZE) {
-      return jsonResponse(413, { error: "Video too large to transcribe" });
-    }
-
-    const videoBuffer = Buffer.from(await videoResponse.arrayBuffer());
-    console.log(
-      `[Transcription] Downloaded ${(videoBuffer.length / 1024 / 1024).toFixed(1)}MB`
-    );
-
-    // 7. Call Groq Whisper v3
+    // Resolve only after authentication, cache lookup and quota checks.
+    const videoUrl =
+      body.videoUrl ?? (await resolveInstagramMedia(body.reelUrl));
+    const videoFile = await downloadTranscriptionMedia(videoUrl);
     const groq = new Groq({ apiKey: Resource.GROQ_API_KEY.value });
 
-    const videoFile = new File([videoBuffer], `reel-${body.reelId}.mp4`, {
-      type: "video/mp4",
-    });
-
     console.log("[Transcription] Calling Groq Whisper API...");
-    const whisperResponse = await groq.audio.transcriptions.create({
-      model: "whisper-large-v3",
-      file: videoFile,
-      response_format: "verbose_json",
-    });
+    const whisperResponse = await groq.audio.transcriptions.create(
+      {
+        model: "whisper-large-v3",
+        file: videoFile,
+        response_format: "verbose_json",
+      },
+      { timeout: 60_000, maxRetries: 0 }
+    );
 
     const text = whisperResponse.text;
     const language =
@@ -243,19 +225,22 @@ export async function handler(event: LambdaEvent) {
         console.log(
           "[Transcription] Hindi detected — transliterating to Roman script..."
         );
-        const transliteration = await groq.chat.completions.create({
-          model: "llama-3.3-70b-versatile",
-          messages: [
-            {
-              role: "system",
-              content:
-                "You are a transliterator. Convert Hindi (Devanagari script) text to Roman/Latin script (Hinglish). Keep any English words as-is. Only output the transliterated text, nothing else.",
-            },
-            { role: "user", content: text },
-          ],
-          temperature: 0,
-          max_tokens: 2048,
-        });
+        const transliteration = await groq.chat.completions.create(
+          {
+            model: "llama-3.3-70b-versatile",
+            messages: [
+              {
+                role: "system",
+                content:
+                  "You are a transliterator. Convert Hindi (Devanagari script) text to Roman/Latin script (Hinglish). Keep any English words as-is. Only output the transliterated text, nothing else.",
+              },
+              { role: "user", content: text },
+            ],
+            temperature: 0,
+            max_tokens: 2048,
+          },
+          { timeout: 15_000, maxRetries: 0 }
+        );
         altText = transliteration.choices[0]?.message?.content?.trim();
         console.log(
           `[Transcription] Transliteration: ${altText?.length ?? 0} chars`
@@ -333,7 +318,22 @@ export async function handler(event: LambdaEvent) {
       cached: false,
     });
   } catch (error) {
-    console.error("[Transcription] Unexpected error:", error);
+    if (error instanceof TranscriptionMediaError) {
+      return jsonResponse(error.statusCode, { error: error.message });
+    }
+    if (
+      error instanceof Error &&
+      ["TimeoutError", "AbortError"].includes(error.name)
+    ) {
+      return jsonResponse(504, {
+        error: "Transcription timed out. Try again later",
+      });
+    }
+    // Avoid logging provider errors containing signed media URLs or request bodies.
+    console.error(
+      "[Transcription] Unexpected error:",
+      error instanceof Error ? error.name : "unknown"
+    );
     return jsonResponse(500, { error: "Internal server error" });
   }
 }

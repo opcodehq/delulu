@@ -9,7 +9,7 @@ import {
   WorkspaceOperationalStats,
 } from "@delulu/core/domain/analytics";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
-import { SqlClient, SqlSchema } from "effect/unstable/sql";
+import { SqlClient, SqlSchema } from "effect/sql";
 import {
   AnalyticsCache,
   insightPeriodCacheKey,
@@ -112,7 +112,7 @@ export class AnalyticsService extends Context.Service<
             count(*) FILTER (WHERE p.status = 'partially_failed')::text AS partially_failed,
             count(*) FILTER (WHERE p.status = 'failed')::text AS failed,
             count(*) FILTER (WHERE p.status = 'scheduled' AND EXISTS (
-              SELECT 1 FROM post_targets pt WHERE pt.post_id = p.id
+              SELECT 1 FROM post_targets pt WHERE pt.post_id = p.id AND pt.superseded_at IS NULL
                 AND pt.scheduled_at >= now() AND pt.scheduled_at < now() + interval '7 days'
             ))::text AS scheduled_next_seven_days,
             count(*) FILTER (WHERE p.published_at >= now() - interval '30 days')::text AS published_last_thirty_days

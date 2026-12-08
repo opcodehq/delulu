@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { PROD_PRODUCT_IDS, PROD_PRODUCT_IDS_INR } from "@delulu/payments";
 import DodoPayments, { APIError } from "dodopayments";
 import { Effect, Schema } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { renderMigrationRecoveryEmail } from "../../renderers/migration-recovery";
 
 export const RECOVERY_CAMPAIGN = {
@@ -73,7 +73,7 @@ export interface RecoveryCampaignEmailApproval {
   readonly subject: string;
 }
 
-export class RecoveryCampaignError extends Schema.TaggedErrorClass<RecoveryCampaignError>()(
+export class RecoveryCampaignError extends Schema.TaggedError<RecoveryCampaignError>()(
   "RecoveryCampaignError",
   {
     message: Schema.String,

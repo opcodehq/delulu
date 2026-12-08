@@ -1,3 +1,4 @@
+import { makePostgresTypes } from "@delulu/db/postgres-types";
 import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Layer } from "effect";
 import { DatabaseUrl } from "./config";
@@ -9,6 +10,7 @@ import { DatabaseUrl } from "./config";
 export const PgLive = Layer.unwrap(
   Effect.map(DatabaseUrl, (url) =>
     PgClient.layer({
+      types: makePostgresTypes(),
       url,
       transformQueryNames: EffectString.camelToSnake,
       transformResultNames: EffectString.snakeToCamel,

@@ -10,10 +10,19 @@ import { Context, Effect, Layer } from "effect";
 
 /**
  * Authorization = `rolePerms(role) ∩ scopes` (#149), plus the API-key workspace
- * binding. The applicable role is the frozen key role for API keys, else the
- * live membership role. First-party sessions carry `scopes: "full"` → the whole
+ * binding. Frozen key authority and current membership both cap delegated
+ * permissions. First-party sessions carry `scopes: "full"` and use the live
  * role ceiling.
  */
+const credentialPermissions = (
+  auth: AuthContext,
+  liveRole: WorkspaceRole
+): readonly Scope[] =>
+  effectivePermissions(
+    liveRole,
+    effectivePermissions(auth.frozenRole ?? liveRole, auth.scopes)
+  );
+
 export class AuthorizationService extends Context.Service<
   AuthorizationService,
   {
@@ -38,16 +47,10 @@ export class AuthorizationService extends Context.Service<
   static readonly layer = Layer.succeed(
     AuthorizationService,
     AuthorizationService.of({
-      effectiveScopes: (auth, liveRole) => {
-        // API keys carry a frozen role capped at the creator's role at mint;
-        // it is the ceiling on the hot path (no user live-role lookup).
-        const role = auth.frozenRole ?? liveRole;
-        return effectivePermissions(role, auth.scopes);
-      },
+      effectiveScopes: credentialPermissions,
       requireScope: (auth, liveRole, scope) =>
         Effect.suspend(() => {
-          const role = auth.frozenRole ?? liveRole;
-          const effective = effectivePermissions(role, auth.scopes);
+          const effective = credentialPermissions(auth, liveRole);
           return can(effective, scope)
             ? Effect.void
             : Effect.fail(

@@ -10,6 +10,7 @@ import {
   TokenCipher,
   type WorkspaceId,
 } from "@delulu/core";
+import { makePostgresTypes } from "@delulu/db/postgres-types";
 import { PgClient } from "@effect/sql-pg";
 import {
   Effect,
@@ -18,7 +19,7 @@ import {
   Option,
   Redacted,
 } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { beforeAll, describe, expect, it } from "vitest";
 import { IdentityService } from "../../src/identity";
 import { JobTransport } from "../../src/job-transport";
@@ -30,8 +31,10 @@ import {
   ShareLinkService,
   type ShareViewer,
 } from "../../src/share-links";
+import { communityProductQuota } from "./product-policy";
 
 const Pg = PgClient.layer({
+  types: makePostgresTypes(),
   url: Redacted.make(
     process.env.DATABASE_URL ?? "postgres://delulu:delulu@localhost:5432/delulu"
   ),
@@ -57,7 +60,9 @@ beforeAll(() => {
       )
     )
   );
-  const Posts = PostService.layer.pipe(Layer.provide(Jobs));
+  const Posts = PostService.layer.pipe(
+    Layer.provide([Jobs, communityProductQuota])
+  );
   const Cipher = Layer.succeed(
     TokenCipher,
     TokenCipher.of(makeTokenCipher("integration-encryption-secret"))

@@ -7,43 +7,43 @@ const fields = <Code extends string>(code: Code, retryable: boolean) => ({
   retryable: retryable ? Schema.Literal(true) : Schema.Literal(false),
 });
 
-export class RateLimitedError extends Schema.TaggedErrorClass<RateLimitedError>()(
+export class RateLimitedError extends Schema.TaggedError<RateLimitedError>()(
   "RateLimitedError",
   fields("RATE_LIMITED", true)
 ) {}
-export class NetworkConnectionError extends Schema.TaggedErrorClass<NetworkConnectionError>()(
+export class NetworkConnectionError extends Schema.TaggedError<NetworkConnectionError>()(
   "NetworkConnectionError",
   fields("NETWORK_ERROR", true)
 ) {}
-export class TokenExpiredError extends Schema.TaggedErrorClass<TokenExpiredError>()(
+export class TokenExpiredError extends Schema.TaggedError<TokenExpiredError>()(
   "TokenExpiredError",
   fields("TOKEN_EXPIRED", false)
 ) {}
-export class MediaProcessingTimeoutError extends Schema.TaggedErrorClass<MediaProcessingTimeoutError>()(
+export class MediaProcessingTimeoutError extends Schema.TaggedError<MediaProcessingTimeoutError>()(
   "MediaProcessingTimeoutError",
   fields("MEDIA_PROCESSING_TIMEOUT", true)
 ) {}
-export class InvalidMediaError extends Schema.TaggedErrorClass<InvalidMediaError>()(
+export class InvalidMediaError extends Schema.TaggedError<InvalidMediaError>()(
   "InvalidMediaError",
   fields("INVALID_MEDIA", false)
 ) {}
-export class ProfileNotFoundError extends Schema.TaggedErrorClass<ProfileNotFoundError>()(
+export class ProfileNotFoundError extends Schema.TaggedError<ProfileNotFoundError>()(
   "ProfileNotFoundError",
   fields("PROFILE_NOT_FOUND", false)
 ) {}
-export class PublishRejectedError extends Schema.TaggedErrorClass<PublishRejectedError>()(
+export class PublishRejectedError extends Schema.TaggedError<PublishRejectedError>()(
   "PublishRejectedError",
   fields("PUBLISH_REJECTED", false)
 ) {}
-export class AmbiguousPublishError extends Schema.TaggedErrorClass<AmbiguousPublishError>()(
+export class AmbiguousPublishError extends Schema.TaggedError<AmbiguousPublishError>()(
   "AmbiguousPublishError",
   fields("AMBIGUOUS_PUBLISH", false)
 ) {}
-export class MediaProcessingError extends Schema.TaggedErrorClass<MediaProcessingError>()(
+export class MediaProcessingError extends Schema.TaggedError<MediaProcessingError>()(
   "MediaProcessingError",
   fields("MEDIA_PROCESSING_FAILED", false)
 ) {}
-export class ProviderApiError extends Schema.TaggedErrorClass<ProviderApiError>()(
+export class ProviderApiError extends Schema.TaggedError<ProviderApiError>()(
   "ProviderApiError",
   {
     code: Schema.Literal("API_ERROR"),
@@ -53,7 +53,7 @@ export class ProviderApiError extends Schema.TaggedErrorClass<ProviderApiError>(
   }
 ) {}
 
-export class PublishContinuation extends Schema.TaggedErrorClass<PublishContinuation>()(
+export class PublishContinuation extends Schema.TaggedError<PublishContinuation>()(
   "PublishContinuation",
   { ...fields("PUBLISH_CONTINUATION", true), resumeAt: Schema.Number }
 ) {}

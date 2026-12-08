@@ -1,7 +1,8 @@
 import { AnalyticsProviderError } from "@delulu/core/domain/analytics";
+import { makePostgresTypes } from "@delulu/db/postgres-types";
 import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Layer, Redacted } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { describe, expect, it } from "vitest";
 import { AnalyticsService, LiveInsightsProvider } from "../../src/analytics";
 import { makeMemoryAnalyticsCacheLayer } from "../../src/analytics-cache";
@@ -26,6 +27,7 @@ import { PooledQuotaReservations } from "../../src/quota-reservations";
 import { provisionPaidSubscription } from "./paid-subscription";
 
 const Pg = PgClient.layer({
+  types: makePostgresTypes(),
   url: Redacted.make(
     process.env.DATABASE_URL ?? "postgres://delulu:delulu@localhost:5432/delulu"
   ),

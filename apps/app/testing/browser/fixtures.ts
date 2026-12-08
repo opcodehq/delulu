@@ -1,7 +1,30 @@
+import type { WorkspaceRole } from "@delulu/core";
+import type { AgencyView } from "@delulu/core/domain/agency";
+import type { BrandPresentation } from "@delulu/core/domain/brand";
+import {
+  type AgencyCustomerFixtureConfig,
+  agencyCustomerFixture,
+} from "./agency-customer-fixtures";
+import {
+  type AgencyFundingFixtureConfig,
+  agencyFundingFixture,
+} from "./agency-funding-fixtures";
+import {
+  type ArticleFixtureConfig,
+  createArticleFixtures,
+} from "./article-fixtures";
+import {
+  type CancellationFixtureConfig,
+  createCancellationFixtures,
+} from "./cancellation-fixtures";
 import { FIXTURE_NOW as now } from "./fixture-time";
+import {
+  createMediaUploadFixtures,
+  type MediaUploadFixtureConfig,
+} from "./media-upload-fixtures";
 
 const listEndpoint =
-  /^\/v1\/workspaces\/workspace_[ab]\/(posts|connections|tags|members|automations\/instagram\/dm)$/;
+  /^\/v1\/workspaces\/workspace_[ab]\/(posts|connections|media|tags|members|automations\/instagram\/dm)$/;
 const list = (data: unknown[] = []) => ({
   data,
   total: data.length,
@@ -9,7 +32,10 @@ const list = (data: unknown[] = []) => ({
   limit: 100,
 });
 /** Workspace A becomes a team workspace when `team` is configured. */
-const memberships = (team?: FixtureConfig["team"]) =>
+const memberships = (
+  team?: FixtureConfig["team"],
+  brands?: FixtureConfig["workspaceBrands"]
+) =>
   list(
     ["a", "b"].map((id) => ({
       workspaceId: `workspace_${id}`,
@@ -18,6 +44,10 @@ const memberships = (team?: FixtureConfig["team"]) =>
       isPersonal: !(team && id === "a"),
       role: team && id === "a" ? team.role : "owner",
       clerkOrgId: team && id === "a" ? "org_fixture" : null,
+      agencyId:
+        brands && Object.hasOwn(brands, `workspace_${id}`)
+          ? `agency_${id}`
+          : null,
     }))
   );
 const workspaceDetailPath = /^\/v1\/workspaces\/(workspace_[ab])$/;
@@ -53,6 +83,64 @@ const samplePost = (workspaceId: string) => ({
   ],
   targets: [],
 });
+const revisionPost = (status: "scheduled" | "published", pinterest = false) => {
+  const groupId = "post_group_123456789012";
+  const target = {
+    id: "post_target_123456789012",
+    revisionId: "post_revision_000000000002",
+    connectionId: "connection_x",
+    groupId,
+    settings: pinterest
+      ? {
+          platform: "PINTEREST",
+          values: {
+            boardId: "222",
+            boardSectionId: "333",
+            destinationLink: "https://shop.example.test/vase",
+          },
+        }
+      : { platform: "TWITTER", values: { replyRestriction: "everyone" } },
+    scheduledAt: "2026-10-09T12:00:00.000Z",
+    status: status === "published" ? "published" : "pending",
+    attempts: status === "published" ? 1 : 0,
+    platformPostId: status === "published" ? "remote_post_1" : null,
+    platformPostUrl:
+      status === "published" ? "https://example.com/post/1" : null,
+    postedAt: status === "published" ? now : null,
+    error: null,
+  };
+  return {
+    ...samplePost("workspace_a"),
+    status,
+    draftVersion: 3,
+    draftRevisionId: "post_revision_000000000003",
+    selectedRevisionId: "post_revision_000000000002",
+    hasUnselectedChanges: true,
+    groups: [
+      {
+        id: groupId,
+        isDefault: true,
+        segments: [{ text: "New draft caption", media: [] }],
+      },
+    ],
+    selectedGroups: [
+      {
+        id: groupId,
+        isDefault: true,
+        segments: [{ text: "Scheduled caption", media: [] }],
+      },
+    ],
+    targets: [target],
+    draftTargets: [
+      {
+        connectionId: target.connectionId,
+        groupId,
+        settings: target.settings,
+        scheduledAt: target.scheduledAt,
+      },
+    ],
+  };
+};
 const sharedPost = (access: "anyone" | "workspace") => ({
   workspaceName: "Northwind Studio",
   postId: "post_fixture0001",
@@ -200,11 +288,32 @@ const sampleAutomation = (workspaceId: string, pendingTarget = false) => ({
 const shareViewPath = /^\/v1\/(public\/)?shares\/([^/]+)(\/comments)?$/;
 const shareLinkPath =
   /^\/v1\/workspaces\/workspace_[ab]\/posts\/([^/]+)\/share$/;
-export interface FixtureConfig {
+const agencyBrandPath = /^\/v1\/agencies\/([^/]+)\/brand$/;
+const workspaceBrandPath = /^\/v1\/workspaces\/(workspace_[ab])\/brand$/;
+const publicBrandPath = /^\/v1\/brands\/([^/]+)$/;
+export interface FixtureConfig
+  extends AgencyCustomerFixtureConfig,
+    AgencyFundingFixtureConfig,
+    ArticleFixtureConfig,
+    MediaUploadFixtureConfig,
+    CancellationFixtureConfig {
+  pinterestPost?: boolean;
+  revisionPost?: "scheduled" | "published";
+  revisionWrites?: unknown[];
+  pendingReview?: boolean;
+  reviewSelectionChanged?: boolean;
+  reviewWrites?: unknown[];
+  holdPostList?: boolean;
+  agencies?: AgencyView[];
+  workspaceBrands?: Record<string, BrandPresentation | null>;
+  publicBrands?: BrandPresentation[];
+  /** Simulate another administrator committing before the first brand save. */
+  agencyConflict?: boolean;
+  agencyWrites?: { method: string; body: unknown }[];
   connections?: boolean;
   /** Make workspace A a team workspace with this role and sharing policy. */
   team?: {
-    role: "owner" | "admin" | "editor" | "viewer";
+    role: WorkspaceRole;
     publicShareLinks: boolean;
   };
   /** One draft in the posts list, for post menu flows. */
@@ -232,6 +341,7 @@ export interface FixtureConfig {
 declare global {
   interface Window {
     fixtureConfig?: FixtureConfig;
+    releaseFixturePostList?: () => void;
   }
 }
 export const unhandled: string[] = [];
@@ -245,10 +355,31 @@ export function installFixtures() {
     signedOut: new URLSearchParams(location.search).has("signed-out"),
   };
   const config = window.fixtureConfig;
+  const articleFixture = createArticleFixtures(config);
+  const mediaUploadFixture = createMediaUploadFixtures(config);
+  const cancellationFixture = createCancellationFixtures(config);
+  const agencies = config.agencies ?? [];
+  const creationKeys = new Map<string, AgencyView>();
+  let selectedPost = config.revisionPost
+    ? revisionPost(config.revisionPost, config.pinterestPost)
+    : null;
+  let selectedReview = {
+    id: "post_review_123456789012",
+    postId: "post_fixture0001",
+    revisionId: "post_revision_000000000002",
+    status: "pending",
+    contentFingerprint: "fixture-fingerprint",
+    submittedByMemberId: "member_123456789012",
+    resolvedByMemberId: null as string | null,
+    resolvedAt: null as string | null,
+  };
   const savedAutomations = new Map<string, Record<string, unknown>>();
   Object.assign(window, { fixtureUnhandled: unhandled });
   const realFetch = window.fetch.bind(window);
-  window.fetch = async (input, init) => {
+  const fixtureFetch = async (
+    input: Parameters<typeof window.fetch>[0],
+    init?: Parameters<typeof window.fetch>[1]
+  ) => {
     const url = new URL(
       input instanceof Request ? input.url : String(input),
       location.origin
@@ -286,10 +417,272 @@ export function installFixtures() {
     }
     let body: unknown;
     let status = 200;
+    if (
+      config.holdPostList &&
+      method === "GET" &&
+      url.pathname === "/v1/workspaces/workspace_a/posts"
+    ) {
+      await new Promise<void>((resolve) => {
+        window.releaseFixturePostList = () => {
+          config.holdPostList = false;
+          window.releaseFixturePostList = undefined;
+          resolve();
+        };
+      });
+    }
     const shareView = shareViewPath.exec(url.pathname);
     const automation = automationPath.exec(url.pathname);
     const shareManage = shareLinkPath.exec(url.pathname);
-    if (shareView) {
+    const agencyBrand = agencyBrandPath.exec(url.pathname);
+    const workspaceBrand = workspaceBrandPath.exec(url.pathname);
+    const publicBrand = publicBrandPath.exec(url.pathname);
+    const agencyCustomer = agencyCustomerFixture(
+      config,
+      url.pathname,
+      method,
+      jsonBody(init?.body)
+    );
+    const articleResponse = articleFixture(
+      url.pathname,
+      method,
+      jsonBody(init?.body)
+    );
+    const agencyFunding = agencyFundingFixture(
+      config,
+      url.pathname,
+      method,
+      jsonBody(init?.body)
+    );
+    const cancellationResponse = cancellationFixture(
+      url.pathname,
+      method,
+      jsonBody(init?.body)
+    );
+    const mediaUploadResponse = mediaUploadFixture(
+      url.pathname,
+      method,
+      init,
+      jsonBody(init?.body)
+    );
+    if (cancellationResponse) {
+      body = cancellationResponse.body;
+      status = cancellationResponse.status;
+    } else if (agencyFunding) {
+      body = agencyFunding.body;
+      status = agencyFunding.status;
+      if (status === 501) {
+        unhandled.push(`${method} ${url.pathname}`);
+      }
+    } else if (mediaUploadResponse) {
+      body = mediaUploadResponse.body;
+      status = mediaUploadResponse.status;
+    } else if (articleResponse) {
+      body = articleResponse.body;
+      status = articleResponse.status;
+    } else if (agencyCustomer) {
+      body = agencyCustomer.body;
+      status = agencyCustomer.status;
+      if (status === 501) {
+        unhandled.push(`${method} ${url.pathname}`);
+      }
+    } else if (workspaceBrand && method === "GET") {
+      body = config.workspaceBrands?.[workspaceBrand[1]!] ?? null;
+    } else if (publicBrand && method === "GET") {
+      body = config.publicBrands?.find(
+        (item) => item.publicSlug === publicBrand[1]
+      );
+      if (!body) {
+        status = 404;
+        body = errorBody("NotFoundError", "Brand page not found", {
+          resource: "brand",
+        });
+      }
+    } else if (
+      config.team?.role === "approver" &&
+      method === "GET" &&
+      url.pathname === "/v1/workspaces/workspace_a/connections"
+    ) {
+      status = 403;
+      body = errorBody(
+        "ForbiddenError",
+        "Approvers cannot access connection administration"
+      );
+    } else if (
+      config.team &&
+      method === "GET" &&
+      url.pathname === "/v1/workspaces/workspace_a/reviews"
+    ) {
+      body = config.pendingReview ? list([selectedReview]) : list();
+    } else if (
+      config.pendingReview &&
+      method === "POST" &&
+      url.pathname ===
+        "/v1/workspaces/workspace_a/reviews/posts/post_fixture0001"
+    ) {
+      const payload = jsonBody(init?.body);
+      config.reviewWrites ??= [];
+      config.reviewWrites.push(payload);
+      selectedReview = {
+        ...selectedReview,
+        status: payload.action === "approve" ? "approved" : "rejected",
+        resolvedByMemberId: "member_reviewer0001",
+        resolvedAt: now,
+      };
+      body = selectedReview;
+    } else if (
+      selectedPost &&
+      method === "GET" &&
+      url.pathname ===
+        "/v1/workspaces/workspace_a/reviews/posts/post_fixture0001"
+    ) {
+      body = config.pendingReview ? selectedReview : null;
+    } else if (
+      selectedPost &&
+      method === "GET" &&
+      (url.pathname ===
+        "/v1/workspaces/workspace_a/reviews/posts/post_fixture0001/activity" ||
+        url.pathname ===
+          "/v1/workspaces/workspace_a/posts/post_fixture0001/share/comments")
+    ) {
+      body = [];
+    } else if (
+      selectedPost &&
+      url.pathname === "/v1/workspaces/workspace_a/posts/post_fixture0001" &&
+      (method === "GET" || method === "PATCH")
+    ) {
+      if (method === "PATCH") {
+        const payload = jsonBody(init?.body);
+        config.revisionWrites ??= [];
+        config.revisionWrites.push(payload);
+        if (payload.expectedDraftVersion !== selectedPost.draftVersion) {
+          status = 409;
+          body = errorBody(
+            "ConflictError",
+            "The draft changed. Reload it before saving again.",
+            { resource: "post" }
+          );
+        } else {
+          selectedPost = {
+            ...selectedPost,
+            groups: payload.groups,
+            draftTargets: payload.targets,
+            draftVersion: selectedPost.draftVersion + 1,
+          };
+          body = selectedPost;
+        }
+      } else {
+        body = config.reviewSelectionChanged
+          ? {
+              ...selectedPost,
+              selectedRevisionId: "post_revision_000000000004",
+            }
+          : selectedPost;
+      }
+    } else if (
+      selectedPost &&
+      url.pathname === "/v1/workspaces/workspace_a/posts" &&
+      method === "GET"
+    ) {
+      body = list([selectedPost]);
+    } else if (
+      (url.pathname === "/v1/agencies" || url.pathname === "/v1/agencies/") &&
+      method === "GET"
+    ) {
+      body = { data: agencies };
+    } else if (
+      (url.pathname === "/v1/agencies" || url.pathname === "/v1/agencies/") &&
+      method === "POST"
+    ) {
+      const payload = jsonBody(init?.body);
+      config.agencyWrites ??= [];
+      config.agencyWrites.push({ method, body: payload });
+      const existing = creationKeys.get(payload.idempotencyKey);
+      if (existing) {
+        body = existing;
+      } else {
+        const id = `agency_fixture${agencies.length + 1}`;
+        const created: AgencyView = {
+          id,
+          name: payload.name,
+          role: "owner",
+          brand: {
+            id: `brand_fixture${agencies.length + 1}`,
+            agencyId: id,
+            displayName: payload.name,
+            accentColor: "#4f46e5",
+            revision: 1,
+            updatedAt: now,
+            publicSlug: `brand-${String(agencies.length + 1).padStart(24, "0")}`,
+            published: false,
+            logoUrl: null,
+            darkLogoUrl: null,
+            supportUrl: null,
+            privacyUrl: null,
+            termsUrl: null,
+          },
+        };
+        agencies.push(created);
+        creationKeys.set(payload.idempotencyKey, created);
+        body = created;
+      }
+    } else if (agencyBrand && (method === "GET" || method === "PATCH")) {
+      const agency = agencies.find((item) => item.id === agencyBrand[1]);
+      if (!agency) {
+        status = 404;
+        body = errorBody("NotFoundError", "Brand not found", {
+          resource: "brand",
+        });
+      } else if (method === "GET") {
+        body = agency.brand;
+      } else {
+        const payload = jsonBody(init?.body);
+        config.agencyWrites ??= [];
+        config.agencyWrites.push({ method, body: payload });
+        if (agency.role === "member") {
+          status = 403;
+          body = errorBody(
+            "ForbiddenError",
+            "You do not have permission to manage this agency"
+          );
+        } else {
+          let currentBrand = agency.brand;
+          if (config.agencyConflict) {
+            config.agencyConflict = false;
+            currentBrand = {
+              ...currentBrand,
+              displayName: "Another administrator's brand",
+              revision: currentBrand.revision + 1,
+            };
+          }
+          if (payload.expectedRevision !== currentBrand.revision) {
+            status = 409;
+            body = errorBody(
+              "ConflictError",
+              "Brand settings changed. Reload the latest settings before saving again.",
+              { resource: "brand" }
+            );
+          } else {
+            currentBrand = {
+              ...currentBrand,
+              displayName: payload.displayName,
+              accentColor: payload.accentColor,
+              published: payload.published ?? currentBrand.published,
+              logoUrl: payload.logoUrl ?? null,
+              darkLogoUrl: payload.darkLogoUrl ?? null,
+              supportUrl: payload.supportUrl ?? null,
+              privacyUrl: payload.privacyUrl ?? null,
+              termsUrl: payload.termsUrl ?? null,
+              revision: currentBrand.revision + 1,
+            };
+            body = currentBrand;
+          }
+          agencies[agencies.indexOf(agency)] = {
+            ...agency,
+            brand: currentBrand,
+          };
+        }
+      }
+    } else if (shareView) {
       const [, isPublic, token, comments] = shareView;
       const failure = shareFailures[token];
       if (failure) {
@@ -449,7 +842,7 @@ export function installFixtures() {
         ],
       };
     } else if (url.pathname === "/v1/me/workspaces") {
-      body = memberships(config.team);
+      body = memberships(config.team, config.workspaceBrands);
     } else if (url.pathname === "/v1/me/email-preferences") {
       body = { productLifecycleEnabled: true, marketingEnabled: false };
     } else if (url.pathname.endsWith("/analytics/operational")) {
@@ -551,7 +944,15 @@ export function installFixtures() {
         nextCursor: null,
       };
     } else if (config.connections && url.pathname.endsWith("/connections")) {
-      body = list(fixtureConnections);
+      body = list(
+        config.pinterestPost
+          ? fixtureConnections.map((connection) =>
+              connection.id === "connection_x"
+                ? { ...connection, platform: "PINTEREST" }
+                : connection
+            )
+          : fixtureConnections
+      );
     } else if (listEndpoint.test(url.pathname)) {
       body = list();
     } else {
@@ -563,4 +964,7 @@ export function installFixtures() {
     pending--;
     return Response.json(body, { status });
   };
+  window.fetch = new Proxy(window.fetch, {
+    apply: (_target, _thisArg, [input, init]) => fixtureFetch(input, init),
+  });
 }

@@ -1,10 +1,20 @@
 import { ConflictError, NotFoundError } from "@delulu/contracts";
+import type { AuthContext } from "@delulu/core";
 import { Context, DateTime, Effect, Layer } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
+import { makeAccountRetention } from "./account-retention";
+import {
+  BillingOperationFailure,
+  type BillingOperationKind,
+  claimBillingOperation,
+  lockBillingAccount,
+  requireNoBillingOperation,
+} from "./billing-operation";
 import {
   BillingProviderConfig,
   BillingProviderService,
 } from "./billing-provider";
+import { makeCancellationNotifications } from "./cancellation-notifications";
 import {
   CANCELLATION_CONFIRMATION,
   type CancellationReason,
@@ -14,12 +24,20 @@ import {
 import { JobService } from "./jobs";
 import { MessagingService } from "./messaging";
 import { R2Service } from "./r2";
+import {
+  requireBillingAccountAuthority,
+  resolveBillingAccount,
+} from "./workspace-billing";
 
 export interface CancellationImpactView {
   readonly workspaces: number;
   readonly members: number;
   readonly posts: number;
   readonly scheduledPosts: number;
+  readonly articles?: number;
+  readonly scheduledArticles?: number;
+  readonly cmsConnections?: number;
+  readonly workspaceFiles?: number;
   readonly automations: number;
   readonly connections: number;
   readonly apiKeys: number;
@@ -46,9 +64,14 @@ export interface CancellationView {
   readonly calendarBookingAt: string | null;
   readonly recoveryUrl: string | null;
   readonly canManageCancellation: boolean;
+  readonly pendingOperation?: {
+    readonly kind: BillingOperationKind | "checkout";
+    readonly startedAt: string;
+  } | null;
 }
 
 interface SubscriptionRow {
+  status: string;
   providerSubscriptionId: string | null;
   providerCustomerId: string | null;
   currentPeriodStart: Date | null;
@@ -93,6 +116,10 @@ interface RequestRow {
   offerAmountMinor: string | number | null;
   offerCurrency: string | null;
   calendarBookingAt: Date | null;
+  providerSubscriptionId: string;
+  providerOperation: BillingOperationKind | null;
+  operationToken: string | null;
+  operationStartedAt: Date | null;
 }
 
 const emptyImpact: CancellationImpactView = {
@@ -114,14 +141,6 @@ const emptyImpact: CancellationImpactView = {
 const iso = (value: Date | null): string | null =>
   value ? DateTime.formatIso(DateTime.fromDateUnsafe(value)) : null;
 
-const escapeHtml = (value: string) =>
-  value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#039;");
-
 const hashReference = (reference: string) =>
   Effect.promise(async () => {
     const bytes = await crypto.subtle.digest(
@@ -132,25 +151,6 @@ const hashReference = (reference: string) =>
       .map((byte) => byte.toString(16).padStart(2, "0"))
       .join("");
   });
-
-const cancellationEmail = (input: {
-  title: string;
-  message: string;
-  termEnd: string;
-  deletionAt: string;
-  workspaces: number;
-  posts: number;
-  workspaceNames: readonly string[];
-  reason: CancellationReason;
-  recoveryUrl: string;
-}) => {
-  const names = input.workspaceNames.join(", ") || "None";
-  const text = `${input.title}\n\n${input.message}\n\nAccess ends: ${input.termEnd}\nPermanent deletion: ${input.deletionAt}\nReason: ${input.reason.replaceAll("_", " ")}\nAffected workspaces: ${input.workspaces} (${names})\nPosts: ${input.posts}\nRestore access: ${input.recoveryUrl}`;
-  return {
-    text,
-    html: `<h1>${escapeHtml(input.title)}</h1><p>${escapeHtml(input.message)}</p><ul><li>Access ends: ${escapeHtml(input.termEnd)}</li><li>Permanent deletion: ${escapeHtml(input.deletionAt)}</li><li>Reason: ${escapeHtml(input.reason.replaceAll("_", " "))}</li><li>Affected workspaces: ${input.workspaces} (${escapeHtml(names)})</li><li>Posts: ${input.posts}</li></ul><p><a href="${escapeHtml(input.recoveryUrl)}">Restore access</a></p>`,
-  };
-};
 
 export class CancellationService extends Context.Service<
   CancellationService,
@@ -183,6 +183,41 @@ export class CancellationService extends Context.Service<
       readonly billingOwnerUserId: string;
       readonly requestId: string;
     }) => Effect.Effect<CancellationView, NotFoundError | ConflictError>;
+    readonly getAccount: (
+      billingAccountId: string,
+      auth: AuthContext
+    ) => Effect.Effect<CancellationView, NotFoundError | ConflictError>;
+    readonly portalAccount: (
+      billingAccountId: string,
+      auth: AuthContext
+    ) => Effect.Effect<string, NotFoundError | ConflictError>;
+    readonly startAccount: (input: {
+      readonly billingAccountId: string;
+      readonly auth: AuthContext;
+      readonly reason: CancellationReason;
+      readonly comment?: string;
+    }) => Effect.Effect<CancellationView, NotFoundError | ConflictError>;
+    readonly acceptOfferAccount: (input: {
+      readonly billingAccountId: string;
+      readonly auth: AuthContext;
+      readonly requestId: string;
+    }) => Effect.Effect<CancellationView, NotFoundError | ConflictError>;
+    readonly scheduleAccount: (input: {
+      readonly billingAccountId: string;
+      readonly auth: AuthContext;
+      readonly requestId: string;
+      readonly confirmation: string;
+    }) => Effect.Effect<CancellationView, NotFoundError | ConflictError>;
+    readonly reactivateAccount: (input: {
+      readonly billingAccountId: string;
+      readonly auth: AuthContext;
+      readonly requestId: string;
+    }) => Effect.Effect<CancellationView, NotFoundError | ConflictError>;
+    readonly abandonAccount: (input: {
+      readonly billingAccountId: string;
+      readonly auth: AuthContext;
+      readonly requestId: string;
+    }) => Effect.Effect<CancellationView, NotFoundError | ConflictError>;
     readonly handleCalendar: (input: {
       readonly event:
         | "BOOKING_CREATED"
@@ -205,14 +240,25 @@ export class CancellationService extends Context.Service<
       const providerConfig = yield* BillingProviderConfig;
       const messaging = yield* MessagingService;
       const r2 = yield* R2Service;
+      const notifications = makeCancellationNotifications(
+        sql,
+        messaging,
+        providerConfig.appBaseUrl
+      );
 
-      const subscription = Effect.fn("CancellationService.subscription")(
+      const personalAccount = Effect.fn("CancellationService.personalAccount")(
         function* (ownerId: string) {
+          return (yield* resolveBillingAccount({ ownerUserId: ownerId }).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql)
+          )).accountId;
+        }
+      );
+      const subscription = Effect.fn("CancellationService.subscription")(
+        function* (accountId: string) {
           const rows =
-            yield* sql<SubscriptionRow>`SELECT provider_subscription_id,
-            provider_customer_id, COALESCE(paid_since, current_period_start) AS current_period_start, current_period_end,
-            billing_interval, currency, recurring_amount_minor, plan
-            FROM subscriptions WHERE billing_owner_user_id = ${ownerId}`.pipe(
+            yield* sql<SubscriptionRow>`SELECT status, provider_subscription_id, provider_customer_id,
+          COALESCE(paid_since, current_period_start) AS current_period_start, current_period_end,
+          billing_interval, currency, recurring_amount_minor, plan FROM subscriptions WHERE billing_account_id = ${accountId}`.pipe(
               Effect.orDie
             );
           if (!rows[0]?.providerSubscriptionId) {
@@ -225,20 +271,24 @@ export class CancellationService extends Context.Service<
         }
       );
       const impact = Effect.fn("CancellationService.impact")(function* (
-        ownerId: string
+        accountId: string
       ) {
         const rows = yield* sql<Record<string, unknown>>`WITH owned AS (
-          SELECT id, name FROM workspaces WHERE billing_owner_user_id = ${ownerId}
+          SELECT id, name FROM workspaces WHERE billing_account_id = ${accountId} AND deleted_at IS NULL
         ) SELECT
           (SELECT count(*) FROM owned)::text AS workspaces,
-          (SELECT count(DISTINCT wm.user_id) FROM workspace_members wm JOIN owned o ON o.id = wm.workspace_id)::text AS members,
+          (SELECT count(DISTINCT wm.user_id) FROM live_workspace_members wm JOIN owned o ON o.id = wm.workspace_id)::text AS members,
           (SELECT count(*) FROM posts p JOIN owned o ON o.id = p.workspace_id)::text AS posts,
           (SELECT count(*) FROM posts p JOIN owned o ON o.id = p.workspace_id WHERE p.status IN ('scheduled','publishing'))::text AS scheduled_posts,
+          (SELECT count(*) FROM articles a JOIN owned o ON o.id = a.workspace_id)::text AS articles,
+          (SELECT count(*) FROM article_publications p JOIN owned o ON o.id = p.workspace_id WHERE p.status IN ('queued','running'))::text AS scheduled_articles,
+          (SELECT count(*) FROM cms_connections c JOIN owned o ON o.id = c.workspace_id WHERE c.disconnected_at IS NULL)::text AS cms_connections,
           (SELECT count(*) FROM automations a JOIN owned o ON o.id = a.workspace_id)::text AS automations,
           (SELECT count(*) FROM active_connections c JOIN owned o ON o.id = c.workspace_id)::text AS connections,
           (SELECT count(*) FROM api_keys k JOIN owned o ON o.id = k.workspace_id)::text AS api_keys,
           (SELECT count(*) FROM media m JOIN owned o ON o.id = m.workspace_id)::text AS media_items,
           (SELECT COALESCE(sum(m.size_bytes),0) FROM media m JOIN owned o ON o.id = m.workspace_id)::text AS media_bytes,
+          (SELECT count(*) FROM workspace_files f JOIN owned o ON o.id = f.workspace_id)::text AS workspace_files,
           (SELECT count(*) FROM automation_contacts c JOIN owned o ON o.id = c.workspace_id)::text AS automation_contacts,
           (SELECT count(*) FROM automation_runs r JOIN owned o ON o.id = r.workspace_id)::text AS automation_runs,
           (SELECT count(*) FROM transcriptions t JOIN owned o ON o.id = t.workspace_id)::text AS transcriptions,
@@ -254,6 +304,10 @@ export class CancellationService extends Context.Service<
           members: Number(row.members),
           posts: Number(row.posts),
           scheduledPosts: Number(row.scheduledPosts),
+          articles: Number(row.articles),
+          scheduledArticles: Number(row.scheduledArticles),
+          cmsConnections: Number(row.cmsConnections),
+          workspaceFiles: Number(row.workspaceFiles),
           automations: Number(row.automations),
           connections: Number(row.connections),
           apiKeys: Number(row.apiKeys),
@@ -263,29 +317,39 @@ export class CancellationService extends Context.Service<
           automationRuns: Number(row.automationRuns),
           transcriptions: Number(row.transcriptions),
           workspaceNames: (row.workspaceNames ?? []) as string[],
-        };
+        } satisfies CancellationImpactView;
       });
-      const activeRequest = (ownerId: string) =>
+      const activeRequest = (accountId: string, subscriptionId: string) =>
         sql<RequestRow>`SELECT * FROM cancellation_requests
-          WHERE billing_owner_user_id = ${ownerId}
-            AND status IN ('open','call_booked','offer_accepted','scheduled','effective','deleting')
-          ORDER BY created_at DESC LIMIT 1`.pipe(Effect.orDie);
-      const alreadyUsedOffer = (ownerId: string) =>
-        sql<{ used: boolean }>`SELECT EXISTS(SELECT 1 FROM cancellation_requests
-          WHERE billing_owner_user_id = ${ownerId} AND save_offer_accepted = true) AS used`.pipe(
+        WHERE billing_account_id = ${accountId} AND (provider_operation IS NOT NULL OR
+          (provider_subscription_id = ${subscriptionId} AND status IN ('open','call_booked','offer_accepted','scheduled','effective','deleting','deleted')))
+        ORDER BY (provider_operation IS NOT NULL) DESC, created_at DESC LIMIT 1`.pipe(
+          Effect.orDie
+        );
+      const alreadyUsedOffer = (accountId: string) =>
+        sql<{
+          used: boolean;
+        }>`SELECT EXISTS(SELECT 1 FROM cancellation_requests WHERE billing_account_id = ${accountId} AND save_offer_accepted = true) AS used`.pipe(
           Effect.map((rows) => rows[0]?.used ?? false),
           Effect.orDie
         );
       const view = Effect.fn("CancellationService.view")(function* (
-        ownerId: string,
+        accountId: string,
         calendarReference: string | null = null,
         recoveryUrl: string | null = null
       ) {
-        const sub = yield* subscription(ownerId);
-        const requests = yield* activeRequest(ownerId);
-        const request = requests[0];
-        const currentImpact = request?.impact ?? (yield* impact(ownerId));
-        const used = yield* alreadyUsedOffer(ownerId);
+        const sub = yield* subscription(accountId);
+        const request = (yield* activeRequest(
+          accountId,
+          sub.providerSubscriptionId!
+        ))[0];
+        const used = yield* alreadyUsedOffer(accountId);
+        const checkoutClaims = yield* sql<{
+          startedAt: Date;
+        }>`SELECT provider_operation_started_at AS started_at FROM billing_checkout_intents WHERE billing_account_id = ${accountId} AND provider_operation_token IS NOT NULL LIMIT 1`.pipe(
+          Effect.orDie
+        );
+        const checkoutPending = checkoutClaims[0];
         return {
           id: request?.id ?? null,
           status: request?.status ?? null,
@@ -297,8 +361,10 @@ export class CancellationService extends Context.Service<
             : sub.currentPeriodEnd
               ? iso(cancellationDeletionAt(sub.currentPeriodEnd))
               : null,
-          impact: currentImpact,
-          canOfferSave: canGrantMonthlySave(sub, used),
+          impact: request?.impact ?? (yield* impact(accountId)),
+          canOfferSave:
+            !(checkoutPending || request?.providerOperation) &&
+            canGrantMonthlySave(sub, used),
           offerAmountMinor: request?.offerAmountMinor
             ? Number(request.offerAmountMinor)
             : sub.recurringAmountMinor
@@ -309,13 +375,23 @@ export class CancellationService extends Context.Service<
           calendarBookingAt: request ? iso(request.calendarBookingAt) : null,
           recoveryUrl,
           canManageCancellation: true,
+          pendingOperation: checkoutPending
+            ? {
+                kind: "checkout" as const,
+                startedAt: checkoutPending.startedAt.toISOString(),
+              }
+            : request?.providerOperation && request.operationStartedAt
+              ? {
+                  kind: request.providerOperation,
+                  startedAt: request.operationStartedAt.toISOString(),
+                }
+              : null,
         } satisfies CancellationView;
       });
       const requireRequest = Effect.fn("CancellationService.requireRequest")(
-        function* (ownerId: string, requestId: string) {
+        function* (accountId: string, requestId: string) {
           const rows =
-            yield* sql<RequestRow>`SELECT * FROM cancellation_requests
-            WHERE id = ${requestId} AND billing_owner_user_id = ${ownerId}`.pipe(
+            yield* sql<RequestRow>`SELECT * FROM cancellation_requests WHERE id = ${requestId} AND billing_account_id = ${accountId} FOR UPDATE`.pipe(
               Effect.orDie
             );
           if (!rows[0]) {
@@ -327,160 +403,255 @@ export class CancellationService extends Context.Service<
           return rows[0];
         }
       );
-      const start = Effect.fn("CancellationService.start")(function* (input: {
-        billingOwnerUserId: string;
-        reason: CancellationReason;
-        comment?: string;
-      }) {
-        if ((input.comment?.length ?? 0) > 1000) {
+      const requireCurrentSubscription = Effect.fn(
+        "CancellationService.requireCurrentSubscription"
+      )(function* (accountId: string, request: RequestRow) {
+        const sub = yield* subscription(accountId);
+        if (sub.providerSubscriptionId !== request.providerSubscriptionId) {
           return yield* new ConflictError({
-            message: "Cancellation comment must be 1000 characters or fewer",
+            message:
+              "The subscription changed. Reload billing before taking another action.",
             resource: "cancellation_request",
           });
         }
-        const sub = yield* subscription(input.billingOwnerUserId);
-        const existing = yield* activeRequest(input.billingOwnerUserId);
-        if (
-          existing[0] &&
-          !(
-            existing[0].status === "open" ||
-            existing[0].status === "offer_accepted"
-          )
-        ) {
-          return yield* view(input.billingOwnerUserId);
-        }
-        const currentImpact = yield* impact(input.billingOwnerUserId);
-        const reference = `${crypto.randomUUID()}${crypto.randomUUID()}`;
-        const referenceHash = yield* hashReference(reference);
-        const requestId =
-          existing[0]?.id ?? `cancellation_${crypto.randomUUID()}`;
-        yield* sql`INSERT INTO cancellation_requests
-          (id, billing_owner_user_id, provider_subscription_id, reason, comment,
-            impact, reference_hash, reference_expires_at)
-          VALUES (${requestId}, ${input.billingOwnerUserId}, ${sub.providerSubscriptionId},
-            ${input.reason}, ${input.comment ?? null}, ${JSON.stringify(currentImpact)}::jsonb,
-            ${referenceHash}, now() + interval '24 hours')
-          ON CONFLICT (id) DO UPDATE SET reason = EXCLUDED.reason,
-            comment = EXCLUDED.comment, impact = EXCLUDED.impact,
-            reference_hash = EXCLUDED.reference_hash,
-            reference_expires_at = EXCLUDED.reference_expires_at,
-            status = 'open'`.pipe(Effect.orDie);
-        yield* sql`INSERT INTO cancellation_recipients
-          (cancellation_request_id, user_id, email, workspace_names, is_payer)
-          SELECT ${requestId}, u.id, u.email,
-            array_agg(DISTINCT w.name ORDER BY w.name), u.id = ${input.billingOwnerUserId}
-          FROM workspaces w JOIN workspace_members wm ON wm.workspace_id = w.id
-          JOIN users u ON u.id = wm.user_id
-          WHERE w.billing_owner_user_id = ${input.billingOwnerUserId} AND u.email IS NOT NULL
-          GROUP BY u.id, u.email
-          ON CONFLICT (cancellation_request_id, email) DO UPDATE SET
-            workspace_names = EXCLUDED.workspace_names, is_payer = EXCLUDED.is_payer`.pipe(
-          Effect.orDie
-        );
-        yield* sql`INSERT INTO cancellation_recipients
-          (cancellation_request_id, user_id, email, workspace_names, is_payer)
-          SELECT ${requestId}, u.id, u.email, ${currentImpact.workspaceNames}::text[], true
-          FROM users u WHERE u.id = ${input.billingOwnerUserId} AND u.email IS NOT NULL
-          ON CONFLICT (cancellation_request_id, email) DO UPDATE SET
-            workspace_names = EXCLUDED.workspace_names, is_payer = true`.pipe(
-          Effect.orDie
-        );
-        return yield* view(input.billingOwnerUserId, reference);
+        return sub;
       });
-      const acceptOffer = Effect.fn("CancellationService.acceptOffer")(
-        function* (input: { billingOwnerUserId: string; requestId: string }) {
-          const request = yield* requireRequest(
-            input.billingOwnerUserId,
-            input.requestId
-          );
-          const sub = yield* subscription(input.billingOwnerUserId);
-          if (request.saveOfferAccepted) {
-            return yield* view(input.billingOwnerUserId);
+      const providerOperation = Effect.fn(
+        "CancellationService.providerOperation"
+      )(function* <A>(input: {
+        readonly accountId: string;
+        readonly requestId: string;
+        readonly token: string;
+        readonly kind: BillingOperationKind;
+        readonly effect: Effect.Effect<
+          A,
+          ConflictError | BillingOperationFailure
+        >;
+        readonly finalize: (
+          result: A,
+          request: RequestRow
+        ) => Effect.Effect<void, NotFoundError | ConflictError>;
+      }) {
+        const result = yield* input.effect.pipe(
+          Effect.timeout("30 seconds"),
+          Effect.result
+        );
+        if (result._tag === "Failure") {
+          const rejected =
+            result.failure instanceof BillingOperationFailure &&
+            result.failure.outcome === "rejected";
+          if (rejected) {
+            yield* sql
+              .withTransaction(
+                Effect.gen(function* () {
+                  yield* lockBillingAccount(sql, input.accountId);
+                  const request = yield* requireRequest(
+                    input.accountId,
+                    input.requestId
+                  );
+                  if (request.operationToken !== input.token) {
+                    return;
+                  }
+                  yield* sql`UPDATE cancellation_requests SET provider_operation = NULL, operation_token = NULL, operation_started_at = NULL,
+                save_offer_accepted = CASE WHEN ${input.kind === "offer"} THEN false ELSE save_offer_accepted END
+                WHERE id = ${input.requestId} AND operation_token = ${input.token}::uuid`;
+                })
+              )
+              .pipe(Effect.orDie);
           }
-          if (request.status !== "open") {
-            return yield* new ConflictError({
-              message: "The cancellation request cannot accept an offer now",
-              resource: "cancellation_request",
-            });
-          }
-          const used = yield* alreadyUsedOffer(input.billingOwnerUserId);
-          if (!canGrantMonthlySave(sub, used)) {
-            return yield* new ConflictError({
-              message: "This subscription is not eligible for the save offer",
-              resource: "cancellation_offer",
-            });
-          }
-          const amount = Number(sub.recurringAmountMinor);
-          yield* billingProvider.creditWallet({
-            customerId: sub.providerCustomerId,
-            amountMinor: amount,
-            currency: sub.currency,
-            idempotencyKey: `retention:${request.id}`,
+          return yield* new ConflictError({
+            resource: "cancellation_request",
+            message: rejected
+              ? result.failure.message
+              : "The billing provider did not confirm this update. Refresh billing status or contact support before another action.",
           });
-          const accepted = yield* sql<{
-            id: string;
-          }>`UPDATE cancellation_requests SET status = 'offer_accepted',
-            save_offer_accepted = true, offer_amount_minor = ${amount},
-            offer_currency = ${sub.currency} WHERE id = ${request.id}
-            AND status = 'open' AND save_offer_accepted = false RETURNING id`.pipe(
-            Effect.orDie
-          );
-          if (!accepted[0]) {
+        }
+        yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              yield* lockBillingAccount(sql, input.accountId);
+              const request = yield* requireRequest(
+                input.accountId,
+                input.requestId
+              );
+              if (request.operationToken !== input.token) {
+                return yield* new ConflictError({
+                  resource: "cancellation_request",
+                  message:
+                    "This billing operation was superseded. Reload its confirmed status.",
+                });
+              }
+              yield* requireCurrentSubscription(input.accountId, request);
+              yield* input.finalize(result.success, request);
+              yield* sql`UPDATE cancellation_requests SET provider_operation = NULL, operation_token = NULL, operation_started_at = NULL WHERE id = ${input.requestId} AND operation_token = ${input.token}::uuid`;
+            })
+          )
+          .pipe(Effect.catchTag("SqlError", Effect.die));
+      });
+      // Internal account operations also accept the verified HTTP principal so authority
+      // can be rechecked at the durable operation claim, after the account lock.
+      const authorizeClaim = (input: {
+        billingAccountId: string;
+        auth?: AuthContext;
+      }) =>
+        input.auth
+          ? requireBillingAccountAuthority(
+              input.auth,
+              input.billingAccountId
+            ).pipe(
+              Effect.provideService(SqlClient.SqlClient, sql),
+              Effect.asVoid,
+              Effect.catchTag("ForbiddenError", () =>
+                Effect.fail(
+                  new ConflictError({
+                    resource: "billing_account",
+                    message:
+                      "Your financial authority changed. Reload agency billing before continuing.",
+                  })
+                )
+              )
+            )
+          : Effect.void;
+      const startAccount = Effect.fn("CancellationService.startAccount")(
+        function* (input: {
+          billingAccountId: string;
+          auth?: AuthContext;
+          reason: CancellationReason;
+          comment?: string;
+        }) {
+          if ((input.comment?.length ?? 0) > 1000) {
             return yield* new ConflictError({
-              message:
-                "The cancellation request changed while applying the offer",
+              message: "Cancellation comment must be 1000 characters or fewer",
               resource: "cancellation_request",
             });
           }
-          return yield* view(input.billingOwnerUserId);
+          const account = yield* resolveBillingAccount({
+            accountId: input.billingAccountId,
+          }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+          return yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                yield* lockBillingAccount(sql, input.billingAccountId);
+                yield* authorizeClaim(input);
+                yield* requireNoBillingOperation(sql, input.billingAccountId);
+                const sub = yield* subscription(input.billingAccountId);
+                const existing = (yield* activeRequest(
+                  input.billingAccountId,
+                  sub.providerSubscriptionId!
+                ))[0];
+                if (
+                  existing &&
+                  !["open", "offer_accepted"].includes(existing.status)
+                ) {
+                  return yield* view(input.billingAccountId);
+                }
+                if (!["active", "trialing"].includes(sub.status)) {
+                  return yield* new ConflictError({
+                    message:
+                      "Only a current paid subscription can start cancellation",
+                    resource: "subscription",
+                  });
+                }
+                const reference = `${crypto.randomUUID()}${crypto.randomUUID()}`;
+                const referenceHash = yield* hashReference(reference);
+                const currentImpact = yield* impact(input.billingAccountId);
+                const id =
+                  existing?.id ?? `cancellation_${crypto.randomUUID()}`;
+                yield* sql`INSERT INTO cancellation_requests (id, billing_account_id, billing_owner_user_id, provider_subscription_id, reason, comment, impact, reference_hash, reference_expires_at)
+            VALUES (${id}, ${account.accountId}, ${account.ownerUserId}, ${sub.providerSubscriptionId}, ${input.reason}, ${input.comment ?? null}, ${JSON.stringify(currentImpact)}::jsonb, ${referenceHash}, now() + interval '24 hours')
+            ON CONFLICT (id) DO UPDATE SET reason = EXCLUDED.reason, comment = EXCLUDED.comment, impact = EXCLUDED.impact, reference_hash = EXCLUDED.reference_hash, reference_expires_at = EXCLUDED.reference_expires_at, status = 'open'`;
+                yield* notifications.refreshRecipients(
+                  input.billingAccountId,
+                  id
+                );
+                return yield* view(input.billingAccountId, reference);
+              })
+            )
+            .pipe(Effect.catchTag("SqlError", Effect.die));
         }
       );
-      const notify = Effect.fn("CancellationService.notify")(function* (
-        requestId: string,
-        ownerId: string,
-        messageType: string,
-        title: string,
-        message: string
-      ) {
-        const request = yield* requireRequest(ownerId, requestId);
-        const termEnd = iso(request.scheduledFor) ?? "the end of the paid term";
-        const deletionAt = iso(request.dataDeletionAt) ?? "60 days later";
-        const recipients = yield* sql<{
-          userId: string | null;
-          email: string;
-          workspaceNames: readonly string[];
-        }>`
-          SELECT user_id, email, workspace_names FROM cancellation_recipients
-          WHERE cancellation_request_id = ${requestId}`.pipe(Effect.orDie);
-        for (const recipient of recipients) {
-          if (!recipient.userId) {
-            continue;
-          }
-          const body = cancellationEmail({
-            title,
-            message,
-            termEnd,
-            deletionAt,
-            workspaces: request.impact.workspaces,
-            posts: request.impact.posts,
-            workspaceNames: recipient.workspaceNames,
-            reason: request.reason,
-            recoveryUrl: `${providerConfig.appBaseUrl}/billing`,
-          });
-          yield* messaging.sendTransactional({
-            userId: recipient.userId,
-            email: recipient.email,
-            messageType,
-            subject: title,
-            ...body,
-            replyTo: "notify@delulu.social",
-            idempotencyKey: `${messageType}:${requestId}:${recipient.email}`,
-          });
+      const acceptOfferAccount = Effect.fn(
+        "CancellationService.acceptOfferAccount"
+      )(function* (input: {
+        billingAccountId: string;
+        auth?: AuthContext;
+        requestId: string;
+      }) {
+        const claim = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              yield* lockBillingAccount(sql, input.billingAccountId);
+              yield* authorizeClaim(input);
+              yield* requireNoBillingOperation(sql, input.billingAccountId);
+              const request = yield* requireRequest(
+                input.billingAccountId,
+                input.requestId
+              );
+              const sub = yield* requireCurrentSubscription(
+                input.billingAccountId,
+                request
+              );
+              if (
+                request.saveOfferAccepted &&
+                request.status === "offer_accepted"
+              ) {
+                return null;
+              }
+              if (
+                request.status !== "open" ||
+                !canGrantMonthlySave(
+                  sub,
+                  yield* alreadyUsedOffer(input.billingAccountId)
+                )
+              ) {
+                return yield* new ConflictError({
+                  message:
+                    "This subscription is not eligible for the save offer",
+                  resource: "cancellation_offer",
+                });
+              }
+              const token = yield* claimBillingOperation(sql, {
+                accountId: input.billingAccountId,
+                requestId: input.requestId,
+                operation: "offer",
+              });
+              const amount = Number(sub.recurringAmountMinor);
+              yield* sql`UPDATE cancellation_requests SET save_offer_accepted = true, offer_amount_minor = ${amount}, offer_currency = ${sub.currency} WHERE id = ${input.requestId}`;
+              return {
+                token,
+                amount,
+                currency: sub.currency,
+                customerId: sub.providerCustomerId,
+              };
+            })
+          )
+          .pipe(Effect.catchTag("SqlError", Effect.die));
+        if (!claim) {
+          return yield* view(input.billingAccountId);
         }
+        yield* providerOperation({
+          accountId: input.billingAccountId,
+          requestId: input.requestId,
+          token: claim.token,
+          kind: "offer",
+          effect: billingProvider.creditWallet({
+            customerId: claim.customerId,
+            amountMinor: claim.amount,
+            currency: claim.currency,
+            idempotencyKey: `retention:${input.requestId}`,
+          }),
+          finalize: () =>
+            sql`UPDATE cancellation_requests SET status = 'offer_accepted' WHERE id = ${input.requestId}`.pipe(
+              Effect.asVoid,
+              Effect.orDie
+            ),
+        });
+        return yield* view(input.billingAccountId);
       });
-      const schedule = Effect.fn("CancellationService.schedule")(
+      const scheduleAccount = Effect.fn("CancellationService.scheduleAccount")(
         function* (input: {
-          billingOwnerUserId: string;
+          billingAccountId: string;
+          auth?: AuthContext;
           requestId: string;
           confirmation: string;
         }) {
@@ -490,203 +661,208 @@ export class CancellationService extends Context.Service<
               resource: "cancellation_request",
             });
           }
-          const request = yield* requireRequest(
-            input.billingOwnerUserId,
-            input.requestId
-          );
-          if (request.status === "scheduled") {
-            return yield* view(input.billingOwnerUserId);
-          }
-          if (request.status !== "open") {
-            return yield* new ConflictError({
-              message: "The cancellation request cannot be scheduled now",
-              resource: "cancellation_request",
-            });
-          }
-          const sub = yield* subscription(input.billingOwnerUserId);
-          const currentImpact = yield* impact(input.billingOwnerUserId);
-          yield* sql
+          const claim = yield* sql
             .withTransaction(
               Effect.gen(function* () {
-                yield* sql`UPDATE cancellation_requests SET
-                impact = ${JSON.stringify(currentImpact)}::jsonb WHERE id = ${request.id}`;
-                yield* sql`DELETE FROM cancellation_recipients
-                WHERE cancellation_request_id = ${request.id}`;
-                yield* sql`INSERT INTO cancellation_recipients
-                (cancellation_request_id, user_id, email, workspace_names, is_payer)
-                SELECT ${request.id}, u.id, u.email,
-                  array_agg(DISTINCT w.name ORDER BY w.name), u.id = ${input.billingOwnerUserId}
-                FROM workspaces w JOIN workspace_members wm ON wm.workspace_id = w.id
-                JOIN users u ON u.id = wm.user_id
-                WHERE w.billing_owner_user_id = ${input.billingOwnerUserId} AND u.email IS NOT NULL
-                GROUP BY u.id, u.email`;
-                yield* sql`INSERT INTO cancellation_recipients
-                (cancellation_request_id, user_id, email, workspace_names, is_payer)
-                SELECT ${request.id}, u.id, u.email, ${currentImpact.workspaceNames}::text[], true
-                FROM users u WHERE u.id = ${input.billingOwnerUserId} AND u.email IS NOT NULL
-                ON CONFLICT (cancellation_request_id, email) DO UPDATE SET
-                  workspace_names = EXCLUDED.workspace_names, is_payer = true`;
-              })
-            )
-            .pipe(Effect.orDie);
-          if (!sub.currentPeriodEnd) {
-            return yield* new ConflictError({
-              message: "The subscription has no paid term end",
-              resource: "subscription",
-            });
-          }
-          const providerResponse = yield* billingProvider.scheduleCancellation({
-            subscriptionId: sub.providerSubscriptionId!,
-            reason: request.reason,
-            comment: request.comment ?? undefined,
-          });
-          const deletionAt = cancellationDeletionAt(sub.currentPeriodEnd);
-          yield* sql
-            .withTransaction(
-              Effect.gen(function* () {
-                const scheduled = yield* sql<{
-                  id: string;
-                }>`UPDATE cancellation_requests SET status = 'scheduled',
-          scheduled_for = ${sub.currentPeriodEnd}, data_deletion_at = ${deletionAt},
-          provider_response = ${JSON.stringify(providerResponse)}::jsonb
-          WHERE id = ${request.id} AND status = 'open' RETURNING id`.pipe(
-                  Effect.orDie
+                yield* lockBillingAccount(sql, input.billingAccountId);
+                yield* authorizeClaim(input);
+                yield* requireNoBillingOperation(sql, input.billingAccountId);
+                const request = yield* requireRequest(
+                  input.billingAccountId,
+                  input.requestId
                 );
-                if (!scheduled[0]) {
+                if (request.status === "scheduled") {
+                  return null;
+                }
+                if (request.status !== "open") {
                   return yield* new ConflictError({
-                    message:
-                      "The cancellation request changed while scheduling",
+                    message: "The cancellation request cannot be scheduled now",
                     resource: "cancellation_request",
                   });
                 }
-                yield* jobs.enqueue({
-                  workspaceId: input.billingOwnerUserId,
-                  payload: {
-                    _tag: "CancellationDeadline",
-                    requestId: request.id,
-                  },
-                  runAt: new Date(),
-                  idempotencyKey: `cancellation:${request.id}`,
-                });
-                yield* sql`UPDATE subscriptions SET cancel_at_period_end = true
-          WHERE billing_owner_user_id = ${input.billingOwnerUserId}`.pipe(
-                  Effect.orDie
+                const sub = yield* requireCurrentSubscription(
+                  input.billingAccountId,
+                  request
                 );
+                if (!sub.currentPeriodEnd) {
+                  return yield* new ConflictError({
+                    message: "The subscription has no paid term end",
+                    resource: "subscription",
+                  });
+                }
+                const token = yield* claimBillingOperation(sql, {
+                  accountId: input.billingAccountId,
+                  requestId: input.requestId,
+                  operation: "schedule",
+                });
+                const currentImpact = yield* impact(input.billingAccountId);
+                yield* sql`UPDATE cancellation_requests SET impact = ${JSON.stringify(currentImpact)}::jsonb WHERE id = ${input.requestId}`;
+                yield* notifications.refreshRecipients(
+                  input.billingAccountId,
+                  input.requestId
+                );
+                return { request, sub, token };
               })
             )
-            .pipe(Effect.catchTag("SqlError", (error) => Effect.die(error)));
-          yield* notify(
-            request.id,
-            input.billingOwnerUserId,
-            "cancellation_scheduled",
-            "Subscription cancellation scheduled",
-            "Every workspace funded by this subscription and its product data will be permanently deleted unless the subscription is restored."
-          );
-          const owners = yield* sql<{
-            email: string | null;
-          }>`SELECT email FROM users WHERE id = ${input.billingOwnerUserId}`.pipe(
-            Effect.orDie
-          );
-          if (owners[0]?.email) {
-            yield* messaging.track({
-              userId: input.billingOwnerUserId,
-              email: owners[0].email,
-              event: "cancellation_scheduled",
-              properties: {
-                deletion_at: iso(deletionAt),
-                reason: request.reason,
-              },
-              idempotencyKey: `lifecycle:cancellation:${request.id}`,
-            });
+            .pipe(Effect.catchTag("SqlError", Effect.die));
+          if (!claim) {
+            return yield* view(input.billingAccountId);
           }
-          return yield* view(input.billingOwnerUserId);
+          const deletionAt = cancellationDeletionAt(
+            claim.sub.currentPeriodEnd!
+          );
+          yield* providerOperation({
+            accountId: input.billingAccountId,
+            requestId: input.requestId,
+            token: claim.token,
+            kind: "schedule",
+            effect: billingProvider.scheduleCancellation({
+              subscriptionId: claim.sub.providerSubscriptionId!,
+              reason: claim.request.reason,
+              comment: claim.request.comment ?? undefined,
+            }),
+            finalize: (response) =>
+              Effect.gen(function* () {
+                const current = yield* subscription(input.billingAccountId);
+                const effective = !["active", "trialing"].includes(
+                  current.status
+                );
+                yield* sql`UPDATE cancellation_requests SET status = ${effective ? "effective" : "scheduled"}::cancellation_status, scheduled_for = ${claim.sub.currentPeriodEnd}, data_deletion_at = ${deletionAt}, provider_response = ${JSON.stringify(response)}::jsonb WHERE id = ${input.requestId}`.pipe(
+                  Effect.orDie
+                );
+                yield* sql`UPDATE subscriptions SET cancel_at_period_end = true WHERE billing_account_id = ${input.billingAccountId}`.pipe(
+                  Effect.orDie
+                );
+                yield* jobs.enqueue({
+                  workspaceId: input.billingAccountId,
+                  payload: {
+                    _tag: "CancellationDeadline",
+                    requestId: input.requestId,
+                  },
+                  runAt: new Date(),
+                  idempotencyKey: `cancellation:${input.requestId}`,
+                });
+              }),
+          });
+          yield* notifications.notify({
+            accountId: input.billingAccountId,
+            requestId: input.requestId,
+            messageType: "cancellation_scheduled",
+            title: "Subscription cancellation scheduled",
+            message:
+              "The listed workspaces and their product data will be deleted unless this account subscription is restored before its recovery deadline.",
+          });
+          return yield* view(input.billingAccountId);
         }
       );
-      const reactivate = Effect.fn("CancellationService.reactivate")(
-        function* (input: { billingOwnerUserId: string; requestId: string }) {
-          const request = yield* requireRequest(
-            input.billingOwnerUserId,
-            input.requestId
-          );
-          const sub = yield* subscription(input.billingOwnerUserId);
-          if (["effective", "deleting"].includes(request.status)) {
-            if (!sub.providerCustomerId) {
-              return yield* new ConflictError({
-                message: "Billing customer not found",
-                resource: "subscription",
+      const reactivateAccount = Effect.fn(
+        "CancellationService.reactivateAccount"
+      )(function* (input: {
+        billingAccountId: string;
+        auth?: AuthContext;
+        requestId: string;
+      }) {
+        const claim = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              yield* lockBillingAccount(sql, input.billingAccountId);
+              yield* authorizeClaim(input);
+              yield* requireNoBillingOperation(sql, input.billingAccountId);
+              const request = yield* requireRequest(
+                input.billingAccountId,
+                input.requestId
+              );
+              const sub = yield* requireCurrentSubscription(
+                input.billingAccountId,
+                request
+              );
+              if (
+                request.status === "deleting" ||
+                request.status === "deleted" ||
+                (request.dataDeletionAt &&
+                  request.dataDeletionAt.getTime() <=
+                    DateTime.toEpochMillis(yield* DateTime.now))
+              ) {
+                return yield* new ConflictError({
+                  message:
+                    "The recovery window has ended. Deleted data cannot be restored.",
+                  resource: "cancellation_request",
+                });
+              }
+              if (
+                request.status === "effective" ||
+                request.status === "reactivated"
+              ) {
+                return null;
+              }
+              if (request.status !== "scheduled") {
+                return yield* new ConflictError({
+                  message:
+                    "The cancellation request is not awaiting reactivation",
+                  resource: "cancellation_request",
+                });
+              }
+              const token = yield* claimBillingOperation(sql, {
+                accountId: input.billingAccountId,
+                requestId: input.requestId,
+                operation: "reactivate",
               });
-            }
-            const recoveryUrl = yield* billingProvider.checkout({
-              customerId: sub.providerCustomerId,
-              billingOwnerUserId: input.billingOwnerUserId,
-              plan: sub.plan.toUpperCase(),
-              billingInterval: sub.billingInterval,
-              currency: sub.currency,
-            });
-            return yield* view(input.billingOwnerUserId, null, recoveryUrl);
-          }
-          if (request.status === "deleted") {
-            return yield* new ConflictError({
-              message: "Deleted workspace data cannot be restored",
-              resource: "subscription",
-            });
-          }
-          if (request.status === "reactivated") {
-            return yield* view(input.billingOwnerUserId);
-          }
-          if (request.status !== "scheduled") {
-            return yield* new ConflictError({
-              message: "The cancellation request is not awaiting reactivation",
-              resource: "cancellation_request",
-            });
-          }
-          yield* billingProvider.undoCancellation(sub.providerSubscriptionId!);
-          const reactivated = yield* sql<{
-            id: string;
-          }>`UPDATE cancellation_requests SET status = 'reactivated',
-            data_deletion_at = NULL WHERE id = ${request.id}
-            AND status = 'scheduled' RETURNING id`.pipe(Effect.orDie);
-          if (!reactivated[0]) {
-            return yield* new ConflictError({
-              message:
-                "The cancellation request changed while restoring access",
-              resource: "cancellation_request",
-            });
-          }
-          yield* sql`UPDATE subscriptions SET cancel_at_period_end = false
-            WHERE billing_owner_user_id = ${input.billingOwnerUserId}`.pipe(
-            Effect.orDie
-          );
-          return yield* view(input.billingOwnerUserId);
+              return { token, subscriptionId: sub.providerSubscriptionId! };
+            })
+          )
+          .pipe(Effect.catchTag("SqlError", Effect.die));
+        if (claim) {
+          yield* providerOperation({
+            accountId: input.billingAccountId,
+            requestId: input.requestId,
+            token: claim.token,
+            kind: "reactivate",
+            effect: billingProvider.undoCancellation(claim.subscriptionId),
+            finalize: () =>
+              Effect.gen(function* () {
+                yield* sql`UPDATE cancellation_requests SET status = 'reactivated', data_deletion_at = NULL WHERE id = ${input.requestId}`.pipe(
+                  Effect.orDie
+                );
+                yield* sql`UPDATE subscriptions SET cancel_at_period_end = false WHERE billing_account_id = ${input.billingAccountId}`.pipe(
+                  Effect.orDie
+                );
+              }),
+          });
         }
-      );
-      const abandon = Effect.fn("CancellationService.abandon")(
-        function* (input: { billingOwnerUserId: string; requestId: string }) {
-          const request = yield* requireRequest(
-            input.billingOwnerUserId,
-            input.requestId
-          );
-          if (
-            !(request.status === "open" || request.status === "call_booked")
-          ) {
-            return yield* new ConflictError({
-              message:
-                "Only an unfinished cancellation request can be abandoned",
-              resource: "cancellation_request",
-            });
-          }
-          const abandoned = yield* sql<{
-            id: string;
-          }>`UPDATE cancellation_requests SET status = 'abandoned'
-          WHERE id = ${input.requestId} AND status IN ('open','call_booked')
-          RETURNING id`.pipe(Effect.orDie);
-          if (!abandoned[0]) {
-            return yield* new ConflictError({
-              message: "The cancellation request changed before it was closed",
-              resource: "cancellation_request",
-            });
-          }
-          return yield* view(input.billingOwnerUserId);
+        return yield* view(input.billingAccountId);
+      });
+      const abandonAccount = Effect.fn("CancellationService.abandonAccount")(
+        function* (input: {
+          billingAccountId: string;
+          auth?: AuthContext;
+          requestId: string;
+        }) {
+          return yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                yield* lockBillingAccount(sql, input.billingAccountId);
+                yield* authorizeClaim(input);
+                yield* requireNoBillingOperation(sql, input.billingAccountId);
+                const request = yield* requireRequest(
+                  input.billingAccountId,
+                  input.requestId
+                );
+                yield* requireCurrentSubscription(
+                  input.billingAccountId,
+                  request
+                );
+                if (!["open", "call_booked"].includes(request.status)) {
+                  return yield* new ConflictError({
+                    message:
+                      "Only an unfinished cancellation request can be abandoned",
+                    resource: "cancellation_request",
+                  });
+                }
+                yield* sql`UPDATE cancellation_requests SET status = 'abandoned' WHERE id = ${input.requestId}`;
+                return yield* view(input.billingAccountId);
+              })
+            )
+            .pipe(Effect.catchTag("SqlError", Effect.die));
         }
       );
       const handleCalendar = Effect.fn("CancellationService.handleCalendar")(
@@ -701,173 +877,43 @@ export class CancellationService extends Context.Service<
           attendeeEmail?: string;
         }) {
           const referenceHash = yield* hashReference(input.reference);
-          const rows = yield* sql<{
+          const requests = yield* sql<{
             id: string;
-          }>`SELECT id FROM cancellation_requests
-            WHERE reference_hash = ${referenceHash}
-              AND (${input.event} <> 'BOOKING_CREATED' OR reference_expires_at > now())
-              AND CASE
-                WHEN ${input.event} = 'BOOKING_CREATED' THEN
-                  (status = 'open' AND calendar_booking_uid IS NULL)
-                  OR (status = 'call_booked' AND calendar_booking_uid = ${input.bookingUid})
-                WHEN ${input.event} = 'BOOKING_RESCHEDULED' THEN status = 'call_booked'
-                ELSE status = 'call_booked' AND calendar_booking_uid = ${input.bookingUid}
-              END LIMIT 1`.pipe(Effect.orDie);
-          if (!rows[0]) {
+            billingAccountId: string;
+          }>`SELECT id, billing_account_id FROM cancellation_requests WHERE reference_hash = ${referenceHash}`.pipe(
+            Effect.orDie
+          );
+          if (!requests[0]) {
             return false;
           }
-          if (input.event === "BOOKING_CANCELLED") {
-            yield* sql`UPDATE cancellation_requests SET status = 'open',
-              calendar_booking_uid = NULL, calendar_booking_at = NULL,
-              calendar_attendee_email = NULL WHERE id = ${rows[0].id}`.pipe(
-              Effect.orDie
-            );
-          } else {
-            yield* sql`UPDATE cancellation_requests SET status = 'call_booked',
-              calendar_booking_uid = ${input.bookingUid},
-              calendar_booking_at = ${input.bookingAt ? new Date(input.bookingAt) : new Date()},
-              calendar_attendee_email = ${input.attendeeEmail ?? null}
-              WHERE id = ${rows[0].id}`.pipe(Effect.orDie);
-          }
-          return true;
+          const selected = requests[0];
+          return yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                yield* lockBillingAccount(sql, selected.billingAccountId);
+                const rows =
+                  yield* sql`SELECT id FROM cancellation_requests WHERE id = ${selected.id} AND provider_operation IS NULL
+            AND (${input.event} <> 'BOOKING_CREATED' OR reference_expires_at > now()) AND CASE
+              WHEN ${input.event} = 'BOOKING_CREATED' THEN (status = 'open' AND calendar_booking_uid IS NULL) OR (status = 'call_booked' AND calendar_booking_uid = ${input.bookingUid})
+              WHEN ${input.event} = 'BOOKING_RESCHEDULED' THEN status = 'call_booked' AND calendar_booking_uid = ${input.bookingUid}
+              ELSE status = 'call_booked' AND calendar_booking_uid = ${input.bookingUid} END FOR UPDATE`;
+                if (!rows[0]) {
+                  return false;
+                }
+                if (input.event === "BOOKING_CANCELLED") {
+                  yield* sql`UPDATE cancellation_requests SET status = 'open', calendar_booking_uid = NULL, calendar_booking_at = NULL, calendar_attendee_email = NULL WHERE id = ${selected.id}`;
+                } else {
+                  yield* sql`UPDATE cancellation_requests SET status = 'call_booked', calendar_booking_uid = ${input.bookingUid}, calendar_booking_at = ${input.bookingAt ? new Date(input.bookingAt) : new Date()}, calendar_attendee_email = ${input.attendeeEmail ?? null} WHERE id = ${selected.id}`;
+                }
+                return true;
+              })
+            )
+            .pipe(Effect.orDie);
         }
       );
-      const runRetention = Effect.fn("CancellationService.runRetention")(
-        function* (requestId: string) {
-          const due = yield* sql<{
-            id: string;
-            billingOwnerUserId: string;
-            status: string;
-            dataDeletionAt: Date;
-            scheduledFor: Date;
-          }>`SELECT id, billing_owner_user_id, status, data_deletion_at, scheduled_for
-            FROM cancellation_requests WHERE id = ${requestId} AND status IN ('scheduled','effective','deleting','deleted')
-              AND data_deletion_at IS NOT NULL`.pipe(Effect.orDie);
-          const now = Date.now();
-          let next: number | null = null;
-          for (const request of due) {
-            if (request.status === "deleted") {
-              yield* notify(
-                request.id,
-                request.billingOwnerUserId,
-                "data_deleted",
-                "Workspace data permanently deleted",
-                "The workspaces funded by the cancelled subscription and their product data have been deleted."
-              ).pipe(Effect.orDie);
-              continue;
-            }
-            if (request.status === "scheduled") {
-              yield* notify(
-                request.id,
-                request.billingOwnerUserId,
-                "cancellation_scheduled",
-                "Subscription cancellation scheduled",
-                "Every workspace funded by this subscription and its product data will be permanently deleted unless the subscription is restored."
-              ).pipe(Effect.orDie);
-            }
-            const remaining = request.dataDeletionAt.getTime() - now;
-            const deadlines = [
-              request.dataDeletionAt.getTime() - 30 * 86_400_000,
-              request.dataDeletionAt.getTime() - 7 * 86_400_000,
-              request.dataDeletionAt.getTime(),
-            ];
-            next = deadlines.find((deadline) => deadline > now) ?? null;
-            if (remaining <= 0 && request.status !== "scheduled") {
-              next = now + 30_000;
-            }
-            if (remaining <= 30 * 86_400_000 && remaining > 7 * 86_400_000) {
-              yield* notify(
-                request.id,
-                request.billingOwnerUserId,
-                "deletion_warning_30d",
-                "Your workspaces will be deleted in 30 days",
-                "Restore your subscription to prevent permanent deletion."
-              ).pipe(Effect.orDie);
-            }
-            if (remaining <= 7 * 86_400_000 && remaining > 0) {
-              yield* notify(
-                request.id,
-                request.billingOwnerUserId,
-                "deletion_warning_7d",
-                "Your workspaces will be deleted in 7 days",
-                "This is the final recovery warning before permanent deletion."
-              ).pipe(Effect.orDie);
-            }
-            if (remaining <= 0) {
-              yield* sql`UPDATE cancellation_requests SET status = 'deleting'
-                WHERE id = ${request.id} AND status = 'effective'`.pipe(
-                Effect.orDie
-              );
-              const objects = yield* sql<{ id: string; bucketKey: string }>`
-                SELECT m.id, m.bucket_key FROM media m JOIN workspaces w ON w.id = m.workspace_id
-                WHERE w.billing_owner_user_id = ${request.billingOwnerUserId}
-                ORDER BY m.created_at LIMIT 100`.pipe(Effect.orDie);
-              for (const object of objects) {
-                const state = yield* sql<{ active: boolean }>`SELECT EXISTS(
-                  SELECT 1 FROM cancellation_requests
-                  WHERE id = ${request.id} AND status = 'deleting'
-                ) AS active`.pipe(Effect.orDie);
-                if (!state[0]?.active) {
-                  break;
-                }
-                const removed = yield* r2
-                  .remove(object.bucketKey)
-                  .pipe(Effect.result);
-                if (removed._tag === "Success") {
-                  yield* sql`DELETE FROM media WHERE id = ${object.id}`.pipe(
-                    Effect.orDie
-                  );
-                }
-              }
-              if (objects.length === 0) {
-                const state = yield* sql<{ active: boolean }>`SELECT EXISTS(
-                  SELECT 1 FROM cancellation_requests
-                  WHERE id = ${request.id} AND status = 'deleting'
-                ) AS active`.pipe(Effect.orDie);
-                if (!state[0]?.active) {
-                  continue;
-                }
-                yield* sql
-                  .withTransaction(
-                    Effect.gen(function* () {
-                      const locked = yield* sql<{
-                        id: string;
-                      }>`SELECT id FROM cancellation_requests
-                      WHERE id = ${request.id} AND status = 'deleting' FOR UPDATE`;
-                      if (!locked[0]) {
-                        return;
-                      }
-                      yield* sql`UPDATE oauth_grants SET revoked_at = now()
-                      WHERE user_id = ${request.billingOwnerUserId} AND revoked_at IS NULL`;
-                      yield* sql`UPDATE oauth_refresh_tokens SET revoked_at = now()
-                      WHERE user_id = ${request.billingOwnerUserId} AND revoked_at IS NULL`;
-                      yield* sql`UPDATE workspaces SET parent_org_id = NULL
-                      WHERE parent_org_id IN (SELECT id FROM workspaces
-                        WHERE billing_owner_user_id = ${request.billingOwnerUserId})`;
-                      yield* sql`DELETE FROM workspaces
-                      WHERE billing_owner_user_id = ${request.billingOwnerUserId}`;
-                      yield* sql`UPDATE cancellation_requests SET status = 'deleted',
-                      completed_at = now() WHERE id = ${request.id}`;
-                    })
-                  )
-                  .pipe(Effect.orDie);
-                yield* notify(
-                  request.id,
-                  request.billingOwnerUserId,
-                  "data_deleted",
-                  "Workspace data permanently deleted",
-                  "The workspaces funded by the cancelled subscription and their product data have been deleted."
-                ).pipe(Effect.orDie);
-              }
-            }
-          }
-          return next;
-        }
-      );
-      return CancellationService.of({
-        get: view,
-        portal: Effect.fn("CancellationService.portal")(function* (ownerId) {
-          const sub = yield* subscription(ownerId);
+      const portalAccount = Effect.fn("CancellationService.portalAccount")(
+        function* (accountId: string) {
+          const sub = yield* subscription(accountId);
           if (!sub.providerCustomerId) {
             return yield* new NotFoundError({
               message: "Billing customer not found",
@@ -875,14 +921,111 @@ export class CancellationService extends Context.Service<
             });
           }
           return yield* billingProvider.portal(sub.providerCustomerId);
-        }),
-        start,
-        acceptOffer,
-        schedule,
-        reactivate,
-        abandon,
+        }
+      );
+      const runRetention = makeAccountRetention(sql, r2, notifications, impact);
+      const withPrincipal = <A, E>(
+        auth: AuthContext,
+        action: Effect.Effect<A, E>
+      ) =>
+        auth
+          ? action
+          : Effect.fail(
+              new ConflictError({
+                resource: "billing_account",
+                message: "A verified financial principal is required",
+              })
+            );
+      return CancellationService.of({
+        getAccount: (billingAccountId, auth) =>
+          withPrincipal(
+            auth,
+            authorizeClaim({ billingAccountId, auth }).pipe(
+              Effect.andThen(view(billingAccountId))
+            )
+          ),
+        portalAccount: (billingAccountId, auth) =>
+          withPrincipal(
+            auth,
+            authorizeClaim({ billingAccountId, auth }).pipe(
+              Effect.andThen(portalAccount(billingAccountId))
+            )
+          ),
+        startAccount: (input) => withPrincipal(input.auth, startAccount(input)),
+        acceptOfferAccount: (input) =>
+          withPrincipal(input.auth, acceptOfferAccount(input)),
+        scheduleAccount: (input) =>
+          withPrincipal(input.auth, scheduleAccount(input)),
+        reactivateAccount: (input) =>
+          withPrincipal(input.auth, reactivateAccount(input)),
+        abandonAccount: (input) =>
+          withPrincipal(input.auth, abandonAccount(input)),
         handleCalendar,
         runRetention,
+        get: Effect.fn("CancellationService.get")(function* (ownerId: string) {
+          return yield* view(yield* personalAccount(ownerId));
+        }),
+        portal: Effect.fn("CancellationService.portal")(function* (
+          ownerId: string
+        ) {
+          return yield* portalAccount(yield* personalAccount(ownerId));
+        }),
+        start: Effect.fn("CancellationService.start")(function* (input) {
+          return yield* startAccount({
+            ...input,
+            billingAccountId: yield* personalAccount(input.billingOwnerUserId),
+          });
+        }),
+        acceptOffer: Effect.fn("CancellationService.acceptOffer")(
+          function* (input) {
+            return yield* acceptOfferAccount({
+              ...input,
+              billingAccountId: yield* personalAccount(
+                input.billingOwnerUserId
+              ),
+            });
+          }
+        ),
+        schedule: Effect.fn("CancellationService.schedule")(function* (input) {
+          return yield* scheduleAccount({
+            ...input,
+            billingAccountId: yield* personalAccount(input.billingOwnerUserId),
+          });
+        }),
+        abandon: Effect.fn("CancellationService.abandon")(function* (input) {
+          return yield* abandonAccount({
+            ...input,
+            billingAccountId: yield* personalAccount(input.billingOwnerUserId),
+          });
+        }),
+        reactivate: Effect.fn("CancellationService.reactivate")(
+          function* (input) {
+            const accountId = yield* personalAccount(input.billingOwnerUserId);
+            const result = yield* reactivateAccount({
+              ...input,
+              billingAccountId: accountId,
+            });
+            if (result.status !== "effective") {
+              return result;
+            }
+            const sub = yield* subscription(accountId);
+            if (!sub.providerCustomerId) {
+              return yield* new ConflictError({
+                message: "Billing customer not found",
+                resource: "subscription",
+              });
+            }
+            const recoveryUrl = yield* billingProvider.checkout({
+              customerId: sub.providerCustomerId,
+              billingOwnerUserId: input.billingOwnerUserId,
+              plan: sub.plan.toUpperCase(),
+              billingInterval: sub.billingInterval,
+              currency: sub.currency,
+              idempotencyKey: `recovery:${input.requestId}`,
+            });
+            return { ...result, recoveryUrl };
+          }
+        ),
       });
     })
   );

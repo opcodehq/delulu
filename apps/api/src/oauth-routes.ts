@@ -12,7 +12,7 @@ import {
   HttpRouter,
   type HttpServerRequest,
   HttpServerResponse,
-} from "effect/unstable/http";
+} from "effect/http";
 
 const jsonError = (error: string, description: string, status: number) =>
   HttpServerResponse.jsonUnsafe(

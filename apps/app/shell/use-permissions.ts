@@ -1,26 +1,25 @@
 "use client";
 
-import { useOrganization } from "@delulu/auth";
+import { rolePermissions, roleScopeCeiling } from "@delulu/core/domain/auth";
+import { useWorkspaceSelection } from "@/shell/providers/workspace";
 
 export function usePermissions() {
-  const { membership } = useOrganization();
-  const orgRole = membership?.role;
-  const isPersonal = !orgRole;
+  const { workspace } = useWorkspaceSelection();
+  const permissions = workspace ? rolePermissions[workspace.role] : undefined;
 
   return {
-    canPublish: isPersonal || orgRole === "org:admin",
-    canCreate:
-      isPersonal ||
-      orgRole === "org:admin" ||
-      orgRole === "org:editor" ||
-      orgRole === "org:member",
-    canApprove: orgRole === "org:admin",
-    canManageSocials:
-      isPersonal || orgRole === "org:admin" || orgRole === "org:editor",
-    canManageMembers: isPersonal || orgRole === "org:admin",
-    requiresApproval:
-      !isPersonal && (orgRole === "org:editor" || orgRole === "org:member"),
-    isViewer: orgRole === "org:viewer",
-    isPersonal,
+    canPublish: permissions?.publishDirect ?? false,
+    canCreate: permissions?.createPost ?? false,
+    canApprove: permissions?.approve ?? false,
+    canManageSocials: permissions?.manageConnections ?? false,
+    canManageMembers: permissions?.manageMembers ?? false,
+    canViewAccounts: Boolean(
+      workspace && roleScopeCeiling[workspace.role].includes("accounts:read")
+    ),
+    requiresApproval: Boolean(
+      permissions?.createPost && !permissions.publishDirect
+    ),
+    isViewer: !permissions?.createPost,
+    isPersonal: workspace?.isPersonal ?? false,
   };
 }

@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect";
-import { Model } from "effect/unstable/schema";
+import { Model } from "effect/schema";
 import { ConnectionId, PostGroupId, PostId, PostTargetId } from "../kernel/ids";
+import { PinterestTargetValues } from "../publishing/pinterest";
 import { parseTwitterPostId } from "../publishing/twitter";
 import {
   domainErrorFields,
@@ -49,10 +50,7 @@ export const PlatformSettings = Schema.Union([
     "LINKEDIN",
     Schema.Struct({ visibility: Schema.Literals(["PUBLIC", "CONNECTIONS"]) })
   ),
-  settings(
-    "PINTEREST",
-    Schema.Struct({ boardId: Schema.optional(Schema.String) })
-  ),
+  settings("PINTEREST", PinterestTargetValues),
   settings(
     "THREADS",
     Schema.Struct({
@@ -106,6 +104,9 @@ export const PlatformSettings = Schema.Union([
 export class PostTarget extends Model.Class<PostTarget>("PostTarget")({
   ...entityFields(PostTargetId),
   postId: PostId,
+  revisionId: Schema.optional(Schema.NullOr(Schema.String)),
+  supersededAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromDate)),
+  retrySafe: Schema.optional(Schema.Boolean),
   connectionId: ConnectionId,
   groupId: PostGroupId,
   settings: JsonColumn(PlatformSettings),
@@ -118,7 +119,7 @@ export class PostTarget extends Model.Class<PostTarget>("PostTarget")({
   error: Schema.NullOr(Schema.String),
   attempts: Schema.Number,
 }) {}
-export class PostTargetError extends Schema.TaggedErrorClass<PostTargetError>()(
+export class PostTargetError extends Schema.TaggedError<PostTargetError>()(
   "PostTargetError",
   domainErrorFields
 ) {}

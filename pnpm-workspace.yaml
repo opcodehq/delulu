@@ -6,9 +6,10 @@ packages:
   - scripts/migrate-convex
 
 catalog:
-  '@effect/sql-pg': 4.0.0-beta.97
-  '@effect/atom-react': 4.0.0-beta.97
-  '@effect/platform-browser': 4.0.0-beta.97
+  '@effect/sql-pg': 4.2.1
+  '@effect/atom-react': 4.2.1
+  '@effect/platform-browser': 4.2.1
+  '@effect/platform-node': 4.2.1
   '@trpc/client': 11.1.0
   '@trpc/react-query': 11.1.0
   '@trpc/server': 11.1.0
@@ -16,8 +17,9 @@ catalog:
   tailwindcss: ^4.1.18
   typescript: ^5.7.2
   zod: ^3.24.2
-  effect: 4.0.0-beta.97
+  effect: 4.2.1
   react-icons: ^5.5.0
+  redis: 5.12.5
 
 catalogs:
   react19:

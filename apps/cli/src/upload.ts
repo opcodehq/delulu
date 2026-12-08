@@ -41,6 +41,7 @@ export const uploadLocalMedia = async (input: {
         {
           filename: basename(input.path),
           contentType,
+          sizeBytes: file.size,
           altText: input.altText,
         },
       ],
@@ -49,6 +50,7 @@ export const uploadLocalMedia = async (input: {
   const response = await fetch(upload.uploadUrl, {
     method: "PUT",
     headers: {
+      ...upload.uploadHeaders,
       "content-type": contentType,
       "content-length": String(file.size),
     },

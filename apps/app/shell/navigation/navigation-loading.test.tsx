@@ -41,6 +41,9 @@ vi.mock("@/shell/providers/api-client", () => ({
 }));
 vi.mock("@/shell/providers/workspace", () => ({
   useWorkspace: () => ({ workspaceId: "a" }),
+  useWorkspaceSelection: () => ({
+    workspace: { workspaceId: "a", isPersonal: true, agencyId: null },
+  }),
 }));
 
 import { AppShell } from "@/shell/app-shell";

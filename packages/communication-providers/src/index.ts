@@ -66,7 +66,7 @@ export const CommunicationSendResult = Schema.Struct({
 });
 export type CommunicationSendResult = typeof CommunicationSendResult.Type;
 
-export class CommunicationProviderError extends Schema.TaggedErrorClass<CommunicationProviderError>()(
+export class CommunicationProviderError extends Schema.TaggedError<CommunicationProviderError>()(
   "CommunicationProviderError",
   {
     provider: NonEmptyString,

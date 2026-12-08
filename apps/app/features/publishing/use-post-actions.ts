@@ -33,8 +33,18 @@ export function usePostActions() {
   const { date } = useDateTime();
   const post = usePost();
   const selected = useSelectedSocialProviders();
+  const draftVersion = useStore((state) => state.draftVersion);
+  const selectedPublicationStatus = useStore(
+    (state) => state.selectedPublicationStatus
+  );
+  const publicationStarted = useStore((state) => state.publicationStarted);
   const providerSettings = useStore((state) => state.providerSettings);
   const { id: postId } = useParams<{ id: string | undefined }>();
+  const replacesSelectedPublication = Boolean(
+    postId &&
+      selectedPublicationStatus &&
+      !["draft", "changes_requested"].includes(selectedPublicationStatus)
+  );
   const router = useRouter();
   const registry = useResourceRegistry();
   const { workspaceId } = useWorkspace();
@@ -103,6 +113,9 @@ export function usePostActions() {
         .sort((left, right) => left.order - right.order)
         .map((item) => ({
           text: item.text,
+          title: item.title,
+          tags: item.tags,
+          delayMinutes: item.delayMinutes,
           media: item.media.flatMap((media) =>
             media.id
               ? [
@@ -154,7 +167,11 @@ export function usePostActions() {
       source: "app",
     });
     const result = postId
-      ? await updatePost.mutateAsync(payload)
+      ? await updatePost.mutateAsync({
+          ...payload,
+          expectedDraftVersion: draftVersion,
+          replaceSelectedRevision: intent !== "draft",
+        })
       : await createPost.mutateAsync(payload);
     cacheSavedPost(registry, resources, result);
     return result;
@@ -201,6 +218,8 @@ export function usePostActions() {
         postId ? "Failed to update post" : "Failed to save post"
       ),
     isProcessing,
+    replacesSelectedPublication,
+    publicationStarted,
     isAtPostLimit,
     date,
     postId,

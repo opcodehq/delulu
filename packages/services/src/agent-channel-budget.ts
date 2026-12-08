@@ -1,6 +1,6 @@
 import { ConflictError, ForbiddenError } from "@delulu/contracts";
 import { Effect } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import type { ChannelPrincipal } from "./agent-channels";
 import type { AgentRuntimeUsage } from "./agent-runtime";
 
