@@ -18,15 +18,13 @@ const databaseLayer = (url: string) =>
     transformJson: true,
   });
 
+const services = (url: string) =>
+  Layer.merge(databaseLayer(url), NodeServices.layer);
+
 const withDatabase = <A, E>(
   url: string,
-  effect: Effect.Effect<A, E, SqlClient.SqlClient>
-) =>
-  Effect.runPromise(
-    effect.pipe(
-      Effect.provide(Layer.merge(databaseLayer(url), NodeServices.layer))
-    )
-  );
+  effect: Effect.Effect<A, E, Layer.Success<ReturnType<typeof services>>>
+) => Effect.runPromise(effect.pipe(Effect.provide(services(url))));
 
 /** Production databases upgrade from an earlier head; CI otherwise only migrates empty databases. */
 const PRODUCTION_HEAD = 29;
