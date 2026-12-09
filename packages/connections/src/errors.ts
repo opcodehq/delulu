@@ -78,6 +78,18 @@ export const isConnectionError = (value: unknown): value is ConnectionError =>
   "retryable" in value &&
   "code" in value;
 
+const definiteFailureCodes: ReadonlySet<ConnectionError["code"]> = new Set([
+  "TOKEN_EXPIRED",
+  "PROFILE_NOT_FOUND",
+  "PUBLISH_REJECTED",
+  "INVALID_MEDIA",
+]);
+
+/** The provider definitely created nothing for this request. Ambiguous,
+ * transient and generic API failures stay unproven. */
+export const isDefinitePublishFailure = (error: ConnectionError): boolean =>
+  definiteFailureCodes.has(error.code);
+
 export const rateLimited = (provider: string, message = "Rate limited") =>
   new RateLimitedError({
     code: "RATE_LIMITED",

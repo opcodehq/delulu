@@ -364,6 +364,67 @@ describe("Durable publish outcomes", () => {
     expect(state[0]).toMatchObject({ target: "failed" });
   });
 
+  it("marks definite provider rejections and pre-send failures retry-safe", async () => {
+    const readState = (targetId: string) =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          return yield* sql<{
+            status: string;
+            retrySafe: boolean;
+          }>`SELECT status, retry_safe FROM post_targets WHERE id = ${targetId}`;
+        }).pipe(Effect.provide(Pg))
+      );
+    const rejected = await seed("token expired");
+    await execute(rejected, async () => ({
+      status: "FAILED",
+      message: "Access token expired",
+      retryable: false,
+      retrySafe: true,
+    }));
+    expect((await readState(rejected.targetId))[0]).toEqual({
+      status: "failed",
+      retrySafe: true,
+    });
+    const invalid = await seed("x".repeat(5000));
+    await execute(invalid, async () => {
+      throw new Error("publisher must not run");
+    });
+    expect((await readState(invalid.targetId))[0]).toEqual({
+      status: "failed",
+      retrySafe: true,
+    });
+  });
+
+  it("keeps an abandoned publishing lease blocked from manual retry", async () => {
+    const seeded = await seed("stale lease");
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        // updated_at is trigger-maintained on UPDATE, so recreate an abandoned lease.
+        yield* sql`DELETE FROM post_targets WHERE id = ${seeded.targetId}`;
+        yield* sql`INSERT INTO post_targets
+          (id, post_id, connection_id, group_id, settings, status, attempts, retry_safe, updated_at)
+          VALUES (${seeded.targetId}, ${seeded.postId}, ${seeded.connectionId}, ${seeded.groupId},
+            ${JSON.stringify({ platform: "TWITTER", values: {} })}::jsonb, 'publishing', 1, true,
+            now() - interval '1 hour')`;
+      }).pipe(Effect.provide(Pg))
+    );
+    await execute(seeded, async () => {
+      throw new Error("An uncertain create must not be repeated");
+    });
+    const state = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql<{
+          status: string;
+          retrySafe: boolean;
+        }>`SELECT status, retry_safe FROM post_targets WHERE id = ${seeded.targetId}`;
+      }).pipe(Effect.provide(Pg))
+    );
+    expect(state[0]).toEqual({ status: "failed", retrySafe: false });
+  });
+
   it("retries a failed upload only when its durable checkpoint can resume the same operation", async () => {
     const seeded = await seed("retry upload", true);
     await Effect.runPromise(

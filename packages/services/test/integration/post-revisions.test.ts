@@ -466,6 +466,70 @@ describe("immutable social revisions", () => {
     );
   });
 
+  it("retries and replaces definitely failed targets but blocks uncertain outcomes", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const sql = yield* SqlClient.SqlClient;
+        const failTarget = (
+          postId: string,
+          targetId: string,
+          retrySafe: boolean
+        ) =>
+          Effect.gen(function* () {
+            yield* sql`UPDATE post_targets SET status = 'failed', attempts = 1,
+              retry_safe = ${retrySafe}, error = 'Access token expired' WHERE id = ${targetId}`;
+            yield* sql`UPDATE posts SET status = 'failed' WHERE id = ${postId}`;
+          });
+        const expired = yield* posts.create(setup);
+        const expiredTarget = expired.targets[0]!;
+        yield* failTarget(expired.id, expiredTarget.id, true);
+        const retried = yield* posts.retryTarget({
+          workspaceId: setup.workspaceId,
+          postId: expired.id,
+          targetId: expiredTarget.id,
+        });
+        expect(retried.status).toBe("pending");
+        yield* failTarget(expired.id, expiredTarget.id, true);
+        const replaced = yield* posts.update({
+          ...setup,
+          postId: expired.id,
+          value: {
+            ...changed(setup.value, "Fixed content"),
+            intent: "schedule",
+            replaceSelectedRevision: true,
+          },
+        });
+        expect(replaced.status).toBe("scheduled");
+        expect(replaced.targets[0]).toMatchObject({
+          id: expiredTarget.id,
+          status: "pending",
+          error: null,
+        });
+
+        const uncertain = yield* posts.create(setup);
+        const uncertainTarget = uncertain.targets[0]!;
+        yield* failTarget(uncertain.id, uncertainTarget.id, false);
+        const retry = yield* posts
+          .retryTarget({
+            workspaceId: setup.workspaceId,
+            postId: uncertain.id,
+            targetId: uncertainTarget.id,
+          })
+          .pipe(Effect.result);
+        expect(retry._tag).toBe("Failure");
+        const replacement = yield* posts
+          .update({
+            ...setup,
+            postId: uncertain.id,
+            value: { ...setup.value, replaceSelectedRevision: true },
+          })
+          .pipe(Effect.result);
+        expect(replacement._tag).toBe("Failure");
+      }).pipe(Effect.provide(App))
+    );
+  });
   it("reviews the selected snapshot and requires renewed approval on explicit replacement", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {

@@ -40,11 +40,29 @@ describe("unstarted publication replacement", () => {
       })
     ).toBe(true);
   });
+  it("permits a started target whose attempts all failed definitely", () => {
+    expect(
+      canReplacePublicationTarget({
+        status: "failed",
+        attempts: 2,
+        retrySafe: true,
+        providerState: {},
+      })
+    ).toBe(true);
+  });
   it("rejects partial effects, unknown attempts and remote receipts", () => {
     const untouched = { status: "pending", attempts: 0, providerState: {} };
     expect(canReplacePublicationTarget({ ...untouched, attempts: 1 })).toBe(
       false
     );
+    expect(
+      canReplacePublicationTarget({
+        ...untouched,
+        attempts: 1,
+        retrySafe: true,
+        providerState: { publishedSegmentIds: ["remote-1"] },
+      })
+    ).toBe(false);
     expect(
       canReplacePublicationTarget({
         ...untouched,

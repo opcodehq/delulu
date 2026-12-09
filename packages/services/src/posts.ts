@@ -604,7 +604,7 @@ export class PostService extends Context.Service<
                 revision_id = EXCLUDED.revision_id, group_id = EXCLUDED.group_id,
                 settings = EXCLUDED.settings, scheduled_at = EXCLUDED.scheduled_at,
                 superseded_at = NULL, status = 'pending', error = NULL
-              WHERE post_targets.attempts = 0 AND post_targets.provider_state = '{}'::jsonb
+              WHERE (post_targets.attempts = 0 OR post_targets.retry_safe) AND post_targets.provider_state = '{}'::jsonb
                 AND post_targets.status IN ('pending', 'failed') AND post_targets.platform_post_id IS NULL AND post_targets.posted_at IS NULL
               RETURNING id`;
                 if (!persisted[0]) {
