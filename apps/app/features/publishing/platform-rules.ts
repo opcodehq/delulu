@@ -71,7 +71,7 @@ export const PLATFORM_IMAGE_LIMITS: Record<SocialType, number> = {
   [SocialTypes.LINKEDIN]: 4,
   [SocialTypes.FACEBOOK]: 10,
   [SocialTypes.INSTAGRAM]: 10,
-  [SocialTypes.PINTEREST]: 5,
+  [SocialTypes.PINTEREST]: getAllMediaRules().PINTEREST?.maxImages ?? 1,
   [SocialTypes.TIKTOK]: 35,
   [SocialTypes.YOUTUBE]: 1, // Thumbnail only
   [SocialTypes.THREADS]: 10,
@@ -636,6 +636,25 @@ export function getDynamicMediaLimits(
   const platformName = getPlatformDisplayName(socialType);
   const baseMaxImages = PLATFORM_IMAGE_LIMITS[socialType];
 
+  if (socialType === SocialTypes.PINTEREST) {
+    const canAdd = state.totalCount === 0;
+    return {
+      maxImages: baseMaxImages,
+      maxVideos: 0,
+      remainingImages: canAdd ? baseMaxImages : 0,
+      remainingVideos: 0,
+      canAddImages: canAdd,
+      canAddVideos: false,
+      canAddDocuments: false,
+      canMixTypes: false,
+      acceptedMimeTypes: canAdd ? ["image/*"] : [],
+      instruction: canAdd
+        ? "Pinterest: Add one image per Pin"
+        : "Pinterest: One image per Pin",
+      platformHint: "Image Pin",
+    };
+  }
+
   // TikTok supports either one video or a photo carousel, never a mixture.
   if (socialType === SocialTypes.TIKTOK) {
     if (state.videos > 0) {
@@ -885,7 +904,7 @@ export function getDynamicMediaLimits(
   }
 
   // Other platforms: Multiple images OR single video (can't mix)
-  // Twitter (4), Facebook (10), Pinterest (5), etc.
+  // Twitter (4), Facebook (10), etc.
   if (state.videos > 0) {
     // Video mode - no more media
     return {

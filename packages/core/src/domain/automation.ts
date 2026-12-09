@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import { Model } from "effect/unstable/schema";
+import { Model } from "effect/schema";
 import { AutomationId, ConnectionId, PostId, WorkspaceId } from "../kernel/ids";
 import {
   domainErrorFields,
@@ -247,11 +247,11 @@ export class Automation extends Model.Class<Automation>("Automation")({
   ),
   enabled: Schema.Boolean,
 }) {}
-export class AutomationError extends Schema.TaggedErrorClass<AutomationError>()(
+export class AutomationError extends Schema.TaggedError<AutomationError>()(
   "AutomationError",
   domainErrorFields
 ) {}
-export class AutomationPersistenceError extends Schema.TaggedErrorClass<AutomationPersistenceError>()(
+export class AutomationPersistenceError extends Schema.TaggedError<AutomationPersistenceError>()(
   "AutomationPersistenceError",
   {
     operation: Schema.String,

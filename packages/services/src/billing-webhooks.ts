@@ -6,7 +6,8 @@ import {
 } from "@delulu/core/domain/billing";
 import { isPaidPlan } from "@delulu/payments/plans";
 import { Context, DateTime, Effect, Layer, Option } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
+import { lockProviderTransaction } from "./billing-event-locks";
 import { JobService } from "./jobs";
 import { ProductAnalytics } from "./product-analytics";
 import { stopBilledWorkspaceWork } from "./subscription-access";
@@ -258,16 +259,30 @@ export const applyBillingWebhook = Effect.fn("applyBillingWebhook")(function* (
               : null;
           return { applied: true as const, paid };
         }
+        const accounts = yield* sql<{
+          id: string;
+        }>`SELECT ensure_personal_billing_account(${event.billingOwnerUserId}) AS id`;
+        const accountId = accounts[0]!.id;
+        yield* sql`SELECT id FROM billing_accounts WHERE id = ${accountId} FOR UPDATE`;
+        yield* lockProviderTransaction(sql, event.providerTransactionId);
+        const previous = yield* sql<{
+          billingAccountId: string;
+        }>`SELECT billing_account_id FROM transactions WHERE provider_transaction_id = ${event.providerTransactionId} FOR UPDATE`;
+        if (previous[0] && previous[0].billingAccountId !== accountId) {
+          yield* sql`INSERT INTO billing_payment_reconciliation (provider_event_id, billing_account_id, reason, provider_subscription_id, provider_customer_id, payload)
+            VALUES (${event.eventId}, ${accountId}, 'transaction_account_mismatch', ${typeof event.metadata.providerSubscriptionId === "string" ? event.metadata.providerSubscriptionId : null}, ${typeof event.metadata.providerCustomerId === "string" ? event.metadata.providerCustomerId : null}, ${JSON.stringify(event)}::jsonb) ON CONFLICT DO NOTHING`;
+          return { applied: false as const, paid: null };
+        }
         const id = makeId(TransactionId);
         yield* sql`INSERT INTO transactions
-            (id, billing_owner_user_id, provider_transaction_id, amount_minor,
+            (id, billing_account_id, billing_owner_user_id, provider_transaction_id, amount_minor,
               currency, status, metadata)
-            VALUES (${id}, ${event.billingOwnerUserId},
+            VALUES (${id}, ${accountId}, ${event.billingOwnerUserId},
               ${event.providerTransactionId}, ${event.amountMinor},
               ${event.currency}, ${event.status},
               ${JSON.stringify(event.metadata)}::jsonb)
             ON CONFLICT (provider_transaction_id) DO UPDATE SET
-              status = EXCLUDED.status, metadata = EXCLUDED.metadata`;
+              status = EXCLUDED.status, metadata = EXCLUDED.metadata WHERE transactions.billing_account_id = EXCLUDED.billing_account_id`;
         return { applied: true as const, paid: null };
       })
     )

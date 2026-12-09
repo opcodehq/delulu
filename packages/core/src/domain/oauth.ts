@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import { Model } from "effect/unstable/schema";
+import { Model } from "effect/schema";
 import {
   OAuthAuthorizationCodeId,
   OAuthClientId,
@@ -24,7 +24,7 @@ export class OAuthClient extends Model.Class<OAuthClient>("OAuthClient")({
   redirectUris: Schema.Array(Schema.String),
   firstParty: Schema.Boolean,
 }) {}
-export class OAuthClientError extends Schema.TaggedErrorClass<OAuthClientError>()(
+export class OAuthClientError extends Schema.TaggedError<OAuthClientError>()(
   "OAuthClientError",
   domainErrorFields
 ) {}
@@ -53,7 +53,7 @@ export class OAuthAuthorizationCode extends Model.Class<OAuthAuthorizationCode>(
   expiresAt: Schema.DateTimeUtcFromDate,
   consumedAt: Schema.NullOr(Schema.DateTimeUtcFromDate),
 }) {}
-export class OAuthAuthorizationCodeError extends Schema.TaggedErrorClass<OAuthAuthorizationCodeError>()(
+export class OAuthAuthorizationCodeError extends Schema.TaggedError<OAuthAuthorizationCodeError>()(
   "OAuthAuthorizationCodeError",
   domainErrorFields
 ) {}
@@ -76,7 +76,7 @@ export class OAuthGrant extends Model.Class<OAuthGrant>("OAuthGrant")({
   scopes: Schema.Array(Scope),
   revokedAt: Schema.NullOr(Schema.DateTimeUtcFromDate),
 }) {}
-export class OAuthGrantError extends Schema.TaggedErrorClass<OAuthGrantError>()(
+export class OAuthGrantError extends Schema.TaggedError<OAuthGrantError>()(
   "OAuthGrantError",
   domainErrorFields
 ) {}
@@ -105,7 +105,7 @@ export class OAuthRefreshToken extends Model.Class<OAuthRefreshToken>(
   expiresAt: Schema.DateTimeUtcFromDate,
   revokedAt: Schema.NullOr(Schema.DateTimeUtcFromDate),
 }) {}
-export class OAuthRefreshTokenError extends Schema.TaggedErrorClass<OAuthRefreshTokenError>()(
+export class OAuthRefreshTokenError extends Schema.TaggedError<OAuthRefreshTokenError>()(
   "OAuthRefreshTokenError",
   domainErrorFields
 ) {}

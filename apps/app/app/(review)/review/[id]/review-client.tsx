@@ -85,13 +85,16 @@ export function ReviewClient({ postId }: { postId: string }) {
                 Approve it or decline with actionable feedback.
               </p>
             </div>
-            <ReviewActions postId={postId} />
+            <ReviewActions
+              postId={postId}
+              revisionId={review.data?.revisionId ?? null}
+            />
           </CardContent>
         </Card>
       )}
       <Card>
         <CardContent className="space-y-5 p-5">
-          {postData.groups.map((group) => (
+          {(postData.selectedGroups ?? postData.groups).map((group) => (
             <section className="space-y-3" key={group.id}>
               {group.segments.map((segment, index) => (
                 <div

@@ -25,7 +25,7 @@ import {
   type WorkspaceId,
 } from "@delulu/core";
 import { Context, Effect, Layer, Predicate } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { lockAgentBudget } from "./agent-channel-budget";
 import {
   AgentRuntimeProvider,

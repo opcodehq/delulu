@@ -15,10 +15,16 @@ import {
   SocialPublishInputSchema,
   type SocialPublishInputType,
 } from "@delulu/core/publishing/post";
-import { JobService, JobTransport } from "@delulu/services";
+import { makePostgresTypes } from "@delulu/db/postgres-types";
+import {
+  DeploymentConfig,
+  EntitlementPolicy,
+  JobService,
+  JobTransport,
+} from "@delulu/services";
 import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Layer, Redacted } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { publishTarget } from "./publish-target";
@@ -317,11 +323,13 @@ liveDescribe("explicit production-account publishing matrix", () => {
     await preflightMedia({ cases });
 
     const Pg = PgClient.layer({
+      types: makePostgresTypes(),
       url: Redacted.make(normalizePostgresUrl(databaseUrl)),
       maxConnections: 3,
     });
 
     const PublishPg = PgClient.layer({
+      types: makePostgresTypes(),
       url: Redacted.make(normalizePostgresUrl(databaseUrl)),
       transformQueryNames: EffectString.camelToSnake,
       transformResultNames: EffectString.snakeToCamel,
@@ -350,6 +358,16 @@ liveDescribe("explicit production-account publishing matrix", () => {
       })
     );
     const PublishLayer = Layer.mergeAll(
+      EntitlementPolicy.layer.pipe(
+        Layer.provide(
+          DeploymentConfig.layer({
+            mode: "hosted",
+            registrationEnabled: true,
+            version: "live-test",
+            communityApiRatePerMinute: 120,
+          })
+        )
+      ),
       PublishPg,
       Layer.succeed(
         TokenCipher,

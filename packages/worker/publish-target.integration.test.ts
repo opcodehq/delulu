@@ -1,6 +1,8 @@
 import type { runPublish } from "@delulu/connections/worker";
 import {
+  AgencyId,
   AutomationId,
+  BillingAccountId,
   ConnectionId,
   JobId,
   MediaId,
@@ -9,16 +11,22 @@ import {
   makeTokenCipher,
   PostGroupId,
   PostId,
+  PostRevisionId,
   PostTargetId,
   SubscriptionId,
   TokenCipher,
   UserId,
   WorkspaceId,
 } from "@delulu/core";
-import { JobService } from "@delulu/services";
+import { makePostgresTypes } from "@delulu/db/postgres-types";
+import {
+  DeploymentConfig,
+  EntitlementPolicy,
+  JobService,
+} from "@delulu/services";
 import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Layer, Redacted } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { describe, expect, it } from "vitest";
 import { publishTarget } from "./publish-target";
 
@@ -37,6 +45,16 @@ const execute = (
     },
     Layer.mergeAll(
       Pg,
+      EntitlementPolicy.layer.pipe(
+        Layer.provide(
+          DeploymentConfig.layer({
+            mode: "hosted",
+            registrationEnabled: true,
+            version: "test",
+            communityApiRatePerMinute: 120,
+          })
+        )
+      ),
       Layer.succeed(
         TokenCipher,
         TokenCipher.of(makeTokenCipher("integration-key"))
@@ -57,6 +75,7 @@ const execute = (
   );
 
 const Pg = PgClient.layer({
+  types: makePostgresTypes(),
   transformQueryNames: EffectString.camelToSnake,
   transformResultNames: EffectString.snakeToCamel,
   transformJson: false,
@@ -65,7 +84,12 @@ const Pg = PgClient.layer({
   ),
 });
 
-const seed = (text: string, withThumbnail = false) =>
+const seed = (
+  text: string,
+  withThumbnail = false,
+  pinterest = false,
+  agency = false
+) =>
   Effect.runPromise(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -80,20 +104,37 @@ const seed = (text: string, withThumbnail = false) =>
       const mediaId = makeId(MediaId);
       const thumbnailMediaId = makeId(MediaId);
       yield* sql`INSERT INTO users (id, external_id) VALUES (${userId}, ${`worker-${crypto.randomUUID()}`})`;
-      yield* sql`INSERT INTO workspaces (id, name, billing_owner_user_id, is_personal) VALUES (${workspaceId}, 'Worker', ${userId}, true)`;
+      const accountId = agency ? makeId(BillingAccountId) : null;
+      if (accountId) {
+        const agencyId = makeId(AgencyId);
+        yield* sql`INSERT INTO agencies(id,name,created_by_user_id) VALUES(${agencyId},'Publishing agency',${userId})`;
+        yield* sql`INSERT INTO billing_accounts(id,kind,agency_id) VALUES(${accountId},'agency',${agencyId})`;
+        yield* sql`INSERT INTO workspaces(id,name,billing_owner_user_id,billing_account_id,agency_id,is_personal) VALUES(${workspaceId},'Worker',NULL,${accountId},${agencyId},false)`;
+      } else {
+        yield* sql`INSERT INTO workspaces (id, name, billing_owner_user_id, is_personal) VALUES (${workspaceId}, 'Worker', ${userId}, true)`;
+      }
       yield* sql`INSERT INTO workspace_members (id, workspace_id, user_id, role) VALUES (${memberId}, ${workspaceId}, ${userId}, 'owner')`;
-      yield* sql`INSERT INTO subscriptions (id, billing_owner_user_id, plan, status) VALUES (${makeId(SubscriptionId)}, ${userId}, 'VIBE', 'active')`;
-      yield* sql`INSERT INTO connections (id, workspace_id, platform, profile_id, access_token) VALUES (${connectionId}, ${workspaceId}, 'TWITTER', ${crypto.randomUUID()}, 'unused')`;
+      if (accountId) {
+        yield* sql`INSERT INTO subscriptions(id,billing_account_id,billing_owner_user_id,plan,status,provider_subscription_id) VALUES(${makeId(SubscriptionId)},${accountId},NULL,'VIBE','active',${crypto.randomUUID()})`;
+      } else {
+        yield* sql`INSERT INTO subscriptions (id, billing_owner_user_id, plan, status) VALUES (${makeId(SubscriptionId)}, ${userId}, 'VIBE', 'active')`;
+      }
+      yield* sql`INSERT INTO connections (id, workspace_id, platform, profile_id, access_token) VALUES (${connectionId}, ${workspaceId}, ${pinterest ? "PINTEREST" : "TWITTER"}, ${crypto.randomUUID()}, 'unused')`;
       if (withThumbnail) {
         yield* sql`INSERT INTO media (id, workspace_id, bucket_key, url, media_type, mime_type, size_bytes, status)
           VALUES (${mediaId}, ${workspaceId}, 'video.mp4', 'https://example.test/video.mp4', 'video', 'video/mp4', 100, 'ready'),
                  (${thumbnailMediaId}, ${workspaceId}, 'cover.jpg', 'https://example.test/cover.jpg', 'image', 'image/jpeg', 10, 'ready')`;
       }
+      if (pinterest) {
+        yield* sql`INSERT INTO media (id, workspace_id, bucket_key, url, media_type, mime_type, size_bytes, status)
+          VALUES (${mediaId}, ${workspaceId}, 'pin.jpg', 'https://example.test/pin.jpg', 'image', 'image/jpeg', 10, 'ready')`;
+      }
       yield* sql`INSERT INTO posts (id, workspace_id, status, content, created_by_member_id, source)
-    VALUES (${postId}, ${workspaceId}, 'scheduled', ${JSON.stringify({ groups: [{ id: groupId, isDefault: true, segments: [{ text, media: withThumbnail ? [{ id: mediaId, thumbnailMediaId }] : [] }] }] })}::jsonb, ${memberId}, 'api')`;
+    VALUES (${postId}, ${workspaceId}, 'scheduled', ${JSON.stringify({ groups: [{ id: groupId, isDefault: true, segments: [{ text, ...(pinterest ? { title: "Pin title" } : {}), media: pinterest ? [{ id: mediaId, altText: "A green vase" }] : withThumbnail ? [{ id: mediaId, thumbnailMediaId }] : [] }] }] })}::jsonb, ${memberId}, 'api')`;
       yield* sql`INSERT INTO post_targets (id, post_id, connection_id, group_id, settings, status)
-      VALUES (${targetId}, ${postId}, ${connectionId}, ${groupId}, ${JSON.stringify({ platform: "TWITTER", values: {} })}::jsonb, 'pending')`;
+      VALUES (${targetId}, ${postId}, ${connectionId}, ${groupId}, ${JSON.stringify(pinterest ? { platform: "PINTEREST", values: { boardId: "222", boardSectionId: "333", destinationLink: "https://shop.example.test/vase" } } : { platform: "TWITTER", values: {} })}::jsonb, 'pending')`;
       return {
+        accountId,
         sql,
         connectionId,
         workspaceId,
@@ -102,11 +143,49 @@ const seed = (text: string, withThumbnail = false) =>
         postId,
         mediaId,
         thumbnailMediaId,
+        groupId,
+        memberId,
       };
     }).pipe(Effect.provide(Pg))
   );
 
 describe("Durable publish outcomes", () => {
+  it("delivers the bound Pinterest destination, title and asset alt text to the provider", async () => {
+    const seeded = await seed("Pin description", false, true);
+    let calls = 0;
+    await execute(seeded, async (platform, context) => {
+      calls++;
+      expect(platform).toBe("PINTEREST");
+      expect(context.content.providerSettings).toEqual({
+        socialProviderId: seeded.connectionId,
+        type: "PINTEREST",
+        settings: {
+          boardId: "222",
+          boardSectionId: "333",
+          destinationLink: "https://shop.example.test/vase",
+        },
+      });
+      expect(context.content.content[0]).toMatchObject({
+        title: "Pin title",
+        text: "Pin description",
+        media: [
+          { url: "https://example.test/pin.jpg", altText: "A green vase" },
+        ],
+      });
+      return {
+        status: "PUBLISHED",
+        result: {
+          platformPostId: "444",
+          platformPostUrl: "https://www.pinterest.com/pin/444/",
+          platformId: seeded.connectionId,
+          postId: seeded.postId,
+          postedAt: new Date(),
+        },
+      };
+    });
+    expect(calls).toBe(1);
+  });
+
   it.each([
     false,
     true,
@@ -285,83 +364,177 @@ describe("Durable publish outcomes", () => {
     expect(state[0]).toMatchObject({ target: "failed" });
   });
 
-  it("keeps retryable publish failures eligible for DO retry", async () => {
-    const seeded = await seed("retry me");
+  it("retries a failed upload only when its durable checkpoint can resume the same operation", async () => {
+    const seeded = await seed("retry upload", true);
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE connections SET platform = 'YOUTUBE' WHERE id = ${seeded.connectionId}`;
+      }).pipe(Effect.provide(Pg))
+    );
     await expect(
-      execute(seeded, async () => ({
-        status: "FAILED",
-        message: "temporary outage",
-        retryable: true,
-      }))
+      execute(seeded, async (_platform, context) => {
+        await context.persistProviderState?.({
+          youtubeUploadUrl: "https://upload.example.test/session-1",
+        });
+        return {
+          status: "FAILED",
+          message: "upload temporarily unavailable",
+          retryable: true,
+        };
+      })
     ).rejects.toThrow("Retryable publish failure");
     const state = await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         return yield* sql<{
-          target: string;
-          job: string;
-        }>`SELECT t.status AS target FROM post_targets t WHERE t.id = ${seeded.targetId}`;
+          status: string;
+          retrySafe: boolean;
+        }>`SELECT status, retry_safe FROM post_targets WHERE id = ${seeded.targetId}`;
       }).pipe(Effect.provide(Pg))
     );
-    expect(state[0]).toMatchObject({ target: "pending" });
+    expect(state[0]).toEqual({ status: "pending", retrySafe: true });
   });
 
-  it("persists provider progress so a redelivery can resume without duplicates", async () => {
-    const seeded = await seed("first segment\nsecond segment");
-    const body = JSON.stringify({
-      jobId: seeded.jobId,
-      targetId: seeded.targetId,
-    });
-
-    await expect(
-      execute(seeded, async (_platform, context) => {
-        expect(context.providerState).toEqual({});
-        await context.persistProviderState?.({
-          publishedSegmentIds: ["remote-1"],
-        });
-        return {
-          status: "FAILED",
-          message: "temporary outage after first segment",
-          retryable: true,
-        };
-      })
-    ).rejects.toThrow("Retryable publish failure");
-
+  it("preserves partial receipts and blocks redelivery of an uncertain create", async () => {
+    const seeded = await seed("partial thread");
+    let calls = 0;
     await execute(seeded, async (_platform, context) => {
-      expect(context.providerState).toMatchObject({
+      calls++;
+      await context.persistProviderState?.({
         publishedSegmentIds: ["remote-1"],
       });
-      await context.persistProviderState?.({
-        publishedSegmentIds: ["remote-1", "remote-2"],
-      });
+      return {
+        status: "FAILED",
+        message: "response lost for the next segment",
+        retryable: true,
+      };
+    });
+    await execute(seeded, async () => {
+      calls++;
+      throw new Error("An uncertain create must not be repeated");
+    });
+    const state = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql<{
+          providerState: unknown;
+          status: string;
+          retrySafe: boolean;
+          error: string;
+        }>`SELECT provider_state, status, retry_safe, error
+        FROM post_targets WHERE id = ${seeded.targetId}`;
+      }).pipe(Effect.provide(Pg))
+    );
+    expect(calls).toBe(1);
+    expect(state[0]).toMatchObject({
+      status: "failed",
+      retrySafe: false,
+      providerState: { publishedSegmentIds: ["remote-1"] },
+    });
+    expect(state[0].error).toContain("reconciliation");
+  });
+
+  it("publishes the selected immutable snapshot when a newer draft exists", async () => {
+    const seeded = await seed("Selected caption");
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const revisionId = makeId(PostRevisionId);
+        const content = {
+          groups: [
+            {
+              id: seeded.groupId,
+              isDefault: true,
+              segments: [{ text: "New draft caption", media: [] }],
+            },
+          ],
+        };
+        yield* sql`INSERT INTO post_revisions (id, post_id, revision_number, content, target_plan, created_by_member_id)
+        VALUES (${revisionId}, ${seeded.postId}, 2, ${JSON.stringify(content)}::jsonb, '[]'::jsonb, ${seeded.memberId})`;
+        yield* sql`UPDATE posts SET content = ${JSON.stringify(content)}::jsonb,
+        draft_revision_id = ${revisionId}, draft_version = 2 WHERE id = ${seeded.postId}`;
+      }).pipe(Effect.provide(Pg))
+    );
+    let sent = "";
+    await execute(seeded, async (_platform, context) => {
+      sent = context.content.content[0].text;
       return {
         status: "PUBLISHED",
         result: {
-          platformPostId: "remote-1",
-          platformPostUrl: "https://example.test/remote-1",
+          platformPostId: "remote-selected",
+          platformPostUrl: "https://example.test/selected",
           platformId: "TWITTER",
           postId: seeded.postId,
           postedAt: new Date(),
         },
       };
     });
+    expect(sent).toBe("Selected caption");
+  });
 
+  it("does not let an old worker preflight fail a replacement revision", async () => {
+    const seeded = await seed("Old invalid media", true);
+    let running: Promise<number | null> | undefined;
+    let calls = 0;
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE media SET deleted_at = now() WHERE id = ${seeded.mediaId}`;
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            yield* sql`SELECT id FROM posts WHERE id = ${seeded.postId} FOR UPDATE`;
+            const backend = yield* sql<{
+              pid: number;
+            }>`SELECT pg_backend_pid() AS pid`;
+            running = execute(seeded, async () => {
+              calls++;
+              throw new Error("Old revision must not publish");
+            });
+            let blocked = false;
+            for (let index = 0; index < 1000; index++) {
+              const waiting = yield* sql<{
+                blocked: boolean;
+              }>`SELECT EXISTS(SELECT 1 FROM pg_locks waiting JOIN pg_locks held
+            ON held.transactionid = waiting.transactionid AND held.locktype = 'transactionid'
+            WHERE held.pid = ${backend[0].pid} AND NOT waiting.granted) AS blocked`;
+              if (waiting[0].blocked) {
+                blocked = true;
+                break;
+              }
+            }
+            expect(blocked).toBe(true);
+            const revisionId = makeId(PostRevisionId);
+            const content = {
+              groups: [
+                {
+                  id: seeded.groupId,
+                  isDefault: true,
+                  segments: [{ text: "Valid replacement", media: [] }],
+                },
+              ],
+            };
+            yield* sql`INSERT INTO post_revisions (id, post_id, revision_number, content, target_plan, created_by_member_id)
+          VALUES (${revisionId}, ${seeded.postId}, 2, ${JSON.stringify(content)}::jsonb, '[]'::jsonb, ${seeded.memberId})`;
+            yield* sql`UPDATE posts SET content = ${JSON.stringify(content)}::jsonb, selected_revision_id = ${revisionId},
+          draft_revision_id = ${revisionId}, draft_version = 2 WHERE id = ${seeded.postId}`;
+            yield* sql`UPDATE post_targets SET revision_id = ${revisionId} WHERE id = ${seeded.targetId}`;
+          })
+        );
+      }).pipe(Effect.provide(Pg))
+    );
+    await running;
     const state = await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         return yield* sql<{
-          providerState: Record<string, unknown>;
           status: string;
-        }>`SELECT provider_state AS "providerState", status
-          FROM post_targets WHERE id = ${seeded.targetId}`;
+          error: string | null;
+        }>`SELECT status, error FROM post_targets WHERE id = ${seeded.targetId}`;
       }).pipe(Effect.provide(Pg))
     );
-    expect(state[0]).toMatchObject({
-      providerState: expect.objectContaining({
-        publishedSegmentIds: ["remote-1", "remote-2"],
-      }),
-      status: "published",
-    });
+    expect(calls).toBe(0);
+    expect(state[0]).toEqual({ status: "pending", error: null });
   });
 
   it("does not publish a removed target", async () => {
@@ -413,5 +586,48 @@ describe("Durable publish outcomes", () => {
       }).pipe(Effect.provide(Pg))
     );
     expect(rows[0].status).toBe("published");
+  });
+  it.each([
+    "active",
+    "expired",
+    "saved",
+  ] as const)("derives agency worker admission from its recorded account (%s)", async (state) => {
+    const seeded = await seed("Agency publication", false, false, true);
+    let calls = 0;
+    const outcome = {
+      status: "PUBLISHED" as const,
+      result: {
+        platformPostId: "confirmed",
+        platformPostUrl: "https://example.test/confirmed",
+        platformId: "TWITTER",
+        postId: seeded.postId,
+        postedAt: new Date(),
+      },
+    };
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        if (state !== "active") {
+          yield* sql`UPDATE subscriptions SET status='expired' WHERE billing_account_id=${seeded.accountId}`;
+        }
+        if (state === "saved") {
+          yield* sql`UPDATE post_targets SET status='publishing',provider_state=${JSON.stringify({ executionOutcome: outcome })}::jsonb WHERE id=${seeded.targetId}`;
+        }
+      }).pipe(Effect.provide(Pg))
+    );
+    await execute(seeded, async () => {
+      calls++;
+      return outcome;
+    });
+    expect(calls).toBe(state === "active" ? 1 : 0);
+    const rows = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql<{
+          status: string;
+        }>`SELECT status FROM post_targets WHERE id=${seeded.targetId}`;
+      }).pipe(Effect.provide(Pg))
+    );
+    expect(rows[0]?.status).toBe(state === "expired" ? "failed" : "published");
   });
 });

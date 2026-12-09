@@ -5,6 +5,7 @@ import {
   makeId,
   UserId,
 } from "@delulu/core";
+import { makePostgresTypes } from "@delulu/db/postgres-types";
 import {
   ApiKeyVerifier,
   AsTokenService,
@@ -23,7 +24,7 @@ import {
   Option,
   Redacted,
 } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { beforeAll, describe, expect, it } from "vitest";
 
 const ISSUER = "https://api.delulu.test";
@@ -43,6 +44,7 @@ const toPem = (der: ArrayBuffer): string => {
 };
 
 const Pg = PgClient.layer({
+  types: makePostgresTypes(),
   url: Redacted.make(
     process.env.DATABASE_URL ?? "postgres://delulu:delulu@localhost:5432/delulu"
   ),

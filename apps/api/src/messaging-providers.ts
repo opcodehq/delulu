@@ -1,5 +1,6 @@
 import {
   LifecycleProvider,
+  MessageDeliveryFailure,
   TransactionalEmailProvider,
 } from "@delulu/services";
 import { Effect, Layer } from "effect";
@@ -7,9 +8,10 @@ import type { Env } from "./env";
 
 const loopsRequest = (token: string, path: string, body: unknown) =>
   Effect.tryPromise({
-    try: async () => {
+    try: async (signal) => {
       const response = await fetch(`https://app.loops.so/api/v1${path}`, {
         method: "POST",
+        signal,
         headers: {
           authorization: `Bearer ${token}`,
           "content-type": "application/json",
@@ -17,10 +19,26 @@ const loopsRequest = (token: string, path: string, body: unknown) =>
         body: JSON.stringify(body),
       });
       if (!response.ok) {
-        throw new Error(`Loops returned ${response.status}`);
+        throw new MessageDeliveryFailure({
+          message:
+            "The lifecycle provider rejected or could not confirm the event",
+          outcome:
+            response.status >= 400 &&
+            response.status < 500 &&
+            response.status !== 408 &&
+            response.status !== 409
+              ? "rejected"
+              : "unknown",
+        });
       }
     },
-    catch: (cause) => cause,
+    catch: (cause) =>
+      cause instanceof MessageDeliveryFailure
+        ? cause
+        : new MessageDeliveryFailure({
+            message: "The lifecycle provider did not confirm the event",
+            outcome: "unknown",
+          }),
   });
 
 const lifecycleProviderLayer = (env: Env) =>
@@ -28,6 +46,7 @@ const lifecycleProviderLayer = (env: Env) =>
     LifecycleProvider,
     LifecycleProvider.of({
       name: "loops",
+      supportsIdempotency: false,
       identify: (input) =>
         env.LOOPS_API_KEY
           ? loopsRequest(env.LOOPS_API_KEY, "/contacts/create", {
@@ -35,7 +54,12 @@ const lifecycleProviderLayer = (env: Env) =>
               userId: input.userId,
               ...input.attributes,
             })
-          : Effect.fail(new Error("Lifecycle provider is not configured")),
+          : Effect.fail(
+              new MessageDeliveryFailure({
+                message: "Lifecycle provider is not configured",
+                outcome: "rejected",
+              })
+            ),
       track: (input) =>
         env.LOOPS_API_KEY
           ? loopsRequest(env.LOOPS_API_KEY, "/events/send", {
@@ -43,7 +67,12 @@ const lifecycleProviderLayer = (env: Env) =>
               eventName: input.event,
               eventProperties: input.properties,
             })
-          : Effect.fail(new Error("Lifecycle provider is not configured")),
+          : Effect.fail(
+              new MessageDeliveryFailure({
+                message: "Lifecycle provider is not configured",
+                outcome: "rejected",
+              })
+            ),
     })
   );
 
@@ -52,13 +81,16 @@ const transactionalEmailProviderLayer = (env: Env) =>
     TransactionalEmailProvider,
     TransactionalEmailProvider.of({
       name: "cloudflare-email",
+      supportsIdempotency: false,
       send: (input) =>
         env.EMAIL && env.CLOUDFLARE_EMAIL_FROM
           ? input.from && input.from.email !== env.CLOUDFLARE_EMAIL_FROM
             ? Effect.fail(
-                new Error(
-                  `Approved sender ${input.from.email} does not match the configured transactional sender`
-                )
+                new MessageDeliveryFailure({
+                  message:
+                    "Approved sender does not match the configured transactional sender",
+                  outcome: "rejected",
+                })
               )
             : Effect.tryPromise({
                 try: () =>
@@ -72,23 +104,35 @@ const transactionalEmailProviderLayer = (env: Env) =>
                     html: input.html,
                     text: input.text,
                     headers: {
+                      // Correlation only; the transport does not promise deduplication.
                       "x-idempotency-key": input.idempotencyKey,
                       ...(input.replyTo ? { "reply-to": input.replyTo } : {}),
                     },
                   }),
-                catch: (cause) => cause,
+                catch: () =>
+                  new MessageDeliveryFailure({
+                    message: "The email provider did not confirm delivery",
+                    outcome: "unknown",
+                  }),
               }).pipe(
                 Effect.flatMap((result) =>
                   result.messageId
                     ? Effect.succeed(result)
                     : Effect.fail(
-                        new Error(
-                          "Cloudflare accepted the send call without returning a messageId"
-                        )
+                        new MessageDeliveryFailure({
+                          message:
+                            "The email provider accepted the call without a delivery receipt",
+                          outcome: "unknown",
+                        })
                       )
                 )
               )
-          : Effect.fail(new Error("Transactional email is not configured")),
+          : Effect.fail(
+              new MessageDeliveryFailure({
+                message: "Transactional email is not configured",
+                outcome: "rejected",
+              })
+            ),
     })
   );
 

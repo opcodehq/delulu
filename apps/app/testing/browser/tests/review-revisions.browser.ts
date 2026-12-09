@@ -1,0 +1,101 @@
+import { expect, test } from "@playwright/test";
+import { fixtureOrigin } from "../fixture-origin";
+import { guardFixtureRequests } from "./fixture-guards";
+
+const REVIEW_QUEUE = /Review queue/;
+
+guardFixtureRequests();
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = {
+      team: { role: "approver", publicShareLinks: false },
+      revisionPost: "scheduled",
+      pendingReview: true,
+    };
+  });
+});
+
+test("a review filter chosen during a pending post read survives the arriving response", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = {
+      team: { role: "approver", publicShareLinks: false },
+      revisionPost: "scheduled",
+      pendingReview: true,
+      holdPostList: true,
+    };
+  });
+  await page.goto("/posts");
+  await expect
+    .poll(() => page.evaluate(() => typeof window.releaseFixturePostList))
+    .toBe("function");
+  const filter = page.getByRole("combobox");
+  await filter.click();
+  await page.getByRole("option", { name: REVIEW_QUEUE }).click();
+  await expect(filter).toContainText("Review queue");
+  await page.evaluate(() => window.releaseFixturePostList?.());
+  await expect(
+    page.getByRole("button", { name: "Approve", exact: true })
+  ).toBeVisible();
+  await expect(filter).toContainText("Review queue");
+  await expect(page).toHaveURL(`${fixtureOrigin}/posts?status=review`);
+});
+
+test("approval previews the selected publication and submits the viewed revision", async ({
+  page,
+}) => {
+  await page.goto("/posts");
+  await page.getByRole("combobox").filter({ hasText: "Draft" }).click();
+  await page.getByRole("option", { name: REVIEW_QUEUE }).click();
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Approve post" });
+  await expect(
+    dialog.getByText("Scheduled caption", { exact: true })
+  ).toBeVisible();
+  await expect(
+    dialog.getByText("New draft caption", { exact: true })
+  ).toHaveCount(0);
+  await dialog.getByLabel("Comment (optional)").fill("Ready to publish");
+  await dialog.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.fixtureConfig?.reviewWrites?.length ?? 0)
+    )
+    .toBe(1);
+  expect(await page.evaluate(() => window.fixtureConfig?.reviewWrites)).toEqual(
+    [
+      {
+        action: "approve",
+        expectedRevisionId: "post_revision_000000000002",
+        comment: "Ready to publish",
+      },
+    ]
+  );
+});
+
+test("a replaced selection disables confirmation until it is reviewed again", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = {
+      team: { role: "approver", publicShareLinks: false },
+      revisionPost: "scheduled",
+      pendingReview: true,
+      reviewSelectionChanged: true,
+    };
+  });
+  await page.goto("/posts");
+  await page.getByRole("combobox").filter({ hasText: "Draft" }).click();
+  await page.getByRole("option", { name: REVIEW_QUEUE }).click();
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Approve post" });
+  await expect(dialog).toContainText("The selected revision changed.");
+  await expect(
+    dialog.getByRole("button", { name: "Approve", exact: true })
+  ).toBeDisabled();
+  expect(
+    await page.evaluate(() => window.fixtureConfig?.reviewWrites ?? [])
+  ).toEqual([]);
+});

@@ -1,6 +1,5 @@
 "use client";
 import { UserButton } from "@delulu/auth";
-import { Logo, LogoIcon } from "@delulu/design-system/components/logo";
 import { ModeToggle } from "@delulu/design-system/components/mode-toggle";
 import { Button } from "@delulu/design-system/components/ui/button";
 import { DottedSeparator } from "@delulu/design-system/components/ui/dotted-separator";
@@ -23,10 +22,13 @@ import { Mail01Icon, Settings01Icon } from "@delulu/icons";
 import { usePathname } from "next/navigation";
 import { type ReactNode, useEffect, useMemo, useRef } from "react";
 import { EmailPreferences } from "@/features/workspace/email-preferences";
+import { BrandIdentity, BrandLinks } from "@/shell/brand-identity";
 import { navigationItems } from "@/shell/navigation";
+import { canShowComposer, canShowNavigation } from "@/shell/navigation/access";
 import { AppLink as Link } from "@/shell/navigation/app-link";
 import { OrganizationSwitcher } from "@/shell/navigation/organization-switcher";
 import { usePendingHref } from "@/shell/navigation/route-transition";
+import { brandThemeStyle, useBrand } from "@/shell/providers/brand";
 import { useWorkspaceSelection } from "@/shell/providers/workspace";
 import { useFeatureFlag } from "@/shell/use-feature-flag";
 
@@ -36,7 +38,10 @@ interface GlobalSidebarProperties {
 
 export const GlobalSidebar = ({ children }: GlobalSidebarProperties) => {
   const sidebar = useSidebar();
+  const brand = useBrand();
   const { workspace } = useWorkspaceSelection();
+  const canCreate = canShowComposer(workspace?.role);
+  const isApprover = workspace?.role === "approver";
   const isTeamWorkspace = Boolean(
     workspace && !workspace.isPersonal && workspace.clerkOrgId
   );
@@ -50,8 +55,13 @@ export const GlobalSidebar = ({ children }: GlobalSidebarProperties) => {
     analytics: useFeatureFlag("analytics"),
   };
   const visibleNavItems = useMemo(
-    () => navigationItems.filter((item) => !item.flag || flagValues[item.flag]),
-    [flagValues.affiliates, flagValues.analytics]
+    () =>
+      navigationItems.filter(
+        (item) =>
+          canShowNavigation(workspace?.role, item.url) &&
+          (!item.flag || flagValues[item.flag])
+      ),
+    [flagValues.affiliates, flagValues.analytics, workspace?.role]
   );
 
   // Collapse only when entering the narrow layout; preserve a manual expansion.
@@ -67,44 +77,53 @@ export const GlobalSidebar = ({ children }: GlobalSidebarProperties) => {
       <Sidebar
         className="group dark:bg-sidebar"
         collapsible="icon"
+        style={brandThemeStyle(brand)}
         variant="sidebar"
       >
         <SidebarHeader className="gap-2 p-3">
           <Link
             className="mb-2 flex items-center group-data-[state=collapsed]:justify-center"
-            href="/"
+            href={isApprover ? "/posts" : "/"}
           >
-            <Logo className="group-data-[state=collapsed]:hidden" />
-            <LogoIcon className="hidden size-7 group-data-[state=collapsed]:block" />
+            <span className="group-data-[state=collapsed]:hidden">
+              <BrandIdentity />
+            </span>
+            <span className="hidden group-data-[state=collapsed]:block">
+              <BrandIdentity collapsed />
+            </span>
           </Link>
           <div className="mb-2 group-data-[state=collapsed]:hidden">
             <OrganizationSwitcher />
           </div>
-          <Button
-            asChild
-            className="flex w-full items-center group-data-[state=collapsed]:hidden"
-            data-tour="create-post"
-          >
-            <Link href="/post">
-              <span className="mr-2 flex h-4 w-4 items-center justify-center [&>svg]:h-4 [&>svg]:w-4">
-                <Pencil />
-              </span>
-              Create Post
-            </Link>
-          </Button>
-          <Button
-            aria-label="Create post"
-            asChild
-            className="w-full group-data-[state=expanded]:hidden"
-            data-tour="create-post"
-            size="icon"
-          >
-            <Link href="/post">
-              <span className="flex h-5 w-5 items-center justify-center [&>svg]:h-5 [&>svg]:w-5">
-                <Pencil />
-              </span>
-            </Link>
-          </Button>
+          {canCreate && (
+            <Button
+              asChild
+              className="flex w-full items-center group-data-[state=collapsed]:hidden"
+              data-tour="create-post"
+            >
+              <Link href="/post">
+                <span className="mr-2 flex h-4 w-4 items-center justify-center [&>svg]:h-4 [&>svg]:w-4">
+                  <Pencil />
+                </span>
+                Create Post
+              </Link>
+            </Button>
+          )}
+          {canCreate && (
+            <Button
+              aria-label="Create post"
+              asChild
+              className="w-full group-data-[state=expanded]:hidden"
+              data-tour="create-post"
+              size="icon"
+            >
+              <Link href="/post">
+                <span className="flex h-5 w-5 items-center justify-center [&>svg]:h-5 [&>svg]:w-5">
+                  <Pencil />
+                </span>
+              </Link>
+            </Button>
+          )}
         </SidebarHeader>
 
         <DottedSeparator />
@@ -201,6 +220,9 @@ export const GlobalSidebar = ({ children }: GlobalSidebarProperties) => {
         <DottedSeparator />
 
         <SidebarFooter>
+          <div className="px-2 group-data-[state=collapsed]:hidden">
+            <BrandLinks />
+          </div>
           <SidebarMenu className="group-data-[state=collapsed]:items-center">
             <SidebarMenuItem className="flex items-center justify-between gap-2 group-data-[state=collapsed]:flex-col group-data-[state=collapsed]:items-center group-data-[state=collapsed]:p-2">
               <div className="group-data-[state=collapsed]:mb-2">
@@ -218,14 +240,16 @@ export const GlobalSidebar = ({ children }: GlobalSidebarProperties) => {
                   showName={sidebar?.state !== "collapsed"}
                 >
                   <UserButton.MenuItems>
-                    <UserButton.Link
-                      href="/billing"
-                      label="Billing"
-                      labelIcon={<CreditCard className="h-4 w-4" />}
-                    />
+                    {!isApprover && (
+                      <UserButton.Link
+                        href="/billing"
+                        label="Billing"
+                        labelIcon={<CreditCard className="h-4 w-4" />}
+                      />
+                    )}
                     {/* The switcher's settings button hides with the
                         collapsed sidebar; this stays reachable everywhere. */}
-                    {isTeamWorkspace && (
+                    {isTeamWorkspace && !isApprover && (
                       <UserButton.Link
                         href="/organization"
                         label="Organization settings"

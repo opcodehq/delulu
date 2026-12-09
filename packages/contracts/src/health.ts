@@ -5,7 +5,7 @@ import {
   HttpApiGroup,
   HttpApiSchema,
   OpenApi,
-} from "effect/unstable/httpapi";
+} from "effect/http-api";
 
 export const HealthResponse = Schema.Struct({
   status: Schema.Literal("ok"),
@@ -15,7 +15,7 @@ export const HealthResponse = Schema.Struct({
   description: "Service health and the time at which it was checked",
 });
 
-export class HealthUnavailable extends Schema.TaggedErrorClass<HealthUnavailable>()(
+export class HealthUnavailable extends Schema.TaggedError<HealthUnavailable>()(
   "HealthUnavailable",
   { message: Schema.String, retryable: Schema.Boolean }
 ) {}

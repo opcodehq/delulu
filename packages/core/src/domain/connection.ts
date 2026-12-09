@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import { Model } from "effect/unstable/schema";
+import { Model } from "effect/schema";
 import { ConnectionId, WorkspaceId } from "../kernel/ids";
 import {
   domainErrorFields,
@@ -21,7 +21,7 @@ export class Connection extends Model.Class<Connection>("Connection")({
   expiresAt: Schema.NullOr(Schema.DateTimeUtcFromDate),
   metadata: JsonObject,
 }) {}
-export class ConnectionModelError extends Schema.TaggedErrorClass<ConnectionModelError>()(
+export class ConnectionModelError extends Schema.TaggedError<ConnectionModelError>()(
   "ConnectionModelError",
   domainErrorFields
 ) {}

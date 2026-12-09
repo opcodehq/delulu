@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import { Model } from "effect/unstable/schema";
+import { Model } from "effect/schema";
 import {
   MemberId,
   PostId,
@@ -35,7 +35,7 @@ export class ReviewActivity extends Model.Class<ReviewActivity>(
   comment: Schema.NullOr(Schema.String),
   metadata: JsonObject,
 }) {}
-export class ReviewActivityError extends Schema.TaggedErrorClass<ReviewActivityError>()(
+export class ReviewActivityError extends Schema.TaggedError<ReviewActivityError>()(
   "ReviewActivityError",
   domainErrorFields
 ) {}

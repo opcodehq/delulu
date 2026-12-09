@@ -3,6 +3,7 @@ import {
   ConflictError,
   NotFoundError,
   PostGroupInput,
+  PostTargetInput,
   type PostView,
   type PostWrite,
   ValidationError,
@@ -20,8 +21,11 @@ import {
 } from "@delulu/core";
 import { validateTwitterContent } from "@delulu/core/publishing/twitter";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
-import { SqlClient, SqlSchema } from "effect/unstable/sql";
+import { SqlClient, SqlSchema } from "effect/sql";
 import { JobService } from "./jobs";
+import { appendPostRevision, assertReplaceablePlan } from "./post-revisions";
+import { type ProductQuotaError, QuotaGuard } from "./quota";
+import { requestFingerprint } from "./request-fingerprint";
 
 type PostWriteInput = typeof PostWrite.Type;
 type PostOutput = typeof PostView.Type;
@@ -60,6 +64,24 @@ export const decodePostTargetSettingsForView = (
     });
   }
 };
+const decodeStoredTargetPlan = Schema.decodeUnknownSync(
+  Schema.Array(
+    Schema.Struct({
+      ...PostTargetInput.fields,
+      settings: Schema.Unknown,
+    })
+  )
+);
+
+/** Backfilled plans can contain the same incomplete settings as legacy targets. */
+export const decodePostTargetPlanForView = (
+  value: unknown
+): readonly (typeof PostTargetInput.Type)[] =>
+  decodeStoredTargetPlan(value).map((target) => ({
+    ...target,
+    settings: decodePostTargetSettingsForView(target.settings),
+  }));
+
 export const postRequiresTarget = (intent: PostWriteInput["intent"]): boolean =>
   intent !== "draft";
 
@@ -73,12 +95,18 @@ const PostRow = Schema.Struct({
   workspaceId: Schema.String,
   status: Schema.String,
   content: Schema.Unknown,
+  selectedContent: Schema.Unknown,
+  draftTargets: Schema.Unknown,
+  draftVersion: Schema.Number,
+  draftRevisionId: Schema.NullOr(Schema.String),
+  selectedRevisionId: Schema.NullOr(Schema.String),
   source: Schema.String,
   externalSubmissionId: Schema.NullOr(Schema.String),
   createdAt: Schema.DateTimeUtcFromDate,
   updatedAt: Schema.DateTimeUtcFromDate,
 });
 const TargetRow = Schema.Struct({
+  revisionId: Schema.NullOr(Schema.String),
   id: Schema.String,
   postId: Schema.String,
   connectionId: Schema.String,
@@ -144,7 +172,7 @@ export class PostService extends Context.Service<
       readonly value: PostWriteInput;
     }) => Effect.Effect<
       PostOutput,
-      ValidationError | NotFoundError | ConflictError
+      ValidationError | NotFoundError | ConflictError | ProductQuotaError
     >;
     readonly update: (input: {
       readonly workspaceId: WorkspaceId;
@@ -153,7 +181,7 @@ export class PostService extends Context.Service<
       readonly value: PostWriteInput;
     }) => Effect.Effect<
       PostOutput,
-      ValidationError | NotFoundError | ConflictError
+      ValidationError | NotFoundError | ConflictError | ProductQuotaError
     >;
     readonly remove: (
       workspaceId: WorkspaceId,
@@ -182,7 +210,7 @@ export class PostService extends Context.Service<
       readonly actor: PostActor;
     }) => Effect.Effect<
       PostOutput["targets"][number],
-      NotFoundError | ValidationError | ConflictError
+      NotFoundError | ValidationError | ConflictError | ProductQuotaError
     >;
   }
 >()("@delulu/services/PostService") {
@@ -191,6 +219,7 @@ export class PostService extends Context.Service<
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const jobs = yield* JobService;
+      const quota = yield* QuotaGuard;
       const hydrate = (
         posts: readonly (typeof PostRow.Type)[],
         targets: readonly (typeof TargetRow.Type)[]
@@ -208,8 +237,22 @@ export class PostService extends Context.Service<
             workspaceId: post.workspaceId,
             status: post.status as PostOutput["status"],
             groups: content.groups,
+            draftVersion: post.draftVersion,
+            draftRevisionId: post.draftRevisionId,
+            selectedRevisionId: post.selectedRevisionId,
+            hasUnselectedChanges:
+              post.draftRevisionId !== post.selectedRevisionId,
+            selectedGroups: post.selectedContent
+              ? decodePostContentForView(post.selectedContent).groups
+              : content.groups,
+            ...(post.draftTargets === null
+              ? {}
+              : {
+                  draftTargets: decodePostTargetPlanForView(post.draftTargets),
+                }),
             targets: (byPost.get(post.id) ?? []).map((target) => ({
               id: target.id,
+              revisionId: target.revisionId,
               connectionId: target.connectionId,
               groupId: target.groupId,
               settings: decodePostTargetSettingsForView(target.settings),
@@ -240,10 +283,16 @@ export class PostService extends Context.Service<
         execute: ({ workspaceId, limit, offset, status }) => {
           const statuses = parseStatuses(status);
           return statuses
-            ? sql`SELECT id, workspace_id, status, content, source, external_submission_id, created_at, updated_at
+            ? sql`SELECT id, workspace_id, status, content, source, external_submission_id, created_at, updated_at,
+                  draft_version, draft_revision_id, selected_revision_id,
+                  (SELECT r.content FROM post_revisions r WHERE r.id = posts.selected_revision_id) AS selected_content,
+                  (SELECT r.target_plan FROM post_revisions r WHERE r.id = posts.draft_revision_id) AS draft_targets
                   FROM posts WHERE workspace_id = ${workspaceId} AND deleted_at IS NULL AND status IN ${sql.in(statuses)}
                   ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`
-            : sql`SELECT id, workspace_id, status, content, source, external_submission_id, created_at, updated_at
+            : sql`SELECT id, workspace_id, status, content, source, external_submission_id, created_at, updated_at,
+                  draft_version, draft_revision_id, selected_revision_id,
+                  (SELECT r.content FROM post_revisions r WHERE r.id = posts.selected_revision_id) AS selected_content,
+                  (SELECT r.target_plan FROM post_revisions r WHERE r.id = posts.draft_revision_id) AS draft_targets
                   FROM posts WHERE workspace_id = ${workspaceId} AND deleted_at IS NULL
                   ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`;
         },
@@ -255,7 +304,10 @@ export class PostService extends Context.Service<
         }),
         Result: PostRow,
         execute: ({ workspaceId, id }) =>
-          sql`SELECT id, workspace_id, status, content, source, external_submission_id, created_at, updated_at
+          sql`SELECT id, workspace_id, status, content, source, external_submission_id, created_at, updated_at,
+                  draft_version, draft_revision_id, selected_revision_id,
+                  (SELECT r.content FROM post_revisions r WHERE r.id = posts.selected_revision_id) AS selected_content,
+                  (SELECT r.target_plan FROM post_revisions r WHERE r.id = posts.draft_revision_id) AS draft_targets
               FROM posts WHERE workspace_id = ${workspaceId} AND id = ${id} AND deleted_at IS NULL`,
       });
       const findTargets = SqlSchema.findAll({
@@ -263,12 +315,12 @@ export class PostService extends Context.Service<
         Result: TargetRow,
         execute: (postIds) =>
           postIds.length === 0
-            ? sql`SELECT id, post_id, connection_id, group_id, settings, scheduled_at, status,
+            ? sql`SELECT id, post_id, connection_id, group_id, settings, scheduled_at, status, revision_id,
                          platform_post_id, platform_post_url, posted_at, error, attempts
                   FROM post_targets WHERE false`
-            : sql`SELECT id, post_id, connection_id, group_id, settings, scheduled_at, status,
+            : sql`SELECT id, post_id, connection_id, group_id, settings, scheduled_at, status, revision_id,
                          platform_post_id, platform_post_url, posted_at, error, attempts
-                  FROM post_targets WHERE post_id IN ${sql.in(postIds)} ORDER BY created_at`,
+                  FROM post_targets WHERE post_id IN ${sql.in(postIds)} AND superseded_at IS NULL ORDER BY created_at`,
       });
 
       const get = Effect.fn("PostService.get")(function* (
@@ -356,6 +408,17 @@ export class PostService extends Context.Service<
             });
           }
           if (
+            target.settings.platform === "PINTEREST" &&
+            value.intent !== "draft" &&
+            !target.settings.values.boardId
+          ) {
+            issues.push({
+              path: `targets[${index}].settings.values.boardId`,
+              message:
+                "Select a Pinterest board before scheduling or publishing",
+            });
+          }
+          if (
             target.settings.platform === "TWITTER" &&
             value.intent !== "draft"
           ) {
@@ -400,108 +463,195 @@ export class PostService extends Context.Service<
             resource: "post",
           });
         }
-        const isEditorReview = input.actor.role === "editor";
-        const publishImmediately =
-          input.postId === undefined &&
-          input.value.intent === "publish_now" &&
-          !isEditorReview;
-        const status = isEditorReview
-          ? "pending_review"
-          : publishImmediately
-            ? "publishing"
-            : input.value.targets.some((target) => target.scheduledAt !== null)
-              ? "scheduled"
-              : "draft";
         const postId = input.postId ?? makeId(PostId);
+        const fingerprint = yield* requestFingerprint({
+          ...input.value,
+          intent: input.value.intent ?? "draft",
+          source: input.value.source ?? "api",
+          submitForReview: input.value.submitForReview ?? false,
+          replaceSelectedRevision: input.value.replaceSelectedRevision ?? false,
+        });
         const persistedPostId = yield* sql
           .withTransaction(
             Effect.gen(function* () {
-              if (input.postId) {
-                const existing = yield* sql<{
-                  status: string;
-                }>`SELECT status FROM posts
-                WHERE id = ${postId} AND workspace_id = ${input.workspaceId} AND deleted_at IS NULL FOR UPDATE`;
-                if (existing.length === 0) {
-                  return yield* new NotFoundError({
-                    message: "Post not found",
-                    resource: "post",
+              yield* quota.requireActive(input.workspaceId);
+              if (
+                !input.postId &&
+                input.value.externalSubmissionId !== undefined
+              ) {
+                // Serialize the absence check too: there is no post row to lock
+                // until the first submission with this workspace/key commits.
+                const submissionLock = JSON.stringify([
+                  "post-submission",
+                  input.workspaceId,
+                  input.value.externalSubmissionId,
+                ]);
+                yield* sql`SELECT pg_advisory_xact_lock(hashtextextended(${submissionLock}, 0))`;
+                const duplicates = yield* sql<{
+                  id: string;
+                  deletedAt: Date | null;
+                  creationFingerprint: string | null;
+                }>`SELECT id, deleted_at, creation_fingerprint FROM posts
+              WHERE workspace_id = ${input.workspaceId}
+                AND external_submission_id = ${input.value.externalSubmissionId}`;
+                if (duplicates[0]) {
+                  if (duplicates[0].deletedAt !== null) {
+                    return yield* new ConflictError({
+                      message:
+                        "This submission ID belongs to a deleted post. Use a new submission ID.",
+                      resource: "post",
+                    });
+                  }
+                  if (duplicates[0].creationFingerprint !== fingerprint) {
+                    return yield* new ConflictError({
+                      resource: "post",
+                      message:
+                        "This submission ID was already used with a different or legacy request. Use a new submission ID.",
+                    });
+                  }
+                  return duplicates[0].id;
+                }
+              }
+              if (!input.postId) {
+                yield* quota.charge({
+                  workspaceId: input.workspaceId,
+                  resource: "monthlyPosts",
+                  idempotencyKey: `post:${postId}`,
+                });
+                yield* sql`INSERT INTO posts
+              (id, workspace_id, status, content, created_by_member_id, source, external_submission_id, creation_fingerprint)
+              VALUES (${postId}, ${input.workspaceId}, 'draft',
+                ${JSON.stringify({ groups: input.value.groups })}::jsonb, ${input.actor.memberId},
+                ${input.value.source ?? "api"}, ${input.value.externalSubmissionId ?? null}, ${fingerprint})`;
+              }
+              const rows = yield* sql<{
+                status: string;
+                draftVersion: number;
+              }>`SELECT status, draft_version
+            FROM posts WHERE id = ${postId} AND workspace_id = ${input.workspaceId}
+              AND deleted_at IS NULL FOR UPDATE`;
+              const previous = rows[0];
+              if (!previous) {
+                return yield* new NotFoundError({
+                  message: "Post not found",
+                  resource: "post",
+                });
+              }
+              if (
+                input.value.expectedDraftVersion !== undefined &&
+                input.value.expectedDraftVersion !== previous.draftVersion
+              ) {
+                return yield* new ConflictError({
+                  message: "The draft changed. Reload it before saving again.",
+                  resource: "post",
+                });
+              }
+              const select =
+                !input.postId ||
+                input.value.replaceSelectedRevision === true ||
+                previous.status === "draft" ||
+                previous.status === "changes_requested";
+              const oldTargets = select
+                ? yield* assertReplaceablePlan(postId).pipe(
+                    Effect.provideService(SqlClient.SqlClient, sql)
+                  )
+                : [];
+              const revisionId = yield* appendPostRevision({
+                postId,
+                previousVersion: previous.draftVersion,
+                actor: input.actor,
+                value: input.value,
+              }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+              if (!select) {
+                return postId;
+              }
+              for (const target of oldTargets) {
+                yield* jobs.cancel(`publish-target:${target.id}`);
+              }
+              yield* sql`UPDATE post_targets SET superseded_at = now()
+            WHERE post_id = ${postId} AND superseded_at IS NULL`;
+              const reviews = yield* sql<{
+                id: string;
+              }>`SELECT id FROM post_reviews WHERE post_id = ${postId}`;
+              // A previously required review remains required when its selected plan changes.
+              const requiresReview =
+                input.actor.role === "editor" || reviews.length > 0;
+              const publishImmediately =
+                input.value.intent === "publish_now" && !requiresReview;
+              const status = requiresReview
+                ? "pending_review"
+                : input.value.intent === "draft"
+                  ? "draft"
+                  : publishImmediately
+                    ? "publishing"
+                    : input.value.targets.some(
+                          (target) => target.scheduledAt !== null
+                        )
+                      ? "scheduled"
+                      : "draft";
+              yield* sql`UPDATE posts SET selected_revision_id = ${revisionId}, status = ${status}::post_status
+            WHERE id = ${postId}`;
+              for (const target of input.value.targets) {
+                const targetId = makeId(PostTargetId);
+                const persisted = yield* sql<{
+                  id: typeof PostTargetId.Type;
+                }>`INSERT INTO post_targets
+              (id, post_id, revision_id, connection_id, group_id, settings, scheduled_at, status)
+              VALUES (${targetId}, ${postId}, ${revisionId}, ${target.connectionId}, ${target.groupId},
+                ${JSON.stringify(target.settings)}::jsonb,
+                ${target.scheduledAt ? new Date(target.scheduledAt) : null}, 'pending')
+              ON CONFLICT (post_id, connection_id) DO UPDATE SET
+                revision_id = EXCLUDED.revision_id, group_id = EXCLUDED.group_id,
+                settings = EXCLUDED.settings, scheduled_at = EXCLUDED.scheduled_at,
+                superseded_at = NULL, status = 'pending', error = NULL
+              WHERE post_targets.attempts = 0 AND post_targets.provider_state = '{}'::jsonb
+                AND post_targets.status IN ('pending', 'failed') AND post_targets.platform_post_id IS NULL AND post_targets.posted_at IS NULL
+              RETURNING id`;
+                if (!persisted[0]) {
+                  return yield* new ConflictError({
+                    message:
+                      "A previous publication for this connection has already started",
+                    resource: "post_target",
                   });
                 }
                 if (
-                  input.actor.role === "editor" &&
-                  existing[0]?.status === "scheduled"
-                ) {
-                  yield* sql`UPDATE post_reviews SET status = 'rejected', resolved_at = now()
-                  WHERE post_id = ${postId}`;
-                }
-                const previousTargets = yield* sql<{
-                  id: string;
-                }>`SELECT id FROM post_targets WHERE post_id = ${postId}`;
-                for (const target of previousTargets) {
-                  yield* jobs.cancel(`publish-target:${target.id}`);
-                }
-                yield* sql`DELETE FROM post_targets WHERE post_id = ${postId}`;
-                yield* sql`UPDATE posts SET content = ${JSON.stringify({ groups: input.value.groups })}::jsonb,
-                status = ${status}::post_status, source = ${input.value.source ?? "api"},
-                external_submission_id = ${input.value.externalSubmissionId ?? null}
-                WHERE id = ${postId}`;
-              } else {
-                const existing = input.value.externalSubmissionId
-                  ? yield* sql<{
-                      id: string;
-                    }>`SELECT id FROM posts WHERE workspace_id = ${input.workspaceId}
-                    AND external_submission_id = ${input.value.externalSubmissionId} AND deleted_at IS NULL`
-                  : [];
-                if (existing[0]) {
-                  return existing[0].id;
-                }
-                yield* sql`INSERT INTO posts
-                (id, workspace_id, status, content, created_by_member_id, source, external_submission_id)
-                VALUES (${postId}, ${input.workspaceId}, ${status}::post_status,
-                  ${JSON.stringify({ groups: input.value.groups })}::jsonb, ${input.actor.memberId},
-                  ${input.value.source ?? "api"}, ${input.value.externalSubmissionId ?? null})`;
-              }
-              for (const target of input.value.targets) {
-                const targetId = makeId(PostTargetId);
-                yield* sql`INSERT INTO post_targets
-                (id, post_id, connection_id, group_id, settings, scheduled_at, status)
-                VALUES (${targetId}, ${postId}, ${target.connectionId}, ${target.groupId},
-                  ${JSON.stringify(target.settings)}::jsonb,
-                  ${target.scheduledAt ? new Date(target.scheduledAt) : null}, 'pending')`;
-                if (
-                  !isEditorReview &&
+                  !requiresReview &&
+                  input.value.intent !== "draft" &&
                   (target.scheduledAt || publishImmediately)
                 ) {
                   yield* jobs.enqueue({
                     workspaceId: input.workspaceId,
-                    payload: { _tag: "PublishTarget", targetId },
+                    payload: {
+                      _tag: "PublishTarget",
+                      targetId: persisted[0].id,
+                    },
                     runAt: publishImmediately
                       ? new Date()
                       : new Date(target.scheduledAt as string),
-                    idempotencyKey: `publish-target:${targetId}`,
+                    idempotencyKey: `publish-target:${persisted[0].id}`,
                   });
                 }
               }
-              if (isEditorReview) {
+              if (requiresReview) {
                 const fingerprint = yield* Effect.promise(() =>
-                  contentFingerprint({ groups: input.value.groups })
+                  contentFingerprint({
+                    groups: input.value.groups,
+                    targets: input.value.targets,
+                  })
                 );
-                const reviewRows = yield* sql<{
-                  id: string;
-                }>`SELECT id FROM post_reviews WHERE post_id = ${postId}`;
                 const reviewId =
-                  reviewRows[0]?.id ??
+                  reviews[0]?.id ??
                   `post_review_${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
                 yield* sql`INSERT INTO post_reviews
-                (id, workspace_id, post_id, status, content_fingerprint, submitted_by_member_id)
-                VALUES (${reviewId}, ${input.workspaceId}, ${postId}, 'pending', ${fingerprint}, ${input.actor.memberId})
-                ON CONFLICT (post_id) DO UPDATE SET status = 'pending', content_fingerprint = EXCLUDED.content_fingerprint,
-                  submitted_by_member_id = EXCLUDED.submitted_by_member_id, resolved_by_member_id = NULL, resolved_at = NULL`;
+              (id, workspace_id, post_id, revision_id, status, content_fingerprint, submitted_by_member_id)
+              VALUES (${reviewId}, ${input.workspaceId}, ${postId}, ${revisionId}, 'pending', ${fingerprint}, ${input.actor.memberId})
+              ON CONFLICT (post_id) DO UPDATE SET revision_id = EXCLUDED.revision_id,
+                status = 'pending', content_fingerprint = EXCLUDED.content_fingerprint,
+                submitted_by_member_id = EXCLUDED.submitted_by_member_id, resolved_by_member_id = NULL, resolved_at = NULL`;
                 yield* sql`INSERT INTO review_activity
-                (id, workspace_id, post_id, review_id, actor_member_id, activity_type, comment)
-                VALUES (${`review_activity_${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`},
-                  ${input.workspaceId}, ${postId}, ${reviewId}, ${input.actor.memberId},
-                  'review.submitted', NULL)`;
+              (id, workspace_id, post_id, review_id, actor_member_id, activity_type, comment)
+              VALUES (${`review_activity_${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`},
+                ${input.workspaceId}, ${postId}, ${reviewId}, ${input.actor.memberId}, 'review.submitted', NULL)`;
               }
               return postId;
             })
@@ -555,27 +705,43 @@ export class PostService extends Context.Service<
           readonly postId: string;
           readonly targetId: string;
         }) {
-          const rows = yield* sql<{
-            id: string;
-          }>`UPDATE post_targets t SET status = 'pending', error = NULL
-          FROM posts p WHERE t.id = ${input.targetId} AND t.post_id = ${input.postId}
-            AND p.id = t.post_id AND p.workspace_id = ${input.workspaceId} AND t.status = 'failed'
-          RETURNING t.id`.pipe(Effect.orDie);
-          if (rows.length === 0) {
-            return yield* new ConflictError({
-              message: "Only a failed target can be retried",
-              resource: "post_target",
-            });
-          }
-          yield* jobs.enqueue({
-            workspaceId: input.workspaceId,
-            payload: {
-              _tag: "PublishTarget",
-              targetId: input.targetId as typeof PostTargetId.Type,
-            },
-            runAt: new Date(),
-            idempotencyKey: `publish-target:${input.targetId}`,
-          });
+          yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                const parents = yield* sql<{ id: string }>`SELECT id FROM posts
+            WHERE id = ${input.postId} AND workspace_id = ${input.workspaceId}
+              AND deleted_at IS NULL FOR UPDATE`;
+                if (!parents[0]) {
+                  return yield* new NotFoundError({
+                    message: "Post not found",
+                    resource: "post",
+                  });
+                }
+                const rows = yield* sql<{
+                  id: string;
+                }>`UPDATE post_targets SET status = 'pending', error = NULL
+            WHERE id = ${input.targetId} AND post_id = ${input.postId} AND status = 'failed'
+              AND superseded_at IS NULL AND ((attempts = 0 AND provider_state = '{}'::jsonb AND platform_post_id IS NULL AND posted_at IS NULL) OR retry_safe)
+            RETURNING id`;
+                if (!rows[0]) {
+                  return yield* new ConflictError({
+                    message:
+                      "This target cannot be retried safely. Reconcile its provider outcome before retrying.",
+                    resource: "post_target",
+                  });
+                }
+                yield* jobs.enqueue({
+                  workspaceId: input.workspaceId,
+                  payload: {
+                    _tag: "PublishTarget",
+                    targetId: input.targetId as typeof PostTargetId.Type,
+                  },
+                  runAt: new Date(),
+                  idempotencyKey: `publish-target:${input.targetId}`,
+                });
+              })
+            )
+            .pipe(Effect.catchTag("SqlError", Effect.die));
           const post = yield* get(input.workspaceId, input.postId);
           return post.targets.find(
             (target) => target.id === input.targetId
@@ -592,123 +758,65 @@ export class PostService extends Context.Service<
           readonly scheduledAt?: string | null;
           readonly actor: PostActor;
         }) {
-          if (
-            input.scheduledAt !== undefined &&
-            input.scheduledAt !== null &&
-            Number.isNaN(Date.parse(input.scheduledAt))
-          ) {
-            return yield* new ValidationError({
-              message: "Invalid target schedule",
-              issues: [
-                {
-                  path: "scheduledAt",
-                  message: "scheduledAt must be an absolute UTC timestamp",
-                },
-              ],
-            });
-          }
-          yield* sql
+          // Target changes are a revision selection, never an in-place mutation of
+          // a payload a worker or reviewer may already have read.
+          let connectionId = "";
+          const result = yield* sql
             .withTransaction(
               Effect.gen(function* () {
-                const existing = yield* sql<{
-                  id: string;
-                  status: string;
-                  connectionId: string;
-                  groupId: string;
-                  platform: string;
-                  content: unknown;
-                }>`SELECT t.id, t.status, t.connection_id, t.group_id,
-                    c.platform, p.content
-                  FROM post_targets t
-                  JOIN posts p ON p.id = t.post_id
-                  JOIN connections c ON c.id = t.connection_id
-                  WHERE t.id = ${input.targetId} AND t.post_id = ${input.postId}
-                  AND p.workspace_id = ${input.workspaceId} AND p.deleted_at IS NULL FOR UPDATE OF t`;
-                if (!existing[0]) {
+                yield* sql`SELECT id FROM posts WHERE id = ${input.postId}
+            AND workspace_id = ${input.workspaceId} AND deleted_at IS NULL FOR UPDATE`;
+                const post = yield* get(input.workspaceId, input.postId);
+                if (post.hasUnselectedChanges) {
+                  return yield* new ConflictError({
+                    message:
+                      "The draft differs from the selected publication. Replace its plan explicitly before editing a target.",
+                    resource: "post_target",
+                  });
+                }
+                const target = post.targets.find(
+                  (entry) => entry.id === input.targetId
+                );
+                if (!target) {
                   return yield* new NotFoundError({
                     message: "Target not found",
                     resource: "post_target",
                   });
                 }
-                if (
-                  existing[0].status === "publishing" ||
-                  existing[0].status === "published"
-                ) {
-                  return yield* new ConflictError({
-                    message:
-                      "A publishing or published target cannot be edited",
-                    resource: "post_target",
-                  });
-                }
-                const content = decodePostContentForView(existing[0].content);
-                const nextGroupId = input.groupId ?? existing[0].groupId;
-                const issues: { path: string; message: string }[] = [];
-                if (!content.groups.some((group) => group.id === nextGroupId)) {
-                  issues.push({
-                    path: "groupId",
-                    message: "Target references a group that does not exist",
-                  });
-                }
-                if (
-                  input.settings &&
-                  input.settings.platform !== existing[0].platform
-                ) {
-                  issues.push({
-                    path: "settings.platform",
-                    message:
-                      "Provider settings do not match the connection platform",
-                  });
-                }
-                if (issues.length > 0) {
-                  return yield* new ValidationError({
-                    message: "Invalid target update",
-                    issues,
-                  });
-                }
-                yield* sql`UPDATE post_targets SET
-              group_id = COALESCE(${input.groupId ?? null}, group_id),
-              settings = CASE WHEN ${input.settings === undefined} THEN settings ELSE ${JSON.stringify(input.settings ?? {})}::jsonb END,
-              scheduled_at = CASE WHEN ${input.scheduledAt === undefined} THEN scheduled_at ELSE ${input.scheduledAt ? new Date(input.scheduledAt) : null} END,
-              status = CASE WHEN status IN ('published', 'publishing') THEN status ELSE 'pending'::target_status END
-              WHERE id = ${input.targetId}`;
-                if (
-                  input.scheduledAt !== undefined ||
-                  input.actor.role === "editor"
-                ) {
-                  yield* jobs.cancel(`publish-target:${input.targetId}`);
-                }
-                if (input.scheduledAt && input.actor.role !== "editor") {
-                  yield* jobs.enqueue({
-                    workspaceId: input.workspaceId,
-                    payload: {
-                      _tag: "PublishTarget",
-                      targetId: input.targetId as typeof PostTargetId.Type,
-                    },
-                    runAt: new Date(input.scheduledAt),
-                    idempotencyKey: `publish-target:${input.targetId}`,
-                  });
-                }
-                if (input.actor.role === "editor") {
-                  yield* sql`UPDATE posts SET status = 'draft' WHERE id = ${input.postId}`;
-                  const reviews = yield* sql<{
-                    id: string;
-                  }>`UPDATE post_reviews SET status = 'rejected', resolved_at = now(), resolved_by_member_id = NULL
-                    WHERE post_id = ${input.postId} AND status IN ('pending', 'approved') RETURNING id`;
-                  for (const review of reviews) {
-                    yield* sql`INSERT INTO review_activity
-                      (id, workspace_id, post_id, review_id, actor_member_id, activity_type, comment)
-                      VALUES (${`review_activity_${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`},
-                        ${input.workspaceId}, ${input.postId}, ${review.id}, ${input.actor.memberId},
-                        'review.withdrawn', 'Target settings changed after submission')`;
-                  }
-                }
+                connectionId = target.connectionId;
+                return yield* write({
+                  workspaceId: input.workspaceId,
+                  postId: input.postId,
+                  actor: input.actor,
+                  value: {
+                    groups: post.groups,
+                    expectedDraftVersion: post.draftVersion,
+                    replaceSelectedRevision: true,
+                    intent: "draft",
+                    targets: post.targets.map((entry) => ({
+                      connectionId: entry.connectionId,
+                      groupId:
+                        entry.id === input.targetId
+                          ? (input.groupId ?? entry.groupId)
+                          : entry.groupId,
+                      settings:
+                        entry.id === input.targetId
+                          ? (input.settings ?? entry.settings)
+                          : entry.settings,
+                      scheduledAt:
+                        entry.id === input.targetId &&
+                        input.scheduledAt !== undefined
+                          ? input.scheduledAt
+                          : entry.scheduledAt,
+                    })),
+                  },
+                });
               })
             )
             .pipe(Effect.catchTag("SqlError", Effect.die));
-          const post = yield* get(input.workspaceId, input.postId);
-          return post.targets.find(
-            (target) => target.id === input.targetId
-          ) as PostOutput["targets"][number];
+          return result.targets.find(
+            (target) => target.connectionId === connectionId
+          )!;
         }
       );
       const publishNow = Effect.fn("PostService.publishNow")(function* (input: {
@@ -727,7 +835,9 @@ export class PostService extends Context.Service<
             Effect.gen(function* () {
               const posts = yield* sql<{
                 status: PostOutput["status"];
-              }>`SELECT status FROM posts
+                draftRevisionId: string | null;
+                selectedRevisionId: string | null;
+              }>`SELECT status, draft_revision_id, selected_revision_id FROM posts
                 WHERE id = ${input.postId} AND workspace_id = ${input.workspaceId}
                   AND deleted_at IS NULL FOR UPDATE`;
               if (!posts[0]) {
@@ -742,10 +852,26 @@ export class PostService extends Context.Service<
               ) {
                 return posts[0].status;
               }
-              const targets = yield* sql<{
+              if (posts[0].draftRevisionId !== posts[0].selectedRevisionId) {
+                return yield* new ConflictError({
+                  message:
+                    "Replace the selected publication explicitly before publishing the newer draft.",
+                  resource: "post",
+                });
+              }
+              const pendingReviews = yield* sql<{
                 id: string;
-              }>`SELECT id FROM post_targets
-                WHERE post_id = ${input.postId} FOR UPDATE`;
+              }>`SELECT id FROM post_reviews
+                WHERE post_id = ${input.postId} AND status <> 'approved'`;
+              if (pendingReviews.length > 0) {
+                return yield* new ConflictError({
+                  message: "This publication requires approval",
+                  resource: "post",
+                });
+              }
+              const targets = yield* assertReplaceablePlan(input.postId).pipe(
+                Effect.provideService(SqlClient.SqlClient, sql)
+              );
               if (targets.length === 0) {
                 return yield* new NotFoundError({
                   message: "Publish targets not found",
@@ -755,7 +881,7 @@ export class PostService extends Context.Service<
               yield* sql`UPDATE posts SET status = 'publishing'
                 WHERE id = ${input.postId}`;
               yield* sql`UPDATE post_targets SET scheduled_at = NULL,
-                status = 'pending', error = NULL WHERE post_id = ${input.postId}`;
+                status = 'pending', error = NULL WHERE post_id = ${input.postId} AND superseded_at IS NULL`;
               for (const target of targets) {
                 yield* jobs.enqueue({
                   workspaceId: input.workspaceId,
@@ -770,7 +896,7 @@ export class PostService extends Context.Service<
               return "publishing" as const;
             })
           )
-          .pipe(Effect.orDie);
+          .pipe(Effect.catchTag("SqlError", Effect.die));
         const post = yield* get(input.workspaceId, input.postId);
         return post.status === "draft"
           ? { ...post, status: authoritativeStatus }

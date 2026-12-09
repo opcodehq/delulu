@@ -1,20 +1,27 @@
 import { Api } from "@delulu/contracts";
 import type { TokenCipher } from "@delulu/core";
 import type {
+  AccountBillingWebhookService,
   AdminService,
+  AgencyCustomerService,
+  AgencyFundingService,
+  AgencyService,
   AgentChannelService,
   AgentRuntimeProvider,
   AgentWorkspaceService,
   AnalyticsService,
   ApiKeyVerifier,
+  ArticleService,
   AsTokenService,
   AuthConfig,
   AuthorizationService,
   AutomationService,
+  BillingAccountService,
   BillingOwnerTransfers,
   BillingProviderService,
   BillingReconciliation,
   BillingService,
+  BrandService,
   CalendarWebhookConfig,
   CancellationService,
   ChannelLinkGateway,
@@ -49,9 +56,13 @@ import type {
   WorkspaceFileService,
 } from "@delulu/services";
 import { Layer } from "effect";
-import { HttpMiddleware, HttpRouter, HttpServer } from "effect/unstable/http";
-import { HttpApiBuilder, HttpApiScalar } from "effect/unstable/httpapi";
-import type { SqlClient } from "effect/unstable/sql";
+import { HttpMiddleware, HttpRouter, HttpServer } from "effect/http";
+import { HttpApiBuilder, HttpApiScalar } from "effect/http-api";
+import type { SqlClient } from "effect/sql";
+import { AgencyCancellationHandlersLive } from "./agency-cancellation-handlers";
+import { AgencyCustomerHandlersLive } from "./agency-customer-handlers";
+import { AgencyFundingHandlersLive } from "./agency-funding-handlers";
+import { AgencyHandlersLive } from "./agency-handlers";
 import { AgentChannelHandlers } from "./agent-channel-handlers";
 import {
   AgentComputerHandlers,
@@ -59,8 +70,11 @@ import {
   WorkspaceFileHandlers,
 } from "./agent-workspace-handlers";
 import { AnalyticsHandlers } from "./analytics-handlers";
+import { ArticleHandlers, CmsConnectionHandlers } from "./article-handlers";
 import { AutomationHandlers } from "./automation-handlers";
+import { BillingAccountHandlersLive } from "./billing-account-handlers";
 import { BillingHandlers } from "./billing-handlers";
+import { PublicBrandHandlers, WorkspaceBrandHandlers } from "./brand-handlers";
 import { ConnectionRoutes } from "./connection-routes";
 import {
   AdminHandlers,
@@ -108,6 +122,13 @@ export type AppServices =
   | ReviewService
   | ShareLinkService
   | AdminService
+  | AgencyService
+  | AgencyCustomerService
+  | AgencyFundingService
+  | AccountBillingWebhookService
+  | ArticleService
+  | BillingAccountService
+  | BrandService
   | AgentRuntimeProvider
   | AgentWorkspaceService
   | AgentChannelService
@@ -149,6 +170,15 @@ export const buildWebHandler = (
       HealthHandlers,
       InstanceHandlers,
       MeHandlers,
+      AgencyHandlersLive,
+      AgencyCustomerHandlersLive,
+      AgencyFundingHandlersLive,
+      AgencyCancellationHandlersLive,
+      ArticleHandlers,
+      CmsConnectionHandlers,
+      BillingAccountHandlersLive,
+      PublicBrandHandlers,
+      WorkspaceBrandHandlers,
       PostsHandlers,
       ReviewsHandlers,
       ShareLinksHandlers,

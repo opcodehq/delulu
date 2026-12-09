@@ -9,7 +9,7 @@ import {
   makeId,
 } from "@delulu/core/kernel/ids";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
-import { SqlClient, SqlSchema } from "effect/unstable/sql";
+import { SqlClient, SqlSchema } from "effect/sql";
 import { AutomationKvService } from "./automation-kv";
 
 const error = (operation: string, cause: unknown) =>

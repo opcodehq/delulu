@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import { Model } from "effect/unstable/schema";
+import { Model } from "effect/schema";
 import { MediaId, WorkspaceId } from "../kernel/ids";
 import {
   BigIntValue,
@@ -26,7 +26,7 @@ export class Media extends Model.Class<Media>("Media")({
   status: MediaStatus,
   deletedAt: Schema.NullOr(Schema.DateTimeUtcFromDate),
 }) {}
-export class MediaError extends Schema.TaggedErrorClass<MediaError>()(
+export class MediaError extends Schema.TaggedError<MediaError>()(
   "MediaError",
   domainErrorFields
 ) {}

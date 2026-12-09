@@ -6,7 +6,7 @@ import {
   SetupService,
 } from "@delulu/services";
 import { Effect, Schema } from "effect";
-import { HttpRouter, HttpServerResponse } from "effect/unstable/http";
+import { HttpRouter, HttpServerResponse } from "effect/http";
 
 export const ConnectionRoutes = HttpRouter.use((router) =>
   Effect.gen(function* () {

@@ -14,7 +14,7 @@ import {
   Scope,
 } from "@delulu/core";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
-import { SqlClient, SqlSchema } from "effect/unstable/sql";
+import { SqlClient, SqlSchema } from "effect/sql";
 import { AsTokenService, REFRESH_TOKEN_TTL_SECONDS } from "./as-token";
 import { randomTokenBase64Url, sha256Hex } from "./crypto";
 import { MembershipService } from "./membership";
@@ -31,14 +31,11 @@ const DEVICE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
  * OAuth 2.1 error (RFC 6749 §5.2). Carries the standard `error` code and the
  * HTTP status the token/authorize route should emit.
  */
-export class OAuthError extends Schema.TaggedErrorClass<OAuthError>()(
-  "OAuthError",
-  {
-    error: Schema.String,
-    description: Schema.String,
-    status: Schema.Number,
-  }
-) {}
+export class OAuthError extends Schema.TaggedError<OAuthError>()("OAuthError", {
+  error: Schema.String,
+  description: Schema.String,
+  status: Schema.Number,
+}) {}
 
 const invalidRequest = (description: string) =>
   new OAuthError({ error: "invalid_request", description, status: 400 });

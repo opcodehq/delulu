@@ -21,7 +21,7 @@ import {
   workspaceEvent,
 } from "@delulu/services";
 import { Effect, Layer } from "effect";
-import { HttpApiBuilder } from "effect/unstable/httpapi";
+import { HttpApiBuilder } from "effect/http-api";
 import { AuthenticationLive } from "./auth-middleware";
 
 /**
@@ -86,7 +86,10 @@ export const PostsHandlers = HttpApiBuilder.group(
             actor: { memberId: access.memberId, role: access.role },
             value: payload,
           });
-          if (post.status === "scheduled") {
+          if (
+            post.status === "scheduled" &&
+            access.billingOwnerUserId !== null
+          ) {
             yield* lifecycle.record({
               billingOwnerUserId: access.billingOwnerUserId,
               event: "post_scheduled",
@@ -411,7 +414,6 @@ export const MediaHandlers = HttpApiBuilder.group(
           });
           return yield* media.createUploads({
             workspaceId: access.workspaceId,
-            billingOwnerUserId: access.billingOwnerUserId,
             files: payload,
           });
         })
@@ -426,7 +428,6 @@ export const MediaHandlers = HttpApiBuilder.group(
           });
           return yield* media.importFromUrl({
             workspaceId: access.workspaceId,
-            billingOwnerUserId: access.billingOwnerUserId,
             ...payload,
           });
         })
@@ -441,7 +442,6 @@ export const MediaHandlers = HttpApiBuilder.group(
           });
           return yield* media.complete({
             workspaceId: access.workspaceId,
-            billingOwnerUserId: access.billingOwnerUserId,
             mediaIds: payload.map((item) => item.mediaId),
           });
         })

@@ -1,3 +1,4 @@
+import { makePostgresTypes } from "@delulu/db/postgres-types";
 /** One-time cutover only. Requires the old scheduler and publisher to be stopped. */
 
 import { JobPayload } from "@delulu/core";
@@ -9,7 +10,7 @@ import {
   Redacted,
   Schema,
 } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { JobTransport } from "../src/job-transport";
 import { JobService } from "../src/jobs";
 
@@ -31,6 +32,7 @@ if (endpoint.protocol !== "https:") {
 }
 const secret = required("SCHEDULER_SECRET");
 const Pg = PgClient.layer({
+  types: makePostgresTypes(),
   url: Redacted.make(required("DATABASE_URL")),
   transformQueryNames: EffectString.camelToSnake,
   transformResultNames: EffectString.snakeToCamel,

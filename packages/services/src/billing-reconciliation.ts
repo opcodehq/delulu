@@ -1,71 +1,66 @@
 import { Context, Effect, Layer } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
+import { accountStorageBytes, lockBillingAccount } from "./quota-reservations";
+import { resolveBillingAccount } from "./workspace-billing";
 
 export interface ReconciliationResult {
   readonly subscriptionsUpdated: number;
   readonly reservationsExpired: number;
 }
-
-/** Correct running counters from source-of-truth rows without touching DMs. */
 export class BillingReconciliation extends Context.Service<
   BillingReconciliation,
   {
     readonly run: (input: {
       readonly billingOwnerUserId: string;
     }) => Effect.Effect<ReconciliationResult>;
+    readonly runAccount: (
+      billingAccountId: string
+    ) => Effect.Effect<ReconciliationResult>;
   }
 >()("@delulu/services/BillingReconciliation") {
   static readonly layer = Layer.effect(
     BillingReconciliation,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      const runAccount = Effect.fn("BillingReconciliation.runAccount")(
+        function* (billingAccountId: string) {
+          return yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                yield* lockBillingAccount({ accountId: billingAccountId });
+                const expired = yield* sql<{
+                  count: string;
+                }>`WITH changed AS (UPDATE quota_reservations SET status='expired' WHERE billing_account_id=${billingAccountId} AND status='pending' AND NOT hold_until_settled AND expires_at <= now() RETURNING 1) SELECT count(*)::text AS count FROM changed`;
+                const storage = yield* accountStorageBytes(billingAccountId);
+                const updated = yield* sql<{
+                  id: string;
+                }>`UPDATE subscriptions s SET
+          social_accounts=(SELECT count(*) FROM active_connections c JOIN workspaces w ON w.id=c.workspace_id WHERE w.billing_account_id=${billingAccountId} AND w.deleted_at IS NULL) + (SELECT count(*) FROM cms_connections c JOIN workspaces w ON w.id=c.workspace_id WHERE w.billing_account_id=${billingAccountId} AND w.deleted_at IS NULL AND c.disconnected_at IS NULL),
+          monthly_posts=(SELECT count(*) FROM posts p JOIN workspaces w ON w.id=p.workspace_id WHERE w.billing_account_id=${billingAccountId} AND w.deleted_at IS NULL AND p.deleted_at IS NULL AND p.created_at >= COALESCE(s.current_period_start,date_trunc('month',now()))) + (SELECT count(*) FROM articles p JOIN workspaces w ON w.id=p.workspace_id WHERE w.billing_account_id=${billingAccountId} AND w.deleted_at IS NULL AND p.created_at >= COALESCE(s.current_period_start,date_trunc('month',now()))),
+          media_storage_bytes=${storage},
+          transcriptions_used=(SELECT count(*) FROM transcriptions t JOIN workspaces w ON w.id=t.workspace_id WHERE w.billing_account_id=${billingAccountId} AND w.deleted_at IS NULL)
+          WHERE s.billing_account_id=${billingAccountId} RETURNING id`;
+                return {
+                  subscriptionsUpdated: updated.length,
+                  reservationsExpired: Number(expired[0]?.count ?? 0),
+                };
+              })
+            )
+            .pipe(
+              Effect.provideService(SqlClient.SqlClient, sql),
+              Effect.orDie
+            );
+        }
+      );
       const run = Effect.fn("BillingReconciliation.run")(function* (input: {
         readonly billingOwnerUserId: string;
       }) {
-        return yield* sql
-          .withTransaction(
-            Effect.gen(function* () {
-              const expired = yield* sql<{ count: string }>`WITH changed AS (
-              UPDATE quota_reservations SET status = 'expired'
-              WHERE status = 'pending' AND expires_at <= now()
-                AND billing_owner_user_id = ${input.billingOwnerUserId} RETURNING 1
-            ) SELECT count(*)::text AS count FROM changed`;
-              const updated = yield* sql<{ billingOwnerUserId: string }>`
-              WITH selected AS (
-                SELECT billing_owner_user_id, current_period_start
-                FROM subscriptions
-                WHERE billing_owner_user_id = ${input.billingOwnerUserId}
-              ), actual AS (
-                SELECT selected.billing_owner_user_id,
-                  (SELECT count(*) FROM active_connections c JOIN workspaces w ON w.id = c.workspace_id
-                    WHERE w.billing_owner_user_id = selected.billing_owner_user_id AND w.deleted_at IS NULL)::bigint AS social_accounts,
-                  (SELECT count(*) FROM posts p JOIN workspaces w ON w.id = p.workspace_id
-                    WHERE w.billing_owner_user_id = selected.billing_owner_user_id AND w.deleted_at IS NULL
-                      AND p.deleted_at IS NULL
-                      AND p.created_at >= COALESCE(selected.current_period_start, date_trunc('month', now())))::bigint AS monthly_posts,
-                  (SELECT COALESCE(sum(m.size_bytes), 0) FROM media m JOIN workspaces w ON w.id = m.workspace_id
-                    WHERE w.billing_owner_user_id = selected.billing_owner_user_id AND w.deleted_at IS NULL
-                      AND m.deleted_at IS NULL)::bigint AS media_storage_bytes,
-                  (SELECT count(*) FROM transcriptions t JOIN workspaces w ON w.id = t.workspace_id
-                    WHERE w.billing_owner_user_id = selected.billing_owner_user_id AND w.deleted_at IS NULL)::bigint AS transcriptions_used
-                FROM selected
-              )
-              UPDATE subscriptions s SET
-                social_accounts = actual.social_accounts,
-                monthly_posts = actual.monthly_posts,
-                media_storage_bytes = actual.media_storage_bytes,
-                transcriptions_used = actual.transcriptions_used
-              FROM actual WHERE s.billing_owner_user_id = actual.billing_owner_user_id
-              RETURNING s.billing_owner_user_id`;
-              return {
-                subscriptionsUpdated: updated.length,
-                reservationsExpired: Number(expired[0]?.count ?? 0),
-              };
-            })
-          )
-          .pipe(Effect.orDie);
+        const account = yield* resolveBillingAccount({
+          ownerUserId: input.billingOwnerUserId,
+        }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.orDie);
+        return yield* runAccount(account.accountId);
       });
-      return BillingReconciliation.of({ run });
+      return BillingReconciliation.of({ run, runAccount });
     })
   );
 }

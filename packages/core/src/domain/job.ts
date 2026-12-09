@@ -4,6 +4,22 @@ import { domainErrorFields } from "./shared";
 
 export const JobPayload = Schema.Union([
   Schema.Struct({
+    _tag: Schema.Literal("RecoverMediaUpload"),
+    mediaId: MediaId,
+  }),
+  Schema.Struct({
+    _tag: Schema.Literal("AccountLifecycleDeadline"),
+    billingAccountId: Schema.String,
+  }),
+  Schema.Struct({
+    _tag: Schema.Literal("ReconcileBillingAccount"),
+    billingAccountId: Schema.String,
+  }),
+  Schema.Struct({
+    _tag: Schema.Literal("PublishArticle"),
+    publicationId: Schema.String,
+  }),
+  Schema.Struct({
     _tag: Schema.Literal("DeliverMessage"),
     messageId: Schema.String,
   }),
@@ -48,7 +64,7 @@ export const JobPayload = Schema.Union([
 ]);
 export type JobPayload = typeof JobPayload.Type;
 
-export class JobError extends Schema.TaggedErrorClass<JobError>()(
+export class JobError extends Schema.TaggedError<JobError>()(
   "JobError",
   domainErrorFields
 ) {}

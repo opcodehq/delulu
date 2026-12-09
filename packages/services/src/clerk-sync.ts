@@ -3,11 +3,11 @@ import type { ClerkWebhookPayload } from "@delulu/contracts";
 import type { WorkspaceRole } from "@delulu/core/domain/workspace-member";
 import { MemberId, makeId, WorkspaceId } from "@delulu/core/kernel/ids";
 import { Context, Effect, Layer, Schema } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { IdentityService } from "./identity";
 import { ProductAnalytics } from "./product-analytics";
 
-export class ClerkSyncError extends Schema.TaggedErrorClass<ClerkSyncError>()(
+export class ClerkSyncError extends Schema.TaggedError<ClerkSyncError>()(
   "ClerkSyncError",
   {
     eventType: Schema.String,
@@ -30,6 +30,8 @@ const roleFromClerk = (role: string): WorkspaceRole | null => {
       return "admin";
     case "viewer":
       return "viewer";
+    case "approver":
+      return "approver";
     case "editor":
       return "editor";
     default:

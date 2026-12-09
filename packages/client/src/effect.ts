@@ -16,7 +16,7 @@ const normalizeFailure = (failure: unknown): Error => {
 
 /**
  * Run an Effect at an imperative boundary without FiberFailure wrapping.
- * Declared TaggedErrorClass failures are already Error instances and are
+ * Declared TaggedError failures are already Error instances and are
  * therefore rejected unchanged; defects and non-Error failures are normalized.
  */
 export const runEffect = async <A, E>(

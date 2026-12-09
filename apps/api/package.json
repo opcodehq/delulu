@@ -26,7 +26,8 @@
     "@delulu/services": "workspace:*",
     "@effect/sql-pg": "catalog:",
     "effect": "catalog:",
-    "tsx": "^4.20.3"
+    "tsx": "^4.20.3",
+    "@delulu/db": "workspace:*"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20260713.1",

@@ -1,4 +1,8 @@
-import { HttpApi, OpenApi } from "effect/unstable/httpapi";
+import { HttpApi, OpenApi } from "effect/http-api";
+import { AgencyGroup } from "./agency";
+import { AgencyCancellationsGroup } from "./agency-cancellations";
+import { AgencyCustomersGroup } from "./agency-customers";
+import { AgencyFundingGroup } from "./agency-funding";
 import { AgentChannelsGroup } from "./agent-channels";
 import {
   AgentComputerGroup,
@@ -6,8 +10,11 @@ import {
   WorkspaceFilesGroup,
 } from "./agent-workspace";
 import { AnalyticsGroup } from "./analytics";
+import { ArticlesGroup, CmsConnectionsGroup } from "./articles";
 import { AutomationsGroup } from "./automations";
 import { BillingGroup } from "./billing";
+import { BillingAccountsGroup } from "./billing-accounts";
+import { PublicBrandsGroup, WorkspaceBrandsGroup } from "./brands";
 import { HealthGroup } from "./health";
 import { InstanceGroup } from "./instance";
 import { MeGroup } from "./me";
@@ -21,11 +28,18 @@ import {
   ReviewsGroup,
 } from "./workspace";
 
+export * from "./agency";
+export * from "./agency-cancellations";
+export * from "./agency-customers";
+export * from "./agency-funding";
 export * from "./agent-channels";
 export * from "./agent-workspace";
 export * from "./analytics";
+export * from "./articles";
 export * from "./automations";
 export * from "./billing";
+export * from "./billing-accounts";
+export * from "./brands";
 export * from "./clerk-webhooks";
 export * from "./errors";
 export * from "./health";
@@ -50,6 +64,15 @@ export const Api = HttpApi.make("deluluApi")
   .add(HealthGroup)
   .add(InstanceGroup)
   .add(MeGroup)
+  .add(AgencyGroup)
+  .add(AgencyCancellationsGroup)
+  .add(AgencyCustomersGroup)
+  .add(AgencyFundingGroup)
+  .add(ArticlesGroup)
+  .add(CmsConnectionsGroup)
+  .add(BillingAccountsGroup)
+  .add(PublicBrandsGroup)
+  .add(WorkspaceBrandsGroup)
   .add(PostsGroup)
   .add(ReviewsGroup)
   .add(ShareLinksGroup)

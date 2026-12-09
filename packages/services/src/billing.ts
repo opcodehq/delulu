@@ -1,7 +1,7 @@
 import { NotFoundError } from "@delulu/contracts";
-import type { PooledUsage } from "@delulu/core/domain/billing";
+import type { PooledUsage, WorkspaceUsage } from "@delulu/core/domain/billing";
 import { Context, DateTime, Effect, Layer } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 
 const isoNullable = (value: Date | null): string | null =>
   value === null ? null : DateTime.formatIso(DateTime.fromDateUnsafe(value));
@@ -32,6 +32,9 @@ export interface BillingTransactionSummary {
 export class BillingService extends Context.Service<
   BillingService,
   {
+    readonly workspaceUsage: (
+      workspaceId: string
+    ) => Effect.Effect<{ readonly usage: WorkspaceUsage }>;
     readonly subscription: (
       billingOwnerUserId: string
     ) => Effect.Effect<SubscriptionSummary, NotFoundError>;
@@ -58,6 +61,38 @@ export class BillingService extends Context.Service<
     BillingService,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      const workspaceUsage = Effect.fn("BillingService.workspaceUsage")(
+        function* (workspaceId: string) {
+          const rows = yield* sql<{
+            socialAccounts: string;
+            monthlyPosts: string;
+            mediaStorageBytes: string;
+            transcriptionsUsed: string;
+            dmsSent: string;
+            dmsSkipped: string;
+          }>`SELECT
+          (SELECT count(*)::text FROM active_connections WHERE workspace_id = ${workspaceId}) AS social_accounts,
+          (SELECT count(*)::text FROM posts WHERE workspace_id = ${workspaceId} AND deleted_at IS NULL AND created_at >= date_trunc('month', now())) AS monthly_posts,
+          (SELECT COALESCE(sum(size_bytes), 0)::text FROM media WHERE workspace_id = ${workspaceId} AND deleted_at IS NULL) AS media_storage_bytes,
+          (SELECT count(*)::text FROM transcriptions WHERE workspace_id = ${workspaceId}) AS transcriptions_used,
+          (SELECT count(*)::text FROM automation_dm_dispatches d JOIN automations a ON a.id = d.automation_id WHERE a.workspace_id = ${workspaceId} AND d.status = 'sent' AND d.created_at >= date_trunc('month', now())) AS dms_sent,
+          (SELECT count(*)::text FROM automation_dm_dispatches d JOIN automations a ON a.id = d.automation_id WHERE a.workspace_id = ${workspaceId} AND d.status = 'skipped' AND d.created_at >= date_trunc('month', now())) AS dms_skipped`.pipe(
+            Effect.orDie
+          );
+          const row = rows[0];
+          return {
+            usage: {
+              socialAccounts: Number(row?.socialAccounts ?? 0),
+              monthlyPosts: Number(row?.monthlyPosts ?? 0),
+              mediaStorageBytes: Number(row?.mediaStorageBytes ?? 0),
+              transcriptionsUsed: Number(row?.transcriptionsUsed ?? 0),
+              apiRequestsPerMonth: null,
+              dmsSent: Number(row?.dmsSent ?? 0),
+              dmsSkipped: Number(row?.dmsSkipped ?? 0),
+            },
+          };
+        }
+      );
       const find = Effect.fn("BillingService.find")(function* (
         billingOwnerUserId: string
       ) {
@@ -162,7 +197,12 @@ export class BillingService extends Context.Service<
           };
         }
       );
-      return BillingService.of({ subscription, usage, transactions });
+      return BillingService.of({
+        subscription,
+        usage,
+        transactions,
+        workspaceUsage,
+      });
     })
   );
 }

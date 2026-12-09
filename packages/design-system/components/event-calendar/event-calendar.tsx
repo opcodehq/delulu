@@ -47,6 +47,7 @@ import { toast } from "sonner";
 import { Icon } from "../../providers/icon";
 
 export interface EventCalendarProps {
+  readOnly?: boolean;
   events?: CalendarEvent[];
   onEventAdd?: (event: CalendarEvent) => void;
   onEventUpdate?: (event: CalendarEvent) => void;
@@ -58,6 +59,7 @@ export interface EventCalendarProps {
 }
 
 export function EventCalendar({
+  readOnly = false,
   events = [],
   onEventAdd,
   onEventUpdate,
@@ -153,11 +155,17 @@ export function EventCalendar({
       return;
     }
 
+    if (readOnly) {
+      return;
+    }
     setSelectedEvent(event);
     setIsEventDialogOpen(true);
   };
 
   const handleEventCreate = (startTime: Date) => {
+    if (readOnly) {
+      return;
+    }
     console.log("Creating new event at:", startTime); // Debug log
 
     // If custom handler provided, use it instead of opening dialog
@@ -193,6 +201,9 @@ export function EventCalendar({
   };
 
   const handleEventSave = (event: CalendarEvent) => {
+    if (readOnly) {
+      return;
+    }
     if (event.id) {
       onEventUpdate?.(event);
       // Show toast notification when an event is updated
@@ -216,6 +227,9 @@ export function EventCalendar({
   };
 
   const handleEventDelete = (eventId: string) => {
+    if (readOnly) {
+      return;
+    }
     const deletedEvent = events.find((e) => e.id === eventId);
     onEventDelete?.(eventId);
     setIsEventDialogOpen(false);
@@ -231,6 +245,9 @@ export function EventCalendar({
   };
 
   const handleEventUpdate = (updatedEvent: CalendarEvent) => {
+    if (readOnly) {
+      return;
+    }
     onEventUpdate?.(updatedEvent);
   };
 
@@ -285,7 +302,10 @@ export function EventCalendar({
         } as React.CSSProperties
       }
     >
-      <CalendarDndProvider onEventUpdate={handleEventUpdate}>
+      <CalendarDndProvider
+        onEventUpdate={handleEventUpdate}
+        readOnly={readOnly}
+      >
         <div
           className={cn(
             "flex items-center justify-between p-2 sm:p-4",
@@ -363,7 +383,7 @@ export function EventCalendar({
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            {!customOnEventCreate && (
+            {!(readOnly || customOnEventCreate) && (
               <Button
                 className="max-[479px]:aspect-square max-[479px]:p-0!"
                 onClick={() => {
@@ -419,7 +439,7 @@ export function EventCalendar({
 
         <EventDialog
           event={selectedEvent}
-          isOpen={isEventDialogOpen}
+          isOpen={isEventDialogOpen && !readOnly}
           onClose={() => {
             setIsEventDialogOpen(false);
             setSelectedEvent(null);

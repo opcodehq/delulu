@@ -1,8 +1,23 @@
 import { Button } from "@delulu/design-system/components/ui/button";
 import {
   Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
   DialogTrigger,
 } from "@delulu/design-system/components/ui/dialog";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@delulu/design-system/components/ui/popover";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@delulu/design-system/components/ui/select";
 
 export function ControlPreview() {
   return (
@@ -27,7 +42,29 @@ export function ControlPreview() {
           <DialogTrigger asChild>
             <Button>Dialog trigger</Button>
           </DialogTrigger>
+          <DialogContent>
+            <DialogTitle>Presentation dialog</DialogTitle>
+            <DialogDescription>Shared overlay appearance</DialogDescription>
+            <Button>Confirm action</Button>
+          </DialogContent>
         </Dialog>
+        <Select defaultValue="one">
+          <SelectTrigger aria-label="Sample choice">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="one">Choice one</SelectItem>
+            <SelectItem value="two">Choice two</SelectItem>
+          </SelectContent>
+        </Select>
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button>Open popover</Button>
+          </PopoverTrigger>
+          <PopoverContent>
+            <Button>Popover action</Button>
+          </PopoverContent>
+        </Popover>
       </div>
       <Button className="w-48" size="content" variant="outline">
         A longer choice description that needs to wrap across several lines

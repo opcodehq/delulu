@@ -4,11 +4,13 @@ import {
   type UserId,
   type WorkspaceId,
 } from "@delulu/core";
+import { AccountBillingWebhookEvent } from "@delulu/core/domain/account-billing-event";
 import { BillingWebhookEvent } from "@delulu/core/domain/billing";
 import { WebhookIngressError } from "@delulu/core/domain/webhook-delivery";
 import { getPlanFromProductId } from "@delulu/payments";
 import { isSortedProductId } from "@delulu/payments/product-ids";
 import {
+  AccountBillingWebhookService,
   BillingWebhookApplication,
   MessagingService,
   PaymentWebhookSink,
@@ -22,7 +24,7 @@ import {
   SetupService,
 } from "@delulu/services";
 import { Effect, Layer, Predicate, Schema } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 
 const API_BASE = "https://graph.instagram.com/v24.0";
 
@@ -476,6 +478,7 @@ export const PaymentWebhookSinkLive = Layer.effect(
   PaymentWebhookSink,
   Effect.gen(function* () {
     const billing = yield* BillingWebhookApplication;
+    const accountBilling = yield* AccountBillingWebhookService;
     const setup = yield* SetupService;
     const messaging = yield* MessagingService;
     const sql = yield* SqlClient.SqlClient;
@@ -497,23 +500,23 @@ export const PaymentWebhookSinkLive = Layer.effect(
           : undefined;
         if (customerId) {
           const owners = yield* sql<{ billingOwnerUserId: string }>`
-            SELECT billing_owner_user_id FROM subscriptions
-            WHERE provider_customer_id = ${customerId} LIMIT 1`.pipe(
+            SELECT DISTINCT s.billing_owner_user_id FROM subscriptions s JOIN billing_accounts a ON a.id = s.billing_account_id
+            WHERE s.provider_customer_id = ${customerId} AND a.kind = 'personal'`.pipe(
+            Effect.mapError(billingLookupFailed)
+          );
+          if (owners.length === 1 && owners[0]) {
+            return owners[0].billingOwnerUserId;
+          }
+        }
+        const providerSubscriptionId = stringField(data, "subscription_id");
+        if (providerSubscriptionId) {
+          const owners = yield* sql<{ billingOwnerUserId: string }>`
+            SELECT s.billing_owner_user_id FROM subscriptions s JOIN billing_accounts a ON a.id = s.billing_account_id
+            WHERE s.provider_subscription_id = ${providerSubscriptionId} AND a.kind = 'personal'`.pipe(
             Effect.mapError(billingLookupFailed)
           );
           if (owners[0]) {
             return owners[0].billingOwnerUserId;
-          }
-        }
-
-        const email = customer ? stringField(customer, "email") : undefined;
-        if (email) {
-          const users = yield* sql<{ id: string }>`
-            SELECT id FROM users WHERE lower(email) = lower(${email}) LIMIT 1`.pipe(
-            Effect.mapError(billingLookupFailed)
-          );
-          if (users[0]) {
-            return users[0].id;
           }
         }
 
@@ -538,7 +541,31 @@ export const PaymentWebhookSinkLive = Layer.effect(
           "Payment webhook data must be an object"
         );
       }
-      const billingOwnerUserId = yield* resolveBillingOwner(data);
+      const metadata = objectField(data, "metadata");
+      const providerCustomer = objectField(data, "customer");
+      const accountTarget = yield* accountBilling.resolveTarget({
+        claimedAccountId: metadata
+          ? (stringField(metadata, "billing_account_id") ?? null)
+          : null,
+        checkoutIntentId: metadata
+          ? (stringField(metadata, "checkout_intent_id") ?? null)
+          : null,
+        claimedOwnerUserId: metadata
+          ? (stringField(metadata, "billing_owner_user_id") ??
+            stringField(metadata, "billingOwnerUserId") ??
+            null)
+          : null,
+        providerSubscriptionId: stringField(data, "subscription_id") ?? null,
+        providerCustomerId: providerCustomer
+          ? (stringField(providerCustomer, "customer_id") ?? null)
+          : null,
+      });
+      const billingTarget = accountTarget
+        ? {
+            ...accountTarget,
+            providerProductId: stringField(data, "product_id") ?? null,
+          }
+        : { billingOwnerUserId: yield* resolveBillingOwner(data) };
       const providerOccurredAt =
         typeof occurredAt === "number"
           ? new Date(
@@ -565,7 +592,7 @@ export const PaymentWebhookSinkLive = Layer.effect(
             eventId,
             providerEventType: type,
             providerOccurredAt,
-            billingOwnerUserId,
+            ...billingTarget,
             providerCustomerId: customerId,
             providerSubscriptionId: subscriptionId,
             addon: "sorted" as const,
@@ -584,7 +611,7 @@ export const PaymentWebhookSinkLive = Layer.effect(
             eventId,
             providerEventType: type,
             providerOccurredAt,
-            billingOwnerUserId,
+            ...billingTarget,
             providerCustomerId: customerId,
             providerSubscriptionId: subscriptionId,
             productId,
@@ -597,7 +624,7 @@ export const PaymentWebhookSinkLive = Layer.effect(
           eventId,
           providerEventType: type,
           providerOccurredAt,
-          billingOwnerUserId,
+          ...billingTarget,
           providerCustomerId: customerId,
           providerSubscriptionId: subscriptionId,
           plan,
@@ -605,9 +632,10 @@ export const PaymentWebhookSinkLive = Layer.effect(
           currentPeriodStart:
             stringField(data, "previous_billing_date") ?? null,
           currentPeriodEnd: stringField(data, "next_billing_date") ?? null,
-          billingInterval:
-            stringField(data, "payment_frequency_interval")?.toUpperCase() ??
-            null,
+          billingInterval: accountTarget
+            ? recognizedPlan.billingPeriod
+            : (stringField(data, "payment_frequency_interval")?.toUpperCase() ??
+              null),
           currency: stringField(data, "currency") ?? null,
           recurringAmountMinor:
             numberField(data, "recurring_pre_tax_amount") ?? null,
@@ -631,7 +659,7 @@ export const PaymentWebhookSinkLive = Layer.effect(
           eventId,
           providerEventType: type,
           providerOccurredAt,
-          billingOwnerUserId,
+          ...billingTarget,
           providerTransactionId: paymentId,
           amountMinor: amount,
           currency,
@@ -654,7 +682,32 @@ export const PaymentWebhookSinkLive = Layer.effect(
           input.event.data,
           input.event.created_at ?? input.event.timestamp
         );
-        if (candidate === null) {
+        if (candidate === null || candidate === undefined) {
+          return;
+        }
+        if ("billingAccountId" in candidate) {
+          const event = yield* Schema.decodeUnknownEffect(
+            AccountBillingWebhookEvent
+          )(candidate).pipe(
+            Effect.mapError(
+              () =>
+                new WebhookIngressError({
+                  reason: "invalid_payload",
+                  message: "Invalid account billing event",
+                  retryable: false,
+                })
+            )
+          );
+          yield* accountBilling.apply(event).pipe(
+            Effect.mapError(
+              (error) =>
+                new WebhookIngressError({
+                  reason: "processing_failed",
+                  message: error.message,
+                  retryable: error.retryable,
+                })
+            )
+          );
           return;
         }
         const event = yield* Schema.decodeUnknownEffect(BillingWebhookEvent)(

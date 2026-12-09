@@ -1,9 +1,5 @@
 import { Schema } from "effect";
-import {
-  HttpApiEndpoint,
-  HttpApiGroup,
-  OpenApi,
-} from "effect/unstable/httpapi";
+import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api";
 
 export const DeploymentMode = Schema.Literals(["hosted", "self_hosted"]);
 export type DeploymentMode = typeof DeploymentMode.Type;

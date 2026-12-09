@@ -301,3 +301,6 @@ packages/database/generated
 .gstack/
 .grok/
 .seo-cache/
+
+# Local verification logs, traces and screenshots
+.context/

@@ -4,7 +4,7 @@ import type {
   CurrentUser,
   CurrentWorkspace,
 } from "@delulu/core";
-import { HttpApiMiddleware, HttpApiSecurity } from "effect/unstable/httpapi";
+import { HttpApiMiddleware, HttpApiSecurity } from "effect/http-api";
 import {
   ForbiddenErrorResponse,
   NotFoundErrorResponse,
@@ -33,6 +33,7 @@ export class Authentication extends HttpApiMiddleware.Service<
   security: { bearer: HttpApiSecurity.bearer },
   error: [
     UnauthorizedErrorResponse,
+    ForbiddenErrorResponse,
     RateLimitedErrorResponse,
     QuotaExceededErrorResponse,
   ],

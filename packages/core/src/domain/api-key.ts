@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import { Model } from "effect/unstable/schema";
+import { Model } from "effect/schema";
 import { ApiKeyId, MemberId, WorkspaceId } from "../kernel/ids";
 import { Scope } from "./auth";
 import { domainErrorFields, entityFields, repository } from "./shared";
@@ -20,7 +20,7 @@ export class ApiKey extends Model.Class<ApiKey>("ApiKey")({
   expiresAt: Schema.NullOr(Schema.DateTimeUtcFromDate),
   revokedAt: Schema.NullOr(Schema.DateTimeUtcFromDate),
 }) {}
-export class ApiKeyError extends Schema.TaggedErrorClass<ApiKeyError>()(
+export class ApiKeyError extends Schema.TaggedError<ApiKeyError>()(
   "ApiKeyError",
   domainErrorFields
 ) {}

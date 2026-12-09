@@ -9,10 +9,11 @@ import {
   Redacted,
   Schema,
 } from "effect";
-import { SqlClient, SqlSchema } from "effect/unstable/sql";
+import { SqlClient, SqlSchema } from "effect/sql";
 import { sqlMigrationLoader } from "./migrations";
+import { makePostgresTypes } from "./postgres-types";
 
-const DatabaseUrl = Config.redacted("DATABASE_URL").pipe(
+const DatabaseUrl = Config.Redacted("DATABASE_URL").pipe(
   Config.withDefault(
     Redacted.make("postgres://delulu:delulu@localhost:5432/delulu")
   )
@@ -21,6 +22,7 @@ const DatabaseUrl = Config.redacted("DATABASE_URL").pipe(
 const PgLive = Layer.unwrap(
   Effect.map(DatabaseUrl, (url) =>
     PgClient.layer({
+      types: makePostgresTypes(),
       url: Redacted.make(normalizePostgresUrl(Redacted.value(url))),
       transformQueryNames: EffectString.camelToSnake,
       transformResultNames: EffectString.snakeToCamel,

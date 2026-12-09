@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { pinterestSettingsSchema } from "./pinterest";
 import { type TwitterSettings, twitterSettingsSchema } from "./twitter";
 
 export type { TwitterSettings } from "./twitter";
@@ -105,6 +106,7 @@ export const getValidMediaUrls = (media: MediaType[]) => {
 };
 
 export const contentSchema = z.object({
+  delayMinutes: z.number().nonnegative().optional(),
   id: z.string().optional(),
   order: z.number(),
   name: z.string(),
@@ -358,9 +360,7 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
   z.object({
     socialProviderId: z.string(),
     type: z.literal(SocialTypes.PINTEREST),
-    settings: z.object({
-      boardId: z.string().optional(),
-    }),
+    settings: pinterestSettingsSchema,
   }),
   z.object({
     socialProviderId: z.string(),
@@ -409,6 +409,8 @@ export interface ThreadsSettings {
 
 export interface PinterestSettings {
   boardId?: string;
+  boardSectionId?: string;
+  destinationLink?: string;
 }
 
 export interface FarcasterSettings {

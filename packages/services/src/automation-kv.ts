@@ -5,7 +5,7 @@ import {
 import { AutomationId } from "@delulu/core/kernel/ids";
 import { Context, Effect, Layer, Schema } from "effect";
 
-export class AutomationKvError extends Schema.TaggedErrorClass<AutomationKvError>()(
+export class AutomationKvError extends Schema.TaggedError<AutomationKvError>()(
   "AutomationKvError",
   { operation: Schema.String, key: Schema.String, message: Schema.String }
 ) {}

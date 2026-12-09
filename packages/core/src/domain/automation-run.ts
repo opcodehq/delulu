@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import { Model } from "effect/unstable/schema";
+import { Model } from "effect/schema";
 import { AutomationId, AutomationRunId, WorkspaceId } from "../kernel/ids";
 import {
   domainErrorFields,
@@ -19,7 +19,7 @@ export class AutomationRun extends Model.Class<AutomationRun>("AutomationRun")({
   startedAt: Schema.DateTimeUtcFromDate,
   completedAt: Schema.NullOr(Schema.DateTimeUtcFromDate),
 }) {}
-export class AutomationRunError extends Schema.TaggedErrorClass<AutomationRunError>()(
+export class AutomationRunError extends Schema.TaggedError<AutomationRunError>()(
   "AutomationRunError",
   domainErrorFields
 ) {}

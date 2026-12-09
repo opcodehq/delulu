@@ -1,10 +1,6 @@
 import { BillingOwnerTransfer, PooledUsage } from "@delulu/core/domain/billing";
 import { Schema } from "effect";
-import {
-  HttpApiEndpoint,
-  HttpApiGroup,
-  OpenApi,
-} from "effect/unstable/httpapi";
+import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api";
 import {
   BillingDisabledResponse,
   ConflictErrorResponse,
@@ -55,6 +51,10 @@ export const CancellationImpact = Schema.Struct({
   members: Schema.Number,
   posts: Schema.Number,
   scheduledPosts: Schema.Number,
+  articles: Schema.optional(Schema.Number),
+  scheduledArticles: Schema.optional(Schema.Number),
+  cmsConnections: Schema.optional(Schema.Number),
+  workspaceFiles: Schema.optional(Schema.Number),
   automations: Schema.Number,
   connections: Schema.Number,
   apiKeys: Schema.Number,
@@ -81,6 +81,14 @@ export const CancellationResponse = Schema.Struct({
   calendarBookingAt: Schema.NullOr(Schema.String),
   recoveryUrl: Schema.NullOr(Schema.String),
   canManageCancellation: Schema.Boolean,
+  pendingOperation: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        kind: Schema.Literals(["offer", "schedule", "reactivate", "checkout"]),
+        startedAt: Schema.String,
+      })
+    )
+  ),
 });
 
 export const UsageResponse = Schema.Struct({

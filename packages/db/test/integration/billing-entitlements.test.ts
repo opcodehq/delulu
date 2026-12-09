@@ -2,10 +2,13 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Redacted } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { describe, expect, it } from "vitest";
+import { makePostgresTypes } from "../../src/postgres-types";
+import { executeSqlScript } from "../../src/sql-script";
 
 const DatabaseLive = PgClient.layer({
+  types: makePostgresTypes(),
   url: Redacted.make(
     process.env.DATABASE_URL ?? "postgres://delulu:delulu@localhost:5432/delulu"
   ),
@@ -55,7 +58,7 @@ describe("billing entitlement migration", () => {
             Effect.gen(function* () {
               yield* sql.unsafe(`SET LOCAL search_path TO ${schema}`);
               for (const migration of historicalMigrations) {
-                yield* sql.unsafe(migration);
+                yield* executeSqlScript(migration);
               }
               yield* sql`INSERT INTO users (id, external_id) VALUES
                 (${recoveredUser}, ${`external_recovered_${suffix}`}),
@@ -92,7 +95,7 @@ describe("billing entitlement migration", () => {
                     providerOccurredAt: "2026-07-02T00:00:00Z",
                   })}::jsonb)`;
 
-              yield* sql.unsafe(entitlementMigration);
+              yield* executeSqlScript(entitlementMigration);
               const rows = yield* sql<{
                 billingOwnerUserId: string;
                 plan: string;

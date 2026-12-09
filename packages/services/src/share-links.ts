@@ -17,7 +17,7 @@ import {
   type WorkspaceId,
 } from "@delulu/core";
 import { Context, Effect, Layer } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { randomTokenBase64Url, sha256Hex } from "./crypto";
 import { PostService } from "./posts";
 
@@ -332,6 +332,7 @@ export class ShareLinkService extends Context.Service<
         const post = yield* posts
           .get(link.workspaceId, link.postId)
           .pipe(Effect.mapError(() => linkNotFound()));
+        const groups = post.selectedGroups ?? post.groups;
         const connectionIds = post.targets.map((target) => target.connectionId);
         const connections =
           connectionIds.length === 0
@@ -342,7 +343,7 @@ export class ShareLinkService extends Context.Service<
                 AND id IN ${sql.in(connectionIds)}`.pipe(Effect.orDie);
         const mediaIds = [
           ...new Set(
-            post.groups.flatMap((group) =>
+            groups.flatMap((group) =>
               group.segments.flatMap((segment) =>
                 segment.media.map((media) => media.id)
               )
@@ -363,12 +364,12 @@ export class ShareLinkService extends Context.Service<
           connections.map((row) => [String(row.id), row])
         );
         const mediaById = new Map(media.map((row) => [String(row.id), row]));
-        const defaultGroup = post.groups.find((group) => group.isDefault);
+        const defaultGroup = groups.find((group) => group.isDefault);
 
         const channels = post.targets.flatMap((target) => {
           const connection = connectionById.get(target.connectionId);
           const group =
-            post.groups.find((candidate) => candidate.id === target.groupId) ??
+            groups.find((candidate) => candidate.id === target.groupId) ??
             defaultGroup;
           if (!(connection && group)) {
             return [];

@@ -5,7 +5,7 @@ import {
 import { UserId, WorkspaceId } from "@delulu/core";
 import { type ChannelPrincipal, WorkspaceFileService } from "@delulu/services";
 import { Effect, Schema } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { makeBaseLayer } from "./base-layer";
 import { ChannelInputError } from "./channel-conversation";
 import type { Env } from "./env";
@@ -80,7 +80,7 @@ export async function prepareTelegramMedia(
         principal.userId
       );
       const owners = yield* sql<{
-        billingOwnerUserId: string;
+        billingOwnerUserId: string | null;
       }>`SELECT billing_owner_user_id FROM workspaces WHERE id = ${workspaceId} AND deleted_at IS NULL`.pipe(
         Effect.orDie
       );
@@ -119,8 +119,7 @@ export async function prepareTelegramMedia(
         workspaceId,
         upload.file.id,
         upload.versionId,
-        userId,
-        owners[0].billingOwnerUserId
+        userId
       );
     }).pipe(Effect.provide(makeBaseLayer(env)))
   );

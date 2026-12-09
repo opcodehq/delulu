@@ -17,7 +17,7 @@ import {
 import { BrowserKeyValueStore } from "@effect/platform-browser";
 import { captureException } from "@sentry/nextjs";
 import { Cause, Effect, Layer, Option, Schedule } from "effect";
-import { AsyncResult, Atom, AtomRegistry } from "effect/unstable/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import {
   Component,
   createContext,

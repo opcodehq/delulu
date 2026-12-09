@@ -14,13 +14,17 @@ import {
   type WorkspaceRole,
 } from "@delulu/core";
 import { Context, Effect, Layer } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { JobService } from "./jobs";
 
 type ReviewOutput = typeof ReviewView.Type;
 type ReviewActionInput = typeof ReviewAction.Type;
 const output = (row: Record<string, unknown>): ReviewOutput => ({
   id: String(row.id),
+  revisionId:
+    row.revisionId === null || row.revisionId === undefined
+      ? null
+      : String(row.revisionId),
   postId: String(row.postId),
   status: row.status as ReviewOutput["status"],
   contentFingerprint: String(row.contentFingerprint),
@@ -88,7 +92,7 @@ export class ReviewService extends Context.Service<
       ) {
         const rows = yield* sql<
           Record<string, unknown>
-        >`SELECT id, post_id, status, content_fingerprint,
+        >`SELECT id, post_id, revision_id, status, content_fingerprint,
           submitted_by_member_id, resolved_by_member_id, resolved_at FROM post_reviews
           WHERE workspace_id = ${workspaceId} AND post_id = ${postId}`.pipe(
           Effect.orDie
@@ -102,10 +106,12 @@ export class ReviewService extends Context.Service<
       ) {
         const rows = yield* sql<
           Record<string, unknown>
-        >`SELECT id, post_id, status, content_fingerprint,
+        >`SELECT id, post_id, revision_id, status, content_fingerprint,
           submitted_by_member_id, resolved_by_member_id, resolved_at FROM post_reviews
           WHERE workspace_id = ${workspaceId} AND status = 'pending' ORDER BY updated_at DESC
-          LIMIT ${limit} OFFSET ${offset}`.pipe(Effect.orDie);
+          LIMIT ${limit} OFFSET ${offset}`.pipe(
+          Effect.catchTag("SqlError", Effect.die)
+        );
         const totals = yield* sql<{
           count: string;
         }>`SELECT count(*)::text AS count FROM post_reviews WHERE workspace_id = ${workspaceId} AND status = 'pending'`.pipe(
@@ -149,258 +155,317 @@ export class ReviewService extends Context.Service<
           VALUES (${makeId(ReviewActivityId)}, ${workspaceId}, ${postId}, ${reviewId}, ${memberId}, ${activityType}, ${comment})`.pipe(
           Effect.asVoid
         );
-      const act = Effect.fn("ReviewService.act")(function* (input: {
-        workspaceId: WorkspaceId;
-        postId: string;
-        memberId: string;
-        role: WorkspaceRole;
-        action: ReviewActionInput;
-      }) {
-        const posts = yield* sql<
-          Record<string, unknown>
-        >`SELECT id, content, status, created_by_member_id FROM posts
-          WHERE id = ${input.postId} AND workspace_id = ${input.workspaceId} AND deleted_at IS NULL`.pipe(
-          Effect.orDie
-        );
-        const post = posts[0];
-        if (!post) {
-          return yield* new NotFoundError({
-            message: "Post not found",
-            resource: "post",
-          });
-        }
-        const existing = yield* getForPost(input.workspaceId, input.postId);
-        if (input.action.action === "comment") {
-          if (input.role === "viewer" || !existing) {
-            return yield* new ConflictError({
-              message: "Review comments are not available",
+      const act = Effect.fn("ReviewService.act")(
+        function* (input: {
+          workspaceId: WorkspaceId;
+          postId: string;
+          memberId: string;
+          role: WorkspaceRole;
+          action: ReviewActionInput;
+        }) {
+          const posts = yield* sql<
+            Record<string, unknown>
+          >`SELECT p.id, r.content, p.status, p.created_by_member_id,
+          p.draft_revision_id, p.selected_revision_id, r.target_plan FROM posts p
+          LEFT JOIN post_revisions r ON r.id = p.selected_revision_id
+          WHERE p.id = ${input.postId} AND p.workspace_id = ${input.workspaceId}
+            AND p.deleted_at IS NULL FOR UPDATE OF p`.pipe(Effect.orDie);
+          const post = posts[0];
+          if (!post) {
+            return yield* new NotFoundError({
+              message: "Post not found",
+              resource: "post",
+            });
+          }
+          const existing = yield* getForPost(input.workspaceId, input.postId);
+          const planRows = yield* sql<
+            Record<string, unknown>
+          >`SELECT connection_id, group_id, settings,
+          scheduled_at FROM post_targets WHERE post_id = ${input.postId} AND superseded_at IS NULL ORDER BY created_at, id`;
+          const selectedSnapshot = {
+            groups: (post.content as { groups: unknown }).groups,
+            targets:
+              post.targetPlan ??
+              planRows.map((target) => ({
+                connectionId: target.connectionId,
+                groupId: target.groupId,
+                settings: target.settings,
+                scheduledAt: target.scheduledAt
+                  ? new Date(target.scheduledAt as Date).toISOString()
+                  : null,
+              })),
+          };
+
+          if (input.action.action === "comment") {
+            if (input.role === "viewer" || !existing) {
+              return yield* new ConflictError({
+                message: "Review comments are not available",
+                resource: "review",
+              });
+            }
+            yield* addActivity(
+              input.workspaceId,
+              input.postId,
+              existing.id,
+              input.memberId,
+              "review.commented",
+              input.action.comment
+            ).pipe(Effect.catchTag("SqlError", Effect.die));
+            return existing;
+          }
+          if (input.action.action === "submit") {
+            if (
+              input.role !== "editor" ||
+              String(post.createdByMemberId) !== input.memberId
+            ) {
+              return yield* new ConflictError({
+                message: "Only the editor author can submit this post",
+                resource: "review",
+              });
+            }
+            if (post.draftRevisionId !== post.selectedRevisionId) {
+              return yield* new ConflictError({
+                message:
+                  "Replace the selected publication explicitly before submitting the newer draft.",
+                resource: "review",
+              });
+            }
+            const fingerprint = yield* Effect.promise(() =>
+              contentFingerprint(selectedSnapshot)
+            );
+            const id = existing?.id ?? makeId(PostReviewId);
+            yield* sql
+              .withTransaction(
+                sql`INSERT INTO post_reviews
+                (id, workspace_id, post_id, revision_id, status, content_fingerprint, submitted_by_member_id)
+                VALUES (${id}, ${input.workspaceId}, ${input.postId}, ${post.selectedRevisionId}, 'pending', ${fingerprint}, ${input.memberId})
+                ON CONFLICT (post_id) DO UPDATE SET revision_id = EXCLUDED.revision_id, status = 'pending', content_fingerprint = EXCLUDED.content_fingerprint,
+                  submitted_by_member_id = EXCLUDED.submitted_by_member_id, resolved_by_member_id = NULL, resolved_at = NULL`.pipe(
+                  Effect.andThen(
+                    sql`UPDATE posts SET status = 'pending_review' WHERE id = ${input.postId}`
+                  ),
+                  Effect.andThen(
+                    addActivity(
+                      input.workspaceId,
+                      input.postId,
+                      id,
+                      input.memberId,
+                      "review.submitted",
+                      input.action.comment ?? null
+                    )
+                  )
+                )
+              )
+              .pipe(Effect.catchTag("SqlError", Effect.die));
+            return (yield* getForPost(
+              input.workspaceId,
+              input.postId
+            )) as ReviewOutput;
+          }
+          if (!existing) {
+            return yield* new NotFoundError({
+              message: "Review not found",
               resource: "review",
             });
           }
-          yield* addActivity(
-            input.workspaceId,
-            input.postId,
-            existing.id,
-            input.memberId,
-            "review.commented",
-            input.action.comment
-          ).pipe(Effect.orDie);
-          return existing;
-        }
-        if (input.action.action === "submit") {
+          if (existing.status !== "pending") {
+            return yield* new ConflictError({
+              message: "Only a pending review can be resolved",
+              resource: "review",
+            });
+          }
           if (
-            input.role !== "editor" ||
-            String(post.createdByMemberId) !== input.memberId
+            (input.action.action === "approve" ||
+              input.action.action === "reject") &&
+            input.action.expectedRevisionId !== undefined &&
+            input.action.expectedRevisionId !== existing.revisionId
           ) {
             return yield* new ConflictError({
-              message: "Only the editor author can submit this post",
+              message:
+                "The selected revision changed. Review it again before resolving this submission.",
               resource: "review",
             });
           }
+          if (input.action.action === "withdraw") {
+            if (input.role === "approver") {
+              return yield* new ConflictError({
+                message: "Approvers can approve, reject or comment on reviews",
+                resource: "review",
+              });
+            }
+            if (
+              existing.submittedByMemberId !== input.memberId &&
+              !rolePermissions[input.role].approve
+            ) {
+              return yield* new ConflictError({
+                message: "Only the submitter or a reviewer can withdraw",
+                resource: "review",
+              });
+            }
+            yield* sql
+              .withTransaction(
+                sql`UPDATE post_reviews SET status = 'rejected', resolved_by_member_id = ${input.memberId}, resolved_at = now()
+                WHERE id = ${existing.id}`.pipe(
+                  Effect.andThen(
+                    sql`UPDATE posts SET status = 'draft' WHERE id = ${input.postId}`
+                  ),
+                  Effect.andThen(
+                    addActivity(
+                      input.workspaceId,
+                      input.postId,
+                      existing.id,
+                      input.memberId,
+                      "review.withdrawn",
+                      null
+                    )
+                  )
+                )
+              )
+              .pipe(Effect.catchTag("SqlError", Effect.die));
+            return existing;
+          }
+          if (!rolePermissions[input.role].approve) {
+            return yield* new ConflictError({
+              message: "Role cannot resolve reviews",
+              resource: "review",
+            });
+          }
+          if (input.action.action === "reject") {
+            if (!input.action.reason.trim()) {
+              return yield* new ConflictError({
+                message: "A rejection reason is required",
+                resource: "review",
+              });
+            }
+            yield* sql
+              .withTransaction(
+                sql`UPDATE post_reviews SET status = 'rejected', resolved_by_member_id = ${input.memberId}, resolved_at = now() WHERE id = ${existing.id}`.pipe(
+                  Effect.andThen(
+                    sql`UPDATE posts SET status = 'changes_requested' WHERE id = ${input.postId}`
+                  ),
+                  Effect.andThen(
+                    addActivity(
+                      input.workspaceId,
+                      input.postId,
+                      existing.id,
+                      input.memberId,
+                      "review.rejected",
+                      input.action.reason
+                    )
+                  )
+                )
+              )
+              .pipe(Effect.catchTag("SqlError", Effect.die));
+            return (yield* getForPost(
+              input.workspaceId,
+              input.postId
+            )) as ReviewOutput;
+          }
+          if (input.action.action !== "approve") {
+            return yield* new ConflictError({
+              message: "Unsupported review action",
+              resource: "review",
+            });
+          }
+          const approve = input.action;
           const fingerprint = yield* Effect.promise(() =>
+            contentFingerprint(selectedSnapshot)
+          );
+          const legacyFingerprint = yield* Effect.promise(() =>
             contentFingerprint(post.content)
           );
-          const id = existing?.id ?? makeId(PostReviewId);
-          yield* sql
-            .withTransaction(
-              sql`INSERT INTO post_reviews
-                (id, workspace_id, post_id, status, content_fingerprint, submitted_by_member_id)
-                VALUES (${id}, ${input.workspaceId}, ${input.postId}, 'pending', ${fingerprint}, ${input.memberId})
-                ON CONFLICT (post_id) DO UPDATE SET status = 'pending', content_fingerprint = EXCLUDED.content_fingerprint,
-                  submitted_by_member_id = EXCLUDED.submitted_by_member_id, resolved_by_member_id = NULL, resolved_at = NULL`.pipe(
-                Effect.andThen(
-                  sql`UPDATE posts SET status = 'pending_review' WHERE id = ${input.postId}`
-                ),
-                Effect.andThen(
-                  addActivity(
-                    input.workspaceId,
-                    input.postId,
-                    id,
-                    input.memberId,
-                    "review.submitted",
-                    input.action.comment ?? null
-                  )
-                )
-              )
-            )
-            .pipe(Effect.orDie);
-          return (yield* getForPost(
-            input.workspaceId,
-            input.postId
-          )) as ReviewOutput;
-        }
-        if (!existing) {
-          return yield* new NotFoundError({
-            message: "Review not found",
-            resource: "review",
-          });
-        }
-        if (existing.status !== "pending") {
-          return yield* new ConflictError({
-            message: "Only a pending review can be resolved",
-            resource: "review",
-          });
-        }
-        if (input.action.action === "withdraw") {
           if (
-            existing.submittedByMemberId !== input.memberId &&
-            !rolePermissions[input.role].approve
+            existing.revisionId !== post.selectedRevisionId ||
+            (fingerprint !== existing.contentFingerprint &&
+              legacyFingerprint !== existing.contentFingerprint)
           ) {
             return yield* new ConflictError({
-              message: "Only the submitter or a reviewer can withdraw",
+              message: "Post content changed after review submission",
               resource: "review",
             });
           }
-          yield* sql
-            .withTransaction(
-              sql`UPDATE post_reviews SET status = 'rejected', resolved_by_member_id = ${input.memberId}, resolved_at = now()
-                WHERE id = ${existing.id}`.pipe(
-                Effect.andThen(
-                  sql`UPDATE posts SET status = 'draft' WHERE id = ${input.postId}`
-                ),
-                Effect.andThen(
-                  addActivity(
-                    input.workspaceId,
-                    input.postId,
-                    existing.id,
-                    input.memberId,
-                    "review.withdrawn",
-                    null
-                  )
-                )
-              )
-            )
-            .pipe(Effect.orDie);
-          return existing;
-        }
-        if (!rolePermissions[input.role].approve) {
-          return yield* new ConflictError({
-            message: "Role cannot resolve reviews",
-            resource: "review",
-          });
-        }
-        if (input.action.action === "reject") {
-          if (!input.action.reason.trim()) {
-            return yield* new ConflictError({
-              message: "A rejection reason is required",
-              resource: "review",
-            });
-          }
-          yield* sql
-            .withTransaction(
-              sql`UPDATE post_reviews SET status = 'rejected', resolved_by_member_id = ${input.memberId}, resolved_at = now() WHERE id = ${existing.id}`.pipe(
-                Effect.andThen(
-                  sql`UPDATE posts SET status = 'changes_requested' WHERE id = ${input.postId}`
-                ),
-                Effect.andThen(
-                  addActivity(
-                    input.workspaceId,
-                    input.postId,
-                    existing.id,
-                    input.memberId,
-                    "review.rejected",
-                    input.action.reason
-                  )
-                )
-              )
-            )
-            .pipe(Effect.orDie);
-          return (yield* getForPost(
-            input.workspaceId,
-            input.postId
-          )) as ReviewOutput;
-        }
-        if (input.action.action !== "approve") {
-          return yield* new ConflictError({
-            message: "Unsupported review action",
-            resource: "review",
-          });
-        }
-        const approve = input.action;
-        const fingerprint = yield* Effect.promise(() =>
-          contentFingerprint(post.content)
-        );
-        if (fingerprint !== existing.contentFingerprint) {
-          return yield* new ConflictError({
-            message: "Post content changed after review submission",
-            resource: "review",
-          });
-        }
-        const targets = yield* sql<{
-          id: string;
-          scheduledAt: Date | null;
-          isMissed: boolean;
-        }>`SELECT id, scheduled_at,
+          const targets = yield* sql<{
+            id: string;
+            scheduledAt: Date | null;
+            isMissed: boolean;
+          }>`SELECT id, scheduled_at,
             (scheduled_at IS NOT NULL AND scheduled_at <= now()) AS is_missed
-          FROM post_targets WHERE post_id = ${input.postId}`.pipe(Effect.orDie);
-        const missed = targets.some((target) => target.isMissed);
-        if (missed && !approve.missedSlot) {
-          return yield* new ConflictError({
-            message: "Choose whether to reschedule or publish now",
-            resource: "schedule",
-          });
-        }
-        yield* sql
-          .withTransaction(
-            Effect.gen(function* () {
-              if (missed) {
-                const at =
-                  approve.missedSlot === "publish_now"
-                    ? new Date()
-                    : approve.scheduledAt
-                      ? new Date(approve.scheduledAt)
-                      : null;
-                if (!at || Number.isNaN(at.getTime())) {
-                  return yield* new ConflictError({
-                    message: "A valid replacement schedule is required",
-                    resource: "schedule",
-                  });
-                }
-                yield* sql`UPDATE post_targets SET scheduled_at = ${at}
-                  WHERE post_id = ${input.postId}
+          FROM post_targets WHERE post_id = ${input.postId} AND superseded_at IS NULL`.pipe(
+            Effect.catchTag("SqlError", Effect.die)
+          );
+          const missed = targets.some((target) => target.isMissed);
+          if (missed && !approve.missedSlot) {
+            return yield* new ConflictError({
+              message: "Choose whether to reschedule or publish now",
+              resource: "schedule",
+            });
+          }
+          yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                if (missed) {
+                  const at =
+                    approve.missedSlot === "publish_now"
+                      ? new Date()
+                      : approve.scheduledAt
+                        ? new Date(approve.scheduledAt)
+                        : null;
+                  if (!at || Number.isNaN(at.getTime())) {
+                    return yield* new ConflictError({
+                      message: "A valid replacement schedule is required",
+                      resource: "schedule",
+                    });
+                  }
+                  yield* sql`UPDATE post_targets SET scheduled_at = ${at}
+                  WHERE post_id = ${input.postId} AND superseded_at IS NULL
                     AND scheduled_at IS NOT NULL AND scheduled_at <= now()`;
+                  yield* addActivity(
+                    input.workspaceId,
+                    input.postId,
+                    existing.id,
+                    input.memberId,
+                    "schedule.missed",
+                    approve.missedSlot ?? null
+                  );
+                }
+                yield* sql`UPDATE post_reviews SET status = 'approved', resolved_by_member_id = ${input.memberId}, resolved_at = now() WHERE id = ${existing.id}`;
+                yield* sql`UPDATE posts SET status = 'scheduled' WHERE id = ${input.postId}`;
                 yield* addActivity(
                   input.workspaceId,
                   input.postId,
                   existing.id,
                   input.memberId,
-                  "schedule.missed",
-                  approve.missedSlot ?? null
+                  "review.approved",
+                  approve.comment ?? null
                 );
-              }
-              yield* sql`UPDATE post_reviews SET status = 'approved', resolved_by_member_id = ${input.memberId}, resolved_at = now() WHERE id = ${existing.id}`;
-              yield* sql`UPDATE posts SET status = 'scheduled' WHERE id = ${input.postId}`;
-              yield* addActivity(
-                input.workspaceId,
-                input.postId,
-                existing.id,
-                input.memberId,
-                "review.approved",
-                approve.comment ?? null
-              );
-              const due = yield* sql<{
-                id: string;
-                scheduledAt: Date | null;
-              }>`SELECT id, scheduled_at FROM post_targets WHERE post_id = ${input.postId}`;
-              for (const target of due) {
-                yield* jobs.enqueue({
-                  workspaceId: input.workspaceId,
-                  payload: {
-                    _tag: "PublishTarget",
-                    targetId: target.id as never,
-                  },
-                  runAt: target.scheduledAt ?? new Date(),
-                  idempotencyKey: `publish-target:${target.id}`,
-                });
-              }
-            })
-          )
-          .pipe(Effect.orDie);
-        return (yield* getForPost(
-          input.workspaceId,
-          input.postId
-        )) as ReviewOutput;
-      });
+                const due = yield* sql<{
+                  id: string;
+                  scheduledAt: Date | null;
+                }>`SELECT id, scheduled_at FROM post_targets WHERE post_id = ${input.postId} AND superseded_at IS NULL`;
+                for (const target of due) {
+                  yield* jobs.enqueue({
+                    workspaceId: input.workspaceId,
+                    payload: {
+                      _tag: "PublishTarget",
+                      targetId: target.id as never,
+                    },
+                    runAt: target.scheduledAt ?? new Date(),
+                    idempotencyKey: `publish-target:${target.id}`,
+                  });
+                }
+              })
+            )
+            .pipe(Effect.catchTag("SqlError", Effect.die));
+          return (yield* getForPost(
+            input.workspaceId,
+            input.postId
+          )) as ReviewOutput;
+        },
+        (effect) =>
+          sql
+            .withTransaction(effect)
+            .pipe(Effect.catchTag("SqlError", Effect.die))
+      );
       return ReviewService.of({ queue, getForPost, activity, act });
     })
   );

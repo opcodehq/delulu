@@ -1,6 +1,8 @@
+import { makeId, UserId } from "@delulu/core";
+import { makePostgresTypes } from "@delulu/db/postgres-types";
 import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Layer, Redacted } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { expect, it } from "vitest";
 import { JobService } from "../../src/jobs";
 import { LifecycleService } from "../../src/lifecycle";
@@ -12,6 +14,7 @@ import {
 import { provisionPaidSubscription } from "./paid-subscription";
 
 const Pg = PgClient.layer({
+  types: makePostgresTypes(),
   url: Redacted.make(
     process.env.DATABASE_URL ?? "postgres://delulu:delulu@localhost:5432/delulu"
   ),
@@ -51,6 +54,7 @@ it("propagates delivery failure to the alarm and completes a later retry", async
         TransactionalEmailProvider,
         TransactionalEmailProvider.of({
           name: "noop",
+          supportsIdempotency: true,
           send: () =>
             ++attempts === 1
               ? Effect.fail("provider unavailable")
@@ -124,7 +128,7 @@ it("schedules lifecycle deadlines for an owner with no recorded activity", async
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const lifecycle = yield* LifecycleService;
-      const id = `lifecycle-test:${crypto.randomUUID()}`;
+      const id = makeId(UserId);
       yield* sql`INSERT INTO users (id, external_id) VALUES (${id}, ${id})`;
       yield* provisionPaidSubscription(id);
       const deadline = yield* lifecycle.runScheduled(id);

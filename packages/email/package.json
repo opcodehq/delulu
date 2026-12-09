@@ -51,7 +51,8 @@
     "react": "catalog:react19",
     "react-dom": "catalog:react19",
     "resend": "^4.2.0",
-    "zod": "catalog:"
+    "zod": "catalog:",
+    "@delulu/db": "workspace:*"
   },
   "devDependencies": {
     "@delulu/typescript-config": "workspace:*",

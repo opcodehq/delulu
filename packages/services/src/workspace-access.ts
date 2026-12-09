@@ -7,23 +7,28 @@ import type {
   WorkspaceRole,
 } from "@delulu/core";
 import { Context, Effect, Layer, Option, Schema } from "effect";
-import { SqlClient, SqlSchema } from "effect/unstable/sql";
+import { SqlClient, SqlSchema } from "effect/sql";
 import { AuthorizationService } from "./authorization";
 import { EntitlementPolicy } from "./entitlements";
 import { MembershipService } from "./membership";
+import { workspaceSubscriptionActive } from "./workspace-billing";
 
 export interface WorkspaceAccess {
   readonly workspaceId: WorkspaceId;
   readonly memberId: string;
   readonly role: WorkspaceRole;
-  readonly billingOwnerUserId: UserId;
+  readonly billingOwnerUserId: UserId | null;
+  readonly billingAccountId: string;
+  readonly agencyId: string | null;
   readonly isPersonal: boolean;
   readonly clerkOrgId: string | null;
 }
 
 const WorkspaceRow = Schema.Struct({
   id: Schema.String,
-  billingOwnerUserId: Schema.String,
+  billingOwnerUserId: Schema.NullOr(Schema.String),
+  billingAccountId: Schema.String,
+  agencyId: Schema.NullOr(Schema.String),
   isPersonal: Schema.Boolean,
   clerkOrgId: Schema.NullOr(Schema.String),
 });
@@ -50,7 +55,7 @@ export class WorkspaceAccessService extends Context.Service<
         Request: Schema.String,
         Result: WorkspaceRow,
         execute: (id) =>
-          sql`SELECT id, billing_owner_user_id, is_personal, clerk_org_id
+          sql`SELECT id, billing_owner_user_id, billing_account_id, agency_id, is_personal, clerk_org_id
               FROM workspaces WHERE id = ${id} AND deleted_at IS NULL`,
       });
 
@@ -91,21 +96,20 @@ export class WorkspaceAccessService extends Context.Service<
           // before checkout. Product mutations still require paid access.
           if (
             input.scope.endsWith(":write") &&
-            input.scope !== "accounts:write" &&
+            (input.scope !== "accounts:write" ||
+              workspace.value.agencyId !== null) &&
             !(yield* entitlements.isCommunity)
           ) {
-            const subscriptions = yield* sql<{ active: boolean }>`SELECT EXISTS(
-              SELECT 1 FROM subscriptions s
-              WHERE s.billing_owner_user_id = ${workspace.value.billingOwnerUserId}
-                AND s.status IN ('active','trialing')
-                AND NOT EXISTS (SELECT 1 FROM cancellation_requests c
-                  WHERE c.billing_owner_user_id = s.billing_owner_user_id
-                    AND c.status IN ('effective','deleting','deleted'))
-            ) AS active`.pipe(Effect.orDie);
-            if (!subscriptions[0]?.active) {
+            if (
+              !(yield* workspaceSubscriptionActive(input.workspaceId).pipe(
+                Effect.provideService(SqlClient.SqlClient, sql)
+              ))
+            ) {
               return yield* new ForbiddenError({
                 message:
-                  "An active subscription is required to modify this workspace",
+                  workspace.value.agencyId === null
+                    ? "An active subscription is required to modify this workspace"
+                    : "The agency must activate its billing account before this customer can publish or connect accounts",
               });
             }
           }
@@ -113,7 +117,10 @@ export class WorkspaceAccessService extends Context.Service<
             workspaceId: workspace.value.id as WorkspaceId,
             memberId: member.value.memberId,
             role: member.value.role,
-            billingOwnerUserId: workspace.value.billingOwnerUserId as UserId,
+            billingOwnerUserId: workspace.value
+              .billingOwnerUserId as UserId | null,
+            billingAccountId: workspace.value.billingAccountId,
+            agencyId: workspace.value.agencyId,
             isPersonal: workspace.value.isPersonal,
             clerkOrgId: workspace.value.clerkOrgId,
           };

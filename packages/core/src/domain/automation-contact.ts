@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import { Model } from "effect/unstable/schema";
+import { Model } from "effect/schema";
 import { AutomationContactId, AutomationId, WorkspaceId } from "../kernel/ids";
 import {
   domainErrorFields,
@@ -18,7 +18,7 @@ export class AutomationContact extends Model.Class<AutomationContact>(
   email: Schema.NullOr(Schema.String),
   metadata: JsonObject,
 }) {}
-export class AutomationContactError extends Schema.TaggedErrorClass<AutomationContactError>()(
+export class AutomationContactError extends Schema.TaggedError<AutomationContactError>()(
   "AutomationContactError",
   domainErrorFields
 ) {}

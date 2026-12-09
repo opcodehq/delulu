@@ -11,12 +11,12 @@ import {
   makeId,
 } from "@delulu/core/kernel/ids";
 import { Context, DateTime, Effect, Layer, Schema } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { AutomationSessionService } from "./automation-sessions";
 import { AutomationService } from "./automations";
 import { DmDispatchService } from "./dm-dispatch";
 
-export class ProviderAudienceError extends Schema.TaggedErrorClass<ProviderAudienceError>()(
+export class ProviderAudienceError extends Schema.TaggedError<ProviderAudienceError>()(
   "ProviderAudienceError",
   { message: Schema.String, retryable: Schema.Boolean }
 ) {}
@@ -30,7 +30,7 @@ export class ProviderAudienceService extends Context.Service<
   }
 >()("@delulu/services/ProviderAudienceService") {}
 
-export class ProviderCommentReplyError extends Schema.TaggedErrorClass<ProviderCommentReplyError>()(
+export class ProviderCommentReplyError extends Schema.TaggedError<ProviderCommentReplyError>()(
   "ProviderCommentReplyError",
   {
     message: Schema.String,
@@ -52,7 +52,7 @@ export class ProviderCommentReplyService extends Context.Service<
   }
 >()("@delulu/services/ProviderCommentReplyService") {}
 
-export class AutomationEvaluationError extends Schema.TaggedErrorClass<AutomationEvaluationError>()(
+export class AutomationEvaluationError extends Schema.TaggedError<AutomationEvaluationError>()(
   "AutomationEvaluationError",
   { eventId: Schema.String, message: Schema.String, retryable: Schema.Boolean }
 ) {}

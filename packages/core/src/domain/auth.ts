@@ -63,6 +63,7 @@ const READ_SCOPES = [
  * connect/disconnect to editors; without it the scope would be unreachable.
  */
 export const roleScopeCeiling: Record<WorkspaceRole, readonly Scope[]> = {
+  approver: ["posts:read", "reviews:read", "reviews:write"],
   viewer: [...READ_SCOPES],
   editor: [
     ...READ_SCOPES,
@@ -114,6 +115,15 @@ export interface RoleCapabilities {
 }
 
 export const rolePermissions: Record<WorkspaceRole, RoleCapabilities> = {
+  approver: {
+    publishDirect: false,
+    createPost: false,
+    approve: true,
+    manageConnections: false,
+    manageApiKeys: false,
+    manageBilling: false,
+    manageMembers: false,
+  },
   owner: {
     publishDirect: true,
     createPost: true,

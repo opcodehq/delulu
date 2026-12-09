@@ -1,6 +1,7 @@
 "use client";
 
 import { useAuth, useClerk } from "@delulu/auth";
+import type { WorkspaceRole } from "@delulu/core/domain/workspace-member";
 import {
   createContext,
   type ReactNode,
@@ -21,9 +22,10 @@ interface WorkspaceContextValue {
     readonly name: string;
     readonly slug: string | null;
     readonly isPersonal: boolean;
-    readonly role: "owner" | "admin" | "editor" | "viewer";
+    readonly role: WorkspaceRole;
     /** Clerk organization for team workspaces; null for personal ones. */
     readonly clerkOrgId?: string | null;
+    readonly agencyId?: string | null;
   }[];
   readonly isLoading: boolean;
   readonly isError: boolean;

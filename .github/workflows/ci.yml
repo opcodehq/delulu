@@ -125,7 +125,7 @@ jobs:
         with:
           name: browser-verification
           path: |
-            apps/app/.cache/browser-report
+            apps/app/testing/browser/.cache/browser-report
             apps/app/.cache/browser-results
           retention-days: 14
 

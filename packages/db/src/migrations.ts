@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { Effect } from "effect";
-import { Migrator, SqlClient } from "effect/unstable/sql";
+import { Migrator } from "effect/sql";
+import { executeSqlScript } from "./sql-script";
 
 export const migrationsDirectory = resolve(
   import.meta.dirname,
@@ -26,12 +27,7 @@ export const sqlMigrationLoader: Migrator.Loader = Effect.try({
         return [
           Number(match[1]),
           match[2],
-          Effect.succeed(
-            Effect.gen(function* () {
-              const sql = yield* SqlClient.SqlClient;
-              yield* sql.unsafe(sqlText);
-            })
-          ),
+          Effect.succeed(executeSqlScript(sqlText)),
         ] as const;
       }),
   catch: (cause) =>

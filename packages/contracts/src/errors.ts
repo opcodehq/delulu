@@ -1,11 +1,11 @@
 import { Schema, SchemaTransformation } from "effect";
-import { HttpApiSchema } from "effect/unstable/httpapi";
+import { HttpApiSchema } from "effect/http-api";
 
 /**
  * The single API error envelope (#148): every error encodes on the wire as
  * `{ error: { code, message, details } }` where `code` is the error's `_tag`.
  *
- * Each error is a `Schema.TaggedErrorClass` (so handlers/services keep tag-based
+ * Each error is a `Schema.TaggedError` (so handlers/services keep tag-based
  * `Effect.fail`/`catch` ergonomics), paired with a derived *wire* schema whose
  * encoded side is the envelope. Endpoints use the wire schema; handlers fail
  * with the class instance.
@@ -75,7 +75,7 @@ const envelope = <
 };
 
 // --- 401 ---------------------------------------------------------------------
-export class UnauthorizedError extends Schema.TaggedErrorClass<UnauthorizedError>()(
+export class UnauthorizedError extends Schema.TaggedError<UnauthorizedError>()(
   "UnauthorizedError",
   { message: Schema.String }
 ) {}
@@ -87,7 +87,7 @@ export const UnauthorizedErrorResponse = envelope(
 );
 
 // --- 403 ---------------------------------------------------------------------
-export class ForbiddenError extends Schema.TaggedErrorClass<ForbiddenError>()(
+export class ForbiddenError extends Schema.TaggedError<ForbiddenError>()(
   "ForbiddenError",
   { message: Schema.String }
 ) {}
@@ -99,7 +99,7 @@ export const ForbiddenErrorResponse = envelope(
 );
 
 // --- 404 ---------------------------------------------------------------------
-export class NotFoundError extends Schema.TaggedErrorClass<NotFoundError>()(
+export class NotFoundError extends Schema.TaggedError<NotFoundError>()(
   "NotFoundError",
   { message: Schema.String, resource: Schema.String }
 ) {}
@@ -112,7 +112,7 @@ export const NotFoundErrorResponse = envelope(
 
 // --- 410 ---------------------------------------------------------------------
 /** A share link that existed but has passed its expiry; it can be renewed. */
-export class ShareLinkExpiredError extends Schema.TaggedErrorClass<ShareLinkExpiredError>()(
+export class ShareLinkExpiredError extends Schema.TaggedError<ShareLinkExpiredError>()(
   "ShareLinkExpiredError",
   { message: Schema.String }
 ) {}
@@ -124,7 +124,7 @@ export const ShareLinkExpiredErrorResponse = envelope(
 );
 
 // --- 409 ---------------------------------------------------------------------
-export class ConflictError extends Schema.TaggedErrorClass<ConflictError>()(
+export class ConflictError extends Schema.TaggedError<ConflictError>()(
   "ConflictError",
   { message: Schema.String, resource: Schema.String }
 ) {}
@@ -136,7 +136,7 @@ export const ConflictErrorResponse = envelope(
 );
 
 /** Returned when a deployment intentionally has no payment subsystem. */
-export class BillingDisabled extends Schema.TaggedErrorClass<BillingDisabled>()(
+export class BillingDisabled extends Schema.TaggedError<BillingDisabled>()(
   "BillingDisabled",
   { message: Schema.String }
 ) {}
@@ -152,7 +152,7 @@ export const ValidationIssue = Schema.Struct({
   path: Schema.String,
   message: Schema.String,
 });
-export class ValidationError extends Schema.TaggedErrorClass<ValidationError>()(
+export class ValidationError extends Schema.TaggedError<ValidationError>()(
   "ValidationError",
   {
     message: Schema.String,
@@ -167,7 +167,7 @@ export const ValidationErrorResponse = envelope(
 );
 
 // --- 402 ---------------------------------------------------------------------
-export class QuotaExceededError extends Schema.TaggedErrorClass<QuotaExceededError>()(
+export class QuotaExceededError extends Schema.TaggedError<QuotaExceededError>()(
   "QuotaExceededError",
   {
     message: Schema.String,
@@ -190,7 +190,7 @@ export const QuotaExceededErrorResponse = envelope(
 );
 
 // --- 429 ---------------------------------------------------------------------
-export class RateLimitedError extends Schema.TaggedErrorClass<RateLimitedError>()(
+export class RateLimitedError extends Schema.TaggedError<RateLimitedError>()(
   "RateLimitedError",
   { message: Schema.String, retryAfter: Schema.Number }
 ) {}
@@ -202,7 +202,7 @@ export const RateLimitedErrorResponse = envelope(
 );
 
 // --- 503 ---------------------------------------------------------------------
-export class ProviderUnavailableError extends Schema.TaggedErrorClass<ProviderUnavailableError>()(
+export class ProviderUnavailableError extends Schema.TaggedError<ProviderUnavailableError>()(
   "ProviderUnavailableError",
   {
     message: Schema.String,

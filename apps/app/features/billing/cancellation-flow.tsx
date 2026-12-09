@@ -61,28 +61,28 @@ const readableBytes = (bytes: number) => {
   return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 };
 
-export function CancellationFlow() {
+export function CancellationFlow({
+  agencyId,
+}: {
+  readonly agencyId?: string;
+} = {}) {
   const { resources } = useApiClient();
   const workspace = useWorkspaceSelection();
   const workspaceId = workspace.workspaceId ?? "";
   const registry = useResourceRegistry();
-  const options = resources.billing.cancellation(workspaceId);
+  const scopeId = agencyId ?? workspaceId;
+  const billing = agencyId ? resources.agencyCancellations : resources.billing;
+  const options = billing.cancellation(scopeId);
   const query = useResourceAtom({
     ...options,
-    enabled: Boolean(workspace.workspaceId),
+    suspense: false,
+    throwOnError: false,
+    enabled: Boolean(scopeId),
   });
-  const start = useMutationAtom(
-    resources.billing.startCancellation(workspaceId)
-  );
-  const acceptOffer = useMutationAtom(
-    resources.billing.acceptCancellationOffer(workspaceId)
-  );
-  const schedule = useMutationAtom(
-    resources.billing.scheduleCancellation(workspaceId)
-  );
-  const reactivate = useMutationAtom(
-    resources.billing.reactivateCancellation(workspaceId)
-  );
+  const start = useMutationAtom(billing.startCancellation(scopeId));
+  const acceptOffer = useMutationAtom(billing.acceptCancellationOffer(scopeId));
+  const schedule = useMutationAtom(billing.scheduleCancellation(scopeId));
+  const reactivate = useMutationAtom(billing.reactivateCancellation(scopeId));
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState(1);
   const [saveOffer, setSaveOffer] = useState<SaveOfferSnapshot | null>(null);
@@ -120,6 +120,10 @@ export function CancellationFlow() {
       resetWizard();
     }
   };
+  useEffect(() => {
+    setOpen(false);
+    resetWizard();
+  }, [scopeId]);
   const reportError = (error: unknown) => {
     toast.error(error instanceof Error ? error.message : "Please try again");
   };
@@ -134,14 +138,14 @@ export function CancellationFlow() {
   }, [cancellation?.status, open]);
 
   useEffect(() => {
-    if (!workspace.workspaceId || cancellation?.status !== "open") {
+    if (!scopeId || cancellation?.status !== "open") {
       return;
     }
     const interval = window.setInterval(() => {
       query.refetch().catch(() => undefined);
     }, 5000);
     return () => window.clearInterval(interval);
-  }, [cancellation?.status, query.refetch, workspace.workspaceId]);
+  }, [cancellation?.status, query.refetch, scopeId]);
 
   const calendarUrl = useMemo(() => {
     if (!calendarReference) {
@@ -155,9 +159,10 @@ export function CancellationFlow() {
 
   const invalidate = async () => {
     await Promise.all([
-      registry.invalidateResources({ queryKey: options.queryKey! }),
       registry.invalidateResources({
-        queryKey: resources.billing.subscription(workspaceId).queryKey!,
+        queryKey: agencyId
+          ? ["agencies", agencyId, "funding"]
+          : resources.billing.subscription(workspaceId).queryKey!,
       }),
     ]);
   };
@@ -165,7 +170,7 @@ export function CancellationFlow() {
   if (query.error) {
     return (
       <Button
-        className="flex-1"
+        className="min-h-11 flex-1"
         onClick={() => query.refetch()}
         variant="outline"
       >
@@ -175,7 +180,7 @@ export function CancellationFlow() {
   }
   if (query.isPending || !cancellation) {
     return (
-      <Button className="flex-1" disabled variant="outline">
+      <Button className="min-h-11 flex-1" disabled variant="outline">
         Loading cancellation…
       </Button>
     );
@@ -183,10 +188,47 @@ export function CancellationFlow() {
   if (!cancellation.canManageCancellation) {
     return null;
   }
+  if (cancellation.pendingOperation) {
+    return (
+      <Alert>
+        <AlertTitle className="line-clamp-none">
+          Billing update awaiting confirmation
+        </AlertTitle>
+        <AlertDescription>
+          The provider has not confirmed this update. Refresh billing status or
+          contact support before making another change.
+        </AlertDescription>
+        <Button
+          className="mt-3 min-h-11"
+          onClick={() => query.refetch()}
+          variant="outline"
+        >
+          Refresh status
+        </Button>
+      </Alert>
+    );
+  }
+  if (cancellation.status === "deleting" || cancellation.status === "deleted") {
+    return (
+      <Alert className="border-destructive">
+        <AlertTitle className="line-clamp-none">
+          {cancellation.status === "deleting"
+            ? "Permanent deletion has started"
+            : "Workspace data has been deleted"}
+        </AlertTitle>
+        <AlertDescription>
+          Previous workspace data cannot be restored.{" "}
+          {cancellation.status === "deleted"
+            ? "You can start again with empty workspaces from billing."
+            : "New setup will be available after deletion finishes."}
+        </AlertDescription>
+      </Alert>
+    );
+  }
   if (cancellation.status === "scheduled") {
     return (
       <Button
-        className="flex-1"
+        className="min-h-11 flex-1"
         disabled={reactivate.isPending || !cancellation.id}
         onClick={async () => {
           if (!cancellation.id) {
@@ -207,13 +249,10 @@ export function CancellationFlow() {
       </Button>
     );
   }
-  if (
-    cancellation.status === "effective" ||
-    cancellation.status === "deleting"
-  ) {
+  if (cancellation.status === "effective") {
     return (
       <Button
-        className="flex-1"
+        className="min-h-11 flex-1"
         disabled={reactivate.isPending || !cancellation.id}
         onClick={async () => {
           if (!cancellation.id) {
@@ -239,6 +278,10 @@ export function CancellationFlow() {
     ["Workspace members", cancellation.impact.members],
     ["Posts", cancellation.impact.posts],
     ["Scheduled posts", cancellation.impact.scheduledPosts],
+    ["Articles", cancellation.impact.articles ?? 0],
+    ["Queued article publications", cancellation.impact.scheduledArticles ?? 0],
+    ["CMS connections", cancellation.impact.cmsConnections ?? 0],
+    ["Workspace files", cancellation.impact.workspaceFiles ?? 0],
     ["Connections", cancellation.impact.connections],
     ["Automations", cancellation.impact.automations],
     [
@@ -268,7 +311,7 @@ export function CancellationFlow() {
   return (
     <>
       <Button
-        className="flex-1"
+        className="min-h-11 flex-1"
         onClick={() => setDialogOpen(true)}
         variant="outline"
       >
@@ -292,8 +335,8 @@ export function CancellationFlow() {
 
           {step === 1 && (
             <div className="space-y-4">
-              <Alert variant="destructive">
-                <AlertTitle>
+              <Alert className="border-destructive">
+                <AlertTitle className="line-clamp-none">
                   All funded workspace data will be deleted
                 </AlertTitle>
                 <AlertDescription>
@@ -395,7 +438,9 @@ export function CancellationFlow() {
           {isOfferStep && saveOffer && (
             <div className="space-y-4">
               <Alert>
-                <AlertTitle>Your next month is covered</AlertTitle>
+                <AlertTitle className="line-clamp-none">
+                  Your next month is covered
+                </AlertTitle>
                 <AlertDescription>
                   We will add {saveOffer.currency}{" "}
                   {(saveOffer.amountMinor / 100).toFixed(2)} to your customer
@@ -447,6 +492,7 @@ export function CancellationFlow() {
           <DialogFooter>
             {step > 1 && (
               <Button
+                className="min-h-11"
                 onClick={() => setStep((value) => value - 1)}
                 variant="outline"
               >
@@ -455,6 +501,7 @@ export function CancellationFlow() {
             )}
             {step < totalSteps && !isOfferStep && (
               <Button
+                className="min-h-11"
                 disabled={(step === 2 && !reason) || start.isPending}
                 onClick={async () => {
                   if (step === 2) {
@@ -479,6 +526,7 @@ export function CancellationFlow() {
             {isOfferStep && (
               <>
                 <Button
+                  className="min-h-11"
                   disabled={acceptOffer.isPending}
                   onClick={() => setStep((value) => value + 1)}
                   variant="outline"
@@ -486,6 +534,7 @@ export function CancellationFlow() {
                   Skip and continue to cancellation
                 </Button>
                 <Button
+                  className="min-h-11"
                   disabled={acceptOffer.isPending || !cancellation.id}
                   onClick={acceptSaveOffer}
                 >
@@ -497,6 +546,7 @@ export function CancellationFlow() {
             )}
             {isConfirmationStep && (
               <Button
+                className="min-h-11"
                 disabled={
                   confirmation !== "CANCEL AND DELETE" ||
                   schedule.isPending ||

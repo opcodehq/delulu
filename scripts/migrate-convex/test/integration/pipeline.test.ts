@@ -3,10 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeTokenCipher, TokenCipher } from "@delulu/core";
+import { makePostgresTypes } from "@delulu/db/postgres-types";
 import { NodeServices } from "@effect/platform-node";
 import { PgClient, PgMigrator } from "@effect/sql-pg";
 import { Effect, String as EffectString, Layer, Redacted } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sqlMigrationLoader } from "../../../../packages/db/src/migrations";
 import { EXPECTED_MIGRATION_HEAD } from "../../src/config";
@@ -26,6 +27,7 @@ const isolatedUrl = new URL(databaseUrl);
 isolatedUrl.searchParams.set("options", `-csearch_path=${schema}`);
 const databaseLayer = (url: string) =>
   PgClient.layer({
+    types: makePostgresTypes(),
     url: Redacted.make(url),
     transformQueryNames: EffectString.camelToSnake,
     transformResultNames: EffectString.snakeToCamel,

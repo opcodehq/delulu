@@ -41,6 +41,25 @@ describe("TikTok composer media modes", () => {
   });
 });
 
+describe("Pinterest image Pin media", () => {
+  it("offers one image and does not advertise an unimplemented video path", () => {
+    expect(getDynamicMediaLimits(SocialTypes.PINTEREST, [])).toMatchObject({
+      maxImages: 1,
+      maxVideos: 0,
+      canAddImages: true,
+      canAddVideos: false,
+      acceptedMimeTypes: ["image/*"],
+    });
+    expect(
+      getDynamicMediaLimits(SocialTypes.PINTEREST, [{ mediaType: "IMAGE" }])
+    ).toMatchObject({
+      canAddImages: false,
+      canAddVideos: false,
+      remainingImages: 0,
+    });
+  });
+});
+
 describe("threaded composer layout", () => {
   it("supports multiple ordered posts for X and Threads", () => {
     expect(shouldUseMultiPostLayout(SocialTypes.TWITTER, [])).toBe(true);

@@ -1,5 +1,5 @@
 import { Effect, Schedule } from "effect";
-import { SqlClient, SqlError } from "effect/unstable/sql";
+import { SqlClient, SqlError } from "effect/sql";
 
 const retryableCodes = new Set(["40001", "40P01"]);
 

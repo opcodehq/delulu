@@ -4,7 +4,7 @@ import {
   JobTransport,
 } from "@delulu/services";
 import { Effect, Layer } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import type { JobRuntime } from "./durable-job";
 import type { Env } from "./env";
 

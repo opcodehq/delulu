@@ -10,7 +10,7 @@ import {
 } from "@delulu/core/domain/billing";
 import { getPlanLimits, PAID_PLAN_TYPES } from "@delulu/payments/plans";
 import { Context, DateTime, Effect, Layer } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 
 const transferId = (): string => `billing_transfer_${crypto.randomUUID()}`;
 const iso = (value: Date | string): string =>
@@ -62,6 +62,65 @@ export class BillingOwnerTransfers extends Context.Service<
     BillingOwnerTransfers,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      const lockTransferAccounts = Effect.fn(
+        "BillingOwnerTransfers.lockTransferAccounts"
+      )(function* (workspaceId: string, targetUserId: string) {
+        const sources = yield* sql<{
+          accountId: string;
+          kind: string;
+        }>`SELECT w.billing_account_id AS account_id, a.kind FROM workspaces w JOIN billing_accounts a ON a.id = w.billing_account_id WHERE w.id = ${workspaceId} AND w.deleted_at IS NULL`;
+        if (!sources[0]) {
+          return yield* new NotFoundError({
+            resource: "workspace",
+            message: "Workspace not found",
+          });
+        }
+        if (sources[0].kind !== "personal") {
+          return yield* new ForbiddenError({
+            message:
+              "Agency customer ownership requires a separate transfer operation",
+          });
+        }
+        const targets = yield* sql<{
+          id: string;
+        }>`SELECT id FROM billing_accounts WHERE kind = 'personal' AND owner_user_id = ${targetUserId}`;
+        if (!targets[0]) {
+          return yield* new ConflictError({
+            resource: "billing_transfer",
+            message: "Target must be a member with an active paid plan",
+          });
+        }
+        const accountIds = [
+          ...new Set([sources[0].accountId, targets[0].id]),
+        ].sort();
+        for (const accountId of accountIds) {
+          yield* sql`SELECT id FROM billing_accounts WHERE id = ${accountId} FOR UPDATE`;
+        }
+        const purging =
+          yield* sql`SELECT id FROM cancellation_requests WHERE billing_account_id IN ${sql.in(accountIds)} AND status = 'deleting' LIMIT 1`;
+        if (purging[0]) {
+          return yield* new ConflictError({
+            resource: "billing_transfer",
+            message:
+              "A billing account is deleting data. Its workspaces cannot be transferred during deletion.",
+          });
+        }
+        return sources[0].accountId;
+      });
+      const requireSettledStorage = Effect.fn(
+        "BillingOwnerTransfers.requireSettledStorage"
+      )(function* (workspaceId: string) {
+        const pending =
+          yield* sql`SELECT 1 FROM quota_reservations WHERE workspace_id = ${workspaceId} AND status = 'pending' AND (hold_until_settled OR expires_at > now())
+          UNION ALL SELECT 1 FROM workspace_file_deletions d JOIN workspace_files f ON f.id = d.file_id WHERE f.workspace_id = ${workspaceId} LIMIT 1`;
+        if (pending[0]) {
+          return yield* new ConflictError({
+            resource: "billing_transfer",
+            message:
+              "Pending product work or file cleanup must settle before billing ownership can change.",
+          });
+        }
+      });
       const list = Effect.fn("BillingOwnerTransfers.list")(function* (
         workspaceId: string
       ) {
@@ -84,10 +143,24 @@ export class BillingOwnerTransfers extends Context.Service<
           return yield* sql
             .withTransaction(
               Effect.gen(function* () {
+                const sourceAccountId = yield* lockTransferAccounts(
+                  input.workspaceId,
+                  input.toUserId
+                );
                 const workspaceRows = yield* sql<Record<string, unknown>>`
-                SELECT billing_owner_user_id, is_personal FROM workspaces
+                SELECT billing_owner_user_id, billing_account_id, is_personal FROM workspaces
                 WHERE id = ${input.workspaceId} AND deleted_at IS NULL FOR UPDATE`;
                 const workspace = workspaceRows[0];
+                if (
+                  workspace &&
+                  workspace.billingAccountId !== sourceAccountId
+                ) {
+                  return yield* new ConflictError({
+                    resource: "billing_transfer",
+                    message:
+                      "Workspace ownership changed. Reload before requesting a transfer.",
+                  });
+                }
                 if (!workspace) {
                   return yield* new NotFoundError({
                     message: "Workspace not found",
@@ -187,10 +260,15 @@ export class BillingOwnerTransfers extends Context.Service<
           return yield* sql
             .withTransaction(
               Effect.gen(function* () {
+                const sourceAccountId = yield* lockTransferAccounts(
+                  input.workspaceId,
+                  input.actorUserId
+                );
                 const workspaceRows = yield* sql<{
                   billingOwnerUserId: string;
+                  billingAccountId: string;
                   isPersonal: boolean;
-                }>`SELECT billing_owner_user_id, is_personal FROM workspaces
+                }>`SELECT billing_owner_user_id, billing_account_id, is_personal FROM workspaces
                   WHERE id = ${input.workspaceId} AND deleted_at IS NULL FOR UPDATE`;
                 if (!workspaceRows[0]) {
                   return yield* new NotFoundError({
@@ -198,6 +276,14 @@ export class BillingOwnerTransfers extends Context.Service<
                     resource: "workspace",
                   });
                 }
+                if (workspaceRows[0].billingAccountId !== sourceAccountId) {
+                  return yield* new ConflictError({
+                    resource: "billing_transfer",
+                    message:
+                      "Workspace ownership changed. Reload before accepting this transfer.",
+                  });
+                }
+                yield* requireSettledStorage(input.workspaceId);
                 const rows = yield* sql<Record<string, unknown>>`SELECT *
                 FROM billing_owner_transfers
                 WHERE id = ${input.transferId} AND workspace_id = ${input.workspaceId}

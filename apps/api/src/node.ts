@@ -1,13 +1,10 @@
-import {
-  createServer,
-  type IncomingMessage,
-  type ServerResponse,
-} from "node:http";
+import { createServer, type ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { buildWebHandler } from "./app";
 import { makeBaseLayer } from "./base-layer";
 import { appOrigins, type Env } from "./env";
 import { runMaintenance } from "./maintenance";
+import { toRequest } from "./node-request";
 
 const required = [
   "DATABASE_URL",
@@ -39,20 +36,6 @@ const { handler, dispose } = buildWebHandler(layer, {
 const webHandler = handler as unknown as (
   request: Request
 ) => Promise<Response>;
-
-const toRequest = (request: IncomingMessage): Request => {
-  const origin = `http://${request.headers.host ?? "localhost"}`;
-  const method = request.method ?? "GET";
-  return new Request(new URL(request.url ?? "/", origin), {
-    method,
-    headers: request.headers as HeadersInit,
-    body:
-      method === "GET" || method === "HEAD"
-        ? undefined
-        : (Readable.toWeb(request) as ReadableStream),
-    duplex: method === "GET" || method === "HEAD" ? undefined : "half",
-  } as RequestInit);
-};
 
 const send = async (response: Response, target: ServerResponse) => {
   target.statusCode = response.status;

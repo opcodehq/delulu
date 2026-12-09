@@ -11,22 +11,25 @@
     "remove": "sst remove",
     "console": "sst console",
     "clean": "git clean -xdf .cache .turbo dist node_modules",
-    "typecheck": "tsc --noEmit --emitDeclarationOnly false"
+    "typecheck": "tsc --noEmit --emitDeclarationOnly false",
+    "test": "vitest run --config vitest.config.ts && node --test instagram-resolver/index.test.mjs ../../skills/transcribe-instagram/scripts/transcribe.test.mjs"
   },
   "dependencies": {
+    "@aws-sdk/client-lambda": "3.851.0",
     "@aws-sdk/client-sqs": "^3.840.0",
     "@clerk/backend": "^1.25.0",
     "@delulu/core": "workspace:*",
     "@delulu/services": "workspace:*",
-    "@effect/sql-pg": "catalog:",
     "@delulu/typescript-config": "workspace:*",
     "@delulu/worker": "workspace:*",
+    "@effect/sql-pg": "catalog:",
     "dotenv": "^16.4.7",
     "effect": "catalog:",
     "groq-sdk": "^0.12.0",
     "posthog-node": "^4.11.3",
     "sst": "^3.17.10",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "@delulu/db": "workspace:*"
   },
   "devDependencies": {
     "@types/aws-lambda": "^8.10.147",

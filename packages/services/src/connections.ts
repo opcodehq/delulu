@@ -36,9 +36,11 @@ import {
 } from "@delulu/core";
 import { makePostgresConnectionStore } from "@delulu/db";
 import { Context, Effect, Layer, Schema } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { AutomationKvNamespace } from "./automation-kv";
 import { LifecycleService } from "./lifecycle";
+import { type ProductQuotaError, QuotaGuard } from "./quota";
+import { resolveBillingAccount } from "./workspace-billing";
 
 type ConnectionOutput = typeof ConnectionView.Type;
 const BASE64_PADDING = /=+$/;
@@ -389,7 +391,7 @@ export class ConnectionsService extends Context.Service<
     readonly remove: (
       workspaceId: WorkspaceId,
       id: string
-    ) => Effect.Effect<void, NotFoundError>;
+    ) => Effect.Effect<void, NotFoundError | ProductQuotaError>;
     readonly listMedia: (input: {
       readonly workspaceId: WorkspaceId;
       readonly connectionId: string;
@@ -422,25 +424,37 @@ export class ConnectionsService extends Context.Service<
       workspaceId: WorkspaceId,
       input: ConnectionUpsertInput,
       principal?: string
-    ) => Effect.Effect<ConnectionUpsertResult, ConflictError>;
+    ) => Effect.Effect<
+      ConnectionUpsertResult,
+      ConflictError | ProductQuotaError
+    >;
     readonly handleCallback: (input: {
       readonly platform: string;
       readonly code: string | null;
       readonly error: string | null;
       readonly errorReason: string | null;
       readonly state: string;
-    }) => Effect.Effect<Response, ConflictError | NotFoundError>;
+    }) => Effect.Effect<
+      Response,
+      ConflictError | NotFoundError | ProductQuotaError
+    >;
     readonly confirmTransfer: (input: {
       readonly connectionId: string;
       readonly sourceWorkspaceId: WorkspaceId;
       readonly destinationWorkspaceId: WorkspaceId;
-    }) => Effect.Effect<void, ConflictError | NotFoundError>;
+    }) => Effect.Effect<
+      void,
+      ConflictError | NotFoundError | ProductQuotaError
+    >;
     readonly confirmOAuthTransfer: (input: {
       readonly connectionId: string;
       readonly destinationWorkspaceId: WorkspaceId;
       readonly auth: AuthContext;
       readonly transferToken: string;
-    }) => Effect.Effect<void, ConflictError | NotFoundError>;
+    }) => Effect.Effect<
+      void,
+      ConflictError | NotFoundError | ProductQuotaError
+    >;
     readonly completeFacebook: (input: {
       readonly state: string;
       readonly code: string;
@@ -480,6 +494,7 @@ export class ConnectionsService extends Context.Service<
     ConnectionsService,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      const quota = yield* QuotaGuard;
       const lifecycle = yield* LifecycleService;
       const states = yield* ConnectionStateService;
       const cipher = yield* TokenCipher;
@@ -519,19 +534,27 @@ export class ConnectionsService extends Context.Service<
         workspaceId: WorkspaceId,
         id: string
       ) {
-        const rows = yield* sql<{
-          id: string;
-        }>`UPDATE connections SET disconnected_at = COALESCE(disconnected_at, now()),
+        yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              yield* quota.lock(workspaceId);
+              const rows = yield* sql<{
+                id: string;
+              }>`UPDATE connections SET disconnected_at = COALESCE(disconnected_at, now()),
           access_token = '', refresh_token = NULL, expires_at = NULL
           WHERE id = ${id} AND workspace_id = ${workspaceId} RETURNING id`.pipe(
-          Effect.orDie
-        );
-        if (rows.length === 0) {
-          return yield* new NotFoundError({
-            message: "Connection not found",
-            resource: "connection",
-          });
-        }
+                Effect.orDie
+              );
+              if (rows.length === 0) {
+                return yield* new NotFoundError({
+                  message: "Connection not found",
+                  resource: "connection",
+                });
+              }
+              yield* quota.refreshConnections(workspaceId);
+            })
+          )
+          .pipe(Effect.catchTag("SqlError", Effect.die));
         yield* lifecycle.syncWorkspace({
           workspaceId,
           event: "social_account_disconnected",
@@ -730,13 +753,6 @@ export class ConnectionsService extends Context.Service<
           input: ConnectionUpsertInput,
           principal?: string
         ) {
-          const existing = yield* sql<
-            Record<string, unknown>
-          >`SELECT id, workspace_id FROM connections
-          WHERE platform = ${input.socialType} AND profile_id = ${input.profileId}`.pipe(
-            Effect.orDie
-          );
-          const row = existing[0];
           const access = yield* cipher.encrypt(input.accessToken).pipe(
             Effect.mapError(
               () =>
@@ -762,50 +778,85 @@ export class ConnectionsService extends Context.Service<
             refreshTokenExpiresIn: input.refreshTokenExpiresIn,
             ...input.metadata,
           };
-          if (row) {
-            const sourceWorkspaceId = String(row.workspaceId);
-            yield* sql`UPDATE connections SET access_token = ${access.ciphertext},
+          return yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                const account = yield* quota.lock(workspaceId);
+                if (account.kind === "agency") {
+                  yield* quota.requireActive(workspaceId);
+                }
+                yield* sql`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify(["connection", input.socialType, input.profileId])}, 0))`;
+                const existing = yield* sql<{
+                  id: string;
+                  workspaceId: string;
+                  disconnectedAt: Date | null;
+                }>`SELECT id, workspace_id, disconnected_at FROM connections WHERE platform = ${input.socialType} AND profile_id = ${input.profileId} FOR UPDATE`;
+                const row = existing[0];
+                if (row) {
+                  const sourceWorkspaceId = String(row.workspaceId);
+                  if (
+                    sourceWorkspaceId === workspaceId &&
+                    row.disconnectedAt !== null
+                  ) {
+                    yield* quota.charge({
+                      workspaceId,
+                      resource: "socialAccounts",
+                      idempotencyKey: `connection-activation:${row.id}:${crypto.randomUUID()}`,
+                    });
+                  }
+                  yield* sql`UPDATE connections SET access_token = ${access.ciphertext},
             refresh_token = ${refresh?.ciphertext ?? null}, expires_at = ${input.expiresIn ? new Date(input.expiresIn) : null},
             username = ${input.username ?? null}, display_name = ${input.fullName ?? null},
             metadata = ${JSON.stringify(metadata)}::jsonb,
             disconnected_at = CASE WHEN workspace_id = ${workspaceId} THEN NULL ELSE disconnected_at END
             WHERE id = ${String(row.id)}`.pipe(Effect.orDie);
-            if (sourceWorkspaceId !== workspaceId) {
-              const transferToken = principal
-                ? yield* states.mintTransfer({
-                    connectionId: String(row.id),
-                    sourceWorkspaceId,
-                    destinationWorkspaceId: workspaceId,
-                    principal,
-                  })
-                : undefined;
-              return {
-                status: "transfer_required",
-                connectionId: String(row.id),
-                sourceWorkspaceId,
-                ...(transferToken ? { transferToken } : {}),
-              } as const;
-            }
-            yield* lifecycle.syncWorkspace({ workspaceId });
-            return { status: "updated" } as const;
-          }
-          yield* sql`INSERT INTO connections
+                  if (sourceWorkspaceId !== workspaceId) {
+                    const transferToken = principal
+                      ? yield* states.mintTransfer({
+                          connectionId: String(row.id),
+                          sourceWorkspaceId,
+                          destinationWorkspaceId: workspaceId,
+                          principal,
+                        })
+                      : undefined;
+                    return {
+                      status: "transfer_required",
+                      connectionId: String(row.id),
+                      sourceWorkspaceId,
+                      ...(transferToken ? { transferToken } : {}),
+                    } as const;
+                  }
+                  yield* quota.refreshConnections(workspaceId);
+                  yield* lifecycle.syncWorkspace({ workspaceId });
+                  return { status: "updated" } as const;
+                }
+                const connectionId = makeId(ConnectionId);
+                yield* quota.charge({
+                  workspaceId,
+                  resource: "socialAccounts",
+                  idempotencyKey: `connection:${connectionId}`,
+                });
+                yield* sql`INSERT INTO connections
           (id, workspace_id, platform, profile_id, username, display_name, access_token, refresh_token,
            cipher_version, expires_at, metadata)
-          VALUES (${makeId(ConnectionId)}, ${workspaceId}, ${input.socialType}, ${input.profileId},
+          VALUES (${connectionId}, ${workspaceId}, ${input.socialType}, ${input.profileId},
             ${input.username ?? null}, ${input.fullName ?? null}, ${access.ciphertext}, ${refresh?.ciphertext ?? null},
             'v1', ${input.expiresIn ? new Date(input.expiresIn) : null}, ${JSON.stringify(metadata)}::jsonb)`.pipe(
-            Effect.orDie
-          );
-          yield* lifecycle.syncWorkspace({
-            workspaceId,
-            event:
-              input.socialType.toLowerCase() === "instagram"
-                ? "instagram_connected"
-                : "social_account_connected",
-            idempotencyKey: `connection-created:${input.socialType}:${input.profileId}`,
-          });
-          return { status: "created" } as const;
+                  Effect.orDie
+                );
+                yield* quota.refreshConnections(workspaceId);
+                yield* lifecycle.syncWorkspace({
+                  workspaceId,
+                  event:
+                    input.socialType.toLowerCase() === "instagram"
+                      ? "instagram_connected"
+                      : "social_account_connected",
+                  idempotencyKey: `connection-created:${input.socialType}:${input.profileId}`,
+                });
+                return { status: "created" } as const;
+              })
+            )
+            .pipe(Effect.catchTag("SqlError", Effect.die));
         }
       );
       const handleCallback = Effect.fn("ConnectionsService.handleCallback")(
@@ -904,29 +955,71 @@ export class ConnectionsService extends Context.Service<
           readonly sourceWorkspaceId: WorkspaceId;
           readonly destinationWorkspaceId: WorkspaceId;
         }) {
-          const rows = yield* sql<{ id: string }>`UPDATE connections
-          SET workspace_id = ${input.destinationWorkspaceId}, disconnected_at = NULL
-          WHERE id = ${input.connectionId} AND workspace_id = ${input.sourceWorkspaceId}
-            AND access_token <> ''
-          RETURNING id`.pipe(Effect.orDie);
-          if (rows.length === 0) {
-            const source = yield* sql<{ id: string }>`SELECT id FROM connections
-              WHERE CURRENT_TIMESTAMP IS NOT NULL AND id = ${input.connectionId}
-                AND workspace_id = ${input.sourceWorkspaceId}`.pipe(
-              Effect.orDie
-            );
-            if (source.length > 0) {
-              return yield* new ConflictError({
-                message:
-                  "Connection credentials were cleared. Restart authorization to transfer this account.",
-                resource: "connection",
-              });
-            }
-            return yield* new NotFoundError({
-              message: "Source connection not found",
-              resource: "connection",
-            });
-          }
+          const source = yield* resolveBillingAccount({
+            workspaceId: input.sourceWorkspaceId,
+          }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+          const destination = yield* resolveBillingAccount({
+            workspaceId: input.destinationWorkspaceId,
+          }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+          return yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                const workspaces = [
+                  { id: input.sourceWorkspaceId, accountId: source.accountId },
+                  {
+                    id: input.destinationWorkspaceId,
+                    accountId: destination.accountId,
+                  },
+                ].sort(
+                  (left, right) =>
+                    left.accountId.localeCompare(right.accountId) ||
+                    left.id.localeCompare(right.id)
+                );
+                for (const workspace of workspaces) {
+                  yield* quota.lock(workspace.id);
+                }
+                const rows = yield* sql<{
+                  id: string;
+                  workspaceId: string;
+                  disconnectedAt: Date | null;
+                  accessToken: string;
+                }>`SELECT id,workspace_id,disconnected_at,access_token FROM connections WHERE id=${input.connectionId} FOR UPDATE`;
+                const row = rows[0];
+                if (
+                  row?.workspaceId === input.destinationWorkspaceId &&
+                  row.disconnectedAt === null
+                ) {
+                  return;
+                }
+                if (!row || row.workspaceId !== input.sourceWorkspaceId) {
+                  return yield* new NotFoundError({
+                    message: "Source connection not found",
+                    resource: "connection",
+                  });
+                }
+                if (!row.accessToken) {
+                  return yield* new ConflictError({
+                    message:
+                      "Connection credentials were cleared. Restart authorization to transfer this account.",
+                    resource: "connection",
+                  });
+                }
+                if (
+                  source.accountId !== destination.accountId ||
+                  row.disconnectedAt !== null
+                ) {
+                  yield* quota.charge({
+                    workspaceId: input.destinationWorkspaceId,
+                    resource: "socialAccounts",
+                    idempotencyKey: `connection-transfer:${row.id}:${crypto.randomUUID()}`,
+                  });
+                }
+                yield* sql`UPDATE connections SET workspace_id=${input.destinationWorkspaceId},disconnected_at=NULL WHERE id=${row.id}`;
+                yield* quota.refreshConnections(input.sourceWorkspaceId);
+                yield* quota.refreshConnections(input.destinationWorkspaceId);
+              })
+            )
+            .pipe(Effect.catchTag("SqlError", Effect.die));
         }
       );
       const confirmOAuthTransfer = Effect.fn(

@@ -269,6 +269,21 @@ export function PostCreator({ postId }: PostCreatorProps = {}) {
             {/* Same framed column as PageShell: dotted rails; the framed cards'
                 guides bleed 1rem, so a 2rem gap makes them meet. */}
             <main className="mx-auto min-h-full w-full max-w-[860px] space-y-8 border-zinc-950/10 border-x-[1.5px] border-dotted px-4 pt-6 pb-20 md:pb-8 dark:border-white/10">
+              {postData.data &&
+                ["scheduled", "pending_review", "publishing"].includes(
+                  postData.data.status
+                ) && (
+                  <output className="block rounded-lg bg-muted px-4 py-3 text-sm">
+                    <span className="block font-medium">
+                      Editing a draft revision
+                    </span>
+                    <span className="mt-1 block text-muted-foreground">
+                      Saving a draft preserves the selected publication and its
+                      approval. Use Replace selection to apply these changes
+                      before publishing starts.
+                    </span>
+                  </output>
+                )}
               {postData.data?.status === "published" && (
                 <div className="rounded-lg bg-amber-50 px-4 py-3 text-amber-900 ring-1 ring-amber-200/80 dark:bg-amber-950/30 dark:text-amber-100 dark:ring-amber-800">
                   <h3 className="font-medium text-sm">Already published</h3>

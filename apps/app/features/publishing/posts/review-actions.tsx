@@ -13,30 +13,64 @@ import { Icon } from "@delulu/design-system/providers/icon";
 import { CancelCircleIcon, Tick01Icon } from "@delulu/icons";
 import React from "react";
 import { toast } from "sonner";
+import type { PostView } from "@/shared/workspace-views";
 import { useApiClient } from "@/shell/providers/api-client";
 import { useWorkspaceSelection } from "@/shell/providers/workspace";
-import { useMutationAtom, useResourceRegistry } from "@/shell/state/resources";
+import {
+  useMutationAtom,
+  useResourceAtom,
+  useResourceRegistry,
+} from "@/shell/state/resources";
 
 interface ReviewActionsProps {
   postId: string;
+  revisionId?: string | null;
   onReviewed?: () => void;
   compact?: boolean;
 }
 
 export function ReviewActions({
   postId,
+  revisionId,
   onReviewed,
   compact = false,
 }: ReviewActionsProps) {
   const [showDialog, setShowDialog] = React.useState<
     "approve" | "reject" | null
   >(null);
+  const [viewedRevisionId, setViewedRevisionId] = React.useState<
+    string | undefined
+  >();
   const [comment, setComment] = React.useState("");
   const [isProcessing, setIsProcessing] = React.useState(false);
 
   const { workspaceId } = useWorkspaceSelection();
   const { resources } = useApiClient();
   const registry = useResourceRegistry();
+  const review = useResourceAtom({
+    ...resources.reviews.forPost(workspaceId ?? "", postId),
+    enabled: Boolean(workspaceId && revisionId === undefined),
+  });
+  const selectedPost = useResourceAtom({
+    ...resources.posts.get(workspaceId ?? "", postId),
+    enabled: Boolean(workspaceId && showDialog),
+  });
+  const revisionReady = revisionId !== undefined || Boolean(review.data);
+  const openReview = (action: "approve" | "reject") => {
+    setViewedRevisionId(revisionId ?? review.data?.revisionId ?? undefined);
+    setShowDialog(action);
+  };
+  const selectionChanged = Boolean(
+    viewedRevisionId &&
+      selectedPost.data &&
+      selectedPost.data.selectedRevisionId !== viewedRevisionId
+  );
+  const previewUnavailable =
+    !selectedPost.data ||
+    selectedPost.isPending ||
+    selectedPost.isError ||
+    selectionChanged;
+
   const reviewPostMutation = useMutationAtom({
     ...resources.reviews.act(workspaceId ?? "", postId),
     onSuccess: async () => {
@@ -73,8 +107,16 @@ export function ReviewActions({
       }
       await reviewPostMutation.mutateAsync(
         status === "APPROVED"
-          ? { action: "approve", comment: comment.trim() || undefined }
-          : { action: "reject", reason: comment.trim() }
+          ? {
+              action: "approve",
+              expectedRevisionId: viewedRevisionId,
+              comment: comment.trim() || undefined,
+            }
+          : {
+              action: "reject",
+              expectedRevisionId: viewedRevisionId,
+              reason: comment.trim(),
+            }
       );
       toast.success(status === "APPROVED" ? "Post approved" : "Post declined");
       setShowDialog(null);
@@ -97,8 +139,8 @@ export function ReviewActions({
       <div className="flex items-center gap-1.5">
         <Button
           className="gap-1 px-2.5 text-xs"
-          disabled={isProcessing || !workspaceId}
-          onClick={() => setShowDialog("approve")}
+          disabled={isProcessing || !workspaceId || !revisionReady}
+          onClick={() => openReview("approve")}
           size="sm"
         >
           <Icon icon={Tick01Icon} size={12} />
@@ -106,8 +148,8 @@ export function ReviewActions({
         </Button>
         <Button
           className="gap-1 px-2.5 text-xs"
-          disabled={isProcessing || !workspaceId}
-          onClick={() => setShowDialog("reject")}
+          disabled={isProcessing || !workspaceId || !revisionReady}
+          onClick={() => openReview("reject")}
           size="sm"
           variant="outline"
         >
@@ -116,7 +158,10 @@ export function ReviewActions({
         </Button>
         <ReviewDialog
           comment={comment}
-          isProcessing={isProcessing}
+          groups={
+            selectedPost.data?.selectedGroups ?? selectedPost.data?.groups
+          }
+          isProcessing={isProcessing || previewUnavailable}
           onClose={() => {
             setShowDialog(null);
             setComment("");
@@ -125,6 +170,7 @@ export function ReviewActions({
           onConfirm={() =>
             handleReview(showDialog === "approve" ? "APPROVED" : "REJECTED")
           }
+          selectionChanged={selectionChanged}
           type={showDialog}
         />
       </div>
@@ -136,8 +182,8 @@ export function ReviewActions({
       <div className="flex items-center gap-2">
         <Button
           className="gap-1.5"
-          disabled={isProcessing}
-          onClick={() => setShowDialog("approve")}
+          disabled={isProcessing || !revisionReady}
+          onClick={() => openReview("approve")}
           size="sm"
         >
           <Icon icon={Tick01Icon} size={14} />
@@ -145,8 +191,8 @@ export function ReviewActions({
         </Button>
         <Button
           className="gap-1.5"
-          disabled={isProcessing}
-          onClick={() => setShowDialog("reject")}
+          disabled={isProcessing || !revisionReady}
+          onClick={() => openReview("reject")}
           size="sm"
           variant="outline"
         >
@@ -156,7 +202,8 @@ export function ReviewActions({
       </div>
       <ReviewDialog
         comment={comment}
-        isProcessing={isProcessing}
+        groups={selectedPost.data?.selectedGroups ?? selectedPost.data?.groups}
+        isProcessing={isProcessing || previewUnavailable}
         onClose={() => {
           setShowDialog(null);
           setComment("");
@@ -165,6 +212,7 @@ export function ReviewActions({
         onConfirm={() =>
           handleReview(showDialog === "approve" ? "APPROVED" : "REJECTED")
         }
+        selectionChanged={selectionChanged}
         type={showDialog}
       />
     </>
@@ -178,8 +226,12 @@ function ReviewDialog({
   onClose,
   onConfirm,
   onCommentChange,
+  groups,
+  selectionChanged,
 }: {
   type: "approve" | "reject" | null;
+  groups: PostView["groups"] | undefined;
+  selectionChanged: boolean;
   comment: string;
   isProcessing: boolean;
   onClose: () => void;
@@ -200,6 +252,37 @@ function ReviewDialog({
             {isReject ? "Decline post" : "Approve post"}
           </DialogTitle>
         </DialogHeader>
+        <div className="max-h-60 space-y-2 overflow-y-auto rounded-md border p-3">
+          <p className="font-medium text-sm">Selected publication</p>
+          {selectionChanged ? (
+            <p className="text-destructive text-sm">
+              The selected revision changed. Close this dialog and review it
+              again.
+            </p>
+          ) : groups ? (
+            groups.flatMap((group) =>
+              group.segments.map((segment, index) => (
+                <div className="space-y-1 text-sm" key={`${group.id}:${index}`}>
+                  {segment.title && (
+                    <p className="font-medium">{segment.title}</p>
+                  )}
+                  <p className="whitespace-pre-wrap">
+                    {segment.text || "No text"}
+                  </p>
+                  {segment.media.length > 0 && (
+                    <p className="text-muted-foreground">
+                      {segment.media.length} media attachment(s)
+                    </p>
+                  )}
+                </div>
+              ))
+            )
+          ) : (
+            <p className="text-muted-foreground text-sm">
+              Loading selected content…
+            </p>
+          )}
+        </div>
         <div className="space-y-2">
           <label
             className="text-muted-foreground text-sm"

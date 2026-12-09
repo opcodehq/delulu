@@ -6,19 +6,14 @@ import type {
 } from "../../types";
 import { DESCRIPTION_LIMIT, MAX_IMAGES } from "./constants";
 
-/**
- * Pinterest rules — the PINTEREST slice of the old `platform-rules.ts`, plus the
- * publish-time validation the provider used to do inline. Pin-style: image-based
- * pins, no video. The provider publishes a single image pin from the first valid
- * image; multiple images map to separate pins conceptually (max 5).
- */
+/** The current publisher supports one image per Pin. */
 export const pinterestRules: PlatformRules = {
   maxLength: DESCRIPTION_LIMIT,
   media: {
     requiresVideo: false,
-    requiresImage: false,
+    requiresImage: true,
     requiresEither: false,
-    allowsMultipleImages: true,
+    allowsMultipleImages: false,
     allowsMultipleVideos: false,
     maxImages: MAX_IMAGES,
   },

@@ -15,7 +15,7 @@ import {
   type WorkspaceId,
 } from "@delulu/core";
 import { Context, Effect, Layer } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { ExecutionWorkspaceProvider } from "./execution-workspace";
 
 type ComputerView = typeof AgentComputerView.Type;

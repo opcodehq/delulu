@@ -7,6 +7,7 @@ import { FeatureTour } from "@/features/onboarding/feature-tour";
 import { PageLoading } from "@/shell/loading";
 import { MobileBottomTabs } from "@/shell/navigation/mobile-bottom-tabs";
 import { PostHogIdentifier } from "@/shell/navigation/posthog-identifier";
+import { routeContentKey } from "@/shell/navigation/route-content-key";
 import {
   NavigationProvider,
   RouteContent,
@@ -14,6 +15,7 @@ import {
 import { GlobalSidebar } from "@/shell/navigation/sidebar";
 import { UserJotIdentifier } from "@/shell/navigation/userjot-identifier";
 import { BackendProviders } from "@/shell/providers/backend";
+import { WorkspaceBrandProvider } from "@/shell/providers/brand";
 import { useWorkspace } from "@/shell/providers/workspace";
 import { ResourceBoundary } from "@/shell/state/resources";
 
@@ -24,7 +26,7 @@ function PageContent({ children }: { children: ReactNode }) {
     <RouteContent>
       <ResourceBoundary
         fallback={<PageLoading />}
-        key={`${workspaceId}:${pathname}`}
+        key={routeContentKey(workspaceId, pathname)}
       >
         {children}
       </ResourceBoundary>
@@ -35,19 +37,21 @@ function PageContent({ children }: { children: ReactNode }) {
 export function AppShell({ children }: { readonly children: ReactNode }) {
   return (
     <BackendProviders>
-      <NavigationProvider>
-        <SidebarProvider>
-          <GlobalSidebar>
-            <PageContent>{children}</PageContent>
-          </GlobalSidebar>
-          <PostHogIdentifier />
-          <UserJotIdentifier />
-          <ResourceBoundary>
-            <FeatureTour />
-          </ResourceBoundary>
-          <MobileBottomTabs />
-        </SidebarProvider>
-      </NavigationProvider>
+      <WorkspaceBrandProvider>
+        <NavigationProvider>
+          <SidebarProvider>
+            <GlobalSidebar>
+              <PageContent>{children}</PageContent>
+            </GlobalSidebar>
+            <PostHogIdentifier />
+            <UserJotIdentifier />
+            <ResourceBoundary>
+              <FeatureTour />
+            </ResourceBoundary>
+            <MobileBottomTabs />
+          </SidebarProvider>
+        </NavigationProvider>
+      </WorkspaceBrandProvider>
     </BackendProviders>
   );
 }

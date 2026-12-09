@@ -1,4 +1,5 @@
 import { UnauthorizedError } from "@delulu/contracts";
+import { makePostgresTypes } from "@delulu/db/postgres-types";
 import {
   SORTED_TEST_PRODUCT_ID,
   TEST_PRODUCT_IDS,
@@ -13,7 +14,7 @@ import {
 } from "@delulu/services";
 import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Layer, Redacted } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { beforeAll, describe, expect, it } from "vitest";
 import { buildWebHandler } from "../src/app";
 import { makeBaseLayer } from "../src/base-layer";
@@ -29,6 +30,7 @@ const WEBHOOK_SECRET = `whsec_${btoa(
 const DATABASE_URL =
   process.env.DATABASE_URL ?? "postgres://delulu:delulu@localhost:5432/delulu";
 const TestPg = PgClient.layer({
+  types: makePostgresTypes(),
   url: Redacted.make(DATABASE_URL),
   transformQueryNames: EffectString.camelToSnake,
   transformResultNames: EffectString.snakeToCamel,
@@ -109,6 +111,9 @@ beforeAll(async () => {
       META_VERIFY_TOKEN: "e2e-meta-verify",
       CLERK_WEBHOOK_SECRET: WEBHOOK_SECRET,
       DODO_WEBHOOK_SECRET: WEBHOOK_SECRET,
+      R2_ACCOUNT_ID: "integration-account",
+      R2_ACCESS_KEY_ID: "integration-access-key",
+      R2_SECRET_ACCESS_KEY: "integration-signing-secret",
     },
     { clerk: Clerk, clerkAdmin: ClerkAdmin, rateLimiter: Limiter }
   );
@@ -331,7 +336,7 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
       billingEnabled: true,
       registrationEnabled: true,
       agentComputerEnabled: false,
-      workspaceFilesEnabled: false,
+      workspaceFilesEnabled: true,
       version: "development",
     });
   });
@@ -920,7 +925,7 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
 
     const upload = await postJson(
       `/v1/workspaces/${workspaceId}/media/uploads`,
-      [{ filename: "photo.png", contentType: "image/png" }],
+      [{ filename: "photo.png", contentType: "image/png", sizeBytes: 64 }],
       "dev-token"
     );
     expect(upload.status).toBe(200);
@@ -1238,5 +1243,58 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     expect(reuseRes.status).toBe(400);
     const reuseBody = (await reuseRes.json()) as { error: string };
     expect(reuseBody.error).toBe("invalid_grant");
+  });
+});
+
+describe("account API request admission", () => {
+  it("admits one actual concurrent API request at the remaining monthly boundary", async () => {
+    const sessionToken = `test-token:api-budget-${crypto.randomUUID()}`;
+    const me = (await (await get("/v1/me", sessionToken)).json()) as {
+      user: { id: string };
+    };
+    const workspaces = (await (
+      await get("/v1/me/workspaces", sessionToken)
+    ).json()) as { data: { workspaceId: string }[] };
+    const workspaceId = workspaces.data[0]!.workspaceId;
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO subscriptions(id,billing_owner_user_id,plan,status,provider_subscription_id,current_period_start,current_period_end,api_requests_per_month)
+        VALUES(${crypto.randomUUID()},${me.user.id},'ECHO','active',${crypto.randomUUID()},now(),now()+interval '1 month',149999)`;
+      }).pipe(Effect.provide(TestPg))
+    );
+    const legacyUpload = await postJson(
+      `/v1/workspaces/${workspaceId}/media/uploads`,
+      [{ filename: "photo.png", contentType: "image/png" }],
+      sessionToken
+    );
+    expect(legacyUpload.status).toBe(422);
+    const created = await postJson(
+      `/v1/workspaces/${workspaceId}/api-keys`,
+      { name: "Quota boundary", role: "owner", scopes: ["posts:read"] },
+      sessionToken
+    );
+    expect(created.status).toBe(200);
+    const key = (await created.json()) as { token: string };
+    const responses = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        get(`/v1/workspaces/${workspaceId}/posts`, key.token)
+      )
+    );
+    expect(responses.filter((r) => r.status === 200)).toHaveLength(1);
+    expect(responses.filter((r) => r.status === 402)).toHaveLength(7);
+    const usage = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql<{
+          usage: string;
+          reservations: string;
+        }>`SELECT api_requests_per_month::text AS usage,(SELECT count(*) FROM quota_reservations r WHERE r.billing_account_id=s.billing_account_id AND resource='apiRequestsPerMonth')::text AS reservations FROM subscriptions s WHERE billing_owner_user_id=${me.user.id}`;
+      }).pipe(Effect.provide(TestPg))
+    );
+    expect(usage[0]).toEqual({ usage: "150000", reservations: "1" });
+    expect(
+      (await get(`/v1/workspaces/${workspaceId}/posts`, sessionToken)).status
+    ).toBe(200);
   });
 });

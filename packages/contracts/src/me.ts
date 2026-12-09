@@ -1,12 +1,8 @@
 import { WorkspaceRole } from "@delulu/core";
 import { OperationalCounts } from "@delulu/core/domain/analytics";
-import { PooledUsage } from "@delulu/core/domain/billing";
+import { WorkspaceUsage } from "@delulu/core/domain/billing";
 import { Schema } from "effect";
-import {
-  HttpApiEndpoint,
-  HttpApiGroup,
-  OpenApi,
-} from "effect/unstable/httpapi";
+import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api";
 import {
   ConflictErrorResponse,
   ForbiddenErrorResponse,
@@ -41,6 +37,7 @@ export const WorkspaceMembershipItem = Schema.Struct({
   role: WorkspaceRole,
   /** The Clerk organization backing a team workspace; null for personal ones. */
   clerkOrgId: Schema.optional(Schema.NullOr(Schema.String)),
+  agencyId: Schema.optional(Schema.NullOr(Schema.String)),
 }).annotate({ identifier: "WorkspaceMembershipItem" });
 
 /** Offset/limit list envelope (#148): numbered pages, `total` always present. */
@@ -89,7 +86,7 @@ export const WorkspaceOverviewResponse = Schema.Struct({
     status: Schema.String,
     paid: Schema.Boolean,
   }),
-  usage: PooledUsage,
+  usage: WorkspaceUsage,
   publishing: OperationalCounts,
   reviews: Schema.Struct({ pending: Schema.Number }),
 }).annotate({ identifier: "WorkspaceOverviewResponse" });

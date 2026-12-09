@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { fixtureOrigin } from "../fixture-origin";
 import { FIXTURE_NOW } from "../fixture-time";
 
 interface RequestRecord {
@@ -26,9 +27,7 @@ export function guardFixtureRequests() {
     // No real provider or API requests, even if a fixture alias accidentally regresses.
     await page.route("**/*", (route) => {
       const url = new URL(route.request().url());
-      return url.origin === "http://127.0.0.1:4180"
-        ? route.continue()
-        : route.abort();
+      return url.origin === fixtureOrigin ? route.continue() : route.abort();
     });
   });
   test.afterEach(async ({ page }, info) => {

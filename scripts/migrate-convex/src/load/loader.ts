@@ -1,5 +1,5 @@
-import { Data, Effect } from "effect";
-import type { SqlClient, SqlError } from "effect/unstable/sql";
+import { Data, Effect, Array as EffectArray } from "effect";
+import type { SqlClient, SqlError } from "effect/sql";
 import { EXPECTED_MIGRATION_HEAD, INSERT_CHUNK_SIZE } from "../config";
 import type { LoadSet } from "../transform/types";
 
@@ -78,14 +78,6 @@ const TABLE_SQL_NAME: Record<keyof LoadSet, string> = {
   transcriptions: "transcriptions",
 };
 
-const chunk = <A>(rows: readonly A[], size: number): A[][] => {
-  const out: A[][] = [];
-  for (let i = 0; i < rows.length; i += size) {
-    out.push(rows.slice(i, i + size));
-  }
-  return out;
-};
-
 export const assertMigrationHead = (
   sql: SqlClient.SqlClient
 ): Effect.Effect<number, SqlError.SqlError | LoaderError> =>
@@ -133,7 +125,7 @@ export const runLoad = (
           continue;
         }
         const table = TABLE_SQL_NAME[key];
-        for (const batch of chunk(rows, INSERT_CHUNK_SIZE)) {
+        for (const batch of EffectArray.chunksOf(rows, INSERT_CHUNK_SIZE)) {
           yield* sql`INSERT INTO ${sql(table)} ${sql.insert(batch)}`;
         }
       }

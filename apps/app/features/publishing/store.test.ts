@@ -82,6 +82,72 @@ describe("post graph hydration", () => {
     useStore.getState().reset();
   });
 
+  it("hydrates the editable revision plan and preserves metadata with its concurrency version", () => {
+    useStore.getState().loadPost(
+      {
+        id: "post_revision_test",
+        workspaceId: "workspace_test",
+        draftVersion: 4,
+        status: "scheduled",
+        groups: [
+          {
+            id: "post_group_draft",
+            isDefault: true,
+            segments: [
+              {
+                text: "Draft caption",
+                title: "Draft title",
+                tags: ["launch"],
+                delayMinutes: 2,
+                media: [],
+              },
+            ],
+          },
+        ],
+        targets: [
+          {
+            connectionId: "connection_old",
+            groupId: "post_group_selected",
+            scheduledAt: null,
+            settings: {
+              platform: "THREADS",
+              values: { replyControl: "everyone" },
+            },
+            attempts: 1,
+            status: "published",
+          },
+        ],
+        draftTargets: [
+          {
+            connectionId: "connection_draft",
+            groupId: "post_group_draft",
+            scheduledAt: null,
+            settings: {
+              platform: "THREADS",
+              values: { replyControl: "following" },
+            },
+          },
+        ],
+      },
+      new Map()
+    );
+    const state = useStore.getState();
+    expect(state.draftVersion).toBe(4);
+    expect(state.publicationStarted).toBe(true);
+    expect(state.selectedSocialProviders.map((item) => item.socialId)).toEqual([
+      "connection_draft",
+    ]);
+    expect(state.post.content[0]).toMatchObject({
+      text: "Draft caption",
+      title: "Draft title",
+      tags: ["launch"],
+      delayMinutes: 2,
+    });
+    expect(state.providerSettings.connection_draft?.settings).toMatchObject({
+      replyControl: "following",
+    });
+  });
+
   it("restores ordered default and connection-specific thread content", () => {
     useStore.getState().loadPost(
       {

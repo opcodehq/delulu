@@ -8,6 +8,7 @@ import {
   TokenCipher,
 } from "@delulu/core";
 import { makePostgresConnectionStore } from "@delulu/db";
+import { makePostgresTypes } from "@delulu/db/postgres-types";
 import { PgClient } from "@effect/sql-pg";
 import {
   Effect,
@@ -16,7 +17,7 @@ import {
   Option,
   Redacted,
 } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { beforeAll, describe, expect, it } from "vitest";
 import { AutomationKvService } from "../../src/automation-kv";
 import {
@@ -27,6 +28,7 @@ import {
 import { IdentityService } from "../../src/identity";
 import { type JobIntent, JobTransport } from "../../src/job-transport";
 import { JobService } from "../../src/jobs";
+import { communityProductQuota } from "./product-policy";
 
 const intents: JobIntent[] = [];
 let rejectCancellation = false;
@@ -37,6 +39,7 @@ import { PostService } from "../../src/posts";
 import { ReviewService } from "../../src/reviews";
 
 const Pg = PgClient.layer({
+  types: makePostgresTypes(),
   url: Redacted.make(
     process.env.DATABASE_URL ?? "postgres://delulu:delulu@localhost:5432/delulu"
   ),
@@ -71,7 +74,9 @@ beforeAll(() => {
       )
     )
   );
-  const Posts = PostService.layer.pipe(Layer.provide(Jobs));
+  const Posts = PostService.layer.pipe(
+    Layer.provide([Jobs, communityProductQuota])
+  );
   const Reviews = ReviewService.layer.pipe(Layer.provide(Jobs));
   const StateConfig = Layer.succeed(
     ConnectionStateConfig,
@@ -87,12 +92,20 @@ beforeAll(() => {
     LifecycleService,
     LifecycleService.of({
       record: () => Effect.void,
+      recordAccount: () => Effect.void,
       syncWorkspace: () => Effect.void,
       runScheduled: () => Effect.succeed(null),
+      runAccountScheduled: () => Effect.succeed(null),
     })
   );
   const Connections = ConnectionsService.layer.pipe(
-    Layer.provide([State, Cipher, TemporaryStore, Lifecycle])
+    Layer.provide([
+      State,
+      Cipher,
+      TemporaryStore,
+      Lifecycle,
+      communityProductQuota,
+    ])
   );
   AppLayer = Layer.mergeAll(
     IdentityService.layer,
@@ -635,7 +648,7 @@ describe("M2 PostService and JobService", () => {
     );
     expect(result.post.status).toBe("pending_review");
     expect(result.queued).toBe(0);
-    expect(result.reviewStatus).toBe("rejected");
+    expect(result.reviewStatus).toBe("pending");
   });
 
   it("moves an existing connection only after explicit transfer confirmation", async () => {

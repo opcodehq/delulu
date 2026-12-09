@@ -100,6 +100,8 @@ export interface SimplePostMedia {
 
 export interface SimplePostSegment {
   readonly text: string;
+  readonly title?: string;
+  readonly tags?: readonly string[];
   readonly media?: readonly SimplePostMedia[];
   readonly delayMinutes?: number;
 }
@@ -227,6 +229,8 @@ const makeGroup = (
   isDefault,
   segments: segments.map((segment) => ({
     text: segment.text,
+    title: segment.title,
+    tags: segment.tags,
     media: segment.media ?? [],
     ...(segment.delayMinutes === undefined
       ? {}

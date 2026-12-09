@@ -78,12 +78,12 @@ export const LiveInsights = Schema.Struct({
 });
 export type LiveInsights = typeof LiveInsights.Type;
 
-export class AnalyticsProviderError extends Schema.TaggedErrorClass<AnalyticsProviderError>()(
+export class AnalyticsProviderError extends Schema.TaggedError<AnalyticsProviderError>()(
   "AnalyticsProviderError",
   { message: Schema.String, retryable: Schema.Boolean }
 ) {}
 
-export class AnalyticsCacheError extends Schema.TaggedErrorClass<AnalyticsCacheError>()(
+export class AnalyticsCacheError extends Schema.TaggedError<AnalyticsCacheError>()(
   "AnalyticsCacheError",
   { message: Schema.String, retryable: Schema.Boolean }
 ) {}

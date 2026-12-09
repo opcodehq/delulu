@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { Model } from "effect/unstable/schema";
+import { Model } from "effect/schema";
 import { AutomationId, WorkspaceId } from "../kernel/ids";
 import { entityFields, JsonObject } from "./shared";
 

@@ -1,7 +1,7 @@
 import { Api, Authentication } from "@delulu/contracts";
 import { Context, Effect, Layer } from "effect";
-import { FetchHttpClient, HttpClientRequest } from "effect/unstable/http";
-import { HttpApiClient, HttpApiMiddleware } from "effect/unstable/httpapi";
+import { FetchHttpClient, HttpClientRequest } from "effect/http";
+import { HttpApiClient, HttpApiMiddleware } from "effect/http-api";
 import { runEffect } from "./effect.js";
 
 export interface ApiClientConfig {

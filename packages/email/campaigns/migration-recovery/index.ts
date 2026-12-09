@@ -1,8 +1,9 @@
 import { pathToFileURL } from "node:url";
+import { makePostgresTypes } from "@delulu/db/postgres-types";
 import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Redacted } from "effect";
-import type { SqlClient } from "effect/unstable/sql";
-import { isSqlError } from "effect/unstable/sql/SqlError";
+import type { SqlClient } from "effect/sql";
+import { isSqlError } from "effect/sql/SqlError";
 import {
   launchRecoveryCampaign,
   RECOVERY_CAMPAIGN,
@@ -131,6 +132,7 @@ Execute:
   databaseUrl.searchParams.delete("sslcert");
   databaseUrl.searchParams.delete("sslkey");
   const PostgresLive = PgClient.layer({
+    types: makePostgresTypes(),
     url: Redacted.make(databaseUrl.toString()),
     connectTimeout: "5 seconds",
     ssl: {

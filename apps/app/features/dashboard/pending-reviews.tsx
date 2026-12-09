@@ -29,7 +29,26 @@ export function PendingReviews() {
     queryKey: options.queryKey!,
     enabled: !!workspace.workspaceId && !isPersonal,
   });
-  const bulkAction = useMutationAtom(resources.reviews.bulkAct(workspaceId));
+  const reviewAction = useMutationAtom({
+    mutationKey: ["workspace", workspaceId, "reviews"],
+    effect: (input: {
+      postId: string;
+      action: "approve" | "reject";
+      revisionId?: string | null;
+    }) =>
+      resources.reviews.act(workspaceId, input.postId).effect(
+        input.action === "approve"
+          ? {
+              action: "approve",
+              expectedRevisionId: input.revisionId ?? undefined,
+            }
+          : {
+              action: "reject",
+              expectedRevisionId: input.revisionId ?? undefined,
+              reason: "Changes requested from dashboard",
+            }
+      ),
+  });
 
   if (workspace.error || query.error) {
     return (
@@ -46,15 +65,13 @@ export function PendingReviews() {
     return null;
   }
 
-  const review = async (postId: string, action: "approve" | "reject") => {
+  const review = async (
+    postId: string,
+    action: "approve" | "reject",
+    revisionId?: string | null
+  ) => {
     try {
-      await bulkAction.mutateAsync({
-        postIds: [postId],
-        action:
-          action === "approve"
-            ? { action: "approve" }
-            : { action: "reject", reason: "Changes requested from dashboard" },
-      });
+      await reviewAction.mutateAsync({ postId, action, revisionId });
       await registry.invalidateResources({ queryKey: options.queryKey! });
       toast.success(
         action === "approve" ? "Post approved" : "Changes requested"
@@ -84,25 +101,25 @@ export function PendingReviews() {
       <div className="divide-y rounded-lg border">
         {query.data.data.slice(0, 3).map((item) => (
           <div className="flex items-center gap-3 px-3 py-2.5" key={item.id}>
-            <Link className="min-w-0 flex-1" href={`/post/${item.postId}`}>
+            <Link className="min-w-0 flex-1" href={`/review/${item.postId}`}>
               <p className="truncate text-sm">Post {item.postId}</p>
               <p className="text-muted-foreground text-xs">Awaiting review</p>
             </Link>
             {canApprove && (
               <div className="flex gap-2">
                 <Button
-                  disabled={bulkAction.isPending}
+                  disabled={reviewAction.isPending}
                   onClick={async () => {
-                    await review(item.postId, "approve");
+                    await review(item.postId, "approve", item.revisionId);
                   }}
                   size="sm"
                 >
                   Approve
                 </Button>
                 <Button
-                  disabled={bulkAction.isPending}
+                  disabled={reviewAction.isPending}
                   onClick={async () => {
-                    await review(item.postId, "reject");
+                    await review(item.postId, "reject", item.revisionId);
                   }}
                   size="sm"
                   variant="outline"

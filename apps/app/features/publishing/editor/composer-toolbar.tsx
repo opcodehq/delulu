@@ -43,7 +43,10 @@ export function ComposerToolbar({
     isViewer ||
     !canCreate;
   const cannotPublish =
-    disabled || selected.length === 0 || actions.isAtPostLimit;
+    disabled ||
+    selected.length === 0 ||
+    actions.isAtPostLimit ||
+    actions.publicationStarted;
   const hasSchedule = Boolean(actions.date);
   const [shareOpen, setShareOpen] = useState(false);
 
@@ -117,8 +120,14 @@ export function ComposerToolbar({
         </Button>
 
         <Button
-          aria-label={hasSchedule ? "Schedule post" : "Publish post"}
-          className="h-10 rounded-lg px-3.5 shadow-none sm:h-9 sm:px-4"
+          aria-label={
+            actions.replacesSelectedPublication
+              ? "Replace selected publication"
+              : hasSchedule
+                ? "Schedule post"
+                : "Publish post"
+          }
+          className="h-11 rounded-lg px-3.5 shadow-none sm:h-9 sm:px-4"
           disabled={cannotPublish}
           onClick={handlePrimaryAction}
         >
@@ -129,7 +138,13 @@ export function ComposerToolbar({
           ) : (
             <Icon icon={Sent02Icon} size={17} />
           )}
-          <span>{hasSchedule ? "Schedule" : "Publish"}</span>
+          <span>
+            {actions.replacesSelectedPublication
+              ? "Replace selection"
+              : hasSchedule
+                ? "Schedule"
+                : "Publish"}
+          </span>
         </Button>
 
         {onOpenControls && (

@@ -1,6 +1,6 @@
 import { JobId, type JobPayload, makeId } from "@delulu/core";
 import { Context, Effect, Layer } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { type DurableJob, JobTransport } from "./job-transport";
 
 export interface EnqueueJob {

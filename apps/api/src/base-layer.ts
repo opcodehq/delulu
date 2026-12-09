@@ -1,10 +1,17 @@
 import { makeTokenCipher, TokenCipher } from "@delulu/core";
+import { makePostgresTypes } from "@delulu/db/postgres-types";
 import {
+  AccountBillingWebhookService,
   AdminService,
+  AgencyCustomerService,
+  AgencyFundingService,
+  AgencyService,
   AgentChannelService,
   AgentWorkspaceService,
   AnalyticsService,
   ApiKeyVerifier,
+  ArticlePublishingConfig,
+  ArticleService,
   AsTokenService,
   AuthorizationService,
   AutomationEngine,
@@ -12,12 +19,14 @@ import {
   AutomationKvService,
   AutomationService,
   AutomationSessionService,
+  BillingAccountService,
   BillingOwnerTransfers,
   BillingProviderConfig,
   BillingProviderService,
   BillingReconciliation,
   BillingService,
   BillingWebhookApplication,
+  BrandService,
   CalendarWebhookConfig,
   CancellationService,
   ClerkAdminService,
@@ -51,9 +60,12 @@ import {
   TranscriptionCheckoutConfig,
   TranscriptionCheckoutService,
   TranscriptionService,
+  VerifiedRecipientService,
   WebhookDeliveryService,
   WebhookIngressService,
   WebhookSecrets,
+  WordPressHttp,
+  WordPressOAuthConfig,
   WorkspaceAccessService,
   WorkspaceFileService,
 } from "@delulu/services";
@@ -86,10 +98,12 @@ export interface BaseLayerOverrides {
   readonly clerk?: Layer.Layer<ClerkTokenVerifier>;
   readonly clerkAdmin?: Layer.Layer<ClerkAdminService>;
   readonly rateLimiter?: Layer.Layer<RateLimiterService>;
+  readonly billingProvider?: Layer.Layer<BillingProviderService>;
 }
 
 export const makePgLayer = (env: Env) =>
   PgClient.layer({
+    types: makePostgresTypes(),
     url: Redacted.make(databaseUrl(env)),
     transformQueryNames: EffectString.camelToSnake,
     transformResultNames: EffectString.snakeToCamel,
@@ -127,6 +141,12 @@ export const makeBaseLayer = (
     domainConfigLayers(env);
   const Authorization = AuthorizationService.layer;
   const Jobs = JobService.layer.pipe(Layer.provide(jobTransportLayer(env)));
+  const QuotaReservations = PooledQuotaReservations.layer.pipe(
+    Layer.provide(Jobs)
+  );
+  const Quota = QuotaGuard.layer.pipe(
+    Layer.provide([Entitlements, QuotaReservations])
+  );
   const ClerkAdmin =
     overrides.clerkAdmin ??
     ClerkAdminService.layer.pipe(Layer.provide(ClerkAdminConfig));
@@ -143,23 +163,34 @@ export const makeBaseLayer = (
     Layer.provide([AgentRuntime, Cipher])
   );
   const WorkspaceFiles = WorkspaceFileService.layer.pipe(
-    Layer.provide([R2, QuotaGuard.layer.pipe(Layer.provide(Entitlements))])
+    Layer.provide([R2, Quota])
   );
   const Access = WorkspaceAccessService.layer.pipe(
     Layer.provide([MembershipService.layer, Authorization, Entitlements])
   );
-  const Posts = PostService.layer.pipe(Layer.provide(Jobs));
+  const Posts = PostService.layer.pipe(Layer.provide([Jobs, Quota]));
+  const Articles = ArticleService.layer.pipe(
+    Layer.provide([
+      Access,
+      Cipher,
+      Jobs,
+      Quota,
+      WordPressHttp.layer,
+      Layer.succeed(ArticlePublishingConfig, {
+        enabled: env.DELULU_ARTICLE_PUBLISHING_ENABLED === "true",
+      }),
+      Layer.succeed(WordPressOAuthConfig, {
+        clientId: env.WORDPRESS_COM_CLIENT_ID ?? "",
+        clientSecret: env.WORDPRESS_COM_CLIENT_SECRET ?? "",
+        redirectUri: env.WORDPRESS_COM_REDIRECT_URI ?? "",
+      }),
+    ])
+  );
   const Reviews = ReviewService.layer.pipe(Layer.provide(Jobs));
   const ShareLinks = ShareLinkService.layer.pipe(
     Layer.provide([Posts, Cipher])
   );
-  const Media = MediaService.layer.pipe(
-    Layer.provide([
-      Jobs,
-      R2,
-      QuotaGuard.layer.pipe(Layer.provide(Entitlements)),
-    ])
-  );
+  const Media = MediaService.layer.pipe(Layer.provide([Jobs, R2, Quota]));
   const AutomationKvBinding = env.AUTOMATION_KV
     ? Layer.succeed(
         AutomationKvNamespace,
@@ -173,7 +204,13 @@ export const makeBaseLayer = (
     Layer.provide([Messaging, Jobs])
   );
   const Connections = ConnectionsService.layer.pipe(
-    Layer.provide([ConnectionState, Cipher, AutomationKvBinding, Lifecycle])
+    Layer.provide([
+      ConnectionState,
+      Cipher,
+      AutomationKvBinding,
+      Lifecycle,
+      Quota,
+    ])
   );
   const Admin = AdminService.layer.pipe(Layer.provide([ClerkAdmin, Jobs]));
   const AnalyticsCache = env.EDGE_CACHE_KV
@@ -196,8 +233,16 @@ export const makeBaseLayer = (
       appBaseUrl: env.APP_BASE_URL ?? "http://localhost:3000",
     })
   );
-  const BillingProvider = BillingProviderService.layer.pipe(
-    Layer.provide(BillingProviderConfigLayer)
+  const BillingProvider =
+    overrides.billingProvider ??
+    BillingProviderService.layer.pipe(
+      Layer.provide(BillingProviderConfigLayer)
+    );
+  const AgencyFunding = AgencyFundingService.layer.pipe(
+    Layer.provide([BillingProvider, Entitlements])
+  );
+  const AccountBillingWebhooks = AccountBillingWebhookService.layer.pipe(
+    Layer.provide([BillingProviderConfigLayer, Jobs])
   );
   const Cancellations = CancellationService.layer.pipe(
     Layer.provide([
@@ -238,9 +283,6 @@ export const makeBaseLayer = (
   const Setup = SetupService.layer.pipe(
     Layer.provide([ClerkAdmin, Entitlements])
   );
-  const QuotaReservations = PooledQuotaReservations.layer.pipe(
-    Layer.provide(Jobs)
-  );
   const AutomationKv = AutomationKvService.layer.pipe(
     Layer.provide(AutomationKvBinding)
   );
@@ -254,7 +296,7 @@ export const makeBaseLayer = (
     Layer.provide(Cipher)
   );
   const DmDispatch = DmDispatchService.layer.pipe(
-    Layer.provide(AutomationProviders)
+    Layer.provide([AutomationProviders, Quota, QuotaReservations])
   );
   const AutomationRuntime = AutomationEngine.layer.pipe(
     Layer.provide([
@@ -269,7 +311,7 @@ export const makeBaseLayer = (
     Layer.provide([IdentityService.layer, Telemetry])
   );
   const PaymentSink = PaymentWebhookSinkLive.pipe(
-    Layer.provide([BillingWebhooks, Messaging, Setup])
+    Layer.provide([BillingWebhooks, AccountBillingWebhooks, Messaging, Setup])
   );
   const WebhookSecretConfig = Layer.succeed(
     WebhookSecrets,
@@ -310,10 +352,20 @@ export const makeBaseLayer = (
   return Layer.mergeAll(
     Cipher,
     IdentityService.layer,
+    AgencyService.layer,
+    AgencyCustomerService.layer.pipe(
+      Layer.provide(
+        VerifiedRecipientService.layer.pipe(Layer.provide(ClerkAdminConfig))
+      )
+    ),
+    AgencyFunding,
+    AccountBillingWebhooks,
+    BillingAccountService.layer,
+    BrandService.layer,
     MembershipService.layer,
     ApiKeyVerifier.layer,
     OAuthFlow,
-    QuotaGuard.layer.pipe(Layer.provide(Entitlements)),
+    Quota,
     RateLimiter,
     Telemetry,
     Deployment,
@@ -334,6 +386,7 @@ export const makeBaseLayer = (
     WorkspaceFiles,
     Access,
     Posts,
+    Articles,
     Reviews,
     ShareLinks,
     Media,

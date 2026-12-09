@@ -13,12 +13,15 @@ export interface EntityIdSchema<A> extends Schema.Decoder<A, never> {
   readonly [EntityIdTypeId]: string;
 }
 
-const nanoId = <Brand extends string>(prefix: string, brand: Brand) => {
+const nanoId = <Brand extends string>(
+  prefix: string,
+  brand: Parameters<typeof Schema.brand<Brand>>[0]
+) => {
   const schema = Schema.String.check(
     Schema.isPattern(
       new RegExp(`^${prefix}_[${nanoIdCharacterClass}]{${NANO_ID_LENGTH}}$`)
     )
-  ).pipe(Schema.brand(brand));
+  ).pipe(Schema.brand<Brand>(brand));
 
   return Object.defineProperty(schema, EntityIdTypeId, {
     value: `${prefix}_`,
@@ -33,12 +36,22 @@ export const OrgId = WorkspaceId;
 export type OrgId = WorkspaceId;
 export const MemberId = nanoId("member", "MemberId");
 export type MemberId = typeof MemberId.Type;
+export const AgencyId = nanoId("agency", "AgencyId");
+export type AgencyId = typeof AgencyId.Type;
+export const AgencyMemberId = nanoId("agency_member", "AgencyMemberId");
+export type AgencyMemberId = typeof AgencyMemberId.Type;
+export const BrandId = nanoId("brand", "BrandId");
+export type BrandId = typeof BrandId.Type;
+export const BillingAccountId = nanoId("billing_account", "BillingAccountId");
+export type BillingAccountId = typeof BillingAccountId.Type;
 export const ConnectionId = nanoId("connection", "ConnectionId");
 export type ConnectionId = typeof ConnectionId.Type;
 export const MediaId = nanoId("media", "MediaId");
 export type MediaId = typeof MediaId.Type;
 export const PostId = nanoId("post", "PostId");
 export type PostId = typeof PostId.Type;
+export const PostRevisionId = nanoId("post_revision", "PostRevisionId");
+export type PostRevisionId = typeof PostRevisionId.Type;
 export const PostGroupId = nanoId("post_group", "PostGroupId");
 export type PostGroupId = typeof PostGroupId.Type;
 export const PostTargetId = nanoId("post_target", "PostTargetId");

@@ -15,7 +15,7 @@ import {
   type WorkspaceRole,
 } from "@delulu/core";
 import { Context, Effect, Layer } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { generateApiKey } from "./api-key-format";
 import { ClerkAdminService } from "./clerk-admin";
 import { JobService } from "./jobs";
@@ -24,6 +24,7 @@ type WorkspaceOutput = typeof WorkspaceView.Type;
 type MemberOutput = typeof MemberView.Type;
 type ApiKeyOutput = typeof ApiKeyView.Type;
 const rank: Record<WorkspaceRole, number> = {
+  approver: 0,
   viewer: 0,
   editor: 1,
   admin: 2,
@@ -132,7 +133,10 @@ export class AdminService extends Context.Service<
           name: String(row.name),
           slug: row.slug === null ? null : String(row.slug),
           isPersonal: Boolean(row.isPersonal),
-          billingOwnerUserId: String(row.billingOwnerUserId),
+          billingOwnerUserId:
+            row.billingOwnerUserId === null
+              ? null
+              : String(row.billingOwnerUserId),
           publicShareLinks: Boolean(row.publicShareLinks),
         };
       });
@@ -184,13 +188,13 @@ export class AdminService extends Context.Service<
         const rows = yield* sql<
           Record<string, unknown>
         >`SELECT m.id, m.user_id, u.email, u.name, m.role
-          FROM workspace_members m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ${workspaceId}
+          FROM live_workspace_members m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ${workspaceId}
           ORDER BY m.created_at LIMIT ${limit} OFFSET ${offset}`.pipe(
           Effect.orDie
         );
         const totalRows = yield* sql<{
           count: string;
-        }>`SELECT count(*)::text AS count FROM workspace_members WHERE workspace_id = ${workspaceId}`.pipe(
+        }>`SELECT count(*)::text AS count FROM live_workspace_members WHERE workspace_id = ${workspaceId}`.pipe(
           Effect.orDie
         );
         return {
@@ -255,6 +259,22 @@ export class AdminService extends Context.Service<
         }
         return member;
       });
+      const requireDirectMembership = Effect.fn(
+        "AdminService.requireDirectMembership"
+      )(function* (workspaceId: string, memberId: string) {
+        const provenance = yield* sql<{
+          agencyManaged: boolean;
+        }>`SELECT agency_managed FROM workspace_members WHERE id = ${memberId} AND workspace_id = ${workspaceId}`.pipe(
+          Effect.orDie
+        );
+        if (provenance[0]?.agencyManaged) {
+          return yield* new ConflictError({
+            message:
+              "Manage this membership through its agency customer access grant",
+            resource: "member",
+          });
+        }
+      });
       const updateMember = Effect.fn("AdminService.updateMember")(
         function* (input: {
           workspaceId: WorkspaceId;
@@ -262,6 +282,7 @@ export class AdminService extends Context.Service<
           role: WorkspaceRole;
           actorRole: WorkspaceRole;
         }) {
+          yield* requireDirectMembership(input.workspaceId, input.memberId);
           const member = yield* loadMember(input.workspaceId, input.memberId);
           if (
             !rolePermissions[input.actorRole].manageMembers ||
@@ -324,6 +345,7 @@ export class AdminService extends Context.Service<
           memberId: string;
           actorRole: WorkspaceRole;
         }) {
+          yield* requireDirectMembership(input.workspaceId, input.memberId);
           const member = yield* loadMember(input.workspaceId, input.memberId);
           if (
             !rolePermissions[input.actorRole].manageMembers ||

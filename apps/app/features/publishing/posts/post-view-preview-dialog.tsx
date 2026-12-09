@@ -36,6 +36,7 @@ import { AppLink as Link } from "@/shell/navigation/app-link";
 import { useApiClient } from "@/shell/providers/api-client";
 import { useWorkspaceSelection } from "@/shell/providers/workspace";
 import { useResourceAtom } from "@/shell/state/resources";
+import { usePermissions } from "@/shell/use-permissions";
 
 const targetStatusVariant = {
   pending: "zinc",
@@ -135,6 +136,7 @@ export function PostViewPreviewDialog({
   open,
   onOpenChange,
 }: PostViewPreviewDialogProps) {
+  const { canCreate } = usePermissions();
   if (!post) {
     return null;
   }
@@ -179,12 +181,14 @@ export function PostViewPreviewDialog({
           </div>
         )}
 
-        <DialogFooter className="items-center gap-2 sm:justify-between">
-          <PostActionsMenu align="start" post={post} />
-          <Button asChild>
-            <Link href={`/post/${post.id}`}>Edit post</Link>
-          </Button>
-        </DialogFooter>
+        {canCreate && (
+          <DialogFooter className="items-center gap-2 sm:justify-between">
+            <PostActionsMenu align="start" post={post} />
+            <Button asChild>
+              <Link href={`/post/${post.id}`}>Edit post</Link>
+            </Button>
+          </DialogFooter>
+        )}
       </DialogContent>
     </Dialog>
   );

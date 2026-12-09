@@ -1,0 +1,561 @@
+import type { PostWrite } from "@delulu/contracts";
+import {
+  ConnectionId,
+  makeId,
+  PostGroupId,
+  type WorkspaceId,
+} from "@delulu/core";
+import { makePostgresTypes } from "@delulu/db/postgres-types";
+import { PgClient } from "@effect/sql-pg";
+import {
+  Effect,
+  String as EffectString,
+  Layer,
+  Option,
+  Redacted,
+} from "effect";
+import { SqlClient } from "effect/sql";
+import { describe, expect, it } from "vitest";
+import { IdentityService } from "../../src/identity";
+import { type JobIntent, JobTransport } from "../../src/job-transport";
+import { JobService } from "../../src/jobs";
+import { MembershipService } from "../../src/membership";
+import { PostService } from "../../src/posts";
+import { ReviewService } from "../../src/reviews";
+import { communityProductQuota } from "./product-policy";
+
+const Pg = PgClient.layer({
+  types: makePostgresTypes(),
+  url: Redacted.make(
+    process.env.DATABASE_URL ?? "postgres://delulu:delulu@localhost:5432/delulu"
+  ),
+  transformQueryNames: EffectString.camelToSnake,
+  transformResultNames: EffectString.snakeToCamel,
+  transformJson: true,
+});
+const prepared: JobIntent[] = [];
+const Jobs = JobService.layer.pipe(
+  Layer.provide(
+    Layer.succeed(
+      JobTransport,
+      JobTransport.of({
+        prepare: async (intent) => {
+          prepared.push(intent);
+        },
+      })
+    )
+  )
+);
+const App = Layer.mergeAll(
+  IdentityService.layer,
+  MembershipService.layer,
+  PostService.layer.pipe(Layer.provide([Jobs, communityProductQuota])),
+  ReviewService.layer.pipe(Layer.provide(Jobs))
+).pipe(Layer.provideMerge(Pg));
+
+const fixture = Effect.gen(function* () {
+  const identity = yield* IdentityService;
+  const memberships = yield* MembershipService;
+  const sql = yield* SqlClient.SqlClient;
+  const owner = yield* identity.resolve({ sub: crypto.randomUUID() });
+  const workspaceId = owner.personalWorkspace!.id as WorkspaceId;
+  const member = Option.getOrThrow(
+    yield* memberships.resolve({ workspaceId, userId: owner.user.id })
+  );
+  const connectionId = makeId(ConnectionId);
+  yield* sql`INSERT INTO connections(id, workspace_id, platform, profile_id, access_token)
+    VALUES (${connectionId}, ${workspaceId}, 'LINKEDIN', ${crypto.randomUUID()}, 'unused')`;
+  const groupId = makeId(PostGroupId);
+  const value: typeof PostWrite.Type = {
+    groups: [
+      {
+        id: groupId,
+        isDefault: true,
+        segments: [{ text: "Selected content", media: [] }],
+      },
+    ],
+    targets: [
+      {
+        connectionId,
+        groupId,
+        settings: { platform: "LINKEDIN", values: { visibility: "PUBLIC" } },
+        scheduledAt: new Date(Date.now() + 3_600_000).toISOString(),
+      },
+    ],
+    intent: "schedule",
+  };
+  return {
+    workspaceId,
+    actor: { memberId: member.memberId, role: member.role },
+    value,
+  };
+});
+const changed = (
+  value: typeof PostWrite.Type,
+  text: string
+): typeof PostWrite.Type => ({
+  ...value,
+  intent: "draft",
+  groups: value.groups.map((group) => ({
+    ...group,
+    segments: [{ text, media: [] }],
+  })),
+});
+
+describe("immutable social revisions", () => {
+  it("persists authored Pinterest destinations through revisions and reload without changing selected settings", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const sql = yield* SqlClient.SqlClient;
+        const posts = yield* PostService;
+        const target = setup.value.targets[0]!;
+        yield* sql`UPDATE connections SET platform = 'PINTEREST' WHERE id = ${target.connectionId}`;
+        const settings = {
+          platform: "PINTEREST" as const,
+          values: {
+            boardId: "222",
+            boardSectionId: "333",
+            destinationLink: "https://shop.example.test/vase",
+          },
+        };
+        const selected = yield* posts.create({
+          ...setup,
+          value: { ...setup.value, targets: [{ ...target, settings }] },
+        });
+        const updated = yield* posts.update({
+          ...setup,
+          postId: selected.id,
+          value: {
+            ...setup.value,
+            intent: "draft",
+            expectedDraftVersion: selected.draftVersion,
+            targets: [
+              {
+                ...target,
+                settings: {
+                  ...settings,
+                  values: { ...settings.values, boardId: "999" },
+                },
+              },
+            ],
+          },
+        });
+        const reloaded = yield* posts.get(setup.workspaceId, updated.id);
+        expect(reloaded.targets[0]?.settings).toEqual(settings);
+        expect(reloaded.draftTargets[0]?.settings).toEqual({
+          ...settings,
+          values: { ...settings.values, boardId: "999" },
+        });
+      }).pipe(Effect.provide(App))
+    );
+  });
+
+  it("allows an incomplete Pinterest draft but rejects scheduling without an explicit board", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const sql = yield* SqlClient.SqlClient;
+        const posts = yield* PostService;
+        const target = setup.value.targets[0]!;
+        yield* sql`UPDATE connections SET platform = 'PINTEREST' WHERE id = ${target.connectionId}`;
+        const value = {
+          ...setup.value,
+          targets: [
+            {
+              ...target,
+              settings: { platform: "PINTEREST" as const, values: {} },
+            },
+          ],
+        };
+        const draft = yield* posts.create({
+          ...setup,
+          value: { ...value, intent: "draft" },
+        });
+        expect(draft.status).toBe("draft");
+        expect(
+          prepared.some(
+            (intent) =>
+              intent.job?.payload._tag === "PublishTarget" &&
+              intent.job.payload.targetId === draft.targets[0]?.id
+          )
+        ).toBe(false);
+        const result = yield* posts
+          .create({ ...setup, value })
+          .pipe(Effect.result);
+        expect(result._tag).toBe("Failure");
+        if (result._tag === "Failure") {
+          expect(result.failure).toMatchObject({
+            _tag: "ValidationError",
+            issues: [
+              {
+                path: "targets[0].settings.values.boardId",
+                message:
+                  "Select a Pinterest board before scheduling or publishing",
+              },
+            ],
+          });
+        }
+      }).pipe(Effect.provide(App))
+    );
+  });
+
+  it("returns one post and enqueues once for concurrent identical scoped submissions", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const value = {
+          ...setup.value,
+          externalSubmissionId: `concurrent-${crypto.randomUUID()}`,
+        };
+        const outcomes = yield* Effect.all(
+          Array.from({ length: 8 }, () =>
+            posts.create({ ...setup, value }).pipe(Effect.exit)
+          ),
+          { concurrency: 8 }
+        );
+        expect(outcomes.every((outcome) => outcome._tag === "Success")).toBe(
+          true
+        );
+        const created = outcomes.flatMap((outcome) =>
+          outcome._tag === "Success" ? [outcome.value] : []
+        );
+        expect(new Set(created.map((post) => post.id)).size).toBe(1);
+        const targetId = created[0]!.targets[0]!.id;
+        expect(
+          prepared.filter(
+            (intent) =>
+              intent.key === `publish-target:${targetId}` && intent.job !== null
+          )
+        ).toHaveLength(1);
+        const another = yield* fixture;
+        const otherPost = yield* posts.create({
+          ...another,
+          value: {
+            ...another.value,
+            externalSubmissionId: value.externalSubmissionId,
+          },
+        });
+        expect(otherPost.id).not.toBe(created[0]!.id);
+      }).pipe(Effect.provide(App))
+    );
+  });
+
+  it("returns a conflict when a deleted post already owns the submission key", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const sql = yield* SqlClient.SqlClient;
+        const value = {
+          ...setup.value,
+          externalSubmissionId: `deleted-${crypto.randomUUID()}`,
+        };
+        const first = yield* posts.create({ ...setup, value });
+        yield* posts.remove(setup.workspaceId, first.id);
+        const result = yield* posts.create({ ...setup, value }).pipe(
+          Effect.match({
+            onFailure: (error) => error._tag,
+            onSuccess: () => "unexpected_success",
+          })
+        );
+        expect(result).toBe("ConflictError");
+        const retained = yield* sql<{
+          deletedAt: Date | null;
+          count: number;
+        }>`SELECT deleted_at,
+        (SELECT count(*)::integer FROM posts WHERE workspace_id = ${setup.workspaceId}
+          AND external_submission_id = ${value.externalSubmissionId}) AS count FROM posts WHERE id = ${first.id}`;
+        expect(retained[0]!.deletedAt).toBeInstanceOf(Date);
+        expect(retained[0]!.count).toBe(1);
+      }).pipe(Effect.provide(App))
+    );
+  });
+
+  it("protects imported remote receipts even when legacy attempt counters are empty", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const sql = yield* SqlClient.SqlClient;
+        const post = yield* posts.create(setup);
+        const target = post.targets[0]!;
+        yield* sql`UPDATE post_targets SET status = 'failed', attempts = 0,
+        provider_state = '{}'::jsonb, platform_post_id = 'imported_remote_receipt'
+        WHERE id = ${target.id}`;
+        const removed =
+          yield* sql`DELETE FROM post_targets WHERE id = ${target.id}`.pipe(
+            Effect.result
+          );
+        expect(removed._tag).toBe("Failure");
+        const rebound =
+          yield* sql`UPDATE post_targets SET group_id = 'changed_group' WHERE id = ${target.id}`.pipe(
+            Effect.result
+          );
+        expect(rebound._tag).toBe("Failure");
+        const persisted = yield* posts.get(setup.workspaceId, post.id);
+        expect(persisted.targets[0]?.platformPostId).toBe(
+          "imported_remote_receipt"
+        );
+      }).pipe(Effect.provide(App))
+    );
+  });
+  it("saves newer drafts without changing the scheduled selection or target identity", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const sql = yield* SqlClient.SqlClient;
+        const first = yield* posts.create(setup);
+        const saved = yield* posts.update({
+          ...setup,
+          postId: first.id,
+          value: {
+            ...changed(setup.value, "New draft"),
+            expectedDraftVersion: first.draftVersion,
+          },
+        });
+        expect(saved.status).toBe("scheduled");
+        expect(saved.targets).toEqual(first.targets);
+        expect(saved.groups[0]?.segments[0]?.text).toBe("New draft");
+        expect(saved.selectedGroups?.[0]?.segments[0]?.text).toBe(
+          "Selected content"
+        );
+        expect(saved.hasUnselectedChanges).toBe(true);
+        expect(saved.draftVersion).toBe(first.draftVersion! + 1);
+        const snapshots = yield* sql<{
+          content: unknown;
+        }>`SELECT content FROM post_revisions
+        WHERE id = ${first.selectedRevisionId}`;
+        expect(snapshots[0]?.content).toEqual({ groups: first.groups });
+        const stale = yield* posts
+          .update({
+            ...setup,
+            postId: first.id,
+            value: {
+              ...changed(setup.value, "Stale edit"),
+              expectedDraftVersion: first.draftVersion,
+            },
+          })
+          .pipe(Effect.result);
+        expect(stale._tag).toBe("Failure");
+        expect((yield* posts.get(setup.workspaceId, first.id)).groups).toEqual(
+          saved.groups
+        );
+      }).pipe(Effect.provide(App))
+    );
+  });
+
+  it("allows exactly one optimistic write when two editors save the same draft version", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const first = yield* posts.create(setup);
+        const outcomes = yield* Effect.all(
+          ["First", "Second"].map((text) =>
+            posts
+              .update({
+                ...setup,
+                postId: first.id,
+                value: {
+                  ...changed(setup.value, text),
+                  expectedDraftVersion: first.draftVersion,
+                },
+              })
+              .pipe(Effect.result)
+          ),
+          { concurrency: 2 }
+        );
+        expect(
+          outcomes.filter((result) => result._tag === "Success")
+        ).toHaveLength(1);
+        expect(
+          outcomes.filter((result) => result._tag === "Failure")
+        ).toHaveLength(1);
+      }).pipe(Effect.provide(App))
+    );
+  });
+
+  it("preserves published receipts and rejects plan replacement, global replay and unsafe retry", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const sql = yield* SqlClient.SqlClient;
+        const first = yield* posts.create(setup);
+        const checkpoint = {
+          publishedSegmentIds: ["remote-1"],
+          executionOutcome: { status: "PUBLISHED" },
+        };
+        yield* sql`UPDATE post_targets SET status = 'published', attempts = 1,
+        platform_post_id = 'remote-1', platform_post_url = 'https://example.test/remote-1',
+        provider_state = ${JSON.stringify(checkpoint)}::jsonb WHERE id = ${first.targets[0]!.id}`;
+        yield* sql`UPDATE posts SET status = 'published' WHERE id = ${first.id}`;
+        const saved = yield* posts.update({
+          ...setup,
+          postId: first.id,
+          value: changed(setup.value, "After publication"),
+        });
+        expect(saved.status).toBe("published");
+        expect(saved.targets[0]).toMatchObject({
+          id: first.targets[0]!.id,
+          platformPostId: "remote-1",
+          attempts: 1,
+        });
+        const replacement = yield* posts
+          .update({
+            ...setup,
+            postId: first.id,
+            value: {
+              ...changed(setup.value, "Must not replace"),
+              replaceSelectedRevision: true,
+            },
+          })
+          .pipe(Effect.result);
+        expect(replacement._tag).toBe("Failure");
+        const state = yield* sql<{
+          providerState: unknown;
+        }>`SELECT provider_state FROM post_targets WHERE id = ${first.targets[0]!.id}`;
+        expect(state[0]?.providerState).toEqual(checkpoint);
+        yield* sql`UPDATE post_targets SET status = 'failed', error = 'Unknown response' WHERE id = ${first.targets[0]!.id}`;
+        yield* sql`UPDATE posts SET status = 'failed' WHERE id = ${first.id}`;
+        const retry = yield* posts
+          .retryTarget({
+            workspaceId: setup.workspaceId,
+            postId: first.id,
+            targetId: first.targets[0]!.id,
+          })
+          .pipe(Effect.result);
+        expect(retry._tag).toBe("Failure");
+        const replay = yield* posts
+          .publishNow({
+            workspaceId: setup.workspaceId,
+            postId: first.id,
+            actor: setup.actor,
+          })
+          .pipe(Effect.result);
+        expect(replay._tag).toBe("Failure");
+      }).pipe(Effect.provide(App))
+    );
+  });
+
+  it("reviews the selected snapshot and requires renewed approval on explicit replacement", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const reviews = yield* ReviewService;
+        const first = yield* posts.create({
+          ...setup,
+          actor: { ...setup.actor, role: "editor" },
+        });
+        const originalReview = yield* reviews.getForPost(
+          setup.workspaceId,
+          first.id
+        );
+        const draft = yield* posts.update({
+          ...setup,
+          postId: first.id,
+          value: changed(setup.value, "Unselected draft"),
+        });
+        const approved = yield* reviews.act({
+          workspaceId: setup.workspaceId,
+          postId: first.id,
+          memberId: setup.actor.memberId,
+          role: setup.actor.role,
+          action: { action: "approve" },
+        });
+        expect(approved.revisionId).toBe(first.selectedRevisionId);
+        expect(approved.status).toBe("approved");
+        expect(
+          (yield* posts.get(setup.workspaceId, first.id)).selectedGroups
+        ).toEqual(first.groups);
+        const replacement = yield* posts.update({
+          ...setup,
+          postId: first.id,
+          value: {
+            ...changed(setup.value, "Replacement"),
+            expectedDraftVersion: draft.draftVersion,
+            replaceSelectedRevision: true,
+          },
+        });
+        expect(replacement.targets[0]!.id).toBe(first.targets[0]!.id);
+        expect(replacement.selectedRevisionId).toBe(
+          replacement.draftRevisionId
+        );
+        expect(replacement.status).toBe("pending_review");
+        const renewed = yield* reviews.getForPost(setup.workspaceId, first.id);
+        expect(renewed?.revisionId).toBe(replacement.selectedRevisionId);
+        expect(renewed?.contentFingerprint).not.toBe(
+          originalReview?.contentFingerprint
+        );
+        const staleApproval = yield* reviews
+          .act({
+            workspaceId: setup.workspaceId,
+            postId: first.id,
+            memberId: setup.actor.memberId,
+            role: setup.actor.role,
+            action: {
+              action: "approve",
+              expectedRevisionId: first.selectedRevisionId!,
+            },
+          })
+          .pipe(Effect.result);
+        expect(staleApproval._tag).toBe("Failure");
+        expect(
+          (yield* reviews.getForPost(setup.workspaceId, first.id))?.status
+        ).toBe("pending");
+        const direct = yield* posts
+          .publishNow({
+            workspaceId: setup.workspaceId,
+            postId: first.id,
+            actor: setup.actor,
+          })
+          .pipe(Effect.result);
+        expect(direct._tag).toBe("Failure");
+      }).pipe(Effect.provide(App))
+    );
+  });
+  it("allows sign-off-only approvers to resolve and comment, while denying authoring and withdrawal", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const reviews = yield* ReviewService;
+        const first = yield* posts.create({
+          ...setup,
+          actor: { ...setup.actor, role: "editor" },
+        });
+        const approver = {
+          workspaceId: setup.workspaceId,
+          postId: first.id,
+          memberId: setup.actor.memberId,
+          role: "approver" as const,
+        };
+        const comment = yield* reviews.act({
+          ...approver,
+          action: { action: "comment", comment: "Ready to approve" },
+        });
+        expect(comment.status).toBe("pending");
+        const withdraw = yield* reviews
+          .act({ ...approver, action: { action: "withdraw" } })
+          .pipe(Effect.result);
+        expect(withdraw._tag).toBe("Failure");
+        const submit = yield* reviews
+          .act({ ...approver, action: { action: "submit" } })
+          .pipe(Effect.result);
+        expect(submit._tag).toBe("Failure");
+        const create = yield* posts
+          .create({ ...setup, actor: { ...setup.actor, role: "approver" } })
+          .pipe(Effect.result);
+        expect(create._tag).toBe("Failure");
+        expect(
+          (yield* reviews.act({ ...approver, action: { action: "approve" } }))
+            .status
+        ).toBe("approved");
+      }).pipe(Effect.provide(App))
+    );
+  });
+});

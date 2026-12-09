@@ -19,8 +19,10 @@ import {
 import { PgClient } from "@effect/sql-pg";
 import { DateTime, Effect, String as EffectString, Redacted } from "effect";
 import { describe, expect, it } from "vitest";
+import { makePostgresTypes } from "../../src/postgres-types";
 
 const DatabaseLive = PgClient.layer({
+  types: makePostgresTypes(),
   url: Redacted.make(
     process.env.DATABASE_URL ?? "postgres://delulu:delulu@localhost:5432/delulu"
   ),

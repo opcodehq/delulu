@@ -7,11 +7,7 @@ import {
   WorkspaceFileVisibility,
 } from "@delulu/core";
 import { Schema } from "effect";
-import {
-  HttpApiEndpoint,
-  HttpApiGroup,
-  OpenApi,
-} from "effect/unstable/httpapi";
+import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api";
 import {
   ConflictErrorResponse,
   ForbiddenErrorResponse,

@@ -10,4 +10,4 @@ export const DESCRIPTION_LIMIT = 500;
 export const TITLE_LIMIT = 100;
 
 /** Image count limit — PINTEREST slice of PLATFORM_IMAGE_LIMITS. */
-export const MAX_IMAGES = 5;
+export const MAX_IMAGES = 1;

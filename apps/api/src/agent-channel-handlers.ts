@@ -9,8 +9,8 @@ import {
   saveInstructionSkill,
 } from "@delulu/services";
 import { Effect, Layer, Schema } from "effect";
-import { HttpApiBuilder } from "effect/unstable/httpapi";
-import { SqlClient } from "effect/unstable/sql";
+import { HttpApiBuilder } from "effect/http-api";
+import { SqlClient } from "effect/sql";
 import { AuthenticationLive } from "./auth-middleware";
 
 const LINK_CHALLENGE = /^[1-9]\d{0,15}\.[a-f0-9]{64}$/;

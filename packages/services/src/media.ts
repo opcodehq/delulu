@@ -2,13 +2,14 @@ import {
   ConflictError,
   type MediaView,
   NotFoundError,
-  type QuotaExceededError,
+  ValidationError,
 } from "@delulu/contracts";
 import { MediaId, makeId, type WorkspaceId } from "@delulu/core";
 import { Context, Effect, Layer } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { JobService } from "./jobs";
-import { QuotaGuard } from "./quota";
+import { type ProductQuotaError, QuotaGuard } from "./quota";
+import { refreshAccountStorageUsage } from "./quota-reservations";
 import { R2Service } from "./r2";
 
 type MediaOutput = typeof MediaView.Type;
@@ -142,10 +143,10 @@ export class MediaService extends Context.Service<
     ) => Effect.Effect<MediaOutput, NotFoundError>;
     readonly createUploads: (input: {
       workspaceId: WorkspaceId;
-      billingOwnerUserId: string;
       files: readonly {
         filename: string;
         contentType: string;
+        sizeBytes?: number;
         width?: number;
         height?: number;
         durationSeconds?: number;
@@ -153,25 +154,36 @@ export class MediaService extends Context.Service<
         altText?: string;
       }[];
     }) => Effect.Effect<
-      readonly { mediaId: string; bucketKey: string; uploadUrl: string }[],
-      ConflictError | QuotaExceededError
+      readonly {
+        mediaId: string;
+        bucketKey: string;
+        uploadUrl: string;
+        uploadHeaders: Readonly<Record<string, string>>;
+        expiresAt: string;
+      }[],
+      ConflictError | ProductQuotaError | ValidationError
     >;
     readonly complete: (input: {
       workspaceId: WorkspaceId;
-      billingOwnerUserId: string;
       mediaIds: readonly string[];
     }) => Effect.Effect<
       readonly MediaOutput[],
-      ConflictError | NotFoundError | QuotaExceededError
+      ConflictError | NotFoundError | ProductQuotaError | ValidationError
     >;
     readonly importFromUrl: (input: {
       readonly workspaceId: WorkspaceId;
-      readonly billingOwnerUserId: string;
       readonly url: string;
       readonly filename?: string;
       readonly altText?: string;
       readonly idempotencyKey?: string;
-    }) => Effect.Effect<MediaOutput, ConflictError | QuotaExceededError>;
+    }) => Effect.Effect<
+      MediaOutput,
+      ConflictError | ProductQuotaError | ValidationError
+    >;
+    readonly cleanupUpload: (
+      workspaceId: string,
+      mediaId: string
+    ) => Effect.Effect<number | null, ConflictError | ProductQuotaError>;
     readonly remove: (
       workspaceId: WorkspaceId,
       mediaId: string
@@ -208,31 +220,41 @@ export class MediaService extends Context.Service<
           offset,
         };
       });
-      const createUploads = Effect.fn("MediaService.createUploads")(
-        function* (input: {
-          workspaceId: WorkspaceId;
-          billingOwnerUserId: string;
-          files: readonly {
-            filename: string;
-            contentType: string;
-            width?: number;
-            height?: number;
-            durationSeconds?: number;
-            thumbnails?: readonly string[];
-            altText?: string;
-          }[];
-        }) {
-          yield* quota.ensure({
-            resource: "mediaStorageBytes",
-            billingOwnerUserId: input.billingOwnerUserId,
-          });
+      const prepareUploads = Effect.fn("MediaService.prepareUploads")(
+        function* (
+          input: Parameters<MediaService["Service"]["createUploads"]>[0],
+          boundedServerImport = false
+        ) {
+          for (const file of input.files) {
+            if (
+              (!boundedServerImport && file.sizeBytes === undefined) ||
+              (file.sizeBytes !== undefined &&
+                (!Number.isSafeInteger(file.sizeBytes) ||
+                  file.sizeBytes < 0 ||
+                  file.sizeBytes > MAX_IMPORT_BYTES))
+            ) {
+              return yield* new ValidationError({
+                message:
+                  "Include the file size when starting an upload. Refresh or update your client and try again.",
+                issues: [
+                  {
+                    path: "files.sizeBytes",
+                    message: "A file size between 0 and 250 MB is required",
+                  },
+                ],
+              });
+            }
+          }
           return yield* sql
             .withTransaction(
               Effect.gen(function* () {
+                yield* quota.requireActive(input.workspaceId);
                 const outputs: {
                   mediaId: string;
                   bucketKey: string;
                   uploadUrl: string;
+                  uploadHeaders: Readonly<Record<string, string>>;
+                  expiresAt: string;
                 }[] = [];
                 for (const file of input.files) {
                   const mediaId = makeId(MediaId);
@@ -242,79 +264,247 @@ export class MediaService extends Context.Service<
                         .replace(/[^.a-zA-Z0-9]/g, "")
                     : "";
                   const bucketKey = `${input.workspaceId}/${mediaId}${extension}`;
-                  const uploadUrl = yield* r2.presignPut(bucketKey);
-                  yield* sql`INSERT INTO media
-            (id, workspace_id, bucket_key, url, media_type, mime_type, size_bytes, width, height,
-             duration_seconds, thumbnails, alt_text, status)
-            VALUES (${mediaId}, ${input.workspaceId}, ${bucketKey}, ${r2.publicUrl(bucketKey)},
-              ${mediaTypeFor(file.contentType)}, ${file.contentType}, 0, ${file.width ?? null}, ${file.height ?? null},
-              ${file.durationSeconds ?? null}, ${JSON.stringify(file.thumbnails ?? [])}::jsonb, ${file.altText ?? null}, 'pending')`.pipe(
-                    Effect.orDie
-                  );
-                  outputs.push({ mediaId, bucketKey, uploadUrl });
+                  const stagingKey = `uploads/${crypto.randomUUID()}`;
+                  const declaredSize = file.sizeBytes ?? MAX_IMPORT_BYTES;
+                  const reservationId = yield* quota.reserveUpload({
+                    workspaceId: input.workspaceId,
+                    sizeBytes: declaredSize,
+                    idempotencyKey: `media-upload:${mediaId}`,
+                  });
+                  const ticket = yield* r2.presignVerifiedPut(stagingKey, {
+                    contentType: file.contentType || "application/octet-stream",
+                    sizeBytes: file.sizeBytes,
+                  });
+                  yield* sql`INSERT INTO media (id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,width,height,duration_seconds,thumbnails,alt_text,status,upload_bucket_key,declared_size_bytes,upload_size_exact,upload_expires_at,storage_reservation_id)
+              VALUES (${mediaId},${input.workspaceId},${bucketKey},${r2.publicUrl(bucketKey)},${mediaTypeFor(file.contentType)},${file.contentType || "application/octet-stream"},0,${file.width ?? null},${file.height ?? null},${file.durationSeconds ?? null},${JSON.stringify(file.thumbnails ?? [])}::jsonb,${file.altText ?? null},'pending',${stagingKey},${declaredSize},${file.sizeBytes !== undefined},${new Date(ticket.expiresAt)},${reservationId})`;
+                  yield* jobs.enqueue({
+                    workspaceId: input.workspaceId,
+                    payload: { _tag: "RecoverMediaUpload", mediaId },
+                    runAt: new Date(
+                      new Date(ticket.expiresAt).getTime() + 120_000
+                    ),
+                    idempotencyKey: `recover-media-upload:${mediaId}`,
+                    maxAttempts: 12,
+                  });
+                  outputs.push({
+                    mediaId,
+                    bucketKey,
+                    uploadUrl: ticket.url,
+                    uploadHeaders: ticket.headers,
+                    expiresAt: ticket.expiresAt,
+                  });
                 }
-                yield* jobs.enqueue({
-                  workspaceId: input.workspaceId,
-                  payload: { _tag: "SweepPendingMedia" },
-                  runAt: new Date(Date.now() + 6 * 60 * 60 * 1000),
-                  idempotencyKey: `sweep-pending:${input.workspaceId}:${new Date().toISOString().slice(0, 10)}`,
-                });
                 return outputs;
               })
             )
-            .pipe(Effect.catchTag("SqlError", (error) => Effect.die(error)));
+            .pipe(Effect.catchTag("SqlError", Effect.die));
         }
+      );
+      const createUploads = Effect.fn("MediaService.createUploads")(
+        (input: Parameters<MediaService["Service"]["createUploads"]>[0]) =>
+          prepareUploads(input)
       );
       const complete = Effect.fn("MediaService.complete")(function* (input: {
         workspaceId: WorkspaceId;
-        billingOwnerUserId: string;
         mediaIds: readonly string[];
       }) {
+        for (const id of new Set(input.mediaIds)) {
+          const rows = yield* sql<
+            Record<string, unknown>
+          >`SELECT * FROM media WHERE id=${id} AND workspace_id=${input.workspaceId} AND deleted_at IS NULL`.pipe(
+            Effect.orDie
+          );
+          const initial = rows[0];
+          if (!initial) {
+            return yield* new NotFoundError({
+              message: "Media not found",
+              resource: "media",
+            });
+          }
+          if (initial.status === "ready") {
+            continue;
+          }
+          if (!initial.uploadBucketKey) {
+            return yield* new ValidationError({
+              message:
+                "This upload started before the upload update. Start a new upload to continue.",
+              issues: [{ path: "mediaIds", message: "Restart this upload" }],
+            });
+          }
+          const metadata = initial.uploadEtag
+            ? null
+            : yield* r2.head(String(initial.uploadBucketKey));
+          const selected = yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                yield* quota.requireActive(input.workspaceId);
+                const locked = yield* sql<
+                  Record<string, unknown>
+                >`SELECT * FROM media WHERE id=${id} AND workspace_id=${input.workspaceId} AND deleted_at IS NULL FOR UPDATE`;
+                const row = locked[0];
+                if (!row) {
+                  return yield* new NotFoundError({
+                    message: "Media not found",
+                    resource: "media",
+                  });
+                }
+                if (row.status === "ready") {
+                  return null;
+                }
+                if (row.status !== "pending") {
+                  return yield* new ConflictError({
+                    message:
+                      "This upload is no longer pending. Start a new upload.",
+                    resource: "media",
+                  });
+                }
+                if (row.uploadEtag) {
+                  return row;
+                }
+                const maximum = Number(row.declaredSizeBytes);
+                if (
+                  !(metadata?.etag && Number.isSafeInteger(metadata.size)) ||
+                  metadata.size < 0 ||
+                  metadata.size > maximum ||
+                  (row.uploadSizeExact && metadata.size !== maximum) ||
+                  metadata.contentType !== row.mimeType
+                ) {
+                  return yield* new ConflictError({
+                    message:
+                      "The uploaded object does not match its declared size or content type",
+                    resource: "media",
+                  });
+                }
+                let reservationId =
+                  row.storageReservationId === null
+                    ? null
+                    : String(row.storageReservationId);
+                if (metadata.size !== maximum) {
+                  yield* quota.releaseUpload(reservationId);
+                  reservationId = yield* quota.reserveUpload({
+                    workspaceId: input.workspaceId,
+                    sizeBytes: metadata.size,
+                    idempotencyKey: `media-seal:${id}:${metadata.etag}`,
+                  });
+                }
+                const updated = yield* sql<
+                  Record<string, unknown>
+                >`UPDATE media SET upload_etag=${metadata.etag},upload_size_bytes=${metadata.size},storage_reservation_id=${reservationId} WHERE id=${id} RETURNING *`;
+                return updated[0]!;
+              })
+            )
+            .pipe(Effect.catchTag("SqlError", Effect.die));
+          if (!selected) {
+            continue;
+          }
+          yield* r2.sealUpload({
+            sourceKey: String(selected.uploadBucketKey),
+            destinationKey: String(selected.bucketKey),
+            expectedETag: String(selected.uploadEtag),
+            expectedSize: Number(selected.uploadSizeBytes),
+            contentType: String(selected.mimeType),
+          });
+          yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                const account = yield* quota.lock(input.workspaceId);
+                const locked = yield* sql<{
+                  status: string;
+                  deletedAt: Date | null;
+                  uploadEtag: string | null;
+                }>`SELECT status,deleted_at,upload_etag FROM media WHERE id=${id} AND workspace_id=${input.workspaceId} FOR UPDATE`;
+                if (locked[0]?.status === "ready") {
+                  return;
+                }
+                if (
+                  !locked[0] ||
+                  locked[0].deletedAt !== null ||
+                  locked[0].status !== "pending" ||
+                  locked[0].uploadEtag !== selected.uploadEtag
+                ) {
+                  return yield* new ConflictError({
+                    message:
+                      "This upload was cancelled before it could be finalized",
+                    resource: "media",
+                  });
+                }
+                yield* quota.commitUpload(
+                  selected.storageReservationId === null
+                    ? null
+                    : String(selected.storageReservationId)
+                );
+                yield* sql`UPDATE media SET status='ready',size_bytes=${Number(selected.uploadSizeBytes)},media_type=${mediaTypeFor(String(selected.mimeType))} WHERE id=${id}`;
+                yield* refreshAccountStorageUsage(account.accountId).pipe(
+                  Effect.provideService(SqlClient.SqlClient, sql),
+                  Effect.orDie
+                );
+              })
+            )
+            .pipe(Effect.catchTag("SqlError", Effect.die));
+        }
         const rows =
           input.mediaIds.length === 0
             ? []
             : yield* sql<
                 Record<string, unknown>
-              >`SELECT id, bucket_key, size_bytes::text, status FROM media
-          WHERE id IN ${sql.in(input.mediaIds)} AND workspace_id = ${input.workspaceId} AND deleted_at IS NULL`.pipe(
+              >`SELECT id,bucket_key,url,media_type,mime_type,size_bytes::text,width,height,duration_seconds,thumbnails,alt_text,status,created_at FROM media WHERE id IN ${sql.in(input.mediaIds)} AND workspace_id=${input.workspaceId}`.pipe(
                 Effect.orDie
               );
-        if (rows.length !== new Set(input.mediaIds).size) {
-          return yield* new NotFoundError({
-            message: "Media not found",
-            resource: "media",
-          });
-        }
-        for (const row of rows) {
-          const id = String(row.id);
-          if (row.status !== "ready") {
-            const metadata = yield* r2.head(String(row.bucketKey));
-            const previous = Number(row.sizeBytes ?? 0);
-            yield* sql
-              .withTransaction(
-                Effect.gen(function* () {
-                  yield* quota.reserveMediaStorage({
-                    billingOwnerUserId: input.billingOwnerUserId,
-                    delta: Math.max(0, metadata.size - previous),
-                  });
-                  yield* sql`UPDATE media SET status = 'ready', size_bytes = ${metadata.size}, mime_type = ${metadata.contentType},
-                  media_type = ${mediaTypeFor(metadata.contentType)} WHERE id = ${id}`;
-                })
-              )
-              .pipe(Effect.catchTag("SqlError", Effect.die));
-          }
-        }
-        const completedRows =
-          input.mediaIds.length === 0
-            ? []
-            : yield* sql<
+        return rows.map(mediaRow);
+      });
+      const cleanupUpload = Effect.fn("MediaService.cleanupUpload")(function* (
+        workspaceId: string,
+        mediaId: string
+      ) {
+        const selected = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              yield* quota.lock(workspaceId);
+              const rows = yield* sql<
                 Record<string, unknown>
-              >`SELECT id, bucket_key, url, media_type, mime_type,
-          size_bytes::text, width, height, duration_seconds, thumbnails, alt_text, status, created_at
-          FROM media WHERE id IN ${sql.in(input.mediaIds)} AND workspace_id = ${input.workspaceId}`.pipe(
+              >`SELECT * FROM media WHERE id=${mediaId} AND workspace_id=${workspaceId} FOR UPDATE`;
+              const row = rows[0];
+              if (
+                !row ||
+                row.status === "ready" ||
+                row.storageChargeReleasedAt !== null ||
+                !row.uploadBucketKey
+              ) {
+                return null;
+              }
+              const deadline =
+                new Date(row.uploadExpiresAt as Date).getTime() + 120_000;
+              if (Date.now() < deadline) {
+                return deadline;
+              }
+              yield* sql`UPDATE media SET status='failed',deleted_at=COALESCE(deleted_at,now()) WHERE id=${mediaId}`;
+              return row;
+            })
+          )
+          .pipe(Effect.catchTag("SqlError", Effect.die));
+        if (selected === null || typeof selected === "number") {
+          return selected;
+        }
+        yield* r2.retireUpload(String(selected.bucketKey));
+        yield* r2.retireUpload(String(selected.uploadBucketKey));
+        yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const account = yield* quota.lock(workspaceId);
+              yield* quota.releaseUpload(
+                selected.storageReservationId === null
+                  ? null
+                  : String(selected.storageReservationId)
+              );
+              yield* sql`UPDATE media SET storage_charge_released_at=COALESCE(storage_charge_released_at,now()) WHERE id=${mediaId}`;
+              yield* refreshAccountStorageUsage(account.accountId).pipe(
+                Effect.provideService(SqlClient.SqlClient, sql),
                 Effect.orDie
               );
-        return completedRows.map(mediaRow);
+            })
+          )
+          .pipe(Effect.catchTag("SqlError", Effect.die));
+        return null;
       });
       const get = Effect.fn("MediaService.get")(function* (
         workspaceId: WorkspaceId,
@@ -338,7 +528,6 @@ export class MediaService extends Context.Service<
       const importFromUrl = Effect.fn("MediaService.importFromUrl")(
         function* (input: {
           workspaceId: WorkspaceId;
-          billingOwnerUserId: string;
           url: string;
           filename?: string;
           altText?: string;
@@ -457,11 +646,20 @@ export class MediaService extends Context.Service<
           const filename =
             input.filename ??
             decodeURIComponent(sourceUrl.pathname.split("/").at(-1) || "media");
-          const [upload] = yield* createUploads({
-            workspaceId: input.workspaceId,
-            billingOwnerUserId: input.billingOwnerUserId,
-            files: [{ filename, contentType, altText: input.altText }],
-          });
+          const [upload] = yield* prepareUploads(
+            {
+              workspaceId: input.workspaceId,
+              files: [
+                {
+                  filename,
+                  contentType,
+                  altText: input.altText,
+                  ...(contentLength > 0 ? { sizeBytes: contentLength } : {}),
+                },
+              ],
+            },
+            true
+          );
           if (input.idempotencyKey) {
             yield* sql`UPDATE media_imports SET media_id = ${upload.mediaId}
               WHERE workspace_id = ${input.workspaceId}
@@ -492,9 +690,10 @@ export class MediaService extends Context.Service<
             try: () =>
               fetch(upload.uploadUrl, {
                 method: "PUT",
-                headers: { "content-type": contentType },
+                headers: upload.uploadHeaders,
                 body: limited,
-              }),
+                duplex: "half",
+              } as RequestInit & { duplex: "half" }),
             catch: () =>
               new ConflictError({
                 message: "Media upload failed",
@@ -513,7 +712,6 @@ export class MediaService extends Context.Service<
           }
           const completed = yield* complete({
             workspaceId: input.workspaceId,
-            billingOwnerUserId: input.billingOwnerUserId,
             mediaIds: [upload.mediaId],
           }).pipe(
             Effect.mapError(
@@ -564,6 +762,7 @@ export class MediaService extends Context.Service<
         list,
         get,
         createUploads,
+        cleanupUpload,
         complete,
         importFromUrl,
         remove,

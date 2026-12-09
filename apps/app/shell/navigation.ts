@@ -30,6 +30,12 @@ export const navigationItems = [
     dataTour: "calendar-nav",
   },
   {
+    title: "Articles",
+    url: "/articles",
+    icon: Draft,
+    dataTour: undefined,
+  },
+  {
     title: "Connected Accounts",
     url: "/socials",
     icon: Network,
@@ -58,6 +64,12 @@ export const navigationItems = [
     title: "Billing",
     url: "/billing",
     icon: CreditCard,
+    dataTour: undefined,
+  },
+  {
+    title: "Agency",
+    url: "/agency",
+    icon: Network,
     dataTour: undefined,
   },
   {

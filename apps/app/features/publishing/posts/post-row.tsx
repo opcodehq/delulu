@@ -40,6 +40,9 @@ export function PostRow({ post, connections, onPreview }: PostRowProps) {
           <p className="truncate text-sm">{excerpt}</p>
           <div className="mt-0.5 flex items-center gap-2">
             <PostStatusBadge size="sm" status={post.status} />
+            {post.hasUnselectedChanges && (
+              <span className="text-muted-foreground text-xs">Newer draft</span>
+            )}
             <span className="truncate text-muted-foreground text-xs">
               {getPostTimeLabel(post)}
             </span>

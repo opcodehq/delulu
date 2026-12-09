@@ -2,11 +2,12 @@ import { Api, ConflictError } from "@delulu/contracts";
 import { CurrentAuth } from "@delulu/core";
 import {
   AgentWorkspaceService,
+  requirePersonalBillingOwner,
   WorkspaceAccessService,
   WorkspaceFileService,
 } from "@delulu/services";
 import { Effect, Layer } from "effect";
-import { HttpApiBuilder } from "effect/unstable/httpapi";
+import { HttpApiBuilder } from "effect/http-api";
 import { AuthenticationLive } from "./auth-middleware";
 
 export const AgentHandlers = HttpApiBuilder.group(
@@ -21,9 +22,16 @@ export const AgentHandlers = HttpApiBuilder.group(
     ) =>
       Effect.gen(function* () {
         const auth = yield* CurrentAuth;
+        const workspace = yield* workspaces.require({
+          workspaceId,
+          auth,
+          scope,
+        });
+        const billingOwnerUserId =
+          yield* requirePersonalBillingOwner(workspace);
         return {
           auth,
-          workspace: yield* workspaces.require({ workspaceId, auth, scope }),
+          workspace: { ...workspace, billingOwnerUserId },
         };
       });
     const validateRun = (message: string, idempotencyKey: string) => {
@@ -240,9 +248,16 @@ export const AgentComputerHandlers = HttpApiBuilder.group(
     ) =>
       Effect.gen(function* () {
         const auth = yield* CurrentAuth;
+        const workspace = yield* workspaces.require({
+          workspaceId,
+          auth,
+          scope,
+        });
+        const billingOwnerUserId =
+          yield* requirePersonalBillingOwner(workspace);
         return {
           auth,
-          workspace: yield* workspaces.require({ workspaceId, auth, scope }),
+          workspace: { ...workspace, billingOwnerUserId },
         };
       });
     return handlers
@@ -351,10 +366,12 @@ export const WorkspaceFileHandlers = HttpApiBuilder.group(
     const access = (workspaceId: string, scope: "files:read" | "files:write") =>
       Effect.gen(function* () {
         const auth = yield* CurrentAuth;
-        return {
+        const workspace = yield* workspaces.require({
+          workspaceId,
           auth,
-          workspace: yield* workspaces.require({ workspaceId, auth, scope }),
-        };
+          scope,
+        });
+        return { auth, workspace };
       });
     return handlers
       .handle("list", ({ params }) =>
@@ -399,8 +416,7 @@ export const WorkspaceFileHandlers = HttpApiBuilder.group(
             context.workspace.workspaceId,
             params.id,
             payload.versionId,
-            context.auth.userId,
-            context.workspace.billingOwnerUserId
+            context.auth.userId
           );
         })
       )
@@ -420,8 +436,7 @@ export const WorkspaceFileHandlers = HttpApiBuilder.group(
           yield* files.remove(
             context.workspace.workspaceId,
             params.id,
-            context.auth.userId,
-            context.workspace.billingOwnerUserId
+            context.auth.userId
           );
           return { deleted: true };
         })

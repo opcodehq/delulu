@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { fixtureOrigin } from "../fixture-origin";
 
 const WHO_CAN_REPLY = /Who can reply/;
 const ADD_MEDIA = /^Add media/;
@@ -16,7 +17,7 @@ test.beforeEach(async ({ page }, info) => {
     info.project.name === "mobile-dark" ? "dark" : "light"
   );
   await page.route("**/*", (route) =>
-    new URL(route.request().url()).origin === "http://127.0.0.1:4180"
+    new URL(route.request().url()).origin === fixtureOrigin
       ? route.continue()
       : route.abort()
   );

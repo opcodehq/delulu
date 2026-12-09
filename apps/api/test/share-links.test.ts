@@ -14,7 +14,7 @@ import {
   ShareLinkService,
 } from "@delulu/services";
 import { Effect, Option } from "effect";
-import { SqlClient } from "effect/unstable/sql";
+import { SqlClient } from "effect/sql";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildWebHandler } from "../src/app";
 import { makeBaseLayer } from "../src/base-layer";
@@ -52,6 +52,9 @@ beforeAll(async () => {
       const resolved = yield* identity.resolve({
         sub: `clerk_${crypto.randomUUID()}`,
       });
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO subscriptions(id,billing_owner_user_id,plan,status,current_period_start,current_period_end)
+        VALUES(${crypto.randomUUID()},${resolved.user.id},'VIBE','active',now(),now()+interval '1 month')`;
       const workspace = resolved.personalWorkspace?.id as WorkspaceId;
       const member = Option.getOrThrow(
         yield* memberships.resolve({
