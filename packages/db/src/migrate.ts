@@ -1,6 +1,6 @@
 import { normalizePostgresUrl } from "@delulu/core";
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
-import { PgClient, PgMigrator } from "@effect/sql-pg";
+import { PgClient } from "@effect/sql-pg";
 import {
   Config,
   Effect,
@@ -10,7 +10,7 @@ import {
   Schema,
 } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { sqlMigrationLoader } from "./migrations";
+import { runMigrations } from "./migrations";
 import { makePostgresTypes } from "./postgres-types";
 
 const DatabaseUrl = Config.Redacted("DATABASE_URL").pipe(
@@ -31,10 +31,7 @@ const PgLive = Layer.unwrap(
   )
 );
 
-const migrations = PgMigrator.run({
-  loader: sqlMigrationLoader,
-  table: "effect_sql_migrations",
-});
+const migrations = runMigrations({ table: "effect_sql_migrations" });
 const MigrationRow = Schema.Struct({
   migrationId: Schema.Number,
   name: Schema.String,
