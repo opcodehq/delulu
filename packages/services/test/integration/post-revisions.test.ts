@@ -151,6 +151,45 @@ describe("immutable social revisions", () => {
     );
   });
 
+  it("lists legacy Pinterest targets with free-text boards so the board can be reselected", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const sql = yield* SqlClient.SqlClient;
+        const posts = yield* PostService;
+        const target = setup.value.targets[0]!;
+        yield* sql`UPDATE connections SET platform = 'PINTEREST' WHERE id = ${target.connectionId}`;
+        const post = yield* posts.create({
+          ...setup,
+          value: {
+            ...setup.value,
+            intent: "draft",
+            targets: [
+              {
+                ...target,
+                settings: { platform: "PINTEREST", values: {} },
+              },
+            ],
+          },
+        });
+        yield* sql`UPDATE post_targets SET settings = ${JSON.stringify({
+          platform: "PINTEREST",
+          values: { boardId: "Recipes" },
+        })}::jsonb WHERE id = ${post.targets[0]!.id}`;
+        const listed = yield* posts.list({
+          workspaceId: setup.workspaceId,
+          limit: 50,
+          offset: 0,
+        });
+        const legacy = listed.data.find((entry) => entry.id === post.id);
+        expect(legacy?.targets[0]?.settings).toEqual({
+          platform: "PINTEREST",
+          values: {},
+        });
+      }).pipe(Effect.provide(App))
+    );
+  });
+
   it("allows an incomplete Pinterest draft but rejects scheduling without an explicit board", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {

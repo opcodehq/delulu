@@ -34,6 +34,28 @@ describe("decodePostTargetSettingsForView", () => {
       values: { visibility: "PUBLIC" },
     });
   });
+
+  it("drops legacy free-text Pinterest boards so the user must reselect one", () => {
+    expect(
+      decodePostTargetSettingsForView({
+        platform: "PINTEREST",
+        values: {
+          boardId: "Recipes",
+          boardSectionId: "Desserts",
+          destinationLink: "https://shop.example.test/cake",
+        },
+      })
+    ).toEqual({
+      platform: "PINTEREST",
+      values: { destinationLink: "https://shop.example.test/cake" },
+    });
+    expect(
+      decodePostTargetSettingsForView({
+        platform: "PINTEREST",
+        values: { boardId: "Recipes", boardSectionId: "333" },
+      })
+    ).toEqual({ platform: "PINTEREST", values: {} });
+  });
 });
 
 describe("postRequiresTarget", () => {

@@ -19,6 +19,7 @@ import {
   type WorkspaceId,
   type WorkspaceRole,
 } from "@delulu/core";
+import { PinterestTargetValues } from "@delulu/core/publishing/pinterest";
 import { validateTwitterContent } from "@delulu/core/publishing/twitter";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
@@ -41,6 +42,27 @@ const decodePlatformSettings = Schema.decodeUnknownSync(PlatformSettings);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+const isValidPinterestValue = Object.fromEntries(
+  Object.entries(PinterestTargetValues.fields).map(([key, field]) => [
+    key,
+    Schema.is(Schema.Struct({ [key]: field })),
+  ])
+);
+// Older Pinterest targets stored free-text board names. Drop values the
+// publisher cannot use so the user reselects them; writes stay strict.
+const viewablePinterestValues = (values: Record<string, unknown>) => {
+  const isValid = (key: string) =>
+    isValidPinterestValue[key]?.({ [key]: values[key] }) === true;
+  return Object.fromEntries(
+    Object.entries(values).filter(
+      ([key]) =>
+        isValid(key) &&
+        // A section belongs to the board being replaced.
+        (key !== "boardSectionId" || isValid("boardId"))
+    )
+  );
+};
+
 export const decodePostTargetSettingsForView = (
   value: unknown
 ): typeof PlatformSettings.Type => {
@@ -55,11 +77,14 @@ export const decodePostTargetSettingsForView = (
     if (!(definition && isRecord(definition.settings.defaults))) {
       throw error;
     }
+    const values = isRecord(value.values) ? value.values : {};
     return decodePlatformSettings({
       ...value,
       values: {
         ...definition.settings.defaults,
-        ...(isRecord(value.values) ? value.values : {}),
+        ...(value.platform === "PINTEREST"
+          ? viewablePinterestValues(values)
+          : values),
       },
     });
   }
