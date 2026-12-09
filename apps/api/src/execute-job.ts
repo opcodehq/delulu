@@ -222,12 +222,13 @@ export const failJob = (
         Effect.gen(function* () {
           const targets = yield* sql<{ postId: string }>`UPDATE post_targets
           SET status = 'failed', error = ${error}
-          WHERE id = ${targetId} AND status IN ('pending', 'publishing') RETURNING post_id`;
+          WHERE id = ${targetId} AND status IN ('pending', 'publishing')
+            AND superseded_at IS NULL RETURNING post_id`;
           if (targets[0]) {
             const statuses = yield* sql<{
               status: "pending" | "publishing" | "published" | "failed";
             }>`
-            SELECT status FROM post_targets WHERE post_id = ${targets[0].postId}`;
+            SELECT status FROM post_targets WHERE post_id = ${targets[0].postId} AND superseded_at IS NULL`;
             yield* sql`UPDATE posts SET status = ${rollupPostStatus(statuses.map((t) => t.status))}::post_status
             WHERE id = ${targets[0].postId}`;
           }
