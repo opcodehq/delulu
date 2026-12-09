@@ -273,6 +273,31 @@ describe("immutable social revisions", () => {
     );
   });
 
+  it("keeps a scheduled post scheduled and re-enqueues its job when a target is rescheduled", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const first = yield* posts.create(setup);
+        const target = first.targets[0]!;
+        const nextRunAt = new Date(Date.now() + 7_200_000).toISOString();
+        const updated = yield* posts.updateTarget({
+          workspaceId: setup.workspaceId,
+          postId: first.id,
+          targetId: target.id,
+          scheduledAt: nextRunAt,
+          actor: setup.actor,
+        });
+        expect(updated.scheduledAt).toBe(nextRunAt);
+        const reloaded = yield* posts.get(setup.workspaceId, first.id);
+        expect(reloaded.status).toBe("scheduled");
+        const latest = prepared.findLast(
+          (intent) => intent.key === `publish-target:${updated.id}`
+        );
+        expect(latest?.job?.runAt).toBe(Date.parse(nextRunAt));
+      }).pipe(Effect.provide(App))
+    );
+  });
   it("protects imported remote receipts even when legacy attempt counters are empty", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {

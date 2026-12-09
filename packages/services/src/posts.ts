@@ -784,6 +784,14 @@ export class PostService extends Context.Service<
                   });
                 }
                 connectionId = target.connectionId;
+                // Replacing the plan cancels every job, so keep the post's
+                // current intent or a rescheduled post would silently unschedule.
+                const intent: PostWriteInput["intent"] =
+                  post.status === "publishing"
+                    ? "publish_now"
+                    : post.status === "scheduled"
+                      ? "schedule"
+                      : "draft";
                 return yield* write({
                   workspaceId: input.workspaceId,
                   postId: input.postId,
@@ -792,7 +800,7 @@ export class PostService extends Context.Service<
                     groups: post.groups,
                     expectedDraftVersion: post.draftVersion,
                     replaceSelectedRevision: true,
-                    intent: "draft",
+                    intent,
                     targets: post.targets.map((entry) => ({
                       connectionId: entry.connectionId,
                       groupId:
