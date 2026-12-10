@@ -24,6 +24,7 @@ import {
   publishRejected,
 } from "../../errors";
 import { inspectMedia, readMediaRange } from "../../remote-media";
+import { publishSegments } from "../../segment-checkpoints";
 import { ConnectionStore } from "../../services/connection-store";
 import { ensureFreshToken } from "../../services/token-service";
 import type {
@@ -361,6 +362,9 @@ const postTweet = (
     return response.data.id;
   });
 
+const isSegmentId = (value: unknown): value is string =>
+  typeof value === "string" && value.length > 0;
+
 const publishTwitterThread = (
   tweets: Tweet[],
   profile: TwitterProfile,
@@ -371,47 +375,17 @@ const publishTwitterThread = (
 ): Effect.Effect<PostResult, ConnectionError> =>
   Effect.gen(function* () {
     const client = new Client({ accessToken: profile.accessToken });
-    const storedIds = providerState?.publishedSegmentIds;
-    const publishedSegmentIds = Array.isArray(storedIds)
-      ? storedIds.filter((id): id is string => typeof id === "string")
-      : [];
-    if (
-      publishedSegmentIds.length > tweets.length ||
-      (Array.isArray(storedIds) &&
-        publishedSegmentIds.length !== storedIds.length)
-    ) {
-      return yield* Effect.fail(
-        publishRejected(PROVIDER, "Stored thread progress is invalid")
-      );
-    }
-    if (tweets.length > 1 && !persistProviderState) {
-      return yield* Effect.fail(
-        publishRejected(PROVIDER, "Durable thread progress is unavailable")
-      );
-    }
-
-    for (
-      let index = publishedSegmentIds.length;
-      index < tweets.length;
-      index++
-    ) {
-      const tweet = tweets[index];
-      if (!tweet) {
-        break;
-      }
-      const previousId = publishedSegmentIds[index - 1];
-      const tweetId = yield* postTweet(tweet, client, previousId, settings);
-      publishedSegmentIds.push(tweetId);
-      if (persistProviderState) {
-        yield* Effect.tryPromise({
-          try: () =>
-            persistProviderState({
-              publishedSegmentIds: [...publishedSegmentIds],
-            }),
-          catch: () => ambiguousPublish(PROVIDER),
-        });
-      }
-    }
+    const publishedSegmentIds = yield* publishSegments({
+      provider: PROVIDER,
+      segments: tweets,
+      stored: providerState?.publishedSegmentIds,
+      isReceipt: isSegmentId,
+      persist: persistProviderState
+        ? (ids) => persistProviderState({ publishedSegmentIds: ids })
+        : undefined,
+      publish: (tweet, previous) =>
+        postTweet(tweet, client, previous.at(-1), settings),
+    });
 
     const firstTweetId = publishedSegmentIds[0];
     if (!firstTweetId) {
@@ -554,6 +528,7 @@ const publishContent = Effect.fn("publishTwitterContent")(function* (
 
 export const twitterPublisher: PlatformPublisher = {
   id: "TWITTER",
+  checkpointsSegments: true,
   publish: (ctx: PublishContext) =>
     getProfile(ctx.socialProviderId).pipe(
       Effect.flatMap((profile) =>
