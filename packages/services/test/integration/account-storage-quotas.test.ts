@@ -10,7 +10,10 @@ import { EntitlementPolicy } from "../../src/entitlements";
 import { IdentityService } from "../../src/identity";
 import { MediaService } from "../../src/media";
 import { QuotaGuard } from "../../src/quota";
-import { PooledQuotaReservations } from "../../src/quota-reservations";
+import {
+  PooledQuotaReservations,
+  refreshAccountStorageUsage,
+} from "../../src/quota-reservations";
 import {
   type R2ObjectMetadata,
   type R2SealInput,
@@ -60,9 +63,10 @@ const storageFixture = () => {
   let writes = 0;
   let failSealAfterWrite = false;
   let failRetirement = false;
+  const failingKeys = new Set<string>();
   let afterSeal: (() => Promise<void>) | undefined;
   const retire = (key: string) => {
-    if (failRetirement) {
+    if (failRetirement || failingKeys.has(key)) {
       throw failure();
     }
     objects.set(key, {
@@ -155,6 +159,7 @@ const storageFixture = () => {
   return {
     objects,
     tickets,
+    failingKeys,
     app,
     get writes() {
       return writes;
@@ -484,6 +489,140 @@ describe("account storage admission and durable upload outcomes", () => {
             .get(f.workspaceId, ticket.file.id, f.owner.user.id)
             .pipe(Effect.flip))._tag
         ).toBe("NotFoundError");
+      }).pipe(Effect.provide(s.app))
+    );
+  });
+  it("does not count expired abandoned uploads toward the pending upload cap", async () => {
+    const s = storageFixture();
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const f = yield* ownerFixture;
+        const files = yield* WorkspaceFileService;
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO workspace_files (id,workspace_id,owner_user_id,logical_path,filename,visibility,source,status,upload_expires_at)
+          SELECT 'wsf_abandoned_' || ${crypto.randomUUID()} || '_' || n, ${f.workspaceId}, ${f.owner.user.id}, 'abandoned/' || n || '.txt', n || '.txt', 'private', 'upload', 'pending', now() - interval '1 hour'
+          FROM generate_series(1, 100) AS n`;
+        const ticket = yield* files.createUpload(fileInput(f));
+        expect(ticket.file.status).toBe("pending");
+        yield* sql`UPDATE workspace_files SET upload_expires_at = now() + interval '1 hour' WHERE workspace_id = ${f.workspaceId} AND logical_path LIKE 'abandoned/%'`;
+        expect(
+          (yield* files.createUpload(fileInput(f)).pipe(Effect.flip))._tag
+        ).toBe("ConflictError");
+        // The sweep is global; do not leave a backlog for later runs.
+        yield* sql`DELETE FROM workspace_files WHERE workspace_id = ${f.workspaceId} AND logical_path LIKE 'abandoned/%'`;
+      }).pipe(Effect.provide(s.app))
+    );
+  });
+  it("keeps sweeping abandoned workspace files when one file's storage cleanup fails", async () => {
+    const s = storageFixture();
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const f = yield* ownerFixture;
+        const files = yield* WorkspaceFileService;
+        const sql = yield* SqlClient.SqlClient;
+        const failing = yield* files.createUpload(fileInput(f));
+        const healthy = yield* files.createUpload(fileInput(f));
+        yield* sql`UPDATE workspace_files SET upload_expires_at = now() - interval '2 days' WHERE id = ${failing.file.id}`;
+        yield* sql`UPDATE workspace_files SET upload_expires_at = now() - interval '1 day' WHERE id = ${healthy.file.id}`;
+        const failingKey = yield* sql<{
+          bucketKey: string;
+        }>`SELECT bucket_key FROM workspace_file_versions WHERE id = ${failing.versionId}`;
+        s.failingKeys.add(failingKey[0]!.bucketKey);
+        yield* files.runDeletionCleanup(100);
+        const holds = yield* sql<{
+          versionId: string;
+          status: string;
+        }>`SELECT v.id AS version_id, r.status FROM quota_reservations r JOIN workspace_file_versions v ON v.storage_reservation_id = r.id WHERE v.id IN (${failing.versionId}, ${healthy.versionId})`;
+        expect(
+          Object.fromEntries(holds.map((row) => [row.versionId, row.status]))
+        ).toEqual({
+          [failing.versionId]: "pending",
+          [healthy.versionId]: "released",
+        });
+        expect(
+          (yield* sql<{
+            attempts: number;
+          }>`SELECT attempts FROM workspace_file_deletions WHERE file_id = ${failing.file.id}`)[0]
+            ?.attempts
+        ).toBe(1);
+        s.failingKeys.clear();
+        yield* files.runDeletionCleanup(100);
+        expect(
+          (yield* sql<{
+            status: string;
+          }>`SELECT r.status FROM quota_reservations r JOIN workspace_file_versions v ON v.storage_reservation_id = r.id WHERE v.id = ${failing.versionId}`)[0]
+            ?.status
+        ).toBe("released");
+      }).pipe(Effect.provide(s.app))
+    );
+  });
+  it("releases upload holds of a deleted workspace against its recorded payer", async () => {
+    const s = storageFixture();
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const f = yield* ownerFixture;
+        const files = yield* WorkspaceFileService;
+        const media = yield* MediaService;
+        const sql = yield* SqlClient.SqlClient;
+        const file = yield* files.createUpload(fileInput(f));
+        const [ticket] = yield* media.createUploads(mediaInput(f.workspaceId));
+        yield* sql`UPDATE workspaces SET deleted_at = now() WHERE id = ${f.workspaceId}`;
+        yield* sql`UPDATE workspace_files SET upload_expires_at = now() - interval '1 day' WHERE id = ${file.file.id}`;
+        yield* sql`UPDATE media SET upload_expires_at = now() - interval '1 day' WHERE id = ${ticket!.mediaId}`;
+        yield* files.runDeletionCleanup(100);
+        expect(
+          yield* media.cleanupUpload(f.workspaceId, ticket!.mediaId)
+        ).toBeNull();
+        expect(
+          (yield* sql<{
+            status: string;
+          }>`SELECT status FROM quota_reservations WHERE workspace_id = ${f.workspaceId} ORDER BY status`).map(
+            (row) => row.status
+          )
+        ).toEqual(["released", "released"]);
+        expect(
+          (yield* sql<{
+            released: boolean;
+          }>`SELECT storage_charge_released_at IS NOT NULL AS released FROM media WHERE id = ${ticket!.mediaId}`)[0]
+            ?.released
+        ).toBe(true);
+        // Normal admission still rejects the deleted workspace.
+        expect(
+          (yield* media
+            .createUploads(mediaInput(f.workspaceId))
+            .pipe(Effect.flip))._tag
+        ).toBe("ForbiddenError");
+      }).pipe(Effect.provide(s.app))
+    );
+  });
+  it("stops charging stored bytes of a deleted workspace", async () => {
+    const s = storageFixture();
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const f = yield* ownerFixture;
+        const service = yield* MediaService;
+        const sql = yield* SqlClient.SqlClient;
+        const [ticket] = yield* service.createUploads(
+          mediaInput(f.workspaceId)
+        );
+        s.upload(new URL(ticket!.uploadUrl).pathname.slice(1), 64);
+        yield* service.complete({
+          workspaceId: f.workspaceId,
+          mediaIds: [ticket!.mediaId],
+        });
+        const usage = () =>
+          sql<{
+            usage: string;
+          }>`SELECT media_storage_bytes::text AS usage FROM subscriptions WHERE billing_owner_user_id=${f.owner.user.id}`.pipe(
+            Effect.map((rows) => rows[0]?.usage)
+          );
+        expect(yield* usage()).toBe("64");
+        const account = yield* sql<{
+          billingAccountId: string;
+        }>`SELECT billing_account_id FROM workspaces WHERE id = ${f.workspaceId}`;
+        yield* sql`UPDATE workspaces SET deleted_at = now() WHERE id = ${f.workspaceId}`;
+        yield* refreshAccountStorageUsage(account[0]!.billingAccountId);
+        expect(yield* usage()).toBe("0");
       }).pipe(Effect.provide(s.app))
     );
   });

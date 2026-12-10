@@ -43,6 +43,42 @@ export const lockBillingAccount = Effect.fn("lockBillingAccount")(function* (
   }
   return account;
 });
+/**
+ * Cleanup only: lock the payer recorded on the workspace even after soft
+ * deletion, so holds charged to it can still be released. Admission paths
+ * must keep using lockBillingAccount, which rejects deleted workspaces.
+ */
+export const lockRecordedBillingAccount = Effect.fn(
+  "lockRecordedBillingAccount"
+)(function* (workspaceId: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const recorded = yield* sql<{
+    billingAccountId: string;
+  }>`SELECT billing_account_id FROM workspaces WHERE id = ${workspaceId}`.pipe(
+    Effect.orDie
+  );
+  if (!recorded[0]) {
+    return yield* quotaStateError(
+      "Billing account not found",
+      "account_missing"
+    );
+  }
+  const account = yield* lockBillingAccount({
+    accountId: recorded[0].billingAccountId,
+  });
+  const rows = yield* sql<{
+    billingAccountId: string;
+  }>`SELECT billing_account_id FROM workspaces WHERE id = ${workspaceId} FOR SHARE`.pipe(
+    Effect.orDie
+  );
+  if (rows[0]?.billingAccountId !== account.accountId) {
+    return yield* quotaStateError(
+      "Workspace billing ownership changed. Retry the request.",
+      "account_changed"
+    );
+  }
+  return account;
+});
 const limitFor = (plan: string, resource: PooledQuotaResource) => {
   const limits = getPlanLimits(plan);
   switch (resource) {
@@ -116,13 +152,14 @@ const view = (row: ReservationRow): QuotaReservation => ({
   expiresAt: row.expiresAt.toISOString(),
 });
 
+/** Stored bytes of live workspaces, matching every other pooled quota count. */
 export const accountStorageBytes = Effect.fn("accountStorageBytes")(function* (
   accountId: string
 ) {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{ amount: string }>`SELECT (
-    (SELECT COALESCE(sum(m.size_bytes),0) FROM media m JOIN workspaces w ON w.id = m.workspace_id WHERE w.billing_account_id = ${accountId} AND m.storage_charge_released_at IS NULL) +
-    (SELECT COALESCE(sum(v.size_bytes),0) FROM workspace_file_versions v JOIN workspace_files f ON f.id = v.file_id JOIN workspaces w ON w.id = f.workspace_id WHERE w.billing_account_id = ${accountId} AND f.current_version_id IS NOT NULL AND f.deleted_at IS NULL)
+    (SELECT COALESCE(sum(m.size_bytes),0) FROM media m JOIN workspaces w ON w.id = m.workspace_id WHERE w.billing_account_id = ${accountId} AND w.deleted_at IS NULL AND m.storage_charge_released_at IS NULL) +
+    (SELECT COALESCE(sum(v.size_bytes),0) FROM workspace_file_versions v JOIN workspace_files f ON f.id = v.file_id JOIN workspaces w ON w.id = f.workspace_id WHERE w.billing_account_id = ${accountId} AND w.deleted_at IS NULL AND f.current_version_id IS NOT NULL AND f.deleted_at IS NULL)
   )::text AS amount`.pipe(Effect.orDie);
   return Number(rows[0]?.amount ?? 0);
 });

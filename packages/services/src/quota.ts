@@ -8,6 +8,7 @@ import { EntitlementPolicy } from "./entitlements";
 import {
   accountQuotaSnapshot,
   lockBillingAccount,
+  lockRecordedBillingAccount,
   PooledQuotaReservations,
 } from "./quota-reservations";
 import { accountSubscriptionActive } from "./workspace-billing";
@@ -30,6 +31,10 @@ export class QuotaGuard extends Context.Service<
   QuotaGuard,
   {
     readonly lock: (
+      workspaceId: string
+    ) => Effect.Effect<BillingSubject, ForbiddenError>;
+    /** Cleanup only: also locks the recorded payer of a deleted workspace. */
+    readonly lockForCleanup: (
       workspaceId: string
     ) => Effect.Effect<BillingSubject, ForbiddenError>;
     readonly requireActive: (
@@ -90,6 +95,13 @@ export class QuotaGuard extends Context.Service<
         });
       const lock = (workspaceId: string) =>
         lockBillingAccount({ workspaceId }).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.mapError(
+            (error) => new ForbiddenError({ message: error.message })
+          )
+        );
+      const lockForCleanup = (workspaceId: string) =>
+        lockRecordedBillingAccount(workspaceId).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),
           Effect.mapError(
             (error) => new ForbiddenError({ message: error.message })
@@ -361,6 +373,7 @@ export class QuotaGuard extends Context.Service<
               );
       return QuotaGuard.of({
         lock,
+        lockForCleanup,
         requireActive,
         refreshConnections,
         ensure,

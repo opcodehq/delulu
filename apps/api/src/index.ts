@@ -182,7 +182,7 @@ const requireChannelGrant = Effect.fn("requireChannelGrant")(function* (
   const rows = yield* sql`SELECT c.id FROM agent_channel_identities c
     JOIN users u ON u.id = c.user_id
     JOIN agent_beta_invites i ON i.user_id = u.id AND i.revoked_at IS NULL
-    JOIN workspace_members wm ON wm.user_id = u.id AND wm.workspace_id = c.workspace_id
+    JOIN live_workspace_members wm ON wm.user_id = u.id AND wm.workspace_id = c.workspace_id
     JOIN workspaces w ON w.id = c.workspace_id AND w.deleted_at IS NULL
     WHERE c.id = ${id} AND c.generation = ${generation}
       AND c.workspace_id = ${workspaceId} AND c.disconnected_at IS NULL
@@ -217,7 +217,7 @@ export class AgentContentBridge extends WorkerEntrypoint<Env> {
         workspaceName: string;
       }>`SELECT u.id AS user_id, wm.id AS member_id, wm.role, w.name AS workspace_name
           FROM users u
-          JOIN workspace_members wm ON wm.user_id = u.id
+          JOIN live_workspace_members wm ON wm.user_id = u.id
           JOIN workspaces w ON w.id = wm.workspace_id
           WHERE lower(u.email) = ${input.callerEmail.trim().toLowerCase()}
             AND wm.workspace_id = ${input.workspaceId}
@@ -303,7 +303,7 @@ export class AgentContentBridge extends WorkerEntrypoint<Env> {
         agentWorkspaceId: string;
         role: WorkspaceRole;
       }>`SELECT wm.id AS member_id, wm.role, u.id AS user_id, aw.id AS agent_workspace_id FROM users u
-          JOIN workspace_members wm ON wm.user_id = u.id
+          JOIN live_workspace_members wm ON wm.user_id = u.id
           JOIN agent_workspaces aw ON aw.user_id = u.id AND aw.workspace_id = wm.workspace_id
           WHERE lower(u.email) = ${input.callerEmail.trim().toLowerCase()}
             AND wm.workspace_id = ${input.action.workspaceId}

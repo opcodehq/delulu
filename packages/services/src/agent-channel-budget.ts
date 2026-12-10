@@ -14,7 +14,7 @@ export const channelUsagePercent = Effect.fn("channelUsagePercent")(function* (
       FROM agent_usage_ledger WHERE billing_owner_user_id = w.billing_owner_user_id
         AND created_at >= date_trunc('month', now())), 0)::text AS used,
     LEAST(5000000, COALESCE(aw.monthly_budget_micros, 5000000))::text AS allowance
-    FROM workspaces w JOIN workspace_members wm ON wm.workspace_id = w.id AND wm.user_id = ${principal.userId}
+    FROM workspaces w JOIN live_workspace_members wm ON wm.workspace_id = w.id AND wm.user_id = ${principal.userId}
     LEFT JOIN agent_workspaces aw ON aw.workspace_id = w.id AND aw.user_id = wm.user_id AND aw.deleted_at IS NULL
     WHERE w.id = ${principal.workspaceId} AND w.deleted_at IS NULL`.pipe(
     Effect.orDie
@@ -54,7 +54,7 @@ export const reserveChannelTurn = Effect.fn("reserveChannelTurn")(function* (
         const owners = yield* sql<{
           billingOwnerUserId: string;
         }>`SELECT w.billing_owner_user_id FROM workspaces w
-      JOIN workspace_members wm ON wm.workspace_id = w.id
+      JOIN live_workspace_members wm ON wm.workspace_id = w.id
       JOIN agent_beta_invites i ON i.user_id = wm.user_id AND i.revoked_at IS NULL
       WHERE w.id = ${principal.workspaceId} AND wm.user_id = ${principal.userId} AND w.deleted_at IS NULL`;
         const owner = owners[0]?.billingOwnerUserId;

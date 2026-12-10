@@ -1,7 +1,32 @@
-import { AgentWorkspaceService, MaintenanceScheduler } from "@delulu/services";
+import {
+  AgentWorkspaceService,
+  MaintenanceScheduler,
+  WorkspaceFileService,
+} from "@delulu/services";
 import { Effect, Layer } from "effect";
 import { describe, expect, it, vi } from "vitest";
 import { maintenanceResponse, runMaintenance } from "./maintenance";
+
+const services = (input: {
+  readonly agents: () => Effect.Effect<unknown>;
+  readonly files: () => Effect.Effect<number>;
+  readonly due: (jobKey: string) => boolean;
+  readonly complete: () => Effect.Effect<void>;
+  readonly fail: () => Effect.Effect<void>;
+}) =>
+  Layer.mergeAll(
+    Layer.succeed(AgentWorkspaceService, {
+      runMaintenance: input.agents,
+    } as never),
+    Layer.succeed(WorkspaceFileService, {
+      runDeletionCleanup: input.files,
+    } as never),
+    Layer.succeed(MaintenanceScheduler, {
+      claim: ({ jobKey }) => Effect.succeed(input.due(jobKey)),
+      complete: input.complete,
+      fail: input.fail,
+    })
+  );
 
 it.each([
   true,
@@ -12,14 +37,13 @@ it.each([
   );
   const complete = vi.fn(() => Effect.void);
   await runMaintenance(
-    Layer.mergeAll(
-      Layer.succeed(AgentWorkspaceService, { runMaintenance: run } as never),
-      Layer.succeed(MaintenanceScheduler, {
-        claim: () => Effect.succeed(due),
-        complete,
-        fail: () => Effect.void,
-      })
-    )
+    services({
+      agents: run,
+      files: () => Effect.succeed(0),
+      due: (jobKey) => jobKey === "agent-runtime-maintenance" && due,
+      complete,
+      fail: () => Effect.void,
+    })
   );
   expect(run).toHaveBeenCalledTimes(due ? 1 : 0);
   expect(complete).toHaveBeenCalledTimes(due ? 1 : 0);
@@ -35,18 +59,52 @@ it("releases the recovery lease after failure", async () => {
   const fail = vi.fn(() => Effect.void);
   const complete = vi.fn(() => Effect.void);
   await runMaintenance(
-    Layer.mergeAll(
-      Layer.succeed(AgentWorkspaceService, {
-        runMaintenance: () => Effect.die("test failure"),
-      } as never),
-      Layer.succeed(MaintenanceScheduler, {
-        claim: () => Effect.succeed(true),
-        complete,
-        fail,
-      })
-    )
+    services({
+      agents: () => Effect.die("test failure"),
+      files: () => Effect.succeed(0),
+      due: (jobKey) => jobKey === "agent-runtime-maintenance",
+      complete,
+      fail,
+    })
   );
   expect(fail).toHaveBeenCalledWith({ jobKey: "agent-runtime-maintenance" });
+  expect(complete).not.toHaveBeenCalled();
+});
+
+it("sweeps abandoned workspace file uploads under its own lease even after agent recovery fails", async () => {
+  const sweep = vi.fn(() => Effect.succeed(3));
+  const fail = vi.fn(() => Effect.void);
+  const complete = vi.fn(() => Effect.void);
+  await runMaintenance(
+    services({
+      agents: () => Effect.die("test failure"),
+      files: sweep,
+      due: () => true,
+      complete,
+      fail,
+    })
+  );
+  expect(sweep).toHaveBeenCalledWith(100);
+  expect(fail).toHaveBeenCalledWith({ jobKey: "agent-runtime-maintenance" });
+  expect(complete).toHaveBeenCalledWith({
+    jobKey: "workspace-file-cleanup",
+    intervalSeconds: 300,
+  });
+});
+
+it("releases the workspace file cleanup lease after failure", async () => {
+  const fail = vi.fn(() => Effect.void);
+  const complete = vi.fn(() => Effect.void);
+  await runMaintenance(
+    services({
+      agents: () => Effect.succeed({ approvalsExpired: 0, runsTimedOut: 0 }),
+      files: () => Effect.die("test failure"),
+      due: (jobKey) => jobKey === "workspace-file-cleanup",
+      complete,
+      fail,
+    })
+  );
+  expect(fail).toHaveBeenCalledWith({ jobKey: "workspace-file-cleanup" });
   expect(complete).not.toHaveBeenCalled();
 });
 
