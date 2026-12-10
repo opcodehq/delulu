@@ -9,6 +9,7 @@ import {
   JobService,
   LifecycleService,
   lockBillingAccount,
+  lockRecordedBillingAccount,
   MediaService,
   MessagingService,
   QuotaGuard,
@@ -82,7 +83,8 @@ export const executeJob = (
         const mediaId = job.payload.mediaId;
         return yield* sql.withTransaction(
           Effect.gen(function* () {
-            yield* lockBillingAccount({ workspaceId: job.workspaceId });
+            // Reclaiming must still settle storage after the workspace was deleted.
+            yield* lockRecordedBillingAccount(job.workspaceId);
             const referenced = yield* sql<{ exists: boolean }>`SELECT EXISTS(
               SELECT 1 FROM posts p JOIN post_revisions r ON r.post_id = p.id
               WHERE p.workspace_id = ${job.workspaceId} AND p.deleted_at IS NULL
@@ -122,7 +124,7 @@ export const executeJob = (
       case "SweepPendingMedia": {
         yield* sql.withTransaction(
           Effect.gen(function* () {
-            yield* lockBillingAccount({ workspaceId: job.workspaceId });
+            yield* lockRecordedBillingAccount(job.workspaceId);
             const stale = yield* sql<{
               id: string;
             }>`UPDATE media SET deleted_at = now(), status = 'failed'
