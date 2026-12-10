@@ -155,11 +155,7 @@ export const AuthenticationLive = Layer.effect(
                 message: "You are not a member of this workspace",
               });
             }
-            yield* quota.charge({
-              workspaceId,
-              resource: "apiRequestsPerMonth",
-              idempotencyKey: `api-request:${crypto.randomUUID()}`,
-            });
+            yield* quota.admitApiRequest(workspaceId);
           }
         }
 
