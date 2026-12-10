@@ -66,6 +66,25 @@ export const sha256Base64Url = async (input: string): Promise<string> => {
   return base64UrlEncodeBytes(new Uint8Array(digest));
 };
 
+/** HMAC-SHA256 of a UTF-8 message, used to verify provider-signed callbacks. */
+export const hmacSha256 = async (
+  secret: string,
+  message: string
+): Promise<Uint8Array> => {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  return new Uint8Array(
+    await crypto.subtle.sign("HMAC", key, encoder.encode(message))
+  );
+};
+
+export const bytesToHex = (bytes: Uint8Array): string => toHex(bytes);
+
 /** Opaque, high-entropy URL-safe token (authorization codes, refresh tokens). */
 export const randomTokenBase64Url = (byteLength = 32): string => {
   const bytes = new Uint8Array(byteLength);

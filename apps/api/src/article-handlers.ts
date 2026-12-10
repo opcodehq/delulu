@@ -136,6 +136,46 @@ export const CmsConnectionHandlers = HttpApiBuilder.group(
             payload
           );
         })
+      )
+      .handle("beginAuthorization", ({ params, payload }) =>
+        Effect.gen(function* () {
+          return yield* articles.beginAuthorization(
+            yield* CurrentAuth,
+            params.workspaceId,
+            params.provider,
+            payload
+          );
+        })
+      )
+      .handle("completeAuthorization", ({ params, payload }) =>
+        Effect.gen(function* () {
+          return yield* articles.completeAuthorization(
+            yield* CurrentAuth,
+            params.workspaceId,
+            params.provider,
+            payload
+          );
+        })
+      )
+      .handle("destinationChoices", ({ params, query }) =>
+        Effect.gen(function* () {
+          return yield* articles.destinationChoices(
+            yield* CurrentAuth,
+            params.workspaceId,
+            params.id,
+            query
+          );
+        })
+      )
+      .handle("configureDestination", ({ params, payload }) =>
+        Effect.gen(function* () {
+          return yield* articles.configureDestination(
+            yield* CurrentAuth,
+            params.workspaceId,
+            params.id,
+            payload
+          );
+        })
       );
   })
 ).pipe(Layer.provide(AuthenticationLive));

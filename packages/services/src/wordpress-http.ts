@@ -1,12 +1,13 @@
 import { Context, Effect, Layer, Schema } from "effect";
+import {
+  CmsRequestError,
+  isConfirmedRejection,
+  maxCmsResponseBytes,
+  readCmsJson,
+} from "./cms-http";
 
-export class WordPressRequestError extends Schema.TaggedError<WordPressRequestError>()(
-  "WordPressRequestError",
-  {
-    message: Schema.String,
-    outcome: Schema.Literals(["rejected", "unknown"]),
-  }
-) {}
+/** WordPress shares the CMS request outcome contract. */
+export { CmsRequestError as WordPressRequestError } from "./cms-http";
 
 export interface WordPressRequest {
   readonly siteUrl: string;
@@ -23,7 +24,6 @@ const DnsAnswer = Schema.Struct({
     Schema.Array(Schema.Struct({ type: Schema.Number, data: Schema.String }))
   ),
 });
-const maxResponseBytes = 2 * 1024 * 1024;
 const ipv4Address = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 const publicIpv4 = (address: string): boolean => {
   if (!ipv4Address.test(address)) {
@@ -89,47 +89,13 @@ export const supportsPinnedWordPressRequests = (): boolean =>
     navigator.userAgent === "Cloudflare-Workers"
   );
 
-const readJson = async (response: Response): Promise<unknown> => {
-  if (!response.body) {
-    throw new Error("Empty response");
-  }
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const chunk = await reader.read();
-      if (chunk.done) {
-        break;
-      }
-      size += chunk.value.byteLength;
-      if (size > maxResponseBytes) {
-        throw new Error("Response limit exceeded");
-      }
-      chunks.push(chunk.value);
-    }
-  } finally {
-    await reader.cancel();
-  }
-  const combined = new Uint8Array(size);
-  let position = 0;
-  for (const chunk of chunks) {
-    combined.set(chunk, position);
-    position += chunk.byteLength;
-  }
-  return JSON.parse(new TextDecoder().decode(combined));
-};
-
-const rejection = (status: number): boolean =>
-  [400, 401, 403, 404, 405, 413, 415, 422, 429].includes(status);
-
 /** Connect to the validated address while preserving TLS certificate verification for the original hostname. */
 const pinnedSelfHostedRequest = async (
   input: WordPressRequest,
   signal: AbortSignal
 ): Promise<unknown> => {
   if (!supportsPinnedWordPressRequests()) {
-    throw new WordPressRequestError({
+    throw new CmsRequestError({
       message:
         "Self-hosted WordPress requires a runtime with guarded outbound HTTPS",
       outcome: "rejected",
@@ -151,7 +117,7 @@ const pinnedSelfHostedRequest = async (
       throw new Error("DNS validation failed");
     }
     const dns = Schema.decodeUnknownSync(DnsAnswer)(
-      await readJson(dnsResponse)
+      await readCmsJson(dnsResponse)
     );
     const addresses = (dns.Answer ?? [])
       .filter((entry) => entry.type === 1)
@@ -165,7 +131,7 @@ const pinnedSelfHostedRequest = async (
     }
     address = addresses[0]!;
   } catch {
-    throw new WordPressRequestError({
+    throw new CmsRequestError({
       message: "The site must resolve to public IPv4 addresses",
       outcome: "rejected",
     });
@@ -201,10 +167,10 @@ const pinnedSelfHostedRequest = async (
         if (status < 200 || status >= 300) {
           response.resume();
           reject(
-            new WordPressRequestError({
+            new CmsRequestError({
               message:
                 "WordPress rejected the request. Check account permissions and site settings.",
-              outcome: rejection(status) ? "rejected" : "unknown",
+              outcome: isConfirmedRejection(status) ? "rejected" : "unknown",
             })
           );
           return;
@@ -213,7 +179,7 @@ const pinnedSelfHostedRequest = async (
         let size = 0;
         response.on("data", (chunk: Buffer) => {
           size += chunk.byteLength;
-          if (size > maxResponseBytes) {
+          if (size > maxCmsResponseBytes) {
             response.destroy(new Error("Response limit exceeded"));
           } else {
             chunks.push(chunk);
@@ -221,7 +187,7 @@ const pinnedSelfHostedRequest = async (
         });
         response.on("error", () =>
           reject(
-            new WordPressRequestError({
+            new CmsRequestError({
               message: "The WordPress response was interrupted",
               outcome: "unknown",
             })
@@ -232,7 +198,7 @@ const pinnedSelfHostedRequest = async (
             resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
           } catch {
             reject(
-              new WordPressRequestError({
+              new CmsRequestError({
                 message: "WordPress returned an invalid response",
                 outcome: "unknown",
               })
@@ -243,7 +209,7 @@ const pinnedSelfHostedRequest = async (
     );
     req.on("error", () =>
       reject(
-        new WordPressRequestError({
+        new CmsRequestError({
           message: "The WordPress request did not return a confirmed outcome",
           outcome: "unknown",
         })
@@ -259,7 +225,7 @@ export class WordPressHttp extends Context.Service<
     readonly selfHostedAvailable: boolean;
     readonly request: (
       input: WordPressRequest
-    ) => Effect.Effect<unknown, WordPressRequestError>;
+    ) => Effect.Effect<unknown, CmsRequestError>;
   }
 >()("@delulu/services/WordPressHttp") {
   static readonly layer = Layer.succeed(
@@ -294,18 +260,20 @@ export class WordPressHttp extends Context.Service<
               }
             );
             if (!response.ok) {
-              throw new WordPressRequestError({
+              throw new CmsRequestError({
                 message:
                   "WordPress rejected the request. Check account permissions and site settings.",
-                outcome: rejection(response.status) ? "rejected" : "unknown",
+                outcome: isConfirmedRejection(response.status)
+                  ? "rejected"
+                  : "unknown",
               });
             }
-            return readJson(response);
+            return readCmsJson(response);
           },
           catch: (error) =>
-            error instanceof WordPressRequestError
+            error instanceof CmsRequestError
               ? error
-              : new WordPressRequestError({
+              : new CmsRequestError({
                   message:
                     "The WordPress request did not return a confirmed outcome",
                   outcome: "unknown",
@@ -318,7 +286,7 @@ export class WordPressHttp extends Context.Service<
 export const wordpressJson = (
   url: string,
   init: RequestInit
-): Effect.Effect<unknown, WordPressRequestError> =>
+): Effect.Effect<unknown, CmsRequestError> =>
   Effect.tryPromise({
     try: async () => {
       const response = await fetch(url, {
@@ -329,10 +297,10 @@ export const wordpressJson = (
       if (!response.ok) {
         throw new Error("OAuth request failed");
       }
-      return readJson(response);
+      return readCmsJson(response);
     },
     catch: () =>
-      new WordPressRequestError({
+      new CmsRequestError({
         message:
           "WordPress authorization could not be completed. Start a new connection.",
         outcome: "rejected",
