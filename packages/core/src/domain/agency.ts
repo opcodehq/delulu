@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { BrandSlug, BrandUrl } from "./brand";
+import { BrandSlug, BrandSupportEmail, BrandUrl } from "./brand";
 
 export const AgencyRole = Schema.Literals(["owner", "admin", "member"]);
 export type AgencyRole = typeof AgencyRole.Type;
@@ -27,6 +27,7 @@ export const BrandView = Schema.Struct({
   supportUrl: Schema.optional(Schema.NullOr(BrandUrl)),
   privacyUrl: Schema.optional(Schema.NullOr(BrandUrl)),
   termsUrl: Schema.optional(Schema.NullOr(BrandUrl)),
+  supportEmail: Schema.optional(Schema.NullOr(BrandSupportEmail)),
 });
 export type BrandView = typeof BrandView.Type;
 export const AgencyView = Schema.Struct({
@@ -55,4 +56,5 @@ export const BrandPatch = Schema.Struct({
   supportUrl: Schema.optional(Schema.NullOr(BrandUrl)),
   privacyUrl: Schema.optional(Schema.NullOr(BrandUrl)),
   termsUrl: Schema.optional(Schema.NullOr(BrandUrl)),
+  supportEmail: Schema.optional(Schema.NullOr(BrandSupportEmail)),
 });

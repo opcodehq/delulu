@@ -1,7 +1,7 @@
 "use client";
 
 import type { AgencyView, BrandView } from "@delulu/core/domain/agency";
-import { BrandUrl } from "@delulu/core/domain/brand";
+import { BrandSupportEmail, BrandUrl } from "@delulu/core/domain/brand";
 import { Button } from "@delulu/design-system/components/ui/button";
 import {
   Card,
@@ -223,6 +223,7 @@ function BrandEditor({
     privacyUrl: brand.privacyUrl ?? "",
     termsUrl: brand.termsUrl ?? "",
   });
+  const [supportEmail, setSupportEmail] = useState(brand.supportEmail ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const canManage = agency.role === "owner" || agency.role === "admin";
@@ -237,6 +238,12 @@ function BrandEditor({
       setSaving(false);
       return;
     }
+    const replyTo = supportEmail.trim();
+    if (replyTo && !Schema.is(BrandSupportEmail)(replyTo)) {
+      setError("Use a valid support email address, such as help@example.com.");
+      setSaving(false);
+      return;
+    }
     try {
       await update.mutateAsync({
         expectedRevision: brand.revision,
@@ -248,6 +255,7 @@ function BrandEditor({
         supportUrl: links.supportUrl || null,
         privacyUrl: links.privacyUrl || null,
         termsUrl: links.termsUrl || null,
+        supportEmail: replyTo || null,
       });
       await registry.invalidateResources({ queryKey: ["agencies", "list"] });
       await Promise.all(
@@ -339,6 +347,27 @@ function BrandEditor({
                 />
               </div>
             ))}
+            <div className="space-y-2">
+              <label
+                className="font-medium text-sm"
+                htmlFor="brand-support-email"
+              >
+                Support email
+              </label>
+              <Input
+                autoComplete="email"
+                disabled={!canManage || saving}
+                id="brand-support-email"
+                maxLength={254}
+                onChange={(event) => setSupportEmail(event.target.value)}
+                placeholder="help@example.com"
+                type="email"
+                value={supportEmail}
+              />
+              <p className="text-muted-foreground text-sm">
+                Replies to email your clients receive go here.
+              </p>
+            </div>
             <label
               className="flex min-h-11 items-center gap-3 text-sm"
               htmlFor="brand-published"
