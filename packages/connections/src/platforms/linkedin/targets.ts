@@ -1,6 +1,6 @@
 import type { TokenCipher } from "@delulu/core";
-import { Effect, Schema } from "effect";
-import { nanoid } from "nanoid";
+import { Schema } from "effect";
+import { makeTargetSelection } from "../../target-selection";
 import type {
   CallbackContext,
   ConnectionTemporaryStore,
@@ -17,27 +17,17 @@ export interface LinkedInTarget {
   readonly type: LinkedInTargetType;
 }
 
-interface LinkedInSelection extends LinkedInTarget {
-  readonly profileImage?: string;
-  readonly accessToken: string;
-  readonly refreshToken?: string;
-  readonly expiresIn?: number;
-  readonly refreshTokenExpiresIn?: number;
-}
-
-const LinkedInSelections = Schema.Array(
-  Schema.Struct({
-    id: Schema.String,
-    name: Schema.String,
-    username: Schema.optional(Schema.String),
-    profileImage: Schema.optional(Schema.String),
-    type: Schema.Literals(["member", "organization"]),
-    accessToken: Schema.String,
-    refreshToken: Schema.optional(Schema.String),
-    expiresIn: Schema.optional(Schema.Number),
-    refreshTokenExpiresIn: Schema.optional(Schema.Number),
-  })
-);
+const LinkedInSelection = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  username: Schema.optional(Schema.String),
+  profileImage: Schema.optional(Schema.String),
+  type: Schema.Literals(["member", "organization"]),
+  accessToken: Schema.String,
+  refreshToken: Schema.optional(Schema.String),
+  expiresIn: Schema.optional(Schema.Number),
+  refreshTokenExpiresIn: Schema.optional(Schema.Number),
+});
 
 interface OrganizationAclResponse {
   readonly elements?: ReadonlyArray<{
@@ -220,44 +210,14 @@ export async function discoverLinkedInOrganizations(
   return targets;
 }
 
-const selectionKey = (externalId: string, selectionId: string) =>
-  `li-targets-${externalId}-${selectionId}`;
+const linkedInSelection = makeTargetSelection({
+  prefix: "li-targets",
+  schema: Schema.Array(LinkedInSelection),
+  expiredMessage: "LinkedIn account selection expired",
+});
 
-export async function storeLinkedInTargets(input: {
-  readonly cipher: TokenCipher["Service"];
-  readonly userId: string;
-  readonly targets: readonly LinkedInSelection[];
-  readonly temporaryStore: ConnectionTemporaryStore;
-}): Promise<string> {
-  const selectionId = nanoid(24);
-  const encrypted = await Effect.runPromise(
-    input.cipher.encrypt(JSON.stringify(input.targets))
-  );
-  await input.temporaryStore.put(
-    selectionKey(input.userId, selectionId),
-    encrypted.ciphertext,
-    { expirationTtl: 600 }
-  );
-  return selectionId;
-}
-
-const loadLinkedInTargets = async (input: {
-  readonly cipher: TokenCipher["Service"];
-  readonly userId: string;
-  readonly selectionId: string;
-  readonly temporaryStore: ConnectionTemporaryStore;
-}): Promise<readonly LinkedInSelection[]> => {
-  const encrypted = await input.temporaryStore.get(
-    selectionKey(input.userId, input.selectionId)
-  );
-  if (!encrypted) {
-    throw new Error("LinkedIn account selection expired");
-  }
-  const decrypted = await Effect.runPromise(
-    input.cipher.decrypt({ ciphertext: encrypted, cipherVersion: "v1" })
-  );
-  return Schema.decodeUnknownSync(LinkedInSelections)(JSON.parse(decrypted));
-};
+export const storeLinkedInTargets = linkedInSelection.store;
+const loadLinkedInTargets = linkedInSelection.load;
 
 export async function listStoredLinkedInTargets(input: {
   readonly cipher: TokenCipher["Service"];
@@ -302,8 +262,6 @@ export async function connectLinkedInTarget(input: {
     profileImage: target.profileImage,
     metadata: { linkedinTargetType: target.type },
   });
-  await input.temporaryStore.delete(
-    selectionKey(input.userId, input.selectionId)
-  );
+  await linkedInSelection.clear(input);
   return { ...result, name: target.name, profileId: target.id };
 }

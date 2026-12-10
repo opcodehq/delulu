@@ -146,6 +146,11 @@ const settingsFor = (platform: string, privacy?: string) => {
       } as const;
     case "FARCASTER":
       return { platform: "FARCASTER", values: {} } as const;
+    case "GOOGLE_BUSINESS":
+      return {
+        platform: "GOOGLE_BUSINESS",
+        values: { topicType: "STANDARD" },
+      } as const;
     case "INSTAGRAM":
       return {
         platform: "INSTAGRAM",

@@ -1,6 +1,7 @@
 import { blueskyPublisher } from "./platforms/bluesky/publish";
 import { facebookPublisher } from "./platforms/facebook/publish";
 import { farcasterPublisher } from "./platforms/farcaster/publish";
+import { googleBusinessPublisher } from "./platforms/google-business/publish";
 import { instagramPublisher } from "./platforms/instagram/publish";
 import { linkedinPublisher } from "./platforms/linkedin/publish";
 import { pinterestPublisher } from "./platforms/pinterest/publish";
@@ -29,6 +30,7 @@ export const publisherRegistry: Partial<
   FARCASTER: farcasterPublisher,
   YOUTUBE: youtubePublisher,
   FACEBOOK: facebookPublisher,
+  GOOGLE_BUSINESS: googleBusinessPublisher,
 };
 
 export function getPublisher(id: PublishableSocialType): PlatformPublisher {

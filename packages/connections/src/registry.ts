@@ -1,6 +1,7 @@
 import { blueskyConnection } from "./platforms/bluesky/definition";
 import { facebookConnection } from "./platforms/facebook/definition";
 import { farcasterConnection } from "./platforms/farcaster/definition";
+import { googleBusinessConnection } from "./platforms/google-business/definition";
 import { instagramConnection } from "./platforms/instagram/definition";
 import { linkedinConnection } from "./platforms/linkedin/definition";
 import { pinterestConnection } from "./platforms/pinterest/definition";
@@ -33,6 +34,7 @@ export const connectionRegistry: Partial<
   FARCASTER: farcasterConnection,
   YOUTUBE: youtubeConnection,
   FACEBOOK: facebookConnection,
+  GOOGLE_BUSINESS: googleBusinessConnection,
 };
 
 export function getConnection(id: PublishableSocialType): PlatformConnection {

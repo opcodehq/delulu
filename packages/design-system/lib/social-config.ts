@@ -2,6 +2,7 @@ import type { SocialType } from '@delulu/core/publishing/post';
 import {
   FaFacebook,
   FaFacebookF,
+  FaGoogle,
   FaInstagram,
   FaLinkedin,
   FaLinkedinIn,
@@ -24,7 +25,8 @@ export type SupportedSocialPlatform =
   | 'THREADS'
   | 'FARCASTER'
   | 'PINTEREST'
-  | 'BLUESKY';
+  | 'BLUESKY'
+  | 'GOOGLE_BUSINESS';
 
 export const socialIcons = {
   TWITTER: FaXTwitter,
@@ -37,6 +39,7 @@ export const socialIcons = {
   FARCASTER: SiFarcaster,
   PINTEREST: FaPinterest,
   BLUESKY: TbSocial,
+  GOOGLE_BUSINESS: FaGoogle,
 } as const;
 
 export const socialColors = {
@@ -50,6 +53,7 @@ export const socialColors = {
   FARCASTER: 'text-purple-600',
   PINTEREST: 'text-red-600',
   BLUESKY: 'text-sky-500',
+  GOOGLE_BUSINESS: 'text-[#4285F4]',
 } as const;
 
 export const socialBackgroundColors = {
@@ -63,6 +67,7 @@ export const socialBackgroundColors = {
   FARCASTER: 'bg-purple-600',
   PINTEREST: 'bg-red-600',
   BLUESKY: 'bg-sky-500',
+  GOOGLE_BUSINESS: 'bg-[#4285F4]',
 } as const;
 
 export const socialDisplayNames = {
@@ -76,6 +81,7 @@ export const socialDisplayNames = {
   FARCASTER: 'Farcaster',
   PINTEREST: 'Pinterest',
   BLUESKY: 'Bluesky',
+  GOOGLE_BUSINESS: 'Google Business Profile',
 } as const;
 
 export const socialDescriptions = {
@@ -89,7 +95,7 @@ export const socialDescriptions = {
   FARCASTER: 'Connect your Farcaster account',
   PINTEREST: 'Connect your Pinterest account',
   BLUESKY: 'Connect your Bluesky account',
-
+  GOOGLE_BUSINESS: 'Connect a verified business location',
 } as const;
 
 export const sizeClasses = {
