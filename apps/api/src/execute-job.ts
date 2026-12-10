@@ -9,6 +9,7 @@ import {
   JobService,
   LifecycleService,
   lockBillingAccount,
+  lockRecordedBillingAccount,
   MediaService,
   MessagingService,
   QuotaGuard,
@@ -82,7 +83,8 @@ export const executeJob = (
         const mediaId = job.payload.mediaId;
         return yield* sql.withTransaction(
           Effect.gen(function* () {
-            yield* lockBillingAccount({ workspaceId: job.workspaceId });
+            // Reclaiming must still settle storage after the workspace was deleted.
+            yield* lockRecordedBillingAccount(job.workspaceId);
             const referenced = yield* sql<{ exists: boolean }>`SELECT EXISTS(
               SELECT 1 FROM posts p JOIN post_revisions r ON r.post_id = p.id
               WHERE p.workspace_id = ${job.workspaceId} AND p.deleted_at IS NULL
@@ -122,7 +124,7 @@ export const executeJob = (
       case "SweepPendingMedia": {
         yield* sql.withTransaction(
           Effect.gen(function* () {
-            yield* lockBillingAccount({ workspaceId: job.workspaceId });
+            yield* lockRecordedBillingAccount(job.workspaceId);
             const stale = yield* sql<{
               id: string;
             }>`UPDATE media SET deleted_at = now(), status = 'failed'
@@ -222,12 +224,13 @@ export const failJob = (
         Effect.gen(function* () {
           const targets = yield* sql<{ postId: string }>`UPDATE post_targets
           SET status = 'failed', error = ${error}
-          WHERE id = ${targetId} AND status IN ('pending', 'publishing') RETURNING post_id`;
+          WHERE id = ${targetId} AND status IN ('pending', 'publishing')
+            AND superseded_at IS NULL RETURNING post_id`;
           if (targets[0]) {
             const statuses = yield* sql<{
               status: "pending" | "publishing" | "published" | "failed";
             }>`
-            SELECT status FROM post_targets WHERE post_id = ${targets[0].postId}`;
+            SELECT status FROM post_targets WHERE post_id = ${targets[0].postId} AND superseded_at IS NULL`;
             yield* sql`UPDATE posts SET status = ${rollupPostStatus(statuses.map((t) => t.status))}::post_status
             WHERE id = ${targets[0].postId}`;
           }

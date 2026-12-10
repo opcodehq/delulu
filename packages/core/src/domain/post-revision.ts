@@ -24,10 +24,14 @@ export class PostRevision extends Model.Class<PostRevision>("PostRevision")({
   createdAt: Schema.DateTimeUtcFromDate,
 }) {}
 
-/** Only a plan with no external execution or checkpoint can be replaced. */
+/**
+ * Only a plan with no external effect or checkpoint can be replaced: either it
+ * never ran, or every attempt ended in a definite failure that created nothing.
+ */
 export const canReplacePublicationTarget = (target: {
   readonly status: string;
   readonly attempts: number;
+  readonly retrySafe?: boolean;
   readonly providerState: Record<string, unknown>;
   readonly platformPostId?: string | null;
   readonly postedAt?: Date | null;
@@ -35,5 +39,5 @@ export const canReplacePublicationTarget = (target: {
   (target.status === "pending" || target.status === "failed") &&
   target.platformPostId == null &&
   target.postedAt == null &&
-  target.attempts === 0 &&
+  (target.attempts === 0 || target.retrySafe === true) &&
   Object.keys(target.providerState).length === 0;

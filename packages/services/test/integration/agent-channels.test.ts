@@ -1,8 +1,12 @@
+import { ForbiddenError } from "@delulu/contracts";
+import type { AuthContext } from "@delulu/core";
 import { makePostgresTypes } from "@delulu/db/postgres-types";
 import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Layer, Redacted } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect, it } from "vitest";
+import { AgencyService } from "../../src/agency";
+import { AgencyCustomerService } from "../../src/agency-customers";
 import {
   reserveChannelTurn,
   settleChannelTurn,
@@ -13,6 +17,7 @@ import {
   saveInstructionSkill,
 } from "../../src/agent-knowledge";
 import { IdentityService } from "../../src/identity";
+import { VerifiedRecipientService } from "../../src/verified-recipient";
 
 const Pg = PgClient.layer({
   types: makePostgresTypes(),
@@ -23,10 +28,29 @@ const Pg = PgClient.layer({
   transformResultNames: EffectString.snakeToCamel,
   transformJson: false,
 });
+const verified = new Map<string, string>();
+const Recipient = Layer.succeed(
+  VerifiedRecipientService,
+  VerifiedRecipientService.of({
+    requireEmail: (externalId, email) =>
+      verified.get(externalId) === email
+        ? Effect.void
+        : Effect.fail(
+            new ForbiddenError({ message: "Verified recipient required" })
+          ),
+  })
+);
 const App = Layer.mergeAll(
   AgentChannelService.layer,
-  IdentityService.layer
+  IdentityService.layer,
+  AgencyService.layer,
+  AgencyCustomerService.layer.pipe(Layer.provide(Recipient))
 ).pipe(Layer.provideMerge(Pg));
+const session = (userId: AuthContext["userId"]): AuthContext => ({
+  userId,
+  credential: "session",
+  scopes: "full",
+});
 
 it("requires beta membership, connects idempotently, and revokes access without trusting usernames", async () => {
   await Effect.runPromise(
@@ -156,6 +180,73 @@ it("shares admission across channel connections and versions custom skills", asy
           (s) => s.id === edited.id
         )?.instructions
       ).toBe("Use short sentences and concrete examples.");
+    }).pipe(Effect.provide(App))
+  );
+});
+
+it("follows live agency authority for beta workspaces and skill edits", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const identities = yield* IdentityService;
+      const channels = yield* AgentChannelService;
+      const agencies = yield* AgencyService;
+      const customers = yield* AgencyCustomerService;
+      const sql = yield* SqlClient.SqlClient;
+      const owner = yield* identities.resolve({
+        sub: `channel-agency-owner-${crypto.randomUUID()}`,
+      });
+      const clientEmail = `channel-client-${crypto.randomUUID()}@example.test`;
+      const client = yield* identities.resolve({
+        sub: `channel-agency-client-${crypto.randomUUID()}`,
+        email: clientEmail,
+      });
+      verified.set(client.user.externalId, clientEmail);
+      yield* sql`INSERT INTO agent_beta_invites (user_id) VALUES (${client.user.id})`;
+      const auth = session(owner.user.id);
+      const agency = yield* agencies.create(auth, { name: "Channel studio" });
+      const customer = yield* customers.create(auth, agency.id, {
+        name: "Channel customer",
+        idempotencyKey: crypto.randomUUID(),
+        grantCreatorAccess: false,
+      });
+      const invite = yield* customers.invite(auth, agency.id, {
+        email: clientEmail,
+        role: "editor",
+        scope: "all",
+        workspaceIds: [],
+      });
+      const { accessId } = yield* customers.accept(
+        session(client.user.id),
+        invite.token
+      );
+      const listed = () =>
+        channels
+          .eligible(client.user.id)
+          .pipe(Effect.map((rows) => rows.map((w) => w.workspaceId)));
+      const save = () =>
+        saveInstructionSkill(client.user.id, customer.id, {
+          title: `Agency ${crypto.randomUUID()}`,
+          instructions: "Match the brand voice.",
+          enabled: true,
+        }).pipe(Effect.result);
+      expect(yield* listed()).toContain(customer.id);
+      expect((yield* save())._tag).toBe("Success");
+      yield* customers.updateAccess(auth, agency.id, accessId, {
+        role: "viewer",
+        scope: "all",
+        workspaceIds: [],
+      });
+      expect(yield* listed()).toContain(customer.id);
+      const downgraded = yield* save();
+      expect(downgraded._tag).toBe("Failure");
+      yield* customers.revokeAccess(auth, agency.id, accessId);
+      expect(yield* listed()).not.toContain(customer.id);
+      expect(
+        (yield* listInstructionSkills(client.user.id, customer.id).pipe(
+          Effect.result
+        ))._tag
+      ).toBe("Failure");
+      expect((yield* save())._tag).toBe("Failure");
     }).pipe(Effect.provide(App))
   );
 });

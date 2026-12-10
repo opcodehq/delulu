@@ -15,10 +15,11 @@ export const assertReplaceablePlan = Effect.fn("assertReplaceablePlan")(
       id: string;
       status: string;
       attempts: number;
+      retrySafe: boolean;
       providerState: Record<string, unknown>;
       platformPostId: string | null;
       postedAt: Date | null;
-    }>`SELECT id, status, attempts, provider_state, platform_post_id, posted_at FROM post_targets
+    }>`SELECT id, status, attempts, retry_safe, provider_state, platform_post_id, posted_at FROM post_targets
       WHERE post_id = ${postId} AND superseded_at IS NULL ORDER BY id FOR UPDATE`;
     if (targets.some((target) => !canReplacePublicationTarget(target))) {
       return yield* new ConflictError({

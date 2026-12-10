@@ -3,6 +3,8 @@ import { Cause, Effect, Exit, Option } from "effect";
 export interface BoundaryFailure {
   readonly message: string;
   readonly retryable: boolean;
+  /** Proves nothing was created remotely, so a manual retry cannot duplicate it. */
+  readonly retrySafe?: boolean;
 }
 
 export const runEffectExit = <A, E, R>(

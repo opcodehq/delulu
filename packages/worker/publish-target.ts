@@ -162,7 +162,7 @@ const finalizeOutcome = (
           }
         } else {
           yield* sql`UPDATE post_targets SET status = ${outcome.retryable ? "pending" : "failed"}::target_status,
-            error = ${outcome.message}, retry_safe = ${outcome.retryable} WHERE id = ${targetId}`;
+            error = ${outcome.message}, retry_safe = ${outcome.retryable || outcome.retrySafe === true} WHERE id = ${targetId}`;
         }
         const statuses = yield* sql<{
           status: "pending" | "publishing" | "published" | "failed";
@@ -209,10 +209,15 @@ const processProgram = (
     ) {
       return;
     }
+    // Failures before any provider request are definite unless the outcome of
+    // an earlier attempt is unknown.
     const failBeforePublish = (
       messageText: string,
-      expectedAttempts = Number(row.attempts),
-      acquiredLease = false
+      {
+        expectedAttempts = Number(row.attempts),
+        acquiredLease = false,
+        retrySafe = true,
+      } = {}
     ) =>
       sql.withTransaction(
         Effect.gen(function* () {
@@ -225,7 +230,7 @@ const processProgram = (
           }
           const failed = yield* sql<{
             id: string;
-          }>`UPDATE post_targets SET status = 'failed', error = ${messageText}, retry_safe = false
+          }>`UPDATE post_targets SET status = 'failed', error = ${messageText}, retry_safe = ${retrySafe}
             WHERE id = ${targetId} AND revision_id = ${row.revisionId} AND superseded_at IS NULL
               AND attempts = ${expectedAttempts} AND (status = 'pending' OR
                 (status = 'publishing' AND (${acquiredLease} OR updated_at < now() - interval '15 minutes'))) RETURNING id`;
@@ -442,7 +447,8 @@ const processProgram = (
           )
         ) {
           yield* failBeforePublish(
-            "Publication outcome is uncertain. Verify the provider account before retrying to avoid a duplicate."
+            "Publication outcome is uncertain. Verify the provider account before retrying to avoid a duplicate.",
+            { retrySafe: false }
           );
           return null;
         }
@@ -461,11 +467,10 @@ const processProgram = (
       resolveMediaUrls(publishInput)
     ).pipe(Effect.result);
     if (mediaResolution._tag === "Failure") {
-      yield* failBeforePublish(
-        "Unable to resolve authoritative media URLs",
-        acquired,
-        true
-      );
+      yield* failBeforePublish("Unable to resolve authoritative media URLs", {
+        expectedAttempts: acquired,
+        acquiredLease: true,
+      });
       return;
     }
     let outcome =
@@ -505,6 +510,7 @@ const processProgram = (
         outcome = {
           ...outcome,
           retryable: false,
+          retrySafe: false,
           message: `${outcome.message} Publication outcome requires reconciliation before retrying.`,
         };
       }

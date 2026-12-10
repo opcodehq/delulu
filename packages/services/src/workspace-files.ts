@@ -102,9 +102,7 @@ export class WorkspaceFileService extends Context.Service<
       fileId: string,
       userId: UserId
     ) => Effect.Effect<void, ConflictError | NotFoundError | ProductQuotaError>;
-    readonly runDeletionCleanup: (
-      limit: number
-    ) => Effect.Effect<number, ConflictError | ProductQuotaError>;
+    readonly runDeletionCleanup: (limit: number) => Effect.Effect<number>;
   }
 >()("@delulu/services/WorkspaceFileService") {
   static readonly layer = Layer.effect(
@@ -195,7 +193,8 @@ export class WorkspaceFileService extends Context.Service<
                   count: string;
                 }>`SELECT count(*)::text AS count FROM workspace_files
               WHERE workspace_id=${input.workspaceId} AND owner_user_id=${input.userId}
-                AND status='pending' AND deleted_at IS NULL`;
+                AND status='pending' AND deleted_at IS NULL
+                AND upload_expires_at > now()`;
                 if (
                   Number(pending[0]?.count ?? 0) >= MAX_PENDING_UPLOADS_PER_USER
                 ) {
@@ -499,6 +498,24 @@ export class WorkspaceFileService extends Context.Service<
           .pipe(Effect.catchTag("SqlError", Effect.die));
         yield* processDeletion(fileId);
       });
+      const expireUpload = (file: { id: string; workspaceId: string }) =>
+        sql
+          .withTransaction(
+            Effect.gen(function* () {
+              // The workspace may be soft-deleted; its payer still holds the reservation.
+              const account = yield* quota.lockForCleanup(file.workspaceId);
+              const locked = yield* sql<{
+                id: string;
+              }>`SELECT id FROM workspace_files WHERE id = ${file.id} AND status = 'pending' AND deleted_at IS NULL AND upload_expires_at <= now() FOR UPDATE SKIP LOCKED`;
+              if (!locked[0]) {
+                return;
+              }
+              yield* sql`UPDATE workspace_files SET status = 'processing' WHERE id = ${file.id}`;
+              yield* sql`INSERT INTO workspace_file_deletions (file_id, billing_account_id, billing_owner_user_id, reserved_bytes) VALUES (${file.id}, ${account.accountId}, ${account.ownerUserId}, 0) ON CONFLICT (file_id) DO NOTHING`;
+            })
+          )
+          .pipe(Effect.catchTag("SqlError", Effect.die));
+      /** One file's failure is logged and retried later; it never stops the batch. */
       const runDeletionCleanup = Effect.fn(
         "WorkspaceFileService.runDeletionCleanup"
       )(function* (limit: number) {
@@ -510,28 +527,28 @@ export class WorkspaceFileService extends Context.Service<
           Effect.orDie
         );
         for (const file of expired) {
-          yield* sql
-            .withTransaction(
-              Effect.gen(function* () {
-                const account = yield* quota.lock(file.workspaceId);
-                const locked = yield* sql<{
-                  id: string;
-                }>`SELECT id FROM workspace_files WHERE id = ${file.id} AND status = 'pending' AND deleted_at IS NULL AND upload_expires_at <= now() FOR UPDATE SKIP LOCKED`;
-                if (!locked[0]) {
-                  return;
-                }
-                yield* sql`UPDATE workspace_files SET status = 'processing' WHERE id = ${file.id}`;
-                yield* sql`INSERT INTO workspace_file_deletions (file_id, billing_account_id, billing_owner_user_id, reserved_bytes) VALUES (${file.id}, ${account.accountId}, ${account.ownerUserId}, 0) ON CONFLICT (file_id) DO NOTHING`;
-              })
-            )
-            .pipe(Effect.catchTag("SqlError", Effect.die));
+          const result = yield* Effect.exit(expireUpload(file));
+          if (result._tag === "Failure") {
+            yield* Effect.logWarning("Workspace file upload expiry failed", {
+              fileId: file.id,
+              cause: result.cause,
+            });
+          }
         }
         const rows =
           yield* sql<Row>`SELECT file_id FROM workspace_file_deletions
           ORDER BY updated_at LIMIT ${boundedLimit}`.pipe(Effect.orDie);
         let processed = 0;
         for (const row of rows) {
-          if (yield* processDeletion(String(row.fileId))) {
+          const result = yield* Effect.exit(
+            processDeletion(String(row.fileId))
+          );
+          if (result._tag === "Failure") {
+            yield* Effect.logWarning("Workspace file deletion failed", {
+              fileId: String(row.fileId),
+              cause: result.cause,
+            });
+          } else if (result.value) {
             processed += 1;
           }
         }

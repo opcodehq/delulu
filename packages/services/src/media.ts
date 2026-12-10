@@ -459,7 +459,7 @@ export class MediaService extends Context.Service<
         const selected = yield* sql
           .withTransaction(
             Effect.gen(function* () {
-              yield* quota.lock(workspaceId);
+              yield* quota.lockForCleanup(workspaceId);
               const rows = yield* sql<
                 Record<string, unknown>
               >`SELECT * FROM media WHERE id=${mediaId} AND workspace_id=${workspaceId} FOR UPDATE`;
@@ -490,7 +490,7 @@ export class MediaService extends Context.Service<
         yield* sql
           .withTransaction(
             Effect.gen(function* () {
-              const account = yield* quota.lock(workspaceId);
+              const account = yield* quota.lockForCleanup(workspaceId);
               yield* quota.releaseUpload(
                 selected.storageReservationId === null
                   ? null
