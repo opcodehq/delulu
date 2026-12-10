@@ -85,6 +85,8 @@ jobs:
           docker compose logs
           exit 1
       - run: docker compose restart postgres
+      # A restart resets the healthcheck; wait for it before probing the database.
+      - run: docker compose up -d --wait postgres
       - run: docker compose exec -T postgres pg_isready -U delulu -d delulu
       - run: docker compose exec -T postgres pg_dump -U delulu -d delulu -Fc > /tmp/delulu.dump
       - run: docker compose exec -T postgres pg_restore --list < /tmp/delulu.dump
