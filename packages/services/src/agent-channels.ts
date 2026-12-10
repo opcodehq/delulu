@@ -66,7 +66,7 @@ export class AgentChannelService extends Context.Service<
         userId: string
       ) {
         return yield* sql<ChannelWorkspace>`SELECT wm.workspace_id, w.name
-        FROM workspace_members wm JOIN workspaces w ON w.id = wm.workspace_id
+        FROM live_workspace_members wm JOIN workspaces w ON w.id = wm.workspace_id
         JOIN users u ON u.id = wm.user_id
         JOIN agent_beta_invites i ON i.user_id = u.id AND i.revoked_at IS NULL
         WHERE wm.user_id = ${userId} AND w.deleted_at IS NULL

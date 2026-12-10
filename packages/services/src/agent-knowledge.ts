@@ -55,7 +55,7 @@ const requireAccess = Effect.fn("AgentKnowledge.requireAccess")(function* (
   if (write) {
     const sql = yield* SqlClient.SqlClient;
     const rows =
-      yield* sql`SELECT id FROM workspace_members WHERE user_id = ${userId} AND workspace_id = ${workspaceId} AND role IN ('owner','admin','editor')`.pipe(
+      yield* sql`SELECT id FROM live_workspace_members WHERE user_id = ${userId} AND workspace_id = ${workspaceId} AND role IN ('owner','admin','editor')`.pipe(
         Effect.orDie
       );
     if (!rows[0]) {
