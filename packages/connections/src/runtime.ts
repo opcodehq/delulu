@@ -1,5 +1,6 @@
 import { runEffectExit } from "@delulu/core/kernel/boundary";
 import { Effect, type Layer } from "effect";
+import { isDefinitePublishFailure } from "./errors";
 import { getPublisher } from "./publish-registry";
 import type { ConnectionStore } from "./services/connection-store";
 import type {
@@ -11,7 +12,13 @@ import type {
 export type PublishOutcome =
   | { status: "PUBLISHED"; result: PostResult }
   | { status: "CONTINUE"; resumeAt: number }
-  | { status: "FAILED"; message: string; retryable: boolean };
+  | {
+      status: "FAILED";
+      message: string;
+      retryable: boolean;
+      /** A manual retry cannot duplicate a post; see BoundaryFailure. */
+      retrySafe?: boolean;
+    };
 
 /**
  * The single publish boundary for the worker. Runs the publish Effect, provides
@@ -39,6 +46,10 @@ export const runPublish = async (
       mapFailure: (error) => ({
         message: error.message,
         retryable: error.retryable,
+        // Publishers without checkpoints may fail a later thread segment after
+        // earlier ones were created, so only a single segment proves nothing exists.
+        retrySafe:
+          isDefinitePublishFailure(error) && ctx.content.content.length <= 1,
       }),
     }
   );

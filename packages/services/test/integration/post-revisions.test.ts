@@ -151,6 +151,45 @@ describe("immutable social revisions", () => {
     );
   });
 
+  it("lists legacy Pinterest targets with free-text boards so the board can be reselected", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const sql = yield* SqlClient.SqlClient;
+        const posts = yield* PostService;
+        const target = setup.value.targets[0]!;
+        yield* sql`UPDATE connections SET platform = 'PINTEREST' WHERE id = ${target.connectionId}`;
+        const post = yield* posts.create({
+          ...setup,
+          value: {
+            ...setup.value,
+            intent: "draft",
+            targets: [
+              {
+                ...target,
+                settings: { platform: "PINTEREST", values: {} },
+              },
+            ],
+          },
+        });
+        yield* sql`UPDATE post_targets SET settings = ${JSON.stringify({
+          platform: "PINTEREST",
+          values: { boardId: "Recipes" },
+        })}::jsonb WHERE id = ${post.targets[0]!.id}`;
+        const listed = yield* posts.list({
+          workspaceId: setup.workspaceId,
+          limit: 50,
+          offset: 0,
+        });
+        const legacy = listed.data.find((entry) => entry.id === post.id);
+        expect(legacy?.targets[0]?.settings).toEqual({
+          platform: "PINTEREST",
+          values: {},
+        });
+      }).pipe(Effect.provide(App))
+    );
+  });
+
   it("allows an incomplete Pinterest draft but rejects scheduling without an explicit board", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {
@@ -273,6 +312,31 @@ describe("immutable social revisions", () => {
     );
   });
 
+  it("keeps a scheduled post scheduled and re-enqueues its job when a target is rescheduled", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const first = yield* posts.create(setup);
+        const target = first.targets[0]!;
+        const nextRunAt = new Date(Date.now() + 7_200_000).toISOString();
+        const updated = yield* posts.updateTarget({
+          workspaceId: setup.workspaceId,
+          postId: first.id,
+          targetId: target.id,
+          scheduledAt: nextRunAt,
+          actor: setup.actor,
+        });
+        expect(updated.scheduledAt).toBe(nextRunAt);
+        const reloaded = yield* posts.get(setup.workspaceId, first.id);
+        expect(reloaded.status).toBe("scheduled");
+        const latest = prepared.findLast(
+          (intent) => intent.key === `publish-target:${updated.id}`
+        );
+        expect(latest?.job?.runAt).toBe(Date.parse(nextRunAt));
+      }).pipe(Effect.provide(App))
+    );
+  });
   it("protects imported remote receipts even when legacy attempt counters are empty", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {
@@ -441,6 +505,70 @@ describe("immutable social revisions", () => {
     );
   });
 
+  it("retries and replaces definitely failed targets but blocks uncertain outcomes", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const sql = yield* SqlClient.SqlClient;
+        const failTarget = (
+          postId: string,
+          targetId: string,
+          retrySafe: boolean
+        ) =>
+          Effect.gen(function* () {
+            yield* sql`UPDATE post_targets SET status = 'failed', attempts = 1,
+              retry_safe = ${retrySafe}, error = 'Access token expired' WHERE id = ${targetId}`;
+            yield* sql`UPDATE posts SET status = 'failed' WHERE id = ${postId}`;
+          });
+        const expired = yield* posts.create(setup);
+        const expiredTarget = expired.targets[0]!;
+        yield* failTarget(expired.id, expiredTarget.id, true);
+        const retried = yield* posts.retryTarget({
+          workspaceId: setup.workspaceId,
+          postId: expired.id,
+          targetId: expiredTarget.id,
+        });
+        expect(retried.status).toBe("pending");
+        yield* failTarget(expired.id, expiredTarget.id, true);
+        const replaced = yield* posts.update({
+          ...setup,
+          postId: expired.id,
+          value: {
+            ...changed(setup.value, "Fixed content"),
+            intent: "schedule",
+            replaceSelectedRevision: true,
+          },
+        });
+        expect(replaced.status).toBe("scheduled");
+        expect(replaced.targets[0]).toMatchObject({
+          id: expiredTarget.id,
+          status: "pending",
+          error: null,
+        });
+
+        const uncertain = yield* posts.create(setup);
+        const uncertainTarget = uncertain.targets[0]!;
+        yield* failTarget(uncertain.id, uncertainTarget.id, false);
+        const retry = yield* posts
+          .retryTarget({
+            workspaceId: setup.workspaceId,
+            postId: uncertain.id,
+            targetId: uncertainTarget.id,
+          })
+          .pipe(Effect.result);
+        expect(retry._tag).toBe("Failure");
+        const replacement = yield* posts
+          .update({
+            ...setup,
+            postId: uncertain.id,
+            value: { ...setup.value, replaceSelectedRevision: true },
+          })
+          .pipe(Effect.result);
+        expect(replacement._tag).toBe("Failure");
+      }).pipe(Effect.provide(App))
+    );
+  });
   it("reviews the selected snapshot and requires renewed approval on explicit replacement", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {
