@@ -40,6 +40,7 @@ import {
   makeTelegramAdapter,
   TelegramBotApi,
   type TelegramVerifyError,
+  telegramMessageUrl,
   verifyTelegramBot,
   verifyTelegramDestination,
 } from "./channel-telegram";
@@ -904,24 +905,22 @@ export class ChannelMessageService extends Context.Service<
                 Effect.orDie
               );
               const busy = new Set(active.map((row) => row.sendDeliveryId));
+              // Only the sent revision's shape matters (attachment IDs, reply);
+              // media deleted since sending must not block a text edit.
               const sentContent = new Map<string, PreparedChannelMessage>();
               for (const row of sends) {
-                sentContent.set(
-                  row.id,
-                  yield* prepare(
-                    workspaceId,
-                    yield* decode(ChannelMessageContent, row.content)
-                  ).pipe(
-                    // Media deleted since sending cannot block a text edit; compare IDs only.
-                    Effect.catchTag("ValidationError", () =>
-                      Effect.succeed({
-                        formatted: { text: "", spans: [] },
-                        media: [],
-                        replyToMessageId: null,
-                      } as PreparedChannelMessage)
-                    )
-                  )
-                );
+                const sent = yield* decode(ChannelMessageContent, row.content);
+                sentContent.set(row.id, {
+                  formatted: formatChannelText(sent.text, sent.format),
+                  media: sent.media.map((media) => ({
+                    id: media.id,
+                    url: "",
+                    mediaType: "",
+                    mimeType: null,
+                    sizeBytes: 0,
+                  })),
+                  replyToMessageId: sent.replyToMessageId ?? null,
+                });
               }
               yield* destinationIssues(destinations, (row) => {
                 const sent = byDestination.get(row.id);
@@ -1106,8 +1105,8 @@ export class ChannelMessageService extends Context.Service<
                   delivery.remoteMessageIds.length > 0
                     ? delivery.remoteMessageIds
                     : [value.remoteMessageId];
-                const url = destination[0]?.remoteChatId.startsWith("-100")
-                  ? `https://t.me/c/${destination[0].remoteChatId.slice(4)}/${ids[0]}`
+                const url = destination[0]
+                  ? telegramMessageUrl(destination[0].remoteChatId, ids[0]!)
                   : null;
                 yield* sql`UPDATE channel_message_deliveries SET status = 'succeeded', remote_message_ids = ${ids}::text[], remote_url = COALESCE(remote_url, ${url}), error = NULL, resolved_by_user_id = ${auth.userId}, updated_at = now() WHERE id = ${deliveryId}`.pipe(
                   Effect.orDie
