@@ -338,7 +338,9 @@ test("sets up a Shopify destination and sends provider-specific options", async 
   await page
     .getByLabel("Article", { exact: true })
     .selectOption("article_existing");
-  await expect(page.locator('option[value="cms_shop"]').first()).toBeDisabled();
+  await expect(
+    page.locator('option[value="cms_shop"]').first()
+  ).toHaveAttribute("disabled", "");
   const setup = page.getByRole("button", {
     name: "Set up Example Store",
     exact: true,
