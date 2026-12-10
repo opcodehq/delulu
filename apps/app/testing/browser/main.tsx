@@ -15,6 +15,7 @@ import { AnalyticsClient } from "@/features/analytics/analytics-client";
 import { ArticlesClient } from "@/features/articles/articles-client";
 import { FlowBuilder } from "@/features/automations/flow-builder/flow-builder";
 import { CancellationFlow } from "@/features/billing/cancellation-flow";
+import { ChannelMessagesClient } from "@/features/channel-messages/channel-messages-client";
 import ConnectedAccounts from "@/features/connections/connected-accounts";
 import { DashboardClient } from "@/features/dashboard/dashboard-client";
 import { OrganizationSettings } from "@/features/organization/organization-settings";
@@ -119,6 +120,8 @@ function App() {
             ) : route === "/articles" ||
               route === "/articles/wordpress-callback" ? (
               <ArticlesClient />
+            ) : route === "/channel-messages" ? (
+              <ChannelMessagesClient />
             ) : route === "/posts" ? (
               <PostsClient />
             ) : route === "/agency/customers" ? (

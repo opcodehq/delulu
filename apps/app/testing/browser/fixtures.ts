@@ -17,6 +17,10 @@ import {
   type CancellationFixtureConfig,
   createCancellationFixtures,
 } from "./cancellation-fixtures";
+import {
+  type ChannelMessageFixtureConfig,
+  createChannelMessageFixtures,
+} from "./channel-message-fixtures";
 import { FIXTURE_NOW as now } from "./fixture-time";
 import {
   createMediaUploadFixtures,
@@ -295,6 +299,7 @@ export interface FixtureConfig
   extends AgencyCustomerFixtureConfig,
     AgencyFundingFixtureConfig,
     ArticleFixtureConfig,
+    ChannelMessageFixtureConfig,
     MediaUploadFixtureConfig,
     CancellationFixtureConfig {
   pinterestPost?: boolean;
@@ -356,6 +361,7 @@ export function installFixtures() {
   };
   const config = window.fixtureConfig;
   const articleFixture = createArticleFixtures(config);
+  const channelMessageFixture = createChannelMessageFixtures(config);
   const mediaUploadFixture = createMediaUploadFixtures(config);
   const cancellationFixture = createCancellationFixtures(config);
   const agencies = config.agencies ?? [];
@@ -447,6 +453,11 @@ export function installFixtures() {
       method,
       jsonBody(init?.body)
     );
+    const channelMessageResponse = channelMessageFixture(
+      url.pathname,
+      method,
+      jsonBody(init?.body)
+    );
     const agencyFunding = agencyFundingFixture(
       config,
       url.pathname,
@@ -476,6 +487,9 @@ export function installFixtures() {
     } else if (mediaUploadResponse) {
       body = mediaUploadResponse.body;
       status = mediaUploadResponse.status;
+    } else if (channelMessageResponse) {
+      body = channelMessageResponse.body;
+      status = channelMessageResponse.status;
     } else if (articleResponse) {
       body = articleResponse.body;
       status = articleResponse.status;

@@ -9,12 +9,14 @@ const ADMIN_EMAILS = (process.env.NEXT_PUBLIC_ADMIN_EMAILS ?? "")
   .map((email) => email.trim().toLowerCase())
   .filter(Boolean);
 
-type FeatureFlag = "affiliates" | "twitter" | "analytics";
+type FeatureFlag = "affiliates" | "twitter" | "analytics" | "channelMessages";
 
 const FLAG_CONFIG: Record<FeatureFlag, { adminOnly: boolean }> = {
   affiliates: { adminOnly: true },
   twitter: { adminOnly: false },
   analytics: { adminOnly: true },
+  // The server also gates channel messages (DELULU_CHANNEL_MESSAGES_ENABLED).
+  channelMessages: { adminOnly: true },
 };
 
 export function useFeatureFlag(flag: FeatureFlag): boolean {
