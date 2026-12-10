@@ -34,3 +34,13 @@ The guarded media upload protocol requires declared byte sizes and returned sign
 headers. Release the coordinated frontend and client versions before enforcing the
 new server command. Missing sizes return 422 with an update/refresh instruction;
 old pending uploads must be restarted. Ready legacy assets remain readable.
+
+Google Business Profile publishing reuses `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`
+and needs `GOOGLE_BUSINESS_CALLBACK_URL` (`/v1/connections/callback/google_business`)
+registered as an authorized redirect URI. The Cloud project must have the Business
+Profile APIs (Account Management, Business Information, and the v4 My Business API
+for local posts) enabled and approved through Google's Business Profile API access
+request; an unapproved project has a 0 QPM quota and connections fail with
+`google_business_api_unavailable`. The OAuth consent screen requests
+`https://www.googleapis.com/auth/business.manage`. The app's connect option stays
+admin-only (`googleBusiness` feature flag) until that approval is in place.
