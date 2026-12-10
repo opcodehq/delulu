@@ -30,6 +30,13 @@ are deployed and verified together. It defaults to false. Self-hosted deployment
 retain their existing article availability. Enabling this flag does not bypass
 workspace authorization, funded account entitlement or account quota checks.
 
+Channel messages (Telegram channels, groups and forum topics) are opt-in on hosted
+deployments: `DELULU_CHANNEL_MESSAGES_ENABLED=true` enables the channel-message and
+channel-connection routes once migration `0045_channel_messages` is deployed. It
+defaults to false; self-hosted deployments have it available, as with articles.
+Customers connect their own Telegram bot token (stored with `ENCRYPTION_SECRET`);
+the platform `TELEGRAM_BOT_TOKEN` used by the agent is not used for publishing.
+
 The guarded media upload protocol requires declared byte sizes and returned signed
 headers. Release the coordinated frontend and client versions before enforcing the
 new server command. Missing sizes return 422 with an update/refresh instruction;
