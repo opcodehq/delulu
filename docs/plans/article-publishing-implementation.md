@@ -22,6 +22,20 @@ WordPress.com authorization uses a fixed provider origin and a configured applic
 
 The provider scopes include posts, media and user information for the permission probe. The [official OAuth documentation](https://developer.wordpress.com/docs/api/oauth2/) describes the authorization-code exchange and available scopes. Self-hosted credential behavior follows the [REST authentication documentation](https://developer.wordpress.org/rest-api/using-the-rest-api/authentication/); article mapping follows the [posts reference](https://developer.wordpress.org/rest-api/reference/posts/).
 
+## Shopify, Wix and Webflow destinations
+
+The same tables, lifecycle, feature flag, workspace authorization and quota checks serve all providers. Provider behavior sits behind one small seam (`packages/services/src/article-destination.ts`): each client module exports `publish`, `verify`, `validate` and remote-ID normalization, while the article service owns storage, selection, scheduling, outcome persistence and reconciliation. Requests go only to `*.myshopify.com`, `www.wixapis.com` and `api.webflow.com` through a shared transport with bounded responses, no redirects and fixed, credential-free messages. A confirmed 4xx rejection is retryable; network loss, 5xx, unreadable receipts and partial GraphQL data are `unknown` and are never resent automatically. Credentials are encrypted with the existing token cipher. All scheduling is local dispatch; provider-native scheduling is not used so one publication never has two schedulers.
+
+| Provider | Connection and setup | Create / update | Uncertain outcome |
+| --- | --- | --- | --- |
+| Shopify (Admin GraphQL `2026-10`) | Shop OAuth with HMAC-verified, provider- and workspace-bound state; expiring offline token rotated under a row lock; choose blog and default author | `articleCreate`/`articleUpdate`: title, rendered body, summary, author, handle, tags, featured image and alt, draft vs published | Reconcile by article ID: title, visible body text and visibility must match |
+| Wix (Blog v3) | External app install; `signedInstance` verified with the app secret; per-call instance tokens; choose a site member as author | Draft created and checkpointed before a separate publish, so draft and live post IDs are both kept and a retry publishes the same draft; Ricos content, excerpt, slug, hero image; explicit `UPDATE` vs `UPDATE_PUBLISH` | Reconcile by draft post ID: title, rich text and status |
+| Webflow (Data API v2) | OAuth; a multi-site grant waits encrypted on the single-use state until one site is chosen; explicit collection field mapping (body rich text, optional summary and image) validated against the schema and required fields | Staged draft item vs live item; updates address the same collection and item; invalid files fail instead of being skipped | Reconcile by item ID against the staged or live item |
+
+Provider limits are checked at selection and again before execution: Wix rejects inline code (Ricos has no equivalent) and titles over 200 characters, Webflow rejects code blocks (its rich text drops them), Shopify limits titles to 255 characters. Changing a Webflow collection is refused once items exist in the previous one.
+
+Not yet implemented: remote delete/unpublish, Wix categories/tags and SEO fields, Webflow reference fields and locales, Shopify metafields, provider media upload (images are referenced by public workspace URLs), provider-native scheduling. Live installation and publishing against real provider accounts have not run; unit tests use recorded responses.
+
 ## Deferred release gates
 
 Hosted article creation and CMS/publication mutations are explicitly gated until the account quota integration covers authored articles and canonical CMS connections. An active personal subscription alone does not bypass this gate. Community installations can use the implemented flow. The gate must open only after shared monthly-content and account-capacity accounting has acceptance evidence.
