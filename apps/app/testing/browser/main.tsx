@@ -1,3 +1,4 @@
+import { GoogleBusinessLocationSelect } from "@/app/google-business-location-select/google-business-location-select";
 /// <reference types="vite/client" />
 
 import { lazy, Suspense } from "react";
@@ -79,6 +80,8 @@ function App() {
           <PublicBrandPreview key={route} slug={route.slice(3)} />
         ) : route.startsWith("/share/") ? (
           <SharedPostPage token={route.slice("/share/".length)} />
+        ) : route === "/google-business-location-select" ? (
+          <GoogleBusinessLocationSelect />
         ) : route === "/linkedin-account-select" ? (
           <LinkedInAccountSelect />
         ) : route === "/extension-auth-success" ? (
