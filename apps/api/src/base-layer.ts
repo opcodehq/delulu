@@ -32,6 +32,8 @@ import {
   ClerkAdminService,
   ClerkSyncService,
   ClerkTokenVerifier,
+  CmsAppConfig,
+  CmsHttp,
   ConnectionStateService,
   ConnectionsService,
   DeploymentConfig,
@@ -183,6 +185,25 @@ export const makeBaseLayer = (
         clientId: env.WORDPRESS_COM_CLIENT_ID ?? "",
         clientSecret: env.WORDPRESS_COM_CLIENT_SECRET ?? "",
         redirectUri: env.WORDPRESS_COM_REDIRECT_URI ?? "",
+      }),
+      CmsHttp.layer,
+      Layer.succeed(CmsAppConfig, {
+        shopify: {
+          clientId: env.SHOPIFY_CLIENT_ID ?? "",
+          clientSecret: env.SHOPIFY_CLIENT_SECRET ?? "",
+          redirectUri: env.SHOPIFY_REDIRECT_URI ?? "",
+        },
+        wix: {
+          appId: env.WIX_APP_ID ?? "",
+          appSecret: env.WIX_APP_SECRET ?? "",
+          redirectUri: env.WIX_REDIRECT_URI ?? "",
+          shareUrlId: env.WIX_SHARE_URL_ID ?? "",
+        },
+        webflow: {
+          clientId: env.WEBFLOW_CLIENT_ID ?? "",
+          clientSecret: env.WEBFLOW_CLIENT_SECRET ?? "",
+          redirectUri: env.WEBFLOW_REDIRECT_URI ?? "",
+        },
       }),
     ])
   );

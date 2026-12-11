@@ -2,6 +2,7 @@
 
 import { runEffect, workspaceKeys } from "@delulu/client";
 import type {
+  ArticlePublicationOptions,
   ArticleView,
   CmsConnectionView,
 } from "@delulu/core/domain/article";
@@ -22,14 +23,18 @@ import { useWorkspaceSelection } from "@/shell/providers/workspace";
 import { useResourceAtom, useResourceRegistry } from "@/shell/state/resources";
 import { usePermissions } from "@/shell/use-permissions";
 import { ArticlePreview } from "./article-preview";
+import {
+  AuthorizationCallback,
+  ConnectProviders,
+  DestinationSetup,
+  defaultOptions,
+  errorMessage as message,
+  PublicationOptionsFields,
+  providerLabel,
+  remoteIdLabel,
+  selectClass,
+} from "./destinations";
 import { DocumentEditor } from "./document-editor";
-
-const message = (cause: unknown) =>
-  cause instanceof Error
-    ? cause.message
-    : "The request failed. Please try again.";
-const selectClass =
-  "min-h-11 w-full rounded-md border bg-background px-3 text-sm";
 export function ArticlesClient() {
   const { workspaceId } = useWorkspaceSelection();
   return (
@@ -77,6 +82,7 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [remoteId, setRemoteId] = useState("");
+  const [settingUp, setSettingUp] = useState<string | null>(null);
   const oauthHandled = useRef(false);
   const refresh = () =>
     registry.invalidateResources({
@@ -124,8 +130,17 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
     media.data?.data.filter(
       (item) => item.mediaType === "image" && item.status === "ready"
     ) ?? [];
+  const connectionById = new Map(
+    (connections.data?.data ?? []).map((connection) => [
+      connection.id,
+      connection,
+    ])
+  );
   return (
     <div className="space-y-6">
+      {permissions.canManageSocials && (
+        <AuthorizationCallback workspaceId={workspaceId} />
+      )}
       {error && (
         <p className="text-destructive" role="alert">
           {error}
@@ -301,10 +316,24 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
                           className="block space-y-1"
                           htmlFor={`${publication.id}-remote`}
                         >
-                          <span className="text-sm">WordPress post ID</span>
+                          <span className="text-sm">
+                            {
+                              remoteIdLabel[
+                                connectionById.get(publication.connectionId)
+                                  ?.provider ?? "wordpress_self_hosted"
+                              ]
+                            }
+                          </span>
                           <Input
                             id={`${publication.id}-remote`}
-                            inputMode="numeric"
+                            inputMode={
+                              (
+                                connectionById.get(publication.connectionId)
+                                  ?.provider ?? "wordpress_self_hosted"
+                              ).startsWith("wordpress")
+                                ? "numeric"
+                                : "text"
+                            }
                             onChange={(event) =>
                               setRemoteId(event.target.value)
                             }
@@ -344,12 +373,12 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
       {permissions.canViewAccounts && (
         <Card>
           <CardHeader>
-            <CardTitle>WordPress sites</CardTitle>
+            <CardTitle>Publishing destinations</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             {connections.error ? (
               <div role="alert">
-                <p>Could not load WordPress sites.</p>
+                <p>Could not load publishing destinations.</p>
                 <Button
                   className="min-h-11"
                   onClick={() => connections.refetch()}
@@ -360,37 +389,77 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
               </div>
             ) : (
               connections.data?.data.map((connection) => (
-                <div
-                  className="flex flex-wrap items-center justify-between gap-3"
-                  key={connection.id}
-                >
-                  <p>
-                    {connection.name} · {connection.siteUrl}
-                    {!connection.canPublish && " · Drafts only"}
-                  </p>
-                  {permissions.canManageSocials && (
-                    <Button
-                      className="min-h-11"
-                      disabled={busy}
-                      onClick={() =>
-                        perform(async () => {
-                          await runEffect(
-                            client.cmsConnections.disconnect({
-                              params: { workspaceId, id: connection.id },
+                <div className="space-y-3" key={connection.id}>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p>
+                        {providerLabel[connection.provider]} · {connection.name}{" "}
+                        · {connection.siteUrl}
+                        {!connection.canPublish && " · Drafts only"}
+                      </p>
+                      {connection.destination && (
+                        <p className="text-muted-foreground text-sm">
+                          {connection.destination}
+                        </p>
+                      )}
+                      {!connection.ready && (
+                        <p className="text-sm">
+                          Needs setup before articles can be sent.
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {permissions.canManageSocials &&
+                        !connection.provider.startsWith("wordpress") && (
+                          <Button
+                            className="min-h-11"
+                            disabled={busy}
+                            onClick={() =>
+                              setSettingUp(
+                                settingUp === connection.id
+                                  ? null
+                                  : connection.id
+                              )
+                            }
+                            variant="outline"
+                          >
+                            {connection.ready
+                              ? `Change ${connection.name} destination`
+                              : `Set up ${connection.name}`}
+                          </Button>
+                        )}
+                      {permissions.canManageSocials && (
+                        <Button
+                          className="min-h-11"
+                          disabled={busy}
+                          onClick={() =>
+                            perform(async () => {
+                              await runEffect(
+                                client.cmsConnections.disconnect({
+                                  params: { workspaceId, id: connection.id },
+                                })
+                              );
+                              await registry.invalidateResources({
+                                queryKey: workspaceKeys.resource(
+                                  workspaceId,
+                                  "cms-connections"
+                                ),
+                              });
                             })
-                          );
-                          await registry.invalidateResources({
-                            queryKey: workspaceKeys.resource(
-                              workspaceId,
-                              "cms-connections"
-                            ),
-                          });
-                        })
-                      }
-                      variant="outline"
-                    >
-                      Disconnect {connection.name}
-                    </Button>
+                          }
+                          variant="outline"
+                        >
+                          Disconnect {connection.name}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  {settingUp === connection.id && (
+                    <DestinationSetup
+                      connection={connection}
+                      onDone={() => setSettingUp(null)}
+                      workspaceId={workspaceId}
+                    />
                   )}
                 </div>
               ))
@@ -431,6 +500,10 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
                     Self-hosted site connections are unavailable on this server.
                   </p>
                 )}
+                <ConnectProviders
+                  available={connections.data.providers}
+                  workspaceId={workspaceId}
+                />
               </>
             )}
           </CardContent>
@@ -467,9 +540,13 @@ function ArticleEditor({
       },
     }
   );
-  const [destination, setDestination] = useState(connections[0]?.id ?? "");
-  const [status, setStatus] = useState<"draft" | "publish" | "private">(
-    "draft"
+  const readyConnections = connections.filter((connection) => connection.ready);
+  const [destination, setDestination] = useState(readyConnections[0]?.id ?? "");
+  const destinationProvider = connections.find(
+    (connection) => connection.id === destination
+  )?.provider;
+  const [options, setOptions] = useState<ArticlePublicationOptions>(() =>
+    defaultOptions(destinationProvider)
   );
   const [operation, setOperation] = useState<"create" | "update">("create");
   const [schedule, setSchedule] = useState("");
@@ -515,7 +592,7 @@ function ArticleEditor({
             expectedVersion: article.draftVersion,
             connectionId: destination,
             operation,
-            options: { status },
+            options,
             ...(schedule
               ? { scheduledAt: new Date(schedule).toISOString() }
               : {}),
@@ -587,7 +664,7 @@ function ArticleEditor({
         {article && canPublish && (
           <fieldset className="space-y-3 rounded-md border p-4" disabled={busy}>
             <legend className="px-1 font-medium text-sm">
-              Select saved revision for WordPress
+              Select saved revision for publishing
             </legend>
             <label className="block space-y-1">
               <span className="text-sm">Destination site</span>
@@ -596,14 +673,26 @@ function ArticleEditor({
                 className={selectClass}
                 onChange={(event) => {
                   setDestination(event.target.value);
+                  setOptions(
+                    defaultOptions(
+                      connections.find(
+                        (connection) => connection.id === event.target.value
+                      )?.provider
+                    )
+                  );
                   publicationKey.current = crypto.randomUUID();
                 }}
                 value={destination}
               >
                 <option value="">Choose a site</option>
                 {connections.map((connection) => (
-                  <option key={connection.id} value={connection.id}>
-                    {connection.name}
+                  <option
+                    disabled={!connection.ready}
+                    key={connection.id}
+                    value={connection.id}
+                  >
+                    {providerLabel[connection.provider]} · {connection.name}
+                    {connection.ready ? "" : " (needs setup)"}
                   </option>
                 ))}
               </select>
@@ -623,22 +712,15 @@ function ArticleEditor({
                 <option value="update">Update existing post</option>
               </select>
             </label>
-            <label className="block space-y-1">
-              <span className="text-sm">WordPress status</span>
-              <select
-                aria-label="WordPress status"
-                className={selectClass}
-                onChange={(event) => {
-                  setStatus(event.target.value as typeof status);
-                  publicationKey.current = crypto.randomUUID();
-                }}
-                value={status}
-              >
-                <option value="draft">Draft</option>
-                <option value="publish">Published</option>
-                <option value="private">Private</option>
-              </select>
-            </label>
+            <PublicationOptionsFields
+              images={images}
+              onChange={(next) => {
+                setOptions(next);
+                publicationKey.current = crypto.randomUUID();
+              }}
+              provider={destinationProvider}
+              value={options}
+            />
             <label className="block space-y-1" htmlFor={`${prefix}-schedule`}>
               <span className="text-sm">Schedule (optional)</span>
               <Input
