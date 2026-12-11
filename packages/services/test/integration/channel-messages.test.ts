@@ -1,0 +1,853 @@
+import type { TelegramRequestShape } from "@delulu/communication-telegram";
+import {
+  type AuthContext,
+  MediaId,
+  MemberId,
+  makeId,
+  makeTokenCipher,
+  TokenCipher,
+} from "@delulu/core";
+import type { ChannelMessageContent } from "@delulu/core/domain/content";
+import { makePostgresTypes } from "@delulu/db/postgres-types";
+import { PgClient } from "@effect/sql-pg";
+import { Effect, String as EffectString, Layer, Redacted } from "effect";
+import { SqlClient } from "effect/sql";
+import { describe, expect, it } from "vitest";
+import { AuthorizationService } from "../../src/authorization";
+import {
+  ChannelMessageService,
+  ChannelMessagingConfig,
+} from "../../src/channel-messages";
+import { TelegramApiError, TelegramBotApi } from "../../src/channel-telegram";
+import { DeploymentConfig } from "../../src/deployment";
+import { EntitlementPolicy } from "../../src/entitlements";
+import { IdentityService } from "../../src/identity";
+import { type JobIntent, JobTransport } from "../../src/job-transport";
+import { JobService } from "../../src/jobs";
+import { MembershipService } from "../../src/membership";
+import { QuotaGuard } from "../../src/quota";
+import { PooledQuotaReservations } from "../../src/quota-reservations";
+import { WorkspaceAccessService } from "../../src/workspace-access";
+import { provisionPaidSubscription } from "./paid-subscription";
+import { productTestAuthConfig } from "./product-policy";
+
+const PRIVATE_LINK = /^https:\/\/t\.me\/c\/1234567890\/\d+$/;
+const BOT_TOKEN = "987654:AAH-integration_secret_token_value";
+const Pg = PgClient.layer({
+  types: makePostgresTypes(),
+  url: Redacted.make(
+    process.env.DATABASE_URL ?? "postgres://delulu:delulu@localhost:5432/delulu"
+  ),
+  transformQueryNames: EffectString.camelToSnake,
+  transformResultNames: EffectString.snakeToCamel,
+  transformJson: false,
+});
+const session = (userId: AuthContext["userId"]): AuthContext => ({
+  userId,
+  credential: "session",
+  scopes: "full",
+});
+const content = (
+  text = "**Launch** is live",
+  overrides: Partial<typeof ChannelMessageContent.Type> = {}
+): typeof ChannelMessageContent.Type => ({
+  text,
+  format: "markdown",
+  media: [],
+  ...overrides,
+});
+
+type Responder = (
+  call: TelegramRequestShape
+) => Effect.Effect<unknown, TelegramApiError> | undefined;
+
+let nextMessageId = 100;
+const defaultReply = (call: TelegramRequestShape) => {
+  switch (call.method) {
+    case "getMe":
+      return Effect.succeed({
+        id: 987_654,
+        is_bot: true,
+        username: "launch_bot",
+      });
+    case "getChat":
+      return Effect.succeed(
+        call.body.chat_id === "@privatechat"
+          ? { id: 55, type: "private" }
+          : { id: -1_001_234_567_890, type: "channel", title: "Launch news" }
+      );
+    case "getChatMember":
+      return Effect.succeed({
+        status: "administrator",
+        can_post_messages: true,
+      });
+    case "sendMediaGroup":
+      return Effect.succeed([
+        { message_id: nextMessageId++ },
+        { message_id: nextMessageId++ },
+      ]);
+    case "editMessageText":
+    case "editMessageCaption":
+      return Effect.succeed(true);
+    default:
+      return Effect.succeed({ message_id: nextMessageId++ });
+  }
+};
+
+const harness = (
+  respond: Responder = () => undefined,
+  mode: "self_hosted" | "hosted" = "self_hosted",
+  hostedEnabled = false
+) => {
+  const deployment = DeploymentConfig.layer({
+    mode,
+    registrationEnabled: true,
+    version: "test",
+    communityApiRatePerMinute: 100,
+  });
+  const policy = EntitlementPolicy.layer.pipe(Layer.provide(deployment));
+  const access = WorkspaceAccessService.layer.pipe(
+    Layer.provide([MembershipService.layer, AuthorizationService.layer, policy])
+  );
+  const calls: { token: string; call: TelegramRequestShape }[] = [];
+  const prepared: JobIntent[] = [];
+  const transport = Layer.succeed(
+    JobTransport,
+    JobTransport.of({
+      prepare: async (intent) => {
+        prepared.push(intent);
+      },
+    })
+  );
+  const telegram = Layer.succeed(
+    TelegramBotApi,
+    TelegramBotApi.of({
+      request: (token, call) => {
+        calls.push({ token, call });
+        return respond(call) ?? defaultReply(call);
+      },
+    })
+  );
+  const Jobs = JobService.layer.pipe(Layer.provide(transport));
+  const Reservations = PooledQuotaReservations.layer.pipe(
+    Layer.provide([productTestAuthConfig, Jobs])
+  );
+  const Quota = QuotaGuard.layer.pipe(
+    Layer.provide([policy, productTestAuthConfig, Reservations])
+  );
+  const Service = ChannelMessageService.layer.pipe(
+    Layer.provide([
+      access,
+      Layer.succeed(ChannelMessagingConfig, { enabled: hostedEnabled }),
+      Quota,
+      policy,
+      telegram,
+      Jobs,
+      Layer.succeed(
+        TokenCipher,
+        TokenCipher.of(makeTokenCipher("channel-test-secret"))
+      ),
+    ])
+  );
+  const app = Layer.mergeAll(Service, IdentityService.layer).pipe(
+    Layer.provideMerge(Pg)
+  );
+  const sends = () =>
+    calls.filter(({ call }) => call.method.startsWith("send"));
+  return {
+    calls,
+    sends,
+    prepared,
+    run: <A, E>(
+      effect: Effect.Effect<
+        A,
+        E,
+        ChannelMessageService | IdentityService | SqlClient.SqlClient
+      >
+    ) => Effect.runPromise(effect.pipe(Effect.provide(app))),
+  };
+};
+
+const fixture = Effect.gen(function* () {
+  const identity = yield* IdentityService;
+  const owner = yield* identity.resolve({ sub: crypto.randomUUID() });
+  const workspaceId = owner.personalWorkspace!.id;
+  const auth = session(owner.user.id);
+  const service = yield* ChannelMessageService;
+  const connection = yield* service.connectTelegram(auth, workspaceId, {
+    botToken: BOT_TOKEN,
+  });
+  const destination = yield* service.addDestination(
+    auth,
+    workspaceId,
+    connection.id,
+    { chatId: "@launchnews" }
+  );
+  const message = yield* service.create(auth, workspaceId, {
+    content: content(),
+    idempotencyKey: crypto.randomUUID(),
+  });
+  return { auth, workspaceId, connection, destination, message, service };
+});
+const sendCommand = (destinationIds: string[], expectedVersion = 1) => ({
+  expectedVersion,
+  destinationIds,
+  options: { disableLinkPreview: true, silent: true },
+  idempotencyKey: crypto.randomUUID(),
+});
+const addMember = Effect.fn("test.addMember")(function* (
+  workspaceId: string,
+  role: "approver" | "viewer" | "editor"
+) {
+  const identity = yield* IdentityService;
+  const user = yield* identity.resolve({ sub: crypto.randomUUID() });
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO workspace_members(id,workspace_id,user_id,role) VALUES(${makeId(MemberId)},${workspaceId},${user.user.id},${role})`;
+  return session(user.user.id);
+});
+
+describe("channel message delivery", () => {
+  it("stays unavailable on hosted deployments unless explicitly enabled", async () => {
+    const h = harness(undefined, "hosted");
+    await h.run(
+      Effect.gen(function* () {
+        const owner = yield* (yield* IdentityService).resolve({
+          sub: crypto.randomUUID(),
+        });
+        yield* provisionPaidSubscription(owner.user.id);
+        const auth = session(owner.user.id);
+        const service = yield* ChannelMessageService;
+        const workspaceId = owner.personalWorkspace!.id;
+        expect(yield* service.destinations(auth, workspaceId)).toMatchObject({
+          available: false,
+          unavailableReason: expect.any(String),
+        });
+        const denied = yield* service
+          .connectTelegram(auth, workspaceId, { botToken: BOT_TOKEN })
+          .pipe(Effect.flip);
+        expect(denied._tag).toBe("ForbiddenError");
+        expect(h.calls).toHaveLength(0);
+      })
+    );
+  });
+
+  it("verifies bot post permission when adding a destination and stores the token encrypted", async () => {
+    const h = harness((call) =>
+      call.method === "getChatMember" && call.body.chat_id === -100_999
+        ? Effect.succeed({ status: "administrator", can_post_messages: false })
+        : call.method === "getChat" && call.body.chat_id === "@readonly"
+          ? Effect.succeed({
+              id: -100_999,
+              type: "channel",
+              title: "Read only",
+            })
+          : undefined
+    );
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        expect(f.destination).toMatchObject({
+          kind: "channel",
+          remoteChatId: "-1001234567890",
+          title: "Launch news",
+        });
+        const noPost = yield* f.service
+          .addDestination(f.auth, f.workspaceId, f.connection.id, {
+            chatId: "@readonly",
+          })
+          .pipe(Effect.flip);
+        expect(noPost._tag).toBe("ValidationError");
+        expect(noPost.message).toContain("permission to post");
+        const privateChat = yield* f.service
+          .addDestination(f.auth, f.workspaceId, f.connection.id, {
+            chatId: "@privatechat",
+          })
+          .pipe(Effect.flip);
+        expect(privateChat._tag).toBe("ValidationError");
+        const sql = yield* SqlClient.SqlClient;
+        const rows = yield* sql<{
+          encryptedCredentials: string;
+        }>`SELECT encrypted_credentials FROM channel_connections WHERE id = ${f.connection.id}`;
+        expect(rows[0]!.encryptedCredentials).not.toContain("secret_token");
+        expect(JSON.stringify(f.connection)).not.toContain("secret_token");
+      })
+    );
+  });
+
+  it("denies sending to approvers, viewers and editors while editors may draft", async () => {
+    const h = harness();
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        for (const role of ["approver", "viewer", "editor"] as const) {
+          const member = yield* addMember(f.workspaceId, role);
+          const denied = yield* f.service
+            .send(
+              member,
+              f.workspaceId,
+              f.message.id,
+              sendCommand([f.destination.id])
+            )
+            .pipe(Effect.flip);
+          expect(denied._tag).toBe("ForbiddenError");
+          if (role === "editor") {
+            const draft = yield* f.service.create(member, f.workspaceId, {
+              content: content("Editor draft"),
+              idempotencyKey: crypto.randomUUID(),
+            });
+            expect(draft.draftVersion).toBe(1);
+          }
+        }
+        expect(h.sends()).toHaveLength(0);
+        expect(
+          h.prepared.filter(
+            (intent) => intent.job?.payload._tag === "PublishChannelMessage"
+          )
+        ).toHaveLength(0);
+      })
+    );
+  });
+
+  it("sends the immutable selected revision with Telegram entities and options", async () => {
+    const h = harness();
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const command = sendCommand([f.destination.id]);
+        const sent = yield* f.service.send(
+          f.auth,
+          f.workspaceId,
+          f.message.id,
+          command
+        );
+        const replayed = yield* f.service.send(
+          f.auth,
+          f.workspaceId,
+          f.message.id,
+          command
+        );
+        expect(replayed.data.map((d) => d.id)).toEqual(
+          sent.data.map((d) => d.id)
+        );
+        const reused = yield* f.service
+          .send(f.auth, f.workspaceId, f.message.id, {
+            ...command,
+            options: {},
+          })
+          .pipe(Effect.flip);
+        expect(reused._tag).toBe("ConflictError");
+        yield* f.service.save(f.auth, f.workspaceId, f.message.id, {
+          expectedVersion: 1,
+          content: content("Later draft"),
+        });
+        yield* f.service.executeDelivery(f.workspaceId, sent.data[0]!.id);
+        expect(h.sends()).toHaveLength(1);
+        expect(h.sends()[0]!.token).toBe(BOT_TOKEN);
+        expect(h.sends()[0]!.call).toEqual({
+          method: "sendMessage",
+          body: {
+            chat_id: -1_001_234_567_890,
+            disable_notification: true,
+            text: "Launch is live",
+            entities: [{ type: "bold", offset: 0, length: 6 }],
+            link_preview_options: { is_disabled: true },
+          },
+        });
+        const view = yield* f.service.get(f.auth, f.workspaceId, f.message.id);
+        expect(view.deliveries[0]).toMatchObject({
+          status: "succeeded",
+          revisionNumber: 1,
+          remoteUrl: expect.stringMatching(PRIVATE_LINK),
+        });
+        const again = yield* f.service
+          .send(
+            f.auth,
+            f.workspaceId,
+            f.message.id,
+            sendCommand([f.destination.id], 2)
+          )
+          .pipe(Effect.flip);
+        expect(again._tag).toBe("ConflictError");
+        expect(
+          h.prepared.filter(
+            (intent) => intent.job?.payload._tag === "PublishChannelMessage"
+          )
+        ).toHaveLength(1);
+      })
+    );
+  });
+
+  it("waits for the scheduled time, can cancel before start and never sends a cancelled delivery", async () => {
+    const h = harness();
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const at = new Date(Date.now() + 60 * 60 * 1000);
+        const scheduled = yield* f.service.send(
+          f.auth,
+          f.workspaceId,
+          f.message.id,
+          {
+            ...sendCommand([f.destination.id]),
+            scheduledAt: at.toISOString(),
+          }
+        );
+        expect(
+          yield* f.service.executeDelivery(f.workspaceId, scheduled.data[0]!.id)
+        ).toBe(at.getTime());
+        expect(h.sends()).toHaveLength(0);
+        const cancelled = yield* f.service.cancel(
+          f.auth,
+          f.workspaceId,
+          f.message.id,
+          scheduled.data[0]!.id
+        );
+        expect(cancelled.status).toBe("cancelled");
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE channel_message_deliveries SET status = 'cancelled' WHERE id = ${scheduled.data[0]!.id}`;
+        expect(
+          yield* f.service.executeDelivery(f.workspaceId, scheduled.data[0]!.id)
+        ).toBeNull();
+        expect(h.sends()).toHaveLength(0);
+        const past = yield* f.service
+          .send(f.auth, f.workspaceId, f.message.id, {
+            ...sendCommand([f.destination.id]),
+            scheduledAt: new Date(Date.now() - 1000).toISOString(),
+          })
+          .pipe(Effect.flip);
+        expect(past._tag).toBe("ValidationError");
+      })
+    );
+  });
+
+  it("marks a crash after the provider call unknown and never sends twice", async () => {
+    let crash = true;
+    const h = harness((call) => {
+      if (call.method === "sendMessage" && crash) {
+        crash = false;
+        // Telegram applied the send, then this process died before recording it.
+        return Effect.die(new Error("worker evicted"));
+      }
+      return undefined;
+    });
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const sent = yield* f.service.send(
+          f.auth,
+          f.workspaceId,
+          f.message.id,
+          sendCommand([f.destination.id])
+        );
+        const id = sent.data[0]!.id;
+        const crashed = yield* f.service
+          .executeDelivery(f.workspaceId, id)
+          .pipe(Effect.exit);
+        expect(crashed._tag).toBe("Failure");
+        const sql = yield* SqlClient.SqlClient;
+        const running = yield* sql<{
+          status: string;
+        }>`SELECT status FROM channel_message_deliveries WHERE id = ${id}`;
+        expect(running[0]!.status).toBe("running");
+        expect(yield* f.service.executeDelivery(f.workspaceId, id)).toBeNull();
+        expect(h.sends()).toHaveLength(1);
+        const view = yield* f.service.get(f.auth, f.workspaceId, f.message.id);
+        expect(view.deliveries[0]!.status).toBe("unknown");
+        const retry = yield* f.service
+          .retry(f.auth, f.workspaceId, f.message.id, id)
+          .pipe(Effect.flip);
+        expect(retry._tag).toBe("ConflictError");
+        const resend = yield* f.service
+          .send(
+            f.auth,
+            f.workspaceId,
+            f.message.id,
+            sendCommand([f.destination.id])
+          )
+          .pipe(Effect.flip);
+        expect(resend._tag).toBe("ConflictError");
+        expect(yield* f.service.executeDelivery(f.workspaceId, id)).toBeNull();
+        expect(h.sends()).toHaveLength(1);
+        const resolved = yield* f.service.resolve(
+          f.auth,
+          f.workspaceId,
+          f.message.id,
+          id,
+          {
+            outcome: "sent",
+            remoteMessageId: "4242",
+          }
+        );
+        expect(resolved).toMatchObject({
+          status: "succeeded",
+          remoteMessageIds: ["4242"],
+          remoteUrl: "https://t.me/c/1234567890/4242",
+        });
+      })
+    );
+  });
+
+  it("treats a timeout as unknown and a stale running claim as unknown", async () => {
+    const h = harness((call) =>
+      call.method === "sendMessage"
+        ? Effect.fail(
+            new TelegramApiError({
+              status: 0,
+              delivery: "unknown",
+              reason: "timeout",
+            })
+          )
+        : undefined
+    );
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const sent = yield* f.service.send(
+          f.auth,
+          f.workspaceId,
+          f.message.id,
+          sendCommand([f.destination.id])
+        );
+        yield* f.service.executeDelivery(f.workspaceId, sent.data[0]!.id);
+        const view = yield* f.service.get(f.auth, f.workspaceId, f.message.id);
+        expect(view.deliveries[0]).toMatchObject({
+          status: "unknown",
+          error: expect.stringContaining("did not confirm"),
+        });
+        const other = yield* f.service.create(f.auth, f.workspaceId, {
+          content: content("Other"),
+          idempotencyKey: crypto.randomUUID(),
+        });
+        const stale = yield* f.service.send(
+          f.auth,
+          f.workspaceId,
+          other.id,
+          sendCommand([f.destination.id])
+        );
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE channel_message_deliveries SET status = 'running', updated_at = now() - interval '5 minutes' WHERE id = ${stale.data[0]!.id}`;
+        expect(
+          (yield* f.service.get(f.auth, f.workspaceId, other.id)).deliveries[0]!
+            .status
+        ).toBe("unknown");
+      })
+    );
+  });
+
+  it("allows a retry only after a definite failure and then sends exactly once", async () => {
+    let reject = true;
+    const h = harness((call) => {
+      if (call.method === "sendMessage" && reject) {
+        reject = false;
+        return Effect.fail(
+          new TelegramApiError({
+            status: 403,
+            delivery: "not_sent",
+            reason: "rejected",
+            description: "Forbidden: bot is not a member of the channel chat",
+          })
+        );
+      }
+      return undefined;
+    });
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const sent = yield* f.service.send(
+          f.auth,
+          f.workspaceId,
+          f.message.id,
+          sendCommand([f.destination.id])
+        );
+        const id = sent.data[0]!.id;
+        yield* f.service.executeDelivery(f.workspaceId, id);
+        const failed = (yield* f.service.get(
+          f.auth,
+          f.workspaceId,
+          f.message.id
+        )).deliveries[0]!;
+        expect(failed).toMatchObject({
+          status: "failed",
+          error: expect.stringContaining("Nothing was sent"),
+        });
+        expect(failed.error).not.toContain("secret_token");
+        const retried = yield* f.service.retry(
+          f.auth,
+          f.workspaceId,
+          f.message.id,
+          id
+        );
+        expect(retried.status).toBe("queued");
+        yield* f.service.executeDelivery(f.workspaceId, id);
+        expect(h.sends()).toHaveLength(2);
+        expect(
+          (yield* f.service.get(f.auth, f.workspaceId, f.message.id))
+            .deliveries[0]!.status
+        ).toBe("succeeded");
+        expect(
+          h.prepared.filter(
+            (intent) => intent.job?.payload._tag === "PublishChannelMessage"
+          )
+        ).toHaveLength(2);
+      })
+    );
+  });
+
+  it("requeues a definite rate limit without sending twice", async () => {
+    let limited = true;
+    const h = harness((call) => {
+      if (call.method === "sendMessage" && limited) {
+        limited = false;
+        return Effect.fail(
+          new TelegramApiError({
+            status: 429,
+            delivery: "not_sent",
+            reason: "rate_limited",
+            retryAfterMs: 3000,
+          })
+        );
+      }
+      return undefined;
+    });
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const sent = yield* f.service.send(
+          f.auth,
+          f.workspaceId,
+          f.message.id,
+          sendCommand([f.destination.id])
+        );
+        const next = yield* f.service.executeDelivery(
+          f.workspaceId,
+          sent.data[0]!.id
+        );
+        expect(next).toBeGreaterThan(Date.now());
+        expect(
+          (yield* f.service.get(f.auth, f.workspaceId, f.message.id))
+            .deliveries[0]!.status
+        ).toBe("queued");
+        yield* f.service.executeDelivery(f.workspaceId, sent.data[0]!.id);
+        expect(h.sends()).toHaveLength(2);
+        expect(
+          (yield* f.service.get(f.auth, f.workspaceId, f.message.id))
+            .deliveries[0]!.status
+        ).toBe("succeeded");
+      })
+    );
+  });
+
+  it("sends albums to several destinations, validates limits per destination and edits captions explicitly", async () => {
+    const h = harness((call) =>
+      call.method === "getChat" && call.body.chat_id === "@launchgroup"
+        ? Effect.succeed({
+            id: -1_005_555,
+            type: "supergroup",
+            title: "Launch group",
+            is_forum: true,
+          })
+        : call.method === "getChatMember" && call.body.chat_id === -1_005_555
+          ? Effect.succeed({ status: "member" })
+          : undefined
+    );
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const topic = yield* f.service.addDestination(
+          f.auth,
+          f.workspaceId,
+          f.connection.id,
+          {
+            chatId: "@launchgroup",
+            threadId: 7,
+          }
+        );
+        expect(topic).toMatchObject({ kind: "topic", remoteThreadId: "7" });
+        const sql = yield* SqlClient.SqlClient;
+        const media = [makeId(MediaId), makeId(MediaId)];
+        for (const [index, id] of media.entries()) {
+          yield* sql`INSERT INTO media (id, workspace_id, bucket_key, url, media_type, mime_type, size_bytes, status) VALUES (${id}, ${f.workspaceId}, ${`k/${id}`}, ${`https://cdn.example.com/${id}`}, ${index === 0 ? "image" : "video"}, ${index === 0 ? "image/jpeg" : "video/mp4"}, 1000, 'ready')`;
+        }
+        const long = yield* f.service.create(f.auth, f.workspaceId, {
+          content: content("x".repeat(1100), { media: [{ id: media[0]! }] }),
+          idempotencyKey: crypto.randomUUID(),
+        });
+        const tooLong = yield* f.service
+          .send(f.auth, f.workspaceId, long.id, sendCommand([f.destination.id]))
+          .pipe(Effect.flip);
+        expect(tooLong._tag).toBe("ValidationError");
+        expect(tooLong.message).toContain("1024");
+        const album = yield* f.service.create(f.auth, f.workspaceId, {
+          content: content("*Album*", { media: media.map((id) => ({ id })) }),
+          idempotencyKey: crypto.randomUUID(),
+        });
+        const sent = yield* f.service.send(
+          f.auth,
+          f.workspaceId,
+          album.id,
+          sendCommand([f.destination.id, topic.id])
+        );
+        expect(sent.data).toHaveLength(2);
+        for (const delivery of sent.data) {
+          yield* f.service.executeDelivery(f.workspaceId, delivery.id);
+        }
+        const groupCall = h
+          .sends()
+          .find(({ call }) => call.body.message_thread_id === 7)!.call;
+        expect(groupCall).toMatchObject({
+          method: "sendMediaGroup",
+          body: {
+            chat_id: -1_005_555,
+            message_thread_id: 7,
+            media: [
+              {
+                type: "photo",
+                media: `https://cdn.example.com/${media[0]}`,
+                caption: "Album",
+                caption_entities: [{ type: "italic", offset: 0, length: 5 }],
+              },
+              { type: "video", media: `https://cdn.example.com/${media[1]}` },
+            ],
+          },
+        });
+        const sentView = yield* f.service.get(f.auth, f.workspaceId, album.id);
+        expect(
+          sentView.deliveries.every(
+            (d) => d.status === "succeeded" && d.remoteMessageIds.length === 2
+          )
+        ).toBe(true);
+        const unchanged = yield* f.service
+          .edit(f.auth, f.workspaceId, album.id, {
+            expectedVersion: 1,
+            destinationIds: [f.destination.id],
+            idempotencyKey: crypto.randomUUID(),
+          })
+          .pipe(Effect.flip);
+        expect(unchanged._tag).toBe("ValidationError");
+        const mediaChange = yield* f.service.save(
+          f.auth,
+          f.workspaceId,
+          album.id,
+          {
+            expectedVersion: 1,
+            content: content("Album", { media: [{ id: media[0]! }] }),
+          }
+        );
+        const rejected = yield* f.service
+          .edit(f.auth, f.workspaceId, album.id, {
+            expectedVersion: mediaChange.draftVersion,
+            destinationIds: [f.destination.id],
+            idempotencyKey: crypto.randomUUID(),
+          })
+          .pipe(Effect.flip);
+        expect(rejected.message).toContain("text only");
+        const captionChange = yield* f.service.save(
+          f.auth,
+          f.workspaceId,
+          album.id,
+          {
+            expectedVersion: mediaChange.draftVersion,
+            content: content("Updated **album**", {
+              media: media.map((id) => ({ id })),
+            }),
+          }
+        );
+        const edits = yield* f.service.edit(f.auth, f.workspaceId, album.id, {
+          expectedVersion: captionChange.draftVersion,
+          destinationIds: [f.destination.id],
+          idempotencyKey: crypto.randomUUID(),
+        });
+        yield* f.service.executeDelivery(f.workspaceId, edits.data[0]!.id);
+        const editCall = h.calls.find(
+          ({ call }) => call.method === "editMessageCaption"
+        )!.call;
+        const original = sentView.deliveries.find(
+          (d) => d.destinationId === f.destination.id
+        )!;
+        expect(editCall.body).toEqual({
+          chat_id: -1_001_234_567_890,
+          message_id: Number(original.remoteMessageIds[0]),
+          caption: "Updated album",
+          caption_entities: [{ type: "bold", offset: 8, length: 5 }],
+        });
+        const final = yield* f.service.get(f.auth, f.workspaceId, album.id);
+        expect(
+          final.deliveries.find((d) => d.operation === "edit")
+        ).toMatchObject({ status: "succeeded", sendDeliveryId: original.id });
+        expect(h.sends()).toHaveLength(2);
+      })
+    );
+  });
+
+  it("charges one monthly post per message, counts destinations as connected accounts and enforces the limit", async () => {
+    const h = harness(undefined, "hosted", true);
+    await h.run(
+      Effect.gen(function* () {
+        const owner = yield* (yield* IdentityService).resolve({
+          sub: crypto.randomUUID(),
+        });
+        yield* provisionPaidSubscription(owner.user.id, "ECHO");
+        const auth = session(owner.user.id);
+        const workspaceId = owner.personalWorkspace!.id;
+        const service = yield* ChannelMessageService;
+        const sql = yield* SqlClient.SqlClient;
+        const usage = () =>
+          sql<{
+            posts: string;
+            connections: string;
+          }>`SELECT monthly_posts::text AS posts, social_accounts::text AS connections FROM subscriptions WHERE billing_owner_user_id = ${owner.user.id}`.pipe(
+            Effect.map((rows) => rows[0])
+          );
+        const connection = yield* service.connectTelegram(auth, workspaceId, {
+          botToken: BOT_TOKEN,
+        });
+        expect((yield* usage())!.connections).toBe("0");
+        const destination = yield* service.addDestination(
+          auth,
+          workspaceId,
+          connection.id,
+          { chatId: "@launchnews" }
+        );
+        yield* service.addDestination(auth, workspaceId, connection.id, {
+          chatId: "@launchnews",
+        });
+        expect((yield* usage())!.connections).toBe("1");
+        yield* sql`UPDATE subscriptions SET monthly_posts = 149 WHERE billing_owner_user_id = ${owner.user.id}`;
+        const key = crypto.randomUUID();
+        const created = yield* Effect.all(
+          Array.from({ length: 4 }, () =>
+            service.create(auth, workspaceId, {
+              content: content(),
+              idempotencyKey: key,
+            })
+          ),
+          { concurrency: "unbounded" }
+        );
+        expect(new Set(created.map((message) => message.id)).size).toBe(1);
+        yield* service.save(auth, workspaceId, created[0]!.id, {
+          expectedVersion: 1,
+          content: content("Edited"),
+        });
+        const over = yield* service
+          .create(auth, workspaceId, {
+            content: content(),
+            idempotencyKey: crypto.randomUUID(),
+          })
+          .pipe(Effect.flip);
+        expect(over._tag).toBe("QuotaExceededError");
+        expect((yield* usage())!.posts).toBe("150");
+        yield* service.removeDestination(auth, workspaceId, destination.id);
+        expect((yield* usage())!.connections).toBe("0");
+        const gone = yield* service
+          .send(
+            auth,
+            workspaceId,
+            created[0]!.id,
+            sendCommand([destination.id], 2)
+          )
+          .pipe(Effect.flip);
+        expect(gone._tag).toBe("ValidationError");
+      })
+    );
+  });
+});

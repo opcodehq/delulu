@@ -1,62 +1,48 @@
-const BOT_TOKEN_PATTERN = /^\d+:[A-Za-z0-9_-]+$/;
+import { type TelegramMethod, telegramRequest } from "./bot-api";
 
+export {
+  buildTelegramEdit,
+  buildTelegramSend,
+  isTelegramNotModified,
+  redactTelegramSecrets,
+  TELEGRAM_BOT_TOKEN_PATTERN,
+  type TelegramAttachment,
+  type TelegramEditInput,
+  type TelegramEntity,
+  type TelegramFailure,
+  type TelegramMethod,
+  type TelegramRequestShape,
+  type TelegramResult,
+  type TelegramSendInput,
+  telegramMessageIds,
+  telegramRequest,
+} from "./bot-api";
 export { downloadTelegramFile } from "./media";
 export type { TelegramMedia } from "./updates";
 export { decodeTelegramUpdate, splitTelegramText } from "./updates";
-/** Never expose request URLs containing tokens in errors. */
+/**
+ * Conversation-facing call shape: status 0 means no usable Telegram answer.
+ * Publishing code uses `telegramRequest`, which also classifies delivery.
+ */
 export async function telegramCall<T>(
   token: string,
-  method:
-    | "sendMessage"
-    | "sendChatAction"
-    | "setWebhook"
-    | "getWebhookInfo"
-    | "getMe"
-    | "answerCallbackQuery"
-    | "setMyCommands"
-    | "getFile"
-    | "sendDocument"
-    | "editMessageReplyMarkup",
+  method: TelegramMethod,
   body: Record<string, unknown> = {},
   timeoutMs = 15_000
 ): Promise<
   { ok: true; result: T } | { ok: false; status: number; retryAfterMs?: number }
 > {
-  if (!BOT_TOKEN_PATTERN.test(token)) {
-    return { ok: false, status: 401 };
+  const result = await telegramRequest<T>(token, method, body, timeoutMs);
+  if (result.ok) {
+    return result;
   }
-  try {
-    const response = await fetch(
-      `https://api.telegram.org/bot${token}/${method}`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs),
-      }
-    );
-    const data = (await response.json()) as {
-      ok?: boolean;
-      result: T;
-      error_code?: number;
-      parameters?: { retry_after?: number };
-    };
-    if (!response.ok || data.ok !== true) {
-      return {
-        ok: false,
-        ...(typeof data.parameters?.retry_after === "number" &&
-        Number.isFinite(data.parameters.retry_after) &&
-        data.parameters.retry_after >= 0
-          ? { retryAfterMs: Math.ceil(data.parameters.retry_after * 1000) }
-          : {}),
-        status:
-          response.status === 200 ? (data.error_code ?? 502) : response.status,
-      };
-    }
-    return { ok: true, result: data.result };
-  } catch {
-    return { ok: false, status: 0 };
-  }
+  return {
+    ok: false,
+    status: result.status,
+    ...(result.retryAfterMs === undefined
+      ? {}
+      : { retryAfterMs: result.retryAfterMs }),
+  };
 }
 
 export function decodeTelegramMessage(

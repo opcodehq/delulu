@@ -1675,6 +1675,9 @@ importers:
       '@delulu/analytics':
         specifier: workspace:*
         version: link:../analytics
+      '@delulu/communication-telegram':
+        specifier: workspace:*
+        version: link:../communication-telegram
       '@delulu/connections':
         specifier: workspace:*
         version: link:../connections

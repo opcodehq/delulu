@@ -67,3 +67,21 @@ These support provider-contract research; implementation must pin exact operatio
 - Articles: [WordPress posts](https://developer.wordpress.org/rest-api/reference/posts/), [Shopify article creation](https://shopify.dev/docs/api/admin-graphql/latest/mutations/articleCreate), [Wix drafts](https://dev.wix.com/docs/api-reference/business-solutions/blog/draft-posts/create-draft-post), [Webflow staged CMS items](https://developers.webflow.com/data/reference/cms/collection-items/staged-items/create-item).
 
 Next contract review must resolve which advanced fields/operations are launch promises, which need provider-access proof and which remain unavailable. The accepted provider list does not automatically approve every speculative advanced field above.
+
+## Channel messaging implementation status (2026-12-10)
+
+Channel messages are their own content kind ([service](../../packages/services/src/channel-messages.ts), migration `0045_channel_messages`): draft, immutable revision, then one delivery row per destination and operation. Hosted deployments keep the routes off unless `DELULU_CHANNEL_MESSAGES_ENABLED=true`. Only owners and administrators send or edit (the same `publishDirect` rule as articles); the post review flow is bound to `post_reviews` and post content fingerprints, so it is not applied to channel messages yet.
+
+Delivery outcomes: the `running` intent is committed before each single provider write. A delivery found `running` again (crash, eviction, stale for two minutes) becomes `unknown` and is never repeated automatically. `failed` always means the provider definitely did not apply the operation; only that state can be retried. A definite rate limit is re-queued automatically up to three attempts. Unknown outcomes are resolved by an operator ("applied" with the message ID, or "not applied", which allows a retry).
+
+| PV11 Telegram operation | Eligibility | Notes |
+| --- | --- | --- |
+| Create/publish text, photo, MP4 video, PDF/ZIP/GIF document, album (2–10) | supported (fixture-verified) | Media is fetched by Telegram from the public media URL: photos ≤5 MB, other files ≤20 MB. Albums cannot mix documents with photos/videos. Caption ≤1024 with attachments, text ≤4096. Formatting is sent as entities, not parse mode. |
+| Options: link preview off, silent, forum topic, reply to a sent channel message | supported (fixture-verified) | Reply resolves to the referenced message's confirmed remote ID per destination. |
+| Destination verification | supported | `getChat` + `getChatMember`: channel requires administrator with `can_post_messages`; groups require permission to send. Private chats are rejected. |
+| Update | supported for text/caption | Explicit edit operation; attachment or reply changes are rejected rather than resent. |
+| Scheduling | `local_dispatch` | Durable job runtime; cancel before start. |
+| Delete, buttons, native scheduling | unsupported in this release | Not implemented. |
+| Reconcile uncertain outcome | operator resolution | The Bot API has no read-back of a sent message. |
+
+PV12 Discord and PV13 Slack are not implemented. Each would add a `ChannelProvider` literal, a migration extending the `channel_connections.provider` check, its own connect flow (bot installation or webhook; Slack workspace installation and channel membership) and one `ChannelDeliveryAdapter` ([interface](../../packages/services/src/channel-delivery.ts)) whose send and edit are each exactly one provider write. Slack file upload v2 is a three-step flow (get upload URL, upload, complete with channel share), so its intent recording must cover the completion call that posts the message.
