@@ -337,6 +337,7 @@ export interface FixtureConfig
   latency?: number;
   failures?: Record<string, number>;
   workspaceLatency?: Record<string, number>;
+  holdAgencyCheckout?: boolean;
   totalPosts?: Record<string, number>;
   /** Writes made through the automation editor, newest last. */
   automationWrites?: { method: string; body: unknown }[];
@@ -403,6 +404,17 @@ export function installFixtures() {
     };
     requests.push(entry);
     pending++;
+    if (
+      config.holdAgencyCheckout &&
+      url.pathname.startsWith("/v1/agency-billing/") &&
+      url.pathname.endsWith("/checkout")
+    ) {
+      await new Promise<void>((resolve) =>
+        window.addEventListener("fixture:release-checkout", () => resolve(), {
+          once: true,
+        })
+      );
+    }
     await new Promise((resolve) =>
       setTimeout(
         resolve,
