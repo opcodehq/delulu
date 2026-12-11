@@ -14,23 +14,72 @@ import {
 import {
   ArticleCreate,
   ArticlePublicationCommand,
+  type ArticlePublicationOptions,
   type ArticlePublicationView,
   ArticleSave,
   type ArticleView,
+  CmsAuthorizationCallback,
+  type CmsAuthorizationProvider,
+  CmsAuthorizationStart,
   type CmsConnectionView,
+  type CmsDestinationChoices,
+  CmsDestinationInput,
+  type CmsProvider,
   WordPressConnect,
 } from "@delulu/core/domain/article";
 import { ArticleContent, ContentUrl } from "@delulu/core/domain/content";
 import { renderArticleHtml } from "@delulu/core/domain/content-renderer";
 import { Context, DateTime, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
+import type {
+  ArticleDestination,
+  DestinationConnection,
+  DestinationContent,
+} from "./article-destination";
+import { CmsHttp, CmsRequestError, normalizeShopDomain } from "./cms-http";
 import { EntitlementPolicy } from "./entitlements";
 import { JobService } from "./jobs";
 import { type ProductQuotaError, QuotaGuard } from "./quota";
 import {
+  exchangeShopifyCode,
+  makeShopifyDestination,
+  refreshShopifyToken,
+  type ShopifyAppConfig,
+  ShopifyCredential,
+  ShopifySettings,
+  shopifyAuthorizeUrl,
+  shopifyBlog,
+  shopifyBlogs,
+  shopifyNeedsRefresh,
+  shopifyShop,
+  verifyShopifyCallback,
+} from "./shopify-articles";
+import {
+  exchangeWebflowCode,
+  makeWebflowDestination,
+  mapWebflowFields,
+  type WebflowAppConfig,
+  WebflowSettings,
+  webflowAuthorizeUrl,
+  webflowCollection,
+  webflowCollections,
+  webflowSites,
+} from "./webflow-cms";
+import {
+  makeWixDestination,
+  verifyWixSignedInstance,
+  type WixAppConfig,
+  WixSettings,
+  wixAccessToken,
+  wixInstallUrl,
+  wixInstance,
+  wixMember,
+  wixMembers,
+} from "./wix-blog";
+import { makeWordPressDestination } from "./wordpress-articles";
+import {
   normalizeWordPressSiteUrl,
   WordPressHttp,
-  WordPressRequestError,
   wordpressJson,
 } from "./wordpress-http";
 import { WorkspaceAccessService } from "./workspace-access";
@@ -46,13 +95,14 @@ type Command = typeof ArticlePublicationCommand.Type;
 interface ConnectionRow {
   id: string;
   workspaceId: string;
-  provider: "wordpress_self_hosted" | "wordpress_com";
+  provider: CmsProvider;
   name: string;
   siteUrl: string;
   siteId: string | null;
   encryptedCredentials: string;
   cipherVersion: "v1";
   canPublish: boolean;
+  settings: unknown;
   connectedAt: Date;
   disconnectedAt: Date | null;
 }
@@ -73,22 +123,59 @@ type PublicationRow = Omit<ArticlePublicationView, "scheduledAt"> & {
 const UserCapabilities = Schema.Struct({
   capabilities: Schema.Record(Schema.String, Schema.Boolean),
 });
-const Receipt = Schema.Struct({
-  id: Schema.Number.check(
-    Schema.isInt(),
-    Schema.isGreaterThan(0),
-    Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER)
-  ),
-  link: Schema.optional(ContentUrl),
-  status: Schema.String,
-});
 const OAuthToken = Schema.Struct({
   access_token: Schema.String,
   blog_id: Schema.Union([Schema.String, Schema.Number]),
   blog_url: ContentUrl,
 });
-const remoteIdPattern = /^[1-9]\d*$/;
 const trailingSlashPattern = /\/$/;
+const providerLabels: Record<CmsProvider, string> = {
+  wordpress_self_hosted: "WordPress",
+  wordpress_com: "WordPress",
+  shopify: "Shopify",
+  wix: "Wix",
+  webflow: "Webflow",
+};
+const decodeSettings = <S extends Schema.Decoder<unknown, never>>(
+  schema: S,
+  value: unknown
+): S["Type"] | null => {
+  try {
+    return Schema.decodeUnknownSync(schema)(value);
+  } catch {
+    return null;
+  }
+};
+/** Human summary of the selected blog/author/collection, or null when setup is incomplete. */
+const destinationSummary = (row: ConnectionRow): string | null => {
+  switch (row.provider) {
+    case "shopify": {
+      const settings = decodeSettings(ShopifySettings, row.settings);
+      return settings ? `${settings.blogTitle} · ${settings.authorName}` : null;
+    }
+    case "wix": {
+      const settings = decodeSettings(WixSettings, row.settings);
+      return settings ? `Author: ${settings.memberName}` : null;
+    }
+    case "webflow": {
+      const settings = decodeSettings(WebflowSettings, row.settings);
+      return settings ? `Collection: ${settings.collectionName}` : null;
+    }
+    default:
+      return null;
+  }
+};
+const parseShopifyCredential = (value: string) => {
+  try {
+    return Schema.decodeUnknownSync(ShopifyCredential)(JSON.parse(value));
+  } catch {
+    return null;
+  }
+};
+const isReady = (row: ConnectionRow) =>
+  row.provider === "wordpress_self_hosted" ||
+  row.provider === "wordpress_com" ||
+  destinationSummary(row) !== null;
 const publicConnection = (row: ConnectionRow): CmsConnectionView => ({
   id: row.id,
   workspaceId: row.workspaceId,
@@ -96,8 +183,16 @@ const publicConnection = (row: ConnectionRow): CmsConnectionView => ({
   name: row.name,
   siteUrl: row.siteUrl,
   canPublish: row.canPublish,
+  destination: destinationSummary(row),
+  ready: isReady(row),
   connectedAt: row.connectedAt.toISOString(),
 });
+const optionsProvider = (options: ArticlePublicationOptions) =>
+  "provider" in options ? options.provider : "wordpress";
+const connectionFamily = (provider: CmsProvider) =>
+  provider === "wordpress_self_hosted" || provider === "wordpress_com"
+    ? "wordpress"
+    : provider;
 const publicPublication = (row: PublicationRow): ArticlePublicationView => ({
   id: row.id,
   articleId: row.articleId,
@@ -110,17 +205,17 @@ const publicPublication = (row: PublicationRow): ArticlePublicationView => ({
   scheduledAt: row.scheduledAt.toISOString(),
   remoteId: row.remoteId,
   remoteUrl: row.remoteUrl,
+  remoteLiveId: row.remoteLiveId ?? null,
   error: row.error,
 });
 const invalid = (message: string, path = "article") =>
   new ValidationError({ message, issues: [{ path, message }] });
 const conflict = (message: string) =>
   new ConflictError({ resource: "article", message });
-const unavailable = () =>
+const unavailable = (provider: CmsProvider = "wordpress_self_hosted") =>
   new ProviderUnavailableError({
-    provider: "wordpress",
-    message:
-      "WordPress connection failed. Check the site and account permissions.",
+    provider: connectionFamily(provider),
+    message: `${providerLabels[provider]} connection failed. Check the site and account permissions.`,
     retryable: false,
   });
 const decode = <S extends Schema.Decoder<unknown, never>>(
@@ -136,6 +231,11 @@ const decodeProvider = <S extends Schema.Decoder<unknown, never>>(
 ) =>
   Schema.decodeUnknownEffect(schema)(value).pipe(
     Effect.mapError(() => unavailable())
+  );
+const notConfigured = (provider: CmsProvider) =>
+  invalid(
+    `${providerLabels[provider]} authorization is not configured on this installation`,
+    "connection"
   );
 const hash = (value: string) =>
   Effect.promise(async () => {
@@ -164,6 +264,19 @@ export const ArticlePublishingConfig = Context.Reference<{
   readonly enabled: boolean;
 }>("@delulu/services/ArticlePublishingConfig", {
   defaultValue: () => ({ enabled: false }),
+});
+
+/** Provider application credentials. A provider with any empty value is unavailable. */
+export const CmsAppConfig = Context.Reference<{
+  readonly shopify: ShopifyAppConfig;
+  readonly wix: WixAppConfig;
+  readonly webflow: WebflowAppConfig;
+}>("@delulu/services/CmsAppConfig", {
+  defaultValue: () => ({
+    shopify: { clientId: "", clientSecret: "", redirectUri: "" },
+    wix: { appId: "", appSecret: "", redirectUri: "", shareUrlId: "" },
+    webflow: { clientId: "", clientSecret: "", redirectUri: "" },
+  }),
 });
 
 export const WordPressOAuthConfig = Context.Reference<{
@@ -230,6 +343,7 @@ export class ArticleService extends Context.Service<
         data: readonly CmsConnectionView[];
         wordpressComAvailable: boolean;
         selfHostedAvailable: boolean;
+        providers: Record<CmsAuthorizationProvider, boolean>;
         unavailableReason: string | null;
       },
       ArticleQuotaError
@@ -253,6 +367,36 @@ export class ArticleService extends Context.Service<
       workspaceId: string,
       input: { state: string; code: string }
     ) => Effect.Effect<CmsConnectionView, ArticleQuotaError>;
+    readonly beginAuthorization: (
+      auth: AuthContext,
+      workspaceId: string,
+      provider: CmsAuthorizationProvider,
+      input: typeof CmsAuthorizationStart.Type
+    ) => Effect.Effect<{ url: string }, ArticleQuotaError>;
+    readonly completeAuthorization: (
+      auth: AuthContext,
+      workspaceId: string,
+      provider: CmsAuthorizationProvider,
+      input: typeof CmsAuthorizationCallback.Type
+    ) => Effect.Effect<
+      {
+        connection: CmsConnectionView | null;
+        sites: readonly { id: string; name: string }[];
+      },
+      ArticleQuotaError
+    >;
+    readonly destinationChoices: (
+      auth: AuthContext,
+      workspaceId: string,
+      id: string,
+      query: { collectionId?: string | undefined }
+    ) => Effect.Effect<CmsDestinationChoices, ArticleQuotaError>;
+    readonly configureDestination: (
+      auth: AuthContext,
+      workspaceId: string,
+      id: string,
+      input: CmsDestinationInput
+    ) => Effect.Effect<CmsConnectionView, ArticleQuotaError>;
     readonly executePublication: (
       workspaceId: string,
       publicationId: string
@@ -266,6 +410,7 @@ export class ArticleService extends Context.Service<
       const access = yield* WorkspaceAccessService;
       const cipher = yield* TokenCipher;
       const http = yield* WordPressHttp;
+      const cmsHttp = yield* CmsHttp;
       const jobs = yield* JobService;
       const quota = yield* QuotaGuard;
       const entitlements = yield* EntitlementPolicy;
@@ -276,6 +421,30 @@ export class ArticleService extends Context.Service<
       const oauthAvailable = Boolean(
         oauth.clientId && oauth.clientSecret && oauth.redirectUri
       );
+      const apps = yield* CmsAppConfig;
+      const providerAvailable: Record<CmsAuthorizationProvider, boolean> = {
+        shopify: Boolean(
+          apps.shopify.clientId &&
+            apps.shopify.clientSecret &&
+            apps.shopify.redirectUri
+        ),
+        wix: Boolean(
+          apps.wix.appId && apps.wix.appSecret && apps.wix.redirectUri
+        ),
+        webflow: Boolean(
+          apps.webflow.clientId &&
+            apps.webflow.clientSecret &&
+            apps.webflow.redirectUri
+        ),
+      };
+      const destinations = {
+        wordpress: makeWordPressDestination(http),
+        shopify: makeShopifyDestination(cmsHttp),
+        wix: makeWixDestination(cmsHttp, apps.wix),
+        webflow: makeWebflowDestination(cmsHttp),
+      } satisfies Record<string, ArticleDestination>;
+      const destinationOf = (provider: CmsProvider): ArticleDestination =>
+        destinations[connectionFamily(provider)];
       const requireCmsEnabled = () =>
         publishingEnabled
           ? Effect.void
@@ -306,7 +475,8 @@ export class ArticleService extends Context.Service<
       });
       const assetUrls = Effect.fn("ArticleService.assetUrls")(function* (
         workspaceId: string,
-        content: typeof ArticleContent.Type
+        content: typeof ArticleContent.Type,
+        featuredMediaId?: string
       ) {
         const assets = new Map<string, string>();
         if (
@@ -329,7 +499,12 @@ export class ArticleService extends Context.Service<
             );
           }
         }
-        const ids = [...new Set(imageBlocks.map((block) => block.media.id))];
+        const ids = [
+          ...new Set([
+            ...imageBlocks.map((block): string => block.media.id),
+            ...(featuredMediaId === undefined ? [] : [featuredMediaId]),
+          ]),
+        ];
         if (ids.length === 0) {
           return assets;
         }
@@ -404,32 +579,135 @@ export class ArticleService extends Context.Service<
         }
         return rows[0];
       });
-      const storeConnection = Effect.fn("ArticleService.storeConnection")(
+      /** Decrypts a connection credential, rotating an expiring Shopify token under a row lock. */
+      const credentialFor = Effect.fn("ArticleService.credentialFor")(
+        function* (row: ConnectionRow) {
+          const reconnect = () =>
+            invalid(
+              `Reconnect the ${providerLabels[row.provider]} connection`,
+              "connection"
+            );
+          const current = yield* cipher
+            .decrypt({
+              ciphertext: row.encryptedCredentials,
+              cipherVersion: row.cipherVersion,
+            })
+            .pipe(Effect.mapError(reconnect));
+          if (row.provider !== "shopify") {
+            return current;
+          }
+          const now = DateTime.toEpochMillis(yield* DateTime.now);
+          const parsed = parseShopifyCredential(current);
+          if (!parsed) {
+            return yield* reconnect();
+          }
+          if (!shopifyNeedsRefresh(parsed, now)) {
+            return current;
+          }
+          // Shopify rotates the refresh token on every refresh, so only one
+          // refresh per connection may run at a time.
+          return yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                const rows = yield* sql<{
+                  encryptedCredentials: string;
+                  cipherVersion: "v1";
+                }>`SELECT encrypted_credentials, cipher_version FROM cms_connections WHERE id = ${row.id} AND disconnected_at IS NULL FOR UPDATE`.pipe(
+                  Effect.orDie
+                );
+                if (!rows[0]) {
+                  return yield* reconnect();
+                }
+                const latest = yield* cipher
+                  .decrypt({
+                    ciphertext: rows[0].encryptedCredentials,
+                    cipherVersion: rows[0].cipherVersion,
+                  })
+                  .pipe(Effect.mapError(reconnect));
+                const latestParsed = parseShopifyCredential(latest);
+                if (!latestParsed) {
+                  return yield* reconnect();
+                }
+                if (!shopifyNeedsRefresh(latestParsed, now)) {
+                  return latest;
+                }
+                const rotated = yield* refreshShopifyToken(
+                  cmsHttp,
+                  apps.shopify,
+                  row.siteId ?? "",
+                  latestParsed,
+                  now
+                ).pipe(Effect.mapError(reconnect));
+                const serialized = JSON.stringify(rotated);
+                const encrypted = yield* cipher
+                  .encrypt(serialized)
+                  .pipe(Effect.orDie);
+                yield* sql`UPDATE cms_connections SET encrypted_credentials = ${encrypted.ciphertext}, cipher_version = ${encrypted.cipherVersion} WHERE id = ${row.id}`.pipe(
+                  Effect.orDie
+                );
+                return serialized;
+              })
+            )
+            .pipe(Effect.catchTag("SqlError", Effect.die));
+        }
+      );
+      const destinationConnection = Effect.fn(
+        "ArticleService.destinationConnection"
+      )(function* (row: ConnectionRow) {
+        return {
+          provider: row.provider,
+          siteUrl: row.siteUrl,
+          siteId: row.siteId,
+          settings: row.settings,
+          credential: yield* credentialFor(row),
+        } satisfies DestinationConnection;
+      });
+      /** Resolves workspace assets and renders the selected revision for a provider. */
+      const prepareContent = Effect.fn("ArticleService.prepareContent")(
+        function* (
+          workspaceId: string,
+          content: typeof ArticleContent.Type,
+          options: ArticlePublicationOptions
+        ) {
+          const featured =
+            "featuredImage" in options ? options.featuredImage : undefined;
+          const assets = yield* assetUrls(
+            workspaceId,
+            content,
+            featured?.mediaId
+          );
+          const resolveAsset = (mediaId: string) => assets.get(mediaId);
+          return {
+            title: content.title,
+            summary: content.summary,
+            document: content.document,
+            html: renderArticleHtml(content.document, resolveAsset),
+            resolveAsset,
+            featuredImage: featured
+              ? {
+                  url: assets.get(featured.mediaId)!,
+                  altText: featured.altText,
+                }
+              : null,
+          } satisfies DestinationContent;
+        }
+      );
+      /** Upserts a verified connection. A reconnect keeps the row, its selection settings and its publications. */
+      const persistConnection = Effect.fn("ArticleService.persistConnection")(
         function* (
           auth: AuthContext,
           workspaceId: string,
           input: {
-            provider: ConnectionRow["provider"];
+            provider: CmsProvider;
             name: string;
             siteUrl: string;
             siteId: string | null;
-            authorization: string;
+            credential: string;
+            canPublish: boolean;
           }
         ) {
-          const capabilities = yield* http
-            .request({ ...input, path: "users/me?context=edit", method: "GET" })
-            .pipe(
-              Effect.mapError(unavailable),
-              Effect.flatMap((value) => decodeProvider(UserCapabilities, value))
-            );
-          if (!capabilities.capabilities.edit_posts) {
-            return yield* invalid(
-              "The WordPress account needs permission to edit posts",
-              "connection"
-            );
-          }
           const encrypted = yield* cipher
-            .encrypt(input.authorization)
+            .encrypt(input.credential)
             .pipe(Effect.orDie);
           return yield* sql
             .withTransaction(
@@ -456,10 +734,10 @@ export class ArticleService extends Context.Service<
                   });
                 }
                 const rows = previous[0]
-                  ? yield* sql<ConnectionRow>`UPDATE cms_connections SET name = ${input.name}, site_url = ${input.siteUrl}, encrypted_credentials = ${encrypted.ciphertext}, cipher_version = ${encrypted.cipherVersion}, can_publish = ${Boolean(capabilities.capabilities.publish_posts)}, connected_at = now(), disconnected_at = NULL WHERE id = ${previous[0].id} RETURNING *`.pipe(
+                  ? yield* sql<ConnectionRow>`UPDATE cms_connections SET name = ${input.name}, site_url = ${input.siteUrl}, encrypted_credentials = ${encrypted.ciphertext}, cipher_version = ${encrypted.cipherVersion}, can_publish = ${input.canPublish}, connected_at = now(), disconnected_at = NULL WHERE id = ${previous[0].id} RETURNING *`.pipe(
                       Effect.orDie
                     )
-                  : yield* sql<ConnectionRow>`INSERT INTO cms_connections (id, workspace_id, provider, name, site_url, site_id, encrypted_credentials, cipher_version, can_publish) VALUES (${connectionId}, ${workspaceId}, ${input.provider}, ${input.name}, ${input.siteUrl}, ${input.siteId}, ${encrypted.ciphertext}, ${encrypted.cipherVersion}, ${Boolean(capabilities.capabilities.publish_posts)}) RETURNING *`.pipe(
+                  : yield* sql<ConnectionRow>`INSERT INTO cms_connections (id, workspace_id, provider, name, site_url, site_id, encrypted_credentials, cipher_version, can_publish) VALUES (${connectionId}, ${workspaceId}, ${input.provider}, ${input.name}, ${input.siteUrl}, ${input.siteId}, ${encrypted.ciphertext}, ${encrypted.cipherVersion}, ${input.canPublish}) RETURNING *`.pipe(
                       Effect.orDie
                     );
                 yield* quota.refreshConnections(workspaceId);
@@ -467,6 +745,40 @@ export class ArticleService extends Context.Service<
               })
             )
             .pipe(Effect.catchTag("SqlError", Effect.die));
+        }
+      );
+      const storeConnection = Effect.fn("ArticleService.storeConnection")(
+        function* (
+          auth: AuthContext,
+          workspaceId: string,
+          input: {
+            provider: "wordpress_self_hosted" | "wordpress_com";
+            name: string;
+            siteUrl: string;
+            siteId: string | null;
+            authorization: string;
+          }
+        ) {
+          const capabilities = yield* http
+            .request({ ...input, path: "users/me?context=edit", method: "GET" })
+            .pipe(
+              Effect.mapError(() => unavailable()),
+              Effect.flatMap((value) => decodeProvider(UserCapabilities, value))
+            );
+          if (!capabilities.capabilities.edit_posts) {
+            return yield* invalid(
+              "The WordPress account needs permission to edit posts",
+              "connection"
+            );
+          }
+          return yield* persistConnection(auth, workspaceId, {
+            provider: input.provider,
+            name: input.name,
+            siteUrl: input.siteUrl,
+            siteId: input.siteId,
+            credential: input.authorization,
+            canPublish: Boolean(capabilities.capabilities.publish_posts),
+          });
         }
       );
       const get = Effect.fn("ArticleService.get")(function* (
@@ -679,10 +991,51 @@ export class ArticleService extends Context.Service<
                 workspaceId,
                 value.connectionId
               );
+              if (
+                optionsProvider(value.options) !==
+                connectionFamily(destination.provider)
+              ) {
+                return yield* invalid(
+                  `Choose ${providerLabels[destination.provider]} publication options for this destination`,
+                  "options"
+                );
+              }
+              if (!isReady(destination)) {
+                return yield* invalid(
+                  `Finish setting up this ${providerLabels[destination.provider]} destination before publishing`,
+                  "connectionId"
+                );
+              }
               if (value.options.status !== "draft" && !destination.canPublish) {
                 return yield* invalid(
-                  "This WordPress account can save remote drafts but cannot publish posts",
+                  `This ${providerLabels[destination.provider]} account can save remote drafts but cannot publish`,
                   "options.status"
+                );
+              }
+              const selected = yield* sql<{
+                content: unknown;
+              }>`SELECT content FROM article_revisions WHERE id = ${article.draftRevisionId}`.pipe(
+                Effect.orDie
+              );
+              const selectedContent = yield* decode(
+                ArticleContent,
+                selected[0]?.content
+              );
+              const ineligible = destinationOf(destination.provider).validate(
+                selectedContent,
+                value.options
+              );
+              if (ineligible) {
+                return yield* invalid(ineligible, "content");
+              }
+              if (
+                "featuredImage" in value.options &&
+                value.options.featuredImage
+              ) {
+                yield* assetUrls(
+                  workspaceId,
+                  selectedContent,
+                  value.options.featuredImage.mediaId
                 );
               }
               const previous =
@@ -719,7 +1072,7 @@ export class ArticleService extends Context.Service<
                 );
               }
               const publicationId = crypto.randomUUID();
-              yield* sql`INSERT INTO article_publications (id, workspace_id, article_id, connection_id, revision_id, operation, options, idempotency_key, request_fingerprint, scheduled_at, remote_id, created_by_user_id) VALUES (${publicationId}, ${workspaceId}, ${id}, ${value.connectionId}, ${article.draftRevisionId}, ${value.operation}, ${JSON.stringify(value.options)}::jsonb, ${value.idempotencyKey}, ${fingerprint}, ${scheduledAt}, ${value.operation === "update" ? created!.remoteId : null}, ${auth.userId})`.pipe(
+              yield* sql`INSERT INTO article_publications (id, workspace_id, article_id, connection_id, revision_id, operation, options, idempotency_key, request_fingerprint, scheduled_at, remote_id, remote_live_id, created_by_user_id) VALUES (${publicationId}, ${workspaceId}, ${id}, ${value.connectionId}, ${article.draftRevisionId}, ${value.operation}, ${JSON.stringify(value.options)}::jsonb, ${value.idempotencyKey}, ${fingerprint}, ${scheduledAt}, ${value.operation === "update" ? created!.remoteId : null}, ${value.operation === "update" ? (created!.remoteLiveId ?? null) : null}, ${auth.userId})`.pipe(
                 Effect.orDie
               );
               yield* jobs.enqueue({
@@ -845,15 +1198,9 @@ export class ArticleService extends Context.Service<
         workspaceId: string,
         id: string,
         publicationId: string,
-        remoteId: string
+        enteredRemoteId: string
       ) {
         yield* authorize(auth, workspaceId, "posts:write", true);
-        if (!remoteIdPattern.test(remoteId)) {
-          return yield* invalid(
-            "Enter the numeric WordPress post ID",
-            "remoteId"
-          );
-        }
         const rows =
           yield* sql<PublicationRow>`SELECT p.*, r.revision_number FROM article_publications p JOIN article_revisions r ON r.id = p.revision_id WHERE p.id = ${publicationId} AND p.article_id = ${id} AND p.workspace_id = ${workspaceId}`.pipe(
             Effect.orDie
@@ -865,6 +1212,18 @@ export class ArticleService extends Context.Service<
             message: "Publication not found",
           });
         }
+        const destination = yield* connection(
+          workspaceId,
+          publication.connectionId
+        );
+        const provider = destinationOf(destination.provider);
+        const remoteId = provider.normalizeRemoteId(enteredRemoteId);
+        if (remoteId === null) {
+          return yield* invalid(
+            `Enter the ${provider.remoteIdHint}`,
+            "remoteId"
+          );
+        }
         if (
           publication.status !== "unknown" ||
           (publication.remoteId !== null && publication.remoteId !== remoteId)
@@ -873,56 +1232,30 @@ export class ArticleService extends Context.Service<
             "This publication cannot be reconciled with that remote post"
           );
         }
-        const destination = yield* connection(
-          workspaceId,
-          publication.connectionId
-        );
-        const authorization = yield* cipher
-          .decrypt({
-            ciphertext: destination.encryptedCredentials,
-            cipherVersion: destination.cipherVersion,
-          })
-          .pipe(Effect.orDie);
-        const remoteSchema = Schema.Struct({
-          id: Schema.Number,
-          link: ContentUrl,
-          title: Schema.Struct({ raw: Schema.String }),
-          content: Schema.Struct({ raw: Schema.String }),
-          status: Schema.String,
-        });
-        const remote = yield* http
-          .request({
-            siteUrl: destination.siteUrl,
-            siteId: destination.siteId,
-            authorization,
-            method: "GET",
-            path: `posts/${encodeURIComponent(remoteId)}?context=edit`,
-          })
-          .pipe(
-            Effect.mapError(unavailable),
-            Effect.flatMap((value) => decodeProvider(remoteSchema, value))
-          );
         const revisions = yield* sql<{
           content: unknown;
         }>`SELECT content FROM article_revisions WHERE id = ${publication.revisionId}`.pipe(
           Effect.orDie
         );
-        const content = yield* decode(ArticleContent, revisions[0]?.content);
-        const assets = yield* assetUrls(workspaceId, content);
-        if (
-          String(remote.id) !== remoteId ||
-          remote.title.raw !== content.title ||
-          remote.content.raw !==
-            renderArticleHtml(content.document, (mediaId) =>
-              assets.get(mediaId)
-            ) ||
-          remote.status !== publication.options.status
-        ) {
+        const content = yield* prepareContent(
+          workspaceId,
+          yield* decode(ArticleContent, revisions[0]?.content),
+          publication.options
+        );
+        const remote = yield* provider
+          .verify({
+            connection: yield* destinationConnection(destination),
+            remoteId,
+            options: publication.options,
+            content,
+          })
+          .pipe(Effect.mapError(() => unavailable(destination.provider)));
+        if (!remote.matches) {
           return yield* conflict(
             "The remote post does not match this selected revision and publication status"
           );
         }
-        yield* sql`UPDATE article_publications SET status = 'succeeded', remote_id = ${remoteId}, remote_url = ${remote.link}, error = NULL, updated_at = now() WHERE id = ${publicationId} AND status = 'unknown'`.pipe(
+        yield* sql`UPDATE article_publications SET status = 'succeeded', remote_id = ${remoteId}, remote_url = ${remote.remoteUrl}, remote_live_id = COALESCE(remote_live_id, ${remote.remoteLiveId}), error = NULL, updated_at = now() WHERE id = ${publicationId} AND status = 'unknown'`.pipe(
           Effect.orDie
         );
         return (yield* readPublications(workspaceId, id)).find(
@@ -942,6 +1275,11 @@ export class ArticleService extends Context.Service<
           data: rows.map(publicConnection),
           wordpressComAvailable: oauthAvailable && publishingEnabled,
           selfHostedAvailable: http.selfHostedAvailable && publishingEnabled,
+          providers: {
+            shopify: providerAvailable.shopify && publishingEnabled,
+            wix: providerAvailable.wix && publishingEnabled,
+            webflow: providerAvailable.webflow && publishingEnabled,
+          },
           unavailableReason: publishingEnabled
             ? null
             : "Article publishing is not available on this installation yet",
@@ -1074,7 +1412,7 @@ export class ArticleService extends Context.Service<
             }),
           }
         ).pipe(
-          Effect.mapError(unavailable),
+          Effect.mapError(() => unavailable()),
           Effect.flatMap((value) => decodeProvider(OAuthToken, value))
         );
         return yield* storeConnection(auth, workspaceId, {
@@ -1084,6 +1422,436 @@ export class ArticleService extends Context.Service<
           siteId: String(token.blog_id),
           authorization: `Bearer ${token.access_token}`,
         });
+      });
+      const requireProvider = (provider: CmsAuthorizationProvider) =>
+        providerAvailable[provider]
+          ? Effect.void
+          : Effect.fail(notConfigured(provider));
+      const expiredState = () =>
+        invalid(
+          "This connection request expired or was already used. Start a new connection.",
+          "state"
+        );
+      const beginAuthorization = Effect.fn("ArticleService.beginAuthorization")(
+        function* (
+          auth: AuthContext,
+          workspaceId: string,
+          provider: CmsAuthorizationProvider,
+          input: typeof CmsAuthorizationStart.Type
+        ) {
+          yield* authorize(auth, workspaceId, "accounts:write");
+          yield* requireCmsEnabled();
+          yield* requireProvider(provider);
+          const value = yield* decode(CmsAuthorizationStart, input);
+          const shop =
+            provider === "shopify"
+              ? normalizeShopDomain(value.shop ?? "")
+              : null;
+          if (provider === "shopify" && !shop) {
+            return yield* invalid(
+              "Enter the store's myshopify.com address",
+              "shop"
+            );
+          }
+          const state = `${crypto.randomUUID()}${crypto.randomUUID()}`;
+          const stateHash = yield* hash(state);
+          yield* sql`INSERT INTO cms_oauth_states (state_hash, workspace_id, user_id, expires_at, provider, shop_domain) VALUES (${stateHash}, ${workspaceId}, ${auth.userId}, now() + interval '10 minutes', ${provider}, ${shop})`.pipe(
+            Effect.orDie
+          );
+          switch (provider) {
+            case "shopify":
+              return { url: shopifyAuthorizeUrl(apps.shopify, shop!, state) };
+            case "wix":
+              return { url: wixInstallUrl(apps.wix, state) };
+            default:
+              return { url: webflowAuthorizeUrl(apps.webflow, state) };
+          }
+        }
+      );
+      const completeAuthorization = Effect.fn(
+        "ArticleService.completeAuthorization"
+      )(function* (
+        auth: AuthContext,
+        workspaceId: string,
+        provider: CmsAuthorizationProvider,
+        input: typeof CmsAuthorizationCallback.Type
+      ) {
+        yield* authorize(auth, workspaceId, "accounts:write");
+        yield* requireCmsEnabled();
+        yield* requireProvider(provider);
+        const value = yield* decode(CmsAuthorizationCallback, input);
+        const params = new URLSearchParams(value.query);
+        const state = params.get("state");
+        if (!state) {
+          return yield* expiredState();
+        }
+        const stateHash = yield* hash(state);
+        const failed = () => unavailable(provider);
+        const now = DateTime.toEpochMillis(yield* DateTime.now);
+        if (value.siteId !== undefined) {
+          if (provider !== "webflow") {
+            return yield* invalid("Unexpected site selection", "siteId");
+          }
+          const grants = yield* sql<{
+            encryptedGrant: string;
+          }>`UPDATE cms_oauth_states s SET encrypted_grant = NULL FROM (SELECT state_hash, encrypted_grant FROM cms_oauth_states WHERE state_hash = ${stateHash} AND workspace_id = ${workspaceId} AND user_id = ${auth.userId} AND provider = 'webflow' AND expires_at > now() AND encrypted_grant IS NOT NULL FOR UPDATE) pending WHERE s.state_hash = pending.state_hash RETURNING pending.encrypted_grant`.pipe(
+            Effect.orDie
+          );
+          if (!grants[0]) {
+            return yield* expiredState();
+          }
+          const token = yield* cipher
+            .decrypt({
+              ciphertext: grants[0].encryptedGrant,
+              cipherVersion: "v1",
+            })
+            .pipe(Effect.mapError(expiredState));
+          const sites = yield* webflowSites(cmsHttp, token).pipe(
+            Effect.mapError(failed)
+          );
+          const site = sites.find((candidate) => candidate.id === value.siteId);
+          if (!site) {
+            return yield* invalid(
+              "Choose a site included in the Webflow authorization",
+              "siteId"
+            );
+          }
+          return {
+            connection: yield* persistConnection(auth, workspaceId, {
+              provider: "webflow",
+              name: site.name,
+              siteUrl: site.siteUrl,
+              siteId: site.id,
+              credential: token,
+              canPublish: true,
+            }),
+            sites: [],
+          };
+        }
+        const states = yield* sql<{
+          shopDomain: string | null;
+        }>`UPDATE cms_oauth_states SET consumed_at = now() WHERE state_hash = ${stateHash} AND workspace_id = ${workspaceId} AND user_id = ${auth.userId} AND provider = ${provider} AND expires_at > now() AND consumed_at IS NULL RETURNING shop_domain`.pipe(
+          Effect.orDie
+        );
+        if (!states[0]) {
+          return yield* expiredState();
+        }
+        switch (provider) {
+          case "shopify": {
+            const shop = normalizeShopDomain(params.get("shop") ?? "");
+            const code = params.get("code");
+            const verified = yield* Effect.promise(() =>
+              verifyShopifyCallback(apps.shopify.clientSecret, params)
+            );
+            if (!(shop && code && verified && shop === states[0].shopDomain)) {
+              return yield* invalid(
+                "The Shopify authorization could not be verified. Start a new connection.",
+                "state"
+              );
+            }
+            const grant = yield* exchangeShopifyCode(
+              cmsHttp,
+              apps.shopify,
+              shop,
+              code,
+              now
+            ).pipe(Effect.mapError(failed));
+            const store = yield* shopifyShop(
+              cmsHttp,
+              shop,
+              grant.credential.accessToken
+            ).pipe(Effect.mapError(failed));
+            return {
+              connection: yield* persistConnection(auth, workspaceId, {
+                provider: "shopify",
+                name: store.name,
+                siteUrl: store.siteUrl,
+                siteId: shop,
+                credential: JSON.stringify(grant.credential),
+                canPublish: grant.canPublish,
+              }),
+              sites: [],
+            };
+          }
+          case "wix": {
+            const instanceId = params.get("instanceId");
+            const signedInstance = params.get("signedInstance");
+            const verified =
+              instanceId !== null &&
+              signedInstance !== null &&
+              (yield* Effect.promise(() =>
+                verifyWixSignedInstance(
+                  apps.wix.appSecret,
+                  signedInstance,
+                  instanceId
+                )
+              ));
+            if (!(verified && instanceId)) {
+              return yield* invalid(
+                "The Wix installation could not be verified. Install the app again.",
+                "state"
+              );
+            }
+            const token = yield* wixAccessToken(
+              cmsHttp,
+              apps.wix,
+              instanceId
+            ).pipe(Effect.mapError(failed));
+            const site = yield* wixInstance(cmsHttp, token).pipe(
+              Effect.mapError(failed)
+            );
+            if (site.instanceId !== instanceId) {
+              return yield* failed();
+            }
+            return {
+              connection: yield* persistConnection(auth, workspaceId, {
+                provider: "wix",
+                name: site.name,
+                siteUrl: site.siteUrl,
+                siteId: site.siteId,
+                credential: instanceId,
+                canPublish: true,
+              }),
+              sites: [],
+            };
+          }
+          default: {
+            const code = params.get("code");
+            if (!code) {
+              return yield* expiredState();
+            }
+            const token = yield* exchangeWebflowCode(
+              cmsHttp,
+              apps.webflow,
+              code
+            ).pipe(Effect.mapError(failed));
+            const sites = yield* webflowSites(cmsHttp, token).pipe(
+              Effect.mapError(failed)
+            );
+            const only = sites.length === 1 ? sites[0] : undefined;
+            if (only) {
+              return {
+                connection: yield* persistConnection(auth, workspaceId, {
+                  provider: "webflow",
+                  name: only.name,
+                  siteUrl: only.siteUrl,
+                  siteId: only.id,
+                  credential: token,
+                  canPublish: true,
+                }),
+                sites: [],
+              };
+            }
+            if (sites.length === 0) {
+              return yield* invalid(
+                "The Webflow authorization did not include a site",
+                "connection"
+              );
+            }
+            const encrypted = yield* cipher.encrypt(token).pipe(Effect.orDie);
+            yield* sql`UPDATE cms_oauth_states SET encrypted_grant = ${encrypted.ciphertext} WHERE state_hash = ${stateHash}`.pipe(
+              Effect.orDie
+            );
+            return {
+              connection: null,
+              sites: sites.map((site) => ({ id: site.id, name: site.name })),
+            };
+          }
+        }
+      });
+      const destinationChoices = Effect.fn("ArticleService.destinationChoices")(
+        function* (
+          auth: AuthContext,
+          workspaceId: string,
+          id: string,
+          query: { collectionId?: string | undefined }
+        ) {
+          yield* authorize(auth, workspaceId, "accounts:write");
+          yield* requireCmsEnabled();
+          const row = yield* connection(workspaceId, id);
+          const failed = () => unavailable(row.provider);
+          switch (row.provider) {
+            case "shopify": {
+              const credential = parseShopifyCredential(
+                yield* credentialFor(row)
+              );
+              if (!credential) {
+                return yield* failed();
+              }
+              return {
+                provider: "shopify" as const,
+                blogs: yield* shopifyBlogs(
+                  cmsHttp,
+                  row.siteId ?? "",
+                  credential.accessToken
+                ).pipe(Effect.mapError(failed)),
+              };
+            }
+            case "wix": {
+              const token = yield* wixAccessToken(
+                cmsHttp,
+                apps.wix,
+                yield* credentialFor(row)
+              ).pipe(Effect.mapError(failed));
+              return {
+                provider: "wix" as const,
+                members: yield* wixMembers(cmsHttp, token).pipe(
+                  Effect.mapError(failed)
+                ),
+              };
+            }
+            case "webflow": {
+              const token = yield* credentialFor(row);
+              const collections = yield* webflowCollections(
+                cmsHttp,
+                token,
+                row.siteId ?? ""
+              ).pipe(Effect.mapError(failed));
+              const selected =
+                query.collectionId === undefined
+                  ? undefined
+                  : collections.find(
+                      (collection) => collection.id === query.collectionId
+                    );
+              if (query.collectionId !== undefined && !selected) {
+                return yield* invalid(
+                  "Choose a collection from this Webflow site",
+                  "collectionId"
+                );
+              }
+              return {
+                provider: "webflow" as const,
+                collections,
+                fields: selected
+                  ? (yield* webflowCollection(cmsHttp, token, selected.id).pipe(
+                      Effect.mapError(failed)
+                    )).fields
+                  : [],
+              };
+            }
+            default:
+              return yield* invalid(
+                "WordPress sites need no additional destination setup",
+                "connection"
+              );
+          }
+        }
+      );
+      const configureDestination = Effect.fn(
+        "ArticleService.configureDestination"
+      )(function* (
+        auth: AuthContext,
+        workspaceId: string,
+        id: string,
+        input: CmsDestinationInput
+      ) {
+        yield* authorize(auth, workspaceId, "accounts:write");
+        yield* requireCmsEnabled();
+        const value = yield* decode(CmsDestinationInput, input);
+        const row = yield* connection(workspaceId, id);
+        if (value.provider !== row.provider) {
+          return yield* invalid(
+            "These settings are for a different provider",
+            "provider"
+          );
+        }
+        const failed = () => unavailable(row.provider);
+        let settings: unknown;
+        switch (value.provider) {
+          case "shopify": {
+            const credential = parseShopifyCredential(
+              yield* credentialFor(row)
+            );
+            if (!credential) {
+              return yield* failed();
+            }
+            const blog = yield* shopifyBlog(
+              cmsHttp,
+              row.siteId ?? "",
+              credential.accessToken,
+              value.blogId
+            ).pipe(Effect.mapError(failed));
+            if (!blog) {
+              return yield* invalid("Choose a blog from this store", "blogId");
+            }
+            settings = {
+              blogId: blog.id,
+              blogTitle: blog.title,
+              authorName: value.authorName.trim(),
+            };
+            break;
+          }
+          case "wix": {
+            const token = yield* wixAccessToken(
+              cmsHttp,
+              apps.wix,
+              yield* credentialFor(row)
+            ).pipe(Effect.mapError(failed));
+            const member = yield* wixMember(cmsHttp, token, value.memberId);
+            if (!member) {
+              return yield* invalid(
+                "Choose an author who is a member of this site",
+                "memberId"
+              );
+            }
+            settings = { memberId: member.id, memberName: member.name };
+            break;
+          }
+          default: {
+            const token = yield* credentialFor(row);
+            const collections = yield* webflowCollections(
+              cmsHttp,
+              token,
+              row.siteId ?? ""
+            ).pipe(Effect.mapError(failed));
+            if (
+              !collections.some(
+                (collection) => collection.id === value.collectionId
+              )
+            ) {
+              return yield* invalid(
+                "Choose a collection from this Webflow site",
+                "collectionId"
+              );
+            }
+            const mapped = mapWebflowFields(
+              yield* webflowCollection(cmsHttp, token, value.collectionId).pipe(
+                Effect.mapError(failed)
+              ),
+              value
+            );
+            if (typeof mapped === "string") {
+              return yield* invalid(mapped, "fields");
+            }
+            const previous = decodeSettings(WebflowSettings, row.settings);
+            if (previous && previous.collectionId !== mapped.collectionId) {
+              // Item identities belong to a collection; moving would make
+              // explicit updates address the wrong collection.
+              const existing = yield* sql<{
+                id: string;
+              }>`SELECT id FROM article_publications WHERE workspace_id = ${workspaceId} AND connection_id = ${id} AND (remote_id IS NOT NULL OR status IN ('queued','running','unknown')) LIMIT 1`.pipe(
+                Effect.orDie
+              );
+              if (existing[0]) {
+                return yield* conflict(
+                  "Articles were already sent to this collection. Connect the site again in a new workspace destination to use another collection."
+                );
+              }
+            }
+            settings = mapped;
+          }
+        }
+        const rows =
+          yield* sql<ConnectionRow>`UPDATE cms_connections SET settings = ${JSON.stringify(settings)}::jsonb WHERE id = ${id} AND workspace_id = ${workspaceId} AND disconnected_at IS NULL RETURNING *`.pipe(
+            Effect.orDie
+          );
+        if (!rows[0]) {
+          return yield* new NotFoundError({
+            resource: "cms_connection",
+            message: "CMS connection not found",
+          });
+        }
+        return publicConnection(rows[0]);
       });
       const executePublication = Effect.fn("ArticleService.executePublication")(
         function* (workspaceId: string, publicationId: string) {
@@ -1140,6 +1908,7 @@ export class ArticleService extends Context.Service<
               workspaceId,
               claim.connectionId
             );
+            const provider = destinationOf(destination.provider);
             const revisions = yield* sql<{
               content: unknown;
             }>`SELECT content FROM article_revisions WHERE id = ${claim.revisionId} AND article_id = ${claim.articleId}`.pipe(
@@ -1149,91 +1918,75 @@ export class ArticleService extends Context.Service<
               ArticleContent,
               revisions[0]?.content
             );
-            const assets = yield* assetUrls(workspaceId, content);
-            if (claim.options.status !== "draft" && !destination.canPublish) {
-              return yield* invalid(
-                "This WordPress account cannot publish posts"
-              );
+            if (
+              optionsProvider(claim.options) !==
+                connectionFamily(destination.provider) ||
+              !isReady(destination) ||
+              provider.validate(content, claim.options) !== null
+            ) {
+              return yield* invalid("The destination is no longer eligible");
             }
-            const authorization = yield* cipher
-              .decrypt({
-                ciphertext: destination.encryptedCredentials,
-                cipherVersion: destination.cipherVersion,
-              })
-              .pipe(
-                Effect.mapError(() =>
-                  invalid("Reconnect the WordPress account")
-                )
-              );
+            if (claim.options.status !== "draft" && !destination.canPublish) {
+              return yield* invalid("This account cannot publish");
+            }
             return {
-              destination,
-              authorization,
-              body: {
-                title: content.title,
-                content: renderArticleHtml(content.document, (mediaId) =>
-                  assets.get(mediaId)
-                ),
-                excerpt: content.summary ?? "",
-                ...claim.options,
-              },
+              provider,
+              label: providerLabels[destination.provider],
+              connection: yield* destinationConnection(destination),
+              content: yield* prepareContent(
+                workspaceId,
+                content,
+                claim.options
+              ),
             };
           }).pipe(Effect.result);
           if (prepared._tag === "Failure") {
-            yield* sql`UPDATE article_publications SET status = 'failed', error = 'The selected revision, workspace access or WordPress connection is no longer eligible. No remote request was sent.', updated_at = now() WHERE id = ${publicationId} AND status IN ('running','unknown')`.pipe(
+            yield* sql`UPDATE article_publications SET status = 'failed', error = 'The selected revision, workspace access or CMS connection is no longer eligible. No remote request was sent.', updated_at = now() WHERE id = ${publicationId} AND status IN ('running','unknown')`.pipe(
               Effect.orDie
             );
             return null;
           }
-          const { destination, authorization, body } = prepared.success;
-          const result = yield* http
-            .request({
-              siteUrl: destination.siteUrl,
-              siteId: destination.siteId,
-              authorization,
-              method: "POST",
-              path:
-                claim.operation === "update"
-                  ? `posts/${encodeURIComponent(claim.remoteId!)}`
-                  : "posts",
-              body,
+          const {
+            provider,
+            label,
+            connection: target,
+            content,
+          } = prepared.success;
+          const result = yield* provider
+            .publish({
+              connection: target,
+              operation: claim.operation,
+              remoteId: claim.remoteId,
+              remoteLiveId: claim.remoteLiveId ?? null,
+              options: claim.options,
+              content,
+              checkpoint: (remoteId) =>
+                sql`UPDATE article_publications SET remote_id = ${remoteId}, updated_at = now() WHERE id = ${publicationId} AND status = 'running' AND remote_id IS NULL`.pipe(
+                  Effect.asVoid,
+                  Effect.orDie
+                ),
             })
-            .pipe(
-              Effect.flatMap((value) =>
-                Schema.decodeUnknownEffect(Receipt)(value).pipe(
-                  Effect.mapError(
-                    () =>
-                      new WordPressRequestError({
-                        message:
-                          "WordPress returned an unconfirmed publication receipt",
-                        outcome: "unknown",
-                      })
-                  )
-                )
-              ),
-              Effect.result
-            );
+            .pipe(Effect.result);
           if (result._tag === "Failure") {
             yield* sql`UPDATE article_publications SET status = ${result.failure.outcome === "rejected" ? "failed" : "unknown"}, error = ${result.failure.message}, updated_at = now() WHERE id = ${publicationId} AND status IN ('running','unknown')`.pipe(
               Effect.orDie
             );
             return null;
           }
-          if (
-            claim.remoteId !== null &&
-            claim.remoteId !== String(result.success.id)
-          ) {
-            yield* sql`UPDATE article_publications SET status = 'unknown', error = 'WordPress returned a different remote identity for this update', updated_at = now() WHERE id = ${publicationId}`.pipe(
+          const receipt = result.success;
+          if (claim.remoteId !== null && claim.remoteId !== receipt.remoteId) {
+            yield* sql`UPDATE article_publications SET status = 'unknown', error = ${`${label} returned a different remote identity for this update`}, updated_at = now() WHERE id = ${publicationId}`.pipe(
               Effect.orDie
             );
             return null;
           }
-          if (result.success.status !== claim.options.status) {
-            yield* sql`UPDATE article_publications SET status = 'unknown', remote_id = ${String(result.success.id)}, remote_url = ${result.success.link ?? null}, error = 'WordPress saved a different publication status than requested. Check the remote post.', updated_at = now() WHERE id = ${publicationId} AND status IN ('running','unknown')`.pipe(
+          if (!receipt.statusMatches) {
+            yield* sql`UPDATE article_publications SET status = 'unknown', remote_id = ${receipt.remoteId}, remote_url = ${receipt.remoteUrl}, remote_live_id = COALESCE(remote_live_id, ${receipt.remoteLiveId}), error = ${`${label} saved a different publication status than requested. Check the remote post.`}, updated_at = now() WHERE id = ${publicationId} AND status IN ('running','unknown')`.pipe(
               Effect.orDie
             );
             return null;
           }
-          yield* sql`UPDATE article_publications SET status = 'succeeded', remote_id = ${String(result.success.id)}, remote_url = ${result.success.link ?? null}, error = NULL, updated_at = now() WHERE id = ${publicationId} AND status IN ('running','unknown')`.pipe(
+          yield* sql`UPDATE article_publications SET status = 'succeeded', remote_id = ${receipt.remoteId}, remote_url = ${receipt.remoteUrl}, remote_live_id = COALESCE(remote_live_id, ${receipt.remoteLiveId}), error = NULL, updated_at = now() WHERE id = ${publicationId} AND status IN ('running','unknown')`.pipe(
             Effect.orDie
           );
           return null;
@@ -1253,6 +2006,10 @@ export class ArticleService extends Context.Service<
         disconnect,
         beginWordPressCom,
         completeWordPressCom,
+        beginAuthorization,
+        completeAuthorization,
+        destinationChoices,
+        configureDestination,
         executePublication,
       });
     })
