@@ -25,6 +25,12 @@ export const BrandUrl = Schema.String.check(
   })
 );
 
+/** Reply address for an agency's client email; never used as the sender. */
+export const BrandSupportEmail = Schema.String.check(
+  Schema.isMaxLength(254),
+  Schema.isPattern(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/)
+);
+
 export const BrandSlug = Schema.String.check(
   Schema.isPattern(/^brand-[a-f0-9]{24}$/)
 );

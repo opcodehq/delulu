@@ -1,15 +1,12 @@
 import { Effect } from "effect";
 import type { SqlClient } from "effect/sql";
+import {
+  defaultEmailBrand,
+  type EmailBrand,
+  renderBrandEmail,
+} from "./brand-email";
 import type { CancellationImpactView } from "./cancellation";
 import type { MessageAudience, MessagingService } from "./messaging";
-
-const html = (text: string) =>
-  text
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#039;");
 
 export const makeCancellationNotifications = (
   sql: SqlClient.SqlClient,
@@ -61,7 +58,11 @@ export const makeCancellationNotifications = (
         agencyId: string | null;
         displayName: string | null;
         supportUrl: string | null;
-      }>`SELECT c.scheduled_for, c.data_deletion_at, c.impact, c.reason, a.agency_id, b.display_name, b.support_url
+        logoUrl: string | null;
+        supportEmail: string | null;
+        privacyUrl: string | null;
+        termsUrl: string | null;
+      }>`SELECT c.scheduled_for, c.data_deletion_at, c.impact, c.reason, a.agency_id, b.display_name, b.support_url, b.logo_url, b.support_email, b.privacy_url, b.terms_url
       FROM cancellation_requests c JOIN billing_accounts a ON a.id = c.billing_account_id
       LEFT JOIN brands b ON b.agency_id = a.agency_id AND b.published = true
       WHERE c.id = ${input.requestId} AND c.billing_account_id = ${input.accountId}`.pipe(
@@ -79,7 +80,10 @@ export const makeCancellationNotifications = (
       }>`SELECT user_id, email, workspace_names, is_payer FROM cancellation_recipients WHERE cancellation_request_id = ${input.requestId}`.pipe(
         Effect.orDie
       );
-      const name = request.displayName ?? "Delulu Social";
+      const brand: EmailBrand =
+        request.displayName === null
+          ? defaultEmailBrand
+          : { ...request, displayName: request.displayName };
       const accountUrl = new URL(
         request.agencyId
           ? `/agency/billing?agency=${encodeURIComponent(request.agencyId)}`
@@ -155,13 +159,7 @@ export const makeCancellationNotifications = (
           userId: recipient.userId,
           email: recipient.email,
           messageType: input.messageType,
-          subject: `${name}: ${input.title}`,
-          text: lines.join("\n"),
-          html: `<h1>${html(input.title)}</h1><p>${html(name)}</p>${lines
-            .slice(2)
-            .map((line) => `<p>${html(line)}</p>`)
-            .join("")}`,
-          replyTo: "notify@delulu.social",
+          ...renderBrandEmail(brand, input.title, lines.slice(2)),
           idempotencyKey: `${input.messageType}:${input.requestId}:${recipient.email}`,
           metadata: {
             billingAccountId: input.accountId,

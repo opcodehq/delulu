@@ -201,13 +201,31 @@ test("an administrator enables approved branding and unsafe URLs preserve unsave
   await page
     .getByLabel("Support URL", { exact: true })
     .fill("https://support.example.com");
+  await page.getByLabel("Support email", { exact: true }).fill("help@example");
   await page
     .getByLabel("Enable branded appearance and public welcome page")
     .check();
   await page.getByRole("button", { name: "Save brand", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Use a valid support email address"
+  );
+  await page
+    .getByLabel("Support email", { exact: true })
+    .fill(" help@support.example.com ");
+  await page.getByRole("button", { name: "Save brand", exact: true }).click();
   await expect(
     page.getByText("Saved revision 2", { exact: true })
   ).toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      window.fixtureConfig?.agencyWrites
+        ?.filter((write) => write.method === "PATCH")
+        .map((write) => (write.body as { supportEmail?: unknown }).supportEmail)
+    )
+  ).toEqual(["help@support.example.com"]);
+  await expect(page.getByLabel("Support email", { exact: true })).toHaveValue(
+    "help@support.example.com"
+  );
   await expect(
     page.getByRole("link", { name: "Open brand welcome page" })
   ).toHaveAttribute("href", "/b/brand-000000000000000000000001");

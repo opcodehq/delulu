@@ -656,6 +656,7 @@ export function installFixtures() {
             supportUrl: null,
             privacyUrl: null,
             termsUrl: null,
+            supportEmail: null,
           },
         };
         agencies.push(created);
@@ -709,6 +710,7 @@ export function installFixtures() {
               supportUrl: payload.supportUrl ?? null,
               privacyUrl: payload.privacyUrl ?? null,
               termsUrl: payload.termsUrl ?? null,
+              supportEmail: payload.supportEmail ?? null,
               revision: currentBrand.revision + 1,
             };
             body = currentBrand;

@@ -390,9 +390,10 @@ export const makeBaseLayer = (
     IdentityService.layer,
     AgencyService.layer,
     AgencyCustomerService.layer.pipe(
-      Layer.provide(
-        VerifiedRecipientService.layer.pipe(Layer.provide(ClerkAdminConfig))
-      )
+      Layer.provide([
+        VerifiedRecipientService.layer.pipe(Layer.provide(ClerkAdminConfig)),
+        Messaging,
+      ])
     ),
     AgencyFunding,
     AccountBillingWebhooks,
