@@ -549,9 +549,9 @@ describe("TikTok outcome classification", () => {
       classifyTikTokInitError(rejection(429, "rate_limit_exceeded"))
     ).toMatchObject({ code: "RATE_LIMITED", retryable: true });
     // A lost or 5xx response may have created the publish.
-    expect(classifyTikTokInitError(new Error("socket hang up"))).toMatchObject(
-      { code: "AMBIGUOUS_PUBLISH" }
-    );
+    expect(classifyTikTokInitError(new Error("socket hang up"))).toMatchObject({
+      code: "AMBIGUOUS_PUBLISH",
+    });
     expect(
       classifyTikTokInitError(rejection(500, "internal_error"))
     ).toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
@@ -581,9 +581,9 @@ describe("TikTok outcome classification", () => {
           data: { status: "FAILED", fail_reason: "frame_rate_check_failed" },
         },
       });
-    await expect(publishVideo({ persistProviderState })).rejects.toMatchObject(
-      { code: "INVALID_MEDIA" }
-    );
+    await expect(publishVideo({ persistProviderState })).rejects.toMatchObject({
+      code: "INVALID_MEDIA",
+    });
     expect(persistProviderState).toHaveBeenLastCalledWith({
       tiktokStatus: "FAILED",
       tiktokPublishId: "publish_bad",
@@ -606,7 +606,9 @@ describe("TikTok outcome classification", () => {
   it("reports inbox delivery as a distinct non-published outcome and never resends", async () => {
     const persistProviderState = vi.fn().mockResolvedValue(undefined);
     vi.spyOn(axios, "post")
-      .mockResolvedValueOnce({ data: { data: { publish_id: "publish_inbox" } } })
+      .mockResolvedValueOnce({
+        data: { data: { publish_id: "publish_inbox" } },
+      })
       .mockResolvedValueOnce({
         data: { data: { status: "SEND_TO_USER_INBOX" } },
       });

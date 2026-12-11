@@ -28,10 +28,10 @@ import type {
 } from "../../types";
 import {
   PHOTO_INIT_URL,
+  PHOTO_TITLE_LIMIT,
   POLL_INTERVAL_MS,
   POLL_MAX_ATTEMPTS,
   PROVIDER,
-  PHOTO_TITLE_LIMIT,
   STATUS_FETCH_URL,
   VIDEO_INIT_URL,
 } from "./constants";
