@@ -20,6 +20,7 @@ import type {
   PublishContext,
 } from "../../types";
 import { GRAPH_VERSION, PROVIDER } from "./constants";
+import { threadsRules } from "./rules";
 
 const POLL_MAX_ATTEMPTS = 30;
 const POLL_INTERVAL_MS = 3000;
@@ -190,6 +191,13 @@ const processPost = (
   replyToId?: string
 ): Effect.Effect<string, ConnectionError> =>
   Effect.gen(function* () {
+    const validation = threadsRules.validate({
+      text: post_.text,
+      media: post_.media,
+    });
+    if (!validation.valid) {
+      return yield* invalidMedia(PROVIDER, validation.errors.join(". "));
+    }
     const validMedia = getValidMediaUrls(post_.media) as MediaType[];
 
     if (validMedia.length > 1) {
