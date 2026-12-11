@@ -338,6 +338,7 @@ export interface FixtureConfig
   failures?: Record<string, number>;
   workspaceLatency?: Record<string, number>;
   holdAgencyCheckout?: boolean;
+  holdBrandWorkspaceId?: string;
   totalPosts?: Record<string, number>;
   /** Writes made through the automation editor, newest last. */
   automationWrites?: { method: string; body: unknown }[];
@@ -404,6 +405,16 @@ export function installFixtures() {
     };
     requests.push(entry);
     pending++;
+    if (
+      config.holdBrandWorkspaceId === workspaceId &&
+      workspaceBrandPath.test(url.pathname)
+    ) {
+      await new Promise<void>((resolve) =>
+        window.addEventListener("fixture:release-brand", () => resolve(), {
+          once: true,
+        })
+      );
+    }
     if (
       config.holdAgencyCheckout &&
       url.pathname.startsWith("/v1/agency-billing/") &&
