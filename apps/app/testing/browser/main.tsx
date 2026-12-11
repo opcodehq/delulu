@@ -1,8 +1,8 @@
-import { GoogleBusinessLocationSelect } from "@/app/google-business-location-select/google-business-location-select";
 /// <reference types="vite/client" />
 
 import { lazy, Suspense } from "react";
 import ExtensionAuthSuccessPage from "@/app/extension-auth-success/page";
+import { GoogleBusinessLocationSelect } from "@/app/google-business-location-select/google-business-location-select";
 import { LinkedInAccountSelect } from "@/app/linkedin-account-select/linkedin-account-select";
 import "@/app/styles.css";
 import { DesignSystemProvider } from "@delulu/design-system";
