@@ -135,6 +135,20 @@ describe("agency customer ownership and access", () => {
           replyTo: "help@north.example",
         });
         expect(rows[0]!.payload.text).toContain(created.token);
+        const active = yield* customers.invite(auth, agency.id, {
+          email: "active-client@example.test",
+          role: "viewer",
+          scope: "all",
+          workspaceIds: [],
+        });
+        const activeRows = yield* sql<{
+          id: string;
+        }>`SELECT id FROM message_deliveries WHERE idempotency_key = ${`agency-invitation:${active.invitation.id}`}`;
+        yield* (yield* MessagingService).deliver(activeRows[0]!.id);
+        const sent = yield* sql<{
+          status: string;
+        }>`SELECT status FROM message_deliveries WHERE id = ${activeRows[0]!.id}`;
+        expect(sent[0]!.status).toBe("sent");
         yield* customers.revokeInvitation(
           auth,
           agency.id,
