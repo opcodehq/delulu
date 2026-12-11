@@ -1,6 +1,7 @@
 import { ForbiddenError, QuotaExceededError } from "@delulu/contracts";
 import type { PooledQuotaResource } from "@delulu/core/domain/billing";
 import type { BillingSubject } from "@delulu/core/domain/billing-account";
+import { getPlanLimits } from "@delulu/payments/plans";
 import { Context, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import { AuthConfig } from "./config";
@@ -11,7 +12,10 @@ import {
   lockRecordedBillingAccount,
   PooledQuotaReservations,
 } from "./quota-reservations";
-import { accountSubscriptionActive } from "./workspace-billing";
+import {
+  accountSubscriptionActive,
+  subscriptionActivePredicate,
+} from "./workspace-billing";
 
 export type QuotaResource = Exclude<PooledQuotaResource, "transcriptionsUsed">;
 export type ProductQuotaError = QuotaExceededError | ForbiddenError;
@@ -48,6 +52,13 @@ export class QuotaGuard extends Context.Service<
     ) => Effect.Effect<void, ProductQuotaError>;
     readonly charge: (
       input: QuotaCharge
+    ) => Effect.Effect<void, ProductQuotaError>;
+    /**
+     * Counts one API-key request against the payer's monthly budget with a
+     * single conditional increment: no account lock, no reservation row.
+     */
+    readonly admitApiRequest: (
+      workspaceId: string
     ) => Effect.Effect<void, ProductQuotaError>;
     readonly reserveUpload: (input: {
       readonly workspaceId: string;
@@ -235,6 +246,76 @@ export class QuotaGuard extends Context.Service<
           )
           .pipe(Effect.catchTag("SqlError", Effect.die));
       });
+      /**
+       * Hot path for every API-key request. The increment is one autocommit
+       * UPDATE guarded by the limit, plan, payer and active-subscription
+       * predicates, so concurrent requests serialize only for the statement
+       * itself and Postgres re-checks the guard against the latest committed
+       * counter: admissions never exceed the limit. Period rollover is the
+       * billing webhook resetting the same column on the same row. A guard
+       * miss means the counter hit the limit or billing state moved; the next
+       * read reports which, bounded so churn cannot loop.
+       */
+      const admitApiRequest = Effect.fn("QuotaGuard.admitApiRequest")(
+        function* (workspaceId: string) {
+          if (yield* entitlements.isCommunity) {
+            return;
+          }
+          const active = subscriptionActivePredicate(sql);
+          for (let attempt = 0; attempt < 3; attempt++) {
+            const rows = yield* sql<{
+              accountKind: BillingSubject["kind"];
+              subscriptionId: string | null;
+              plan: string | null;
+              used: string | null;
+              active: boolean;
+            }>`SELECT a.kind AS account_kind, s.id AS subscription_id, s.plan, s.api_requests_per_month::text AS used, COALESCE((${active}), false) AS active
+              FROM workspaces w JOIN billing_accounts a ON a.id = w.billing_account_id LEFT JOIN subscriptions s ON s.billing_account_id = a.id
+              WHERE w.id = ${workspaceId} AND w.deleted_at IS NULL`.pipe(
+              Effect.orDie
+            );
+            const state = rows[0];
+            if (!state) {
+              return yield* new ForbiddenError({
+                message: "Billing account not found",
+              });
+            }
+            if (!(state.active && state.subscriptionId && state.plan)) {
+              return yield* state.accountKind === "agency"
+                ? managedCapacity()
+                : new ForbiddenError({
+                    message: "An active subscription is required",
+                  });
+            }
+            const limit = getPlanLimits(state.plan).apiRequestsPerMonth;
+            const used = Number(state.used);
+            if (limit !== -1 && used >= limit) {
+              return yield* state.accountKind === "agency"
+                ? managedCapacity()
+                : denied(
+                    "apiRequestsPerMonth",
+                    "Quota exceeded for apiRequestsPerMonth",
+                    limit,
+                    used + 1
+                  );
+            }
+            const charged =
+              yield* sql`UPDATE subscriptions s SET api_requests_per_month = s.api_requests_per_month + 1
+              FROM workspaces w, billing_accounts a
+              WHERE s.id = ${state.subscriptionId} AND w.id = ${workspaceId} AND w.deleted_at IS NULL
+                AND w.billing_account_id = s.billing_account_id AND a.id = s.billing_account_id
+                AND s.plan = ${state.plan} AND ${active}
+                AND ${limit === -1 ? sql`TRUE` : sql`s.api_requests_per_month < ${limit}`}
+              RETURNING s.id`.pipe(Effect.orDie);
+            if (charged.length > 0) {
+              return;
+            }
+          }
+          return yield* new ForbiddenError({
+            message: "Workspace billing changed. Retry the request.",
+          });
+        }
+      );
       const reserveMediaStorage = Effect.fn("QuotaGuard.reserveMediaStorage")(
         function* (input: {
           readonly workspaceId?: string;
@@ -378,6 +459,7 @@ export class QuotaGuard extends Context.Service<
         refreshConnections,
         ensure,
         charge,
+        admitApiRequest,
         reserveUpload,
         commitUpload,
         releaseUpload,
