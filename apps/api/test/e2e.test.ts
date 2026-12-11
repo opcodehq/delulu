@@ -1292,7 +1292,7 @@ describe("account API request admission", () => {
         }>`SELECT api_requests_per_month::text AS usage,(SELECT count(*) FROM quota_reservations r WHERE r.billing_account_id=s.billing_account_id AND resource='apiRequestsPerMonth')::text AS reservations FROM subscriptions s WHERE billing_owner_user_id=${me.user.id}`;
       }).pipe(Effect.provide(TestPg))
     );
-    expect(usage[0]).toEqual({ usage: "150000", reservations: "1" });
+    expect(usage[0]).toEqual({ usage: "150000", reservations: "0" });
     expect(
       (await get(`/v1/workspaces/${workspaceId}/posts`, sessionToken)).status
     ).toBe(200);

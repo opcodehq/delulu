@@ -63,16 +63,23 @@ export const requireBillingAccountAuthority = Effect.fn(
   return account;
 });
 
+/**
+ * Purchased access for subscription `s` of billing account `a`. Shared so every
+ * admission path agrees on what an active subscription is.
+ */
+export const subscriptionActivePredicate = (sql: SqlClient.SqlClient) =>
+  sql`s.status IN ('active', 'trialing')
+      AND (a.kind = 'personal' OR (s.plan = 'VIBE' AND s.provider_subscription_id IS NOT NULL))
+      AND NOT EXISTS (SELECT 1 FROM cancellation_requests c WHERE c.billing_account_id = s.billing_account_id AND c.provider_subscription_id = s.provider_subscription_id
+        AND c.status IN ('effective', 'deleting', 'deleted'))`;
+
 /** Account status independent of actor identity; callers separately authorize. */
 export const accountSubscriptionActive = Effect.fn("accountSubscriptionActive")(
   function* (accountId: string) {
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql<{ active: boolean }>`SELECT EXISTS (
     SELECT 1 FROM subscriptions s JOIN billing_accounts a ON a.id = s.billing_account_id WHERE s.billing_account_id = ${accountId}
-      AND s.status IN ('active', 'trialing')
-      AND (a.kind = 'personal' OR (s.plan = 'VIBE' AND s.provider_subscription_id IS NOT NULL))
-      AND NOT EXISTS (SELECT 1 FROM cancellation_requests c WHERE c.billing_account_id = s.billing_account_id AND c.provider_subscription_id = s.provider_subscription_id
-        AND c.status IN ('effective', 'deleting', 'deleted'))
+      AND ${subscriptionActivePredicate(sql)}
   ) AS active`.pipe(Effect.orDie);
     return rows[0]?.active === true;
   }
@@ -88,11 +95,7 @@ export const workspaceSubscriptionActive = Effect.fn(
     JOIN billing_accounts a ON a.id = w.billing_account_id
     JOIN subscriptions s ON s.billing_account_id = w.billing_account_id
     WHERE w.id = ${workspaceId} AND w.deleted_at IS NULL
-      AND s.status IN ('active', 'trialing')
-      AND (a.kind = 'personal' OR (s.plan = 'VIBE' AND s.provider_subscription_id IS NOT NULL))
-      AND NOT EXISTS (SELECT 1 FROM cancellation_requests c
-        WHERE c.billing_account_id = s.billing_account_id AND c.provider_subscription_id = s.provider_subscription_id
-          AND c.status IN ('effective', 'deleting', 'deleted'))
+      AND ${subscriptionActivePredicate(sql)}
   ) AS active`.pipe(Effect.orDie);
   return rows[0]?.active === true;
 });
