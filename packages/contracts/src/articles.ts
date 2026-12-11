@@ -4,7 +4,13 @@ import {
   ArticlePublicationView,
   ArticleSave,
   ArticleView,
+  CmsAuthorizationCallback,
+  CmsAuthorizationProvider,
+  CmsAuthorizationResult,
+  CmsAuthorizationStart,
   CmsConnectionView,
+  CmsDestinationChoices,
+  CmsDestinationInput,
   WordPressConnect,
 } from "@delulu/core/domain/article";
 import { Schema } from "effect";
@@ -73,7 +79,11 @@ export const ArticlesGroup = HttpApiGroup.make("articles")
       {
         params: { ...resource, publicationId: Schema.String },
         payload: Schema.Struct({
-          remoteId: Schema.String.check(Schema.isPattern(/^[1-9]\d*$/)),
+          remoteId: Schema.String.check(
+            Schema.isMinLength(1),
+            Schema.isMaxLength(200),
+            Schema.isPattern(/^[A-Za-z0-9:/_-]+$/)
+          ),
         }),
         success: ArticlePublicationView,
         error: errors,
@@ -91,6 +101,11 @@ export const CmsConnectionsGroup = HttpApiGroup.make("cmsConnections")
         data: Schema.Array(CmsConnectionView),
         wordpressComAvailable: Schema.Boolean,
         selfHostedAvailable: Schema.Boolean,
+        providers: Schema.Struct({
+          shopify: Schema.Boolean,
+          wix: Schema.Boolean,
+          webflow: Schema.Boolean,
+        }),
         unavailableReason: Schema.NullOr(Schema.String),
       }),
       error: errors,
@@ -114,6 +129,30 @@ export const CmsConnectionsGroup = HttpApiGroup.make("cmsConnections")
     HttpApiEndpoint.post("completeWordPressCom", "/wordpress-com/complete", {
       params: workspace,
       payload: Schema.Struct({ state: Schema.String, code: Schema.String }),
+      success: CmsConnectionView,
+      error: errors,
+    }),
+    HttpApiEndpoint.post("beginAuthorization", "/authorize/:provider", {
+      params: { ...workspace, provider: CmsAuthorizationProvider },
+      payload: CmsAuthorizationStart,
+      success: Schema.Struct({ url: Schema.String }),
+      error: errors,
+    }),
+    HttpApiEndpoint.post("completeAuthorization", "/complete/:provider", {
+      params: { ...workspace, provider: CmsAuthorizationProvider },
+      payload: CmsAuthorizationCallback,
+      success: CmsAuthorizationResult,
+      error: errors,
+    }),
+    HttpApiEndpoint.get("destinationChoices", "/:id/destination-choices", {
+      params: resource,
+      query: { collectionId: Schema.optional(Schema.String) },
+      success: CmsDestinationChoices,
+      error: errors,
+    }),
+    HttpApiEndpoint.put("configureDestination", "/:id/destination", {
+      params: resource,
+      payload: CmsDestinationInput,
       success: CmsConnectionView,
       error: errors,
     })

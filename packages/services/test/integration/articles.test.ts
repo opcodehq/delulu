@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import {
   type AuthContext,
   MediaId,
@@ -18,9 +19,15 @@ import { AgencyService } from "../../src/agency";
 import {
   ArticlePublishingConfig,
   ArticleService,
+  CmsAppConfig,
   WordPressOAuthConfig,
 } from "../../src/articles";
 import { AuthorizationService } from "../../src/authorization";
+import {
+  CmsHttp,
+  type CmsHttpRequest,
+  CmsRequestError,
+} from "../../src/cms-http";
 import { DeploymentConfig } from "../../src/deployment";
 import { EntitlementPolicy } from "../../src/entitlements";
 import { IdentityService } from "../../src/identity";
@@ -117,12 +124,33 @@ const command = (
   ...overrides,
 });
 
+const testApps = {
+  shopify: {
+    clientId: "shopify-client",
+    clientSecret: "shopify-app-secret",
+    redirectUri: "https://app.example.com/articles/shopify-callback",
+  },
+  wix: {
+    appId: "wix-app",
+    appSecret: "wix-app-secret",
+    redirectUri: "https://app.example.com/articles/wix-callback",
+    shareUrlId: "",
+  },
+  webflow: {
+    clientId: "webflow-client",
+    clientSecret: "webflow-app-secret",
+    redirectUri: "https://app.example.com/articles/webflow-callback",
+  },
+};
 const harness = (
   respond?: (
     input: WordPressRequest
   ) => Effect.Effect<unknown, WordPressRequestError>,
   mode: "self_hosted" | "hosted" = "self_hosted",
-  hostedPublishingEnabled = false
+  hostedPublishingEnabled = false,
+  cmsRespond?: (
+    input: CmsHttpRequest
+  ) => Effect.Effect<unknown, CmsRequestError>
 ) => {
   const deployment = DeploymentConfig.layer({
     mode,
@@ -135,7 +163,24 @@ const harness = (
     Layer.provide([MembershipService.layer, AuthorizationService.layer, policy])
   );
   const requests: WordPressRequest[] = [];
+  const cmsRequests: CmsHttpRequest[] = [];
   const prepared: JobIntent[] = [];
+  const cms = Layer.succeed(
+    CmsHttp,
+    CmsHttp.of({
+      request: (input) => {
+        cmsRequests.push(input);
+        return cmsRespond
+          ? cmsRespond(input)
+          : Effect.fail(
+              new CmsRequestError({
+                message: `Unhandled provider request: ${input.method} ${input.url}`,
+                outcome: "rejected",
+              })
+            );
+      },
+    })
+  );
   const transport = Layer.succeed(
     JobTransport,
     JobTransport.of({
@@ -202,6 +247,8 @@ const harness = (
         clientSecret: "test-secret",
         redirectUri: "https://app.example.com/articles/wordpress-callback",
       }),
+      cms,
+      Layer.succeed(CmsAppConfig, testApps),
     ])
   );
   const app = Layer.mergeAll(
@@ -211,6 +258,7 @@ const harness = (
   ).pipe(Layer.provideMerge(Pg));
   return {
     requests,
+    cmsRequests,
     prepared,
     run: <A, E>(
       effect: Effect.Effect<
@@ -875,6 +923,835 @@ describe("article revision and CMS publishing", () => {
         expect(tokens[0]!.encryptedCredentials).not.toContain("oauth-secret");
       })
     );
+  });
+});
+
+const shopifyCallback = (state: string, shop = "store.myshopify.com") => {
+  const params = new URLSearchParams({
+    code: "shopify-code",
+    host: "YWRtaW4uc2hvcGlmeS5jb20",
+    shop,
+    state,
+    timestamp: "1765300000",
+  });
+  const message = new URLSearchParams(
+    [...params.entries()].sort(([a], [b]) => (a < b ? -1 : 1))
+  ).toString();
+  params.set(
+    "hmac",
+    createHmac("sha256", testApps.shopify.clientSecret)
+      .update(message)
+      .digest("hex")
+  );
+  return params.toString();
+};
+const wixInstance = "6d4b1b1c-1d8f-4b6a-9a50-1c2c7a7e0a11";
+const wixDraft = "894a58a2-dc75-422d-9ca6-00a489750dfd";
+const wixPost = "6f4d3a1e-dec6-4818-b8b0-9fb62862aa5b";
+const wixMemberId = "2e1d64d0-1111-4b2c-8f7c-6a6b0c9d0e11";
+const wixCallback = (state: string, instance = wixInstance) => {
+  const data = Buffer.from(JSON.stringify({ instanceId: instance })).toString(
+    "base64url"
+  );
+  const signature = createHmac("sha256", testApps.wix.appSecret)
+    .update(data)
+    .digest("base64url");
+  return new URLSearchParams({
+    appId: testApps.wix.appId,
+    instanceId: instance,
+    signedInstance: `${signature}.${data}`,
+    state,
+  }).toString();
+};
+const ok = (value: unknown) => Effect.succeed(value);
+const lost = () =>
+  Effect.fail(
+    new CmsRequestError({
+      message: "The Wix request did not return a confirmed outcome",
+      outcome: "unknown",
+    })
+  );
+const owner = Effect.gen(function* () {
+  const identity = yield* IdentityService;
+  const user = yield* identity.resolve({ sub: crypto.randomUUID() });
+  const stranger = yield* identity.resolve({ sub: crypto.randomUUID() });
+  return {
+    auth: session(user.user.id),
+    workspaceId: user.personalWorkspace!.id,
+    strangerAuth: session(stranger.user.id),
+    strangerWorkspaceId: stranger.personalWorkspace!.id,
+  };
+});
+const createArticle = (
+  auth: AuthContext,
+  workspaceId: string,
+  value = content()
+) =>
+  Effect.gen(function* () {
+    return yield* (yield* ArticleService).create(auth, workspaceId, {
+      content: value,
+      idempotencyKey: crypto.randomUUID(),
+    });
+  });
+const storedCredential = (connectionId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{
+      encryptedCredentials: string;
+    }>`SELECT encrypted_credentials FROM cms_connections WHERE id = ${connectionId}`;
+    return rows[0]!.encryptedCredentials;
+  });
+
+describe("Shopify, Wix and Webflow article destinations", () => {
+  it("installs a Shopify store with a verified signed callback, requires blog setup and rotates an expiring token once", async () => {
+    let refreshes = 0;
+    const h = harness(undefined, "self_hosted", false, (input) => {
+      if (input.url.endsWith("/admin/oauth/access_token")) {
+        if (input.form?.grant_type === "refresh_token") {
+          refreshes += 1;
+          expect(input.form.refresh_token).toBe("shprt-first");
+          return ok({
+            access_token: "shpat-rotated",
+            scope: "write_content",
+            expires_in: 3600,
+            refresh_token: "shprt-second",
+          });
+        }
+        return ok({
+          access_token: "shpat-first",
+          scope: "write_content",
+          expires_in: 1,
+          refresh_token: "shprt-first",
+          refresh_token_expires_in: 7_776_000,
+        });
+      }
+      const query = String((input.json as { query?: string }).query ?? "");
+      if (query.includes("DeluluShop")) {
+        return ok({
+          data: {
+            shop: {
+              name: "Example Store",
+              primaryDomain: { url: "https://shop.example.com" },
+            },
+          },
+        });
+      }
+      if (query.includes("DeluluBlogs")) {
+        return ok({
+          data: {
+            blogs: { nodes: [{ id: "gid://shopify/Blog/7", title: "News" }] },
+          },
+        });
+      }
+      if (query.includes("DeluluBlog(")) {
+        const id = (input.json as { variables: { id: string } }).variables.id;
+        return ok({
+          data: {
+            blog: id === "gid://shopify/Blog/7" ? { id, title: "News" } : null,
+          },
+        });
+      }
+      if (query.includes("articleCreate")) {
+        expect(input.headers?.["x-shopify-access-token"]).toBe("shpat-rotated");
+        return ok({
+          data: {
+            articleCreate: {
+              article: {
+                id: "gid://shopify/Article/42",
+                title: "First selected title",
+                body: "<p>x</p>",
+                isPublished: true,
+                handle: "first-selected-title",
+                blog: { handle: "news" },
+              },
+              userErrors: [],
+            },
+          },
+        });
+      }
+      return Effect.die(`Unexpected Shopify request ${query}`);
+    });
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* owner;
+        const articles = yield* ArticleService;
+        expect(
+          (yield* articles
+            .beginAuthorization(f.auth, f.workspaceId, "shopify", {
+              shop: "https://evil.example.com",
+            })
+            .pipe(Effect.flip))._tag
+        ).toBe("ValidationError");
+        const start = new URL(
+          (yield* articles.beginAuthorization(
+            f.auth,
+            f.workspaceId,
+            "shopify",
+            {
+              shop: "store",
+            }
+          )).url
+        );
+        expect(start.origin).toBe("https://store.myshopify.com");
+        const state = start.searchParams.get("state")!;
+        const tampered = new URLSearchParams(shopifyCallback(state));
+        tampered.set("code", "other-code");
+        expect(
+          (yield* articles
+            .completeAuthorization(f.auth, f.workspaceId, "shopify", {
+              query: tampered.toString(),
+            })
+            .pipe(Effect.flip))._tag
+        ).toBe("ValidationError");
+        // A failed verification consumed the state; a fresh request is required.
+        const retry = new URL(
+          (yield* articles.beginAuthorization(
+            f.auth,
+            f.workspaceId,
+            "shopify",
+            {
+              shop: "store.myshopify.com",
+            }
+          )).url
+        ).searchParams.get("state")!;
+        expect(
+          (yield* articles
+            .completeAuthorization(
+              f.strangerAuth,
+              f.strangerWorkspaceId,
+              "shopify",
+              {
+                query: shopifyCallback(retry),
+              }
+            )
+            .pipe(Effect.flip))._tag
+        ).toBe("ValidationError");
+        expect(
+          (yield* articles
+            .completeAuthorization(f.auth, f.workspaceId, "wix", {
+              query: shopifyCallback(retry),
+            })
+            .pipe(Effect.flip))._tag
+        ).toBe("ValidationError");
+        const { connection } = yield* articles.completeAuthorization(
+          f.auth,
+          f.workspaceId,
+          "shopify",
+          { query: shopifyCallback(retry) }
+        );
+        expect(connection).toMatchObject({
+          provider: "shopify",
+          name: "Example Store",
+          siteUrl: "https://shop.example.com/",
+          canPublish: true,
+          ready: false,
+          destination: null,
+        });
+        expect(
+          (yield* articles
+            .completeAuthorization(f.auth, f.workspaceId, "shopify", {
+              query: shopifyCallback(retry),
+            })
+            .pipe(Effect.flip))._tag
+        ).toBe("ValidationError");
+        const stored = yield* storedCredential(connection!.id);
+        expect(stored).not.toContain("shpat-first");
+        expect(stored).not.toContain("shprt-first");
+        const article = yield* createArticle(f.auth, f.workspaceId);
+        const options = {
+          provider: "shopify" as const,
+          status: "published" as const,
+        };
+        expect(
+          (yield* articles
+            .publish(
+              f.auth,
+              f.workspaceId,
+              article.id,
+              command(connection!.id, { options })
+            )
+            .pipe(Effect.flip)).message
+        ).toContain("Finish setting up");
+        expect(
+          (yield* articles
+            .publish(f.auth, f.workspaceId, article.id, command(connection!.id))
+            .pipe(Effect.flip)).message
+        ).toContain("Shopify publication options");
+        expect(
+          yield* articles.destinationChoices(
+            f.auth,
+            f.workspaceId,
+            connection!.id,
+            {}
+          )
+        ).toEqual({
+          provider: "shopify",
+          blogs: [{ id: "gid://shopify/Blog/7", name: "News" }],
+        });
+        expect(refreshes).toBe(1);
+        expect(
+          (yield* articles
+            .configureDestination(f.auth, f.workspaceId, connection!.id, {
+              provider: "shopify",
+              blogId: "gid://shopify/Blog/999",
+              authorName: "Editorial",
+            })
+            .pipe(Effect.flip))._tag
+        ).toBe("ValidationError");
+        expect(
+          (yield* articles
+            .configureDestination(
+              f.strangerAuth,
+              f.strangerWorkspaceId,
+              connection!.id,
+              {
+                provider: "shopify",
+                blogId: "gid://shopify/Blog/7",
+                authorName: "Editorial",
+              }
+            )
+            .pipe(Effect.flip))._tag
+        ).toBe("NotFoundError");
+        const configured = yield* articles.configureDestination(
+          f.auth,
+          f.workspaceId,
+          connection!.id,
+          {
+            provider: "shopify",
+            blogId: "gid://shopify/Blog/7",
+            authorName: "Editorial",
+          }
+        );
+        expect(configured).toMatchObject({
+          ready: true,
+          destination: "News · Editorial",
+        });
+        const publication = yield* articles.publish(
+          f.auth,
+          f.workspaceId,
+          article.id,
+          command(connection!.id, { options })
+        );
+        yield* articles.executePublication(f.workspaceId, publication.id);
+        const done = (yield* articles.get(f.auth, f.workspaceId, article.id))
+          .publications[0]!;
+        expect(done).toMatchObject({
+          status: "succeeded",
+          remoteId: "gid://shopify/Article/42",
+          remoteUrl: "https://shop.example.com/blogs/news/first-selected-title",
+          options,
+        });
+        expect(refreshes).toBe(1);
+        expect(yield* storedCredential(connection!.id)).not.toContain(
+          "shpat-rotated"
+        );
+      })
+    );
+  });
+
+  it("keeps Wix draft and live identities, never recreates a checkpointed draft and reconciles a lost publish", async () => {
+    let creates = 0;
+    let publishAttempt = 0;
+    const h = harness(undefined, "self_hosted", false, (input) => {
+      if (input.url.endsWith("/oauth2/token")) {
+        expect(input.json).toMatchObject({ instance_id: wixInstance });
+        return ok({ access_token: "wix-access-token" });
+      }
+      if (input.url.endsWith("/apps/v1/instance")) {
+        return ok({
+          instance: { instanceId: wixInstance },
+          site: {
+            siteId: "wix-site-1",
+            siteDisplayName: "Wix Journal",
+            url: "https://example.wixsite.com/journal",
+          },
+        });
+      }
+      if (input.url.includes("/members/v1/members/query")) {
+        return ok({
+          members: [{ id: wixMemberId, profile: { nickname: "Ada" } }],
+        });
+      }
+      if (input.url.includes(`/members/v1/members/${wixMemberId}`)) {
+        return ok({
+          member: { id: wixMemberId, profile: { nickname: "Ada" } },
+        });
+      }
+      if (
+        input.url.endsWith("/blog/v3/draft-posts") &&
+        input.method === "POST"
+      ) {
+        creates += 1;
+        return ok({
+          draftPost: {
+            id: wixDraft,
+            status: "UNPUBLISHED",
+            url: {
+              base: "https://example.wixsite.com/journal",
+              path: "/post/x",
+            },
+          },
+        });
+      }
+      if (input.url.endsWith(`/draft-posts/${wixDraft}/publish`)) {
+        publishAttempt += 1;
+        return publishAttempt === 1
+          ? Effect.fail(
+              new CmsRequestError({
+                message: "Wix rejected",
+                outcome: "rejected",
+              })
+            )
+          : publishAttempt === 2
+            ? lost()
+            : ok({ postId: wixPost });
+      }
+      if (input.url.includes(`/draft-posts/${wixDraft}?fieldsets`)) {
+        return ok({
+          draftPost: {
+            id: wixDraft,
+            title: "First selected title",
+            status: "PUBLISHED",
+            url: {
+              base: "https://example.wixsite.com/journal",
+              path: "/post/x",
+            },
+            richContent: {
+              nodes: [
+                {
+                  type: "HEADING",
+                  nodes: [{ type: "TEXT", textData: { text: "Heading" } }],
+                },
+                {
+                  type: "PARAGRAPH",
+                  nodes: [
+                    { type: "TEXT", textData: { text: "A <safe> article" } },
+                    { type: "TEXT", textData: { text: "Read more" } },
+                  ],
+                },
+              ],
+            },
+          },
+        });
+      }
+      return Effect.die(`Unexpected Wix request ${input.method} ${input.url}`);
+    });
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* owner;
+        const articles = yield* ArticleService;
+        const install = new URL(
+          (yield* articles.beginAuthorization(f.auth, f.workspaceId, "wix", {}))
+            .url
+        );
+        const state = new URL(
+          install.searchParams.get("postInstallationUrl")!
+        ).searchParams.get("state")!;
+        const forged = new URLSearchParams(wixCallback(state));
+        forged.set("instanceId", wixDraft);
+        expect(
+          (yield* articles
+            .completeAuthorization(f.auth, f.workspaceId, "wix", {
+              query: forged.toString(),
+            })
+            .pipe(Effect.flip))._tag
+        ).toBe("ValidationError");
+        const fresh = new URL(
+          new URL(
+            (yield* articles.beginAuthorization(
+              f.auth,
+              f.workspaceId,
+              "wix",
+              {}
+            )).url
+          ).searchParams.get("postInstallationUrl")!
+        ).searchParams.get("state")!;
+        const { connection } = yield* articles.completeAuthorization(
+          f.auth,
+          f.workspaceId,
+          "wix",
+          { query: wixCallback(fresh) }
+        );
+        expect(connection).toMatchObject({
+          provider: "wix",
+          name: "Wix Journal",
+          ready: false,
+        });
+        expect(
+          yield* articles.destinationChoices(
+            f.auth,
+            f.workspaceId,
+            connection!.id,
+            {}
+          )
+        ).toEqual({
+          provider: "wix",
+          members: [{ id: wixMemberId, name: "Ada" }],
+        });
+        yield* articles.configureDestination(
+          f.auth,
+          f.workspaceId,
+          connection!.id,
+          {
+            provider: "wix",
+            memberId: wixMemberId,
+          }
+        );
+        const inline = yield* createArticle(f.auth, f.workspaceId, {
+          ...content(),
+          document: {
+            version: 1,
+            blocks: [
+              {
+                type: "paragraph",
+                children: [{ type: "text", text: "x", marks: ["code"] }],
+              },
+            ],
+          },
+        });
+        const options = {
+          provider: "wix" as const,
+          status: "published" as const,
+        };
+        expect(
+          (yield* articles
+            .publish(
+              f.auth,
+              f.workspaceId,
+              inline.id,
+              command(connection!.id, { options })
+            )
+            .pipe(Effect.flip)).message
+        ).toContain("inline code");
+        const article = yield* createArticle(f.auth, f.workspaceId);
+        const publication = yield* articles.publish(
+          f.auth,
+          f.workspaceId,
+          article.id,
+          command(connection!.id, { options })
+        );
+        yield* articles.executePublication(f.workspaceId, publication.id);
+        let current = (yield* articles.get(f.auth, f.workspaceId, article.id))
+          .publications[0]!;
+        expect(current).toMatchObject({
+          status: "failed",
+          remoteId: wixDraft,
+          remoteLiveId: null,
+        });
+        expect(current.error).toContain("same draft");
+        yield* articles.retry(
+          f.auth,
+          f.workspaceId,
+          article.id,
+          publication.id
+        );
+        yield* articles.executePublication(f.workspaceId, publication.id);
+        current = (yield* articles.get(f.auth, f.workspaceId, article.id))
+          .publications[0]!;
+        expect(current).toMatchObject({
+          status: "unknown",
+          remoteId: wixDraft,
+        });
+        expect(creates).toBe(1);
+        // Unknown outcomes are never resent; reconciliation reads the draft post.
+        yield* articles.executePublication(f.workspaceId, publication.id);
+        expect(publishAttempt).toBe(2);
+        expect(
+          (yield* articles
+            .reconcile(f.auth, f.workspaceId, article.id, publication.id, "123")
+            .pipe(Effect.flip)).message
+        ).toContain("Wix draft post ID");
+        const reconciled = yield* articles.reconcile(
+          f.auth,
+          f.workspaceId,
+          article.id,
+          publication.id,
+          wixDraft.toUpperCase()
+        );
+        expect(reconciled).toMatchObject({
+          status: "succeeded",
+          remoteId: wixDraft,
+          remoteUrl: "https://example.wixsite.com/journal/post/x",
+        });
+        expect(creates).toBe(1);
+      })
+    );
+  });
+
+  it("selects one Webflow site from a multi-site grant, maps collection fields and protects existing item identities", async () => {
+    const h = harness(undefined, "self_hosted", false, (input) => {
+      if (input.url.endsWith("/oauth/access_token")) {
+        return ok({ access_token: "webflow-token" });
+      }
+      if (input.url.endsWith("/v2/sites")) {
+        return ok({
+          sites: [
+            { id: "site-a", displayName: "Marketing", shortName: "marketing" },
+            { id: "site-b", displayName: "Docs", shortName: "docs" },
+          ],
+        });
+      }
+      if (input.url.endsWith("/v2/sites/site-b/collections")) {
+        return ok({
+          collections: [
+            {
+              id: "c0000000000000000000000a",
+              displayName: "Posts",
+              slug: "posts",
+            },
+            {
+              id: "c0000000000000000000000b",
+              displayName: "News",
+              slug: "news",
+            },
+          ],
+        });
+      }
+      if (
+        input.url.includes("/v2/collections/c00000000000000000000") &&
+        input.method === "GET" &&
+        !input.url.includes("/items")
+      ) {
+        const id = input.url.split("/").pop();
+        return ok({
+          id,
+          displayName: id?.endsWith("a") ? "Posts" : "News",
+          slug: id?.endsWith("a") ? "posts" : "news",
+          fields: [
+            {
+              slug: "name",
+              displayName: "Name",
+              type: "PlainText",
+              isRequired: true,
+            },
+            {
+              slug: "slug",
+              displayName: "Slug",
+              type: "PlainText",
+              isRequired: true,
+            },
+            {
+              slug: "body",
+              displayName: "Body",
+              type: "RichText",
+              isRequired: true,
+            },
+            {
+              slug: "teaser",
+              displayName: "Teaser",
+              type: "PlainText",
+              isRequired: false,
+            },
+          ],
+        });
+      }
+      if (input.url.includes("/items") && input.method === "POST") {
+        expect(input.headers).toEqual({
+          authorization: "Bearer webflow-token",
+        });
+        expect(input.json).toMatchObject({
+          isDraft: true,
+          fieldData: {
+            name: "First selected title",
+            slug: "first-selected-title",
+            teaser: "An article summary",
+          },
+        });
+        return ok({
+          id: "580e64008c9a982ac9b8b754",
+          isDraft: true,
+          lastPublished: null,
+          fieldData: {},
+        });
+      }
+      return Effect.die(
+        `Unexpected Webflow request ${input.method} ${input.url}`
+      );
+    });
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* owner;
+        const articles = yield* ArticleService;
+        const state = new URL(
+          (yield* articles.beginAuthorization(
+            f.auth,
+            f.workspaceId,
+            "webflow",
+            {}
+          )).url
+        ).searchParams.get("state")!;
+        const query = new URLSearchParams({
+          code: "webflow-code",
+          state,
+        }).toString();
+        const pending = yield* articles.completeAuthorization(
+          f.auth,
+          f.workspaceId,
+          "webflow",
+          { query }
+        );
+        expect(pending).toEqual({
+          connection: null,
+          sites: [
+            { id: "site-a", name: "Marketing" },
+            { id: "site-b", name: "Docs" },
+          ],
+        });
+        const sql = yield* SqlClient.SqlClient;
+        const grants = yield* sql<{
+          encryptedGrant: string;
+        }>`SELECT encrypted_grant FROM cms_oauth_states WHERE workspace_id = ${f.workspaceId} AND provider = 'webflow'`;
+        expect(grants[0]!.encryptedGrant).not.toContain("webflow-token");
+        expect(
+          (yield* articles
+            .completeAuthorization(f.auth, f.workspaceId, "webflow", {
+              query,
+              siteId: "site-z",
+            })
+            .pipe(Effect.flip))._tag
+        ).toBe("ValidationError");
+        // The grant is single-use even when the chosen site was invalid.
+        const again = new URL(
+          (yield* articles.beginAuthorization(
+            f.auth,
+            f.workspaceId,
+            "webflow",
+            {}
+          )).url
+        ).searchParams.get("state")!;
+        const againQuery = new URLSearchParams({
+          code: "c2",
+          state: again,
+        }).toString();
+        yield* articles.completeAuthorization(
+          f.auth,
+          f.workspaceId,
+          "webflow",
+          {
+            query: againQuery,
+          }
+        );
+        const { connection } = yield* articles.completeAuthorization(
+          f.auth,
+          f.workspaceId,
+          "webflow",
+          { query: againQuery, siteId: "site-b" }
+        );
+        expect(connection).toMatchObject({
+          provider: "webflow",
+          name: "Docs",
+          siteUrl: "https://docs.webflow.io/",
+          ready: false,
+        });
+        expect(
+          yield* articles.destinationChoices(
+            f.auth,
+            f.workspaceId,
+            connection!.id,
+            {
+              collectionId: "c0000000000000000000000a",
+            }
+          )
+        ).toMatchObject({
+          provider: "webflow",
+          collections: [
+            { id: "c0000000000000000000000a", name: "Posts" },
+            { id: "c0000000000000000000000b", name: "News" },
+          ],
+          fields: expect.arrayContaining([
+            { slug: "body", name: "Body", type: "RichText", required: true },
+          ]),
+        });
+        expect(
+          (yield* articles
+            .configureDestination(f.auth, f.workspaceId, connection!.id, {
+              provider: "webflow",
+              collectionId: "c0000000000000000000000a",
+              bodyField: "teaser",
+            })
+            .pipe(Effect.flip)).message
+        ).toContain("rich text");
+        yield* articles.configureDestination(
+          f.auth,
+          f.workspaceId,
+          connection!.id,
+          {
+            provider: "webflow",
+            collectionId: "c0000000000000000000000a",
+            bodyField: "body",
+            summaryField: "teaser",
+          }
+        );
+        const article = yield* createArticle(f.auth, f.workspaceId);
+        const publication = yield* articles.publish(
+          f.auth,
+          f.workspaceId,
+          article.id,
+          command(connection!.id, {
+            options: { provider: "webflow", status: "draft" },
+          })
+        );
+        yield* articles.executePublication(f.workspaceId, publication.id);
+        expect(
+          (yield* articles.get(f.auth, f.workspaceId, article.id))
+            .publications[0]
+        ).toMatchObject({
+          status: "succeeded",
+          remoteId: "580e64008c9a982ac9b8b754",
+          remoteUrl: null,
+        });
+        expect(
+          (yield* articles
+            .configureDestination(f.auth, f.workspaceId, connection!.id, {
+              provider: "webflow",
+              collectionId: "c0000000000000000000000b",
+              bodyField: "body",
+            })
+            .pipe(Effect.flip))._tag
+        ).toBe("ConflictError");
+        const remapped = yield* articles.configureDestination(
+          f.auth,
+          f.workspaceId,
+          connection!.id,
+          {
+            provider: "webflow",
+            collectionId: "c0000000000000000000000a",
+            bodyField: "body",
+          }
+        );
+        expect(remapped.destination).toBe("Collection: Posts");
+      })
+    );
+  });
+
+  it("keeps new providers behind the installation flag and their configuration", async () => {
+    const h = harness(undefined, "hosted");
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* owner;
+        yield* provisionPaidSubscription(f.auth.userId);
+        const articles = yield* ArticleService;
+        expect(
+          (yield* articles.connections(f.auth, f.workspaceId)).providers
+        ).toEqual({ shopify: false, wix: false, webflow: false });
+        expect(
+          (yield* articles
+            .beginAuthorization(f.auth, f.workspaceId, "webflow", {})
+            .pipe(Effect.flip))._tag
+        ).toBe("ForbiddenError");
+      })
+    );
+    const enabled = harness();
+    await enabled.run(
+      Effect.gen(function* () {
+        const f = yield* owner;
+        expect(
+          (yield* (yield* ArticleService).connections(f.auth, f.workspaceId))
+            .providers
+        ).toEqual({ shopify: true, wix: true, webflow: true });
+      })
+    );
+    expect(enabled.cmsRequests).toHaveLength(0);
   });
 });
 
