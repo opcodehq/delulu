@@ -37,6 +37,20 @@ defaults to false; self-hosted deployments have it available, as with articles.
 Customers connect their own Telegram bot token (stored with `ENCRYPTION_SECRET`);
 the platform `TELEGRAM_BOT_TOKEN` used by the agent is not used for publishing.
 
+Shopify, Wix and Webflow article destinations each need their provider application
+credentials; a provider with any value missing reports itself unavailable and its
+connect action stays disabled. Register the dashboard callback for each provider:
+
+| Provider | Variables | Callback path |
+| --- | --- | --- |
+| Shopify | `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET`, `SHOPIFY_REDIRECT_URI` | `/articles/shopify-callback` |
+| Wix | `WIX_APP_ID`, `WIX_APP_SECRET`, `WIX_REDIRECT_URI`, optional `WIX_SHARE_URL_ID` (unlisted apps) | `/articles/wix-callback` (post-installation URL) |
+| Webflow | `WEBFLOW_CLIENT_ID`, `WEBFLOW_CLIENT_SECRET`, `WEBFLOW_REDIRECT_URI` | `/articles/webflow-callback` |
+
+The Shopify app requests `write_content` and must use expiring offline tokens; the
+Wix app needs the Manage Blog and Read Members permissions; the Webflow Data Client
+needs `cms:read`, `cms:write` and `sites:read`.
+
 The guarded media upload protocol requires declared byte sizes and returned signed
 headers. Release the coordinated frontend and client versions before enforcing the
 new server command. Missing sizes return 422 with an update/refresh instruction;

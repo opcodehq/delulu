@@ -118,7 +118,8 @@ function App() {
             ) : route === "/agency" ? (
               <AgencyClient />
             ) : route === "/articles" ||
-              route === "/articles/wordpress-callback" ? (
+              route === "/articles/wordpress-callback" ||
+              route === "/articles/webflow-callback" ? (
               <ArticlesClient />
             ) : route === "/channel-messages" ? (
               <ChannelMessagesClient />

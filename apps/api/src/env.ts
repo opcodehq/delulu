@@ -166,6 +166,16 @@ export interface Env {
   readonly WORDPRESS_COM_CLIENT_ID?: string;
   readonly WORDPRESS_COM_CLIENT_SECRET?: string;
   readonly WORDPRESS_COM_REDIRECT_URI?: string;
+  readonly SHOPIFY_CLIENT_ID?: string;
+  readonly SHOPIFY_CLIENT_SECRET?: string;
+  readonly SHOPIFY_REDIRECT_URI?: string;
+  readonly WIX_APP_ID?: string;
+  readonly WIX_APP_SECRET?: string;
+  readonly WIX_REDIRECT_URI?: string;
+  readonly WIX_SHARE_URL_ID?: string;
+  readonly WEBFLOW_CLIENT_ID?: string;
+  readonly WEBFLOW_CLIENT_SECRET?: string;
+  readonly WEBFLOW_REDIRECT_URI?: string;
   readonly AS_SIGNING_KEY?: string;
   readonly AS_SIGNING_KEY_BASE64?: string;
   readonly AS_SIGNING_KID?: string;
