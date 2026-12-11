@@ -14,6 +14,8 @@ test.beforeEach(async ({ page }) => {
           name: "North editorial",
           siteUrl: "https://example.com",
           canPublish: true,
+          destination: null,
+          ready: true,
           connectedAt: "2026-12-08T12:00:00.000Z",
         },
       ],
@@ -152,6 +154,7 @@ test("saving later draft changes keeps the selected publication unchanged", asyn
             scheduledAt: timestamp,
             remoteId: null,
             remoteUrl: null,
+            remoteLiveId: null,
             error: null,
           },
         ],
@@ -240,9 +243,12 @@ test("the site connection form probes a self-hosted site and clears the password
     .getByRole("button", { name: "Connect self-hosted site", exact: true })
     .click();
   await expect(
-    page.getByText("Customer journal · https://journal.example.com", {
-      exact: true,
-    })
+    page.getByText(
+      "WordPress · Customer journal · https://journal.example.com",
+      {
+        exact: true,
+      }
+    )
   ).toBeVisible();
   await expect(
     page.getByLabel("Application password", { exact: true })
@@ -264,4 +270,171 @@ test("article load errors offer an explicit retry", async ({ page }) => {
   await expect(
     page.getByText("No articles yet.", { exact: true })
   ).toBeVisible();
+});
+
+test("sets up a Shopify destination and sends provider-specific options", async ({
+  page,
+}) => {
+  await page.addInitScript((timestamp) => {
+    window.fixtureConfig ??= {};
+    window.fixtureConfig.cmsProviders = {
+      shopify: true,
+      wix: true,
+      webflow: false,
+    };
+    window.fixtureConfig.cmsConnections?.push({
+      id: "cms_shop",
+      workspaceId: "workspace_a",
+      provider: "shopify",
+      name: "Example Store",
+      siteUrl: "https://shop.example.com",
+      canPublish: true,
+      destination: null,
+      ready: false,
+      connectedAt: timestamp,
+    });
+    window.fixtureConfig.cmsChoices = {
+      cms_shop: {
+        provider: "shopify",
+        blogs: [{ id: "gid://shopify/Blog/7", name: "News" }],
+      },
+    };
+    window.fixtureConfig.articles = [
+      {
+        id: "article_existing",
+        workspaceId: "workspace_a",
+        draftVersion: 1,
+        draftRevisionId: "revision_1",
+        content: {
+          title: "Store launch",
+          document: {
+            version: 1,
+            blocks: [
+              {
+                type: "paragraph",
+                children: [{ type: "text", text: "Body" }],
+              },
+            ],
+          },
+        },
+        publications: [],
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      },
+    ];
+  }, now);
+  await page.goto("/articles");
+  await expect(
+    page.getByText("Needs setup before articles can be sent.", { exact: true })
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Connect Webflow", exact: true })
+  ).toBeDisabled();
+  const connectWix = page.getByRole("button", {
+    name: "Connect Wix",
+    exact: true,
+  });
+  expect((await connectWix.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  await page
+    .getByLabel("Article", { exact: true })
+    .selectOption("article_existing");
+  await expect(
+    page.locator('option[value="cms_shop"]').first()
+  ).toHaveAttribute("disabled", "");
+  const setup = page.getByRole("button", {
+    name: "Set up Example Store",
+    exact: true,
+  });
+  expect((await setup.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  await setup.click();
+  await page
+    .getByLabel("Blog", { exact: true })
+    .selectOption("gid://shopify/Blog/7");
+  await page
+    .getByLabel("Default author name", { exact: true })
+    .fill("Editorial");
+  await page
+    .getByRole("button", { name: "Save destination", exact: true })
+    .click();
+  await expect(
+    page.getByText("News · Editorial", { exact: true })
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() => window.fixtureConfig?.cmsWrites?.[0]?.body)
+  ).toEqual({
+    provider: "shopify",
+    blogId: "gid://shopify/Blog/7",
+    authorName: "Editorial",
+  });
+  await page
+    .getByLabel("Destination site", { exact: true })
+    .selectOption("cms_shop");
+  await page
+    .getByLabel("Shopify status", { exact: true })
+    .selectOption("published");
+  await page
+    .getByLabel("Handle (optional)", { exact: true })
+    .fill("store-launch");
+  await page
+    .getByLabel("Tags, separated by commas", { exact: true })
+    .fill("news, launch");
+  await page
+    .getByRole("button", { name: "Send selected revision", exact: true })
+    .click();
+  await expect(
+    page.getByText("Revision 1 · create · queued", { exact: true })
+  ).toBeVisible();
+  const writes = await page.evaluate(() => window.fixtureConfig?.articleWrites);
+  expect(writes?.at(-1)).toMatchObject({
+    body: {
+      connectionId: "cms_shop",
+      operation: "create",
+      options: {
+        provider: "shopify",
+        status: "published",
+        handle: "store-launch",
+        tags: ["news", "launch"],
+      },
+    },
+  });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth
+    )
+  ).toBe(true);
+});
+
+test("completes a Webflow callback by choosing one of several authorized sites", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig ??= {};
+    window.fixtureConfig.webflowSites = [
+      { id: "site-a", name: "Marketing" },
+      { id: "site-b", name: "Docs" },
+    ];
+    sessionStorage.setItem(
+      "cms.oauth",
+      JSON.stringify({ workspaceId: "workspace_a", provider: "webflow" })
+    );
+  });
+  await page.goto("/articles/webflow-callback?code=webflow-code&state=s1");
+  await expect(
+    page.getByText("Choose the Webflow site to connect", { exact: true })
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Connect Docs", exact: true }).click();
+  await expect(
+    page.getByText("Webflow · Docs · https://site-b.webflow.io", {
+      exact: true,
+    })
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Set up Docs", exact: true })
+  ).toBeVisible();
+  expect(new URL(page.url()).search).toBe("");
+  const writes = await page.evaluate(() => window.fixtureConfig?.cmsWrites);
+  expect(writes?.map((write) => write.body)).toEqual([
+    { query: "code=webflow-code&state=s1" },
+    { query: "code=webflow-code&state=s1", siteId: "site-b" },
+  ]);
 });

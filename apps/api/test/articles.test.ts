@@ -143,4 +143,48 @@ describe("article HTTP contracts", () => {
       error: { code: "ValidationError" },
     });
   });
+
+  it("exposes the Shopify, Wix and Webflow destination contract and keeps unconfigured providers unavailable", async () => {
+    const identity = (await (await call("/v1/me", "owner")).json()) as {
+      personalWorkspace: { id: string };
+    };
+    const path = `/v1/workspaces/${identity.personalWorkspace.id}/cms-connections`;
+    expect(await (await call(path, "owner")).json()).toMatchObject({
+      providers: { shopify: false, wix: false, webflow: false },
+    });
+    for (const provider of ["shopify", "wix", "webflow"]) {
+      const start = await call(
+        `${path}/authorize/${provider}`,
+        "owner",
+        "POST",
+        {
+          shop: "store",
+        }
+      );
+      expect(start.status).toBe(422);
+      expect(await start.json()).toMatchObject({
+        error: { code: "ValidationError" },
+      });
+      expect(
+        (await call(`${path}/authorize/${provider}`, undefined, "POST", {}))
+          .status
+      ).toBe(401);
+    }
+    expect(
+      (await call(`${path}/authorize/medium`, "owner", "POST", {})).status
+    ).toBe(400);
+    const missing = await call(`${path}/unknown/destination`, "owner", "PUT", {
+      provider: "wix",
+      memberId: "2e1d64d0-1111-4b2c-8f7c-6a6b0c9d0e11",
+    });
+    expect(missing.status).toBe(404);
+    expect(
+      (
+        await call(`${path}/unknown/destination`, "owner", "PUT", {
+          provider: "webflow",
+          collectionId: "c1",
+        })
+      ).status
+    ).toBe(400);
+  });
 });
