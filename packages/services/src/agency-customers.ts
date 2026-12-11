@@ -19,7 +19,14 @@ import { getPlanLimits } from "@delulu/payments/plans";
 import { Clock, Context, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { requireAccountNotPurging } from "./billing-operation";
+import {
+  defaultEmailBrand,
+  type EmailBrand,
+  renderBrandEmail,
+} from "./brand-email";
+import { AuthConfig } from "./config";
 import { requireFirstPartySession } from "./first-party-session";
+import { MessagingService } from "./messaging";
 import { VerifiedRecipientService } from "./verified-recipient";
 import { accountSubscriptionActive } from "./workspace-billing";
 
@@ -148,6 +155,8 @@ export class AgencyCustomerService extends Context.Service<
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const recipients = yield* VerifiedRecipientService;
+      const messaging = yield* MessagingService;
+      const config = yield* AuthConfig;
       const transaction = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         sql
           .withTransaction(effect)
@@ -489,6 +498,25 @@ export class AgencyCustomerService extends Context.Service<
                 Effect.orDie
               );
             }
+            const brands =
+              yield* sql<EmailBrand>`SELECT display_name, logo_url, support_url, support_email, privacy_url, terms_url FROM brands WHERE agency_id = ${agencyId} AND published = true`.pipe(
+                Effect.orDie
+              );
+            const brand = brands[0] ?? defaultEmailBrand;
+            const url = new URL("/agency/invitations", config.appBaseUrl);
+            url.searchParams.set("token", token);
+            yield* messaging.sendTransactional({
+              userId: null,
+              email: rows[0]!.email,
+              messageType: "agency_customer_invitation",
+              ...renderBrandEmail(brand, "Workspace invitation", [
+                `You have been invited to access workspaces managed by ${brand.displayName}.`,
+                `Accept invitation: ${url.href}`,
+                `This invitation expires at ${rows[0]!.expiresAt.toISOString()}.`,
+              ]),
+              idempotencyKey: `agency-invitation:${id}`,
+              audience: { kind: "agency_invitation", invitationId: id },
+            });
             return {
               invitation: publicInvitation({
                 ...rows[0]!,

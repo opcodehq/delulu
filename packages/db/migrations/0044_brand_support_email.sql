@@ -11,4 +11,4 @@ ALTER TABLE brands ADD COLUMN support_email text
 -- carry a user, so the constraint is enforced for new rows without a rescan.
 ALTER TABLE message_deliveries ALTER COLUMN user_id DROP NOT NULL;
 ALTER TABLE message_deliveries ADD CONSTRAINT message_deliveries_recipient_check
-  CHECK (user_id IS NOT NULL OR metadata->'audience'->>'kind' = 'agency_invitation') NOT VALID;
+  CHECK (user_id IS NOT NULL OR COALESCE(metadata->'audience'->>'kind' = 'agency_invitation', false)) NOT VALID;

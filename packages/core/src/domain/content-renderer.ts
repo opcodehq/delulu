@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { ArticleDocument, ContentUrl } from "./content";
 
-const escapeHtml = (text: string): string =>
+export const escapeHtml = (text: string): string =>
   text.replace(/[&<>"']/g, (character) => {
     switch (character) {
       case "&":

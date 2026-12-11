@@ -27,12 +27,14 @@ import { DeploymentConfig } from "../../src/deployment";
 import { EntitlementPolicy } from "../../src/entitlements";
 import { IdentityService } from "../../src/identity";
 import { MembershipService } from "../../src/membership";
+import { MessagingService } from "../../src/messaging";
 import { VerifiedRecipientService } from "../../src/verified-recipient";
 import { WorkspaceAccessService } from "../../src/workspace-access";
 import {
   requirePersonalBillingOwner,
   workspaceSubscriptionActive,
 } from "../../src/workspace-billing";
+import { invitationMessaging } from "./invitation-messaging";
 
 const verified = new Map<string, string>();
 const Recipient = Layer.succeed(
@@ -66,8 +68,11 @@ const Entitlements = EntitlementPolicy.layer.pipe(
 );
 const App = Layer.mergeAll(
   AgencyService.layer,
-  AgencyCustomerService.layer.pipe(Layer.provide(Recipient)),
+  AgencyCustomerService.layer.pipe(
+    Layer.provide([Recipient, invitationMessaging])
+  ),
   IdentityService.layer,
+  invitationMessaging,
   MembershipService.layer,
   BillingService.layer,
   ApiKeyVerifier.layer,
@@ -106,6 +111,44 @@ const createInput = (name: string, grantCreatorAccess = false) => ({
 });
 
 describe("agency customer ownership and access", () => {
+  it("queues branded invitations for new email recipients and suppresses delivery after revocation", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const { customers, auth, agency } = yield* fixture;
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE brands SET published = true, display_name = 'North Studio', support_email = 'help@north.example' WHERE agency_id = ${agency.id}`;
+        const created = yield* customers.invite(auth, agency.id, {
+          email: "new-client@example.test",
+          role: "viewer",
+          scope: "all",
+          workspaceIds: [],
+        });
+        const rows = yield* sql<{
+          id: string;
+          userId: string | null;
+          payload: { senderName: string; replyTo: string; text: string };
+        }>`SELECT id, user_id, payload FROM message_deliveries WHERE idempotency_key = ${`agency-invitation:${created.invitation.id}`}`;
+        expect(rows).toHaveLength(1);
+        expect(rows[0]!.userId).toBeNull();
+        expect(rows[0]!.payload).toMatchObject({
+          senderName: "North Studio",
+          replyTo: "help@north.example",
+        });
+        expect(rows[0]!.payload.text).toContain(created.token);
+        yield* customers.revokeInvitation(
+          auth,
+          agency.id,
+          created.invitation.id
+        );
+        yield* (yield* MessagingService).deliver(rows[0]!.id);
+        const result = yield* sql<{
+          status: string;
+        }>`SELECT status FROM message_deliveries WHERE id = ${rows[0]!.id}`;
+        expect(result[0]!.status).toBe("suppressed");
+      }).pipe(Effect.provide(App))
+    );
+  });
+
   it("deduplicates creation and keeps agency customers separate from personal payers", async () => {
     const result = await Effect.runPromise(
       Effect.gen(function* () {
