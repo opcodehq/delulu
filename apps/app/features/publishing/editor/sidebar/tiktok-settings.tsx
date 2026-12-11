@@ -141,9 +141,6 @@ export function TikTokSettingsDisplay({
       const currentSettings = tiktokSettings ?? {
         ...DEFAULT_TIKTOK_SETTINGS,
         privacy: updates.privacy as TiktokPrivacyLevels,
-        allowComments: !creatorInfo.data?.comment_disabled,
-        allowDuet: !creatorInfo.data?.duet_disabled,
-        allowStitch: !creatorInfo.data?.stitch_disabled,
       };
 
       const newSettings = { ...currentSettings, ...updates };
@@ -340,82 +337,77 @@ export function TikTokSettingsDisplay({
         </Select>
       </div>
 
-      {/* Interaction Settings */}
+      {/* Interaction Settings: off by default; photo posts only allow comments. */}
       <div className="space-y-2">
         <Label>Interaction Settings</Label>
         <div className="space-y-3">
-          <div className="flex items-center space-x-2">
-            <Switch
-              checked={!(tiktokSettings?.allowComments ?? true)}
-              disabled={!tiktokSettings || creatorInfo.data.comment_disabled}
-              id="disable-comments"
-              onCheckedChange={(checked) =>
-                updateTikTokSettings({ allowComments: !checked })
-              }
-            />
-            <Label
-              className="cursor-pointer font-normal text-sm"
-              htmlFor="disable-comments"
-            >
-              Disable Comments
-            </Label>
-          </div>
-
-          <div className="flex items-center space-x-2">
-            <Switch
-              checked={!(tiktokSettings?.allowDuet ?? true)}
-              disabled={
-                !(tiktokSettings && hasVideo) || creatorInfo.data.duet_disabled
-              }
-              id="disable-duet"
-              onCheckedChange={(checked) =>
-                updateTikTokSettings({ allowDuet: !checked })
-              }
-            />
-            <Label
-              className={cn(
-                "cursor-pointer font-normal text-sm",
-                !hasVideo && "cursor-not-allowed opacity-50"
-              )}
-              htmlFor="disable-duet"
-            >
-              Disable Duet
-              {!hasVideo && (
-                <span className="ml-2 text-muted-foreground text-xs">
-                  (Video only)
-                </span>
-              )}
-            </Label>
-          </div>
-
-          <div className="flex items-center space-x-2">
-            <Switch
-              checked={!(tiktokSettings?.allowStitch ?? true)}
-              disabled={
-                !(tiktokSettings && hasVideo) ||
-                creatorInfo.data.stitch_disabled
-              }
-              id="disable-stitch"
-              onCheckedChange={(checked) =>
-                updateTikTokSettings({ allowStitch: !checked })
-              }
-            />
-            <Label
-              className={cn(
-                "cursor-pointer font-normal text-sm",
-                !hasVideo && "cursor-not-allowed opacity-50"
-              )}
-              htmlFor="disable-stitch"
-            >
-              Disable Stitch
-              {!hasVideo && (
-                <span className="ml-2 text-muted-foreground text-xs">
-                  (Video only)
-                </span>
-              )}
-            </Label>
-          </div>
+          {(
+            [
+              {
+                key: "allowComments",
+                label: "Allow Comment",
+                creatorDisabled: creatorInfo.data.comment_disabled,
+              },
+              ...(hasVideo
+                ? ([
+                    {
+                      key: "allowDuet",
+                      label: "Allow Duet",
+                      creatorDisabled: creatorInfo.data.duet_disabled,
+                    },
+                    {
+                      key: "allowStitch",
+                      label: "Allow Stitch",
+                      creatorDisabled: creatorInfo.data.stitch_disabled,
+                    },
+                  ] as const)
+                : []),
+            ] as const
+          ).map((toggle) => (
+            <div className="flex items-center space-x-2" key={toggle.key}>
+              <Switch
+                checked={Boolean(tiktokSettings?.[toggle.key])}
+                disabled={!tiktokSettings || Boolean(toggle.creatorDisabled)}
+                id={`tiktok-${toggle.key}-${providerId}`}
+                onCheckedChange={(checked) =>
+                  updateTikTokSettings({ [toggle.key]: checked })
+                }
+              />
+              <Label
+                className={cn(
+                  "cursor-pointer font-normal text-sm",
+                  toggle.creatorDisabled && "cursor-not-allowed opacity-50"
+                )}
+                htmlFor={`tiktok-${toggle.key}-${providerId}`}
+              >
+                {toggle.label}
+                {toggle.creatorDisabled && (
+                  <span className="ml-2 text-muted-foreground text-xs">
+                    (Turned off in your TikTok settings)
+                  </span>
+                )}
+              </Label>
+            </div>
+          ))}
         </div>
+      </div>
+
+      {/* AI-generated content label */}
+      <div className="flex items-start justify-between gap-4">
+        <div className="space-y-1">
+          <Label htmlFor={`tiktok-aigc-${providerId}`}>
+            AI-generated content
+          </Label>
+          <p className="text-muted-foreground text-xs">
+            TikTok labels the post as AI-generated.
+          </p>
+        </div>
+        <Switch
+          checked={tiktokSettings?.isAigc === true}
+          disabled={!tiktokSettings}
+          id={`tiktok-aigc-${providerId}`}
+          onCheckedChange={(isAigc) => updateTikTokSettings({ isAigc })}
+        />
       </div>
 
       {/* Commercial Content Disclosure */}

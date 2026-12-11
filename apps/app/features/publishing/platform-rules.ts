@@ -395,13 +395,18 @@ export interface PlatformVideoRules {
 }
 
 export const PLATFORM_VIDEO_RULES = {
+  // TikTok media transfer guide: no documented minimum duration, 10 minute
+  // API maximum (the creator's own limit is checked at publish), 4GB and
+  // 360-4096px in both dimensions.
   TIKTOK: {
-    minDuration: 15,
-    maxDuration: 600, // 10 minutes
-    maxFileSize: 500 * 1024 * 1024, // 500MB
+    minDuration: 0,
+    maxDuration: 600,
+    maxFileSize: 4 * 1024 * 1024 * 1024,
     allowedFormats: ["video/mp4", "video/quicktime", "video/webm"] as const,
-    minWidth: 480,
-    minHeight: 640,
+    minWidth: 360,
+    minHeight: 360,
+    maxWidth: 4096,
+    maxHeight: 4096,
   },
   INSTAGRAM: {
     minDuration: 3,

@@ -1,10 +1,13 @@
 export const PROVIDER = "TikTok";
 
-/** TikTok caption/title limit (matches platform-rules TIKTOK). */
+/**
+ * Video caption (`post_info.title`) limit in UTF-16 code units. Photo posts
+ * accept a 4000-unit description; the shared composer keeps the lower limit.
+ */
 export const CAPTION_LIMIT = 2200;
 
-/** Max characters TikTok accepts for the post title/caption field. */
-export const TITLE_LIMIT = 150;
+/** Photo post `post_info.title` limit in UTF-16 code units. */
+export const PHOTO_TITLE_LIMIT = 90;
 
 /** Maximum photos accepted by TikTok's photo-post endpoint. */
 export const MAX_PHOTOS = 35;
