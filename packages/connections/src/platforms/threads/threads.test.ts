@@ -162,10 +162,13 @@ describe("Threads publishing", () => {
 
 describe("Threads carousel limits", () => {
   it("accepts twenty items and rejects a twenty-first item or a document", () => {
-    const media = Array.from({ length: 20 }, (_, index) => ({
-      mediaType: index % 2 ? "VIDEO" : "IMAGE",
-      url: `https://media.test/${index}`,
-    }));
+    const media: { mediaType: "IMAGE" | "VIDEO"; url: string }[] = Array.from(
+      { length: 20 },
+      (_, index) => ({
+        mediaType: index % 2 ? "VIDEO" : "IMAGE",
+        url: `https://media.test/${index}`,
+      })
+    );
     expect(threadsRules.validate({ text: "", media }).valid).toBe(true);
     expect(
       threadsRules.validate({ text: "", media: [...media, media[0]!] }).valid
