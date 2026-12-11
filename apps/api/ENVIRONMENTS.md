@@ -30,6 +30,20 @@ are deployed and verified together. It defaults to false. Self-hosted deployment
 retain their existing article availability. Enabling this flag does not bypass
 workspace authorization, funded account entitlement or account quota checks.
 
+Shopify, Wix and Webflow article destinations each need their provider application
+credentials; a provider with any value missing reports itself unavailable and its
+connect action stays disabled. Register the dashboard callback for each provider:
+
+| Provider | Variables | Callback path |
+| --- | --- | --- |
+| Shopify | `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET`, `SHOPIFY_REDIRECT_URI` | `/articles/shopify-callback` |
+| Wix | `WIX_APP_ID`, `WIX_APP_SECRET`, `WIX_REDIRECT_URI`, optional `WIX_SHARE_URL_ID` (unlisted apps) | `/articles/wix-callback` (post-installation URL) |
+| Webflow | `WEBFLOW_CLIENT_ID`, `WEBFLOW_CLIENT_SECRET`, `WEBFLOW_REDIRECT_URI` | `/articles/webflow-callback` |
+
+The Shopify app requests `write_content` and must use expiring offline tokens; the
+Wix app needs the Manage Blog and Read Members permissions; the Webflow Data Client
+needs `cms:read`, `cms:write` and `sites:read`.
+
 The guarded media upload protocol requires declared byte sizes and returned signed
 headers. Release the coordinated frontend and client versions before enforcing the
 new server command. Missing sizes return 422 with an update/refresh instruction;

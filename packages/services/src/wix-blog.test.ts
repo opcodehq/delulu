@@ -1,0 +1,365 @@
+import { createHmac } from "node:crypto";
+import { Effect } from "effect";
+import { describe, expect, it } from "vitest";
+import {
+  fakeCmsHttp,
+  rejectedReply,
+  run,
+  unknownReply,
+} from "../test/support/fake-cms-http";
+import type { DestinationPublishInput } from "./article-destination";
+import {
+  makeWixDestination,
+  verifyWixSignedInstance,
+  wixInstallUrl,
+} from "./wix-blog";
+
+const config = {
+  appId: "app-id",
+  appSecret: "wix-secret",
+  redirectUri: "https://app.example.com/articles/wix-callback",
+  shareUrlId: "",
+};
+const instanceId = "6d4b1b1c-1d8f-4b6a-9a50-1c2c7a7e0a11";
+const draftId = "894a58a2-dc75-422d-9ca6-00a489750dfd";
+const postId = "6f4d3a1e-dec6-4818-b8b0-9fb62862aa5b";
+const memberId = "2e1d64d0-1111-4b2c-8f7c-6a6b0c9d0e11";
+const connection = {
+  provider: "wix" as const,
+  siteUrl: "https://example.wixsite.com/blog",
+  siteId: "site-1",
+  settings: { memberId, memberName: "Ada" },
+  credential: instanceId,
+};
+const content = {
+  title: "Launch notes",
+  summary: "Summary",
+  document: {
+    version: 1 as const,
+    blocks: [
+      {
+        type: "paragraph" as const,
+        children: [
+          { type: "text" as const, text: "Body", marks: ["bold" as const] },
+        ],
+      },
+    ],
+  },
+  html: "<p><strong>Body</strong></p>",
+  resolveAsset: () => undefined,
+  featuredImage: { url: "https://cdn.example/cover.png", altText: "Cover" },
+};
+const token = { access_token: "OauthNG.secret-token" };
+const draft = (status: string) => ({
+  draftPost: {
+    id: draftId,
+    title: "Launch notes",
+    status,
+    url: { base: "example.wixsite.com/blog", path: "/post/launch-notes" },
+  },
+});
+const input = (
+  overrides: Partial<DestinationPublishInput> = {}
+): DestinationPublishInput => ({
+  connection,
+  operation: "create",
+  remoteId: null,
+  remoteLiveId: null,
+  options: { provider: "wix", status: "published", slug: "launch-notes" },
+  content,
+  checkpoint: () => Effect.void,
+  ...overrides,
+});
+const signed = (payload: unknown, secret = "wix-secret") => {
+  const data = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const signature = createHmac("sha256", secret)
+    .update(data)
+    .digest("base64url");
+  return `${signature}.${data}`;
+};
+
+describe("Wix blog client", () => {
+  it("builds the external install URL with the state in the post-installation callback", () => {
+    const url = new URL(
+      wixInstallUrl({ ...config, shareUrlId: "share" }, "s1")
+    );
+    expect(url.origin + url.pathname).toBe("https://www.wix.com/app-installer");
+    expect(url.searchParams.get("appId")).toBe("app-id");
+    expect(url.searchParams.get("shareUrlId")).toBe("share");
+    const callback = new URL(url.searchParams.get("postInstallationUrl")!);
+    expect(callback.origin + callback.pathname).toBe(config.redirectUri);
+    expect(callback.searchParams.get("state")).toBe("s1");
+  });
+
+  it("trusts an instance only when its signed instance verifies with the app secret", async () => {
+    const value = signed({ instanceId, signDate: "2026-12-09T00:00:00Z" });
+    expect(await verifyWixSignedInstance("wix-secret", value, instanceId)).toBe(
+      true
+    );
+    expect(await verifyWixSignedInstance("other", value, instanceId)).toBe(
+      false
+    );
+    expect(await verifyWixSignedInstance("wix-secret", value, postId)).toBe(
+      false
+    );
+    expect(
+      await verifyWixSignedInstance(
+        "wix-secret",
+        signed({ instanceId }, "forged"),
+        instanceId
+      )
+    ).toBe(false);
+    expect(
+      await verifyWixSignedInstance("wix-secret", "garbage", instanceId)
+    ).toBe(false);
+  });
+
+  it("creates a draft, checkpoints its identity, then publishes and keeps both identities", async () => {
+    const http = fakeCmsHttp(token, draft("UNPUBLISHED"), { postId });
+    const checkpoints: string[] = [];
+    const receipt = await Effect.runPromise(
+      makeWixDestination(http.service, config).publish(
+        input({
+          checkpoint: (id) =>
+            Effect.sync(() => {
+              checkpoints.push(id);
+            }),
+        })
+      )
+    );
+    expect(
+      http.requests.map((request) => [request.method, request.url])
+    ).toEqual([
+      ["POST", "https://www.wixapis.com/oauth2/token"],
+      ["POST", "https://www.wixapis.com/blog/v3/draft-posts"],
+      [
+        "POST",
+        `https://www.wixapis.com/blog/v3/draft-posts/${draftId}/publish`,
+      ],
+    ]);
+    expect(http.requests[0]!.json).toEqual({
+      grant_type: "client_credentials",
+      client_id: "app-id",
+      client_secret: "wix-secret",
+      instance_id: instanceId,
+    });
+    expect(http.requests[1]!.headers).toEqual({
+      authorization: "OauthNG.secret-token",
+    });
+    const body = http.requests[1]!.json as {
+      draftPost: Record<string, unknown>;
+      publish: boolean;
+    };
+    expect(body.publish).toBe(false);
+    expect(body.draftPost).toMatchObject({
+      title: "Launch notes",
+      excerpt: "Summary",
+      memberId,
+      seoSlug: "launch-notes",
+      heroImage: { url: "https://cdn.example/cover.png", altText: "Cover" },
+      richContent: {
+        nodes: [
+          {
+            type: "PARAGRAPH",
+            nodes: [
+              {
+                type: "TEXT",
+                textData: { text: "Body", decorations: [{ type: "BOLD" }] },
+              },
+            ],
+          },
+        ],
+      },
+    });
+    expect(checkpoints).toEqual([draftId]);
+    expect(receipt).toEqual({
+      remoteId: draftId,
+      remoteUrl: "https://example.wixsite.com/blog/post/launch-notes",
+      remoteLiveId: postId,
+      statusMatches: true,
+    });
+  });
+
+  it("saves a draft with one write and resumes a checkpointed create without a duplicate draft", async () => {
+    const drafted = fakeCmsHttp(token, draft("UNPUBLISHED"));
+    expect(
+      await Effect.runPromise(
+        makeWixDestination(drafted.service, config).publish(
+          input({ options: { provider: "wix", status: "draft" } })
+        )
+      )
+    ).toEqual({
+      remoteId: draftId,
+      remoteUrl: null,
+      remoteLiveId: null,
+      statusMatches: true,
+    });
+    expect(drafted.requests).toHaveLength(2);
+    const resumed = fakeCmsHttp(token, { postId });
+    const receipt = await Effect.runPromise(
+      makeWixDestination(resumed.service, config).publish(
+        input({ remoteId: draftId })
+      )
+    );
+    expect(resumed.requests.map((request) => request.url)).toEqual([
+      "https://www.wixapis.com/oauth2/token",
+      `https://www.wixapis.com/blog/v3/draft-posts/${draftId}/publish`,
+    ]);
+    expect(receipt.remoteLiveId).toBe(postId);
+  });
+
+  it("distinguishes a rejected publish step, a lost publish response and a failed token", async () => {
+    const rejected = await run(
+      makeWixDestination(
+        fakeCmsHttp(token, draft("UNPUBLISHED"), rejectedReply()).service,
+        config
+      ).publish(input())
+    );
+    expect(rejected).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        outcome: "rejected",
+        message: expect.stringContaining("same draft"),
+      },
+    });
+    const lost = await run(
+      makeWixDestination(
+        fakeCmsHttp(token, draft("UNPUBLISHED"), unknownReply()).service,
+        config
+      ).publish(input())
+    );
+    expect(lost).toMatchObject({
+      _tag: "Failure",
+      failure: { outcome: "unknown" },
+    });
+    const lostCreate = await run(
+      makeWixDestination(
+        fakeCmsHttp(token, { draftPost: {} }).service,
+        config
+      ).publish(input())
+    );
+    expect(lostCreate).toMatchObject({
+      _tag: "Failure",
+      failure: { outcome: "unknown" },
+    });
+    const tokenFailure = await run(
+      makeWixDestination(fakeCmsHttp(unknownReply()).service, config).publish(
+        input()
+      )
+    );
+    expect(tokenFailure).toMatchObject({
+      _tag: "Failure",
+      failure: { outcome: "rejected" },
+    });
+    if (tokenFailure._tag === "Failure") {
+      expect(tokenFailure.failure.message).not.toContain("wix-secret");
+    }
+  });
+
+  it("updates the draft explicitly and applies it to the live post only when publishing", async () => {
+    const http = fakeCmsHttp(
+      token,
+      draft("PUBLISHED"),
+      token,
+      draft("PUBLISHED")
+    );
+    const destination = makeWixDestination(http.service, config);
+    const published = await Effect.runPromise(
+      destination.publish(
+        input({ operation: "update", remoteId: draftId, remoteLiveId: postId })
+      )
+    );
+    expect(http.requests[1]).toMatchObject({
+      method: "PATCH",
+      url: `https://www.wixapis.com/blog/v3/draft-posts/${draftId}`,
+      json: { action: "UPDATE_PUBLISH", draftPost: { id: draftId } },
+    });
+    expect(published).toMatchObject({
+      remoteLiveId: postId,
+      statusMatches: true,
+    });
+    await Effect.runPromise(
+      destination.publish(
+        input({
+          operation: "update",
+          remoteId: draftId,
+          options: { provider: "wix", status: "draft" },
+        })
+      )
+    );
+    expect(http.requests[3]?.json).toMatchObject({ action: "UPDATE" });
+  });
+
+  it("enforces Wix limits and refuses inline code instead of dropping it", () => {
+    const destination = makeWixDestination(fakeCmsHttp().service, config);
+    const options = { provider: "wix" as const, status: "draft" as const };
+    expect(destination.validate(content, options)).toBeNull();
+    expect(
+      destination.validate({ ...content, title: "x".repeat(201) }, options)
+    ).toContain("200");
+    expect(
+      destination.validate({ ...content, summary: "x".repeat(501) }, options)
+    ).toContain("500");
+    expect(
+      destination.validate(
+        {
+          ...content,
+          document: {
+            version: 1,
+            blocks: [
+              {
+                type: "list",
+                ordered: false,
+                items: [[{ type: "text", text: "x", marks: ["code"] }]],
+              },
+            ],
+          },
+        },
+        options
+      )
+    ).toContain("inline code");
+    expect(destination.normalizeRemoteId(draftId.toUpperCase())).toBe(draftId);
+    expect(destination.normalizeRemoteId("42")).toBeNull();
+  });
+
+  it("verifies the draft post by title, rich text and status", async () => {
+    const remote = {
+      draftPost: {
+        ...draft("PUBLISHED").draftPost,
+        richContent: {
+          nodes: [
+            {
+              type: "PARAGRAPH",
+              id: "server-id",
+              nodes: [
+                { type: "TEXT", textData: { text: "Body", decorations: [] } },
+              ],
+            },
+          ],
+          metadata: { version: 1 },
+        },
+      },
+    };
+    const http = fakeCmsHttp(token, remote, token, {
+      draftPost: { ...remote.draftPost, status: "UNPUBLISHED" },
+    });
+    const destination = makeWixDestination(http.service, config);
+    const verifyInput = {
+      connection,
+      remoteId: draftId,
+      options: { provider: "wix" as const, status: "published" as const },
+      content,
+    };
+    expect(await Effect.runPromise(destination.verify(verifyInput))).toEqual({
+      matches: true,
+      remoteUrl: "https://example.wixsite.com/blog/post/launch-notes",
+      remoteLiveId: null,
+    });
+    expect(http.requests[1]?.url).toBe(
+      `https://www.wixapis.com/blog/v3/draft-posts/${draftId}?fieldsets=RICH_CONTENT&fieldsets=URL`
+    );
+    expect(
+      (await Effect.runPromise(destination.verify(verifyInput))).matches
+    ).toBe(false);
+  });
+});
