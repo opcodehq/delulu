@@ -1,0 +1,458 @@
+import type { WixOptions } from "@delulu/core/domain/article";
+import {
+  comparableText,
+  renderArticleRicos,
+} from "@delulu/core/domain/content-renderer";
+import { Effect, Schema } from "effect";
+import {
+  type ArticleDestination,
+  type DestinationConnection,
+  type DestinationContent,
+  type DestinationPublishInput,
+  type DestinationVerifyInput,
+  publicUrl,
+  type ValidatedContent,
+} from "./article-destination";
+import { type CmsHttp, CmsRequestError } from "./cms-http";
+import {
+  base64UrlDecodeString,
+  base64UrlEncodeBytes,
+  hmacSha256,
+  timingSafeEqual,
+} from "./crypto";
+
+const api = "https://www.wixapis.com";
+const maxDraftBytes = 400_000;
+
+export interface WixAppConfig {
+  readonly appId: string;
+  readonly appSecret: string;
+  /** Post-installation callback registered for the app. */
+  readonly redirectUri: string;
+  /** Required while the app is unlisted in the App Market. */
+  readonly shareUrlId: string;
+}
+
+export const WixSettings = Schema.Struct({
+  memberId: Schema.String,
+  memberName: Schema.String,
+});
+const Token = Schema.Struct({
+  access_token: Schema.String.check(Schema.isMinLength(1)),
+});
+const SignedInstance = Schema.Struct({ instanceId: Schema.String });
+const Instance = Schema.Struct({
+  instance: Schema.Struct({ instanceId: Schema.String }),
+  site: Schema.Struct({
+    siteId: Schema.String,
+    siteDisplayName: Schema.optional(Schema.String),
+    url: Schema.optional(Schema.String),
+  }),
+});
+const Member = Schema.Struct({
+  id: Schema.String,
+  profile: Schema.optional(
+    Schema.Struct({ nickname: Schema.optional(Schema.String) })
+  ),
+});
+const PageUrl = Schema.Struct({
+  base: Schema.optional(Schema.String),
+  path: Schema.optional(Schema.String),
+});
+const DraftPost = Schema.Struct({
+  id: Schema.String,
+  title: Schema.optional(Schema.String),
+  status: Schema.optional(Schema.String),
+  url: Schema.optional(PageUrl),
+  richContent: Schema.optional(Schema.Unknown),
+});
+const DraftResponse = Schema.Struct({ draftPost: DraftPost });
+const PublishResponse = Schema.Struct({ postId: Schema.String });
+const guidPattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const schemePattern = /^https?:\/\//;
+const paddingPattern = /=+$/;
+const trailingSlashes = /\/+$/;
+const leadingSlashes = /^\/+/;
+
+const rejected = (message: string) =>
+  new CmsRequestError({ message, outcome: "rejected" });
+const unconfirmed = () =>
+  new CmsRequestError({
+    message: "Wix returned an unconfirmed blog post receipt",
+    outcome: "unknown",
+  });
+
+/** The external install flow: Wix installs the app, then redirects with a signed instance. */
+export const wixInstallUrl = (config: WixAppConfig, state: string): string => {
+  const callback = new URL(config.redirectUri);
+  callback.searchParams.set("state", state);
+  const url = new URL("https://www.wix.com/app-installer");
+  url.searchParams.set("appId", config.appId);
+  if (config.shareUrlId) {
+    url.searchParams.set("shareUrlId", config.shareUrlId);
+  }
+  url.searchParams.set("postInstallationUrl", callback.href);
+  return url.href;
+};
+
+/** Verifies `signedInstance` (HMAC-SHA256 with the app secret) and that it names the given instance. */
+export const verifyWixSignedInstance = async (
+  appSecret: string,
+  signedInstance: string,
+  instanceId: string
+): Promise<boolean> => {
+  const separator = signedInstance.indexOf(".");
+  if (separator <= 0) {
+    return false;
+  }
+  const signature = signedInstance.slice(0, separator);
+  const data = signedInstance.slice(separator + 1);
+  const expected = base64UrlEncodeBytes(await hmacSha256(appSecret, data));
+  if (!timingSafeEqual(expected, signature.replace(paddingPattern, ""))) {
+    return false;
+  }
+  try {
+    const payload = Schema.decodeUnknownSync(SignedInstance)(
+      JSON.parse(base64UrlDecodeString(data))
+    );
+    return payload.instanceId === instanceId;
+  } catch {
+    return false;
+  }
+};
+
+/** Creates an instance access token. Any failure happens before a content write, so it is a rejection. */
+export const wixAccessToken = (
+  http: CmsHttp["Service"],
+  config: WixAppConfig,
+  instanceId: string
+) =>
+  http
+    .request({
+      url: `${api}/oauth2/token`,
+      method: "POST",
+      json: {
+        grant_type: "client_credentials",
+        client_id: config.appId,
+        client_secret: config.appSecret,
+        instance_id: instanceId,
+      },
+    })
+    .pipe(
+      Effect.flatMap((value) => Schema.decodeUnknownEffect(Token)(value)),
+      Effect.mapError(() =>
+        rejected("Wix authorization failed. Reinstall the app on the site.")
+      ),
+      Effect.map((token) => token.access_token)
+    );
+
+const siteUrl = (value: string | undefined, siteId: string) =>
+  (value && publicUrl(value)) ??
+  `https://manage.wix.com/dashboard/${encodeURIComponent(siteId)}`;
+
+export const wixInstance = (http: CmsHttp["Service"], token: string) =>
+  http
+    .request({
+      url: `${api}/apps/v1/instance`,
+      method: "GET",
+      headers: { authorization: token },
+    })
+    .pipe(
+      Effect.flatMap((value) => Schema.decodeUnknownEffect(Instance)(value)),
+      Effect.mapError(() => rejected("Wix returned an invalid site response")),
+      Effect.map((value) => ({
+        instanceId: value.instance.instanceId,
+        siteId: value.site.siteId,
+        name: value.site.siteDisplayName || "Wix site",
+        siteUrl: siteUrl(value.site.url, value.site.siteId),
+      }))
+    );
+
+const memberName = (member: typeof Member.Type) =>
+  member.profile?.nickname || member.id;
+
+export const wixMembers = (http: CmsHttp["Service"], token: string) =>
+  http
+    .request({
+      url: `${api}/members/v1/members/query`,
+      method: "POST",
+      headers: { authorization: token },
+      json: { query: { paging: { limit: 100 } }, fieldsets: ["PUBLIC"] },
+    })
+    .pipe(
+      Effect.flatMap((value) =>
+        Schema.decodeUnknownEffect(
+          Schema.Struct({ members: Schema.Array(Member) })
+        )(value)
+      ),
+      Effect.mapError(() => rejected("Wix returned an invalid member list")),
+      Effect.map((value) =>
+        value.members.map((member) => ({
+          id: member.id,
+          name: memberName(member),
+        }))
+      )
+    );
+
+export const wixMember = (
+  http: CmsHttp["Service"],
+  token: string,
+  memberId: string
+) =>
+  guidPattern.test(memberId)
+    ? http
+        .request({
+          url: `${api}/members/v1/members/${encodeURIComponent(memberId)}`,
+          method: "GET",
+          headers: { authorization: token },
+        })
+        .pipe(
+          Effect.flatMap((value) =>
+            Schema.decodeUnknownEffect(Schema.Struct({ member: Member }))(value)
+          ),
+          Effect.map((value) => ({
+            id: value.member.id,
+            name: memberName(value.member),
+          })),
+          Effect.catch(() => Effect.succeed(null))
+        )
+    : Effect.succeed(null);
+
+const draftUrl = (url: typeof PageUrl.Type | undefined) => {
+  if (!(url?.base && url.path)) {
+    return null;
+  }
+  const base = schemePattern.test(url.base) ? url.base : `https://${url.base}`;
+  try {
+    // The path is relative to the site base, which may itself include a path.
+    const value = new URL(
+      `${base.replace(trailingSlashes, "")}/${url.path.replace(leadingSlashes, "")}`
+    );
+    return value.protocol === "https:" ? value.href : null;
+  } catch {
+    return null;
+  }
+};
+
+const hasInlineCode = (content: ValidatedContent) =>
+  content.document.blocks.some(
+    (block) =>
+      (block.type === "paragraph" ||
+        block.type === "heading" ||
+        block.type === "quote") &&
+      block.children.some(
+        (child) => child.type === "text" && child.marks?.includes("code")
+      )
+  ) ||
+  content.document.blocks.some(
+    (block) =>
+      block.type === "list" &&
+      block.items.some((item) =>
+        item.some(
+          (child) => child.type === "text" && child.marks?.includes("code")
+        )
+      )
+  );
+
+const draftFields = (
+  content: DestinationContent,
+  options: typeof WixOptions.Type,
+  settings: typeof WixSettings.Type
+) => ({
+  title: content.title,
+  excerpt: content.summary ?? "",
+  memberId: settings.memberId,
+  richContent: renderArticleRicos(content.document, content.resolveAsset),
+  ...(options.slug === undefined ? {} : { seoSlug: options.slug }),
+  ...(content.featuredImage === null
+    ? {}
+    : {
+        heroImage: {
+          url: content.featuredImage.url,
+          ...(content.featuredImage.altText === undefined
+            ? {}
+            : { altText: content.featuredImage.altText }),
+        },
+      }),
+});
+
+const asWixOptions = (options: unknown) =>
+  (options as { provider?: string }).provider === "wix"
+    ? Effect.succeed(options as typeof WixOptions.Type)
+    : Effect.fail(rejected("These options are not for a Wix site"));
+const settingsOf = (connection: DestinationConnection) =>
+  Schema.decodeUnknownEffect(WixSettings)(connection.settings).pipe(
+    Effect.mapError(() =>
+      rejected("Choose a Wix blog author before publishing")
+    )
+  );
+
+const decodeDraft = (value: unknown) =>
+  Schema.decodeUnknownEffect(DraftResponse)(value).pipe(
+    Effect.mapError(unconfirmed),
+    Effect.map((response) => response.draftPost)
+  );
+
+export const makeWixDestination = (
+  http: CmsHttp["Service"],
+  config: WixAppConfig
+): ArticleDestination => ({
+  label: "Wix",
+  remoteIdHint: "Wix draft post ID",
+  normalizeRemoteId: (value) => {
+    const trimmed = value.trim().toLowerCase();
+    return guidPattern.test(trimmed) ? trimmed : null;
+  },
+  validate: (content) => {
+    if (content.title.length > 200) {
+      return "Wix post titles are limited to 200 characters";
+    }
+    if ((content.summary ?? "").length > 500) {
+      return "Wix post excerpts are limited to 500 characters";
+    }
+    if (hasInlineCode(content)) {
+      return "Wix rich content has no inline code style. Remove inline code formatting or use a code block.";
+    }
+    return null;
+  },
+  publish: Effect.fnUntraced(function* (input: DestinationPublishInput) {
+    const options = yield* asWixOptions(input.options);
+    const settings = yield* settingsOf(input.connection);
+    const fields = draftFields(input.content, options, settings);
+    if (JSON.stringify(fields).length > maxDraftBytes) {
+      return yield* rejected(
+        "This article exceeds the Wix draft post size limit"
+      );
+    }
+    const token = yield* wixAccessToken(
+      http,
+      config,
+      input.connection.credential
+    );
+    const headers = { authorization: token };
+    if (input.operation === "update") {
+      const draft = yield* http
+        .request({
+          url: `${api}/blog/v3/draft-posts/${encodeURIComponent(input.remoteId!)}`,
+          method: "PATCH",
+          headers,
+          json: {
+            draftPost: { id: input.remoteId, ...fields },
+            action:
+              options.status === "published" ? "UPDATE_PUBLISH" : "UPDATE",
+            fieldsets: ["URL"],
+          },
+        })
+        .pipe(Effect.flatMap(decodeDraft));
+      return {
+        remoteId: draft.id,
+        remoteUrl: draftUrl(draft.url),
+        remoteLiveId: input.remoteLiveId,
+        statusMatches:
+          options.status === "published"
+            ? draft.status === "PUBLISHED"
+            : draft.status === "PUBLISHED" || draft.status === "UNPUBLISHED",
+      };
+    }
+    // A create is two writes: the draft, then publication. The draft identity is
+    // checkpointed first so a retry publishes the same draft instead of a copy.
+    let draftId = input.remoteId;
+    let url: string | null = null;
+    if (draftId === null) {
+      const draft = yield* http
+        .request({
+          url: `${api}/blog/v3/draft-posts`,
+          method: "POST",
+          headers,
+          json: { draftPost: fields, publish: false, fieldsets: ["URL"] },
+        })
+        .pipe(Effect.flatMap(decodeDraft));
+      draftId = draft.id;
+      url = draftUrl(draft.url);
+      yield* input.checkpoint(draftId);
+      if (options.status === "draft") {
+        return {
+          remoteId: draftId,
+          remoteUrl: null,
+          remoteLiveId: null,
+          statusMatches: draft.status === "UNPUBLISHED",
+        };
+      }
+    } else if (options.status === "draft") {
+      return {
+        remoteId: draftId,
+        remoteUrl: null,
+        remoteLiveId: null,
+        statusMatches: true,
+      };
+    }
+    const published = yield* http
+      .request({
+        url: `${api}/blog/v3/draft-posts/${encodeURIComponent(draftId)}/publish`,
+        method: "POST",
+        headers,
+        json: {},
+      })
+      .pipe(
+        Effect.flatMap((value) =>
+          Schema.decodeUnknownEffect(PublishResponse)(value).pipe(
+            Effect.mapError(unconfirmed)
+          )
+        ),
+        Effect.mapError((error) =>
+          error.outcome === "rejected"
+            ? rejected(
+                "Wix saved the draft but rejected publishing it. Retrying publishes the same draft."
+              )
+            : error
+        )
+      );
+    return {
+      remoteId: draftId,
+      remoteUrl: url,
+      remoteLiveId: published.postId,
+      statusMatches: true,
+    };
+  }),
+  verify: Effect.fnUntraced(function* (input: DestinationVerifyInput) {
+    const options = yield* asWixOptions(input.options);
+    const token = yield* wixAccessToken(
+      http,
+      config,
+      input.connection.credential
+    );
+    const draft = yield* http
+      .request({
+        url: `${api}/blog/v3/draft-posts/${encodeURIComponent(input.remoteId)}?fieldsets=RICH_CONTENT&fieldsets=URL`,
+        method: "GET",
+        headers: { authorization: token },
+      })
+      .pipe(
+        Effect.flatMap((value) =>
+          Schema.decodeUnknownEffect(DraftResponse)(value)
+        ),
+        Effect.mapError(() => rejected("Wix returned an invalid response"))
+      );
+    const expected = renderArticleRicos(
+      input.content.document,
+      input.content.resolveAsset
+    );
+    const remote = draft.draftPost;
+    const richContent =
+      typeof remote.richContent === "object" && remote.richContent !== null
+        ? (remote.richContent as { nodes?: unknown })
+        : { nodes: [] };
+    return {
+      matches:
+        remote.id === input.remoteId &&
+        remote.title === input.content.title &&
+        comparableText(richContent) === comparableText(expected) &&
+        (options.status === "published"
+          ? remote.status === "PUBLISHED"
+          : remote.status === "UNPUBLISHED"),
+      remoteUrl: options.status === "published" ? draftUrl(remote.url) : null,
+      remoteLiveId: null,
+    };
+  }),
+});
