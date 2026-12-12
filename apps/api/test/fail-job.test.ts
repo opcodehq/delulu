@@ -5,6 +5,7 @@ import {
   makeId,
   PostGroupId,
   PostId,
+  PostRevisionId,
   PostTargetId,
 } from "@delulu/core";
 import { IdentityService } from "@delulu/services";
@@ -34,7 +35,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, AppServices>) =>
   Effect.runPromise(effect.pipe(Effect.provide(base)));
 
 describe("exhausted publish jobs", () => {
-  it("rolls the post up from its selected targets only", async () => {
+  const setup = async () => {
     const seeded = await run(
       Effect.gen(function* () {
         const owner = yield* (yield* IdentityService).resolve({
@@ -90,6 +91,109 @@ describe("exhausted publish jobs", () => {
           return rows[0];
         })
       );
+    return { ...seeded, job, readState };
+  };
+
+  it.each([
+    "another workspace",
+    "unselected revision",
+    "deleted post",
+    "draft post",
+  ])("ignores a stale job for %s", async (scenario) => {
+    const seeded = await setup();
+    const active = seeded.job(seeded.activeTargetId);
+    const workspaceId = await run(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        switch (scenario) {
+          case "another workspace":
+            return (yield* (yield* IdentityService).resolve({
+              sub: crypto.randomUUID(),
+            })).personalWorkspace!.id;
+          case "unselected revision":
+            yield* sql`UPDATE posts SET selected_revision_id = NULL WHERE id = ${seeded.postId}`;
+            break;
+          case "deleted post":
+            yield* sql`UPDATE posts SET deleted_at = now() WHERE id = ${seeded.postId}`;
+            break;
+          case "draft post":
+            yield* sql`UPDATE posts SET status = 'draft' WHERE id = ${seeded.postId}`;
+            break;
+          default:
+            throw new Error("Unknown stale job scenario");
+        }
+        return active.workspaceId;
+      })
+    );
+    const before = await seeded.readState();
+    await failJob({ ...active, workspaceId }, "Attempts exhausted", base);
+    expect(await seeded.readState()).toEqual(before);
+  });
+
+  it("reconciles an acknowledged publication once across concurrent failure callbacks", async () => {
+    const seeded = await setup();
+    const receipt = {
+      executionOutcome: {
+        status: "PUBLISHED",
+        result: {
+          platformPostId: "confirmed",
+          platformPostUrl: "https://example.test/confirmed",
+          platformId: "LINKEDIN",
+          postId: seeded.postId,
+          postedAt: new Date(),
+        },
+      },
+    };
+    await run(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE post_targets SET provider_state = ${JSON.stringify(receipt)}::jsonb WHERE id = ${seeded.activeTargetId}`;
+      })
+    );
+    const active = seeded.job(seeded.activeTargetId);
+    await Promise.all([
+      failJob(active, "Attempts exhausted", base),
+      failJob(active, "Attempts exhausted", base),
+    ]);
+    expect(await seeded.readState()).toEqual({
+      post: "published",
+      active: "published",
+      superseded: "pending",
+    });
+  });
+
+  it("excludes pending targets from another revision even without a supersession timestamp", async () => {
+    const seeded = await setup();
+    await run(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const other = makeId(PostRevisionId);
+        yield* sql`INSERT INTO post_revisions (id, post_id, revision_number, content, created_by_member_id)
+        SELECT ${other}, id, 2, content, created_by_member_id FROM posts WHERE id = ${seeded.postId}`;
+        yield* sql`UPDATE post_targets SET revision_id = ${other}, superseded_at = NULL
+        WHERE id = ${seeded.supersededTargetId}`;
+      })
+    );
+    await failJob(
+      seeded.job(seeded.supersededTargetId),
+      "Stale callback",
+      base
+    );
+    await failJob(
+      seeded.job(seeded.activeTargetId),
+      "Attempts exhausted",
+      base
+    );
+    expect(await seeded.readState()).toEqual({
+      post: "failed",
+      active: "failed",
+      superseded: "pending",
+    });
+  });
+
+  it("rolls the post up from its selected targets only", async () => {
+    const seeded = await setup();
+    const { job, readState } = seeded;
     await failJob(job(seeded.supersededTargetId), "Attempts exhausted", base);
     expect(await readState()).toEqual({
       post: "publishing",
