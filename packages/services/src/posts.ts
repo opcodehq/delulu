@@ -19,7 +19,10 @@ import {
   type WorkspaceId,
   type WorkspaceRole,
 } from "@delulu/core";
-import { facebookPageAudienceIssue } from "@delulu/core/publishing/facebook";
+import {
+  facebookLinkIssue,
+  facebookPageAudienceIssue,
+} from "@delulu/core/publishing/facebook";
 import { PinterestTargetValues } from "@delulu/core/publishing/pinterest";
 import { validateTwitterContent } from "@delulu/core/publishing/twitter";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
@@ -434,6 +437,22 @@ export class PostService extends Context.Service<
             });
           }
           if (target.settings.platform === "FACEBOOK") {
+            if (
+              value.intent !== "draft" &&
+              (value.intent !== undefined || target.scheduledAt !== null)
+            ) {
+              const issue = facebookLinkIssue(
+                target.settings.values.destinationLink,
+                value.groups.find((group) => group.id === target.groupId)
+                  ?.segments ?? []
+              );
+              if (issue) {
+                issues.push({
+                  path: `targets[${index}].settings.values.destinationLink`,
+                  message: issue,
+                });
+              }
+            }
             const message = facebookPageAudienceIssue(
               target.settings.values.privacy,
               { intent: value.intent, scheduledAt: target.scheduledAt }
