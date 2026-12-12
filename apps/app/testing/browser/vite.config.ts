@@ -77,7 +77,7 @@ export default defineConfig({
         replacement: path.resolve(app, "../../packages/client/src/index.ts"),
       },
       {
-        find: /^@delulu\/(?!icons(?:\/|$)|core(?:\/|$)|contracts(?:\/|$))/,
+        find: /^@delulu\/(?!icons(?:\/|$)|core(?:\/|$)|contracts(?:\/|$)|connections(?:\/|$))/,
         replacement: `${path.resolve(app, "../../packages")}/`,
       },
       { find: "@", replacement: app },
