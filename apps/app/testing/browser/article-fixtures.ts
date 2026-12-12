@@ -24,6 +24,7 @@ export interface ArticleFixtureConfig {
   articleWrites?: { workspaceId: string; method: string; body: unknown }[];
   cmsConnections?: CmsConnectionView[];
   /** Provider availability; providers default to unavailable. */
+  wordpressComAvailable?: boolean;
   cmsProviders?: { shopify: boolean; wix: boolean; webflow: boolean };
   /** Destination choices by connection id. */
   cmsChoices?: Record<string, CmsDestinationChoices>;
@@ -56,7 +57,7 @@ export function createArticleFixtures(config: ArticleFixtureConfig) {
             data: connections.filter(
               (connection) => connection.workspaceId === workspaceId
             ),
-            wordpressComAvailable: false,
+            wordpressComAvailable: config.wordpressComAvailable ?? false,
             selfHostedAvailable: true,
             providers: config.cmsProviders ?? {
               shopify: false,
@@ -66,6 +67,38 @@ export function createArticleFixtures(config: ArticleFixtureConfig) {
             unavailableReason: null,
           },
         };
+      }
+      if (
+        tail === "wordpress-com/authorize" &&
+        method === "POST" &&
+        config.wordpressComAvailable
+      ) {
+        return {
+          status: 200,
+          body: {
+            url: new URL(
+              "/articles/wordpress-callback?state=wordpress-pending&code=wp-code",
+              location.origin
+            ).href,
+          },
+        };
+      }
+      if (tail === "wordpress-com/complete" && method === "POST") {
+        config.cmsWrites ??= [];
+        config.cmsWrites.push({ method, path, body });
+        const connection: CmsConnectionView = {
+          id: crypto.randomUUID(),
+          workspaceId: workspaceId!,
+          provider: "wordpress_com",
+          name: "Editorial",
+          siteUrl: "https://editorial.example.com",
+          canPublish: true,
+          destination: null,
+          ready: true,
+          connectedAt: now,
+        };
+        connections.push(connection);
+        return { status: 200, body: connection };
       }
       if (tail === "wordpress" && method === "POST") {
         const input = Schema.decodeUnknownSync(WordPressConnect)(body);

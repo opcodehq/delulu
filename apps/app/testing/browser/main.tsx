@@ -124,6 +124,8 @@ function App() {
               <AgencyClient />
             ) : route === "/articles" ||
               route === "/articles/wordpress-callback" ||
+              route === "/articles/shopify-callback" ||
+              route === "/articles/wix-callback" ||
               route === "/articles/webflow-callback" ? (
               <ArticlesClient />
             ) : route === "/posts" ? (

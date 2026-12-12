@@ -123,9 +123,15 @@ type PublicationRow = Omit<ArticlePublicationView, "scheduledAt"> & {
 const UserCapabilities = Schema.Struct({
   capabilities: Schema.Record(Schema.String, Schema.Boolean),
 });
+const wordpressScopes = ["posts", "media", "users"] as const;
 const OAuthToken = Schema.Struct({
-  access_token: Schema.String,
-  blog_id: Schema.Union([Schema.String, Schema.Number]),
+  access_token: Schema.String.check(Schema.isPattern(/^[!-~]+$/)),
+  token_type: Schema.String.check(Schema.isPattern(/^bearer$/i)),
+  scope: Schema.String,
+  blog_id: Schema.Union([
+    Schema.String.check(Schema.isPattern(/^[1-9][0-9]*$/)),
+    Schema.Int.check(Schema.isGreaterThan(0)),
+  ]),
   blog_url: ContentUrl,
 });
 const trailingSlashPattern = /\/$/;
@@ -1342,6 +1348,28 @@ export class ArticleService extends Context.Service<
           )
           .pipe(Effect.catchTag("SqlError", Effect.die));
       });
+      const expiredState = () =>
+        invalid(
+          "This connection request expired or was already used. Start a new connection.",
+          "state"
+        );
+      const consumeAuthorization = Effect.fnUntraced(function* (
+        stateHash: string,
+        workspaceId: string,
+        userId: UserId,
+        provider: CmsAuthorizationProvider | "wordpress_com"
+      ) {
+        const states = yield* sql<{
+          shopDomain: string | null;
+        }>`UPDATE cms_oauth_states SET consumed_at = now()
+          WHERE state_hash = ${stateHash} AND workspace_id = ${workspaceId} AND user_id = ${userId}
+            AND provider = ${provider} AND expires_at > now() AND consumed_at IS NULL
+          RETURNING shop_domain`.pipe(Effect.orDie);
+        if (!states[0]) {
+          return yield* expiredState();
+        }
+        return states[0];
+      });
       const beginWordPressCom = Effect.fn("ArticleService.beginWordPressCom")(
         function* (auth: AuthContext, workspaceId: string) {
           yield* authorize(auth, workspaceId, "accounts:write");
@@ -1354,7 +1382,7 @@ export class ArticleService extends Context.Service<
           }
           const state = `${crypto.randomUUID()}${crypto.randomUUID()}`;
           const stateHash = yield* hash(state);
-          yield* sql`INSERT INTO cms_oauth_states (state_hash, workspace_id, user_id, expires_at) VALUES (${stateHash}, ${workspaceId}, ${auth.userId}, now() + interval '10 minutes')`.pipe(
+          yield* sql`INSERT INTO cms_oauth_states (state_hash, workspace_id, user_id, expires_at, provider) VALUES (${stateHash}, ${workspaceId}, ${auth.userId}, now() + interval '10 minutes', 'wordpress_com')`.pipe(
             Effect.orDie
           );
           const url = new URL(
@@ -1364,7 +1392,7 @@ export class ArticleService extends Context.Service<
             client_id: oauth.clientId,
             redirect_uri: oauth.redirectUri,
             response_type: "code",
-            scope: "posts media users",
+            scope: wordpressScopes.join(" "),
             state,
           })) {
             url.searchParams.set(key, value);
@@ -1388,17 +1416,12 @@ export class ArticleService extends Context.Service<
           );
         }
         const stateHash = yield* hash(input.state);
-        const states = yield* sql<{
-          workspaceId: string;
-        }>`UPDATE cms_oauth_states SET consumed_at = now() WHERE state_hash = ${stateHash} AND workspace_id = ${workspaceId} AND user_id = ${auth.userId} AND expires_at > now() AND consumed_at IS NULL RETURNING workspace_id`.pipe(
-          Effect.orDie
+        yield* consumeAuthorization(
+          stateHash,
+          workspaceId,
+          auth.userId,
+          "wordpress_com"
         );
-        if (!states[0]) {
-          return yield* invalid(
-            "This connection request expired or was already used. Start a new connection.",
-            "state"
-          );
-        }
         const token = yield* wordpressJson(
           "https://public-api.wordpress.com/oauth2/token",
           {
@@ -1415,6 +1438,13 @@ export class ArticleService extends Context.Service<
           Effect.mapError(() => unavailable()),
           Effect.flatMap((value) => decodeProvider(OAuthToken, value))
         );
+        const granted = new Set(token.scope.split(" "));
+        if (!wordpressScopes.every((scope) => granted.has(scope))) {
+          return yield* invalid(
+            "Reconnect WordPress.com and grant access to posts, media and users.",
+            "connection"
+          );
+        }
         return yield* storeConnection(auth, workspaceId, {
           provider: "wordpress_com",
           name: new URL(token.blog_url).hostname,
@@ -1427,11 +1457,6 @@ export class ArticleService extends Context.Service<
         providerAvailable[provider]
           ? Effect.void
           : Effect.fail(notConfigured(provider));
-      const expiredState = () =>
-        invalid(
-          "This connection request expired or was already used. Start a new connection.",
-          "state"
-        );
       const beginAuthorization = Effect.fn("ArticleService.beginAuthorization")(
         function* (
           auth: AuthContext,
@@ -1528,14 +1553,12 @@ export class ArticleService extends Context.Service<
             sites: [],
           };
         }
-        const states = yield* sql<{
-          shopDomain: string | null;
-        }>`UPDATE cms_oauth_states SET consumed_at = now() WHERE state_hash = ${stateHash} AND workspace_id = ${workspaceId} AND user_id = ${auth.userId} AND provider = ${provider} AND expires_at > now() AND consumed_at IS NULL RETURNING shop_domain`.pipe(
-          Effect.orDie
+        const callback = yield* consumeAuthorization(
+          stateHash,
+          workspaceId,
+          auth.userId,
+          provider
         );
-        if (!states[0]) {
-          return yield* expiredState();
-        }
         switch (provider) {
           case "shopify": {
             const shop = normalizeShopDomain(params.get("shop") ?? "");
@@ -1543,7 +1566,7 @@ export class ArticleService extends Context.Service<
             const verified = yield* Effect.promise(() =>
               verifyShopifyCallback(apps.shopify.clientSecret, params)
             );
-            if (!(shop && code && verified && shop === states[0].shopDomain)) {
+            if (!(shop && code && verified && shop === callback.shopDomain)) {
               return yield* invalid(
                 "The Shopify authorization could not be verified. Start a new connection.",
                 "state"
