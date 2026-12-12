@@ -48,32 +48,45 @@ const MediaResponse = Schema.Struct({ data: Schema.Array(MediaItem) });
 const providerError = (message: string, retryable: boolean) =>
   new AnalyticsProviderError({ message, retryable });
 
-const fetchJson = Effect.fn("LiveInsights.fetchJson")(function* <A, I>(
-  schema: Schema.Codec<A, I>,
-  url: URL,
-  accessToken: string
-) {
-  url.searchParams.set("access_token", accessToken);
+export const fetchInsightsJson = Effect.fn("LiveInsights.fetchJson")(function* <
+  A,
+  I,
+>(schema: Schema.Codec<A, I>, url: URL, accessToken: string) {
+  if (url.origin !== "https://graph.instagram.com") {
+    return yield* providerError(
+      "Invalid Instagram insights destination",
+      false
+    );
+  }
   const response = yield* Effect.tryPromise({
-    try: () => fetch(url),
-    catch: (cause) =>
-      providerError(`Insights request failed: ${String(cause)}`, true),
+    try: (signal) =>
+      fetch(url, {
+        headers: { Authorization: "Bearer " + accessToken },
+        redirect: "error",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+      }),
+    catch: () => providerError("Instagram insights request failed", true),
   });
   if (!response.ok) {
-    const body = yield* Effect.promise(() => response.text().catch(() => ""));
+    yield* Effect.promise(
+      () => response.body?.cancel().catch(() => undefined) ?? Promise.resolve()
+    );
     return yield* providerError(
-      `Insights provider returned ${response.status}: ${body.slice(0, 240)}`,
+      "Instagram insights returned HTTP " + response.status,
       response.status === 429 || response.status >= 500
     );
   }
   const json = yield* Effect.tryPromise({
     try: () => response.json(),
-    catch: (cause) =>
-      providerError(`Insights response was not JSON: ${String(cause)}`, false),
+    catch: () =>
+      providerError(
+        "Instagram insights returned an unreadable response",
+        false
+      ),
   });
   return yield* Schema.decodeUnknownEffect(schema)(json).pipe(
-    Effect.mapError((cause) =>
-      providerError(`Insights response was invalid: ${String(cause)}`, false)
+    Effect.mapError(() =>
+      providerError("Instagram insights returned an invalid response", false)
     )
   );
 });
@@ -142,7 +155,7 @@ export const LiveInsightsProviderLive = Layer.effect(
         url.searchParams.set("period", "day");
         url.searchParams.set("since", request.since);
         url.searchParams.set("until", request.until);
-        const response = yield* fetchJson(
+        const response = yield* fetchInsightsJson(
           MetricsResponse,
           url,
           connection.accessToken
@@ -236,7 +249,7 @@ export const LiveInsightsProviderLive = Layer.effect(
           "id,caption,media_type,timestamp,permalink"
         );
         url.searchParams.set("limit", String(Math.min(25, request.limit)));
-        const media = yield* fetchJson(
+        const media = yield* fetchInsightsJson(
           MediaResponse,
           url,
           connection.accessToken
@@ -246,7 +259,7 @@ export const LiveInsightsProviderLive = Layer.effect(
           Effect.fn("LiveInsights.fetchMediaItem")(function* (item) {
             const metricsUrl = new URL(`${API_BASE}/${item.id}/insights`);
             metricsUrl.searchParams.set("metric", MEDIA_METRICS);
-            const metrics = yield* fetchJson(
+            const metrics = yield* fetchInsightsJson(
               MetricsResponse,
               metricsUrl,
               connection.accessToken

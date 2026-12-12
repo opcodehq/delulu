@@ -193,7 +193,7 @@ export class AnalyticsService extends Context.Service<
       });
 
       const loadPeriod = Effect.fn("AnalyticsService.loadPeriod")(function* (
-        request: InsightPeriodRequest
+        request: InsightPeriodRequest & { readonly revision: string }
       ) {
         const key = insightPeriodCacheKey(request);
         const cachedRaw = yield* cache
@@ -228,7 +228,7 @@ export class AnalyticsService extends Context.Service<
             .pipe(Effect.ignore);
           return { ...next, stale: false };
         }
-        if (cached) {
+        if (cached && fetched.failure.retryable) {
           return { ...cached, stale: true };
         }
         return yield* fetched.failure;
@@ -236,6 +236,7 @@ export class AnalyticsService extends Context.Service<
 
       const loadRecentMedia = Effect.fn("AnalyticsService.loadRecentMedia")(
         function* (request: {
+          readonly revision: string;
           readonly workspaceId: string;
           readonly connectionId: string;
         }) {
@@ -273,7 +274,7 @@ export class AnalyticsService extends Context.Service<
               .pipe(Effect.ignore);
             return { ...next, stale: false };
           }
-          if (cached) {
+          if (cached && fetched.failure.retryable) {
             return { ...cached, stale: true };
           }
           return yield* fetched.failure;
@@ -286,11 +287,16 @@ export class AnalyticsService extends Context.Service<
           readonly connectionId: string;
           readonly windowDays: number;
         }) {
-          const owned = yield* sql<{ exists: boolean }>`SELECT EXISTS(
-          SELECT 1 FROM connections WHERE id = ${input.connectionId}
-            AND workspace_id = ${input.workspaceId}
-        ) AS exists`.pipe(Effect.orDie);
-          if (!owned[0]?.exists) {
+          // A disconnect, transfer or credential change invalidates all cached provider data.
+          const currentRevision = sql<{
+            revision: string;
+          }>`SELECT xmin::text AS revision FROM connections
+            WHERE id=${input.connectionId} AND workspace_id=${input.workspaceId}
+            AND disconnected_at IS NULL AND (expires_at IS NULL OR expires_at>now())`.pipe(
+            Effect.orDie
+          );
+          const revision = (yield* currentRevision)[0]?.revision;
+          if (!revision) {
             return yield* new NotFoundError({
               message: "Connection not found",
               resource: "connection",
@@ -303,13 +309,25 @@ export class AnalyticsService extends Context.Service<
           const previousSince = DateTime.formatIsoDateUtc(
             DateTime.subtract(sinceDate, { days: input.windowDays })
           );
-          const current = yield* loadPeriod({ ...input, since, until });
+          const current = yield* loadPeriod({
+            ...input,
+            revision,
+            since,
+            until,
+          });
           const previous = yield* loadPeriod({
             ...input,
+            revision,
             since: previousSince,
             until: since,
           });
-          const recentMedia = yield* loadRecentMedia(input);
+          const recentMedia = yield* loadRecentMedia({ ...input, revision });
+          if ((yield* currentRevision)[0]?.revision !== revision) {
+            return yield* new NotFoundError({
+              message: "Connection changed while loading insights",
+              resource: "connection",
+            });
+          }
           return {
             current: current.value,
             previous: previous.value,
