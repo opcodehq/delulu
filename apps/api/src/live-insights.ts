@@ -78,10 +78,10 @@ export const fetchInsightsJson = Effect.fn("LiveInsights.fetchJson")(function* <
   }
   const json = yield* Effect.tryPromise({
     try: () => response.json(),
-    catch: () =>
+    catch: (cause) =>
       providerError(
         "Instagram insights returned an unreadable response",
-        false
+        !(cause instanceof SyntaxError)
       ),
   });
   return yield* Schema.decodeUnknownEffect(schema)(json).pipe(

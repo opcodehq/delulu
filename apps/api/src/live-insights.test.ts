@@ -46,3 +46,20 @@ it("never returns upstream content or transport exceptions in analytics errors",
     }
   }
 });
+
+it("allows cached fallback when the response stream fails after the headers", async () => {
+  const body = new ReadableStream({
+    start(controller) {
+      controller.error(new TypeError(token));
+    },
+  });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body)));
+  const result = await load();
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { retryable: true },
+  });
+  if (result._tag === "Failure") {
+    expect(result.failure.message).not.toContain(token);
+  }
+});
