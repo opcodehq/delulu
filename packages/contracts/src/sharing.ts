@@ -1,3 +1,7 @@
+import {
+  MAX_SHARE_AUTHOR_LENGTH,
+  MAX_SHARE_BODY_LENGTH,
+} from "@delulu/core/publishing/share-limits";
 import { Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api";
 import {
@@ -64,11 +68,23 @@ export const SharedPostView = Schema.Struct({
   comments: Schema.Array(ShareCommentView),
 });
 
+// JSON Schema and PostgreSQL length(text) count Unicode code points.
+const maxCodePoints = (maxLength: number) =>
+  Schema.makeFilter(
+    (value: string) =>
+      value.length <= maxLength ||
+      (value.length <= maxLength * 2 && Array.from(value).length <= maxLength),
+    {
+      expected: `at most ${maxLength} Unicode code points`,
+      toJsonSchema: () => ({ maxLength }),
+    }
+  );
+
 const ShareCommentInput = Schema.Struct({
   body: Schema.String.check(
     Schema.isTrimmed(),
     Schema.isMinLength(1),
-    Schema.isMaxLength(2000)
+    maxCodePoints(MAX_SHARE_BODY_LENGTH)
   ),
 });
 const GuestCommentInput = Schema.Struct({
@@ -76,7 +92,7 @@ const GuestCommentInput = Schema.Struct({
   authorName: Schema.String.check(
     Schema.isTrimmed(),
     Schema.isMinLength(1),
-    Schema.isMaxLength(60)
+    maxCodePoints(MAX_SHARE_AUTHOR_LENGTH)
   ),
 });
 

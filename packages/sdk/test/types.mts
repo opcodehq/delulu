@@ -50,3 +50,11 @@ operations["posts.list"].authenticated = false;
 operations["posts.list"].pathParams.push("other");
 // @ts-expect-error Success response metadata is immutable.
 operations["posts.list"].successResponses["200"] = "empty";
+
+type Upload = Operations["media.uploads"]["input"]["body"][number];
+const file = { filename: "photo.png", contentType: "image/png" };
+export const sized: Upload = { ...file, sizeBytes: 42 };
+// @ts-expect-error Direct uploads require a byte count.
+export const unsized: Upload = file;
+// @ts-expect-error Byte counts must be numeric.
+export const nonnumeric: Upload = { ...file, sizeBytes: "Infinity" };

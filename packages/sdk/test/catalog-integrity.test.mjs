@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createClient, operations } from "../index.js";
 
@@ -36,4 +37,19 @@ test("inspection cannot alter routes used by another client", async () => {
 		])
 			assert.ok(Object.isFrozen(operation[key]), key);
 	}
+});
+
+test("direct upload reservations require an integer byte count within the service limit", () => {
+	const spec = JSON.parse(
+		readFileSync(new URL("../openapi.json", import.meta.url), "utf8"),
+	);
+	const upload =
+		spec.paths["/v1/workspaces/{workspaceId}/media/uploads"].post.requestBody
+			.content["application/json"].schema.items;
+	assert.ok(upload.required.includes("sizeBytes"));
+	assert.deepEqual(upload.properties.sizeBytes, {
+		type: "integer",
+		minimum: 0,
+		maximum: 262144000,
+	});
 });

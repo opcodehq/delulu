@@ -29876,22 +29876,9 @@
                       "type": "string"
                     },
                     "sizeBytes": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "enum": [
-                            "Infinity",
-                            "-Infinity",
-                            "NaN"
-                          ]
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 262144000
                     },
                     "width": {
                       "anyOf": [
@@ -29973,7 +29960,8 @@
                   },
                   "required": [
                     "filename",
-                    "contentType"
+                    "contentType",
+                    "sizeBytes"
                   ],
                   "additionalProperties": false
                 }
