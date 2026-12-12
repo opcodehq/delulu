@@ -27,10 +27,10 @@ export class DeluluApiClient {
   constructor(
     baseUrl: string,
     token: string | (() => string | Promise<string>),
-    hosted?: HostedGrant
+    context?: HostedGrant | { readonly signal: AbortSignal }
   ) {
-    this.hosted = hosted;
-    this.run = (effect) => runEffect(effect, hosted?.signal);
+    this.hosted = context && "workspaceId" in context ? context : undefined;
+    this.run = (effect) => runEffect(effect, context?.signal);
     const resolvedBaseUrl = baseUrl.replace(TRAILING_SLASH, "");
     const getToken = typeof token === "function" ? token : () => token;
     this.client = createApiClient({

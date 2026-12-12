@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSseServer } from "./sse.js";
 
 const headers = {
@@ -19,6 +19,7 @@ beforeEach(async () => {
   base = "http://127.0.0.1:" + address.port;
 });
 afterEach(() => {
+  vi.unstubAllGlobals();
   server.closeAllConnections();
   server.close();
 });
@@ -102,4 +103,63 @@ it("rejects unauthenticated connections and invalid session routing", async () =
   expect(await ping("/messages", 2)).toBe(404);
   expect(await ping("/messages?sessionId=unknown", 3)).toBe(404);
   expect(await ping(stream.endpoint + "&sessionId=other", 4)).toBe(404);
+});
+
+it.each([
+  "disconnect",
+  "cancel",
+])("stops only the caller's downstream request on %s", async (mode) => {
+  const first = await openStream();
+  const second = await openStream();
+  const realFetch = globalThis.fetch;
+  const pending = new Map<string, AbortSignal>();
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init);
+    const url = new URL(req.url);
+    if (url.origin === base) {
+      return realFetch(req);
+    }
+    pending.set(url.pathname, req.signal);
+    return new Promise<Response>((_, reject) => {
+      req.signal.addEventListener("abort", () => reject(req.signal.reason), {
+        once: true,
+      });
+    });
+  });
+  const send = async (endpoint: string, payload: object) => {
+    const response = await fetch(base + endpoint, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ jsonrpc: "2.0", ...payload }),
+    });
+    await response.text();
+    expect(response.status).toBe(202);
+  };
+  for (const [stream, workspaceId] of [
+    [first, "workspace_a"],
+    [second, "workspace_b"],
+  ] as const) {
+    await send(stream.endpoint, {
+      id: 7,
+      method: "tools/call",
+      params: { name: "list_accounts", arguments: { workspaceId } },
+    });
+  }
+  const aborted = (workspace: string) =>
+    pending.get("/v1/workspaces/" + workspace + "/connections")?.aborted;
+  await expect
+    .poll(() => [aborted("workspace_a"), aborted("workspace_b")])
+    .toEqual([false, false]);
+  if (mode === "disconnect") {
+    await first.close();
+  } else {
+    await send(first.endpoint, {
+      method: "notifications/cancelled",
+      params: { requestId: 7 },
+    });
+  }
+  await expect.poll(() => aborted("workspace_a")).toBe(true);
+  expect(aborted("workspace_b")).toBe(false);
+  await second.close();
+  await expect.poll(() => aborted("workspace_b")).toBe(true);
 });

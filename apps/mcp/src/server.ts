@@ -13,8 +13,10 @@ export function createServer(apiUrl: string, apiKey: string) {
     version: "1.0.0",
   });
 
-  const client = new DeluluApiClient(apiUrl, apiKey);
-  registerDeluluTools(server, client);
+  registerDeluluTools(
+    server,
+    ({ signal }) => new DeluluApiClient(apiUrl, apiKey, { signal })
+  );
 
   return server;
 }

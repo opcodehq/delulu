@@ -68,7 +68,10 @@ const mcpHandler = createMcpHandler(
       if (scope && !authInfo.scopes.includes(scope)) {
         throw new Error(`Missing required scope: ${scope}`);
       }
-      return new DeluluApiClient(apiUrl, authInfo.token, authInfo.extra);
+      return new DeluluApiClient(apiUrl, authInfo.token, {
+        workspaceId: authInfo.extra.workspaceId,
+        signal: AbortSignal.any([extra.signal, authInfo.extra.signal]),
+      });
     });
   },
   {

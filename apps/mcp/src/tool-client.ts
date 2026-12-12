@@ -8,13 +8,16 @@ export type ToolScope =
   | "media:write"
   | "stats:read"
   | null;
+interface ToolContext {
+  readonly signal: AbortSignal;
+}
 export type ClientSource =
   | DeluluApiClient
-  | ((extra: unknown, scope: ToolScope) => DeluluApiClient);
+  | ((extra: ToolContext, scope: ToolScope) => DeluluApiClient);
 
 export function resolveClient(
   client: ClientSource,
-  extra: unknown,
+  extra: ToolContext,
   scope: ToolScope
 ) {
   return typeof client === "function" ? client(extra, scope) : client;
