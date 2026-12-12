@@ -1,6 +1,8 @@
 import { getValidMediaUrls } from "@delulu/core/publishing/post";
+import { youtubeContentIssue } from "@delulu/core/publishing/youtube";
 import { Effect } from "effect";
 import {
+  ambiguousPublish,
   apiError,
   fromUnknownHttp,
   invalidMedia,
@@ -10,6 +12,11 @@ import {
 import { inspectMedia, readMediaRange } from "../../remote-media";
 import { ConnectionStore } from "../../services/connection-store";
 import type { PlatformPublisher, PublishContext } from "../../types";
+import {
+  canResumeYouTube,
+  validUploadSession,
+  validVideoId,
+} from "./checkpoint";
 import { MAX_FILE_SIZE, PROVIDER } from "./constants";
 
 const timedFetch = (url: string, init: RequestInit) =>
@@ -22,19 +29,7 @@ const check = async (response: Response) => {
   return response;
 };
 
-/** Resumable, bounded uploads; the provider session is durable before any bytes. */
-const upload = async (ctx: PublishContext, refreshToken: string) => {
-  const started = Date.now();
-  const content = ctx.content.content[0];
-  const video = getValidMediaUrls(content?.media ?? []).find(
-    (item) => item.mediaType === "VIDEO" && item.url
-  );
-  if (!(content && video?.url)) {
-    throw invalidMedia(PROVIDER, "YouTube requires a video");
-  }
-  if (!ctx.persistProviderState) {
-    throw new Error("YouTube requires durable upload progress");
-  }
+const authorize = async (refreshToken: string) => {
   const tokenResponse = await check(
     await timedFetch("https://oauth2.googleapis.com/token", {
       method: "POST",
@@ -50,15 +45,60 @@ const upload = async (ctx: PublishContext, refreshToken: string) => {
   if (!token.access_token) {
     throw new Error("YouTube access token missing");
   }
-  const authorization = `Bearer ${token.access_token}`;
+  return `Bearer ${token.access_token}`;
+};
+
+const acknowledgedRange = /^bytes=0-([0-9]+)$/;
+const nextOffset = async (response: Response, limit: number) => {
+  const range = response.headers.get("range");
+  await response.body?.cancel();
+  if (range === null) {
+    return 0;
+  }
+  const next = Number(acknowledgedRange.exec(range)?.[1]) + 1;
+  if (!Number.isSafeInteger(next) || next > limit) {
+    throw ambiguousPublish(PROVIDER);
+  }
+  return next;
+};
+
+/** Resumable, bounded uploads; the provider session is durable before any bytes. */
+const upload = async (ctx: PublishContext, refreshToken: string) => {
+  const started = Date.now();
+  const content = ctx.content.content[0];
+  const video = getValidMediaUrls(content?.media ?? []).find(
+    (item) => item.mediaType === "VIDEO" && item.url
+  );
+  if (!(content && video?.url)) {
+    throw invalidMedia(PROVIDER, "YouTube requires a video");
+  }
+  if (!ctx.persistProviderState) {
+    throw new Error("YouTube requires durable upload progress");
+  }
   const settings =
     ctx.content.providerSettings?.type === "YOUTUBE"
       ? ctx.content.providerSettings.settings
       : undefined;
-  const state = { ...ctx.providerState };
-  let id =
-    typeof state.youtubeVideoId === "string" ? state.youtubeVideoId : undefined;
+  let state = { ...ctx.providerState };
+  if (
+    ("youtubeVideoId" in state || "youtubeUploadUrl" in state) &&
+    !canResumeYouTube(state)
+  ) {
+    throw ambiguousPublish(PROVIDER);
+  }
+  let id = validVideoId(state.youtubeVideoId)
+    ? state.youtubeVideoId
+    : undefined;
+  let authorization: string | undefined;
   if (!id) {
+    const issue = youtubeContentIssue(
+      ctx.content.content,
+      settings?.ageRestriction
+    );
+    if (issue) {
+      throw invalidMedia(PROVIDER, issue);
+    }
+    authorization = await authorize(refreshToken);
     const source = await inspectMedia(video.url);
     if (source.size > MAX_FILE_SIZE) {
       throw invalidMedia(PROVIDER, "Video exceeds YouTube file limit");
@@ -82,21 +122,16 @@ const upload = async (ctx: PublishContext, refreshToken: string) => {
             body: JSON.stringify({
               snippet: {
                 title:
-                  content.title ||
-                  content.text?.slice(0, 80) ||
-                  "YouTube Short",
-                description:
-                  (content.text ?? "") +
-                  ((content.text ?? "").includes("#Shorts")
-                    ? ""
-                    : "\n\n#Shorts"),
+                  content.title?.trim() ||
+                  Array.from(content.text.trim()).slice(0, 80).join("") ||
+                  "Untitled video",
+                description: content.text,
                 tags: content.tags ?? [],
-                categoryId: "24",
-                defaultLanguage: "en",
               },
               status: {
                 privacyStatus: settings?.privacy?.toLowerCase() ?? "public",
                 selfDeclaredMadeForKids: settings?.madeForKids ?? false,
+                containsSyntheticMedia: settings?.containsSyntheticMedia,
               },
             }),
           }
@@ -104,33 +139,28 @@ const upload = async (ctx: PublishContext, refreshToken: string) => {
       );
       session = response.headers.get("location") ?? undefined;
       await response.body?.cancel();
-      if (!session) {
-        throw new Error("YouTube upload session missing");
+      if (!validUploadSession(session)) {
+        throw ambiguousPublish(PROVIDER);
       }
       state.youtubeUploadUrl = session;
       await ctx.persistProviderState(state);
     }
-    const sessionUrl = new URL(session);
-    if (
-      sessionUrl.protocol !== "https:" ||
-      sessionUrl.hostname !== "www.googleapis.com"
-    ) {
-      throw new Error("Invalid YouTube upload session");
-    }
     // Probe the provider after every restart, including a lost final response.
+    const probeHeaders = {
+      authorization,
+      "content-range": `bytes */${source.size}`,
+    };
     const probe = () =>
       timedFetch(session!, {
         method: "PUT",
         redirect: "manual",
-        headers: { authorization, "content-range": `bytes */${source.size}` },
+        headers: probeHeaders,
         body: new Uint8Array(),
       });
     let response = await probe();
     let offset = 0;
     if (response.status === 308) {
-      const range = response.headers.get("range");
-      offset = range ? Number(range.split("-")[1]) + 1 : 0;
-      await response.body?.cancel();
+      offset = await nextOffset(response, source.size);
       while (offset < source.size) {
         if (Date.now() - started > 10 * 60_000) {
           throw new PublishContinuation({
@@ -156,15 +186,9 @@ const upload = async (ctx: PublishContext, refreshToken: string) => {
         if (response.status !== 308) {
           break;
         }
-        const accepted = response.headers.get("range");
-        const next = accepted ? Number(accepted.split("-")[1]) + 1 : 0;
-        await response.body?.cancel();
-        if (
-          !Number.isSafeInteger(next) ||
-          next <= offset ||
-          next > source.size
-        ) {
-          throw new Error("YouTube upload made no valid progress");
+        const next = await nextOffset(response, end + 1);
+        if (next <= offset) {
+          throw ambiguousPublish(PROVIDER);
         }
         offset = next;
       }
@@ -189,14 +213,16 @@ const upload = async (ctx: PublishContext, refreshToken: string) => {
     }
     await check(response);
     id = ((await response.json()) as { id?: string }).id;
-    if (!id) {
-      throw new Error("YouTube video ID missing");
+    if (!validVideoId(id)) {
+      throw ambiguousPublish(PROVIDER);
     }
-    state.youtubeVideoId = id;
+    const { youtubeUploadUrl: _finished, ...progress } = state;
+    state = { ...progress, youtubeVideoId: id };
     await ctx.persistProviderState(state);
   }
   if (video.thumbnailBucketUrl && !state.youtubeThumbnailComplete) {
     try {
+      authorization ??= await authorize(refreshToken);
       const thumbnail = await inspectMedia(video.thumbnailBucketUrl);
       const bytes = await readMediaRange(
         video.thumbnailBucketUrl,
@@ -225,7 +251,7 @@ const upload = async (ctx: PublishContext, refreshToken: string) => {
   }
   return {
     platformPostId: id,
-    platformPostUrl: `https://www.youtube.com/shorts/${id}`,
+    platformPostUrl: `https://www.youtube.com/watch?v=${id}`,
     platformId: ctx.socialProviderId,
     postId: ctx.content.postId,
     postedAt: new Date(),

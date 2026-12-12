@@ -42,13 +42,28 @@ it("allows a fresh attempt only on a reported temporary rejection", () => {
 });
 
 it("resumes YouTube uploads only for the corresponding publisher", () => {
-  const state = { youtubeUploadUrl: "https://upload.example/session" };
+  const state = {
+    youtubeUploadUrl: "https://www.googleapis.com/upload/session",
+  };
   expect(canResumePublish("YOUTUBE", state, "expired-lease")).toBe(true);
   expect(canResumePublish("YOUTUBE", state, "retryable-error")).toBe(true);
   expect(
     canResumePublish("YOUTUBE", { youtubeUploadUrl: "" }, "retryable-error")
   ).toBe(false);
   expect(canResumePublish("TWITTER", state, "expired-lease")).toBe(false);
+});
+
+it("recovers an existing YouTube receipt and rejects unusable sessions", () => {
+  expect(
+    canResumePublish("YOUTUBE", { youtubeVideoId: "existing" }, "expired-lease")
+  ).toBe(true);
+  expect(
+    canResumePublish(
+      "YOUTUBE",
+      { youtubeUploadUrl: "https://upload.example/session" },
+      "expired-lease"
+    )
+  ).toBe(false);
 });
 
 it("only resumes a Pinterest media check before the create boundary", () => {

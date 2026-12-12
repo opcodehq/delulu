@@ -413,15 +413,13 @@ it("refreshes under the connection lock before a scheduled Pin reads the board",
   );
   vi.stubGlobal(
     "fetch",
-    vi
-      .fn()
-      .mockResolvedValueOnce(
-        Response.json({
-          access_token: "fresh",
-          refresh_token: "rotated",
-          expires_in: 86_400,
-        })
-      )
+    vi.fn().mockResolvedValueOnce(
+      Response.json({
+        access_token: "fresh",
+        refresh_token: "rotated",
+        expires_in: 86_400,
+      })
+    )
   );
   const get = vi.spyOn(axios, "get").mockResolvedValue({ data: { id: "222" } });
   vi.spyOn(axios, "post").mockResolvedValue({ data: { id: "555" } });

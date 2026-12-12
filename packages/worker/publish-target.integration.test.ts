@@ -559,7 +559,7 @@ describe("Durable publish outcomes", () => {
     await expect(
       execute(seeded, async (_platform, context) => {
         await context.persistProviderState?.({
-          youtubeUploadUrl: "https://upload.example.test/session-1",
+          youtubeUploadUrl: "https://www.googleapis.com/upload/session-1",
         });
         return {
           status: "FAILED",
