@@ -10,6 +10,7 @@ import { linkedinMeta } from "./platforms/linkedin/meta";
 import { linkedinRules } from "./platforms/linkedin/rules";
 import { pinterestMeta } from "./platforms/pinterest/meta";
 import { pinterestRules } from "./platforms/pinterest/rules";
+import { snapchatMeta, snapchatRules } from "./platforms/snapchat/rules";
 import { threadsMeta } from "./platforms/threads/meta";
 import { threadsRules } from "./platforms/threads/rules";
 import { tiktokMeta } from "./platforms/tiktok/meta";
@@ -41,6 +42,7 @@ const catalog: Record<PublishableSocialType, PlatformDescription> = {
   LINKEDIN: { meta: linkedinMeta, rules: linkedinRules },
   TIKTOK: { meta: tiktokMeta, rules: tiktokRules },
   BLUESKY: { meta: blueskyMeta, rules: blueskyRules },
+  SNAPCHAT: { meta: snapchatMeta, rules: snapchatRules },
   FARCASTER: { meta: farcasterMeta, rules: farcasterRules },
   YOUTUBE: { meta: youtubeMeta, rules: youtubeRules },
   FACEBOOK: { meta: facebookMeta, rules: facebookRules },

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { pinterestSettingsSchema } from "./pinterest";
+import { spotlightLocale } from "./snapchat";
 import { type TwitterSettings, twitterSettingsSchema } from "./twitter";
 
 export type { TwitterSettings } from "./twitter";
@@ -33,6 +34,7 @@ export const SocialTypes = {
   THREADS: "THREADS",
   PINTEREST: "PINTEREST",
   FARCASTER: "FARCASTER",
+  SNAPCHAT: "SNAPCHAT",
   BLUESKY: "BLUESKY",
 } as const;
 
@@ -49,6 +51,7 @@ export const SocialTypeSchema = z.enum([
   "THREADS",
   "PINTEREST",
   "FARCASTER",
+  "SNAPCHAT",
   "BLUESKY",
 ]);
 
@@ -373,6 +376,11 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     socialProviderId: z.string(),
+    type: z.literal(SocialTypes.SNAPCHAT),
+    settings: z.object({ locale: z.string().regex(spotlightLocale) }),
+  }),
+  z.object({
+    socialProviderId: z.string(),
     type: z.literal(SocialTypes.BLUESKY),
     settings: z.object({
       replyDisabled: z.boolean().optional(),
@@ -469,6 +477,11 @@ export type ProviderSetting =
       socialProviderId: string;
       type: typeof SocialTypes.FARCASTER;
       settings: FarcasterSettings;
+    }
+  | {
+      socialProviderId: string;
+      type: typeof SocialTypes.SNAPCHAT;
+      settings: { locale: string };
     }
   | {
       socialProviderId: string;

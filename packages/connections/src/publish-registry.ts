@@ -4,6 +4,7 @@ import { farcasterPublisher } from "./platforms/farcaster/publish";
 import { instagramPublisher } from "./platforms/instagram/publish";
 import { linkedinPublisher } from "./platforms/linkedin/publish";
 import { pinterestPublisher } from "./platforms/pinterest/publish";
+import { snapchatPublisher } from "./platforms/snapchat/publish";
 import { threadsPublisher } from "./platforms/threads/publish";
 import { tiktokPublisher } from "./platforms/tiktok/publish";
 import { twitterPublisher } from "./platforms/twitter/publish";
@@ -26,6 +27,7 @@ export const publisherRegistry: Partial<
   LINKEDIN: linkedinPublisher,
   TIKTOK: tiktokPublisher,
   BLUESKY: blueskyPublisher,
+  SNAPCHAT: snapchatPublisher,
   FARCASTER: farcasterPublisher,
   YOUTUBE: youtubePublisher,
   FACEBOOK: facebookPublisher,

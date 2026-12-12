@@ -20,6 +20,7 @@ import {
   type WorkspaceRole,
 } from "@delulu/core";
 import { PinterestTargetValues } from "@delulu/core/publishing/pinterest";
+import { spotlightLimits } from "@delulu/core/publishing/snapchat";
 import { validateTwitterContent } from "@delulu/core/publishing/twitter";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
@@ -419,6 +420,33 @@ export class PostService extends Context.Service<
                 WHERE workspace_id = ${workspaceId} AND id IN ${sql.in(connectionIds)}`,
               })(undefined).pipe(Effect.orDie);
         const platformById = new Map(rows.map((row) => [row.id, row.platform]));
+        const spotlightGroups = new Set(
+          value.targets
+            .filter(
+              (target) =>
+                target.settings.platform === "SNAPCHAT" &&
+                value.intent !== "draft"
+            )
+            .map((target) => target.groupId)
+        );
+        const spotlightIds = value.groups.flatMap((group) =>
+          spotlightGroups.has(group.id)
+            ? group.segments.flatMap((segment) =>
+                segment.media.map((media) => media.id)
+              )
+            : []
+        );
+        const spotlightVideos = new Set(
+          spotlightIds.length === 0
+            ? []
+            : (yield* sql<{
+                id: string;
+              }>`SELECT id FROM media WHERE workspace_id=${workspaceId} AND id IN ${sql.in(spotlightIds)}
+            AND status='ready' AND deleted_at IS NULL AND media_type='video' AND mime_type='video/mp4'
+            AND size_bytes BETWEEN 1 AND ${spotlightLimits.maxFileSize} AND (duration_seconds IS NULL OR duration_seconds BETWEEN ${spotlightLimits.minDuration} AND ${spotlightLimits.maxDuration})`.pipe(
+                Effect.orDie
+              )).map((row) => row.id)
+        );
         value.targets.forEach((target, index) => {
           const platform = platformById.get(target.connectionId);
           if (!platform) {
@@ -431,6 +459,27 @@ export class PostService extends Context.Service<
               path: `targets[${index}].settings.platform`,
               message: "Provider settings do not match the connection platform",
             });
+          }
+          if (
+            target.settings.platform === "SNAPCHAT" &&
+            value.intent !== "draft"
+          ) {
+            const segments =
+              value.groups.find((group) => group.id === target.groupId)
+                ?.segments ?? [];
+            const first = segments[0];
+            if (
+              segments.length !== 1 ||
+              first?.media.length !== 1 ||
+              !spotlightVideos.has(first.media[0]!.id) ||
+              Array.from(first.text).length > spotlightLimits.maxDescription
+            ) {
+              issues.push({
+                path: `targets[${index}].settings`,
+                message:
+                  "Spotlight requires one ready MP4 video (5–300 seconds, up to 280 MiB) and a description of at most 160 characters",
+              });
+            }
           }
           if (
             target.settings.platform === "PINTEREST" &&

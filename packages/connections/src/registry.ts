@@ -4,6 +4,7 @@ import { farcasterConnection } from "./platforms/farcaster/definition";
 import { instagramConnection } from "./platforms/instagram/definition";
 import { linkedinConnection } from "./platforms/linkedin/definition";
 import { pinterestConnection } from "./platforms/pinterest/definition";
+import { snapchatConnection } from "./platforms/snapchat/definition";
 import { threadsConnection } from "./platforms/threads/definition";
 import { tiktokConnection } from "./platforms/tiktok/definition";
 import { twitterConnection } from "./platforms/twitter/definition";
@@ -26,6 +27,7 @@ export const connectionRegistry: Partial<
   LINKEDIN: linkedinConnection,
   TIKTOK: tiktokConnection,
   BLUESKY: blueskyConnection,
+  SNAPCHAT: snapchatConnection,
   FARCASTER: farcasterConnection,
   YOUTUBE: youtubeConnection,
   FACEBOOK: facebookConnection,

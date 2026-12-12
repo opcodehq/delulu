@@ -1,3 +1,4 @@
+import { spotlightLimits } from "@delulu/core/publishing/snapchat";
 /**
  * Consolidated platform rules and validation utilities
  * Combines media requirements, character limits, layout rules, and video validation
@@ -79,6 +80,7 @@ export const PLATFORM_IMAGE_LIMITS: Record<SocialType, number> = {
   [SocialTypes.YOUTUBE]: 1, // Thumbnail only
   [SocialTypes.THREADS]: 10,
   [SocialTypes.FARCASTER]: 2,
+  [SocialTypes.SNAPCHAT]: 0,
   [SocialTypes.BLUESKY]: 4,
   [SocialTypes.LENS]: 4,
   [SocialTypes.DEFAULT]: 4,
@@ -98,6 +100,7 @@ const PLATFORM_DISPLAY_NAMES: Record<SocialType, string> = {
   [SocialTypes.FACEBOOK]: "Facebook",
   [SocialTypes.PINTEREST]: "Pinterest",
   [SocialTypes.FARCASTER]: "Farcaster",
+  [SocialTypes.SNAPCHAT]: "Snapchat Spotlight",
   [SocialTypes.BLUESKY]: "Bluesky",
   [SocialTypes.LENS]: "Lens",
   [SocialTypes.DEFAULT]: "Default",
@@ -161,7 +164,7 @@ export function shouldDefaultUseVideoLayout(
     return false;
   }
 
-  const videoPlatforms = [SocialTypes.YOUTUBE] as const;
+  const videoPlatforms = [SocialTypes.YOUTUBE, SocialTypes.SNAPCHAT] as const;
 
   return platformsInDefault.some((platform) =>
     (videoPlatforms as readonly SocialType[]).includes(platform)
@@ -274,6 +277,7 @@ export function getDefaultPlaceholder(
     [SocialTypes.THREADS]: "What's on your mind?",
     [SocialTypes.PINTEREST]: "Describe your pin...",
     [SocialTypes.FARCASTER]: "Share your thoughts...",
+    [SocialTypes.SNAPCHAT]: "Describe your Spotlight...",
     [SocialTypes.BLUESKY]: "What's up?",
     [SocialTypes.LENS]: "Share with your community...",
     [SocialTypes.DEFAULT]: "What's on your mind?",
@@ -290,6 +294,7 @@ export function doesDefaultRequireVideo(
 ): boolean {
   const videoRequiredPlatforms = [
     SocialTypes.TIKTOK,
+    SocialTypes.SNAPCHAT,
     SocialTypes.YOUTUBE,
   ] as const;
   return platformsInDefault.some((platform) =>
@@ -417,6 +422,7 @@ export const PLATFORM_VIDEO_RULES = {
     maxFileSize: 100 * 1024 * 1024, // 100MB
     allowedFormats: ["video/mp4", "video/quicktime"] as const,
   },
+  SNAPCHAT: spotlightLimits,
   YOUTUBE: {
     minDuration: 1,
     maxDuration: 43_200, // 12 hours
@@ -643,6 +649,23 @@ export function getDynamicMediaLimits(
   const state = getMediaState(currentMedia);
   const platformName = getPlatformDisplayName(socialType);
   const baseMaxImages = PLATFORM_IMAGE_LIMITS[socialType];
+
+  if (socialType === SocialTypes.SNAPCHAT) {
+    const available = state.totalCount === 0;
+    return {
+      maxImages: 0,
+      maxVideos: 1,
+      remainingImages: 0,
+      remainingVideos: available ? 1 : 0,
+      canAddImages: false,
+      canAddVideos: available,
+      canAddDocuments: false,
+      canMixTypes: false,
+      acceptedMimeTypes: available ? ["video/mp4"] : [],
+      platformHint: "Spotlight video",
+      instruction: "Spotlight accepts one MP4 video lasting 5 to 300 seconds.",
+    };
+  }
 
   if (socialType === SocialTypes.PINTEREST) {
     const canAdd = state.totalCount === 0;

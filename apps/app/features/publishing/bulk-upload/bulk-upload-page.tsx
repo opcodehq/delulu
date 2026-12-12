@@ -50,6 +50,10 @@ import { usePermissions } from "@/shell/use-permissions";
 
 type PlatformSettingsValue =
   | {
+      readonly platform: "SNAPCHAT";
+      readonly values: { readonly locale: string };
+    }
+  | {
       readonly platform: "BLUESKY";
       readonly values: { readonly replyDisabled?: boolean };
     }
@@ -117,6 +121,8 @@ function defaultPlatformSettings(
   platform: SelectedProvider["socialType"]
 ): PlatformSettingsValue {
   switch (platform) {
+    case "SNAPCHAT":
+      return { platform, values: { locale: "en_US" } };
     case "BLUESKY":
       return { platform, values: {} } as const;
     case "FACEBOOK":

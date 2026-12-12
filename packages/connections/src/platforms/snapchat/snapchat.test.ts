@@ -1,0 +1,264 @@
+import { createDecipheriv } from "node:crypto";
+import { Effect } from "effect";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ConnectionStore } from "../../services/connection-store";
+import type { PublishContext } from "../../types";
+import { api, snapchatAuth } from "./auth";
+import { snapchatPublisher } from "./publish";
+import { snapchatRules } from "./rules";
+
+const id = "d6ed1cac-e0cd-4109-bf04-539cb8591838";
+const mediaId = "abed133c-0b1b-4676-8808-3dd6cc164909";
+const path =
+  "/us/v1/public_profiles/" + id + "/media/" + mediaId + "/multipart-upload";
+const ok = { request_status: "SUCCESS" };
+const profile = { ...ok, public_profile: { id, display_name: "Test" } };
+const media = { ...ok, media_id: mediaId, add_path: path, finalize_path: path };
+const source = "https://cdn.example.org/test.mp4";
+const video = { url: source, mediaType: "VIDEO" as const, durationSeconds: 12 };
+const token = {
+  token_type: "Bearer",
+  scope: "snapchat-profile-api",
+  access_token: "access",
+  refresh_token: "refresh",
+  expires_in: 3600,
+};
+const input: PublishContext = {
+  socialProviderId: "account",
+  content: {
+    postId: "post",
+    socialProviderId: "account",
+    content: [
+      { text: "Hello", media: [video], tags: [], name: "Spotlight", order: 0 },
+    ],
+    providerSettings: {
+      type: "SNAPCHAT",
+      socialProviderId: "account",
+      settings: { locale: "fr_CA" },
+    },
+  },
+};
+const publish = (overrides: Partial<PublishContext> = {}) =>
+  snapchatPublisher.publish({ ...input, ...overrides }).pipe(
+    Effect.provideService(ConnectionStore, {
+      getSocialProviderWithDecryptedTokens: () =>
+        Effect.succeed({
+          _id: "account",
+          socialType: "SNAPCHAT",
+          accessToken: "access",
+          profileId: id,
+          refreshToken: "refresh",
+          expiresIn: Date.now() + 3_500_000,
+        }),
+      updateSocialProvider: () => Effect.void,
+    }),
+    Effect.result,
+    Effect.runPromise
+  );
+const callback = () => ({
+  code: "code",
+  state: "verified",
+  userId: "user",
+  error: null,
+  errorReason: null,
+  upsert: vi.fn().mockResolvedValue({ status: "created" }),
+  temporaryStore: { get: vi.fn(), put: vi.fn(), delete: vi.fn() },
+});
+beforeEach(() => {
+  vi.stubEnv("SNAPCHAT_CLIENT_ID", "client");
+  vi.stubEnv("SNAPCHAT_CLIENT_SECRET", "secret");
+  vi.stubEnv("SNAPCHAT_CALLBACK_URL", "https://api.example.org/callback");
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+it("requests only profile access, exchanges the code and binds the authorized profile", async () => {
+  const url = new URL(await snapchatAuth.getConnectUrl({ state: "verified" }));
+  expect(url.searchParams.get("scope")).toBe(token.scope);
+  expect(url.searchParams.get("state")).toBe("verified");
+  expect(url.href).not.toContain("secret");
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(token))
+    .mockResolvedValueOnce(Response.json(profile));
+  vi.stubGlobal("fetch", request);
+  const ctx = callback();
+  await snapchatAuth.handleCallback(ctx);
+  expect(request.mock.calls[0]?.[1].body.get("grant_type")).toBe(
+    "authorization_code"
+  );
+  expect(request.mock.calls[1]?.[0]).toBe(
+    api + "/v1/public_profiles/my_profile"
+  );
+  expect(ctx.upsert).toHaveBeenCalledWith(
+    expect.objectContaining({
+      profileId: id,
+      socialType: "SNAPCHAT",
+      accessToken: "access",
+      refreshToken: "refresh",
+    })
+  );
+});
+
+it("rejects incomplete grants and lost profile permission", async () => {
+  for (const invalid of [
+    { scope: "snapchat-marketing-api" },
+    { refresh_token: "" },
+  ]) {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ ...token, ...invalid }));
+    vi.stubGlobal("fetch", request);
+    const ctx = callback();
+    await snapchatAuth.handleCallback(ctx);
+    expect(ctx.upsert).not.toHaveBeenCalled();
+  }
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 403 }));
+  vi.stubGlobal("fetch", request);
+  expect(await publish()).toMatchObject({ failure: { code: "TOKEN_EXPIRED" } });
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("refreshes with offline credentials and captures the rotation", async () => {
+  const request = vi.fn().mockResolvedValueOnce(Response.json(token));
+  vi.stubGlobal("fetch", request);
+  const rotated = await Effect.runPromise(
+    snapchatAuth.refreshToken!({
+      socialProviderId: "account",
+      refreshToken: "old",
+    })
+  );
+  expect(rotated.refreshToken).toBe("refresh");
+  expect(request.mock.calls[0]?.[1].body.get("refresh_token")).toBe("old");
+});
+
+const inspect = (size: number) =>
+  new Response(null, {
+    headers: { "content-length": String(size), "content-type": "video/mp4" },
+  });
+const range = (start: number, end: number, total: number) =>
+  new Response(new Uint8Array(end - start + 1).fill(start === 0 ? 7 : 15), {
+    status: 206,
+    headers: { "content-range": "bytes " + start + "-" + end + "/" + total },
+  });
+it("uploads one CBC stream across bounded reads before submitting the exact finalized media", async () => {
+  const part = 8 * 1024 * 1024;
+  const size = part + 17;
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(profile))
+    .mockResolvedValueOnce(inspect(size))
+    .mockResolvedValueOnce(Response.json(media))
+    .mockResolvedValueOnce(range(0, part - 1, size))
+    .mockResolvedValueOnce(Response.json(ok))
+    .mockResolvedValueOnce(range(part, size - 1, size))
+    .mockResolvedValueOnce(Response.json(ok))
+    .mockResolvedValueOnce(Response.json(ok))
+    .mockResolvedValueOnce(Response.json({ ...ok, spotlight_id: "posted-id" }));
+  vi.stubGlobal("fetch", request);
+  const save = vi.fn().mockResolvedValue(undefined);
+  expect(await publish({ persistProviderState: save })).toMatchObject({
+    success: { platformPostId: "posted-id" },
+  });
+  const credentials = JSON.parse(request.mock.calls[2]?.[1].body);
+  const decipher = createDecipheriv(
+    "aes-256-cbc",
+    Buffer.from(credentials.key, "base64"),
+    Buffer.from(credentials.iv, "base64")
+  );
+  const decoded: Buffer[] = [];
+  for (const index of [4, 6]) {
+    const [url, options] = request.mock.calls[index]!;
+    expect(url).toBe(api + path);
+    expect(options.body.get("action")).toBe("ADD");
+    expect(options.body.get("part_number")).toBe(index === 4 ? "1" : "2");
+    decoded.push(
+      decipher.update(
+        new Uint8Array(await options.body.get("file").arrayBuffer())
+      )
+    );
+  }
+  decoded.push(decipher.final());
+  expect(
+    Buffer.concat(decoded).equals(
+      Buffer.concat([Buffer.alloc(part, 7), Buffer.alloc(17, 15)])
+    )
+  ).toBe(true);
+  expect(request.mock.calls[7]?.[1].body.get("action")).toBe("FINALIZE");
+  expect(request.mock.calls[8]?.[0]).toBe(
+    api + "/v1/public_profiles/" + id + "/spotlights"
+  );
+  expect(JSON.parse(request.mock.calls[8]?.[1].body)).toEqual({
+    media_id: mediaId,
+    locale: "fr_CA",
+    description: "Hello",
+  });
+  expect(save.mock.invocationCallOrder[0]).toBeLessThan(
+    request.mock.invocationCallOrder[8]!
+  );
+  expect(save.mock.calls[0]?.[0]).toEqual({
+    snapchatAttempt: { profileId: id, mediaId },
+  });
+});
+
+it("stops before sending credentials to unrelated media paths", async () => {
+  for (const add_path of [
+    "https://wrong.example/" + path,
+    path.replace(id, crypto.randomUUID()),
+  ]) {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(profile))
+      .mockResolvedValueOnce(inspect(20))
+      .mockResolvedValueOnce(Response.json({ ...media, add_path }));
+    vi.stubGlobal("fetch", request);
+    expect(await publish()).toMatchObject({
+      failure: { code: "PUBLISH_REJECTED" },
+    });
+    expect(request).toHaveBeenCalledTimes(3);
+  }
+});
+
+it("never turns a request ID into a Spotlight ID or submits a checkpoint twice", async () => {
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(profile))
+    .mockResolvedValueOnce(inspect(20))
+    .mockResolvedValueOnce(Response.json(media))
+    .mockResolvedValueOnce(range(0, 19, 20))
+    .mockResolvedValueOnce(Response.json(ok))
+    .mockResolvedValueOnce(Response.json(ok))
+    .mockResolvedValueOnce(
+      Response.json({ ...ok, request_id: "tracking-only" })
+    );
+  vi.stubGlobal("fetch", request);
+  const save = vi.fn().mockResolvedValue(undefined);
+  expect(await publish({ persistProviderState: save })).toMatchObject({
+    failure: { code: "AMBIGUOUS_PUBLISH" },
+  });
+  expect(
+    await publish({ providerState: save.mock.calls[0]?.[0] })
+  ).toMatchObject({ failure: { code: "AMBIGUOUS_PUBLISH" } });
+  expect(request).toHaveBeenCalledTimes(7);
+});
+
+it("rejects long descriptions, multiple assets and out of range video durations", () => {
+  for (const durationSeconds of [4, 301]) {
+    expect(
+      snapchatRules.validate({
+        text: "",
+        media: [{ ...video, durationSeconds }],
+      }).valid
+    ).toBe(false);
+  }
+  expect(
+    snapchatRules.validate({ text: "a".repeat(161), media: [video] }).valid
+  ).toBe(false);
+  expect(
+    snapchatRules.validate({ text: "", media: [video, video] }).valid
+  ).toBe(false);
+});

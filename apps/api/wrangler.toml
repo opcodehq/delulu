@@ -57,6 +57,7 @@ TIKTOK_CALLBACK_URL = "https://api.delulu.social/v1/connections/callback/tiktok"
 INSTAGRAM_CALLBACK_URL = "https://api.delulu.social/v1/connections/callback/instagram"
 FACEBOOK_CALLBACK_URL = "https://api.delulu.social/v1/connections/callback/facebook"
 PINTEREST_CALLBACK_URL = "https://api.delulu.social/v1/connections/callback/pinterest"
+SNAPCHAT_CALLBACK_URL = "https://api.delulu.social/v1/connections/callback/snapchat"
 YOUTUBE_CALLBACK_URL = "https://api.delulu.social/v1/connections/callback/youtube"
 THREADS_CALLBACK_URL = "https://api.delulu.social/v1/connections/callback/threads"
 CLOUDFLARE_EMAIL_FROM = "welcome@mail.delulu.social"
@@ -81,6 +82,7 @@ CAL_RETENTION_EVENT_SLUG = "retention"
 #   INSTAGRAM_CLIENT_ID / INSTAGRAM_CLIENT_SECRET
 #   FACEBOOK_CLIENT_ID / FACEBOOK_CLIENT_SECRET
 #   PINTEREST_CLIENT_ID / PINTEREST_CLIENT_SECRET
+#   SNAPCHAT_CLIENT_ID / SNAPCHAT_CLIENT_SECRET
 #   GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET
 #   THREADS_CLIENT_ID / THREADS_CLIENT_SECRET
 #   LOOPS_API_KEY

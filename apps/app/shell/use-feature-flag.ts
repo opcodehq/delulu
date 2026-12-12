@@ -9,10 +9,11 @@ const ADMIN_EMAILS = (process.env.NEXT_PUBLIC_ADMIN_EMAILS ?? "")
   .map((email) => email.trim().toLowerCase())
   .filter(Boolean);
 
-type FeatureFlag = "affiliates" | "twitter" | "analytics";
+type FeatureFlag = "affiliates" | "twitter" | "analytics" | "snapchat";
 
 const FLAG_CONFIG: Record<FeatureFlag, { adminOnly: boolean }> = {
   affiliates: { adminOnly: true },
+  snapchat: { adminOnly: true },
   twitter: { adminOnly: false },
   analytics: { adminOnly: true },
 };

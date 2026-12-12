@@ -83,23 +83,29 @@ const samplePost = (workspaceId: string) => ({
   ],
   targets: [],
 });
-const revisionPost = (status: "scheduled" | "published", pinterest = false) => {
+const revisionPost = (
+  status: "scheduled" | "published",
+  pinterest = false,
+  snapchat = false
+) => {
   const groupId = "post_group_123456789012";
   const target = {
     id: "post_target_123456789012",
     revisionId: "post_revision_000000000002",
     connectionId: "connection_x",
     groupId,
-    settings: pinterest
-      ? {
-          platform: "PINTEREST",
-          values: {
-            boardId: "222",
-            boardSectionId: "333",
-            destinationLink: "https://shop.example.test/vase",
-          },
-        }
-      : { platform: "TWITTER", values: { replyRestriction: "everyone" } },
+    settings: snapchat
+      ? { platform: "SNAPCHAT", values: { locale: "fr_CA" } }
+      : pinterest
+        ? {
+            platform: "PINTEREST",
+            values: {
+              boardId: "222",
+              boardSectionId: "333",
+              destinationLink: "https://shop.example.test/vase",
+            },
+          }
+        : { platform: "TWITTER", values: { replyRestriction: "everyone" } },
     scheduledAt: "2026-10-09T12:00:00.000Z",
     status: status === "published" ? "published" : "pending",
     attempts: status === "published" ? 1 : 0,
@@ -298,6 +304,7 @@ export interface FixtureConfig
     MediaUploadFixtureConfig,
     CancellationFixtureConfig {
   pinterestPost?: boolean;
+  snapchatPost?: boolean;
   revisionPost?: "scheduled" | "published";
   revisionWrites?: unknown[];
   pendingReview?: boolean;
@@ -361,7 +368,11 @@ export function installFixtures() {
   const agencies = config.agencies ?? [];
   const creationKeys = new Map<string, AgencyView>();
   let selectedPost = config.revisionPost
-    ? revisionPost(config.revisionPost, config.pinterestPost)
+    ? revisionPost(
+        config.revisionPost,
+        config.pinterestPost,
+        config.snapchatPost
+      )
     : null;
   let selectedReview = {
     id: "post_review_123456789012",
@@ -945,10 +956,13 @@ export function installFixtures() {
       };
     } else if (config.connections && url.pathname.endsWith("/connections")) {
       body = list(
-        config.pinterestPost
+        config.pinterestPost || config.snapchatPost
           ? fixtureConnections.map((connection) =>
               connection.id === "connection_x"
-                ? { ...connection, platform: "PINTEREST" }
+                ? {
+                    ...connection,
+                    platform: config.snapchatPost ? "SNAPCHAT" : "PINTEREST",
+                  }
                 : connection
             )
           : fixtureConnections

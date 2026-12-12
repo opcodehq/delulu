@@ -3,11 +3,13 @@ import { type ConnectionError, profileNotFound, tokenExpired } from "../errors";
 import { getConnection } from "../registry";
 import { ConnectionStore } from "./connection-store";
 
-const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
+// Snap issues one-hour tokens. Refresh near expiry so the lock recheck can reuse a rotated token.
+const refreshWindow = (platform: string) =>
+  platform === "SNAPCHAT" ? 5 * 60 * 1000 : 2 * 60 * 60 * 1000;
 
 /**
  * Return a valid access token for a social provider, refreshing first when it
- * is within two hours of expiry and the platform supports refresh.
+ * is within the provider refresh window and the platform supports refresh.
  *
  * Centralises what used to be inline per-caller refresh (e.g. TikTok in
  * `social-provider.ts`). Isomorphic: refresh itself is `fetch`-based and lives
@@ -28,7 +30,7 @@ export const ensureFreshToken = (
 
     const needsRefresh =
       provider.expiresIn !== undefined &&
-      provider.expiresIn < Date.now() + TWO_HOURS_MS;
+      provider.expiresIn < Date.now() + refreshWindow(provider.socialType);
 
     if (!needsRefresh) {
       return provider.accessToken;
@@ -54,7 +56,7 @@ export const ensureFreshToken = (
       }
       const stillNeedsRefresh =
         current.expiresIn !== undefined &&
-        current.expiresIn < Date.now() + TWO_HOURS_MS;
+        current.expiresIn < Date.now() + refreshWindow(current.socialType);
       if (!stillNeedsRefresh) {
         return current.accessToken;
       }

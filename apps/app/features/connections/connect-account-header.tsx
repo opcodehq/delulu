@@ -37,12 +37,18 @@ const ALL_SOCIAL_PLATFORMS: SupportedSocialPlatform[] = [
   "FACEBOOK",
   // 'PINTEREST',
   // 'FARCASTER',
+  "SNAPCHAT",
   "YOUTUBE",
 ];
 
 function useSocialPlatforms() {
   const twitterEnabled = useFeatureFlag("twitter");
-  return ALL_SOCIAL_PLATFORMS.filter((p) => p !== "TWITTER" || twitterEnabled);
+  const snapchatEnabled = useFeatureFlag("snapchat");
+  return ALL_SOCIAL_PLATFORMS.filter(
+    (p) =>
+      (p !== "TWITTER" || twitterEnabled) &&
+      (p !== "SNAPCHAT" || snapchatEnabled)
+  );
 }
 
 function ConnectPlatformButton({

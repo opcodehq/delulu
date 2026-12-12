@@ -2,6 +2,7 @@ import { Effect, Schema } from "effect";
 import { Model } from "effect/schema";
 import { ConnectionId, PostGroupId, PostId, PostTargetId } from "../kernel/ids";
 import { PinterestTargetValues } from "../publishing/pinterest";
+import { spotlightLocale } from "../publishing/snapchat";
 import { parseTwitterPostId } from "../publishing/twitter";
 import {
   domainErrorFields,
@@ -23,6 +24,12 @@ const settings = <Platform extends string, Values extends Schema.Top>(
   values: Values
 ) => Schema.Struct({ platform: Schema.Literal(platform), values });
 export const PlatformSettings = Schema.Union([
+  settings(
+    "SNAPCHAT",
+    Schema.Struct({
+      locale: Schema.String.check(Schema.isPattern(spotlightLocale)),
+    })
+  ),
   settings(
     "BLUESKY",
     Schema.Struct({ replyDisabled: Schema.optional(Schema.Boolean) })

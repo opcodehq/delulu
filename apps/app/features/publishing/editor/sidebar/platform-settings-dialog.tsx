@@ -12,6 +12,7 @@ import { PinterestSettingsDisplay } from "@/features/publishing/editor/sidebar/p
 import { TikTokSettingsDisplay } from "@/features/publishing/editor/sidebar/tiktok-settings";
 import { YouTubeSettingsDisplay } from "@/features/publishing/editor/sidebar/youtube-settings";
 import { usePost } from "@/features/publishing/store";
+import { SnapchatSettingsDisplay } from "./snapchat-settings";
 
 interface PlatformSettingsDialogProps {
   platform: SocialType;
@@ -45,6 +46,8 @@ export function PlatformSettingsDialog({
         );
       case "YOUTUBE":
         return <YouTubeSettingsDisplay providerId={socialId} />;
+      case "SNAPCHAT":
+        return <SnapchatSettingsDisplay providerId={socialId} />;
       case "PINTEREST":
         return <PinterestSettingsDisplay providerId={socialId} />;
       default:
