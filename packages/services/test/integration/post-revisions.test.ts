@@ -818,3 +818,56 @@ describe("immutable social revisions", () => {
     );
   });
 });
+
+it("keeps Facebook Story settings in the selected revision and checks the stored asset before scheduling", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const setup = yield* fixture;
+      const sql = yield* SqlClient.SqlClient;
+      const posts = yield* PostService;
+      const mediaId = makeId(MediaId);
+      const target = setup.value.targets[0]!;
+      const group = setup.value.groups[0]!;
+      const settings = {
+        platform: "FACEBOOK",
+        values: { privacy: "PUBLIC", shareToStory: true },
+      } as const;
+      const value = {
+        ...setup.value,
+        targets: [{ ...target, settings }],
+        groups: [
+          { ...group, segments: [{ text: "", media: [{ id: mediaId }] }] },
+        ],
+      };
+      yield* sql`UPDATE connections SET platform='FACEBOOK' WHERE id=${target.connectionId}`;
+      const rejected = () =>
+        posts.create({ ...setup, value }).pipe(Effect.flip);
+      expect(yield* rejected()).toMatchObject({
+        _tag: "ValidationError",
+        issues: [{ path: "targets[0].settings.values.shareToStory" }],
+      });
+      yield* sql`INSERT INTO media(id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,width,height,duration_seconds,status)
+ VALUES (${mediaId},${setup.workspaceId},'story.mp4','https://example.test/story.mp4','video','video/mp4',500,1920,1080,61,'ready')`;
+      expect(yield* rejected()).toMatchObject({ _tag: "ValidationError" });
+      yield* sql`UPDATE media SET duration_seconds=60 WHERE id=${mediaId}`;
+      expect(yield* rejected()).toMatchObject({ _tag: "ValidationError" });
+      yield* sql`UPDATE media SET width=540,height=960 WHERE id=${mediaId}`;
+      const selected = yield* posts.create({ ...setup, value });
+      const reloaded = yield* posts.get(setup.workspaceId, selected.id);
+      expect(reloaded.targets[0]?.settings).toEqual(settings);
+      expect(reloaded.draftTargets[0]?.settings).toEqual(settings);
+      const withCaption = {
+        ...value,
+        groups: [
+          {
+            ...group,
+            segments: [{ text: "caption", media: [{ id: mediaId }] }],
+          },
+        ],
+      };
+      expect(
+        yield* posts.create({ ...setup, value: withCaption }).pipe(Effect.flip)
+      ).toMatchObject({ _tag: "ValidationError" });
+    }).pipe(Effect.provide(App))
+  );
+});

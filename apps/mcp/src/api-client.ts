@@ -9,6 +9,7 @@ import {
   makeSimplePostWrite,
   runEffect,
   type SimplePostConnection,
+  storySettings,
   type TwitterPostOptions,
 } from "@delulu/client";
 
@@ -125,6 +126,7 @@ export class DeluluApiClient {
 
   async createPost(
     data: McpPostInput & {
+      story?: boolean;
       workspaceId?: string;
       intent?: "draft" | "schedule" | "publish_now";
     }
@@ -134,9 +136,28 @@ export class DeluluApiClient {
       workspaceId,
       data.socialProviderIds
     );
+    if (
+      data.story &&
+      (!connections.length ||
+        data.content.length !== 1 ||
+        data.content[0].text.trim() ||
+        data.content[0].media.length !== 1 ||
+        data.privacyStatus ||
+        data.x)
+    ) {
+      throw new Error(
+        "A Story requires a selected account and one image or video without text, privacy overrides or X options"
+      );
+    }
     const payload = makeSimplePostWrite({
       caption: data.content.map((segment) => segment.text).join("\n\n"),
-      connections: applyTwitterPostOptions(connections, data.x),
+      connections: data.story
+        ? connections.map(({ id, platform }) => ({
+            id,
+            platform,
+            settings: storySettings(platform),
+          }))
+        : applyTwitterPostOptions(connections, data.x),
       mediaIds: data.content.flatMap((segment) =>
         segment.media.map((media) => media.id)
       ),
@@ -164,6 +185,23 @@ export class DeluluApiClient {
       ...new Set(current.targets.map((target) => target.connectionId)),
     ];
     const selected = await this.selectedConnections(workspaceId, connectionIds);
+    if (
+      current.targets.some(
+        ({ settings }) =>
+          (settings.platform === "FACEBOOK" ||
+            settings.platform === "INSTAGRAM") &&
+          settings.values.shareToStory
+      ) &&
+      (data.privacyStatus !== undefined ||
+        selected.some(
+          (item) =>
+            !current.targets.some((target) => target.connectionId === item.id)
+        ))
+    ) {
+      throw new Error(
+        "Create a separate post to change the audience or add targets to a Story"
+      );
+    }
     // Keep each target's saved settings so an edit does not reset them. A new
     // privacy value rebuilds non-X settings, which is where privacy lives.
     const connections = selected.map((connection): SimplePostConnection => {

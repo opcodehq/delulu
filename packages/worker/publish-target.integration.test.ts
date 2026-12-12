@@ -93,7 +93,7 @@ const Pg = PgClient.layer({
 
 const seed = (
   text: string | string[],
-  withThumbnail = false,
+  withThumbnail: boolean | "story-photo" = false,
   pinterest = false,
   agency = false
 ) =>
@@ -139,11 +139,14 @@ const seed = (
       const segments = (Array.isArray(text) ? text : [text]).map((text) => ({
         text,
         ...(pinterest ? { title: "Pin title" } : {}),
-        media: withThumbnail
-          ? [{ id: mediaId, thumbnailMediaId }]
-          : pinterest
-            ? [{ id: mediaId, altText: "A green vase" }]
-            : [],
+        media:
+          withThumbnail === "story-photo"
+            ? [{ id: thumbnailMediaId }]
+            : withThumbnail
+              ? [{ id: mediaId, thumbnailMediaId }]
+              : pinterest
+                ? [{ id: mediaId, altText: "A green vase" }]
+                : [],
       }));
       yield* sql`INSERT INTO posts (id, workspace_id, status, content, created_by_member_id, source)
     VALUES (${postId}, ${workspaceId}, 'scheduled', ${JSON.stringify({ groups: [{ id: groupId, isDefault: true, segments }] })}::jsonb, ${memberId}, 'api')`;
@@ -1163,4 +1166,91 @@ describe("Google Business Profile through the publish pipeline", () => {
       retrySafe: true,
     });
   });
+});
+
+it.each([
+  false,
+  true,
+])("never repeats a Facebook Story after a lost receipt (asset removed: %s)", async (removed) => {
+  const seeded = await seed("", "story-photo");
+  const profileId = crypto.randomUUID();
+  const token = await Effect.runPromise(
+    makeTokenCipher("integration-key").encrypt("test-story-token")
+  );
+  const read = () =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return (yield* sql`SELECT status,retry_safe,platform_post_id,provider_state FROM post_targets WHERE id=${seeded.targetId}`)[0];
+      }).pipe(Effect.provide(Pg))
+    );
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE connections SET platform='FACEBOOK',profile_id=${profileId},access_token=${token.ciphertext} WHERE id=${seeded.connectionId}`;
+      yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
+      yield* sql`INSERT INTO post_targets(id,post_id,connection_id,group_id,settings,status)
+ VALUES(${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.groupId},'{"platform":"FACEBOOK","values":{"privacy":"PUBLIC","shareToStory":true}}'::jsonb,'pending')`;
+    }).pipe(Effect.provide(Pg))
+  );
+  const post = vi
+    .spyOn(axios, "post")
+    .mockResolvedValueOnce({ data: { id: "999" } })
+    .mockRejectedValueOnce(new Error("lost receipt"));
+  const get = vi
+    .spyOn(axios, "get")
+    .mockResolvedValueOnce({ data: { data: [] } })
+    .mockResolvedValueOnce({
+      data: {
+        data: [
+          {
+            media_id: "999",
+            post_id: "777",
+            media_type: "photo",
+            status: "PUBLISHED",
+          },
+        ],
+      },
+    });
+  try {
+    expect(await execute(seeded, runPublish)).toBeGreaterThan(0);
+    const pending = await read();
+    expect(pending).toMatchObject({
+      providerState: {
+        facebookStoryMediaId: "999",
+        facebookStoryType: "photo",
+        facebookPageId: profileId,
+      },
+    });
+    expect(JSON.stringify(pending)).not.toContain("test-story-token");
+    if (removed) {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`UPDATE media SET deleted_at=now() WHERE id=${seeded.thumbnailMediaId}`;
+        }).pipe(Effect.provide(Pg))
+      );
+      await execute(seeded, runPublish);
+      expect(await read()).toMatchObject({
+        status: "failed",
+        retrySafe: false,
+      });
+      expect(post).toHaveBeenCalledTimes(2);
+      return;
+    }
+    expect(await execute(seeded, runPublish)).toBeGreaterThan(0);
+    await execute(seeded, runPublish);
+    await execute(seeded, runPublish);
+    expect(await read()).toMatchObject({
+      platformPostId: "777",
+      status: "published",
+    });
+    expect(
+      post.mock.calls.map(([url]) => new URL(url).pathname.split("/").at(-1))
+    ).toEqual(["photos", "photo_stories"]);
+    expect(get).toHaveBeenCalledTimes(2);
+  } finally {
+    post.mockRestore();
+    get.mockRestore();
+  }
 });

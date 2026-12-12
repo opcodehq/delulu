@@ -1,4 +1,5 @@
 import { threadIssue } from "@delulu/connections/catalog";
+import { facebookStoryIssue } from "@delulu/core/publishing/facebook";
 import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
 import type {
   FullPostType,
@@ -71,6 +72,13 @@ export function getPublishIssues(
     }
 
     const target = settings[socialId];
+    if (socialType === "FACEBOOK" && target?.type === "FACEBOOK") {
+      const issue = facebookStoryIssue(target.settings, segments);
+      if (issue) {
+        push("story", issue);
+        continue;
+      }
+    }
     if (socialType === "INSTAGRAM" && target?.type === "INSTAGRAM") {
       const issue = instagramStoryIssue(target.settings, segments);
       if (issue) {

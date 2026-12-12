@@ -12857,6 +12857,16 @@
                                                     "ONLY_ME"
                                                   ]
                                                 },
+                                                "shareToStory": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "boolean"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
                                                 "destinationLink": {
                                                   "anyOf": [
                                                     {
@@ -13653,6 +13663,16 @@
                                                 "PUBLIC",
                                                 "FRIENDS",
                                                 "ONLY_ME"
+                                              ]
+                                            },
+                                            "shareToStory": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "boolean"
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
                                               ]
                                             },
                                             "destinationLink": {
@@ -14743,6 +14763,16 @@
                                               "ONLY_ME"
                                             ]
                                           },
+                                          "shareToStory": {
+                                            "anyOf": [
+                                              {
+                                                "type": "boolean"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
                                           "destinationLink": {
                                             "anyOf": [
                                               {
@@ -15539,6 +15569,16 @@
                                           "PUBLIC",
                                           "FRIENDS",
                                           "ONLY_ME"
+                                        ]
+                                      },
+                                      "shareToStory": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
                                         ]
                                       },
                                       "destinationLink": {
@@ -16516,6 +16556,16 @@
                                         "ONLY_ME"
                                       ]
                                     },
+                                    "shareToStory": {
+                                      "anyOf": [
+                                        {
+                                          "type": "boolean"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
                                     "destinationLink": {
                                       "anyOf": [
                                         {
@@ -17437,6 +17487,16 @@
                                               "ONLY_ME"
                                             ]
                                           },
+                                          "shareToStory": {
+                                            "anyOf": [
+                                              {
+                                                "type": "boolean"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
                                           "destinationLink": {
                                             "anyOf": [
                                               {
@@ -18233,6 +18293,16 @@
                                           "PUBLIC",
                                           "FRIENDS",
                                           "ONLY_ME"
+                                        ]
+                                      },
+                                      "shareToStory": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
                                         ]
                                       },
                                       "destinationLink": {
@@ -19298,6 +19368,16 @@
                                                         "ONLY_ME"
                                                       ]
                                                     },
+                                                    "shareToStory": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "boolean"
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
+                                                    },
                                                     "destinationLink": {
                                                       "anyOf": [
                                                         {
@@ -20094,6 +20174,16 @@
                                                     "PUBLIC",
                                                     "FRIENDS",
                                                     "ONLY_ME"
+                                                  ]
+                                                },
+                                                "shareToStory": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "boolean"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
                                                   ]
                                                 },
                                                 "destinationLink": {
@@ -21132,6 +21222,16 @@
                                           "ONLY_ME"
                                         ]
                                       },
+                                      "shareToStory": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
                                       "destinationLink": {
                                         "anyOf": [
                                           {
@@ -22054,6 +22154,16 @@
                                               "ONLY_ME"
                                             ]
                                           },
+                                          "shareToStory": {
+                                            "anyOf": [
+                                              {
+                                                "type": "boolean"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
                                           "destinationLink": {
                                             "anyOf": [
                                               {
@@ -22850,6 +22960,16 @@
                                           "PUBLIC",
                                           "FRIENDS",
                                           "ONLY_ME"
+                                        ]
+                                      },
+                                      "shareToStory": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
                                         ]
                                       },
                                       "destinationLink": {
@@ -23893,6 +24013,16 @@
                                               "ONLY_ME"
                                             ]
                                           },
+                                          "shareToStory": {
+                                            "anyOf": [
+                                              {
+                                                "type": "boolean"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
                                           "destinationLink": {
                                             "anyOf": [
                                               {
@@ -24689,6 +24819,16 @@
                                           "PUBLIC",
                                           "FRIENDS",
                                           "ONLY_ME"
+                                        ]
+                                      },
+                                      "shareToStory": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
                                         ]
                                       },
                                       "destinationLink": {
@@ -25666,6 +25806,16 @@
                                         "ONLY_ME"
                                       ]
                                     },
+                                    "shareToStory": {
+                                      "anyOf": [
+                                        {
+                                          "type": "boolean"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
                                     "destinationLink": {
                                       "anyOf": [
                                         {
@@ -26527,6 +26677,16 @@
                                       "ONLY_ME"
                                     ]
                                   },
+                                  "shareToStory": {
+                                    "anyOf": [
+                                      {
+                                        "type": "boolean"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
                                   "destinationLink": {
                                     "anyOf": [
                                       {
@@ -27358,6 +27518,16 @@
                                     "ONLY_ME"
                                   ]
                                 },
+                                "shareToStory": {
+                                  "anyOf": [
+                                    {
+                                      "type": "boolean"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
                                 "destinationLink": {
                                   "anyOf": [
                                     {
@@ -28135,6 +28305,16 @@
                                   "ONLY_ME"
                                 ]
                               },
+                              "shareToStory": {
+                                "anyOf": [
+                                  {
+                                    "type": "boolean"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
                               "destinationLink": {
                                 "anyOf": [
                                   {
@@ -28822,6 +29002,16 @@
                                     "PUBLIC",
                                     "FRIENDS",
                                     "ONLY_ME"
+                                  ]
+                                },
+                                "shareToStory": {
+                                  "anyOf": [
+                                    {
+                                      "type": "boolean"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
                                   ]
                                 },
                                 "destinationLink": {

@@ -347,6 +347,7 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
     type: z.literal(SocialTypes.FACEBOOK),
     settings: z.object({
       privacy: z.enum(["PUBLIC", "FRIENDS", "ONLY_ME"]),
+      shareToStory: z.boolean().optional(),
       destinationLink: z.string().refine(isDestinationLink).optional(),
     }),
   }),
@@ -414,6 +415,7 @@ export interface YouTubeSettings {
 }
 
 export interface FacebookSettings {
+  shareToStory?: boolean;
   destinationLink?: string;
   privacy: "PUBLIC" | "FRIENDS" | "ONLY_ME";
 }

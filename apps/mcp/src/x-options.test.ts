@@ -10,12 +10,13 @@ const workspaceId = "workspace_aaaaaaaaaaaa";
 const x = { id: "connection_twitter0001", platform: "TWITTER" };
 const linkedin = { id: "connection_linkedin001", platform: "LINKEDIN" };
 
+const facebook = { id: "connection_facebook0001", platform: "FACEBOOK" };
 const fakeApi = (targets: readonly unknown[] = []) => {
   const create = vi.fn((request: unknown) => Effect.succeed(request));
   const update = vi.fn((request: unknown) => Effect.succeed(request));
   const api = {
     connections: {
-      list: () => Effect.succeed({ data: [x, linkedin] }),
+      list: () => Effect.succeed({ data: [x, linkedin, facebook] }),
     },
     posts: {
       create,
@@ -163,4 +164,43 @@ describe("MCP X options", () => {
       },
     ]);
   });
+});
+
+it("MCP sends explicit Page Story settings and rejects a mixed feed audience", async () => {
+  const { client, create } = fakeApi();
+  const mcp = await connectTools(client);
+  try {
+    const args = {
+      workspaceId,
+      story: true,
+      socialProviderIds: [facebook.id],
+      content: [
+        {
+          order: 0,
+          name: "Story",
+          text: "",
+          media: [{ id: "media_aaaaaaaaaaaa" }],
+        },
+      ],
+    };
+    const result = await mcp.callTool({ name: "create_post", arguments: args });
+    expect(result.isError).not.toBe(true);
+    expect(targetSettings(create.mock.calls[0][0])).toEqual([
+      {
+        connectionId: facebook.id,
+        settings: {
+          platform: "FACEBOOK",
+          values: { privacy: "PUBLIC", shareToStory: true },
+        },
+      },
+    ]);
+    const rejected = await mcp.callTool({
+      name: "create_post",
+      arguments: { ...args, socialProviderIds: [facebook.id, x.id] },
+    });
+    expect(rejected.isError).toBe(true);
+    expect(create).toHaveBeenCalledTimes(1);
+  } finally {
+    await mcp.close();
+  }
 });

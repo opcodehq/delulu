@@ -432,6 +432,7 @@ PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0 = TypedDict("Pos
 
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1Values", {
     'privacy': Literal['PUBLIC', 'FRIENDS', 'ONLY_ME'],
+    'shareToStory': NotRequired[bool | None],
     'destinationLink': NotRequired[str | None],
 })
 

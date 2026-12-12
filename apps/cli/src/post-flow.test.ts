@@ -536,3 +536,34 @@ describe("X options", () => {
     expect(create).not.toHaveBeenCalled();
   });
 });
+
+it("sends a Story to the selected Facebook Page without a feed fallback", async () => {
+  const create = vi.fn(async () => post("draft"));
+  await submitPost(
+    {
+      caption: "",
+      intent: "draft",
+      story: true,
+      mediaSources: ["clip.mp4"],
+      accountSelectors: ["facebook"],
+    },
+    adapterFor({
+      listAccounts: async () => [
+        { id: "connection_facebook1", platform: "FACEBOOK" },
+      ],
+      create,
+    })
+  );
+  expect(create).toHaveBeenCalledWith(
+    expect.objectContaining({
+      connections: [
+        expect.objectContaining({
+          settings: {
+            platform: "FACEBOOK",
+            values: { privacy: "PUBLIC", shareToStory: true },
+          },
+        }),
+      ],
+    })
+  );
+});

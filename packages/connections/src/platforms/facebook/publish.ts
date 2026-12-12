@@ -1,6 +1,7 @@
 import {
   facebookLinkIssue,
   facebookPageAudienceIssue,
+  facebookStoryIssue,
 } from "@delulu/core/publishing/facebook";
 import type { MediaType } from "@delulu/core/publishing/post";
 import axios from "axios";
@@ -22,32 +23,18 @@ import type {
   PublishContext,
 } from "../../types";
 import { reelCheckpoint } from "./checkpoint";
-import {
-  GRAPH_VERSION,
-  POLL_INTERVAL_MS,
-  POLL_MAX_ATTEMPTS,
-  PROVIDER,
-} from "./constants";
+import { POLL_INTERVAL_MS, POLL_MAX_ATTEMPTS, PROVIDER } from "./constants";
 import { facebookRules } from "./rules";
+import { publishStory } from "./story";
+import {
+  type FacebookProfile,
+  graph,
+  initializeVideoUpload,
+  REQUEST_TIMEOUT,
+  uploadPhoto,
+  uploadVideoContent,
+} from "./upload";
 
-const REQUEST_TIMEOUT = 30_000;
-const graph = (path: string) =>
-  `https://graph.facebook.com/${GRAPH_VERSION}/${path}`;
-
-interface FacebookProfile {
-  id: string;
-  profileId: string;
-  accessToken: string;
-  username: string;
-}
-interface FacebookMediaUploadResponse {
-  id: string;
-  upload_url?: string;
-}
-interface FacebookVideoInitResponse {
-  videoId: string;
-  uploadUrl: string;
-}
 interface FacebookVideoStatus {
   video_status: string;
   publishing_phase?: { status?: string; publish_status?: string };
@@ -83,113 +70,6 @@ const getProfile = (
       accessToken: profile.accessToken,
       username: profile.username ?? "",
     };
-  });
-
-// ── Photo upload ─────────────────────────────────────────────────────────────
-
-const uploadPhoto = (
-  media: MediaType,
-  profile: FacebookProfile
-): Effect.Effect<string, ConnectionError> => {
-  if (!media.url) {
-    return Effect.fail(invalidMedia(PROVIDER, "Media URL is required"));
-  }
-  const params = new URLSearchParams({
-    access_token: profile.accessToken,
-    url: media.url,
-    published: "false",
-    temporary: "false",
-  });
-  return Effect.tryPromise({
-    try: () =>
-      axios
-        .post<FacebookMediaUploadResponse>(
-          `${graph(`${profile.profileId}/photos`)}?${params.toString()}`,
-          undefined,
-          { timeout: REQUEST_TIMEOUT }
-        )
-        .then((r) => r.data?.id),
-    catch: (e) => fromUnknownHttp(PROVIDER, e),
-  }).pipe(
-    Effect.flatMap((id) =>
-      typeof id === "string" && id.trim()
-        ? Effect.succeed(id)
-        : Effect.fail(mediaProcessingError(PROVIDER, "Missing photo ID"))
-    )
-  );
-};
-
-// ── Reel (video) upload ──────────────────────────────────────────────────────
-
-const initializeReelUpload = (
-  profile: FacebookProfile
-): Effect.Effect<FacebookVideoInitResponse, ConnectionError> =>
-  Effect.gen(function* () {
-    const data = yield* Effect.tryPromise({
-      try: () =>
-        axios
-          .post(
-            graph(`${profile.profileId}/video_reels`),
-            {
-              upload_phase: "start",
-              access_token: profile.accessToken,
-            },
-            { timeout: REQUEST_TIMEOUT }
-          )
-          .then((r) => r.data as { video_id?: string; upload_url?: string }),
-      catch: (e) => fromUnknownHttp(PROVIDER, e),
-    });
-    const { video_id: videoId, upload_url: uploadUrl } = data ?? {};
-    if (!(videoId && uploadUrl)) {
-      return yield* Effect.fail(
-        mediaProcessingError(PROVIDER, "Reel init missing video_id/upload_url")
-      );
-    }
-    return { videoId, uploadUrl };
-  });
-
-const uploadReelContent = (
-  uploadUrl: string,
-  videoUrl: string,
-  accessToken: string
-): Effect.Effect<void, ConnectionError> =>
-  Effect.gen(function* () {
-    yield* Effect.tryPromise({
-      try: async () => {
-        const deadline = AbortSignal.timeout(5 * 60_000);
-        const source = await fetch(videoUrl, { signal: deadline });
-        if (!(source.ok && source.body)) {
-          await source.body?.cancel();
-          throw new Error(`Video fetch returned ${source.status}`);
-        }
-        const size = source.headers.get("content-length");
-        if (!size) {
-          await source.body.cancel();
-          throw new Error("Video size unavailable");
-        }
-        const response = await fetch(uploadUrl, {
-          method: "POST",
-          body: source.body,
-          signal: deadline,
-          duplex: "half",
-          headers: {
-            Authorization: `OAuth ${accessToken}`,
-            "content-type": "application/octet-stream",
-            file_size: size,
-            offset: "0",
-          },
-        } as RequestInit).catch(async (error) => {
-          await source.body?.cancel().catch(() => undefined);
-          throw error;
-        });
-        if (!response.ok) {
-          await response.body?.cancel();
-          throw new Error(`Video upload returned ${response.status}`);
-        }
-        await response.body?.cancel();
-      },
-      catch: (error) => fromUnknownHttp(PROVIDER, error),
-    });
   });
 
 const publishReel = (
@@ -326,7 +206,10 @@ const processReelMedia = (
           invalidMedia(PROVIDER, "Video URL is required")
         );
       }
-      const { videoId, uploadUrl } = yield* initializeReelUpload(profile);
+      const { videoId, uploadUrl } = yield* initializeVideoUpload(
+        profile,
+        "video_reels"
+      );
       if (
         persist &&
         !reelCheckpoint({
@@ -339,7 +222,7 @@ const processReelMedia = (
           mediaProcessingError(PROVIDER, "Invalid Reel ID")
         );
       }
-      yield* uploadReelContent(uploadUrl, media.url, profile.accessToken);
+      yield* uploadVideoContent(uploadUrl, media.url, profile.accessToken);
       // Once finish might have reached Graph, every restart must be read-only.
       yield* save(videoId, 0);
       yield* publishReel(profile, videoId, text).pipe(
@@ -458,6 +341,25 @@ const publishContent = (
       return yield* Effect.fail(
         invalidMedia(PROVIDER, validation.errors.join(". "))
       );
+    }
+    if (
+      content.providerSettings?.type === "FACEBOOK" &&
+      content.providerSettings.settings.shareToStory
+    ) {
+      const issue = facebookStoryIssue(
+        content.providerSettings.settings,
+        content.content
+      );
+      if (issue) {
+        return yield* Effect.fail(invalidMedia(PROVIDER, issue));
+      }
+      const receipt = yield* publishStory(profile, firstContent.media[0], ctx);
+      return {
+        ...receipt,
+        platformId: profile.id,
+        postId: content.postId,
+        postedAt: new Date(),
+      };
     }
     const validMedia = firstContent.media;
     const video = validMedia.find((media) => media.mediaType === "VIDEO");

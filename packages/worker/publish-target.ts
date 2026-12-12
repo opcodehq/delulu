@@ -11,6 +11,10 @@ import {
   rollupPostStatus,
   type TokenCipher,
 } from "@delulu/core";
+import {
+  type FacebookStoryMedia,
+  facebookStoryMediaIssue,
+} from "@delulu/core/publishing/facebook";
 import type {
   ProviderSetting,
   SocialPublishInputType,
@@ -392,7 +396,7 @@ const processProgram = (
           }
           const failed = yield* sql<{
             id: string;
-          }>`UPDATE post_targets SET status = 'failed', error = ${messageText}, retry_safe = ${retrySafe}
+          }>`UPDATE post_targets SET status = 'failed', error = ${messageText}, retry_safe = ${retrySafe} AND provider_state = '{}'::jsonb
             WHERE id = ${targetId} AND revision_id = ${row.revisionId} AND superseded_at IS NULL
               AND (provider_state->'executionOutcome'->>'status') IS DISTINCT FROM 'PUBLISHED'
               AND attempts = ${expectedAttempts} AND (status = 'pending' OR
@@ -428,7 +432,7 @@ const processProgram = (
     const mediaRows =
       mediaIds.length === 0
         ? []
-        : yield* sql<Record<string, unknown>>`
+        : yield* sql<Record<string, unknown> & FacebookStoryMedia>`
       SELECT id, url, bucket_key, media_type, mime_type, size_bytes, width, height,
              duration_seconds, alt_text, thumbnails FROM media
       WHERE id IN ${sql.in(mediaIds)} AND workspace_id = ${row.workspaceId}
@@ -449,6 +453,15 @@ const processProgram = (
         `Thumbnail ${invalidThumbnailId} must be an image`
       );
       return;
+    }
+    const settings = providerSettings(String(row.connectionId), row.settings);
+    if (settings?.type === "FACEBOOK" && settings.settings.shareToStory) {
+      const id = group.segments[0]?.media[0]?.id;
+      const issue = facebookStoryMediaIssue(id ? byMedia.get(id) : undefined);
+      if (issue) {
+        yield* failBeforePublish(issue);
+        return;
+      }
     }
     const publishInput: SocialPublishInputType = {
       postId: String(row.postId),
@@ -494,10 +507,7 @@ const processProgram = (
           };
         }),
       })),
-      providerSettings: providerSettings(
-        String(row.connectionId),
-        row.settings
-      ),
+      providerSettings: settings,
     };
     const platform = String(row.platform) as Exclude<
       SocialType,
