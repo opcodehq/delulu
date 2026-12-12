@@ -1172,6 +1172,17 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
       workspaceId,
     });
 
+    const revoked = await postForm("/oauth/revoke", {
+      token: tokenBody.access_token,
+    });
+    expect(revoked.status).toBe(200);
+    expect(
+      await (
+        await postForm("/oauth/introspect", { token: tokenBody.access_token })
+      ).json()
+    ).toEqual({ active: false });
+    expect((await get("/v1/me", tokenBody.access_token)).status).toBe(401);
+
     const replay = await postForm("/oauth/token", {
       grant_type: "urn:ietf:params:oauth:grant-type:device_code",
       device_code: device.device_code,
