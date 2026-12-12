@@ -21,6 +21,8 @@ Capture current branch heads, review threads and required checks again before ac
 
 **Database decision.** Main ends at 0044. PRs 284 and 285 use 0045 and 0046 for channels and support email. Drafts 314 and 315 propose 0047 and 0048 for provider constraints. All four numbers are provisional pending reconciliation. The handoff reports advertising and OAuth using the same IDs in an applied series through 0058. Inspect retained local, staging and production journal IDs, names and corresponding schema evidence with authorized read access. If only one history has been applied, preserve it and append unapplied work. If both exist, design and test a forward upgrade for each starting state before combining them. Never infer the history from the greatest ID. Test fresh, 0044, both divergent histories and reruns on disposable copies. Hold affected merges while evidence is missing.
 
+Use the [read-only evidence query](migration-evidence.sql) in a fresh, authorized session with the migration runner’s search path. Keep each environment’s journal, column inventory and constraint results together privately. Compare the full ordered list with the original SQL files and check that the corresponding schema changes exist. A missing journal, limited visibility or an unrecognized name needs investigation. Never create a journal to fill a gap. The query distinguished disposable 0044 and channel 0048 databases, including the Slack constraint and brand support address. Neither copy establishes the history of a deployed database.
+
 **Two additional fixes before expanding coverage**
 
 - In [publish-target](../../packages/worker/publish-target.ts), let the publisher interpret its saved state for a crash or a reported failure. Keep leases and receipts in the worker. Test TikTok polling after restart without a second create, terminal failure, inbox handoff, malformed state, unknown outcomes and YouTube resume. Require reconciliation when safety is uncertain.
@@ -177,3 +179,17 @@ The composer, scheduling service and worker now enforce the same thread capabili
 The Google Business branch at `ae869534` integrates 283 with 280. It preserves the Google Business flag, the shared publishing choices, the provider-specific recovery handlers and validation for each selected destination. Verification passed 287 provider, 36 worker, 183 service, 63 API, 215 app and 16 browser checks. The repeated checkout test required the isolated identifiers from 298 here too.
 
 The Facebook branch at `e3bfe2a2` integrates 297 with that Google Business head. Both Threads and Instagram reproduced missing controls when a carousel began with a video. The editor now shows every attachment, preserves thread controls and offers another upload alongside the thumbnail picker for a single Reel. Verification passed 306 provider, 38 worker, 184 service, 63 API, 219 app and 18 browser checks. The combined verification checkout also retained the stable upload preview from 311.
+
+### SDK integration verification · 2026-12-13
+
+PR 283 includes 280, 297 and 289 at `e6fb26e4`. The full 311 history is in 289. The CLI matches the signed Instagram authorization receipt across account listings. A pending transfer retains the optional automation grant and waits for the ownership change before requesting a webhook subscription.
+
+| Review | Checked result |
+| --- | --- |
+| 291 at `7ce6f05c` | MCP checks account write access for each connection while keeping the optional Instagram grant off by default. Nine local MCP, two hosted MCP, eight OAuth and 65 API tests passed. |
+| 316 at `572a6125` | A consumer compile reproduced the missing WordPress author and featured media options. Regenerating the SDK fixed it. All 14 article browser checks passed. |
+| 321 at `c4d34b36` | The SDK now accepts unavailable reach and percentage changes, missing metric reasons and post receipts. Both analytics browser checks passed. |
+| 320 at `206ac374` | The draft preserves all publishing choices and keeps Snapchat admin-only. All 18 browser checks passed. Allowlisting and reviewer access remain open. |
+| 285 at `f9133448` | A shared checkout ID reproduced a conflict on repeated runs. Both runs passed all seven affected API checks after isolating provider IDs. The migration hold remains. |
+
+The local tree `b06047ab` combines 291, 316 and 321 with 283 through the SDK merge. It passed 190 service, 65 API, 222 app, nine MCP and 32 SDK tests. The externally installed package verified 78 operations. The desktop and mobile suite passed 44 checks and skipped two desktop-only scenarios on mobile. App, service, API and SDK typechecks passed. This tree excludes the channel migrations and Snapchat.
