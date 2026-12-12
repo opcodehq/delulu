@@ -16,6 +16,13 @@ client.request("articles.create", {
 		idempotencyKey: "12345678-1234-4234-8234-123456789abc",
 	},
 });
+export const wordpressOptions: Operations["articles.publish"]["input"]["body"]["options"] = {
+	status: "publish",
+	authorId: 37,
+	featuredMediaId: 82,
+	categories: [3],
+	tags: [7],
+};
 // @ts-expect-error Workspace path parameters are required.
 client.request("posts.list");
 // @ts-expect-error Internal runtime operations are not public SDK operations.

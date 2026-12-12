@@ -43,6 +43,10 @@ https://solulu.delulu.social/.well-known/oauth-protected-resource/mcp
 
 The client discovers `https://api.delulu.social` as the authorization server and uses app-issued access tokens. Hosted MCP validates those tokens through the Delulu authorization server; it does not accept identity-provider tokens directly.
 
+A workspace-bound token selects its own workspace. Passing a different workspace ID fails before the tool sends an API request. When the token is unbound and several memberships are available, provide the workspace ID explicitly. Hosted requests ignore the local `DELULU_WORKSPACE_ID` setting.
+
+The server checks the token audience and tool scope on each request. Disconnecting cancels outstanding API calls. A write may already have reached the provider, so inspect its receipt before retrying.
+
 ## Agent discovery manifest
 
 Agents that begin without MCP configuration can read:
@@ -70,7 +74,7 @@ Optional variables:
 | `DELULU_WORKSPACE_ID` | Default workspace when the credential can access several. |
 | `PORT` | SSE port, default `3100`. |
 
-SSE mode exposes `/sse`, `/messages`, and `/health`:
+SSE mode listens on `127.0.0.1`. Configure the client to send `Authorization: Bearer <DELULU_API_KEY>` on both the initial `GET /sse` and subsequent POST requests. Use the exact `/messages?sessionId=...` endpoint announced by each stream. Reconnect to obtain a new session after a disconnect. Only `GET /health` is public. Each local server uses one workspace credential. Use hosted OAuth for multiple workspaces with separate credentials.
 
 ```bash
 DELULU_API_KEY=dsk_... pnpm --filter @delulu/mcp dev -- --sse

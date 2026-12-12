@@ -13,12 +13,14 @@ it("keeps Instagram automation permissions opt-in through connect_account", asyn
   const client = new DeluluApiClient("https://api.test", "token");
   Reflect.set(client, "client", { connections: { mint } });
   const server = new McpServer({ name: "test", version: "1" });
-  registerAccountTools(server, client);
+  const authorize = vi.fn(() => client);
+  registerAccountTools(server, authorize);
   const [a, b] = InMemoryTransport.createLinkedPair();
   const mcp = new Client({ name: "test", version: "1" });
   await Promise.all([server.connect(a), mcp.connect(b)]);
   try {
     for (const includeAutomations of [undefined, true]) {
+      authorize.mockClear();
       const result = await mcp.callTool({
         name: "connect_account",
         arguments: {
@@ -28,6 +30,10 @@ it("keeps Instagram automation permissions opt-in through connect_account", asyn
         },
       });
       expect(result.isError).not.toBe(true);
+      expect(authorize).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        "accounts:write"
+      );
       expect(mint).toHaveBeenLastCalledWith({
         params: { platform: "INSTAGRAM", workspaceId: "workspace_test" },
         payload: {

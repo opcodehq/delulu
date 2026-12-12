@@ -1,0 +1,113 @@
+// @vitest-environment node
+import { afterEach, expect, it, vi } from "vitest";
+import { resource as audience } from "../app/mcp/config";
+import { POST } from "../app/mcp/route";
+
+const call = async (
+  token: string,
+  workspaceId?: string,
+  signal?: AbortSignal
+) => {
+  const response = await POST(
+    new Request("https://app.test/mcp", {
+      method: "POST",
+      signal,
+      headers: {
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "list_accounts", arguments: { workspaceId } },
+      }),
+    })
+  );
+  return { status: response.status, body: await response.text() };
+};
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+it("isolates concurrent tokens, enforces grants and checks revocation on reconnect", async () => {
+  vi.stubEnv("DELULU_WORKSPACE_ID", "workspace_host");
+  let active = true;
+  const calls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = new Request(input, init);
+      const url = new URL(req.url);
+      if (url.pathname === "/oauth/introspect") {
+        const token = new URLSearchParams(await req.text()).get("token");
+        return Response.json({
+          active,
+          sub: "user",
+          aud: token === "wrong" ? "https://wrong.test" : audience,
+          scopes: token === "denied" ? [] : ["accounts:read"],
+          workspaceId: `workspace_${token}`,
+        });
+      }
+      calls.push(`${req.headers.get("authorization")} ${url.pathname}`);
+      return Response.json({ data: [], total: 0, limit: 50, offset: 0 });
+    })
+  );
+  const results = await Promise.all([call("one"), call("two")]);
+  for (const result of results) {
+    expect(result.status).toBe(200);
+    expect(result.body).not.toContain('"isError":true');
+  }
+  expect(calls.sort()).toEqual([
+    "Bearer one /v1/workspaces/workspace_one/connections",
+    "Bearer two /v1/workspaces/workspace_two/connections",
+  ]);
+  expect((await call("one", "workspace_two")).body).toContain('"isError":true');
+  expect((await call("denied")).body).toContain('"isError":true');
+  expect((await call("wrong")).status).toBe(401);
+  active = false;
+  expect((await call("one")).status).toBe(401);
+  expect(calls).toHaveLength(2);
+});
+
+it("cancels an in-flight provider request when its caller disconnects", async () => {
+  const controller = new AbortController();
+  let downstream: AbortSignal | undefined;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const req = new Request(input, init);
+      if (new URL(req.url).pathname === "/oauth/introspect") {
+        return Promise.resolve(
+          Response.json({
+            active: true,
+            sub: "user",
+            aud: audience,
+            scopes: ["accounts:read"],
+            workspaceId: "workspace_bound",
+          })
+        );
+      }
+      downstream = req.signal;
+      return new Promise<Response>((resolve, reject) => {
+        const timer = setTimeout(
+          () =>
+            resolve(Response.json({ data: [], limit: 1, total: 0, offset: 0 })),
+          350
+        );
+        req.signal.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            reject(req.signal.reason);
+          },
+          { once: true }
+        );
+        controller.abort();
+      });
+    })
+  );
+  await call("token", "workspace_bound", controller.signal);
+  expect(downstream?.aborted).toBe(true);
+});

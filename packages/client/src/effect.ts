@@ -20,9 +20,10 @@ const normalizeFailure = (failure: unknown): Error => {
  * therefore rejected unchanged; defects and non-Error failures are normalized.
  */
 export const runEffect = async <A, E>(
-  effect: Effect.Effect<A, E>
+  effect: Effect.Effect<A, E>,
+  signal?: AbortSignal
 ): Promise<A> => {
-  const exit = await Effect.runPromiseExit(effect);
+  const exit = await Effect.runPromiseExit(effect, { signal });
   if (Exit.isSuccess(exit)) {
     return exit.value;
   }

@@ -80,20 +80,28 @@ export const MeHandlers = HttpApiBuilder.group(
               name: resolved.user.name,
               imageUrl: resolved.user.imageUrl,
             },
-            personalWorkspace: resolved.personalWorkspace
-              ? {
-                  id: resolved.personalWorkspace.id,
-                  name: resolved.personalWorkspace.name,
-                  slug: resolved.personalWorkspace.slug,
-                }
-              : null,
+            personalWorkspace:
+              resolved.personalWorkspace &&
+              (!auth.boundWorkspaceId ||
+                resolved.personalWorkspace.id === auth.boundWorkspaceId)
+                ? {
+                    id: resolved.personalWorkspace.id,
+                    name: resolved.personalWorkspace.name,
+                    slug: resolved.personalWorkspace.slug,
+                  }
+                : null,
           };
         })
       )
       .handle("workspaces", () =>
         Effect.gen(function* () {
           const auth = yield* CurrentAuth;
-          const rows = yield* membership.listForUser(auth.userId);
+          const memberships = yield* membership.listForUser(auth.userId);
+          const rows = auth.boundWorkspaceId
+            ? memberships.filter(
+                (item) => item.workspaceId === auth.boundWorkspaceId
+              )
+            : memberships;
           return {
             data: rows,
             total: rows.length,
