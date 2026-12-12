@@ -25,6 +25,7 @@ import {
   type ChannelProvider,
   type ChannelSendOptions,
   DiscordWebhookConnect,
+  SlackBotConnect,
   TelegramBotConnect,
 } from "@delulu/core/domain/channel-message";
 import { formatChannelText } from "@delulu/core/domain/channel-message-format";
@@ -38,6 +39,12 @@ import type {
   PreparedChannelMessage,
 } from "./channel-delivery";
 import { discordAdapter, verifyDiscordWebhook } from "./channel-discord";
+import {
+  slackAdapter,
+  slackTimestamp,
+  verifySlackBot,
+  verifySlackChannel,
+} from "./channel-slack";
 import {
   makeTelegramAdapter,
   TelegramBotApi,
@@ -267,6 +274,11 @@ export class ChannelMessageService extends Context.Service<
       workspaceId: string,
       input: typeof DiscordWebhookConnect.Type
     ) => Effect.Effect<ChannelConnectionView, ChannelError>;
+    readonly connectSlack: (
+      auth: AuthContext,
+      workspaceId: string,
+      input: typeof SlackBotConnect.Type
+    ) => Effect.Effect<ChannelConnectionView, ChannelError>;
     readonly disconnect: (
       auth: AuthContext,
       workspaceId: string,
@@ -306,6 +318,7 @@ export class ChannelMessageService extends Context.Service<
       const adapters: Record<ChannelProvider, ChannelDeliveryAdapter> = {
         telegram: makeTelegramAdapter(telegramApi),
         discord: discordAdapter,
+        slack: slackAdapter,
       };
       const unavailableReason =
         "Channel messages are not available on this installation yet";
@@ -795,7 +808,7 @@ export class ChannelMessageService extends Context.Service<
                 );
               }
               yield* destinationIssues(destinations, (row) =>
-                adapters[row.provider].validateSend(prepared)
+                adapters[row.provider].validateSend(prepared, value.options)
               );
               const live = yield* sql<{
                 title: string;
@@ -1110,6 +1123,14 @@ export class ChannelMessageService extends Context.Service<
                 }>`SELECT d.remote_chat_id,c.provider FROM channel_destinations d JOIN channel_connections c ON c.id=d.connection_id WHERE d.id = ${delivery.destinationId}`.pipe(
                   Effect.orDie
                 );
+                if (
+                  (destination[0]?.provider === "slack") !==
+                  slackTimestamp.test(value.remoteMessageId)
+                ) {
+                  return yield* invalid(
+                    "Use the original provider message ID or Slack timestamp."
+                  );
+                }
                 const ids =
                   delivery.remoteMessageIds.length > 0
                     ? delivery.remoteMessageIds
@@ -1218,6 +1239,28 @@ export class ChannelMessageService extends Context.Service<
         }
       );
 
+      const connectSlack = Effect.fn("ChannelMessageService.connectSlack")(
+        function* (
+          auth: AuthContext,
+          workspaceId: string,
+          input: typeof SlackBotConnect.Type
+        ) {
+          yield* authorize(auth, workspaceId, "accounts:write");
+          yield* requireEnabled();
+          const value = yield* decode(SlackBotConnect, input);
+          const bot = yield* verifySlackBot(value.botToken).pipe(
+            Effect.mapError((e) => invalid(e.message, "connection"))
+          );
+          return yield* storeConnection(
+            auth,
+            workspaceId,
+            "slack",
+            value.botToken,
+            bot
+          );
+        }
+      );
+
       /** Ends a grant and its destinations; history stays, credentials are wiped. */
       const disconnect = Effect.fn("ChannelMessageService.disconnect")(
         function* (
@@ -1291,33 +1334,39 @@ export class ChannelMessageService extends Context.Service<
               )
             );
           const verified =
-            connection.provider === "discord"
-              ? yield* verifyDiscordWebhook(token).pipe(
-                  Effect.mapError((e) => invalid(e.message, "connection")),
-                  Effect.flatMap((hook) =>
-                    hook.accountId === connection.accountId &&
-                    value.chatId === hook.channel &&
-                    value.threadId === undefined
-                      ? Effect.succeed({
-                          kind: "channel" as const,
-                          remoteChatId: hook.channel,
-                          remoteThreadId: null,
-                          title: hook.name + " · " + hook.channel,
-                          canEdit: true,
-                        })
-                      : Effect.fail(
-                          invalid(
-                            "Enter the Discord channel ID assigned to this webhook."
-                          )
-                        )
-                  )
-                )
-              : yield* verifyTelegramDestination(telegramApi, {
+            connection.provider === "slack"
+              ? yield* verifySlackChannel(
                   token,
-                  botId: connection.accountId,
-                  chatId: value.chatId,
-                  threadId: value.threadId,
-                }).pipe(Effect.mapError(verifyError));
+                  value.chatId,
+                  value.threadId
+                ).pipe(Effect.mapError((e) => invalid(e.message, "connection")))
+              : connection.provider === "discord"
+                ? yield* verifyDiscordWebhook(token).pipe(
+                    Effect.mapError((e) => invalid(e.message, "connection")),
+                    Effect.flatMap((hook) =>
+                      hook.accountId === connection.accountId &&
+                      value.chatId === hook.channel &&
+                      value.threadId === undefined
+                        ? Effect.succeed({
+                            kind: "channel" as const,
+                            remoteChatId: hook.channel,
+                            remoteThreadId: null,
+                            title: hook.name + " · " + hook.channel,
+                            canEdit: true,
+                          })
+                        : Effect.fail(
+                            invalid(
+                              "Enter the Discord channel ID assigned to this webhook."
+                            )
+                          )
+                    )
+                  )
+                : yield* verifyTelegramDestination(telegramApi, {
+                    token,
+                    botId: connection.accountId,
+                    chatId: value.chatId,
+                    threadId: value.threadId,
+                  }).pipe(Effect.mapError(verifyError));
           return yield* sql
             .withTransaction(
               Effect.gen(function* () {
@@ -1469,7 +1518,7 @@ export class ChannelMessageService extends Context.Service<
           const adapter = adapters[destination.provider];
           let replyToRemoteId: string | null = null;
           if (claim.operation === "send") {
-            const issues = adapter.validateSend(message);
+            const issues = adapter.validateSend(message, claim.options);
             if (issues.length > 0) {
               return yield* invalid(issues.join("; "));
             }
@@ -1587,6 +1636,7 @@ export class ChannelMessageService extends Context.Service<
         destinations,
         connectTelegram,
         connectDiscord,
+        connectSlack,
         disconnect,
         addDestination,
         removeDestination,

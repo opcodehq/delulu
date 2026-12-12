@@ -90,6 +90,11 @@ export const ChannelDestinationHandlers = HttpApiBuilder.group(
           messages.connectDiscord(auth, params.workspaceId, payload)
         )
       )
+      .handle("connectSlack", ({ params, payload }) =>
+        withAuth((auth) =>
+          messages.connectSlack(auth, params.workspaceId, payload)
+        )
+      )
       .handle("disconnect", ({ params }) =>
         withAuth((auth) =>
           messages.disconnect(auth, params.workspaceId, params.id)

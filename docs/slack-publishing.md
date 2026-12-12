@@ -1,0 +1,18 @@
+# Slack channel publishing
+
+Use a Slack app installed by a workspace owner. This flow accepts a bot token for an existing installation. Hosted OAuth installation remains separate.
+
+- Grant `chat:write` for sending and updating messages and `channels:read` for verifying public channels. Add `groups:read` for private channels and `files:write` for file delivery.
+- Invite the app to each intended channel. In Channel messages, connect the Slack workspace with its bot token and add the ID from channel details. Keep the token private.
+- The API accepts `{"botToken":"<secret>"}` at `POST /v1/workspaces/{workspaceId}/channel-connections/slack`. Add the destination with `{"chatId":"<channel ID>"}` at `POST /v1/workspaces/{workspaceId}/channel-connections/{connectionId}/destinations`.
+- Schedule or send the saved revision. The delivery checks active membership again. Direct messages, archived channels and silent sends are rejected.
+
+## Receipts and limits
+
+The bot posts under its installed identity. Text messages support up to 4,000 characters and 100 formatting spans. Their receipts preserve the exact Slack timestamp as a string. Use a confirmed parent message for a thread reply. Text edits retain the original timestamp. Link previews on new text posts follow the delivery options.
+
+File submissions are limited to 10 MiB total. The adapter uploads each file privately, then shares all files and any accompanying text in a single completion request. A confirmed file delivery records file IDs. File messages cannot be edited or used as thread parents here. Check the channel before manually resolving a missing receipt. Automatic retries require a definite rejection.
+
+## Release
+
+Reconcile the migration history and upgrade every delivery worker before enabling Slack. Verify grant revocation, public and private membership changes, edits and file receipts in a designated test workspace before rollout.

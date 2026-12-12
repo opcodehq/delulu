@@ -10,6 +10,7 @@ import {
   ChannelMessageSend,
   ChannelMessageView,
   DiscordWebhookConnect,
+  SlackBotConnect,
   TelegramBotConnect,
 } from "@delulu/core/domain/channel-message";
 import { Schema } from "effect";
@@ -113,6 +114,12 @@ export const ChannelDestinationsGroup = HttpApiGroup.make("channelDestinations")
     HttpApiEndpoint.post("connectDiscord", "/discord", {
       params: workspace,
       payload: DiscordWebhookConnect,
+      success: ChannelConnectionView,
+      error: errors,
+    }),
+    HttpApiEndpoint.post("connectSlack", "/slack", {
+      params: workspace,
+      payload: SlackBotConnect,
       success: ChannelConnectionView,
       error: errors,
     }),

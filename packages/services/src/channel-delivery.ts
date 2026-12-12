@@ -48,7 +48,10 @@ export class ChannelDeliveryError extends Schema.TaggedError<ChannelDeliveryErro
  */
 export interface ChannelDeliveryAdapter {
   /** Destination-specific limits; an empty list means the send is eligible. */
-  readonly validateSend: (message: PreparedChannelMessage) => readonly string[];
+  readonly validateSend: (
+    message: PreparedChannelMessage,
+    options?: ChannelSendOptions
+  ) => readonly string[];
   /** Whether `next` can be applied to a message sent from `sent`. */
   readonly validateEdit: (
     sent: PreparedChannelMessage,

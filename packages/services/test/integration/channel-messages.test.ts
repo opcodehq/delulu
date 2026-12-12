@@ -922,3 +922,86 @@ it("stores an encrypted Discord grant, verifies the destination and delivers the
     vi.unstubAllGlobals();
   }
 });
+
+it("checks Slack membership again at execution and persists the exact timestamp on retry", async () => {
+  const channel = "C1234567890";
+  let member = true;
+  const ts = "1777777777.000007";
+  const fetcher = vi.fn(async (url: string) => {
+    if (url.endsWith("/auth.test")) {
+      return Response.json({
+        ok: true,
+        team_id: "T123",
+        bot_id: "B123",
+        team: "Release",
+      });
+    }
+    if (url.includes("/conversations.info?")) {
+      return Response.json({
+        ok: true,
+        channel: {
+          id: channel,
+          is_member: member,
+          is_archived: false,
+          is_channel: true,
+          name: "news",
+        },
+      });
+    }
+    if (url.endsWith("/chat.postMessage")) {
+      return Response.json({ ok: true, ts, channel });
+    }
+    throw new Error("Unexpected Slack request");
+  });
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    await harness().run(
+      Effect.gen(function* () {
+        const { auth, service, workspaceId, message } = yield* fixture;
+        const connection = yield* service.connectSlack(auth, workspaceId, {
+          botToken: "xoxb-channel-test-credential",
+        });
+        const destination = yield* service.addDestination(
+          auth,
+          workspaceId,
+          connection.id,
+          { chatId: channel }
+        );
+        expect(destination).toMatchObject({
+          provider: "slack",
+          remoteChatId: channel,
+          title: "#news",
+        });
+        const command = sendCommand([destination.id]);
+        const silent = yield* service
+          .send(auth, workspaceId, message.id, command)
+          .pipe(Effect.flip);
+        expect(silent._tag).toBe("ValidationError");
+        const scheduled = yield* service.send(auth, workspaceId, message.id, {
+          ...command,
+          options: { disableLinkPreview: true },
+        });
+        const id = scheduled.data[0]!.id;
+        member = false;
+        yield* service.executeDelivery(workspaceId, id);
+        expect(
+          (yield* service.get(auth, workspaceId, message.id)).deliveries[0]
+            ?.status
+        ).toBe("failed");
+        member = true;
+        yield* service.retry(auth, workspaceId, message.id, id);
+        yield* service.executeDelivery(workspaceId, id);
+        expect(
+          (yield* service.get(auth, workspaceId, message.id)).deliveries[0]
+        ).toMatchObject({ status: "succeeded", remoteMessageIds: [ts] });
+        expect(
+          fetcher.mock.calls.filter(([url]) =>
+            url.endsWith("/chat.postMessage")
+          )
+        ).toHaveLength(1);
+      })
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

@@ -10,7 +10,11 @@ const DestinationIds = Schema.Array(
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100))
 ).check(Schema.isMinLength(1), Schema.isMaxLength(20));
 
-export const ChannelProvider = Schema.Literals(["telegram", "discord"]);
+export const ChannelProvider = Schema.Literals([
+  "telegram",
+  "discord",
+  "slack",
+]);
 export type ChannelProvider = typeof ChannelProvider.Type;
 
 export const ChannelMessageCreate = Schema.Struct({
@@ -47,7 +51,9 @@ export const ChannelMessageEdit = Schema.Struct({
 export const ChannelDeliveryResolve = Schema.Union([
   Schema.Struct({
     outcome: Schema.Literal("sent"),
-    remoteMessageId: Schema.String.check(Schema.isPattern(/^[1-9]\d{0,19}$/)),
+    remoteMessageId: Schema.String.check(
+      Schema.isPattern(/^(?:[1-9]\d{0,19}|[1-9]\d{8,11}\.\d{6})$/)
+    ),
   }),
   Schema.Struct({ outcome: Schema.Literal("not_sent") }),
 ]);
@@ -107,6 +113,7 @@ export const ChannelDestinationView = Schema.Struct({
   verifiedAt: Schema.String,
 });
 export type ChannelDestinationView = typeof ChannelDestinationView.Type;
+export const SlackBotConnect = Schema.Struct({ botToken: Schema.String });
 export const DiscordWebhookConnect = Schema.Struct({
   webhookUrl: Schema.String.check(Schema.isMaxLength(300)),
 });
@@ -119,7 +126,9 @@ export const TelegramBotConnect = Schema.Struct({
 export const ChannelDestinationAdd = Schema.Struct({
   /** `@publicusername` or a numeric chat ID such as `-1001234567890`. */
   chatId: Schema.String.check(
-    Schema.isPattern(/^(?:@[A-Za-z][A-Za-z0-9_]{3,31}|-?[1-9]\d{0,19})$/)
+    Schema.isPattern(
+      /^(?:@[A-Za-z][A-Za-z0-9_]{3,31}|[CG][A-Z0-9]{8,19}|-?[1-9]\d{0,19})$/
+    )
   ),
   /** Forum topic (message thread) inside a supergroup. */
   threadId: Schema.optional(

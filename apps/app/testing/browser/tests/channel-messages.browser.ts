@@ -200,3 +200,27 @@ test("connects a Discord webhook without exposing its secret or offering Telegra
     page.getByText("234567890123456789 · channel", { exact: true })
   ).toBeVisible();
 });
+
+test("connects a Slack bot without exposing its secret or offering Telegram topics", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = {};
+  });
+  await page.goto("/channel-messages");
+  const field = page.getByLabel("Slack bot token");
+  await field.fill("xoxb-fixture-slack-token-only");
+  await page.getByRole("button", { name: "Connect Slack" }).click();
+  await expect(
+    page.getByText("Slack workspace Launch Slack", { exact: true })
+  ).toBeVisible();
+  await expect(field).toHaveValue("");
+  await expect(page.getByLabel("Topic ID (optional)")).toHaveCount(0);
+  await page
+    .getByLabel("Slack channel ID", { exact: true })
+    .fill("C0123456789");
+  await page.getByRole("button", { name: "Add destination" }).click();
+  await expect(
+    page.getByText("C0123456789 · channel", { exact: true })
+  ).toBeVisible();
+});
