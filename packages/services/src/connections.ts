@@ -757,13 +757,22 @@ export class ConnectionsService extends Context.Service<
       });
       // Match the signed CLI attempt without returning the state or its signature in account listings.
       const authorizationId = (
-        platform: string,
         client: ConnectionClient | undefined,
         state: string
       ) =>
-        platform === "INSTAGRAM" && client === "cli"
+        client === "cli"
           ? Effect.promise(() => sha256Hex(state))
           : Effect.succeed(undefined);
+      const withAttempt = (
+        value: ConnectionUpsertInput,
+        attempt: string | undefined
+      ): ConnectionUpsertInput =>
+        attempt
+          ? {
+              ...value,
+              metadata: { ...value.metadata, authorizationId: attempt },
+            }
+          : value;
       const mint = Effect.fn("ConnectionsService.mint")(function* (
         workspaceId: WorkspaceId,
         platform: string,
@@ -810,7 +819,7 @@ export class ConnectionsService extends Context.Service<
               resource: "connection",
             }),
         });
-        const attempt = yield* authorizationId(connection.id, client, state);
+        const attempt = yield* authorizationId(client, state);
         return {
           url,
           ...(attempt ? { authorizationId: attempt } : {}),
@@ -1019,11 +1028,7 @@ export class ConnectionsService extends Context.Service<
               resource: "platform",
             });
           }
-          const attempt = yield* authorizationId(
-            connection.id,
-            verified.client,
-            input.state
-          );
+          const attempt = yield* authorizationId(verified.client, signedState);
           return yield* Effect.tryPromise({
             try: async () => {
               let connected:
@@ -1049,15 +1054,7 @@ export class ConnectionsService extends Context.Service<
                     const status = await Effect.runPromise(
                       upsertFromOAuth(
                         verified.workspaceId as WorkspaceId,
-                        attempt
-                          ? {
-                              ...value,
-                              metadata: {
-                                ...value.metadata,
-                                authorizationId: attempt,
-                              },
-                            }
-                          : value,
+                        withAttempt(value, attempt),
                         verified.principal,
                         value.socialType === "INSTAGRAM" &&
                           verified.includeAutomations === true
@@ -1327,6 +1324,10 @@ export class ConnectionsService extends Context.Service<
         complete: Effect.fn(`ConnectionsService.complete${options.name}`)(
           function* (input: DestinationSelectionInput) {
             const verified = yield* states.verify(input.state);
+            const attempt = yield* authorizationId(
+              verified.client,
+              input.state
+            );
             const result = yield* Effect.tryPromise({
               try: () =>
                 options.connect({
@@ -1340,7 +1341,7 @@ export class ConnectionsService extends Context.Service<
                     Effect.runPromise(
                       upsertFromOAuth(
                         verified.workspaceId as WorkspaceId,
-                        value,
+                        withAttempt(value, attempt),
                         verified.principal
                       )
                     ),

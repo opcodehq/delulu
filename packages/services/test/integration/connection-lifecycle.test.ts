@@ -564,8 +564,10 @@ it("binds encrypted Facebook Page choices to the verified attempt and connects o
             insights,
             "cli"
           );
-        const first = new URL((yield* mint(true)).url);
-        const second = new URL((yield* mint(false)).url);
+        const grant = yield* mint(true);
+        const first = new URL(grant.url);
+        const other = yield* mint(false);
+        const second = new URL(other.url);
         expect(first.searchParams.get("scope")?.split(",")).toEqual(
           expect.arrayContaining(["pages_read_engagement", "read_insights"])
         );
@@ -635,6 +637,74 @@ it("binds encrypted Facebook Page choices to the verified attempt and connects o
         expect(
           (yield* connections.list(workspaceId, 10, 0)).data
         ).toMatchObject([{ platform: "FACEBOOK", profileId: pageId }]);
+        expect(grant.authorizationId).toBeTruthy();
+        expect(
+          (yield* connections.list(workspaceId, 10, 0, grant.authorizationId))
+            .data
+        ).toMatchObject([{ authorizationId: grant.authorizationId }]);
+        expect(
+          (yield* connections.list(workspaceId, 10, 0, other.authorizationId))
+            .data
+        ).toEqual([]);
+      }).pipe(Effect.provide(makeLayer()))
+    );
+  } finally {
+    request.mockRestore();
+  }
+});
+
+it("correlates reconnects for a single-step Threads account with the exact CLI attempt", async () => {
+  const profile = String(Date.now());
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      if (url.origin !== "https://graph.threads.net") {
+        throw new Error("Unexpected origin");
+      }
+      return url.pathname.endsWith("/me")
+        ? Response.json({ id: profile, username: "creator" })
+        : Response.json({ access_token: "fixture", expires_in: 3600 });
+    });
+  try {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const user = yield* (yield* IdentityService).resolve({
+          sub: crypto.randomUUID(),
+        });
+        const workspaceId = user.personalWorkspace!.id;
+        const connections = yield* ConnectionsService;
+        const connect = () =>
+          Effect.gen(function* () {
+            const grant = yield* connections.mint(
+              workspaceId,
+              "THREADS",
+              { userId: user.user.id, credential: "session", scopes: "full" },
+              true,
+              "cli"
+            );
+            const state = new URL(grant.url).searchParams.get("state")!;
+            yield* connections.handleCallback({
+              platform: "threads",
+              state,
+              code: "fixture",
+              error: null,
+              errorReason: null,
+            });
+            expect(grant.authorizationId).toBeTruthy();
+            return grant.authorizationId;
+          });
+        const first = yield* connect();
+        const before = (yield* connections.list(workspaceId, 10, 0, first))
+          .data[0]!;
+        const second = yield* connect();
+        expect(second).not.toBe(first);
+        expect(
+          (yield* connections.list(workspaceId, 10, 0, first)).data
+        ).toEqual([]);
+        expect(
+          (yield* connections.list(workspaceId, 10, 0, second)).data
+        ).toMatchObject([{ id: before.id, authorizationId: second }]);
       }).pipe(Effect.provide(makeLayer()))
     );
   } finally {

@@ -100,6 +100,7 @@ describe.each([
         })
       );
       expect(response.status).toBe(400);
+      expect(response.headers.get("cache-control")).toBe("no-store");
       expect(app.complete).not.toHaveBeenCalled();
     } finally {
       await app.dispose();
@@ -119,6 +120,7 @@ describe.each([
         })
       );
       expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store");
       expect(await response.json()).toMatchObject({ status: "created" });
       expect(app.complete).toHaveBeenCalledOnce();
       expect(app.reconcile).toHaveBeenCalledOnce();
@@ -150,6 +152,7 @@ describe("Business Profile location listing", () => {
         )
       );
       expect(response.status).toBe(status);
+      expect(response.headers.get("cache-control")).toBe("no-store");
       expect(await response.json()).toMatchObject(body);
     } finally {
       await app.dispose();
@@ -166,6 +169,7 @@ it("lists available Facebook Pages for the destination picker", async () => {
       )
     );
     expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
     expect(await response.json()).toEqual({
       targets: [
         { id: "123", name: "Store", canPublish: true, canAnalyze: true },

@@ -10,6 +10,7 @@ import {
 import { Effect, Schema } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 
+const privateResponse = { headers: { "cache-control": "no-store" } };
 export const ConnectionRoutes = HttpRouter.use((router) =>
   Effect.gen(function* () {
     const connections = yield* ConnectionsService;
@@ -93,7 +94,9 @@ export const ConnectionRoutes = HttpRouter.use((router) =>
               .pipe(Effect.tap(() => reconcileFromState(input.state)));
           })
         ),
-        Effect.map((result) => HttpServerResponse.jsonUnsafe(result)),
+        Effect.map((result) =>
+          HttpServerResponse.jsonUnsafe(result, privateResponse)
+        ),
         Effect.catch(() =>
           Effect.succeed(
             HttpServerResponse.jsonUnsafe(
@@ -103,7 +106,7 @@ export const ConnectionRoutes = HttpRouter.use((router) =>
                   message: "Invalid Facebook completion",
                 },
               },
-              { status: 400 }
+              { status: 400, ...privateResponse }
             )
           )
         )
@@ -129,7 +132,7 @@ export const ConnectionRoutes = HttpRouter.use((router) =>
             const selectionId = url.searchParams.get("selection") ?? "";
             return input.list({ state, selectionId }).pipe(
               Effect.map((targets) =>
-                HttpServerResponse.jsonUnsafe({ targets })
+                HttpServerResponse.jsonUnsafe({ targets }, privateResponse)
               ),
               Effect.catch(() =>
                 Effect.succeed(
@@ -140,7 +143,7 @@ export const ConnectionRoutes = HttpRouter.use((router) =>
                         message: input.expired,
                       },
                     },
-                    { status: 400 }
+                    { status: 400, ...privateResponse }
                   )
                 )
               )
@@ -168,7 +171,9 @@ export const ConnectionRoutes = HttpRouter.use((router) =>
                     .pipe(Effect.tap(() => reconcileFromState(body.state)));
                 })
               ),
-              Effect.map((result) => HttpServerResponse.jsonUnsafe(result)),
+              Effect.map((result) =>
+                HttpServerResponse.jsonUnsafe(result, privateResponse)
+              ),
               Effect.catch(() =>
                 Effect.succeed(
                   HttpServerResponse.jsonUnsafe(
@@ -178,7 +183,7 @@ export const ConnectionRoutes = HttpRouter.use((router) =>
                         message: `Invalid ${input.label} completion`,
                       },
                     },
-                    { status: 400 }
+                    { status: 400, ...privateResponse }
                   )
                 )
               )
