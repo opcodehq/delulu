@@ -480,7 +480,8 @@ export const ConnectionsHandlers = HttpApiBuilder.group(
           return yield* connections.list(
             access.workspaceId,
             paging.limit,
-            paging.offset
+            paging.offset,
+            query.authorizationId
           );
         })
       )
@@ -527,6 +528,20 @@ export const ConnectionsHandlers = HttpApiBuilder.group(
           });
         })
       )
+      .handle("connectFarcaster", ({ params, payload }) =>
+        Effect.gen(function* () {
+          const auth = yield* CurrentAuth;
+          const access = yield* workspaces.require({
+            workspaceId: params.workspaceId,
+            auth,
+            scope: "accounts:write",
+          });
+          return yield* connections.connectFarcaster(
+            access.workspaceId,
+            payload
+          );
+        })
+      )
       .handle("mint", ({ params, payload }) =>
         Effect.gen(function* () {
           const auth = yield* CurrentAuth;
@@ -541,7 +556,8 @@ export const ConnectionsHandlers = HttpApiBuilder.group(
             auth,
             payload.includeInsights,
             payload.client,
-            payload.returnTarget
+            payload.returnTarget,
+            payload.includeAutomations
           );
         })
       )

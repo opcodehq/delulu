@@ -1,21 +1,7 @@
 import { Schema } from "effect";
 import { z } from "zod";
 
-export const isPinterestDestinationLink = (value: string): boolean => {
-  if (!value) {
-    return true;
-  }
-  try {
-    const url = new URL(value);
-    return (
-      (url.protocol === "http:" || url.protocol === "https:") &&
-      !url.username &&
-      !url.password
-    );
-  } catch {
-    return false;
-  }
-};
+import { isDestinationLink } from "./destination-link";
 
 const boardIdentifier = Schema.String.check(Schema.isPattern(/^\d*$/));
 export const PinterestTargetValues = Schema.Struct({
@@ -25,7 +11,7 @@ export const PinterestTargetValues = Schema.Struct({
     Schema.String.check(
       Schema.makeFilter(
         (value) =>
-          isPinterestDestinationLink(value) ||
+          isDestinationLink(value) ||
           "Enter an absolute HTTP(S) destination URL without credentials"
       )
     )
@@ -37,7 +23,7 @@ export const pinterestSettingsSchema = z.object({
   destinationLink: z
     .string()
     .refine(
-      isPinterestDestinationLink,
+      isDestinationLink,
       "Enter an absolute HTTP(S) destination URL without credentials"
     )
     .optional(),

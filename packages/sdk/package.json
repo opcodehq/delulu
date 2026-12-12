@@ -1,0 +1,38 @@
+{
+	"name": "@delulu/sdk",
+	"version": "0.1.0",
+	"description": "Portable JavaScript and TypeScript client for the Delulu public API",
+	"license": "AGPL-3.0-only",
+	"type": "module",
+	"files": [
+		"index.js",
+		"index.d.ts",
+		"operations.js",
+		"operations.d.ts",
+		"transport.js",
+		"openapi.json",
+		"LICENSE",
+		"README.md"
+	],
+	"exports": {
+		".": {
+			"types": "./index.d.ts",
+			"import": "./index.js"
+		},
+		"./openapi.json": "./openapi.json"
+	},
+	"engines": {
+		"node": ">=20"
+	},
+	"sideEffects": false,
+	"scripts": {
+		"generate": "tsx scripts/generate.ts",
+		"check:generated": "tsx scripts/generate.ts --check",
+		"test": "tsx scripts/generate.ts --check && node --test test/*.test.mjs",
+		"typecheck": "tsc --project tsconfig.json",
+		"test:package": "node scripts/verify-package.mjs"
+	},
+	"publishConfig": {
+		"access": "public"
+	}
+}

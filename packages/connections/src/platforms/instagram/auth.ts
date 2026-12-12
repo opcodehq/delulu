@@ -16,6 +16,8 @@ import { instagramWebhooks } from "./webhooks";
 const BASE_SCOPES = [
   "instagram_business_basic",
   "instagram_business_content_publish",
+];
+const AUTOMATION_SCOPES = [
   "instagram_business_manage_messages",
   "instagram_business_manage_comments",
 ];
@@ -50,6 +52,9 @@ export const instagramAuth: PlatformAuth = {
 
   getConnectUrl(ctx?: ConnectContext): string {
     const scopes = [...BASE_SCOPES];
+    if (ctx?.includeAutomations) {
+      scopes.push(...AUTOMATION_SCOPES);
+    }
     if (ctx?.includeInsights) {
       scopes.push("instagram_business_manage_insights");
     }
@@ -143,18 +148,18 @@ export const instagramAuth: PlatformAuth = {
       } as const;
       const result = await ctx.upsert(connection);
 
-      // 5. Subscribe webhooks (best effort)
-      await Effect.runPromise(
-        instagramWebhooks.subscribe({
-          profileId: user.user_id,
-          accessToken: longLived.access_token,
-        })
-      );
-
       if (result.status === "transfer_required") {
         return transferRequiredRedirect({ platform: "instagram", ...result });
       }
 
+      if (ctx.includeAutomations) {
+        await Effect.runPromise(
+          instagramWebhooks.subscribe({
+            profileId: user.user_id,
+            accessToken: longLived.access_token,
+          })
+        );
+      }
       ctx.onConnected?.({ provider: "instagram", username: user.username });
       return callbackRedirect("/socials?success=true&provider=instagram");
     } catch (err) {

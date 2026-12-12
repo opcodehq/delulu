@@ -16,6 +16,7 @@ import {
   TokenCipher,
   type WorkspaceId,
 } from "@delulu/core";
+import { MAX_SHARE_AUTHOR_LENGTH } from "@delulu/core/publishing/share-limits";
 import { Context, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import { randomTokenBase64Url, sha256Hex } from "./crypto";
@@ -439,7 +440,7 @@ export class ShareLinkService extends Context.Service<
         >`INSERT INTO post_share_comments
           (id, workspace_id, post_id, share_link_id, author_name, author_user_id, body)
           SELECT ${makeId(PostShareCommentId)}, ${link.workspaceId}, ${link.postId},
-            ${link.id}, ${authorName.slice(0, 60)}, ${input.viewer?.userId ?? null},
+            ${link.id}, ${Array.from(authorName).slice(0, MAX_SHARE_AUTHOR_LENGTH).join("")}, ${input.viewer?.userId ?? null},
             ${input.body.trim()}
           WHERE (SELECT count(*) FROM post_share_comments
             WHERE workspace_id = ${link.workspaceId} AND post_id = ${link.postId})
