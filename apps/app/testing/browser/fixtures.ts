@@ -826,6 +826,16 @@ export function installFixtures() {
       (url.searchParams.get("status") ?? "draft").split(",").includes("draft")
     ) {
       body = list([samplePost(workspaceId)]);
+    } else if (
+      method === "POST" &&
+      config.connections &&
+      url.pathname.toLowerCase().endsWith("/connections/connect/instagram")
+    ) {
+      const choice = jsonBody(init?.body);
+      body = {
+        url: `${location.origin}/socials?accounts#${choice.includeAutomations ? "automation" : "publishing"}`,
+        expiresIn: 600,
+      };
     } else if (method !== "GET") {
       unhandled.push(`${method} ${url.pathname}`);
       status = 501;

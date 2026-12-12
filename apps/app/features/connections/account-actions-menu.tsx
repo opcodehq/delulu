@@ -22,7 +22,10 @@ import { Icon } from "@delulu/design-system/providers/icon";
 import { Delete02Icon, MoreVerticalIcon, RefreshIcon } from "@delulu/icons";
 import { useState } from "react";
 import { toast } from "sonner";
-import { normalizePlatform } from "@/features/publishing/social-platform";
+import {
+  normalizePlatform,
+  platformLabel,
+} from "@/features/publishing/social-platform";
 import type { ConnectionView } from "@/shared/workspace-views";
 import { useApiClient } from "@/shell/providers/api-client";
 import { useWorkspaceSelection } from "@/shell/providers/workspace";
@@ -45,9 +48,12 @@ export function AccountActionsMenu({
     resources.connections.mint(workspaceId ?? "", platform ?? account.platform)
   );
 
-  const handleReconnect = async () => {
+  const handleReconnect = async (includeAutomations = false) => {
     try {
-      const result = await reconnect.mutateAsync({ includeInsights: true });
+      const result = await reconnect.mutateAsync({
+        includeInsights: true,
+        includeAutomations,
+      });
       window.location.assign(result.url);
     } catch (error) {
       toast.error("Couldn't start reconnect", {
@@ -61,7 +67,7 @@ export function AccountActionsMenu({
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
-            aria-label="Account actions"
+            aria-label={`Account actions for ${platformLabel(platform, account.username)}`}
             className="text-muted-foreground"
             size="icon"
             variant="ghost"
@@ -69,7 +75,10 @@ export function AccountActionsMenu({
             <Icon icon={MoreVerticalIcon} size={18} />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-44">
+        <DropdownMenuContent
+          align="end"
+          className={platform === "INSTAGRAM" ? "w-64" : "w-44"}
+        >
           <DropdownMenuItem
             disabled={reconnect.isPending}
             onSelect={(event) => {
@@ -78,8 +87,21 @@ export function AccountActionsMenu({
             }}
           >
             <Icon icon={RefreshIcon} size={16} />
-            Reconnect
+            {platform === "INSTAGRAM"
+              ? "Reconnect for publishing and insights"
+              : "Reconnect"}
           </DropdownMenuItem>
+          {platform === "INSTAGRAM" && (
+            <DropdownMenuItem
+              disabled={reconnect.isPending}
+              onSelect={(event) => {
+                event.preventDefault();
+                handleReconnect(true);
+              }}
+            >
+              Reconnect with comment and message automations
+            </DropdownMenuItem>
+          )}
           <DropdownMenuSeparator />
           <DropdownMenuItem
             onSelect={() => setDeleteOpen(true)}

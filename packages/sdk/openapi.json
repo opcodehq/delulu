@@ -31499,6 +31499,16 @@
                       }
                     ]
                   },
+                  "includeAutomations": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "client": {
                     "anyOf": [
                       {

@@ -735,6 +735,10 @@ automation
 program
   .command("connect <platform>")
   .description("Connect a social account")
+  .option(
+    "--include-automations",
+    "Request Instagram comment and message permissions for automations"
+  )
   .option("--no-wait", "Return after creating the authorization URL")
   .option("--timeout <seconds>", "Callback wait timeout", "600")
   .option("--new", "Connect another account on the same platform")
@@ -742,12 +746,19 @@ program
     run(async (context) => {
       const timeout = positiveNumber(command.timeout, "--timeout");
       const workspaceId = await context.workspaceId();
+      if (
+        command.includeAutomations &&
+        String(platform).toUpperCase() !== "INSTAGRAM"
+      ) {
+        throw usageError("--include-automations requires Instagram");
+      }
       const before = await listAccounts(context.client, workspaceId);
       const operation = await prepareOperation({
         command: "connect",
         fingerprintValue: {
           workspaceId,
           platform: String(platform).toUpperCase(),
+          ...(command.includeAutomations ? { includeAutomations: true } : {}),
         },
         forceNew: command.new,
       });
@@ -778,7 +789,11 @@ program
       const result = await runEffect(
         context.client.connections.mint({
           params: { workspaceId, platform: String(platform).toUpperCase() },
-          payload: { includeInsights: true, client: "cli" },
+          payload: {
+            includeInsights: true,
+            includeAutomations: Boolean(command.includeAutomations),
+            client: "cli",
+          },
         })
       );
       context.progress({
