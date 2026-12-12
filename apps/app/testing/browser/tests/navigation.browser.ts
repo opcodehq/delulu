@@ -234,7 +234,12 @@ test("connection choices contain their icons and descriptions", async ({
   const choices = dialog
     .getByRole("button")
     .filter({ hasText: "Connect your" });
-  await expect(choices).toHaveCount(7);
+  await expect(choices).toHaveCount(9);
+  for (const name of ["Bluesky", "Pinterest"]) {
+    await expect(
+      dialog.getByRole("button", { name: "Connect your " + name + " account" })
+    ).toBeEnabled();
+  }
   for (const choice of await choices.all()) {
     await choice.scrollIntoViewIfNeeded();
     const overflow = await choice.evaluate((button) => {
