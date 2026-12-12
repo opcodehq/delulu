@@ -377,6 +377,7 @@ export const MediaGroups = HttpApiGroup.make("media")
   .annotate(OpenApi.Title, "Media");
 
 export const ConnectionView = Schema.Struct({
+  authorizationId: Schema.optional(Schema.String),
   id: Schema.String,
   platform: Schema.String,
   profileId: Schema.String,
@@ -415,7 +416,7 @@ export const ConnectionsGroup = HttpApiGroup.make("connections")
   .add(
     HttpApiEndpoint.get("list", "/", {
       params: WorkspacePath,
-      query: PageQuery,
+      query: { ...PageQuery, authorizationId: Schema.optional(Schema.String) },
       success: Page(ConnectionView),
       error: domainErrors,
     }),
@@ -458,7 +459,11 @@ export const ConnectionsGroup = HttpApiGroup.make("connections")
           Schema.Literals(["socials", "onboarding-connect"])
         ),
       }),
-      success: Schema.Struct({ url: Schema.String, expiresIn: Schema.Number }),
+      success: Schema.Struct({
+        url: Schema.String,
+        expiresIn: Schema.Number,
+        authorizationId: Schema.optional(Schema.String),
+      }),
       error: domainErrors,
     }),
     HttpApiEndpoint.post("confirmTransfer", "/:id/transfer", {

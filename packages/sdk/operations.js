@@ -856,7 +856,8 @@ const catalog = {
     ],
     "queryParams": [
       "limit",
-      "offset"
+      "offset",
+      "authorizationId"
     ],
     "headerParams": [],
     "authenticated": true,
@@ -902,6 +903,19 @@ const catalog = {
     "pathParams": [
       "workspaceId",
       "id"
+    ],
+    "queryParams": [],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
+  "connections.connectFarcaster": {
+    "method": "POST",
+    "path": "/v1/workspaces/{workspaceId}/connections/farcaster",
+    "pathParams": [
+      "workspaceId"
     ],
     "queryParams": [],
     "headerParams": [],

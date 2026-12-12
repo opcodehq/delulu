@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  matchesAuthorization,
   type PostFlowAdapter,
   type PostFlowResult,
   parseTwitterOptions,
@@ -29,6 +30,32 @@ const adapterFor = (
   sleep: async () => undefined,
   now: () => 0,
   ...overrides,
+});
+
+it("matches the current Instagram authorization even when the account ID is reused", () => {
+  const old = { id: "same", platform: "INSTAGRAM", authorizationId: "old" };
+  const before = [old];
+  expect(matchesAuthorization(old, before, "instagram", "current")).toBe(false);
+  expect(
+    matchesAuthorization(
+      { ...old, id: "different" },
+      before,
+      "instagram",
+      "current"
+    )
+  ).toBe(false);
+  expect(
+    matchesAuthorization(
+      { ...old, authorizationId: "current" },
+      before,
+      "instagram",
+      "current"
+    )
+  ).toBe(true);
+  expect(matchesAuthorization(old, before, "instagram")).toBe(false);
+  expect(matchesAuthorization({ ...old, id: "new" }, before, "instagram")).toBe(
+    true
+  );
 });
 
 describe("submitPost", () => {

@@ -480,7 +480,8 @@ export const ConnectionsHandlers = HttpApiBuilder.group(
           return yield* connections.list(
             access.workspaceId,
             paging.limit,
-            paging.offset
+            paging.offset,
+            query.authorizationId
           );
         })
       )

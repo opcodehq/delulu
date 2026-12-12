@@ -40,6 +40,7 @@ import { makePostgresConnectionStore } from "@delulu/db";
 import { Context, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { AutomationKvNamespace } from "./automation-kv";
+import { sha256Hex } from "./crypto";
 import { LifecycleService } from "./lifecycle";
 import { pendingTransfers } from "./pending-connection-transfer";
 import { type ProductQuotaError, QuotaGuard } from "./quota";
@@ -377,6 +378,9 @@ const toOutput = (row: Record<string, unknown>): ConnectionOutput => {
         ? null
         : String(row.profileImage),
     expiresAt,
+    ...(typeof row.authorizationId === "string"
+      ? { authorizationId: row.authorizationId }
+      : {}),
     accountType:
       row.accountType === "member" || row.accountType === "organization"
         ? row.accountType
@@ -390,7 +394,8 @@ export class ConnectionsService extends Context.Service<
     readonly list: (
       workspaceId: WorkspaceId,
       limit: number,
-      offset: number
+      offset: number,
+      authorizationId?: string
     ) => Effect.Effect<{
       data: readonly ConnectionOutput[];
       total: number;
@@ -427,7 +432,7 @@ export class ConnectionsService extends Context.Service<
       returnTarget?: ConnectionReturnTarget,
       includeAutomations?: boolean
     ) => Effect.Effect<
-      { url: string; expiresIn: number },
+      { url: string; expiresIn: number; authorizationId?: string },
       ConflictError | NotFoundError
     >;
     readonly connectFarcaster: (
@@ -523,21 +528,27 @@ export class ConnectionsService extends Context.Service<
       const list = Effect.fn("ConnectionsService.list")(function* (
         workspaceId: WorkspaceId,
         limit: number,
-        offset: number
+        offset: number,
+        attempt?: string
       ) {
+        const where =
+          attempt === undefined
+            ? sql`workspace_id = ${workspaceId}`
+            : sql`workspace_id = ${workspaceId} AND metadata->>'authorizationId' = ${attempt}`;
         const rows = yield* sql<
           Record<string, unknown>
         >`SELECT id, platform, profile_id, username, display_name,
             metadata->>'profileImage' AS profile_image, expires_at,
             metadata->>'linkedinTargetType' AS account_type,
+            metadata->>'authorizationId' AS authorization_id,
             (refresh_token IS NOT NULL) AS has_refresh,
             metadata->>'refreshTokenExpiresIn' AS refresh_expires_at
-          FROM active_connections WHERE workspace_id = ${workspaceId} ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`.pipe(
+          FROM active_connections WHERE ${where} ORDER BY created_at DESC, id LIMIT ${limit} OFFSET ${offset}`.pipe(
           Effect.orDie
         );
         const totals = yield* sql<{
           count: string;
-        }>`SELECT count(*)::text AS count FROM active_connections WHERE workspace_id = ${workspaceId}`.pipe(
+        }>`SELECT count(*)::text AS count FROM active_connections WHERE ${where}`.pipe(
           Effect.orDie
         );
         return {
@@ -719,6 +730,15 @@ export class ConnectionsService extends Context.Service<
           )
         )) as TikTokCreatorInfo;
       });
+      // Match the signed CLI attempt without returning the state or its signature in account listings.
+      const authorizationId = (
+        platform: string,
+        client: ConnectionClient | undefined,
+        state: string
+      ) =>
+        platform === "INSTAGRAM" && client === "cli"
+          ? Effect.promise(() => sha256Hex(state))
+          : Effect.succeed(undefined);
       const mint = Effect.fn("ConnectionsService.mint")(function* (
         workspaceId: WorkspaceId,
         platform: string,
@@ -764,8 +784,10 @@ export class ConnectionsService extends Context.Service<
               resource: "connection",
             }),
         });
+        const attempt = yield* authorizationId(connection.id, client, state);
         return {
           url,
+          ...(attempt ? { authorizationId: attempt } : {}),
           expiresIn: 600,
         };
       });
@@ -774,7 +796,8 @@ export class ConnectionsService extends Context.Service<
         function* (
           workspaceId: WorkspaceId,
           input: ConnectionUpsertInput,
-          principal?: string
+          principal?: string,
+          subscribeInstagram = false
         ) {
           const access = yield* cipher.encrypt(input.accessToken).pipe(
             Effect.mapError(
@@ -839,6 +862,7 @@ export class ConnectionsService extends Context.Service<
                         username: input.username ?? null,
                         displayName: input.fullName ?? null,
                         metadata: JSON.stringify(metadata),
+                        subscribeInstagram,
                       });
                     }
                     return {
@@ -951,6 +975,11 @@ export class ConnectionsService extends Context.Service<
               resource: "platform",
             });
           }
+          const attempt = yield* authorizationId(
+            connection.id,
+            verified.client,
+            input.state
+          );
           return yield* Effect.tryPromise({
             try: async () => {
               let connected:
@@ -975,8 +1004,18 @@ export class ConnectionsService extends Context.Service<
                     const status = await Effect.runPromise(
                       upsertFromOAuth(
                         verified.workspaceId as WorkspaceId,
-                        value,
-                        verified.principal
+                        attempt
+                          ? {
+                              ...value,
+                              metadata: {
+                                ...value.metadata,
+                                authorizationId: attempt,
+                              },
+                            }
+                          : value,
+                        verified.principal,
+                        value.socialType === "INSTAGRAM" &&
+                          verified.includeAutomations === true
                       )
                     );
                     if (status.status !== "transfer_required") {
@@ -1033,7 +1072,7 @@ export class ConnectionsService extends Context.Service<
           const destination = yield* resolveBillingAccount({
             workspaceId: input.destinationWorkspaceId,
           }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
-          return yield* sql
+          const subscription = yield* sql
             .withTransaction(
               Effect.gen(function* () {
                 const workspaces = [
@@ -1056,7 +1095,9 @@ export class ConnectionsService extends Context.Service<
                   disconnectedAt: Date | null;
                   accessToken: string;
                   revision: string;
-                }>`SELECT id,workspace_id,disconnected_at,access_token,xmin::text AS revision FROM connections WHERE id=${input.connectionId} FOR UPDATE`;
+                  platform: string;
+                  profileId: string;
+                }>`SELECT id,workspace_id,disconnected_at,access_token,platform,profile_id,xmin::text AS revision FROM connections WHERE id=${input.connectionId} FOR UPDATE`;
                 const row = rows[0];
                 if (
                   row?.workspaceId === input.destinationWorkspaceId &&
@@ -1102,9 +1143,39 @@ export class ConnectionsService extends Context.Service<
                 }
                 yield* quota.refreshConnections(input.sourceWorkspaceId);
                 yield* quota.refreshConnections(input.destinationWorkspaceId);
+                if (grant?.subscribeInstagram && row.platform === "INSTAGRAM") {
+                  const accessToken = yield* cipher
+                    .decrypt({ ciphertext: grant.access, cipherVersion: "v1" })
+                    .pipe(
+                      Effect.mapError(
+                        () =>
+                          new ConflictError({
+                            message:
+                              "Unable to decrypt the pending Instagram grant",
+                            resource: "connection",
+                          })
+                      )
+                    );
+                  return { profileId: row.profileId, accessToken };
+                }
               })
             )
             .pipe(Effect.catchTag("SqlError", Effect.die));
+          // No provider request while ownership is pending or database locks are held.
+          if (subscription) {
+            const webhooks = getConnection("INSTAGRAM").webhooks;
+            if (webhooks) {
+              yield* webhooks
+                .subscribe(subscription)
+                .pipe(
+                  Effect.catch(() =>
+                    Effect.logWarning(
+                      "Instagram subscription failed after transfer"
+                    )
+                  )
+                );
+            }
+          }
         }
       );
       const confirmOAuthTransfer = Effect.fn(

@@ -224,6 +224,17 @@ export const splitValues = (values: readonly string[] = []) =>
     .map((value) => value.trim())
     .filter(Boolean);
 
+export const matchesAuthorization = (
+  account: PostAccount & { readonly authorizationId?: string },
+  before: readonly PostAccount[],
+  platform: string,
+  authorizationId?: string
+) =>
+  account.platform.toLowerCase() === platform.toLowerCase() &&
+  (authorizationId
+    ? account.authorizationId === authorizationId
+    : !before.some((previous) => previous.id === account.id));
+
 export const canonicalAccountSelector = (
   account: Pick<PostAccount, "id" | "platform">
 ) => `${account.platform.toLowerCase()}:${account.id}`;

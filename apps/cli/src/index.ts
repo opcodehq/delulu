@@ -29,6 +29,7 @@ import {
 import { formatError, resolveOutputMode } from "./output.js";
 import {
   canonicalAccountSelector,
+  matchesAuthorization,
   type PostAccount,
   type PostFlowResult,
   parseTwitterOptions,
@@ -83,12 +84,16 @@ const run = async (
   commandSucceeded &&= code === 0;
 };
 
-const listAccounts = async (client: ApiClient, workspaceId: string) =>
+const listAccounts = async (
+  client: ApiClient,
+  workspaceId: string,
+  authorizationId?: string
+) =>
   (
     await runEffect(
       client.connections.list({
         params: { workspaceId },
-        query: { limit: 100 },
+        query: { limit: 100, ...(authorizationId ? { authorizationId } : {}) },
       })
     )
   ).data;
@@ -818,11 +823,18 @@ program
       const deadline = Date.now() + timeout * 1000;
       while (Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 2000));
-        const after = await listAccounts(context.client, workspaceId);
-        const connected = after.find(
-          (account) =>
-            !before.some((previous) => previous.id === account.id) &&
-            account.platform.toLowerCase() === String(platform).toLowerCase()
+        const after = await listAccounts(
+          context.client,
+          workspaceId,
+          result.authorizationId
+        );
+        const connected = after.find((account) =>
+          matchesAuthorization(
+            account,
+            before,
+            platform,
+            result.authorizationId
+          )
         );
         if (connected) {
           await completeOperation(operation.operationId, connected.id);
