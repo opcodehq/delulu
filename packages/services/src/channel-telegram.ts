@@ -1,0 +1,443 @@
+import {
+  buildTelegramEdit,
+  buildTelegramSend,
+  isTelegramNotModified,
+  type TelegramAttachment,
+  type TelegramEntity,
+  type TelegramFailure,
+  type TelegramRequestShape,
+  telegramMessageIds,
+  telegramRequest,
+} from "@delulu/communication-telegram";
+import type { ChannelFormatSpan } from "@delulu/core/domain/channel-message-format";
+import { Context, Effect, Layer, Schema } from "effect";
+import {
+  type ChannelDeliveryAdapter,
+  ChannelDeliveryError,
+  type ChannelMedia,
+  type PreparedChannelMessage,
+} from "./channel-delivery";
+
+const MAX_TEXT = 4096;
+const numericChatId = /^-?\d+$/;
+const MAX_CAPTION = 1024;
+const MAX_ENTITIES = 100;
+const MAX_ALBUM = 10;
+const MAX_PHOTO_URL_BYTES = 5 * 1024 * 1024;
+const MAX_FILE_URL_BYTES = 20 * 1024 * 1024;
+/** Telegram only fetches these document types from a URL. */
+const urlDocumentTypes = new Set([
+  "application/pdf",
+  "application/zip",
+  "image/gif",
+]);
+
+export class TelegramApiError extends Schema.TaggedError<TelegramApiError>()(
+  "TelegramApiError",
+  {
+    status: Schema.Number,
+    delivery: Schema.Literals(["not_sent", "unknown"]),
+    reason: Schema.String,
+    description: Schema.optional(Schema.String),
+    retryAfterMs: Schema.optional(Schema.Number),
+  }
+) {}
+
+/** The Bot API transport. Tests replace it; it never exposes the token. */
+export class TelegramBotApi extends Context.Service<
+  TelegramBotApi,
+  {
+    readonly request: (
+      token: string,
+      call: TelegramRequestShape
+    ) => Effect.Effect<unknown, TelegramApiError>;
+  }
+>()("@delulu/services/TelegramBotApi") {
+  static readonly layer = Layer.succeed(
+    TelegramBotApi,
+    TelegramBotApi.of({
+      request: (token, call) =>
+        Effect.tryPromise({
+          try: () =>
+            telegramRequest<unknown>(token, call.method, call.body, 30_000),
+          catch: () =>
+            new TelegramApiError({
+              status: 0,
+              delivery: "unknown",
+              reason: "network_error",
+            }),
+        }).pipe(
+          Effect.flatMap((result) =>
+            result.ok
+              ? Effect.succeed(result.result)
+              : Effect.fail(fromFailure(result))
+          )
+        ),
+    })
+  );
+}
+
+const fromFailure = (failure: TelegramFailure) =>
+  new TelegramApiError({
+    status: failure.status,
+    delivery: failure.delivery,
+    reason: failure.reason,
+    ...(failure.description ? { description: failure.description } : {}),
+    ...(failure.retryAfterMs === undefined
+      ? {}
+      : { retryAfterMs: failure.retryAfterMs }),
+  });
+
+export const isNotModified = (error: TelegramApiError) =>
+  isTelegramNotModified({
+    ok: false,
+    status: error.status,
+    delivery: error.delivery,
+    reason: "rejected",
+    ...(error.description ? { description: error.description } : {}),
+  });
+
+/** User-facing text for a provider failure. Never includes credentials. */
+export const describeTelegramError = (error: TelegramApiError): string => {
+  const detail = error.description ? ` (${error.description})` : "";
+  if (error.delivery === "unknown") {
+    return `Telegram did not confirm the result${detail}. Check the destination before taking further action.`;
+  }
+  if (error.reason === "rate_limited") {
+    return `Telegram rate limited this bot${detail}. Nothing was sent.`;
+  }
+  if (error.status === 401 || error.reason === "invalid_token") {
+    return "Telegram rejected the bot token. Reconnect the bot. Nothing was sent.";
+  }
+  return `Telegram rejected the request${detail}. Nothing was sent.`;
+};
+
+const entityTypes: Record<ChannelFormatSpan["type"], TelegramEntity["type"]> = {
+  bold: "bold",
+  italic: "italic",
+  strikethrough: "strikethrough",
+  code: "code",
+  pre: "pre",
+  link: "text_link",
+};
+export const telegramEntities = (
+  spans: readonly ChannelFormatSpan[]
+): TelegramEntity[] =>
+  spans.map((span) => ({
+    type: entityTypes[span.type],
+    offset: span.offset,
+    length: span.length,
+    ...(span.type === "link" ? { url: span.url } : {}),
+    ...(span.type === "pre" && span.language
+      ? { language: span.language }
+      : {}),
+  }));
+
+const attachmentKind = (
+  media: ChannelMedia
+): TelegramAttachment["kind"] | null => {
+  if (media.mimeType === "image/gif") {
+    return "document";
+  }
+  if (media.mediaType === "image") {
+    return "photo";
+  }
+  if (media.mediaType === "video") {
+    return media.mimeType === "video/mp4" ? "video" : null;
+  }
+  return media.mimeType && urlDocumentTypes.has(media.mimeType)
+    ? "document"
+    : null;
+};
+
+const attachments = (message: PreparedChannelMessage): TelegramAttachment[] =>
+  message.media.map((media) => ({
+    kind: attachmentKind(media)!,
+    url: media.url,
+  }));
+
+const textIssues = (message: PreparedChannelMessage, hasMedia: boolean) => {
+  const issues: string[] = [];
+  const { text, spans } = message.formatted;
+  if (hasMedia ? text.length > MAX_CAPTION : text.length > MAX_TEXT) {
+    issues.push(
+      hasMedia
+        ? `Telegram captions are limited to ${MAX_CAPTION} characters with attachments`
+        : `Telegram messages are limited to ${MAX_TEXT} characters`
+    );
+  }
+  if (!(hasMedia || text.trim())) {
+    issues.push("Telegram messages need text or an attachment");
+  }
+  if (spans.length > MAX_ENTITIES) {
+    issues.push(`Telegram allows at most ${MAX_ENTITIES} formatted ranges`);
+  }
+  return issues;
+};
+
+const validateSend = (message: PreparedChannelMessage): string[] => {
+  const issues = textIssues(message, message.media.length > 0);
+  if (message.media.length > MAX_ALBUM) {
+    issues.push(`Telegram albums hold at most ${MAX_ALBUM} attachments`);
+  }
+  const kinds = new Set<string>();
+  for (const media of message.media) {
+    const kind = attachmentKind(media);
+    if (!media.url.startsWith("https://")) {
+      issues.push("Telegram attachments need a public HTTPS media URL");
+    }
+    if (kind === null) {
+      issues.push(
+        media.mediaType === "video"
+          ? "Telegram videos must be MP4 files"
+          : "Telegram can only fetch PDF, ZIP or GIF documents by URL"
+      );
+      continue;
+    }
+    kinds.add(kind);
+    const limit = kind === "photo" ? MAX_PHOTO_URL_BYTES : MAX_FILE_URL_BYTES;
+    if (media.sizeBytes > limit) {
+      issues.push(
+        kind === "photo"
+          ? "Telegram photos sent by URL are limited to 5 MB"
+          : "Telegram videos and documents sent by URL are limited to 20 MB"
+      );
+    }
+  }
+  if (message.media.length > 1 && kinds.has("document") && kinds.size > 1) {
+    issues.push(
+      "Telegram albums cannot mix documents or GIFs with photos and videos"
+    );
+  }
+  return [...new Set(issues)];
+};
+
+const sameMedia = (a: readonly ChannelMedia[], b: readonly ChannelMedia[]) =>
+  a.length === b.length && a.every((media, index) => media.id === b[index]!.id);
+
+const failure = (error: TelegramApiError) =>
+  new ChannelDeliveryError({
+    message: describeTelegramError(error),
+    outcome: error.delivery === "not_sent" ? "rejected" : "unknown",
+    ...(error.reason === "rate_limited" && error.retryAfterMs !== undefined
+      ? { retryAfterMs: error.retryAfterMs }
+      : {}),
+  });
+
+/** Link members can open; Telegram has public links only for supergroups and channels. */
+export const telegramMessageUrl = (chatId: string, messageId: string) =>
+  chatId.startsWith("-100")
+    ? `https://t.me/c/${chatId.slice(4)}/${messageId}`
+    : null;
+
+export const makeTelegramAdapter = (
+  api: TelegramBotApi["Service"]
+): ChannelDeliveryAdapter => ({
+  validateSend,
+  validateEdit: (sent, next, destination) => {
+    const issues: string[] = [];
+    if (!destination.canEdit) {
+      issues.push("This destination does not allow editing sent messages");
+    }
+    if (!sameMedia(sent.media, next.media)) {
+      issues.push(
+        "Telegram edits can change text only. Send a new message to change attachments."
+      );
+    }
+    if (sent.replyToMessageId !== next.replyToMessageId) {
+      issues.push("The reply target cannot change after sending");
+    }
+    return [...issues, ...textIssues(next, sent.media.length > 0)];
+  },
+  send: ({ credentials, destination, message, options, replyToRemoteId }) =>
+    api
+      .request(
+        credentials,
+        buildTelegramSend({
+          chatId: destination.remoteChatId,
+          threadId: destination.remoteThreadId,
+          text: message.formatted.text,
+          entities: telegramEntities(message.formatted.spans),
+          attachments: attachments(message),
+          disableLinkPreview: options.disableLinkPreview,
+          silent: options.silent,
+          replyToMessageId: replyToRemoteId,
+        })
+      )
+      .pipe(
+        Effect.mapError(failure),
+        Effect.flatMap((result) => {
+          const ids = telegramMessageIds(result);
+          return ids
+            ? Effect.succeed({
+                remoteMessageIds: ids,
+                remoteUrl: telegramMessageUrl(
+                  destination.remoteChatId,
+                  ids[0]!
+                ),
+              })
+            : Effect.fail(
+                new ChannelDeliveryError({
+                  message:
+                    "Telegram accepted the request without a usable receipt. Check the destination before taking further action.",
+                  outcome: "unknown",
+                })
+              );
+        })
+      ),
+  edit: ({ credentials, destination, message, remoteMessageIds, options }) =>
+    api
+      .request(
+        credentials,
+        buildTelegramEdit({
+          chatId: destination.remoteChatId,
+          messageId: remoteMessageIds[0]!,
+          text: message.formatted.text,
+          entities: telegramEntities(message.formatted.spans),
+          hasMedia: message.media.length > 0,
+          disableLinkPreview: options.disableLinkPreview,
+        })
+      )
+      .pipe(
+        Effect.asVoid,
+        Effect.catchTag("TelegramApiError", (error) =>
+          isNotModified(error) ? Effect.void : Effect.fail(failure(error))
+        )
+      ),
+});
+
+const Bot = Schema.Struct({
+  id: Schema.Number,
+  is_bot: Schema.Literal(true),
+  username: Schema.String,
+});
+const Chat = Schema.Struct({
+  id: Schema.Number,
+  type: Schema.Literals(["private", "group", "supergroup", "channel"]),
+  title: Schema.optional(Schema.String),
+  is_forum: Schema.optional(Schema.Boolean),
+  permissions: Schema.optional(
+    Schema.Struct({ can_send_messages: Schema.optional(Schema.Boolean) })
+  ),
+});
+const Member = Schema.Struct({
+  status: Schema.String,
+  can_post_messages: Schema.optional(Schema.Boolean),
+  can_send_messages: Schema.optional(Schema.Boolean),
+});
+
+export type TelegramVerifyError =
+  | { readonly _tag: "invalid"; readonly message: string }
+  | { readonly _tag: "unavailable" };
+
+const decodeReply =
+  <S extends Schema.Decoder<unknown, never>>(schema: S) =>
+  (value: unknown) =>
+    Schema.decodeUnknownEffect(schema)(value).pipe(
+      Effect.mapError((): TelegramVerifyError => ({ _tag: "unavailable" }))
+    );
+const verifyFailure = (error: TelegramApiError): TelegramVerifyError =>
+  error.delivery === "not_sent"
+    ? {
+        _tag: "invalid",
+        message:
+          error.status === 401 || error.reason === "invalid_token"
+            ? "Telegram rejected this bot token"
+            : `Telegram could not find this chat for the bot${error.description ? ` (${error.description})` : ""}. Add the bot to the chat first.`,
+      }
+    : { _tag: "unavailable" };
+
+/** Confirm the token belongs to a bot and return its identity. */
+export const verifyTelegramBot = (
+  api: TelegramBotApi["Service"],
+  token: string
+) =>
+  api.request(token, { method: "getMe", body: {} }).pipe(
+    Effect.mapError(verifyFailure),
+    Effect.flatMap(decodeReply(Bot)),
+    Effect.map((bot) => ({
+      accountId: String(bot.id),
+      name: `@${bot.username}`,
+    }))
+  );
+
+/**
+ * Resolve a chat and confirm the bot can post there: an administrator with
+ * `can_post_messages` in channels, or a member allowed to send in groups.
+ */
+export const verifyTelegramDestination = Effect.fnUntraced(function* (
+  api: TelegramBotApi["Service"],
+  input: {
+    readonly token: string;
+    readonly botId: string;
+    readonly chatId: string;
+    readonly threadId: number | undefined;
+  }
+) {
+  const chatParam = numericChatId.test(input.chatId)
+    ? Number(input.chatId)
+    : input.chatId;
+  const chat = yield* api
+    .request(input.token, { method: "getChat", body: { chat_id: chatParam } })
+    .pipe(Effect.mapError(verifyFailure), Effect.flatMap(decodeReply(Chat)));
+  const invalid = (message: string): TelegramVerifyError => ({
+    _tag: "invalid",
+    message,
+  });
+  if (chat.type === "private") {
+    return yield* Effect.fail(
+      invalid("Choose a channel or group, not a private chat")
+    );
+  }
+  if (
+    input.threadId !== undefined &&
+    !(chat.type === "supergroup" && chat.is_forum)
+  ) {
+    return yield* Effect.fail(
+      invalid("Topics are only available in forum supergroups")
+    );
+  }
+  const member = yield* api
+    .request(input.token, {
+      method: "getChatMember",
+      body: { chat_id: chat.id, user_id: Number(input.botId) },
+    })
+    .pipe(Effect.mapError(verifyFailure), Effect.flatMap(decodeReply(Member)));
+  if (chat.type === "channel") {
+    if (
+      !(member.status === "administrator" && member.can_post_messages === true)
+    ) {
+      return yield* Effect.fail(
+        invalid(
+          "Make the bot a channel administrator with permission to post messages"
+        )
+      );
+    }
+  } else if (
+    !(
+      member.status === "administrator" ||
+      member.status === "creator" ||
+      (member.status === "member" &&
+        chat.permissions?.can_send_messages !== false) ||
+      (member.status === "restricted" && member.can_send_messages === true)
+    )
+  ) {
+    return yield* Effect.fail(
+      invalid("The bot is not allowed to send messages in this group")
+    );
+  }
+  return {
+    kind:
+      input.threadId !== undefined
+        ? ("topic" as const)
+        : chat.type === "channel"
+          ? ("channel" as const)
+          : ("group" as const),
+    remoteChatId: String(chat.id),
+    remoteThreadId:
+      input.threadId === undefined ? null : String(input.threadId),
+    title: chat.title ?? input.chatId,
+    // Bots may edit their own messages in channels, groups and topics.
+    canEdit: true,
+  };
+});

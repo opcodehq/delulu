@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { useFeatureFlag } from "@/shell/use-feature-flag";
 
-type FeatureFlag = "affiliates" | "twitter" | "analytics";
+type FeatureFlag = "affiliates" | "twitter" | "analytics" | "channelMessages";
 
 export function FeatureGate({
   flag,

@@ -162,6 +162,7 @@ export interface Env {
   readonly API_RESOURCE?: string;
   readonly APP_BASE_URL?: string;
   readonly DELULU_ARTICLE_PUBLISHING_ENABLED?: string;
+  readonly DELULU_CHANNEL_MESSAGES_ENABLED?: string;
   readonly WORDPRESS_COM_CLIENT_ID?: string;
   readonly WORDPRESS_COM_CLIENT_SECRET?: string;
   readonly WORDPRESS_COM_REDIRECT_URI?: string;

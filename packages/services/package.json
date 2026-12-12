@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@delulu/analytics": "workspace:*",
+    "@delulu/communication-telegram": "workspace:*",
     "@delulu/connections": "workspace:*",
     "@delulu/contracts": "workspace:*",
     "@delulu/core": "workspace:*",

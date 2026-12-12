@@ -30,6 +30,13 @@ are deployed and verified together. It defaults to false. Self-hosted deployment
 retain their existing article availability. Enabling this flag does not bypass
 workspace authorization, funded account entitlement or account quota checks.
 
+Channel messages (Telegram channels, groups and forum topics) are opt-in on hosted
+deployments: `DELULU_CHANNEL_MESSAGES_ENABLED=true` enables the channel-message and
+channel-connection routes once migration `0045_channel_messages` is deployed. It
+defaults to false; self-hosted deployments have it available, as with articles.
+Customers connect their own Telegram bot token (stored with `ENCRYPTION_SECRET`);
+the platform `TELEGRAM_BOT_TOKEN` used by the agent is not used for publishing.
+
 Shopify, Wix and Webflow article destinations each need their provider application
 credentials; a provider with any value missing reports itself unavailable and its
 connect action stays disabled. Register the dashboard callback for each provider:

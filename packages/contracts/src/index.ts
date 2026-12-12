@@ -15,6 +15,10 @@ import { AutomationsGroup } from "./automations";
 import { BillingGroup } from "./billing";
 import { BillingAccountsGroup } from "./billing-accounts";
 import { PublicBrandsGroup, WorkspaceBrandsGroup } from "./brands";
+import {
+  ChannelDestinationsGroup,
+  ChannelMessagesGroup,
+} from "./channel-messages";
 import { HealthGroup } from "./health";
 import { InstanceGroup } from "./instance";
 import { MeGroup } from "./me";
@@ -40,6 +44,7 @@ export * from "./automations";
 export * from "./billing";
 export * from "./billing-accounts";
 export * from "./brands";
+export * from "./channel-messages";
 export * from "./clerk-webhooks";
 export * from "./errors";
 export * from "./health";
@@ -70,6 +75,8 @@ export const Api = HttpApi.make("deluluApi")
   .add(AgencyFundingGroup)
   .add(ArticlesGroup)
   .add(CmsConnectionsGroup)
+  .add(ChannelMessagesGroup)
+  .add(ChannelDestinationsGroup)
   .add(BillingAccountsGroup)
   .add(PublicBrandsGroup)
   .add(WorkspaceBrandsGroup)

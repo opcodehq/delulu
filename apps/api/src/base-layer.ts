@@ -29,6 +29,8 @@ import {
   BrandService,
   CalendarWebhookConfig,
   CancellationService,
+  ChannelMessageService,
+  ChannelMessagingConfig,
   ClerkAdminService,
   ClerkSyncService,
   ClerkTokenVerifier,
@@ -59,6 +61,7 @@ import {
   SetupService,
   ShareLinkService,
   SignedIngress,
+  TelegramBotApi,
   TranscriptionCheckoutConfig,
   TranscriptionCheckoutService,
   TranscriptionService,
@@ -204,6 +207,18 @@ export const makeBaseLayer = (
           clientSecret: env.WEBFLOW_CLIENT_SECRET ?? "",
           redirectUri: env.WEBFLOW_REDIRECT_URI ?? "",
         },
+      }),
+    ])
+  );
+  const ChannelMessages = ChannelMessageService.layer.pipe(
+    Layer.provide([
+      Access,
+      Cipher,
+      Jobs,
+      Quota,
+      TelegramBotApi.layer,
+      Layer.succeed(ChannelMessagingConfig, {
+        enabled: env.DELULU_CHANNEL_MESSAGES_ENABLED === "true",
       }),
     ])
   );
@@ -408,6 +423,7 @@ export const makeBaseLayer = (
     Access,
     Posts,
     Articles,
+    ChannelMessages,
     Reviews,
     ShareLinks,
     Media,

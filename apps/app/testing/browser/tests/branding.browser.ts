@@ -167,7 +167,7 @@ test("switching customers clears old branding while a slow new brand loads", asy
   await expect(page.locator('[data-brand-id="brand_north"]')).toHaveCount(1);
   await page.getByRole("button", { name: "Toggle Sidebar" }).click();
   await page.evaluate(() => {
-    window.fixtureConfig!.workspaceLatency = { workspace_b: 1500 };
+    window.fixtureConfig!.holdBrandWorkspaceId = "workspace_b";
   });
   await page.getByRole("combobox").filter({ hasText: "Workspace A" }).click();
   await page
@@ -180,6 +180,9 @@ test("switching customers clears old branding while a slow new brand loads", asy
     .getByRole("option", { name: "Workspace A (Personal)", exact: true })
     .click();
   await expect(page.locator('[data-brand-id="brand_north"]')).toHaveCount(1);
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("fixture:release-brand"))
+  );
   await expect
     .poll(async () =>
       (await records(page)).every((item) => item.end !== undefined)

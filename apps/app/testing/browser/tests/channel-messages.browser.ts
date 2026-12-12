@@ -1,0 +1,176 @@
+import { expect, test } from "@playwright/test";
+import { guardFixtureRequests } from "./fixture-guards";
+
+guardFixtureRequests();
+const destination = {
+  id: "destination_news",
+  connectionId: "connection_bot",
+  provider: "telegram",
+  kind: "channel",
+  title: "Launch news",
+  remoteChatId: "-1001234567890",
+  remoteThreadId: null,
+  canEdit: true,
+  verifiedAt: "2026-12-08T12:00:00.000Z",
+} as const;
+
+test("composes markdown, saves a revision and sends it to a chosen destination", async ({
+  page,
+}) => {
+  await page.addInitScript((value) => {
+    window.fixtureConfig = {
+      channelConnections: [
+        {
+          id: "connection_bot",
+          workspaceId: "workspace_a",
+          provider: "telegram",
+          name: "@launch_bot",
+          connectedAt: "2026-12-08T12:00:00.000Z",
+        },
+      ],
+      channelDestinations: [value],
+    };
+  }, destination);
+  await page.goto("/channel-messages");
+  await expect(
+    page.getByText("No channel messages yet.", { exact: true })
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "New channel message", exact: true })
+    .click();
+  await page
+    .getByLabel("Message text", { exact: true })
+    .fill("**Launch** is live");
+  await expect(
+    page.getByText("14 / 4096 characters on Telegram", { exact: true })
+  ).toBeVisible();
+  const save = page.getByRole("button", { name: "Save message", exact: true });
+  expect((await save.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  await save.click();
+  await expect(
+    page.getByText("Draft revision 1", { exact: true })
+  ).toBeVisible();
+  const send = page.getByRole("button", { name: "Send message", exact: true });
+  await expect(send).toBeDisabled();
+  await page.getByLabel("Launch news · channel", { exact: true }).check();
+  await page.getByLabel("Send silently (no notification)").check();
+  expect((await send.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  await send.click();
+  await expect(
+    page.getByText("Launch news · Send · revision 1 · Scheduled", {
+      exact: true,
+    })
+  ).toBeVisible();
+  const writes = await page.evaluate(() => window.fixtureConfig?.channelWrites);
+  expect(writes).toHaveLength(2);
+  expect(writes?.[0]).toMatchObject({
+    method: "POST",
+    body: { content: { text: "**Launch** is live", format: "markdown" } },
+  });
+  expect(writes?.[1]).toMatchObject({
+    method: "POST",
+    path: "/v1/workspaces/workspace_a/channel-messages/message_1/deliveries",
+    body: {
+      expectedVersion: 1,
+      destinationIds: ["destination_news"],
+      options: { disableLinkPreview: false, silent: true },
+    },
+  });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth
+    )
+  ).toBe(true);
+});
+
+test("connects a bot and adds a destination without echoing the token", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = {};
+  });
+  await page.goto("/channel-messages");
+  await expect(
+    page.getByText("No destinations yet.", { exact: true })
+  ).toBeVisible();
+  await page
+    .getByLabel("Bot token from BotFather", { exact: true })
+    .fill("123456:AAH-browser_fixture_token_value");
+  await page.getByRole("button", { name: "Connect bot", exact: true }).click();
+  await expect(
+    page.getByText("Bot @launch_bot", { exact: true })
+  ).toBeVisible();
+  await expect(
+    page.getByLabel("Bot token from BotFather", { exact: true })
+  ).toHaveValue("");
+  await page
+    .getByLabel("Channel or group (@username or numeric ID)", { exact: true })
+    .fill("@launchnews");
+  await page
+    .getByRole("button", { name: "Add destination", exact: true })
+    .click();
+  await expect(
+    page.getByText("@launchnews · channel", { exact: true })
+  ).toBeVisible();
+});
+
+test("viewers can read messages but get no compose or send controls", async ({
+  page,
+}) => {
+  await page.addInitScript((value) => {
+    window.fixtureConfig = {
+      team: { role: "viewer", publicShareLinks: false },
+      channelDestinations: [value],
+      channelMessages: [
+        {
+          id: "message_existing",
+          workspaceId: "workspace_a",
+          draftVersion: 1,
+          draftRevisionId: "revision_1",
+          content: {
+            text: "Existing message",
+            format: "plain_text",
+            media: [],
+          },
+          deliveries: [],
+          createdAt: "2026-12-08T12:00:00.000Z",
+          updatedAt: "2026-12-08T12:00:00.000Z",
+        },
+      ],
+    };
+  }, destination);
+  await page.goto("/channel-messages");
+  await page
+    .getByLabel("Message", { exact: true })
+    .selectOption("message_existing");
+  await expect(
+    page.getByText("Nothing sent yet.", { exact: false })
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "New channel message" })
+  ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Send message" })).toHaveCount(
+    0
+  );
+});
+
+test("hosted installations without the feature explain why it is unavailable", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = { channelMessagesUnavailable: true };
+  });
+  await page.goto("/channel-messages");
+  await expect(
+    page.getByText(
+      "Channel messages are not available on this installation yet",
+      { exact: true }
+    )
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "New channel message", exact: true })
+  ).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Connect bot" })).toHaveCount(
+    0
+  );
+});

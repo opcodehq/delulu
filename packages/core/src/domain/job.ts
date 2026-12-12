@@ -20,6 +20,10 @@ export const JobPayload = Schema.Union([
     publicationId: Schema.String,
   }),
   Schema.Struct({
+    _tag: Schema.Literal("PublishChannelMessage"),
+    deliveryId: Schema.String,
+  }),
+  Schema.Struct({
     _tag: Schema.Literal("DeliverMessage"),
     messageId: Schema.String,
   }),
