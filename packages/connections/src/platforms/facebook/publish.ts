@@ -1,8 +1,5 @@
 import { facebookPageAudienceIssue } from "@delulu/core/publishing/facebook";
-import type {
-  MediaType,
-  SocialPublishInputType,
-} from "@delulu/core/publishing/post";
+import type { MediaType } from "@delulu/core/publishing/post";
 import axios from "axios";
 import { Duration, Effect } from "effect";
 import {
@@ -12,7 +9,7 @@ import {
   fromUnknownHttp,
   invalidMedia,
   mediaProcessingError,
-  mediaProcessingTimeout,
+  PublishContinuation,
   profileNotFound,
 } from "../../errors";
 import { ConnectionStore } from "../../services/connection-store";
@@ -21,6 +18,7 @@ import type {
   PostResult,
   PublishContext,
 } from "../../types";
+import { reelCheckpoint } from "./checkpoint";
 import {
   GRAPH_VERSION,
   POLL_INTERVAL_MS,
@@ -244,16 +242,11 @@ const checkVideoStatus = (
     catch: (e) => fromUnknownHttp(PROVIDER, e),
   });
 
-const waitForVideoProcessing = (
+const checkPublication = (
   videoId: string,
-  accessToken: string,
-  attempt = 0
-): Effect.Effect<void, ConnectionError> =>
+  accessToken: string
+): Effect.Effect<boolean, ConnectionError> =>
   Effect.gen(function* () {
-    if (attempt >= POLL_MAX_ATTEMPTS) {
-      return yield* Effect.fail(mediaProcessingTimeout(PROVIDER));
-    }
-
     const status = yield* checkVideoStatus(videoId, accessToken);
 
     const publication = status?.publishing_phase;
@@ -272,7 +265,7 @@ const waitForVideoProcessing = (
       );
     }
     if (publication?.publish_status === "published") {
-      return;
+      return true;
     }
     if (
       publication?.publish_status === "draft" ||
@@ -281,46 +274,106 @@ const waitForVideoProcessing = (
       return yield* Effect.fail(ambiguousPublish(PROVIDER));
     }
 
-    yield* Effect.sleep(Duration.millis(POLL_INTERVAL_MS));
-    return yield* waitForVideoProcessing(videoId, accessToken, attempt + 1);
+    return false;
   });
 
 const processReelMedia = (
   media: MediaType,
   profile: FacebookProfile,
-  text: string
-): Effect.Effect<string, ConnectionError> => {
-  if (!media.url) {
-    return Effect.fail(invalidMedia(PROVIDER, "Video URL is required"));
-  }
-  const videoUrl = media.url;
-  return initializeReelUpload(profile).pipe(
-    Effect.flatMap(({ videoId, uploadUrl }) =>
-      uploadReelContent(uploadUrl, videoUrl, profile.accessToken).pipe(
-        Effect.flatMap(() => publishReel(profile, videoId, text)),
-        Effect.flatMap(() =>
-          waitForVideoProcessing(videoId, profile.accessToken).pipe(
-            Effect.mapError((error) =>
-              error.code === "MEDIA_PROCESSING_FAILED"
-                ? error
-                : ambiguousPublish(PROVIDER)
-            )
-          )
-        ),
-        Effect.map(() => videoId)
-      )
-    )
-  );
-};
-
-const processMedia = (
-  media: MediaType,
-  profile: FacebookProfile,
-  text: string
+  text: string,
+  ctx: PublishContext
 ): Effect.Effect<string, ConnectionError> =>
-  media.mediaType === "VIDEO"
-    ? processReelMedia(media, profile, text)
-    : uploadPhoto(media, profile);
+  Effect.gen(function* () {
+    const { providerState: state = {}, persistProviderState: persist } = ctx;
+    const saved = reelCheckpoint(state);
+    const save = (videoId: string, polls: number) =>
+      persist
+        ? Effect.tryPromise({
+            try: () =>
+              persist({
+                facebookReelId: videoId,
+                facebookPageId: profile.profileId,
+                facebookPolls: polls,
+              }),
+            catch: () => ambiguousPublish(PROVIDER),
+          })
+        : Effect.void;
+
+    const defer = (videoId: string, polls: number) =>
+      Effect.gen(function* () {
+        if (polls >= POLL_MAX_ATTEMPTS) {
+          return yield* Effect.fail(ambiguousPublish(PROVIDER));
+        }
+        yield* save(videoId, polls);
+        return yield* Effect.fail(
+          new PublishContinuation({
+            code: "PUBLISH_CONTINUATION",
+            provider: PROVIDER,
+            retryable: true,
+            message: "Check Facebook Reel publication",
+            resumeAt: Date.now() + POLL_INTERVAL_MS,
+          })
+        );
+      });
+
+    let id = saved?.videoId;
+    if (!id) {
+      if (!media.url) {
+        return yield* Effect.fail(
+          invalidMedia(PROVIDER, "Video URL is required")
+        );
+      }
+      const { videoId, uploadUrl } = yield* initializeReelUpload(profile);
+      if (
+        persist &&
+        !reelCheckpoint({
+          facebookReelId: videoId,
+          facebookPageId: profile.profileId,
+          facebookPolls: 0,
+        })
+      ) {
+        return yield* Effect.fail(
+          mediaProcessingError(PROVIDER, "Invalid Reel ID")
+        );
+      }
+      yield* uploadReelContent(uploadUrl, media.url, profile.accessToken);
+      // Once finish might have reached Graph, every restart must be read-only.
+      yield* save(videoId, 0);
+      yield* publishReel(profile, videoId, text).pipe(
+        Effect.catch((error) =>
+          persist && (error.retryable || error.code === "AMBIGUOUS_PUBLISH")
+            ? defer(videoId, 1)
+            : Effect.fail(error)
+        )
+      );
+      id = videoId;
+    }
+    const videoId = id;
+    for (let polls = saved?.polls ?? 0; polls < POLL_MAX_ATTEMPTS; polls++) {
+      const published = yield* checkPublication(
+        videoId,
+        profile.accessToken
+      ).pipe(
+        Effect.catch((error): Effect.Effect<never, ConnectionError> => {
+          if (error.code === "MEDIA_PROCESSING_FAILED") {
+            return Effect.fail(error);
+          }
+          if (persist && error.retryable) {
+            return defer(videoId, polls + 1);
+          }
+          return Effect.fail(ambiguousPublish(PROVIDER));
+        })
+      );
+      if (published) {
+        return videoId;
+      }
+      if (persist) {
+        return yield* defer(videoId, polls + 1);
+      }
+      yield* Effect.sleep(Duration.millis(POLL_INTERVAL_MS));
+    }
+    return yield* Effect.fail(ambiguousPublish(PROVIDER));
+  });
 
 // ── Feed post ────────────────────────────────────────────────────────────────
 
@@ -367,10 +420,11 @@ const getPostDetails = (
 // ── Orchestration ────────────────────────────────────────────────────────────
 
 const publishContent = (
-  content: SocialPublishInputType,
+  ctx: PublishContext,
   profile: FacebookProfile
 ): Effect.Effect<PostResult, ConnectionError> =>
   Effect.gen(function* () {
+    const { content } = ctx;
     const firstContent = content.content[0];
     if (!firstContent) {
       return yield* Effect.fail(
@@ -393,27 +447,35 @@ const publishContent = (
       );
     }
     const validMedia = firstContent.media;
-    const mediaIds = yield* Effect.all(
-      validMedia.map((media) =>
-        processMedia(media, profile, firstContent.text)
-      ),
-      { concurrency: 4 }
-    );
-
-    const hasVideos = validMedia.some((media) => media.mediaType === "VIDEO");
-
-    // Reels are standalone — return the reel info directly.
-    if (hasVideos && mediaIds.length > 0) {
+    const video = validMedia.find((media) => media.mediaType === "VIDEO");
+    const state = ctx.providerState ?? {};
+    if (
+      Object.keys(state).length &&
+      (!video || reelCheckpoint(state)?.pageId !== profile.profileId)
+    ) {
+      return yield* Effect.fail(ambiguousPublish(PROVIDER));
+    }
+    if (video) {
+      const videoId = yield* processReelMedia(
+        video,
+        profile,
+        firstContent.text,
+        ctx
+      );
       return {
-        platformPostId: mediaIds[0],
+        platformPostId: videoId,
         postId: content.postId,
         platformId: profile.id,
-        platformPostUrl: `https://www.facebook.com/${profile.profileId}/videos/${mediaIds[0]}`,
+        platformPostUrl: `https://www.facebook.com/${profile.profileId}/videos/${videoId}`,
         postedAt: new Date(),
       } satisfies PostResult;
     }
 
     // Otherwise create a feed post for photos/text.
+    const mediaIds = yield* Effect.all(
+      validMedia.map((media) => uploadPhoto(media, profile)),
+      { concurrency: 4 }
+    );
     const postResponse = yield* createFeedPost(
       profile,
       firstContent.text,
@@ -442,6 +504,6 @@ export const facebookPublisher: PlatformPublisher = {
   id: "FACEBOOK",
   publish: (ctx: PublishContext) =>
     getProfile(ctx.socialProviderId).pipe(
-      Effect.flatMap((profile) => publishContent(ctx.content, profile))
+      Effect.flatMap((profile) => publishContent(ctx, profile))
     ),
 };

@@ -50,3 +50,19 @@ it("resumes YouTube uploads only for the corresponding publisher", () => {
   ).toBe(false);
   expect(canResumePublish("TWITTER", state, "expired-lease")).toBe(false);
 });
+
+it("only recovers bounded Page-specific Reel polls", () => {
+  const state = {
+    facebookReelId: "123",
+    facebookPageId: "page",
+    facebookPolls: 1,
+  };
+  expect(canResumePublish("FACEBOOK", state, "expired-lease")).toBe(true);
+  for (const value of [
+    { ...state, facebookPolls: 30 },
+    { ...state, facebookPageId: "" },
+    { ...state, facebookReelId: "../feed" },
+  ]) {
+    expect(canResumePublish("FACEBOOK", value, "expired-lease")).toBe(false);
+  }
+});

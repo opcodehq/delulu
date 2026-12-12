@@ -1,3 +1,4 @@
+import { reelCheckpoint } from "./platforms/facebook/checkpoint";
 import { tikTokCheckpoint } from "./platforms/tiktok/checkpoint";
 import type { PublishableSocialType } from "./types";
 
@@ -8,6 +9,9 @@ export function canResumePublish(
 ): boolean {
   if (!state) {
     return false;
+  }
+  if (platform === "FACEBOOK") {
+    return Boolean(reelCheckpoint(state));
   }
   if (platform === "YOUTUBE") {
     return (

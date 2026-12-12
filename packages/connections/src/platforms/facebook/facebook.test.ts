@@ -76,10 +76,14 @@ it("bounds reel transfer and releases its source when upload fails", async () =>
 
 const feed = (
   privacy: "PUBLIC" | "FRIENDS" | "ONLY_ME",
-  media: MediaType[] = []
+  media: MediaType[] = [],
+  providerState?: Record<string, unknown>,
+  persistProviderState?: (state: Record<string, unknown>) => Promise<void>
 ) =>
   facebookPublisher
     .publish({
+      providerState,
+      persistProviderState,
       socialProviderId: "facebook",
       content: {
         postId: "post",
@@ -189,4 +193,79 @@ it.each([
     video_state: "PUBLISHED",
   });
   expect(post).toHaveBeenCalledTimes(2);
+});
+
+const reel: MediaType[] = [
+  { mediaType: "VIDEO", url: "https://media.test/video.mp4" },
+];
+const checkpoint = {
+  facebookReelId: "123",
+  facebookPageId: "page",
+  facebookPolls: 0,
+};
+it("checkpoints before finish and recovers a lost acknowledgement by reading only", async () => {
+  let saved: Record<string, unknown> = {};
+  let atFinish: Record<string, unknown> | undefined;
+  const persist = async (value: Record<string, unknown>) => {
+    saved = value;
+  };
+  const post = vi
+    .spyOn(axios, "post")
+    .mockResolvedValueOnce({
+      data: { video_id: "123", upload_url: "https://upload.test/video" },
+    })
+    .mockImplementationOnce(async () => {
+      atFinish = saved;
+      throw new Error("lost response");
+    });
+  const transfer = vi
+    .fn()
+    .mockResolvedValueOnce(
+      new Response("video", { headers: { "content-length": "5" } })
+    )
+    .mockResolvedValueOnce(new Response("ok"));
+  vi.stubGlobal("fetch", transfer);
+  const get = vi
+    .spyOn(axios, "get")
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({
+      data: {
+        status: {
+          video_status: "ready",
+          publishing_phase: { publish_status: "published" },
+        },
+      },
+    });
+  for (let n = 1; n <= 2; n++) {
+    const failure = await Effect.runPromise(
+      feed("PUBLIC", reel, saved, persist).pipe(Effect.flip)
+    );
+    expect(failure.code).toBe("PUBLISH_CONTINUATION");
+    expect(saved).toEqual({ ...checkpoint, facebookPolls: n });
+  }
+  expect(atFinish).toEqual(checkpoint);
+  const receipt = await Effect.runPromise(feed("PUBLIC", reel, saved, persist));
+  expect(receipt.platformPostId).toBe("123");
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(get).toHaveBeenCalledWith(
+    expect.stringContaining("/123"),
+    expect.anything()
+  );
+  expect(post).toHaveBeenCalledTimes(2);
+  expect(transfer).toHaveBeenCalledTimes(2);
+});
+it.each([
+  { ...checkpoint, facebookPageId: "other" },
+  { ...checkpoint, facebookPolls: -1 },
+  { ...checkpoint, facebookReelId: " " },
+  { ...checkpoint, facebookPolls: 30 },
+])("refuses unsafe Reel state %j", async (state) => {
+  const post = vi
+    .spyOn(axios, "post")
+    .mockRejectedValue(new Error("unexpected"));
+  const failure = await Effect.runPromise(
+    feed("PUBLIC", reel, state).pipe(Effect.flip)
+  );
+  expect(post).not.toHaveBeenCalled();
+  expect(failure.code).toBe("AMBIGUOUS_PUBLISH");
 });
