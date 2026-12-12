@@ -9,13 +9,21 @@ const ADMIN_EMAILS = (process.env.NEXT_PUBLIC_ADMIN_EMAILS ?? "")
   .map((email) => email.trim().toLowerCase())
   .filter(Boolean);
 
-type FeatureFlag = "affiliates" | "twitter" | "analytics" | "snapchat";
+type FeatureFlag =
+  | "affiliates"
+  | "twitter"
+  | "analytics"
+  | "googleBusiness"
+  | "snapchat";
 
 const FLAG_CONFIG: Record<FeatureFlag, { adminOnly: boolean }> = {
   affiliates: { adminOnly: true },
   snapchat: { adminOnly: true },
   twitter: { adminOnly: false },
   analytics: { adminOnly: true },
+  // Admin-only until the production API project is approved for Business
+  // Profile access (unapproved projects have a 0 QPM quota).
+  googleBusiness: { adminOnly: true },
 };
 
 export function useFeatureFlag(flag: FeatureFlag): boolean {

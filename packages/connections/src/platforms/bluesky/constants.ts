@@ -1,3 +1,4 @@
+import type { OAuthClientMetadataInput } from "@atproto/oauth-client";
 /** Provider label used in errors + post-URL construction. */
 export const PROVIDER = "Bluesky";
 
@@ -8,13 +9,29 @@ export const CHARACTER_LIMIT = 300;
 /** Max images per Bluesky post (BLUESKY slice of PLATFORM_IMAGE_LIMITS). */
 export const MAX_IMAGES = 4;
 
-/** AT Protocol PDS host used for auth, blob upload, and record creation. */
 export const BLUESKY_HOST = "https://bsky.social";
+export const scopes = [
+  "atproto",
+  "repo:app.bsky.feed.post?action=create",
+  "blob:image/*",
+  "blob:video/mp4",
+];
 
-/** OAuth client metadata URL, used as the `client_id` per the AT Protocol
- * OAuth spec. Kept verbatim from the old provider/connect-url block. */
-export const CLIENT_METADATA_URL =
-  "https://delulu.social/oauth/bluesky-client.json";
-
-/** OAuth redirect URI. Kept verbatim from the old callback route. */
-export const CALLBACK_URL = "https://delulu.social/api/callback/bluesky";
+export function blueskyMetadata(origin = process.env.BLUESKY_API_ORIGIN) {
+  if (!origin?.startsWith("https://") || new URL(origin).origin !== origin) {
+    throw new Error(
+      "Configure BLUESKY_API_ORIGIN with the public HTTPS API origin"
+    );
+  }
+  return {
+    client_id: origin + "/oauth/bluesky-client.json",
+    client_name: "Delulu",
+    application_type: "web",
+    redirect_uris: [origin + "/v1/connections/callback/bluesky"],
+    scope: scopes.join(" "),
+    response_types: ["code"],
+    grant_types: ["authorization_code", "refresh_token"],
+    token_endpoint_auth_method: "none",
+    dpop_bound_access_tokens: true,
+  } satisfies OAuthClientMetadataInput;
+}

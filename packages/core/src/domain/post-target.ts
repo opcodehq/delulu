@@ -1,6 +1,8 @@
 import { Effect, Schema } from "effect";
 import { Model } from "effect/schema";
 import { ConnectionId, PostGroupId, PostId, PostTargetId } from "../kernel/ids";
+import { isDestinationLink } from "../publishing/destination-link";
+import { GoogleBusinessTargetValues } from "../publishing/google-business";
 import { PinterestTargetValues } from "../publishing/pinterest";
 import { spotlightLocale } from "../publishing/snapchat";
 import { parseTwitterPostId } from "../publishing/twitter";
@@ -38,12 +40,22 @@ export const PlatformSettings = Schema.Union([
     "FACEBOOK",
     Schema.Struct({
       privacy: Schema.Literals(["PUBLIC", "FRIENDS", "ONLY_ME"]),
+      destinationLink: Schema.optional(
+        Schema.String.check(
+          Schema.makeFilter(
+            (value) =>
+              isDestinationLink(value) ||
+              "Enter an HTTP or HTTPS link without credentials"
+          )
+        )
+      ),
     })
   ),
   settings(
     "FARCASTER",
     Schema.Struct({ channelId: Schema.optional(Schema.String) })
   ),
+  settings("GOOGLE_BUSINESS", GoogleBusinessTargetValues),
   settings(
     "INSTAGRAM",
     Schema.Struct({
@@ -106,6 +118,7 @@ export const PlatformSettings = Schema.Union([
       privacy: Schema.Literals(["PUBLIC", "PRIVATE", "UNLISTED"]),
       madeForKids: Schema.Boolean,
       ageRestriction: Schema.optional(Schema.Boolean),
+      containsSyntheticMedia: Schema.optional(Schema.Boolean),
     })
   ),
 ]);

@@ -429,7 +429,13 @@ export function ContentModule({
 
     // Compute what the layout WOULD be based on platform type or uploaded video
     const computedLayout = (() => {
-      if (articleOwnsLayout) {
+      // The single-video editor only renders the first segment and attachment.
+      if (
+        articleOwnsLayout ||
+        usesMultiPostLayout ||
+        content.length > 1 ||
+        (content[0]?.media.length ?? 0) > 1
+      ) {
         return false;
       }
       if (hasReadyVideoInContent) {

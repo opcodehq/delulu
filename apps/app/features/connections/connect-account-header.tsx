@@ -17,8 +17,10 @@ import {
 } from "@delulu/design-system/lib/social-config";
 import { Icon } from "@delulu/design-system/providers/icon";
 import { Loading03Icon, Plus } from "@delulu/icons";
+import { toast } from "sonner";
 import { InlineUpgradePrompt } from "@/features/billing/upgrade-prompt";
 import { useUsageLimit } from "@/features/billing/use-usage-limits";
+import { publishingOAuthPlatforms } from "@/features/connections/publishing-platforms";
 import { useApiClient } from "@/shell/providers/api-client";
 import { useWorkspaceSelection } from "@/shell/providers/workspace";
 import {
@@ -30,24 +32,20 @@ import { useFeatureFlag } from "@/shell/use-feature-flag";
 import { FarcasterConnect } from "./farcaster-connect";
 
 const ALL_SOCIAL_PLATFORMS: SupportedSocialPlatform[] = [
-  "TWITTER",
-  "LINKEDIN",
-  "TIKTOK",
-  "INSTAGRAM",
-  "THREADS",
-  "FACEBOOK",
-  // 'PINTEREST',
-  "SNAPCHAT",
+  ...publishingOAuthPlatforms,
   "FARCASTER",
-  "YOUTUBE",
+  "GOOGLE_BUSINESS",
+  "SNAPCHAT",
 ];
 
 function useSocialPlatforms() {
   const twitterEnabled = useFeatureFlag("twitter");
   const snapchatEnabled = useFeatureFlag("snapchat");
+  const googleBusinessEnabled = useFeatureFlag("googleBusiness");
   return ALL_SOCIAL_PLATFORMS.filter(
     (p) =>
       (p !== "TWITTER" || twitterEnabled) &&
+      (p !== "GOOGLE_BUSINESS" || googleBusinessEnabled) &&
       (p !== "SNAPCHAT" || snapchatEnabled)
   );
 }
@@ -68,8 +66,16 @@ function ConnectPlatformButton({
       className="justify-start gap-3"
       disabled={!workspaceId || connect.isPending}
       onClick={async () => {
-        const result = await connect.mutateAsync({ includeInsights: true });
-        window.location.assign(result.url);
+        try {
+          const result = await connect.mutateAsync({ includeInsights: true });
+          window.location.assign(result.url);
+        } catch {
+          toast.error(
+            "Could not start the " +
+              socialDisplayNames[platform] +
+              " connection. Check provider setup and try again."
+          );
+        }
       }}
       size="content"
       variant="outline"

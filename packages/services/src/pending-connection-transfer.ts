@@ -12,6 +12,7 @@ const PendingTransfer = Schema.Struct({
   username: Schema.NullOr(Schema.String),
   displayName: Schema.NullOr(Schema.String),
   metadata: Schema.String,
+  subscribeInstagram: Schema.optional(Schema.Boolean),
 });
 const key = (nonce: string) => `connection:transfer:${nonce}`;
 const restart = () =>

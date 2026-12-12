@@ -2,6 +2,7 @@ import type { SocialType } from '@delulu/core/publishing/post';
 import {
   FaFacebook,
   FaFacebookF,
+  FaGoogle,
   FaInstagram,
   FaLinkedin,
   FaLinkedinIn,
@@ -26,7 +27,8 @@ export type SupportedSocialPlatform =
   | 'FARCASTER'
   | 'PINTEREST'
   | 'SNAPCHAT'
-  | 'BLUESKY';
+  | 'BLUESKY'
+  | 'GOOGLE_BUSINESS';
 
 export const socialIcons = {
   TWITTER: FaXTwitter,
@@ -40,6 +42,7 @@ export const socialIcons = {
   PINTEREST: FaPinterest,
   SNAPCHAT: FaSnapchatGhost,
   BLUESKY: TbSocial,
+  GOOGLE_BUSINESS: FaGoogle,
 } as const;
 
 export const socialColors = {
@@ -54,6 +57,7 @@ export const socialColors = {
   PINTEREST: 'text-red-600',
   SNAPCHAT: 'text-yellow-500',
   BLUESKY: 'text-sky-500',
+  GOOGLE_BUSINESS: 'text-[#4285F4]',
 } as const;
 
 export const socialBackgroundColors = {
@@ -68,6 +72,7 @@ export const socialBackgroundColors = {
   PINTEREST: 'bg-red-600',
   SNAPCHAT: 'bg-yellow-500',
   BLUESKY: 'bg-sky-500',
+  GOOGLE_BUSINESS: 'bg-[#4285F4]',
 } as const;
 
 export const socialDisplayNames = {
@@ -82,6 +87,7 @@ export const socialDisplayNames = {
   PINTEREST: 'Pinterest',
   SNAPCHAT: 'Snapchat Spotlight',
   BLUESKY: 'Bluesky',
+  GOOGLE_BUSINESS: 'Google Business Profile',
 } as const;
 
 export const socialDescriptions = {
@@ -96,7 +102,7 @@ export const socialDescriptions = {
   PINTEREST: 'Connect your Pinterest account',
   SNAPCHAT: 'Connect your Snapchat Public Profile',
   BLUESKY: 'Connect your Bluesky account',
-
+  GOOGLE_BUSINESS: 'Connect a verified business location',
 } as const;
 
 export const sizeClasses = {

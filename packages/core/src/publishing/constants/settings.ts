@@ -1,3 +1,4 @@
+import { DEFAULT_GOOGLE_BUSINESS_SETTINGS } from "../google-business";
 import type {
   BlueskySettings,
   FacebookSettings,
@@ -11,6 +12,8 @@ import type {
   YouTubeSettings,
 } from "../post";
 import { promotionContentTypes, tikTokPrivacyLevels } from "../post";
+
+export { DEFAULT_GOOGLE_BUSINESS_SETTINGS } from "../google-business";
 
 /**
  * Default settings for TikTok platform
@@ -128,6 +131,7 @@ export const PLATFORM_DEFAULT_SETTINGS = {
   FARCASTER: DEFAULT_FARCASTER_SETTINGS,
   SNAPCHAT: { locale: "en_US" },
   BLUESKY: DEFAULT_BLUESKY_SETTINGS,
+  GOOGLE_BUSINESS: DEFAULT_GOOGLE_BUSINESS_SETTINGS,
 } as const;
 
 /**

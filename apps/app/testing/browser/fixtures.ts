@@ -303,6 +303,7 @@ export interface FixtureConfig
     ArticleFixtureConfig,
     MediaUploadFixtureConfig,
     CancellationFixtureConfig {
+  facebookPage?: boolean;
   pinterestPost?: boolean;
   snapchatPost?: boolean;
   revisionPost?: "scheduled" | "published";
@@ -330,6 +331,12 @@ export interface FixtureConfig
   holdOrgSwitch?: boolean;
   /** A teammate already shared the post with anyone; creating conflicts. */
   shareConflict?: boolean;
+  googleBusinessTargets?: {
+    id: string;
+    title: string;
+    address?: string;
+    eligible: boolean;
+  }[];
   linkedInTargets?: {
     id: string;
     name: string;
@@ -359,6 +366,7 @@ export function installFixtures() {
   window.fixtureConfig ??= {
     dashboardWarnings: new URLSearchParams(location.search).has("warnings"),
     connections: new URLSearchParams(location.search).has("accounts"),
+    facebookPage: new URLSearchParams(location.search).has("facebook"),
     signedOut: new URLSearchParams(location.search).has("signed-out"),
   };
   const config = window.fixtureConfig;
@@ -839,6 +847,16 @@ export function installFixtures() {
       body = list([samplePost(workspaceId)]);
     } else if (
       method === "POST" &&
+      config.connections &&
+      url.pathname.toLowerCase().endsWith("/connections/connect/instagram")
+    ) {
+      const choice = jsonBody(init?.body);
+      body = {
+        url: `${location.origin}/socials?accounts#${choice.includeAutomations ? "automation" : "publishing"}`,
+        expiresIn: 600,
+      };
+    } else if (
+      method === "POST" &&
       url.pathname === "/v1/workspaces/workspace_a/connections/farcaster"
     ) {
       const payload = jsonBody(init?.body);
@@ -858,6 +876,21 @@ export function installFixtures() {
       unhandled.push(`${method} ${url.pathname}`);
       status = 501;
       body = { message: `Missing fixture: ${method} ${url.pathname}` };
+    } else if (
+      url.pathname === "/v1/connections/google-business/targets" &&
+      method === "GET"
+    ) {
+      body = {
+        targets: config.googleBusinessTargets ?? [
+          {
+            id: "locations/verified",
+            title: "Main Bakery",
+            address: "1 Main St",
+            eligible: true,
+          },
+          { id: "locations/pending", title: "Pending Cafe", eligible: false },
+        ],
+      };
     } else if (url.pathname === "/v1/connections/linkedin/targets") {
       body = {
         targets: config.linkedInTargets ?? [
@@ -988,16 +1021,28 @@ export function installFixtures() {
       ]);
     } else if (config.connections && url.pathname.endsWith("/connections")) {
       body = list(
-        config.pinterestPost || config.snapchatPost
-          ? fixtureConnections.map((connection) =>
-              connection.id === "connection_x"
-                ? {
-                    ...connection,
-                    platform: config.snapchatPost ? "SNAPCHAT" : "PINTEREST",
-                  }
-                : connection
-            )
-          : fixtureConnections
+        config.facebookPage
+          ? [
+              ...fixtureConnections,
+              {
+                ...fixtureConnections[0],
+                id: "connection_facebook",
+                profileId: "page",
+                platform: "FACEBOOK",
+                displayName: "Example Page",
+                username: "examplepage",
+              },
+            ]
+          : config.pinterestPost || config.snapchatPost
+            ? fixtureConnections.map((connection) =>
+                connection.id === "connection_x"
+                  ? {
+                      ...connection,
+                      platform: config.snapchatPost ? "SNAPCHAT" : "PINTEREST",
+                    }
+                  : connection
+              )
+            : fixtureConnections
       );
     } else if (listEndpoint.test(url.pathname)) {
       body = list();

@@ -1,8 +1,14 @@
 import { z } from "zod";
+import { isDestinationLink } from "./destination-link";
+import {
+  type GoogleBusinessSettings,
+  googleBusinessSettingsSchema,
+} from "./google-business";
 import { pinterestSettingsSchema } from "./pinterest";
 import { spotlightLocale } from "./snapchat";
 import { type TwitterSettings, twitterSettingsSchema } from "./twitter";
 
+export type { GoogleBusinessSettings } from "./google-business";
 export type { TwitterSettings } from "./twitter";
 
 export const videoTypes = ["MP4", "MOV", "MKV", "WEBM"];
@@ -36,6 +42,7 @@ export const SocialTypes = {
   FARCASTER: "FARCASTER",
   SNAPCHAT: "SNAPCHAT",
   BLUESKY: "BLUESKY",
+  GOOGLE_BUSINESS: "GOOGLE_BUSINESS",
 } as const;
 
 export type SocialType = (typeof SocialTypes)[keyof typeof SocialTypes];
@@ -53,6 +60,7 @@ export const SocialTypeSchema = z.enum([
   "FARCASTER",
   "SNAPCHAT",
   "BLUESKY",
+  "GOOGLE_BUSINESS",
 ]);
 
 // Implement it later, once basic features are one
@@ -329,6 +337,7 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
       privacy: z.enum(["PUBLIC", "PRIVATE", "UNLISTED"]),
       madeForKids: z.boolean(),
       ageRestriction: z.boolean().optional(),
+      containsSyntheticMedia: z.boolean().optional(),
     }),
   }),
   z.object({
@@ -341,6 +350,7 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
     type: z.literal(SocialTypes.FACEBOOK),
     settings: z.object({
       privacy: z.enum(["PUBLIC", "FRIENDS", "ONLY_ME"]),
+      destinationLink: z.string().refine(isDestinationLink).optional(),
     }),
   }),
   z.object({
@@ -388,6 +398,11 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     socialProviderId: z.string(),
+    type: z.literal(SocialTypes.GOOGLE_BUSINESS),
+    settings: googleBusinessSettingsSchema,
+  }),
+  z.object({
+    socialProviderId: z.string(),
     type: z.literal(SocialTypes.DEFAULT),
     settings: z.object({}).strict(),
   }),
@@ -403,9 +418,11 @@ export interface YouTubeSettings {
   privacy: "PUBLIC" | "PRIVATE" | "UNLISTED";
   madeForKids: boolean;
   ageRestriction?: boolean;
+  containsSyntheticMedia?: boolean;
 }
 
 export interface FacebookSettings {
+  destinationLink?: string;
   privacy: "PUBLIC" | "FRIENDS" | "ONLY_ME";
 }
 
@@ -487,6 +504,11 @@ export type ProviderSetting =
       socialProviderId: string;
       type: typeof SocialTypes.BLUESKY;
       settings: BlueskySettings;
+    }
+  | {
+      socialProviderId: string;
+      type: typeof SocialTypes.GOOGLE_BUSINESS;
+      settings: GoogleBusinessSettings;
     }
   | {
       socialProviderId: string;

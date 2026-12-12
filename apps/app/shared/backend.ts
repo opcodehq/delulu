@@ -11,6 +11,7 @@ export type SocialType =
   | "BLUESKY"
   | "FACEBOOK"
   | "FARCASTER"
+  | "GOOGLE_BUSINESS"
   | "INSTAGRAM"
   | "LINKEDIN"
   | "PINTEREST"
