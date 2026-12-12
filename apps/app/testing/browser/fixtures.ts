@@ -942,6 +942,74 @@ export function installFixtures() {
       body = memberships(config.team, config.workspaceBrands);
     } else if (url.pathname === "/v1/me/email-preferences") {
       body = { productLifecycleEnabled: true, marketingEnabled: false };
+    } else if (
+      config.connections &&
+      method === "GET" &&
+      (url.pathname ===
+        "/v1/workspaces/workspace_a/analytics/connections/connection_insta0000001/insights" ||
+        url.pathname ===
+          "/v1/workspaces/workspace_a/analytics/connections/connection_youtube/insights")
+    ) {
+      const youtube = url.pathname.endsWith("/connection_youtube/insights");
+      const totals = {
+        impressions: youtube ? 12 : 4,
+        reach: youtube ? null : 3,
+        engagements: 2,
+        profileViews: youtube ? null : 0,
+        followersGained: 0,
+      };
+      const period = {
+        since: "2026-10-02",
+        until: "2026-10-03",
+        totals,
+        points: [{ date: "2026-10-02", ...totals }],
+      };
+      body = {
+        reporting: {
+          platform: youtube ? "YOUTUBE" : "INSTAGRAM",
+          timeZone: youtube ? "America/Los_Angeles" : "UTC",
+          interval: "day",
+          unit: "count",
+          endExclusive: true,
+          maxWindowDays: 90,
+          freshSeconds: 3600,
+          definitions: {},
+          ranking: youtube
+            ? "Interactions among the 50 most viewed videos in the selected period"
+            : "Lifetime interactions among the 50 most recent posts",
+        },
+        current: period,
+        previous: {
+          ...period,
+          since: "2026-10-01",
+          until: "2026-10-02",
+          points: [],
+        },
+        percentageChange: {
+          impressions: 0,
+          reach: null,
+          engagements: 0,
+          followersGained: null,
+          profileViews: null,
+        },
+        cachedAt: now,
+        stale: false,
+        topPosts: youtube
+          ? [
+              {
+                id: "report",
+                caption: "A channel update",
+                permalink: "https://www.youtube.com/watch?v=report",
+                mediaType: "VIDEO",
+                publishedAt: now,
+                impressions: 12,
+                reach: null,
+                engagements: 2,
+                receipt: null,
+              },
+            ]
+          : [],
+      };
     } else if (url.pathname.endsWith("/analytics/operational")) {
       body = {
         workspaceId: url.pathname.split("/")[3],

@@ -17,6 +17,7 @@ import {
 type Totals = import("@delulu/core/domain/analytics").InsightTotals;
 
 interface AnalyticsStatCardsProps {
+  youtube: boolean;
   currentTotals: Totals | undefined;
   percentageChange: Totals | undefined;
   isLoading: boolean;
@@ -48,6 +49,7 @@ function ChangeIndicator({ change }: { change: number | null }) {
 }
 
 export function AnalyticsStatCards({
+  youtube,
   currentTotals,
   percentageChange,
   isLoading,
@@ -63,20 +65,32 @@ export function AnalyticsStatCards({
       icon: ViewIcon,
       color: "text-blue-600 dark:text-blue-400",
     },
-    {
-      label: "Reach",
-      value: v(currentTotals?.reach),
-      change: percentageChange?.reach ?? null,
-      icon: WifiConnected01Icon,
-      color: "text-purple-600 dark:text-purple-400",
-    },
-    {
-      label: "Profile Views",
-      value: v(currentTotals?.profileViews),
-      change: percentageChange?.profileViews ?? null,
-      icon: UserMultipleIcon,
-      color: "text-orange-600 dark:text-orange-400",
-    },
+    ...(youtube
+      ? [
+          {
+            label: "Subscribers gained",
+            value: v(currentTotals?.followersGained),
+            change: percentageChange?.followersGained ?? null,
+            icon: UserMultipleIcon,
+            color: "text-blue-600 dark:text-blue-400",
+          },
+        ]
+      : [
+          {
+            label: "Reach",
+            value: v(currentTotals?.reach),
+            change: percentageChange?.reach ?? null,
+            icon: WifiConnected01Icon,
+            color: "text-purple-600 dark:text-purple-400",
+          },
+          {
+            label: "Profile Views",
+            value: v(currentTotals?.profileViews),
+            change: percentageChange?.profileViews ?? null,
+            icon: UserMultipleIcon,
+            color: "text-orange-600 dark:text-orange-400",
+          },
+        ]),
     {
       label: "Interactions",
       value: v(currentTotals?.engagements),
@@ -110,7 +124,13 @@ export function AnalyticsStatCards({
       </div>
 
       {/* Desktop: full cards */}
-      <div className="hidden grid-cols-4 gap-2 md:grid">
+      <div
+        className={
+          youtube
+            ? "hidden grid-cols-3 gap-2 md:grid"
+            : "hidden grid-cols-4 gap-2 md:grid"
+        }
+      >
         {stats.map((item) => (
           <Card key={item.label}>
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">

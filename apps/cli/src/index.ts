@@ -361,6 +361,36 @@ program
   );
 
 program
+  .command("insights <connection-id>")
+  .description("Read Instagram or YouTube analytics for a connected account")
+  .option("--days <count>", "Completed reporting days (1 to 90)", "30")
+  .action((connectionId: string, command) =>
+    run(async ({ client, workspaceId }) => {
+      const windowDays = positiveInteger(command.days, "--days", 90);
+      const id = await workspaceId();
+      const report = await runEffect(
+        client.analytics.insights({
+          params: { workspaceId: id, connectionId },
+          query: { windowDays },
+        })
+      );
+      return {
+        status: "ok",
+        message: `${report.reporting.platform} insights`,
+        summary: {
+          workspace: id,
+          connection: connectionId,
+          since: report.current.since,
+          untilExclusive: report.current.until,
+          timeZone: report.reporting.timeZone,
+          stale: report.stale,
+        },
+        data: report,
+      };
+    })
+  );
+
+program
   .command("automations")
   .description("List Instagram DM automations")
   .option("--limit <count>", "Number of automations", "20")

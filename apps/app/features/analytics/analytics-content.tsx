@@ -24,6 +24,7 @@ import { lazy, Suspense } from "react";
 import { AnalyticsStatCards } from "@/features/analytics/analytics-stat-cards";
 import { OperationsError } from "@/features/workspace/query-state";
 import { PageLoading } from "@/shell/loading";
+import { AppLink as Link } from "@/shell/navigation/app-link";
 import { PageSection, PageShell } from "@/shell/navigation/page-shell";
 
 const EngagementChart = lazy(() =>
@@ -43,6 +44,7 @@ export type InsightPost = Insights["topPosts"][number];
 interface AnalyticsContentProps {
   accounts: readonly {
     id: string;
+    platform: string;
     username: string | null;
     displayName: string | null;
   }[];
@@ -95,16 +97,24 @@ export function AnalyticsContent({
         pages={[]}
       >
         <EmptyState
-          description="Connect an Instagram account to start tracking analytics."
+          description="Connect Instagram or YouTube to start tracking analytics."
           title="No accounts connected"
         />
       </PageShell>
     );
   }
 
-  if (error) {
-    return <OperationsError error={error} onRetry={onSync} />;
-  }
+  const youtube =
+    accounts
+      .find((account) => account.id === selectedProviderId)
+      ?.platform.toUpperCase() === "YOUTUBE";
+  const reconnect =
+    youtube &&
+    error &&
+    "_tag" in error &&
+    error._tag === "AnalyticsProviderError" &&
+    "retryable" in error &&
+    !error.retryable;
 
   return (
     <PageShell
@@ -140,16 +150,22 @@ export function AnalyticsContent({
       pages={[]}
     >
       {/* Account + period controls */}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {/* Account selector */}
         <Select onValueChange={onSelectProvider} value={selectedProviderId}>
-          <SelectTrigger className="w-48">
+          <SelectTrigger
+            aria-label="Reporting account"
+            className="w-full sm:w-64"
+          >
             <SelectValue placeholder="Select account" />
           </SelectTrigger>
           <SelectContent>
             {accounts.map((account) => (
               <SelectItem key={account.id} value={account.id}>
-                @{account.username || account.displayName || "account"}
+                {account.platform.toUpperCase() === "YOUTUBE"
+                  ? "YouTube"
+                  : "Instagram"}{" "}
+                · @{account.username || account.displayName || "account"}
               </SelectItem>
             ))}
           </SelectContent>
@@ -160,7 +176,10 @@ export function AnalyticsContent({
           onValueChange={(v) => onChangeDays(Number(v))}
           value={String(days)}
         >
-          <SelectTrigger className="w-36">
+          <SelectTrigger
+            aria-label="Reporting period"
+            className="w-full sm:w-36"
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -171,38 +190,64 @@ export function AnalyticsContent({
         </Select>
       </div>
 
-      {/* Stat cards */}
-      <AnalyticsStatCards
-        currentTotals={insights?.current.totals}
-        isLoading={isLoading}
-        percentageChange={insights?.percentageChange}
-      />
-
-      {insights && (
-        <p className="text-muted-foreground text-sm">
-          {insights.current.since} to {insights.current.until} (exclusive), UTC.
-          A dash means the provider did not return a complete value. Changes
-          require a nonzero previous value.
-          {insights.current.missing?.reach === "unique_reach_unavailable" &&
-            " Unique reach is unavailable across multiple reporting windows."}
-          {insights.previous.missing?.reach === "outside_history" &&
-            " The previous period falls outside the available history."}
-        </p>
-      )}
-      {/* Engagement chart */}
-      <PageSection>
-        <Suspense fallback={<PageLoading label="Loading chart" />}>
-          <EngagementChart
-            insights={insights?.current.points ?? []}
+      {error ? (
+        <div className="space-y-3">
+          <OperationsError error={error} onRetry={onSync} />
+          {reconnect && (
+            <p className="text-sm">
+              Check this channel’s reporting permissions in{" "}
+              <Link className="underline" href="/socials">
+                Connected accounts
+              </Link>
+              . Reconnect YouTube with analytics access if needed.
+            </p>
+          )}
+        </div>
+      ) : (
+        <>
+          {/* Stat cards */}
+          <AnalyticsStatCards
+            currentTotals={insights?.current.totals}
             isLoading={isLoading}
+            percentageChange={insights?.percentageChange}
+            youtube={youtube}
           />
-        </Suspense>
-      </PageSection>
 
-      {/* Top posts */}
-      <PageSection>
-        <TopPostsList isLoading={isLoading} posts={insights?.topPosts ?? []} />
-      </PageSection>
+          {insights && (
+            <p className="text-muted-foreground text-sm">
+              {insights.current.since} to {insights.current.until} (exclusive),{" "}
+              {youtube ? "Pacific time" : "UTC"}.
+              {youtube &&
+                " Interactions count likes, comments and shares. YouTube may delay recent days."}{" "}
+              A dash means the provider did not return a complete value. Changes
+              require a nonzero previous value.
+              {insights.current.missing?.reach === "unique_reach_unavailable" &&
+                " Unique reach is unavailable across multiple reporting windows."}
+              {insights.previous.missing?.reach === "outside_history" &&
+                " The previous period falls outside the available history."}
+            </p>
+          )}
+          {/* Engagement chart */}
+          <PageSection>
+            <Suspense fallback={<PageLoading label="Loading chart" />}>
+              <EngagementChart
+                insights={insights?.current.points ?? []}
+                isLoading={isLoading}
+                youtube={youtube}
+              />
+            </Suspense>
+          </PageSection>
+
+          {/* Top posts */}
+          <PageSection>
+            <TopPostsList
+              isLoading={isLoading}
+              posts={insights?.topPosts ?? []}
+              youtube={youtube}
+            />
+          </PageSection>
+        </>
+      )}
     </PageShell>
   );
 }

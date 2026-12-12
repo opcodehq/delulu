@@ -1,15 +1,12 @@
 import { Effect, Schema } from "effect";
 import { afterEach, expect, it, vi } from "vitest";
+import { fetchInsightsJson } from "./insights-http";
 import {
   mediaTotals,
   reportingWindows,
   summarizePeriod,
 } from "./instagram-period";
-import {
-  fetchInsightsJson,
-  instagramPeriod,
-  recentInstagramMedia,
-} from "./live-insights";
+import { instagramPeriod, recentInstagramMedia } from "./live-insights";
 
 const metrics = Schema.Struct({ count: Schema.Number });
 const url = new URL("https://graph.instagram.com/v24.0/123/insights");

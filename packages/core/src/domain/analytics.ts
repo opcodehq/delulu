@@ -80,6 +80,17 @@ export const InsightMedia = Schema.Struct({
 export type InsightMedia = typeof InsightMedia.Type;
 
 export const LiveInsights = Schema.Struct({
+  reporting: Schema.Struct({
+    platform: Schema.String,
+    timeZone: Schema.String,
+    interval: Schema.Literal("day"),
+    unit: Schema.Literal("count"),
+    endExclusive: Schema.Literal(true),
+    maxWindowDays: Schema.Number,
+    freshSeconds: Schema.Number,
+    definitions: Schema.Record(Schema.String, Schema.String),
+    ranking: Schema.String,
+  }),
   current: InsightPeriod,
   previous: InsightPeriod,
   percentageChange: InsightTotals,

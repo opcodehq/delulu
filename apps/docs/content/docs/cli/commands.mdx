@@ -113,6 +113,16 @@ delulu subscribe \
 
 Currency defaults to `USD`.
 
+## `delulu insights`
+
+Read [connection insights](/api-reference/#connection-insights) with `stats:read`. Use an Instagram or YouTube connection ID from `delulu accounts`. Set `--days` to 1 through 90 completed days. The default is 30.
+
+```bash
+delulu --json insights CONNECTION_ID --days 7
+```
+
+Use `data.reporting` for metric definitions and the reporting time zone. Check `data.stale` before exporting results.
+
 ## `delulu usage`
 
 Show subscription and pooled workspace usage.

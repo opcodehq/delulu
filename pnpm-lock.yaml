@@ -114,6 +114,9 @@ importers:
       '@delulu/communication-whatsapp':
         specifier: workspace:*
         version: link:../../packages/communication-whatsapp
+      '@delulu/connections':
+        specifier: workspace:*
+        version: link:../../packages/connections
       '@delulu/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts

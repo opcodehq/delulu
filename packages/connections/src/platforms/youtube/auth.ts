@@ -18,7 +18,7 @@ import {
   refreshGoogleAccessToken,
 } from "../google-oauth";
 import { hasOfflineAccess } from "../video-consent";
-import { SCOPES } from "./constants";
+import { ANALYTICS_SCOPE, SCOPES } from "./constants";
 
 /**
  * Google/YouTube OAuth env. Read directly from `process.env` (connections
@@ -63,7 +63,7 @@ export const youtubeAuth: PlatformAuth = {
   getConnectUrl(ctx?: ConnectContext): string {
     return googleAuthorizeUrl({
       callbackUrl: ytEnv().callbackUrl,
-      scopes: SCOPES,
+      scopes: ctx?.includeInsights ? [...SCOPES, ANALYTICS_SCOPE] : SCOPES,
       state: ctx?.state ?? nanoid(),
     });
   },
@@ -147,6 +147,9 @@ export const youtubeAuth: PlatformAuth = {
         refreshToken: tokenData.refresh_token || "",
         expiresIn: Date.now() + tokenData.expires_in * 1000,
         profileId: channel.id,
+        metadata: {
+          youtubeAnalytics: hasGoogleScopes(tokenData.scope, [ANALYTICS_SCOPE]),
+        },
         username: channelUsername,
         fullName: channel.snippet.title,
         profileImage:

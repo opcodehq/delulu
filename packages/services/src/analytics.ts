@@ -1,6 +1,6 @@
 import { NotFoundError } from "@delulu/contracts";
 import {
-  type AnalyticsProviderError,
+  AnalyticsProviderError,
   calculatePublishingStreak,
   compareInsightTotals,
   InsightMedia,
@@ -41,24 +41,69 @@ const decodeJson = <A, I>(
 };
 
 export interface InsightPeriodRequest {
+  readonly revision: string;
   readonly workspaceId: string;
   readonly connectionId: string;
   readonly since: string;
   readonly until: string;
 }
 
-/** Provider adapter implemented by the Node-bound platform insights runtime. */
+const pacific = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/Los_Angeles",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+export function reportingRange(now: Date, days: number, youtube: boolean) {
+  const until = youtube ? pacific.format(now) : now.toISOString().slice(0, 10);
+  const offset = (n: number) =>
+    new Date(Date.parse(until) - n * 86_400_000).toISOString().slice(0, 10);
+  return { until, since: offset(days), previousSince: offset(2 * days) };
+}
+
+const reporting = (platform: string) => {
+  const youtube = platform === "YOUTUBE";
+  return {
+    platform,
+    timeZone: youtube ? "America/Los_Angeles" : "UTC",
+    interval: "day" as const,
+    unit: "count" as const,
+    endExclusive: true as const,
+    maxWindowDays: 90,
+    freshSeconds: INSIGHTS_FRESH_SECONDS,
+    definitions: {
+      impressions: "Views",
+      engagements: youtube
+        ? "Likes, comments and shares"
+        : "Total interactions",
+      followersGained: youtube ? "Subscribers gained" : "Followers gained",
+      reach: youtube ? "Unavailable" : "Unique accounts reached",
+      profileViews: youtube ? "Unavailable" : "Profile views",
+    },
+    ranking: youtube
+      ? "Interactions among the 50 most viewed videos in the selected period"
+      : "Lifetime interactions among the 50 most recent posts",
+  };
+};
+
+/** Implemented by the Worker using the connection's granted permissions. */
 export class LiveInsightsProvider extends Context.Service<
   LiveInsightsProvider,
   {
+    readonly refreshYouTube: (
+      workspaceId: string,
+      connectionId: string,
+      revision: string
+    ) => Effect.Effect<void, AnalyticsProviderError>;
     readonly fetchPeriod: (
       request: InsightPeriodRequest
     ) => Effect.Effect<InsightPeriod, AnalyticsProviderError>;
-    readonly fetchRecentMedia: (request: {
-      readonly workspaceId: string;
-      readonly connectionId: string;
-      readonly limit: number;
-    }) => Effect.Effect<readonly InsightMedia[], AnalyticsProviderError>;
+    readonly fetchRecentMedia: (
+      request: InsightPeriodRequest & {
+        readonly limit: number;
+      }
+    ) => Effect.Effect<readonly InsightMedia[], AnalyticsProviderError>;
   }
 >()("@delulu/services/LiveInsightsProvider") {}
 
@@ -193,7 +238,7 @@ export class AnalyticsService extends Context.Service<
       });
 
       const loadPeriod = Effect.fn("AnalyticsService.loadPeriod")(function* (
-        request: InsightPeriodRequest & { readonly revision: string }
+        request: InsightPeriodRequest
       ) {
         const key = insightPeriodCacheKey(request);
         const cachedRaw = yield* cache
@@ -235,11 +280,7 @@ export class AnalyticsService extends Context.Service<
       });
 
       const loadRecentMedia = Effect.fn("AnalyticsService.loadRecentMedia")(
-        function* (request: {
-          readonly revision: string;
-          readonly workspaceId: string;
-          readonly connectionId: string;
-        }) {
+        function* (request: InsightPeriodRequest & { platform: string }) {
           const key = recentMediaCacheKey(request);
           const cachedRaw = yield* cache
             .get(key)
@@ -293,24 +334,46 @@ export class AnalyticsService extends Context.Service<
           // A disconnect, transfer or credential change invalidates all cached provider data.
           const currentRevision = sql<{
             revision: string;
-          }>`SELECT xmin::text AS revision FROM connections
+            platform: string;
+            granted: boolean;
+            needsRefresh: boolean;
+          }>`SELECT xmin::text AS revision, platform,
+            metadata->>'youtubeAnalytics' = 'true' AS granted,
+            expires_at <= now() + interval '2 minutes' AS needs_refresh
+            FROM connections
             WHERE id=${input.connectionId} AND workspace_id=${input.workspaceId}
-            AND disconnected_at IS NULL AND (expires_at IS NULL OR expires_at>now())`.pipe(
+            AND disconnected_at IS NULL AND (expires_at IS NULL OR expires_at>now() OR platform='YOUTUBE')`.pipe(
             Effect.orDie
           );
-          const revision = (yield* currentRevision)[0]?.revision;
-          if (!revision) {
+          let connection = (yield* currentRevision)[0];
+          const youtube = connection?.platform === "YOUTUBE";
+          if (youtube && connection?.granted && connection.needsRefresh) {
+            yield* provider.refreshYouTube(
+              input.workspaceId,
+              input.connectionId,
+              connection.revision
+            );
+            connection = (yield* currentRevision)[0];
+          }
+          if (!connection || (youtube && connection.platform !== "YOUTUBE")) {
             return yield* new NotFoundError({
               message: "Connection not found",
               resource: "connection",
             });
           }
+          if (youtube && (!connection.granted || connection.needsRefresh)) {
+            return yield* new AnalyticsProviderError({
+              message:
+                "Reconnect YouTube with analytics access to view channel reports.",
+              retryable: false,
+            });
+          }
+          const revision = connection.revision;
           const now = yield* DateTime.now;
-          const until = DateTime.formatIsoDateUtc(now);
-          const sinceDate = DateTime.subtract(now, { days: input.windowDays });
-          const since = DateTime.formatIsoDateUtc(sinceDate);
-          const previousSince = DateTime.formatIsoDateUtc(
-            DateTime.subtract(sinceDate, { days: input.windowDays })
+          const { since, until, previousSince } = reportingRange(
+            DateTime.toDateUtc(now),
+            input.windowDays,
+            youtube
           );
           const current = yield* loadPeriod({
             ...input,
@@ -324,7 +387,13 @@ export class AnalyticsService extends Context.Service<
             since: previousSince,
             until: since,
           });
-          const recentMedia = yield* loadRecentMedia({ ...input, revision });
+          const recentMedia = yield* loadRecentMedia({
+            platform: connection.platform,
+            ...input,
+            revision,
+            since,
+            until,
+          });
           // Keep local delivery identity out of the provider cache. A post may
           // be deleted, superseded or delivered while the same metrics are warm.
           const mediaIds = recentMedia.value.map((item) => item.id);
@@ -353,6 +422,7 @@ export class AnalyticsService extends Context.Service<
             });
           }
           return {
+            reporting: reporting(connection.platform),
             current: current.value,
             previous: previous.value,
             percentageChange: compareInsightTotals(

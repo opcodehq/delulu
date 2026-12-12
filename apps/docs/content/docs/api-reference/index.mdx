@@ -39,6 +39,25 @@ Content-Type: application/json
 
 Use the `content-type` header only when a request has a JSON body. OAuth form endpoints use `application/x-www-form-urlencoded`.
 
+## Connection insights
+
+Use a credential with `stats:read` in the connection's workspace.
+
+```http
+GET /v1/workspaces/{workspaceId}/analytics/connections/{connectionId}/insights?windowDays=7
+```
+
+The SDK operation is `analytics.insights`. Request 1 to 90 completed days. The default is 30. Each period includes `since` and excludes `until`. Compare `current` with `previous` using the same number of days. Read `reporting.timeZone` and `reporting.definitions` before combining accounts.
+
+| Platform | Reporting day | How top posts are ranked |
+| --- | --- | --- |
+| Instagram | UTC | Lifetime interactions across up to 50 recent posts |
+| YouTube | Pacific time | Likes, comments and shares among the 50 most viewed videos in the period |
+
+For YouTube, request `includeInsights: true` when connecting. Reconnect older channels to grant `yt-analytics.readonly`. Upload access alone cannot read reports. See Google's [channel reports](https://developers.google.com/youtube/analytics/channel_reports) and [day boundaries](https://developers.google.com/youtube/analytics/dimensions#day).
+
+YouTube maps views to `impressions` and new subscribers to `followersGained`. Reach and profile views are unavailable. Preserve reported zeros and use `missing` to explain null totals. A missing day makes the corresponding YouTube totals null until the provider supplies the data. Reports stay fresh for up to an hour. Check `stale` for cached results served after a transient failure.
+
 ## Pagination
 
 Most list endpoints use `limit` and `offset`. Responses include `data`, `total`, `limit`, and `offset`. Limits are validated by each endpoint; clients should treat `total` as authoritative.

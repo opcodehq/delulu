@@ -96,3 +96,34 @@ it("does not associate a TikTok token with another creator", async () => {
   await tiktokAuth.handleCallback(ctx);
   expect(ctx.upsert).not.toHaveBeenCalled();
 });
+
+it.each([
+  true,
+  false,
+])("tracks granted YouTube analytics access independently of publishing (%s)", async (granted) => {
+  const analytics = "https://www.googleapis.com/auth/yt-analytics.readonly";
+  const url = new URL(
+    await youtubeAuth.getConnectUrl({ includeInsights: true })
+  );
+  expect(url.searchParams.get("scope")?.split(" ")).toEqual([
+    ...youtube.split(" "),
+    analytics,
+  ]);
+  const ctx = context();
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          ...token,
+          scope: granted ? `${youtube} ${analytics}` : youtube,
+        })
+      )
+      .mockResolvedValueOnce(Response.json(videoApps[1].profile))
+  );
+  await youtubeAuth.handleCallback(ctx);
+  expect(ctx.upsert).toHaveBeenCalledWith(
+    expect.objectContaining({ metadata: { youtubeAnalytics: granted } })
+  );
+});

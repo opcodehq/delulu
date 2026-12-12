@@ -22,3 +22,31 @@ test("account activity keeps reported zeros and gaps through weekly grouping", a
   await expect(rows.nth(1).getByRole("cell").nth(2)).toHaveText("—");
   await expect(rows.last().getByRole("cell").nth(2)).toHaveText("268");
 });
+
+test("switches from UTC Instagram insights to Pacific YouTube reports and back", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = { connections: true };
+  });
+  await page.goto("/analytics");
+  const account = page.getByRole("combobox", { name: "Reporting account" });
+  await expect(account).toContainText("Instagram");
+  await account.click();
+  await page.getByRole("option", { name: "YouTube" }).click();
+  await expect(
+    page
+      .getByText("Subscribers gained", { exact: true })
+      .filter({ visible: true })
+  ).toBeVisible();
+  await expect(page.getByText("Pacific time")).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "A channel update" })
+  ).toHaveAttribute("href", "https://www.youtube.com/watch?v=report");
+  await expect(page.getByText("Reel", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Profile Views", { exact: true })).toHaveCount(0);
+  await account.click();
+  await page.getByRole("option", { name: "Instagram" }).click();
+  await expect(page.getByText("(exclusive), UTC")).toBeVisible();
+  await expect(page.getByText("A channel update")).toHaveCount(0);
+});

@@ -21,18 +21,18 @@ export function AnalyticsClient() {
     queryKey: accountOptions.queryKey!,
     enabled: !!workspace.workspaceId,
   });
-  const instagramAccounts =
-    accounts.data?.data.filter(
-      (account) => account.platform.toLowerCase() === "instagram"
+  const reportingAccounts =
+    accounts.data?.data.filter((account) =>
+      ["INSTAGRAM", "YOUTUBE"].includes(account.platform.toUpperCase())
     ) ?? [];
   const [requestedProviderId, setSelectedProviderId] = useState("");
   const [days, setDays] = useState(30);
 
-  const selectedProviderId = instagramAccounts.some(
+  const selectedProviderId = reportingAccounts.some(
     (account) => account.id === requestedProviderId
   )
     ? requestedProviderId
-    : (instagramAccounts[0]?.id ?? "");
+    : (reportingAccounts[0]?.id ?? "");
 
   const insightOptions = resources.analytics.insights(
     workspaceId,
@@ -68,7 +68,7 @@ export function AnalyticsClient() {
       flag="analytics"
     >
       <AnalyticsContent
-        accounts={instagramAccounts}
+        accounts={reportingAccounts}
         days={days}
         error={insights.error}
         insights={insights.data ?? null}

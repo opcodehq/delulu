@@ -17,6 +17,7 @@ import {
 import type { InsightPost } from "@/features/analytics/analytics-content";
 
 interface TopPostsListProps {
+  youtube: boolean;
   posts: readonly InsightPost[];
   isLoading: boolean;
 }
@@ -58,12 +59,14 @@ function formatWatchTime(ms: number | undefined): string {
   return `${minutes}m ${remaining}s`;
 }
 
-export function TopPostsList({ posts, isLoading }: TopPostsListProps) {
+export function TopPostsList({ posts, isLoading, youtube }: TopPostsListProps) {
   return (
     <Card>
       <CardHeader>
         <CardTitle className="text-lg">
-          Top recent posts by lifetime interactions
+          {youtube
+            ? "Top interactions among the 50 most viewed videos this period"
+            : "Top recent posts by lifetime interactions"}
         </CardTitle>
       </CardHeader>
       <CardContent>
@@ -118,7 +121,7 @@ export function TopPostsList({ posts, isLoading }: TopPostsListProps) {
                       </span>
                       {post.mediaType === "VIDEO" && (
                         <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                          Reel
+                          {youtube ? "Video" : "Reel"}
                         </span>
                       )}
                     </div>
@@ -131,11 +134,13 @@ export function TopPostsList({ posts, isLoading }: TopPostsListProps) {
                       <span className="sr-only">Views </span>
                       {formatNumber(post.impressions)}
                     </span>
-                    <span className="flex items-center gap-1">
-                      <Icon icon={UserMultipleIcon} size={12} />
-                      <span className="sr-only">Accounts reached </span>
-                      {formatNumber(post.reach)}
-                    </span>
+                    {!youtube && (
+                      <span className="flex items-center gap-1">
+                        <Icon icon={UserMultipleIcon} size={12} />
+                        <span className="sr-only">Accounts reached </span>
+                        {formatNumber(post.reach)}
+                      </span>
+                    )}{" "}
                     <span className="flex items-center gap-1">
                       <Icon icon={Comment01Icon} size={12} />
                       <span className="sr-only">Interactions </span>

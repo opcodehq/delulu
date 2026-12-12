@@ -1,19 +1,26 @@
+import {
+  ConnectionStore,
+  ensureFreshToken,
+  networkError,
+} from "@delulu/connections";
 import { TokenCipher } from "@delulu/core";
 import {
-  AnalyticsProviderError,
+  type AnalyticsProviderError,
   InsightMedia,
   type InsightPeriod,
 } from "@delulu/core/domain/analytics";
+import { makePostgresConnectionStore } from "@delulu/db";
 import { LiveInsightsProvider } from "@delulu/services";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
-
+import { fetchInsightsJson, providerError } from "./insights-http";
 import {
   MetricsResponse,
   mediaTotals,
   reportingWindows,
   summarizePeriod,
 } from "./instagram-period";
+import { youtubePeriod, youtubeVideos } from "./youtube-insights";
 
 const API_BASE = "https://graph.instagram.com/v24.0";
 const MEDIA_METRICS = [
@@ -45,53 +52,8 @@ const MediaResponse = Schema.Struct({
   ),
 });
 
-const providerError = (message: string, retryable: boolean) =>
-  new AnalyticsProviderError({ message, retryable });
-
-export const fetchInsightsJson = Effect.fn("LiveInsights.fetchJson")(function* <
-  A,
-  I,
->(schema: Schema.Codec<A, I>, url: URL, accessToken: string) {
-  if (url.origin !== "https://graph.instagram.com") {
-    return yield* providerError(
-      "Invalid Instagram insights destination",
-      false
-    );
-  }
-  const response = yield* Effect.tryPromise({
-    try: (signal) =>
-      fetch(url, {
-        headers: { Authorization: "Bearer " + accessToken },
-        redirect: "error",
-        signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
-      }),
-    catch: () => providerError("Instagram insights request failed", true),
-  });
-  if (!response.ok) {
-    yield* Effect.promise(
-      () => response.body?.cancel().catch(() => undefined) ?? Promise.resolve()
-    );
-    return yield* providerError(
-      "Instagram insights returned HTTP " + response.status,
-      response.status === 429 || response.status >= 500
-    );
-  }
-  const json = yield* Effect.tryPromise({
-    try: () => response.json(),
-    catch: (cause) =>
-      providerError(
-        "Instagram insights returned an unreadable response",
-        !(cause instanceof SyntaxError)
-      ),
-  });
-  return yield* Schema.decodeUnknownEffect(schema)(json).pipe(
-    Effect.mapError(() =>
-      providerError("Instagram insights returned an invalid response", false)
-    )
-  );
-});
-
 interface ConnectionCredentials {
+  readonly platform?: string;
   readonly profileId: string;
   readonly accessToken: string;
 }
@@ -223,9 +185,55 @@ export const LiveInsightsProviderLive = Layer.effect(
     const sql = yield* SqlClient.SqlClient;
     const cipher = yield* TokenCipher;
 
+    const store = yield* makePostgresConnectionStore;
+    const refreshYouTube = Effect.fn("LiveInsights.refreshYouTube")(function* (
+      workspaceId: string,
+      connectionId: string,
+      revision: string
+    ) {
+      if (!store.withTokenRefreshLock) {
+        return yield* providerError("Token refresh unavailable", true);
+      }
+      // Lock in the same order as publishing. A waiting reader must not rotate
+      // a grant that has already changed, moved or been disconnected.
+      yield* store
+        .withTokenRefreshLock(
+          connectionId,
+          Effect.gen(function* () {
+            const rows =
+              yield* sql`SELECT id FROM connections WHERE id=${connectionId}
+          AND workspace_id=${workspaceId} AND xmin::text=${revision} AND platform='YOUTUBE'
+          AND metadata->>'youtubeAnalytics'='true' AND disconnected_at IS NULL FOR UPDATE`.pipe(
+                Effect.mapError(() =>
+                  networkError("YouTube", "check analytics grant")
+                )
+              );
+            if (rows.length === 0) {
+              return;
+            }
+            yield* ensureFreshToken(connectionId).pipe(
+              Effect.provideService(ConnectionStore, {
+                ...store,
+                withTokenRefreshLock: undefined,
+              })
+            );
+          })
+        )
+        .pipe(
+          Effect.mapError((error) =>
+            providerError(
+              error.retryable
+                ? "YouTube token renewal failed"
+                : "Reconnect YouTube to renew analytics access.",
+              error.retryable
+            )
+          )
+        );
+    });
     const credentials = Effect.fn("LiveInsights.credentials")(function* (
       workspaceId: string,
-      connectionId: string
+      connectionId: string,
+      revision: string
     ): Effect.fn.Return<ConnectionCredentials, AnalyticsProviderError> {
       const rows = yield* sql<{
         platform: string;
@@ -233,8 +241,8 @@ export const LiveInsightsProviderLive = Layer.effect(
         accessToken: string;
         cipherVersion: "v1";
       }>`SELECT platform, profile_id, access_token, cipher_version
-          FROM active_connections WHERE id = ${connectionId}
-            AND workspace_id = ${workspaceId}`.pipe(
+          FROM connections WHERE id = ${connectionId} AND disconnected_at IS NULL
+            AND workspace_id = ${workspaceId} AND xmin::text=${revision}`.pipe(
         Effect.mapError(() =>
           providerError("Unable to load the insights connection", true)
         )
@@ -243,7 +251,7 @@ export const LiveInsightsProviderLive = Layer.effect(
       if (!row) {
         return yield* providerError("Insights connection was not found", false);
       }
-      if (row.platform !== "INSTAGRAM") {
+      if (row.platform !== "INSTAGRAM" && row.platform !== "YOUTUBE") {
         return yield* providerError(
           `Live insights are not supported for ${row.platform}`,
           false
@@ -259,7 +267,7 @@ export const LiveInsightsProviderLive = Layer.effect(
             providerError("Unable to decrypt the insights credential", false)
           )
         );
-      return { profileId: row.profileId, accessToken };
+      return { platform: row.platform, profileId: row.profileId, accessToken };
     });
 
     const fetchPeriod = Effect.fn("LiveInsights.fetchPeriod")(
@@ -268,8 +276,12 @@ export const LiveInsightsProviderLive = Layer.effect(
       ): Effect.fn.Return<typeof InsightPeriod.Type, AnalyticsProviderError> {
         const connection = yield* credentials(
           request.workspaceId,
-          request.connectionId
+          request.connectionId,
+          request.revision
         );
+        if (connection.platform === "YOUTUBE") {
+          return yield* youtubePeriod(connection, request);
+        }
         return yield* instagramPeriod(connection, request);
       }
     );
@@ -283,12 +295,20 @@ export const LiveInsightsProviderLive = Layer.effect(
       > {
         const connection = yield* credentials(
           request.workspaceId,
-          request.connectionId
+          request.connectionId,
+          request.revision
         );
+        if (connection.platform === "YOUTUBE") {
+          return yield* youtubeVideos(connection, request);
+        }
         return yield* recentInstagramMedia(connection, request.limit);
       }
     );
 
-    return LiveInsightsProvider.of({ fetchPeriod, fetchRecentMedia });
+    return LiveInsightsProvider.of({
+      refreshYouTube,
+      fetchPeriod,
+      fetchRecentMedia,
+    });
   })
 );

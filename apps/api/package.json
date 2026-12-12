@@ -19,6 +19,7 @@
     "@delulu/communication-telegram": "workspace:*",
     "@delulu/communication-whatsapp": "workspace:*",
     "@delulu/analytics": "workspace:*",
+    "@delulu/connections": "workspace:*",
     "@delulu/contracts": "workspace:*",
     "@delulu/core": "workspace:*",
     "@delulu/email": "workspace:*",
