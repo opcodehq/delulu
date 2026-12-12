@@ -39,6 +39,7 @@ import { Context, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { AutomationKvNamespace } from "./automation-kv";
 import { LifecycleService } from "./lifecycle";
+import { pendingTransfers } from "./pending-connection-transfer";
 import { type ProductQuotaError, QuotaGuard } from "./quota";
 import { resolveBillingAccount } from "./workspace-billing";
 
@@ -747,6 +748,7 @@ export class ConnectionsService extends Context.Service<
           expiresIn: 600,
         };
       });
+      const pending = pendingTransfers(temporaryStore, cipher);
       const upsertFromOAuth = Effect.fn("ConnectionsService.upsertFromOAuth")(
         function* (
           workspaceId: WorkspaceId,
@@ -790,14 +792,42 @@ export class ConnectionsService extends Context.Service<
                   id: string;
                   workspaceId: string;
                   disconnectedAt: Date | null;
-                }>`SELECT id, workspace_id, disconnected_at FROM connections WHERE platform = ${input.socialType} AND profile_id = ${input.profileId} FOR UPDATE`;
+                  revision: string;
+                }>`SELECT id, workspace_id, disconnected_at,xmin::text AS revision FROM connections WHERE platform = ${input.socialType} AND profile_id = ${input.profileId} FOR UPDATE`;
                 const row = existing[0];
                 if (row) {
                   const sourceWorkspaceId = String(row.workspaceId);
-                  if (
-                    sourceWorkspaceId === workspaceId &&
-                    row.disconnectedAt !== null
-                  ) {
+                  if (sourceWorkspaceId !== workspaceId) {
+                    const transferToken = principal
+                      ? yield* states.mintTransfer({
+                          connectionId: String(row.id),
+                          sourceWorkspaceId,
+                          destinationWorkspaceId: workspaceId,
+                          principal,
+                        })
+                      : undefined;
+                    if (transferToken) {
+                      const { nonce } =
+                        yield* states.verifyTransfer(transferToken);
+                      yield* pending.stage({
+                        nonce,
+                        revision: row.revision,
+                        access: access.ciphertext,
+                        refresh: refresh?.ciphertext ?? null,
+                        expiresIn: input.expiresIn ?? null,
+                        username: input.username ?? null,
+                        displayName: input.fullName ?? null,
+                        metadata: JSON.stringify(metadata),
+                      });
+                    }
+                    return {
+                      status: "transfer_required",
+                      connectionId: String(row.id),
+                      sourceWorkspaceId,
+                      ...(transferToken ? { transferToken } : {}),
+                    } as const;
+                  }
+                  if (row.disconnectedAt !== null) {
                     yield* quota.charge({
                       workspaceId,
                       resource: "socialAccounts",
@@ -808,24 +838,8 @@ export class ConnectionsService extends Context.Service<
             refresh_token = ${refresh?.ciphertext ?? null}, expires_at = ${input.expiresIn ? new Date(input.expiresIn) : null},
             username = ${input.username ?? null}, display_name = ${input.fullName ?? null},
             metadata = ${JSON.stringify(metadata)}::jsonb,
-            disconnected_at = CASE WHEN workspace_id = ${workspaceId} THEN NULL ELSE disconnected_at END
+            disconnected_at = NULL
             WHERE id = ${String(row.id)}`.pipe(Effect.orDie);
-                  if (sourceWorkspaceId !== workspaceId) {
-                    const transferToken = principal
-                      ? yield* states.mintTransfer({
-                          connectionId: String(row.id),
-                          sourceWorkspaceId,
-                          destinationWorkspaceId: workspaceId,
-                          principal,
-                        })
-                      : undefined;
-                    return {
-                      status: "transfer_required",
-                      connectionId: String(row.id),
-                      sourceWorkspaceId,
-                      ...(transferToken ? { transferToken } : {}),
-                    } as const;
-                  }
                   yield* quota.refreshConnections(workspaceId);
                   yield* lifecycle.syncWorkspace({ workspaceId });
                   return { status: "updated" } as const;
@@ -951,6 +965,7 @@ export class ConnectionsService extends Context.Service<
       );
       const confirmTransfer = Effect.fn("ConnectionsService.confirmTransfer")(
         function* (input: {
+          readonly nonce?: string;
           readonly connectionId: string;
           readonly sourceWorkspaceId: WorkspaceId;
           readonly destinationWorkspaceId: WorkspaceId;
@@ -983,7 +998,8 @@ export class ConnectionsService extends Context.Service<
                   workspaceId: string;
                   disconnectedAt: Date | null;
                   accessToken: string;
-                }>`SELECT id,workspace_id,disconnected_at,access_token FROM connections WHERE id=${input.connectionId} FOR UPDATE`;
+                  revision: string;
+                }>`SELECT id,workspace_id,disconnected_at,access_token,xmin::text AS revision FROM connections WHERE id=${input.connectionId} FOR UPDATE`;
                 const row = rows[0];
                 if (
                   row?.workspaceId === input.destinationWorkspaceId &&
@@ -997,7 +1013,11 @@ export class ConnectionsService extends Context.Service<
                     resource: "connection",
                   });
                 }
-                if (!row.accessToken) {
+                // Row changes since authorization invalidate this pending grant, including disconnects.
+                const grant = input.nonce
+                  ? yield* pending.read(input.nonce, row.revision)
+                  : undefined;
+                if (!(grant || row.accessToken)) {
                   return yield* new ConflictError({
                     message:
                       "Connection credentials were cleared. Restart authorization to transfer this account.",
@@ -1014,7 +1034,15 @@ export class ConnectionsService extends Context.Service<
                     idempotencyKey: `connection-transfer:${row.id}:${crypto.randomUUID()}`,
                   });
                 }
-                yield* sql`UPDATE connections SET workspace_id=${input.destinationWorkspaceId},disconnected_at=NULL WHERE id=${row.id}`;
+                if (grant) {
+                  yield* sql`UPDATE connections SET workspace_id=${input.destinationWorkspaceId},disconnected_at=NULL,
+                    access_token=${grant.access},refresh_token=${grant.refresh},cipher_version='v1',
+                    expires_at=${grant.expiresIn ? new Date(grant.expiresIn) : null},
+                    username=${grant.username}, display_name=${grant.displayName},metadata=${grant.metadata}::jsonb
+                    WHERE id=${row.id}`;
+                } else {
+                  yield* sql`UPDATE connections SET workspace_id=${input.destinationWorkspaceId},disconnected_at=NULL WHERE id=${row.id}`;
+                }
                 yield* quota.refreshConnections(input.sourceWorkspaceId);
                 yield* quota.refreshConnections(input.destinationWorkspaceId);
               })
@@ -1044,10 +1072,12 @@ export class ConnectionsService extends Context.Service<
           });
         }
         yield* confirmTransfer({
+          nonce: verified.nonce,
           connectionId: input.connectionId,
           sourceWorkspaceId: verified.sourceWorkspaceId as WorkspaceId,
           destinationWorkspaceId: input.destinationWorkspaceId,
         });
+        yield* pending.discard(verified.nonce);
       });
       const completeFacebook = Effect.fn("ConnectionsService.completeFacebook")(
         function* (input: {
