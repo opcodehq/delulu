@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { type ClientSource, resolveClient } from "../tool-client.js";
+import { type ClientSource, resolveClient } from "../tool-client.ts";
 
 const xOptions = z
   .object({
