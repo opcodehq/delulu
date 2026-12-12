@@ -18,6 +18,7 @@ import { SqlClient } from "effect/sql";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { buildWebHandler } from "../src/app";
 import { makeBaseLayer } from "../src/base-layer";
+import { verifyPythonAccess } from "./python-sdk";
 
 const ISSUER = "http://localhost:8787";
 const DEV_SUB = `clerk_e2e_${crypto.randomUUID()}`;
@@ -1354,6 +1355,11 @@ VALUES(${crypto.randomUUID()},${user.id},'ECHO','active',${crypto.randomUUID()},
     expect(await (await get("/v1/me", token)).json()).toMatchObject({
       personalWorkspace: null,
     });
+    if (process.env.DELULU_TEST_PYTHON_SDK) {
+      expect(await verifyPythonAccess(get, workspaceId, token)).toBe(
+        "verified"
+      );
+    }
   });
   it("admits one actual concurrent API request at the remaining monthly boundary", async () => {
     const sessionToken = `test-token:api-budget-${crypto.randomUUID()}`;
