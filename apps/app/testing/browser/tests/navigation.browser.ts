@@ -426,3 +426,49 @@ test("DM sidebar contains long pasted links and wraps the preview", async ({
     dialog.getByRole("button", { name: "Close", exact: true })
   ).toBeVisible();
 });
+
+test("Farcaster verifies an approved signer and keeps credentials out of URLs", async ({
+  page,
+}) => {
+  await page.goto("/socials");
+  await ready(page, "Connected Accounts");
+  await page
+    .getByRole("button", { name: "Connect Account", exact: true })
+    .first()
+    .click();
+  const dialog = page.getByRole("dialog");
+  await dialog
+    .getByRole("button", {
+      name: "Farcaster Connect an approved Neynar signer",
+    })
+    .click();
+  const key = dialog.getByLabel("Neynar API key");
+  await expect(key).toHaveAttribute("type", "password");
+  await key.fill("rejected-key");
+  await dialog
+    .getByLabel("Signer UUID")
+    .fill("19d0c5fd-9b33-4a48-a0e2-bc7b0555baec");
+  const submit = dialog.getByRole("button", {
+    name: "Connect Farcaster",
+    exact: true,
+  });
+  await submit.click();
+  await expect(dialog.getByRole("alert")).toContainText("Could not connect");
+  expect((await records(page)).map((r) => r.url).join(" ")).not.toContain(
+    "rejected-key"
+  );
+  await key.fill("fixture-key");
+  const navigation = page.waitForEvent(
+    "framenavigated",
+    (frame) => frame === page.mainFrame()
+  );
+  await submit.click();
+  expect((await navigation).url()).toContain("provider=farcaster");
+  await expect(
+    page.getByRole("heading", { name: "Farcaster connected", exact: true })
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await ready(page, "Connected Accounts");
+  await expect(dialog).toHaveCount(0);
+  expect(page.url()).not.toContain("fixture-key");
+});

@@ -43,6 +43,7 @@ export interface ConnectContext {
   state?: string;
   /** Instagram-only: opt-in insights scope (admin feature). */
   includeInsights?: boolean;
+  includeAutomations?: boolean;
   /** Short-lived storage for per-attempt OAuth material such as PKCE. */
   temporaryStore?: ConnectionTemporaryStore;
 }
@@ -63,6 +64,7 @@ export interface ConnectionTemporaryStore {
  * provides Postgres persistence while connections stay framework-independent.
  */
 export interface CallbackContext {
+  includeAutomations?: boolean;
   issuer?: string | null;
   /** Shared runtime cipher for encrypted multi-step selections. */
   tokenCipher?: TokenCipher["Service"];

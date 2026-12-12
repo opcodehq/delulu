@@ -109,6 +109,30 @@ describe("ConnectionStateService", () => {
     expect(result.tamperedReturnTarget._tag).toBe("Failure");
   });
 
+  it("binds automation consent to the signed callback", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const service = yield* ConnectionStateService;
+        const auth = {
+          userId: "user_test" as never,
+          credential: "session",
+          scopes: "full",
+        } as const;
+        const state = yield* service.mint(
+          "workspace_test",
+          auth,
+          undefined,
+          undefined,
+          true
+        );
+        expect((yield* service.verify(state)).includeAutomations).toBe(true);
+        const basic = yield* service.mint("workspace_test", auth);
+        expect(
+          (yield* service.verify(basic)).includeAutomations
+        ).toBeUndefined();
+      }).pipe(Effect.provide(StateLayer))
+    );
+  });
   it("accepts a valid legacy state during the callback rollout", async () => {
     const issuedAt = Math.floor(Date.now() / 1000);
     const value = `workspace_aaaaaaaaaaaa.u:user_aaaaaaaaaaaa.legacy_nonce.${issuedAt}.cli`;

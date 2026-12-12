@@ -117,6 +117,22 @@ test("media uploads declare their exact size and forward the single-write capabi
     "aria-pressed",
     "true"
   );
+  // Watch the entire transition. The outgoing preview can disappear
+  // before Playwright checks the completed upload.
+  const peakControls = await page.evaluateHandle(() => {
+    let peak = 0;
+    const observer = new MutationObserver(() => {
+      peak = Math.max(
+        peak,
+        document.querySelectorAll('button[aria-label="Remove media"]').length
+      );
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      return peak;
+    };
+  });
   const png = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jp1sAAAAASUVORK5CYII=",
     "base64"
@@ -148,6 +164,10 @@ test("media uploads declare their exact size and forward the single-write capabi
   });
   expect(writes[1]!.size).toBe(png.byteLength);
   expect(writes[2]!.payload).toEqual([{ mediaId: "media_123456789012" }]);
+  await expect(
+    page.locator('img[alt="Preview"][src^="data:image/png"]')
+  ).toHaveCount(1);
+  expect(await peakControls.evaluate((read) => read())).toBe(1);
   await expect(
     page.getByRole("button", { name: "Remove media", exact: true })
   ).toBeVisible();

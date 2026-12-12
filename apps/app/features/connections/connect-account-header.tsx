@@ -29,9 +29,11 @@ import {
   useResourceAtom,
 } from "@/shell/state/resources";
 import { useFeatureFlag } from "@/shell/use-feature-flag";
+import { FarcasterConnect } from "./farcaster-connect";
 
 const ALL_SOCIAL_PLATFORMS: SupportedSocialPlatform[] = [
   ...publishingOAuthPlatforms,
+  "FARCASTER",
   "GOOGLE_BUSINESS",
 ];
 
@@ -147,9 +149,13 @@ function ConnectAccountDialogContent() {
           {isAtLimit ? (
             <InlineUpgradePrompt feature="socialAccounts" />
           ) : (
-            platforms.map((platform) => (
-              <ConnectPlatformButton key={platform} platform={platform} />
-            ))
+            platforms.map((platform) =>
+              platform === "FARCASTER" ? (
+                <FarcasterConnect key={platform} />
+              ) : (
+                <ConnectPlatformButton key={platform} platform={platform} />
+              )
+            )
           )}
         </div>
       </DialogContent>
