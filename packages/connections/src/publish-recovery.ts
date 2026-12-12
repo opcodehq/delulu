@@ -1,4 +1,5 @@
 import { isPendingPost } from "./platforms/google-business/checkpoint";
+import { pinterestCheckpoint } from "./platforms/pinterest/checkpoint";
 import { tikTokCheckpoint } from "./platforms/tiktok/checkpoint";
 import type { PublishableSocialType } from "./types";
 
@@ -12,6 +13,9 @@ export function canResumePublish(
   }
   if (platform === "GOOGLE_BUSINESS") {
     return isPendingPost(state);
+  }
+  if (platform === "PINTEREST") {
+    return Boolean(pinterestCheckpoint(state));
   }
   if (platform === "YOUTUBE") {
     return (

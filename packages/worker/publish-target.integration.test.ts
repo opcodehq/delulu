@@ -125,12 +125,12 @@ const seed = (
           VALUES (${mediaId}, ${workspaceId}, 'video.mp4', 'https://example.test/video.mp4', 'video', 'video/mp4', 100, 'ready'),
                  (${thumbnailMediaId}, ${workspaceId}, 'cover.jpg', 'https://example.test/cover.jpg', 'image', 'image/jpeg', 10, 'ready')`;
       }
-      if (pinterest) {
+      if (pinterest && !withThumbnail) {
         yield* sql`INSERT INTO media (id, workspace_id, bucket_key, url, media_type, mime_type, size_bytes, status)
           VALUES (${mediaId}, ${workspaceId}, 'pin.jpg', 'https://example.test/pin.jpg', 'image', 'image/jpeg', 10, 'ready')`;
       }
       yield* sql`INSERT INTO posts (id, workspace_id, status, content, created_by_member_id, source)
-    VALUES (${postId}, ${workspaceId}, 'scheduled', ${JSON.stringify({ groups: [{ id: groupId, isDefault: true, segments: [{ text, ...(pinterest ? { title: "Pin title" } : {}), media: pinterest ? [{ id: mediaId, altText: "A green vase" }] : withThumbnail ? [{ id: mediaId, thumbnailMediaId }] : [] }] }] })}::jsonb, ${memberId}, 'api')`;
+    VALUES (${postId}, ${workspaceId}, 'scheduled', ${JSON.stringify({ groups: [{ id: groupId, isDefault: true, segments: [{ text, ...(pinterest ? { title: "Pin title" } : {}), media: withThumbnail ? [{ id: mediaId, thumbnailMediaId }] : pinterest ? [{ id: mediaId, altText: "A green vase" }] : [] }] }] })}::jsonb, ${memberId}, 'api')`;
       yield* sql`INSERT INTO post_targets (id, post_id, connection_id, group_id, settings, status)
       VALUES (${targetId}, ${postId}, ${connectionId}, ${groupId}, ${JSON.stringify(pinterest ? { platform: "PINTEREST", values: { boardId: "222", boardSectionId: "333", destinationLink: "https://shop.example.test/vase" } } : { platform: "TWITTER", values: {} })}::jsonb, 'pending')`;
       return {
@@ -150,6 +150,65 @@ const seed = (
   );
 
 describe("Durable publish outcomes", () => {
+  it.each([
+    false,
+    true,
+  ])("resumes a video Pin only before create (creating=%s)", async (creating) => {
+    const seeded = await seed("Pin video", true, true);
+    const checkpoint = {
+      pinterestMediaId: "123",
+      pinterestConnectionId: seeded.connectionId,
+      pinterestBoardId: "222",
+      pinterestPolls: 1,
+      ...(creating ? { pinterestCreating: true } : {}),
+    };
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`DELETE FROM post_targets WHERE id = ${seeded.targetId}`;
+        yield* sql`INSERT INTO post_targets
+          (id, post_id, connection_id, group_id, settings, status, attempts, retry_safe, updated_at, provider_state)
+          VALUES (${seeded.targetId}, ${seeded.postId}, ${seeded.connectionId}, ${seeded.groupId},
+            '{"platform":"PINTEREST","values":{"boardId":"222"}}'::jsonb,
+            'publishing', 1, false, now() - interval '1 hour', ${JSON.stringify(checkpoint)}::jsonb)`;
+      }).pipe(Effect.provide(Pg))
+    );
+    let calls = 0;
+    const runner: typeof runPublish = async (platform, ctx) => {
+      calls++;
+      expect(platform).toBe("PINTEREST");
+      expect(ctx.providerState).toEqual(checkpoint);
+      expect(ctx.content.content[0]?.media[0]).toMatchObject({
+        mediaType: "VIDEO",
+        thumbnailBucketUrl: "https://example.test/cover.jpg",
+      });
+      return {
+        status: "PUBLISHED",
+        result: {
+          platformPostId: "777",
+          platformPostUrl: "https://www.pinterest.com/pin/777/",
+          platformId: seeded.connectionId,
+          postId: seeded.postId,
+          postedAt: new Date(),
+        },
+      };
+    };
+    await execute(seeded, runner);
+    await execute(seeded, runner);
+    expect(calls).toBe(creating ? 0 : 1);
+    const [target] = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql`SELECT status, retry_safe, platform_post_id FROM post_targets WHERE id=${seeded.targetId}`;
+      }).pipe(Effect.provide(Pg))
+    );
+    expect(target).toMatchObject(
+      creating
+        ? { status: "failed", retrySafe: false }
+        : { status: "published", platformPostId: "777" }
+    );
+  });
+
   it("delivers the bound Pinterest destination, title and asset alt text to the provider", async () => {
     const seeded = await seed("Pin description", false, true);
     let calls = 0;

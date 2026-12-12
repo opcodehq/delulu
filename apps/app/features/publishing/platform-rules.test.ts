@@ -42,14 +42,14 @@ describe("TikTok composer media modes", () => {
   });
 });
 
-describe("Pinterest image Pin media", () => {
-  it("offers one image and does not advertise an unimplemented video path", () => {
+describe("Pinterest Pin media", () => {
+  it("offers one image or video and prevents adding a second attachment", () => {
     expect(getDynamicMediaLimits(SocialTypes.PINTEREST, [])).toMatchObject({
       maxImages: 1,
-      maxVideos: 0,
+      maxVideos: 1,
       canAddImages: true,
-      canAddVideos: false,
-      acceptedMimeTypes: ["image/*"],
+      canAddVideos: true,
+      acceptedMimeTypes: ["image/*", "video/*"],
     });
     expect(
       getDynamicMediaLimits(SocialTypes.PINTEREST, [{ mediaType: "IMAGE" }])

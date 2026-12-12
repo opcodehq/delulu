@@ -636,8 +636,8 @@ export function getMediaState(
   };
 }
 
-/** Destinations that publish exactly one photo and no video. */
-const SINGLE_PHOTO_PLATFORMS: Partial<
+/** Destinations that publish exactly one attachment. */
+const SINGLE_MEDIA_PLATFORMS: Partial<
   Record<
     SocialType,
     {
@@ -649,10 +649,10 @@ const SINGLE_PHOTO_PLATFORMS: Partial<
   >
 > = {
   [SocialTypes.PINTEREST]: {
-    mimeTypes: ["image/*"],
-    add: "Pinterest: Add one image per Pin",
-    full: "Pinterest: One image per Pin",
-    hint: "Image Pin",
+    mimeTypes: ["image/*", "video/*"],
+    add: "Pinterest: Add one image or video per Pin",
+    full: "Pinterest: One image or video per Pin",
+    hint: "Image or video Pin",
   },
   [SocialTypes.GOOGLE_BUSINESS]: {
     mimeTypes: ["image/jpeg", "image/png"],
@@ -674,21 +674,22 @@ export function getDynamicMediaLimits(
   const platformName = getPlatformDisplayName(socialType);
   const baseMaxImages = PLATFORM_IMAGE_LIMITS[socialType];
 
-  const singlePhoto = SINGLE_PHOTO_PLATFORMS[socialType];
-  if (singlePhoto) {
+  const singleMedia = SINGLE_MEDIA_PLATFORMS[socialType];
+  if (singleMedia) {
+    const supportsVideo = singleMedia.mimeTypes.includes("video/*");
     const canAdd = state.totalCount === 0;
     return {
       maxImages: baseMaxImages,
-      maxVideos: 0,
+      maxVideos: Number(supportsVideo),
       remainingImages: canAdd ? baseMaxImages : 0,
-      remainingVideos: 0,
+      remainingVideos: Number(canAdd && supportsVideo),
       canAddImages: canAdd,
-      canAddVideos: false,
+      canAddVideos: canAdd && supportsVideo,
       canAddDocuments: false,
       canMixTypes: false,
-      acceptedMimeTypes: canAdd ? [...singlePhoto.mimeTypes] : [],
-      instruction: canAdd ? singlePhoto.add : singlePhoto.full,
-      platformHint: singlePhoto.hint,
+      acceptedMimeTypes: canAdd ? [...singleMedia.mimeTypes] : [],
+      instruction: canAdd ? singleMedia.add : singleMedia.full,
+      platformHint: singleMedia.hint,
     };
   }
 
