@@ -1,6 +1,7 @@
 import { canResumeBluesky } from "./platforms/bluesky/checkpoint";
 import { pinterestCheckpoint } from "./platforms/pinterest/checkpoint";
 import { tikTokCheckpoint } from "./platforms/tiktok/checkpoint";
+import { canResumeYouTube } from "./platforms/youtube/checkpoint";
 import type { PublishableSocialType } from "./types";
 
 export function canResumePublish(
@@ -18,10 +19,7 @@ export function canResumePublish(
     return Boolean(pinterestCheckpoint(state));
   }
   if (platform === "YOUTUBE") {
-    return (
-      typeof state.youtubeUploadUrl === "string" &&
-      state.youtubeUploadUrl.trim().length > 0
-    );
+    return canResumeYouTube(state);
   }
   if (platform !== "TIKTOK") {
     return false;

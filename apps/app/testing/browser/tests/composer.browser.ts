@@ -41,6 +41,15 @@ test("composer explains what each channel needs before publishing", async ({
   await expect(page.getByRole("combobox", { name: "Visibility" })).toHaveText(
     "Public"
   );
+  const disclosure = page.getByRole("switch", {
+    name: "Altered or synthetic content",
+  });
+  await expect(disclosure).not.toBeChecked();
+  await disclosure.click();
+  await expect(disclosure).toBeChecked();
+  await page.keyboard.press("Escape");
+  await settings.getByRole("button", { name: "Swaraj Human options" }).click();
+  await expect(disclosure).toBeChecked();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("combobox", { name: "Visibility" })).toBeHidden();
   const sheet = page.getByRole("dialog", { name: "Post settings" });
