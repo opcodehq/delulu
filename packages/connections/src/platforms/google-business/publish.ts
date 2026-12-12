@@ -26,20 +26,15 @@ import type {
   PostResult,
   PublishContext,
 } from "../../types";
+import { LocalPostName, MAX_STATUS_POLLS, PendingPost } from "./checkpoint";
 import { LOCAL_POSTS_API, MAX_IMAGES, PROVIDER } from "./constants";
 
-const MAX_STATUS_POLLS = 12;
 const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_PROVIDER_MESSAGE = 300;
 const ACCOUNT_NAME = /^accounts\/[A-Za-z0-9_-]+$/;
 const LOCATION_NAME = /^locations\/[A-Za-z0-9_-]+$/;
 const FALLBACK_POST_URL = "https://business.google.com/";
 
-const LocalPostName = Schema.String.check(
-  Schema.isPattern(
-    /^accounts\/[A-Za-z0-9_-]+\/locations\/[A-Za-z0-9_-]+\/localPosts\/[A-Za-z0-9_-]+$/
-  )
-);
 const LocalPostResponse = Schema.Struct({
   name: LocalPostName,
   searchUrl: Schema.optional(Schema.String),
@@ -183,14 +178,6 @@ const settingsFor = (
     )
   );
 };
-
-const PendingPost = Schema.Struct({
-  googleBusinessPost: LocalPostName,
-  googleBusinessPolls: Schema.Number.check(
-    Schema.isInt(),
-    Schema.isBetween({ minimum: 0, maximum: MAX_STATUS_POLLS })
-  ),
-});
 
 const saveProgress = (ctx: PublishContext, state: Record<string, unknown>) => {
   const persist = ctx.persistProviderState;

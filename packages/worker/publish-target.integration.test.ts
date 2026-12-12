@@ -888,6 +888,37 @@ describe("Google Business Profile through the publish pipeline", () => {
     );
   });
 
+  it("checks a saved processing receipt after a crash before the worker released its lease", async () => {
+    const seeded = await seedLocation();
+    const name = `accounts/987/${seeded.location}/localPosts/555`;
+    const state = { googleBusinessPost: name, googleBusinessPolls: 1 };
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`DELETE FROM post_targets WHERE id = ${seeded.targetId}`;
+        yield* sql`INSERT INTO post_targets
+          (id, post_id, connection_id, group_id, settings, status, attempts, retry_safe, updated_at, provider_state)
+          VALUES (${seeded.targetId}, ${seeded.postId}, ${seeded.connectionId}, ${seeded.groupId},
+            ${JSON.stringify(offer)}::jsonb, 'publishing', 1, false, now() - interval '1 hour', ${JSON.stringify(state)}::jsonb)`;
+      }).pipe(Effect.provide(Pg))
+    );
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ name, state: "LIVE" }));
+    vi.stubGlobal("fetch", fetcher);
+    await execute(seeded, runPublish);
+    await execute(seeded, runPublish);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(fetcher).toHaveBeenCalledWith(
+      `https://mybusiness.googleapis.com/v4/${name}`,
+      expect.objectContaining({ method: "GET" })
+    );
+    expect(await readTarget(seeded.targetId)).toMatchObject({
+      status: "published",
+      platformPostId: name,
+    });
+  });
+
   it("records a definite provider rejection as retry-safe", async () => {
     const seeded = await seedLocation();
     vi.stubGlobal(
