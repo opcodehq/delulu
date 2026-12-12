@@ -341,13 +341,25 @@ const clip = {
   url: "https://cdn.test/movie.mp4",
   durationSeconds: 60,
 } as const;
+const listedStory = {
+  media_id: "123",
+  media_type: "photo",
+  post_id: "456",
+  status: "PUBLISHED",
+  url: "https://facebook.com/stories/456?tracking=private#fragment",
+};
 it("publishes a fresh unpublished photo as a Story only and retains the Story post ID", async () => {
   const post = vi
     .spyOn(axios, "post")
     .mockResolvedValueOnce({ data: { id: "123" } })
     .mockResolvedValueOnce({ data: { success: true, post_id: 456 } });
   const save = vi.fn(async (_state: Record<string, unknown>) => undefined);
+  const get = vi
+    .spyOn(axios, "get")
+    .mockResolvedValueOnce({ data: { data: [listedStory] } });
   const result = await Effect.runPromise(story(photo, {}, save));
+  expect(result.platformPostUrl).toBe("https://facebook.com/stories/456");
+  expect(get).toHaveBeenCalledTimes(1);
   expect(result.platformPostId).toBe("456");
   expect(
     post.mock.calls.map(([url]) => new URL(url).pathname.split("/").at(-1))
@@ -366,6 +378,37 @@ it("publishes a fresh unpublished photo as a Story only and retains the Story po
     facebookStoryType: "photo",
     facebookPolls: 0,
   });
+});
+it.each([
+  ["unavailable listing", undefined],
+  ["delayed visibility", []],
+  ["another post", [{ ...listedStory, post_id: "999" }]],
+  ["duplicate matches", [listedStory, listedStory]],
+  [
+    "unrelated host",
+    [{ ...listedStory, url: "https://example.org/stories/456" }],
+  ],
+  [
+    "non-story path",
+    [{ ...listedStory, url: "https://facebook.com/stories/redirect" }],
+  ],
+] as const)("keeps a confirmed Story without a link on %s", async (_, rows) => {
+  const post = vi
+    .spyOn(axios, "post")
+    .mockResolvedValueOnce({ data: { id: "123" } })
+    .mockResolvedValueOnce({ data: { success: true, post_id: 456 } });
+  const get = vi.spyOn(axios, "get");
+  if (rows) {
+    get.mockResolvedValueOnce({ data: { data: rows } });
+  } else {
+    get.mockRejectedValueOnce(new Error("timeout"));
+  }
+  expect(await Effect.runPromise(story(photo))).toMatchObject({
+    platformPostId: "456",
+    platformPostUrl: "",
+  });
+  expect(post).toHaveBeenCalledTimes(2);
+  expect(get).toHaveBeenCalledTimes(1);
 });
 it("resumes a lost video Story receipt by matching its exact media on the original Page", async () => {
   const post = vi

@@ -38,6 +38,8 @@ interface Story {
   url?: unknown;
 }
 
+const storyPath = /^\/stories\/[1-9][0-9]*\/?$/;
+
 // Only use a provider permalink when it points at a Facebook Story.
 function permalink(value: unknown) {
   const url = typeof value === "string" ? URL.parse(value) : null;
@@ -45,7 +47,7 @@ function permalink(value: unknown) {
     ["https://www.facebook.com", "https://facebook.com"].includes(url.origin) &&
     !url.username &&
     !url.password &&
-    url.pathname.startsWith("/stories/")
+    storyPath.test(url.pathname)
     ? url.origin + url.pathname
     : "";
 }
@@ -53,7 +55,8 @@ function permalink(value: unknown) {
 const lookup = Effect.fnUntraced(function* (
   profile: FacebookProfile,
   mediaId: string,
-  kind: string
+  kind: string,
+  timeout?: number
 ) {
   const rows = yield* Effect.tryPromise({
     try: async () => {
@@ -61,6 +64,7 @@ const lookup = Effect.fnUntraced(function* (
         graph(profile.profileId + "/stories"),
         {
           ...graphOptions(profile),
+          ...(timeout ? { timeout } : {}),
           params: {
             fields: "post_id,media_id,media_type,status,url",
             limit: 100,
@@ -191,5 +195,13 @@ export const publishStory = Effect.fnUntraced(function* (
   if (!platformPostId) {
     return yield* defer(mediaId, 1);
   }
-  return { platformPostId, platformPostUrl: "" };
+  // Bound optional link discovery. A listing failure cannot undo a confirmed publish.
+  const listed = yield* lookup(profile, mediaId, kind, 2000).pipe(
+    Effect.catch(() => Effect.succeed(undefined))
+  );
+  return {
+    platformPostId,
+    platformPostUrl:
+      listed?.platformPostId === platformPostId ? listed.platformPostUrl : "",
+  };
 });
