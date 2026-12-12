@@ -8,16 +8,17 @@ import {
   PostRevisionId,
   PostTargetId,
 } from "@delulu/core";
-import { IdentityService } from "@delulu/services";
-import { Effect } from "effect";
+import { IdentityService, JobIntent } from "@delulu/services";
+import { Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AppServices } from "../src/app";
-import { makeBaseLayer } from "../src/base-layer";
+import { makeBaseLayer, makePgLayer } from "../src/base-layer";
 import type { Env } from "../src/env";
-import { failJob } from "../src/execute-job";
+import { executeJob, failJob } from "../src/execute-job";
+import { makeJobRuntime } from "../src/job-runtime";
 
-const base = makeBaseLayer({
+const env = {
   DATABASE_URL:
     process.env.DATABASE_URL ??
     "postgres://delulu:delulu@localhost:5432/delulu",
@@ -30,7 +31,8 @@ const base = makeBaseLayer({
     idFromName: (key: string) => key,
     get: () => ({ fetch: async () => new Response(null, { status: 204 }) }),
   },
-} as unknown as Env);
+} as unknown as Env;
+const base = makeBaseLayer(env);
 const run = <A, E>(effect: Effect.Effect<A, E, AppServices>) =>
   Effect.runPromise(effect.pipe(Effect.provide(base)));
 
@@ -94,6 +96,164 @@ describe("exhausted publish jobs", () => {
     return { ...seeded, job, readState };
   };
 
+  const webhooks = (workspaceIds: string[], reject = false) => {
+    const intents: JobIntent[] = [];
+    const layer = makeBaseLayer({
+      ...env,
+      DELULU_WEBHOOK_WORKSPACES: workspaceIds.join(","),
+      DELULU_WEBHOOK_SVIX_TOKEN: "testsk_fixture.eu.example",
+      JOBS: {
+        idFromName: (key: string) => key,
+        get: () => ({
+          fetch: async (request: Request) => {
+            intents.push(
+              Schema.decodeUnknownSync(JobIntent)(await request.json())
+            );
+            return new Response(null, { status: reject ? 503 : 204 });
+          },
+        }),
+      },
+    });
+    return { intents, layer };
+  };
+  const scheduler = makeJobRuntime(
+    () => makePgLayer(env),
+    async () => null,
+    async () => undefined
+  );
+
+  it("rolls back a terminal status if the scheduler cannot acknowledge its event", async () => {
+    const seeded = await setup();
+    const { intents, layer } = webhooks([seeded.workspaceId], true);
+    await expect(
+      failJob(seeded.job(seeded.activeTargetId), "Failed", layer)
+    ).rejects.toThrow();
+    expect(intents).toHaveLength(1);
+    expect(await scheduler.receipt(intents[0]!)).toBe("aborted");
+    expect(await seeded.readState()).toMatchObject({
+      post: "publishing",
+      active: "publishing",
+    });
+  });
+
+  it("keeps unregistered workspaces out of the webhook queue", async () => {
+    const seeded = await setup();
+    const { intents, layer } = webhooks([]);
+    await failJob(seeded.job(seeded.activeTargetId), "Failed", layer);
+    expect(intents).toHaveLength(0);
+    expect(await seeded.readState()).toMatchObject({ post: "failed" });
+  });
+
+  it("delivers a single committed event, retries with a stable identity and verifies conflicts", async () => {
+    const seeded = await setup();
+    const other = await setup();
+    const { intents, layer } = webhooks([
+      seeded.workspaceId,
+      other.workspaceId,
+    ]);
+    const job = seeded.job(seeded.activeTargetId);
+    await failJob(job, "PRIVATE FAILURE DETAIL", layer);
+    await failJob(job, "Repeated", layer);
+    expect(intents).toHaveLength(1);
+    const intent = intents[0]!;
+    expect(await scheduler.receipt(intent)).toBe("committed");
+    await scheduler.removeReceipt(intent.receiptId);
+    const delivery = intent.job!;
+    expect(delivery.payload).toMatchObject({
+      _tag: "DeliverPostCompletion",
+      postId: seeded.postId,
+      status: "failed",
+      published: 0,
+      failed: 1,
+    });
+    for (const sensitive of ["PRIVATE", "testsk_", "Hello"]) {
+      expect(JSON.stringify(intent)).not.toContain(sensitive);
+    }
+    const eventId = "evt_" + delivery.id;
+    const receipt = { eventId, eventType: "post.completed", id: "msg_fixture" };
+    const send = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValue(new Error("Unexpected request"));
+    try {
+      await executeJob({ ...delivery, workspaceId: other.workspaceId }, layer);
+      await executeJob(delivery, base);
+      expect(send).not.toHaveBeenCalled();
+      send
+        .mockResolvedValueOnce(new Response(null, { status: 500 }))
+        .mockRejectedValueOnce(new Error("lost reply"))
+        .mockResolvedValueOnce(new Response(null, { status: 409 }))
+        .mockResolvedValueOnce(Response.json({ ...receipt, eventId: "wrong" }))
+        .mockResolvedValueOnce(new Response(null, { status: 409 }))
+        .mockResolvedValueOnce(
+          Response.json({
+            ...receipt,
+            payload: { workspaceId: other.workspaceId },
+          })
+        )
+        .mockResolvedValueOnce(new Response(null, { status: 409 }))
+        .mockImplementationOnce(async () =>
+          Response.json({
+            ...receipt,
+            payload: JSON.parse(String(send.mock.calls[0]![1]!.body)).payload,
+          })
+        )
+        .mockResolvedValueOnce(Response.json(receipt, { status: 202 }));
+      for (let i = 0; i < 4; i++) {
+        await expect(executeJob(delivery, layer)).rejects.toThrow(
+          "not confirmed"
+        );
+      }
+      expect(await executeJob(delivery, layer)).toBeNull();
+      expect(await executeJob(delivery, layer)).toBeNull();
+      const url =
+        "https://api.eu.svix.com/api/v1/app/" + seeded.workspaceId + "/msg";
+      const first = send.mock.calls[0]![1]!;
+      expect(first).toMatchObject({
+        method: "POST",
+        redirect: "error",
+        headers: {
+          "idempotency-key": eventId,
+          authorization: "Bearer testsk_fixture.eu.example",
+        },
+      });
+      expect(JSON.parse(String(first.body))).toEqual({
+        eventId,
+        eventType: "post.completed",
+        payload: {
+          id: eventId,
+          type: "post.completed",
+          workspaceId: seeded.workspaceId,
+          version: 1,
+          occurredAt: expect.any(String),
+          data: {
+            postId: seeded.postId,
+            revisionId: expect.any(String),
+            status: "failed",
+            published: 0,
+            failed: 1,
+          },
+        },
+      });
+      for (const index of [0, 1, 2, 4, 6, 8]) {
+        expect(send.mock.calls[index]![0]).toBe(url);
+        expect(send.mock.calls[index]![1]?.body).toBe(first.body);
+      }
+      expect(send.mock.calls[7]![0]).toBe(
+        url + "/" + eventId + "?with_content=true"
+      );
+      await run(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`UPDATE posts SET deleted_at=now() WHERE id=${seeded.postId}`;
+        })
+      );
+      await executeJob(delivery, layer);
+      expect(send).toHaveBeenCalledTimes(9);
+    } finally {
+      send.mockRestore();
+    }
+  });
+
   it.each([
     "another workspace",
     "unselected revision",
@@ -130,6 +290,47 @@ describe("exhausted publish jobs", () => {
     expect(await seeded.readState()).toEqual(before);
   });
 
+  it("waits for the last target before emitting a partial result", async () => {
+    const seeded = await setup();
+    const { intents, layer } = webhooks([seeded.workspaceId]);
+    await run(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE post_targets SET superseded_at = NULL WHERE id = ${seeded.supersededTargetId}`;
+      })
+    );
+    await failJob(seeded.job(seeded.activeTargetId), "Exhausted", layer);
+    expect(intents).toHaveLength(0);
+    expect(await seeded.readState()).toMatchObject({ post: "scheduled" });
+    await run(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const receipt = {
+          executionOutcome: {
+            status: "PUBLISHED",
+            result: {
+              platformPostId: "partial",
+              platformPostUrl: "https://example.test/partial",
+            },
+          },
+        };
+        yield* sql`UPDATE post_targets SET provider_state = ${JSON.stringify(receipt)}::jsonb WHERE id = ${seeded.supersededTargetId}`;
+      })
+    );
+    await failJob(
+      seeded.job(seeded.supersededTargetId),
+      "Lost acknowledgment",
+      layer
+    );
+    expect(intents).toHaveLength(1);
+    expect(intents[0]?.job?.payload).toMatchObject({
+      status: "partially_failed",
+      published: 1,
+      failed: 1,
+    });
+    await scheduler.removeReceipt(intents[0]!.receiptId);
+  });
+
   it("reconciles an acknowledged publication once across concurrent failure callbacks", async () => {
     const seeded = await setup();
     const receipt = {
@@ -151,10 +352,18 @@ describe("exhausted publish jobs", () => {
       })
     );
     const active = seeded.job(seeded.activeTargetId);
+    const { intents, layer } = webhooks([seeded.workspaceId]);
     await Promise.all([
-      failJob(active, "Attempts exhausted", base),
-      failJob(active, "Attempts exhausted", base),
+      failJob(active, "Attempts exhausted", layer),
+      failJob(active, "Attempts exhausted", layer),
     ]);
+    expect(intents).toHaveLength(1);
+    expect(intents[0]?.job?.payload).toMatchObject({
+      status: "published",
+      published: 1,
+      failed: 0,
+    });
+    await scheduler.removeReceipt(intents[0]!.receiptId);
     expect(await seeded.readState()).toEqual({
       post: "published",
       active: "published",

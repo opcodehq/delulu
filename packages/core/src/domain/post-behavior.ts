@@ -84,6 +84,9 @@ export const rollupPostStatus = (
   ) {
     return "published";
   }
+  if (statuses.includes("pending")) {
+    return "scheduled";
+  }
   const published = statuses.some((status) => status === "published");
   const failed = statuses.some((status) => status === "failed");
   if (published && failed) {

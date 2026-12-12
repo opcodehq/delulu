@@ -6,7 +6,11 @@ import {
   canResumePublish,
   runPublish,
 } from "@delulu/connections/worker";
-import { rollupPostStatus, type TokenCipher } from "@delulu/core";
+import {
+  PostCompletion,
+  rollupPostStatus,
+  type TokenCipher,
+} from "@delulu/core";
 import type {
   ProviderSetting,
   SocialPublishInputType,
@@ -19,9 +23,10 @@ import {
   EntitlementPolicy,
   JobService,
   lockBillingAccount,
+  WorkspaceWebhookConfig,
   workspaceSubscriptionActive,
 } from "@delulu/services";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { resolveMediaUrls } from "./resolve-media-urls";
 
@@ -74,9 +79,48 @@ const updatePostStatus = Effect.fnUntraced(function* (
     status: "pending" | "publishing" | "published" | "failed";
   }>`SELECT status FROM post_targets WHERE post_id = ${postId} AND revision_id = ${revisionId} AND superseded_at IS NULL`;
   const status = rollupPostStatus(statuses.map((entry) => entry.status));
-  yield* sql`UPDATE posts SET status = ${status}::post_status,
+  const updated = yield* sql<{
+    workspaceId: string;
+  }>`UPDATE posts SET status = ${status}::post_status,
           published_at = CASE WHEN ${status} IN ('published', 'partially_failed') THEN COALESCE(published_at, now()) ELSE published_at END
-          WHERE id = ${postId}`;
+          WHERE id = ${postId} AND selected_revision_id = ${revisionId} AND deleted_at IS NULL
+          AND status IS DISTINCT FROM ${status}::post_status RETURNING workspace_id`;
+  const workspaceId = updated[0]?.workspaceId;
+  if (
+    !(
+      workspaceId &&
+      (status === "published" ||
+        status === "partially_failed" ||
+        status === "failed")
+    )
+  ) {
+    return;
+  }
+  const config = yield* WorkspaceWebhookConfig;
+  if (!config.workspaceIds.has(workspaceId)) {
+    return;
+  }
+  const published = statuses.filter(
+    (entry) => entry.status === "published"
+  ).length;
+  const now = new Date();
+  // Preparing this intent inside the post transaction makes rollback invisible
+  // to the dispatcher. A later explicit retry can produce a new completion.
+  yield* (yield* JobService).enqueue({
+    workspaceId,
+    payload: Schema.decodeUnknownSync(PostCompletion)({
+      _tag: "DeliverPostCompletion",
+      postId,
+      revisionId,
+      status,
+      published,
+      failed: statuses.length - published,
+      occurredAt: now.toISOString(),
+    }),
+    idempotencyKey: `post-completed:${workspaceId}:${crypto.randomUUID()}`,
+    runAt: now,
+    maxAttempts: 12,
+  });
 });
 
 const savedPublication = (row: Record<string, unknown>) =>

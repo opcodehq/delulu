@@ -6,6 +6,7 @@ import {
   CancellationService,
   ClerkAdminService,
   type DurableJob,
+  deliverPostCompletion,
   JobService,
   LifecycleService,
   lockBillingAccount,
@@ -35,6 +36,12 @@ export const executeJob = (
     const sql = yield* SqlClient.SqlClient;
     const clerk = yield* ClerkAdminService;
     switch (job.payload._tag) {
+      case "DeliverPostCompletion":
+        return yield* deliverPostCompletion(
+          job.id,
+          job.workspaceId,
+          job.payload
+        );
       case "RecoverMediaUpload":
         return yield* (yield* MediaService).cleanupUpload(
           job.workspaceId,

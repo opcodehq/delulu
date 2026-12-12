@@ -70,6 +70,7 @@ import {
   WordPressOAuthConfig,
   WorkspaceAccessService,
   WorkspaceFileService,
+  WorkspaceWebhookConfig,
 } from "@delulu/services";
 import { PgClient } from "@effect/sql-pg";
 import { String as EffectString, Layer, Redacted } from "effect";
@@ -396,6 +397,17 @@ export const makeBaseLayer = (
     Config,
     Authorization,
     Jobs,
+    Layer.succeed(WorkspaceWebhookConfig, {
+      workspaceIds: new Set(
+        (env.DELULU_WEBHOOK_WORKSPACES ?? "")
+          .split(",")
+          .map((id) => id.trim())
+          .filter(Boolean)
+      ),
+      token: env.DELULU_WEBHOOK_SVIX_TOKEN
+        ? Redacted.make(env.DELULU_WEBHOOK_SVIX_TOKEN)
+        : undefined,
+    }),
     ClerkAdmin,
     ClerkAdminConfig,
     ConnectionState,

@@ -1,8 +1,20 @@
 import { Schema } from "effect";
-import { MediaId, PostTargetId } from "../kernel/ids";
+import { MediaId, PostId, PostRevisionId, PostTargetId } from "../kernel/ids";
 import { domainErrorFields } from "./shared";
 
+export const PostCompletion = Schema.Struct({
+  _tag: Schema.Literal("DeliverPostCompletion"),
+  postId: PostId,
+  revisionId: PostRevisionId,
+  status: Schema.Literals(["published", "partially_failed", "failed"]),
+  published: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  failed: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  occurredAt: Schema.String,
+});
+export type PostCompletion = typeof PostCompletion.Type;
+
 export const JobPayload = Schema.Union([
+  PostCompletion,
   Schema.Struct({
     _tag: Schema.Literal("RecoverMediaUpload"),
     mediaId: MediaId,

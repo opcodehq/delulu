@@ -23,6 +23,7 @@ import {
   DeploymentConfig,
   EntitlementPolicy,
   JobService,
+  WorkspaceWebhookConfig,
 } from "@delulu/services";
 import { PgClient } from "@effect/sql-pg";
 import axios from "axios";
@@ -34,7 +35,8 @@ import { publishTarget } from "./publish-target";
 const followups: unknown[] = [];
 const execute = (
   seeded: { jobId: string; targetId: PostTargetId; workspaceId: string },
-  runner: typeof runPublish
+  runner: typeof runPublish,
+  enableWebhooks = false
 ) =>
   publishTarget(
     {
@@ -46,6 +48,10 @@ const execute = (
     },
     Layer.mergeAll(
       Pg,
+      Layer.succeed(WorkspaceWebhookConfig, {
+        workspaceIds: new Set(enableWebhooks ? [seeded.workspaceId] : []),
+        token: undefined,
+      }),
       EntitlementPolicy.layer.pipe(
         Layer.provide(
           DeploymentConfig.layer({
@@ -479,12 +485,21 @@ describe("Durable publish outcomes", () => {
         },
       };
     };
-    const body = JSON.stringify({
-      jobId: seeded.jobId,
-      targetId: seeded.targetId,
-    });
-    await execute(seeded, publish);
-    await execute(seeded, publish);
+    const before = followups.length;
+    await execute(seeded, publish, true);
+    await execute(seeded, publish, true);
+    expect(followups.slice(before)).toMatchObject([
+      {
+        workspaceId: seeded.workspaceId,
+        payload: {
+          _tag: "DeliverPostCompletion",
+          postId: seeded.postId,
+          status: "published",
+          published: 1,
+          failed: 0,
+        },
+      },
+    ]);
     const state = await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
