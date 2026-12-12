@@ -18,7 +18,8 @@ export { DEFAULT_GOOGLE_BUSINESS_SETTINGS } from "../google-business";
 /**
  * Default settings for TikTok platform
  * - Public visibility (note: actual privacy will be set based on creator's available options)
- * - All interactions enabled (comments, duet, stitch)
+ * - No interaction enabled: TikTok's publishing guidelines require comments,
+ *   Duet and Stitch to be turned on explicitly by the creator
  * - No commercial content disclosure
  *
  * IMPORTANT: The privacy field should be overridden with the first available option
@@ -26,9 +27,9 @@ export { DEFAULT_GOOGLE_BUSINESS_SETTINGS } from "../google-business";
  */
 export const DEFAULT_TIKTOK_SETTINGS: TikTokSettings = {
   privacy: tikTokPrivacyLevels.PUBLIC_TO_EVERYONE,
-  allowComments: true,
-  allowDuet: true,
-  allowStitch: true,
+  allowComments: false,
+  allowDuet: false,
+  allowStitch: false,
   promotionContent: promotionContentTypes.NONE,
 };
 

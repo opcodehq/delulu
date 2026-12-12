@@ -11,6 +11,10 @@
     "./worker": {
       "import": "./src/worker-entry.ts",
       "types": "./src/worker-entry.ts"
+    },
+    "./catalog": {
+      "import": "./src/catalog.ts",
+      "types": "./src/catalog.ts"
     }
   },
   "scripts": {

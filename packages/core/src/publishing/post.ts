@@ -279,6 +279,8 @@ export const tikTokSettingsSchema = z
     allowDuet: z.boolean().default(true),
     allowStitch: z.boolean().default(true),
     promotionContent: z.enum(promotionContentValues).default("NONE"),
+    /** Label the post as AI-generated content (`is_aigc`). */
+    isAigc: z.boolean().optional(),
   })
   .refine(
     (data) => {
