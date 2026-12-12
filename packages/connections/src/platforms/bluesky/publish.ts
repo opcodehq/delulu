@@ -1,7 +1,7 @@
-import axios from "axios";
 import { Effect } from "effect";
 import {
   ambiguousPublish,
+  apiError,
   fromUnknownCreate,
   invalidMedia,
   profileNotFound,
@@ -11,10 +11,11 @@ import { publishSegments } from "../../segment-checkpoints";
 import { ConnectionStore } from "../../services/connection-store";
 import type { PlatformPublisher } from "../../types";
 import { type BlueskyReceipt, isBlueskyReceipt, validDid } from "./checkpoint";
-import { BLUESKY_HOST, PROVIDER } from "./constants";
+import { PROVIDER } from "./constants";
 import { postFacets } from "./facets";
 import { mediaEmbed } from "./media";
 import { blueskyRules } from "./rules";
+import { openSession } from "./transport";
 
 export const blueskyPublisher: PlatformPublisher = {
   id: "BLUESKY",
@@ -60,6 +61,12 @@ export const blueskyPublisher: PlatformPublisher = {
       ) {
         return yield* ambiguousPublish(PROVIDER);
       }
+      const session = yield* openSession(
+        store,
+        ctx.socialProviderId,
+        did,
+        token
+      );
       const receipts = yield* publishSegments({
         provider: PROVIDER,
         segments,
@@ -72,7 +79,7 @@ export const blueskyPublisher: PlatformPublisher = {
         publish: (segment, previous) =>
           Effect.gen(function* () {
             const facets = yield* postFacets(segment.text);
-            const embed = yield* mediaEmbed(segment.media, token);
+            const embed = yield* mediaEmbed(segment.media, session);
             const record = {
               $type: "app.bsky.feed.post",
               text: segment.text,
@@ -94,17 +101,27 @@ export const blueskyPublisher: PlatformPublisher = {
                 catch: () => ambiguousPublish(PROVIDER),
               });
             }
-            const { data } = yield* Effect.tryPromise({
-              try: () =>
-                axios.post<unknown>(
-                  `${BLUESKY_HOST}/xrpc/com.atproto.repo.createRecord`,
-                  { repo: did, collection: "app.bsky.feed.post", record },
+            const data = yield* Effect.tryPromise({
+              try: async () => {
+                const response = await session.fetchHandler(
+                  "/xrpc/com.atproto.repo.createRecord",
                   {
-                    headers: { Authorization: `Bearer ${token}` },
-                    timeout: 30_000,
-                    maxRedirects: 0,
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({
+                      repo: did,
+                      collection: "app.bsky.feed.post",
+                      record,
+                    }),
+                    signal: AbortSignal.timeout(30_000),
                   }
-                ),
+                );
+                if (!response.ok) {
+                  await response.body?.cancel();
+                  throw apiError(PROVIDER, response.status);
+                }
+                return response.json();
+              },
               catch: (error) => fromUnknownCreate(PROVIDER, error),
             });
             if (!isBlueskyReceipt(data, did)) {
