@@ -208,6 +208,9 @@ importers:
       '@delulu/observability':
         specifier: workspace:*
         version: link:../../packages/observability
+      '@delulu/payments':
+        specifier: workspace:*
+        version: link:../../packages/payments
       '@delulu/security':
         specifier: workspace:*
         version: link:../../packages/security
