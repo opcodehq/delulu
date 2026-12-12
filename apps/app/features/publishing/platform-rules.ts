@@ -630,18 +630,18 @@ export function getDynamicMediaLimits(
     const canAdd = state.totalCount === 0;
     return {
       maxImages: baseMaxImages,
-      maxVideos: 0,
+      maxVideos: 1,
       remainingImages: canAdd ? baseMaxImages : 0,
-      remainingVideos: 0,
+      remainingVideos: canAdd ? 1 : 0,
       canAddImages: canAdd,
-      canAddVideos: false,
+      canAddVideos: canAdd,
       canAddDocuments: false,
       canMixTypes: false,
-      acceptedMimeTypes: canAdd ? ["image/*"] : [],
+      acceptedMimeTypes: canAdd ? ["image/*", "video/*"] : [],
       instruction: canAdd
-        ? "Pinterest: Add one image per Pin"
-        : "Pinterest: One image per Pin",
-      platformHint: "Image Pin",
+        ? "Pinterest: Add one image or video per Pin"
+        : "Pinterest: One image or video per Pin",
+      platformHint: "Image or video Pin",
     };
   }
 

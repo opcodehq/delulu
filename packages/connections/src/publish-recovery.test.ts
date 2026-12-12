@@ -67,3 +67,27 @@ it("only resumes confirmed Bluesky records between creates", () => {
     );
   }
 });
+
+it("only resumes a Pinterest media check before the create boundary", () => {
+  const state = {
+    pinterestMediaId: "123",
+    pinterestConnectionId: "connection",
+    pinterestBoardId: "222",
+    pinterestPolls: 1,
+  };
+  for (const reason of ["retryable-error", "expired-lease"] as const) {
+    expect(canResumePublish("PINTEREST", state, reason)).toBe(true);
+    for (const invalid of [
+      { pinterestCreating: true },
+      { pinterestCreating: false },
+      { pinterestPolls: 30 },
+      { pinterestMediaId: "../" },
+      { pinterestConnectionId: "" },
+      { pinterestBoardId: "other" },
+    ]) {
+      expect(
+        canResumePublish("PINTEREST", { ...state, ...invalid }, reason)
+      ).toBe(false);
+    }
+  }
+});
