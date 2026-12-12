@@ -1,0 +1,77 @@
+# Integration delivery queue
+
+Planning snapshot for 2026-12-12 at main `77e67a55`. This is a work plan. A registered publisher, passing fixture or open PR alone cannot establish production availability.
+
+The release test is that a developer can onboard a client, connect a destination, upload media, schedule an approved revision, recover its receipt, retrieve metrics and manage an explicitly authorized campaign. The same project can offer that journey under its own brand. Preserve existing individual workspaces.
+
+## 0. Finish the open work
+
+Capture current branch heads, review threads and required checks again before acting. Preserve the original integration workspace if located. Capture its tracked changes and untracked source privately, exclude credentials and data, and verify a clean restore against its base `030bc193`. Compare recovered files with main and every open branch. The handoff alone cannot reconstruct the code. If recovery fails, record missing deliverables, continue independent PRs and rebuild only verified gaps.
+
+| PR at planning time | Required outcome |
+| --- | --- |
+| [270](https://github.com/opcodehq/delulu/pull/270) · conflicting browser fixtures | Compare the date, sharing and origin checks against main. Port any missing assertion. Close as superseded with evidence if already covered. |
+| [290](https://github.com/opcodehq/delulu/pull/290) · migration guard | Test duplicate IDs and wrong applied names before schema work, concurrent runners, normal upgrades and older binaries. Rejecting a mismatch still leaves the histories to reconcile. |
+| [281](https://github.com/opcodehq/delulu/pull/281) · thread recovery | Preserve accepted segments across rejection, restart and retry. Assert each accepted segment is sent once. |
+| [283](https://github.com/opcodehq/delulu/pull/283) · Threads | Verify image and video ordering, invalid combinations, partial processing and final receipt after rebasing on recovery fixes. |
+| [289](https://github.com/opcodehq/delulu/pull/289) · JS/TS SDK | Recheck the changed head against six open threads. Test credential cancellation, open/empty object typing, group publication, nested immutability, empty decoder output and stalled streams. Install the packed artifact outside the monorepo. Keep registry publication separate. |
+| [280](https://github.com/opcodehq/delulu/pull/280) · Google Business Profile | Reconcile any recovered location selection and STANDARD receipts with PR event, offer and UI work. Test reconnect, location changes, dates and interrupted publication. |
+| [284](https://github.com/opcodehq/delulu/pull/284) · Telegram | Resolve migration history first. Check bot permissions, channel identity, albums and partial delivery. |
+| [285](https://github.com/opcodehq/delulu/pull/285) · branded notices | Stacked on 284. Rebase after it lands. Reproduce the reported supportEmail payload mismatch in both browser projects, verify omitted vs cleared values, sender isolation and invitation links. Keep this limited to transactional mail. |
+
+**Database decision.** Main ends at 0044. PRs 284 and 285 use 0045 and 0046 for channels and support email. The handoff reports advertising and OAuth using the same IDs in an applied series through 0058. Inspect retained local, staging and production journal IDs, names and corresponding schema evidence with authorized read access. If only one history has been applied, preserve it and append unapplied work. If both exist, design and test a forward upgrade for each starting state before combining them. Never infer the history from the greatest ID. Test fresh, 0044, both divergent histories and reruns on disposable copies. Hold affected merges while evidence is missing.
+
+**Two additional fixes before expanding coverage**
+
+- In [publish-target](../../packages/worker/publish-target.ts), let the publisher interpret its saved state for a crash or a reported failure. Keep leases and receipts in the worker. Test TikTok polling after restart without a second create, terminal failure, inbox handoff, malformed state, unknown outcomes and YouTube resume. Require reconciliation when safety is uncertain.
+- In the [MCP server](../../apps/mcp/src/index.ts), remove the single replaceable SSE transport. Keep stdio working. For shared hosting, bind each transport to an authenticated session and project, enforce scopes per call and clean up on disconnect. Test two concurrent clients, invalid session IDs, revoked access, reconnect and cancellation. Compare any recovered hosted implementation first.
+
+Exit when each PR is merged or superseded with evidence, both reliability fixes have regression coverage, and affected migrations have verified upgrade paths. Keep blocked work visible and continue independent checks.
+
+## 1. Publishing
+
+Use the [format and operation matrix](launch-provider-acceptance.md) as requirements. Its original implementation notes predate the four CMS publishers. Recheck actual source before estimating work.
+
+| Order | Destinations | Prove first |
+| --- | --- | --- |
+| 1A | Instagram, Facebook Pages, Threads, TikTok, YouTube | Media combinations, visibility and disclosure settings, processing, resumable uploads and final identity. Distinguish creator handoff from public delivery. |
+| 1B | X, LinkedIn, Pinterest, Bluesky, Google Business Profile | Threads, member vs organization, board selection, identity/session renewal and location-specific operations. |
+| 1C | Telegram, Discord, Slack | Outbound channel publishing, membership changes, mentions, attachments, permissions and durable message IDs. |
+| 1D | WordPress, Shopify, Wix, Webflow | Verify existing connectors, target blog/site/collection, structured content, staged vs live state, update and removal. |
+| 1E | Farcaster and Snapchat | Preserve and verify the existing Farcaster publisher. Add Snapchat Public Profile publishing where eligible. Track both separately from the original 17. |
+
+For every row, prove connect, reconnect, select, validate, upload, save, reload, approve, schedule, cancel, execute and reconcile. Test partial success and revoked access. Track remote edit, delete, unpublish and native scheduling separately. Never create a replacement silently. Record an explicit restriction for every unavailable operation.
+
+## 2. Analytics
+
+Start with Instagram and the same published receipt used in 1A. Recover or implement YouTube, Threads, Pinterest, Facebook, LinkedIn, X, TikTok and Google Business next. Assess every remaining destination for available account, post and channel metrics. Keep operational delivery counts separate from provider metrics.
+
+Expose metric definitions, units, time zones, periods, freshness, pagination, backfill limits and missing-data reasons in API and dashboard. Test real zero vs unavailable, duplicate pages, rate limits, token expiry and late corrections. Compare an authorized sample with provider reporting before claiming live accuracy. Add exports and scoped completion events.
+
+## 3. Advertising and measurement
+
+1. Begin with Google Ads and Meta. Separate advertising grants from social publishing. Verify direct and manager account selection. Recover Google consent work. For Meta finish paginated discovery, atomic selection/grant/receipt persistence, safe completed status, expiry, cancellation and proof-bound browser recovery before exposing public operations.
+2. Deliver read-only account, campaign, ad group or ad set, creative, ad and spend reports. Preserve currency, attribution windows and provider-specific fields. Verify account boundaries, revoked grants and reporting totals.
+3. Add preview, targeting validation, paused campaign creation, budget caps, explicit spend authorization, activation, pause, audit and reconciliation. Bind approval to the exact account, revision, currency and limit. Test changed budgets, duplicate submissions and lost acknowledgements without live spend.
+4. Add eligible boosts, consent-aware conversion events, deduplication, delivery diagnostics and attribution. Then address audiences, leads, experiments and bounded rules from the [broader inventory](platform-capability-roadmap.md#ads-conversions-and-measurement).
+5. Repeat read-first acceptance for TikTok, LinkedIn, Pinterest, X and Snapchat, then Microsoft, Reddit, Amazon, Apple Ads, The Trade Desk and OpenAI Ads. Verify each program's third-party access before committing delivery dates. Track partner-only or unavailable operations explicitly.
+
+## 4. Hosted white-labeling
+
+Follow the [white-label requirements](white-label-delivery.md). Finish custom domain ownership, TLS, sign-in and callback routing, branded onboarding, invitations, review links, errors, billing returns, revocation and fallback. Support platform-managed and eligible agency-owned applications with pinned revisions. Display actual provider consent identity. Test two agencies and an individual across domains, cache, files, redirects, roles, quotas and billing. Domain removal must invalidate prior routing safely.
+
+## 5. Developer platform release
+
+Build the public contract alongside each feature. Use the existing typed contract, services and storage. Classify public, project-authorized and internal operations explicitly. Generate OpenAPI, JS/TS and Python SDKs and eligible MCP tools. Test CLI workflows against the same behavior. Reject unclassified operations and accidental internal exposure in CI.
+
+Complete scoped keys, delegated OAuth, rotation, revocation, quotas, request IDs, structured errors, idempotent writes, pagination and versioning. Deliver signed webhooks with retry, replay, deduplication and delivery logs. Provide test projects, runnable examples, changelog and migration guidance. Verify a clean external app can complete the release journey with packed clients and hosted MCP without private imports or privileged dashboard credentials.
+
+## Access work starts during phase 0
+
+Use the [provider access register](provider-access.md). Prepare evidence while engineering proceeds. Hold only the affected operation when an external decision is pending. Keep approval, implementation and live verification separate.
+
+## Evidence and deferred scope
+
+Follow [local verification](../TESTING.md). Add failing regressions before fixes, then run affected tests, typechecks, boundary checks, lint, disposable PostgreSQL and desktop/mobile browser tests where applicable. Record commit, environment, evidence and outstanding failures per capability. Run a production build with valid configuration. Real OAuth, staging, publishing, application submissions, registry releases and ad spend require separate authorization.
+
+After the core release, schedule commerce, CRM, creator tools, voice, messaging and broader automations. Leave customer email, calendars, cloud files, and especially a unified comment, reply or DM inbox for the final backlog. Existing scheduling, transactional invitations and publishing status events remain in scope.
