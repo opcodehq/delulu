@@ -193,3 +193,11 @@ PR 283 includes 280, 297 and 289 at `e6fb26e4`. The full 311 history is in 289. 
 | 285 at `f9133448` | A shared checkout ID reproduced a conflict on repeated runs. Both runs passed all seven affected API checks after isolating provider IDs. The migration hold remains. |
 
 The local tree `b06047ab` combines 291, 316 and 321 with 283 through the SDK merge. It passed 190 service, 65 API, 222 app, nine MCP and 32 SDK tests. The externally installed package verified 78 operations. The desktop and mobile suite passed 44 checks and skipped two desktop-only scenarios on mobile. App, service, API and SDK typechecks passed. This tree excludes the channel migrations and Snapchat.
+
+### Publishing and reporting verification · 2026-12-13
+
+PR 283 at `a6eef639` incorporates 291, 316, 321, 313 and 294. Scheduling tests cover UTC and Asia/Kolkata. YouTube reporting requests optional consent and exposes completed Pacific days, incomplete periods and the video ranking window through the API, dashboard, SDK, CLI and MCP. Instagram reuses lifetime post metrics across reporting windows. Existing YouTube connections need to reconnect to grant reporting access.
+
+Local checks used disposable PostgreSQL through migration 0044 and synthetic provider responses. The run passed 320 connection, 186 service unit, 192 service integration, 129 API unit, 66 API integration, 224 app, 10 MCP, 49 CLI and 32 SDK tests. The packed SDK passed external JavaScript and TypeScript checks for 78 operations. Analytics, scheduling and navigation passed 42 desktop and mobile cases with two skipped. Typechecks and the Workers import boundary passed.
+
+Keep the migration guard separately releasable. The four stacked migration branches still need retained journal evidence. Snapchat remains a draft pending allowlist evidence. Provider grants, production releases and reporting parity against live accounts remain unverified.
