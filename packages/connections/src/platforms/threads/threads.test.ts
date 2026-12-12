@@ -1,6 +1,7 @@
 import axios from "axios";
 import { Effect, Layer } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { runPublish } from "../../runtime";
 import { ConnectionStore } from "../../services/connection-store";
 import { threadsPublisher } from "./publish";
 import { threadsRules } from "./rules";
@@ -21,7 +22,11 @@ const Store = Layer.succeed(ConnectionStore, {
 const content = (
   segments: Array<{
     text: string;
-    media: Array<{ mediaType: "IMAGE" | "VIDEO"; url: string }>;
+    media: Array<{
+      mediaType: "IMAGE" | "VIDEO";
+      url: string;
+      altText?: string;
+    }>;
   }>
 ) => ({
   postId: "post_threads",
@@ -91,7 +96,11 @@ describe("Threads publishing", () => {
             {
               text: "Carousel",
               media: [
-                { mediaType: "IMAGE", url: "https://media.test/one.jpg" },
+                {
+                  mediaType: "IMAGE",
+                  url: "https://media.test/one.jpg",
+                  altText: "Morning light",
+                },
                 { mediaType: "IMAGE", url: "https://media.test/two.jpg" },
               ],
             },
@@ -108,7 +117,10 @@ describe("Threads publishing", () => {
         (url) => url.searchParams.get("is_carousel_item") === "true"
       )
     ).toBe(true);
+    expect(childUrls[0]?.searchParams.get("alt_text")).toBe("Morning light");
+    expect(childUrls.every((url) => !url.searchParams.has("text"))).toBe(true);
     const carouselUrl = new URL(String(post.mock.calls[2]?.[0]));
+    expect(carouselUrl.searchParams.get("text")).toBe("Carousel");
     expect(carouselUrl.searchParams.get("media_type")).toBe("CAROUSEL");
     expect(carouselUrl.searchParams.get("children")).toBe("child_1,child_2");
   });
@@ -131,6 +143,7 @@ describe("Threads publishing", () => {
       threadsPublisher
         .publish({
           socialProviderId: "connection_threads",
+          persistProviderState: vi.fn().mockResolvedValue(undefined),
           content: content([
             { text: "First", media: [] },
             { text: "Second", media: [] },
@@ -142,6 +155,116 @@ describe("Threads publishing", () => {
     const replyUrl = new URL(String(post.mock.calls[2]?.[0]));
     expect(replyUrl.searchParams.get("reply_to_id")).toBe("thread_1");
     expect(result.platformPostId).toBe("thread_1");
+  });
+
+  it("resumes a rejected mixed carousel as a reply without duplicating the first segment", async () => {
+    const post = vi
+      .spyOn(axios, "post")
+      .mockResolvedValueOnce({ data: { id: "first_container" } })
+      .mockResolvedValueOnce({ data: { id: "root" } })
+      .mockResolvedValueOnce({ data: { id: "photo" } })
+      .mockResolvedValueOnce({ data: { id: "video" } })
+      .mockResolvedValueOnce({ data: { id: "retry_photo" } })
+      .mockResolvedValueOnce({ data: { id: "retry_video" } })
+      .mockResolvedValueOnce({ data: { id: "carousel" } })
+      .mockResolvedValueOnce({ data: { id: "reply" } });
+    const get = vi.spyOn(axios, "get").mockImplementation(async (url) => {
+      if (url.endsWith("/video")) {
+        return { data: { status: "ERROR", error_message: "bad encode" } };
+      }
+      if (url.endsWith("/root")) {
+        return {
+          data: { permalink: "https://www.threads.net/@user/post/root" },
+        };
+      }
+      return { data: { status: "FINISHED" } };
+    });
+    let providerState: Record<string, unknown> = {};
+    const run = () =>
+      runPublish(
+        "THREADS",
+        {
+          socialProviderId: "connection_threads",
+          content: content([
+            { text: "First", media: [] },
+            {
+              text: "Second",
+              media: [
+                { mediaType: "IMAGE", url: "https://media.test/photo.jpg" },
+                { mediaType: "VIDEO", url: "https://media.test/video.mp4" },
+              ],
+            },
+          ]),
+          providerState,
+          persistProviderState: async (state) => {
+            providerState = state;
+          },
+        },
+        Store
+      );
+    expect(await run()).toMatchObject({ status: "FAILED", retrySafe: true });
+    expect(providerState).toEqual({ publishedSegmentIds: ["root"] });
+    expect(post).toHaveBeenCalledTimes(4);
+    expect(await run()).toMatchObject({
+      status: "PUBLISHED",
+      result: { platformPostId: "root" },
+    });
+    expect(providerState).toEqual({ publishedSegmentIds: ["root", "reply"] });
+    expect(post).toHaveBeenCalledTimes(8);
+    const parent = new URL(String(post.mock.calls[6]?.[0]));
+    expect(parent.searchParams.get("children")).toBe("retry_photo,retry_video");
+    expect(parent.searchParams.get("reply_to_id")).toBe("root");
+    expect(get.mock.calls.some(([url]) => url.endsWith("/retry_video"))).toBe(
+      true
+    );
+    await run();
+    expect(post).toHaveBeenCalledTimes(8);
+  });
+
+  it("keeps the accepted post identity if permalink lookup fails", async () => {
+    const post = vi
+      .spyOn(axios, "post")
+      .mockResolvedValueOnce({ data: { id: "container" } })
+      .mockResolvedValueOnce({ data: { id: "published" } });
+    vi.spyOn(axios, "get")
+      .mockResolvedValueOnce({ data: { status: "FINISHED" } })
+      .mockRejectedValueOnce(new Error("unavailable"));
+    const outcome = await runPublish(
+      "THREADS",
+      {
+        socialProviderId: "connection_threads",
+        content: content([{ text: "Hello", media: [] }]),
+      },
+      Store
+    );
+    expect(outcome).toMatchObject({
+      status: "PUBLISHED",
+      result: { platformPostId: "published", platformPostUrl: "" },
+    });
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it("never treats an unacknowledged publish as a safe rejection", async () => {
+    vi.spyOn(axios, "post")
+      .mockResolvedValueOnce({ data: { id: "container" } })
+      .mockResolvedValueOnce({ data: {} });
+    vi.spyOn(axios, "get").mockResolvedValue({ data: { status: "FINISHED" } });
+    const persistProviderState = vi.fn();
+    const outcome = await runPublish(
+      "THREADS",
+      {
+        socialProviderId: "connection_threads",
+        content: content([{ text: "Hello", media: [] }]),
+        persistProviderState,
+      },
+      Store
+    );
+    expect(outcome).toMatchObject({
+      status: "FAILED",
+      retrySafe: false,
+      retryable: false,
+    });
+    expect(persistProviderState).not.toHaveBeenCalled();
   });
 
   it("accepts mixed image and video carousels", () => {

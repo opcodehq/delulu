@@ -58,6 +58,7 @@ describe("publish failure classification", () => {
 
   it.each([
     "TWITTER",
+    "THREADS",
   ] as const)("keeps definite %s thread failures retry-safe because segments are checkpointed", async (platform) => {
     const outcome = await runPublish(
       platform,
