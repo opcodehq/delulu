@@ -484,6 +484,86 @@ describe("article revision and CMS publishing", () => {
     );
   });
 
+  it("preserves WordPress site IDs and reconciles only the selected author, media and terms", async () => {
+    let author = 9;
+    const h = harness((request) =>
+      Effect.succeed({
+        id: 101,
+        status: "publish",
+        author,
+        featured_media: 91,
+        categories: [7, 4],
+        tags: [9],
+        slug: "launch",
+        link: "https://example.com/launch",
+        title: { raw: "First selected title" },
+        content: {
+          raw:
+            request.method === "POST"
+              ? ""
+              : '<h2><strong>Heading</strong></h2>\n<p>A &lt;safe&gt; article<a href="https://example.com/story">Read more</a></p>',
+        },
+      })
+    );
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const service = yield* ArticleService;
+        const article = yield* service.create(f.auth, f.workspaceId, {
+          content: content(),
+          idempotencyKey: crypto.randomUUID(),
+        });
+        const publication = yield* service.publish(
+          f.auth,
+          f.workspaceId,
+          article.id,
+          command(f.connection.id, {
+            options: {
+              status: "publish",
+              authorId: 8,
+              featuredMediaId: 91,
+              categories: [4, 7],
+              tags: [9],
+              slug: "launch",
+            },
+          })
+        );
+        yield* service.executePublication(f.workspaceId, publication.id);
+        const writes = h.requests.filter((r) => r.method === "POST");
+        expect(writes).toHaveLength(1);
+        expect(writes[0]?.body).toMatchObject({
+          author: 8,
+          featured_media: 91,
+          categories: [4, 7],
+          tags: [9],
+          slug: "launch",
+        });
+        expect(writes[0]?.body).not.toHaveProperty("authorId");
+        expect(
+          (yield* service.get(f.auth, f.workspaceId, article.id))
+            .publications[0]
+        ).toMatchObject({ status: "unknown", remoteId: "101" });
+        const reconcile = () =>
+          service.reconcile(
+            f.auth,
+            f.workspaceId,
+            article.id,
+            publication.id,
+            "101"
+          );
+        expect((yield* reconcile().pipe(Effect.flip))._tag).toBe(
+          "ConflictError"
+        );
+        author = 8;
+        expect(yield* reconcile()).toMatchObject({
+          status: "succeeded",
+          remoteId: "101",
+        });
+        expect(h.requests.filter((r) => r.method === "POST")).toHaveLength(1);
+      })
+    );
+  });
+
   it("never resends an unknown outcome and reconciles only a matching provider post", async () => {
     const html =
       '<h2><strong>Heading</strong></h2>\n<p>A &lt;safe&gt; article<a href="https://example.com/story">Read more</a></p>';

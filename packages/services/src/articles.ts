@@ -1981,7 +1981,7 @@ export class ArticleService extends Context.Service<
             return null;
           }
           if (!receipt.statusMatches) {
-            yield* sql`UPDATE article_publications SET status = 'unknown', remote_id = ${receipt.remoteId}, remote_url = ${receipt.remoteUrl}, remote_live_id = COALESCE(remote_live_id, ${receipt.remoteLiveId}), error = ${`${label} saved a different publication status than requested. Check the remote post.`}, updated_at = now() WHERE id = ${publicationId} AND status IN ('running','unknown')`.pipe(
+            yield* sql`UPDATE article_publications SET status = 'unknown', remote_id = ${receipt.remoteId}, remote_url = ${receipt.remoteUrl}, remote_live_id = COALESCE(remote_live_id, ${receipt.remoteLiveId}), error = ${`${label} did not confirm the requested publication status or options. Check the remote post.`}, updated_at = now() WHERE id = ${publicationId} AND status IN ('running','unknown')`.pipe(
               Effect.orDie
             );
             return null;
