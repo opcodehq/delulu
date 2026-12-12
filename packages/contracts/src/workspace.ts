@@ -429,6 +429,7 @@ export const ConnectionsGroup = HttpApiGroup.make("connections")
       params: { ...WorkspacePath, platform: Schema.String },
       payload: Schema.Struct({
         includeInsights: Schema.optional(Schema.Boolean),
+        includeAutomations: Schema.optional(Schema.Boolean),
         client: Schema.optional(Schema.Literals(["cli", "mcp"])),
         returnTarget: Schema.optional(
           Schema.Literals(["socials", "onboarding-connect"])

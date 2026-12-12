@@ -541,7 +541,8 @@ export const ConnectionsHandlers = HttpApiBuilder.group(
             auth,
             payload.includeInsights,
             payload.client,
-            payload.returnTarget
+            payload.returnTarget,
+            payload.includeAutomations
           );
         })
       )

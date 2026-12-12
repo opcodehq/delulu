@@ -836,6 +836,29 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     });
   });
 
+  it("requests Instagram automation access only when selected", async () => {
+    const token = `test-token:ig_${crypto.randomUUID()}`;
+    const memberships = await get("/v1/me/workspaces", token);
+    const { data } = (await memberships.json()) as {
+      data: { workspaceId: string }[];
+    };
+    const workspaceId = data[0].workspaceId;
+    const automationMint = await postJson(
+      `/v1/workspaces/${workspaceId}/connections/connect/instagram`,
+      { includeAutomations: true },
+      token
+    );
+    expect(automationMint.status).toBe(200);
+    const automationBody = (await automationMint.json()) as { url: string };
+    expect(
+      new URL(automationBody.url).searchParams.get("scope")?.split(",")
+    ).toEqual(
+      expect.arrayContaining([
+        "instagram_business_manage_comments",
+        "instagram_business_manage_messages",
+      ])
+    );
+  });
   it("serves the M2 workspace admin, API-key, media, and connection-mint contracts", async () => {
     const memberships = await get("/v1/me/workspaces", "dev-token");
     const membershipBody = (await memberships.json()) as {
@@ -857,6 +880,9 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     expect(mint.status).toBe(200);
     const mintBody = (await mint.json()) as { url: string };
     expect(mintBody.url).toContain("state=");
+    expect(new URL(mintBody.url).searchParams.get("scope")?.split(",")).toEqual(
+      ["instagram_business_basic", "instagram_business_content_publish"]
+    );
     expect(
       (
         await patchJson(

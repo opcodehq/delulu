@@ -59,6 +59,7 @@ export interface VerifiedConnectionState {
   readonly issuedAt: number;
   readonly client?: ConnectionClient;
   readonly returnTarget?: ConnectionReturnTarget;
+  readonly includeAutomations?: boolean;
 }
 
 export interface VerifiedConnectionTransfer {
@@ -95,6 +96,7 @@ const decodeText = (value: string): string => {
 };
 const ConnectionStatePayload = Schema.Struct({
   version: Schema.Literal(2),
+  includeAutomations: Schema.optional(Schema.Boolean),
   workspaceId: Schema.String,
   principal: Schema.String,
   nonce: Schema.String,
@@ -147,7 +149,8 @@ export class ConnectionStateService extends Context.Service<
       workspaceId: string,
       auth: AuthContext,
       client?: ConnectionClient,
-      returnTarget?: ConnectionReturnTarget
+      returnTarget?: ConnectionReturnTarget,
+      includeAutomations?: boolean
     ) => Effect.Effect<string, ConflictError>;
     readonly verify: (
       state: string
@@ -168,7 +171,8 @@ export class ConnectionStateService extends Context.Service<
         workspaceId: string,
         auth: AuthContext,
         client?: ConnectionClient,
-        returnTarget?: ConnectionReturnTarget
+        returnTarget?: ConnectionReturnTarget,
+        includeAutomations?: boolean
       ) =>
         Effect.tryPromise({
           try: async () => {
@@ -185,6 +189,7 @@ export class ConnectionStateService extends Context.Service<
                 principal,
                 nonce,
                 issuedAt,
+                ...(includeAutomations ? { includeAutomations: true } : {}),
                 ...(client ? { client } : {}),
                 ...(returnTarget ? { returnTarget } : {}),
               })
@@ -225,6 +230,7 @@ export class ConnectionStateService extends Context.Service<
                 issuedAt: payload.issuedAt,
                 client: payload.client,
                 returnTarget: payload.returnTarget,
+                includeAutomations: payload.includeAutomations,
               };
             }
             if (!(parts.length === 5 || parts.length === 6)) {
@@ -415,7 +421,8 @@ export class ConnectionsService extends Context.Service<
       auth: AuthContext,
       includeInsights?: boolean,
       client?: ConnectionClient,
-      returnTarget?: ConnectionReturnTarget
+      returnTarget?: ConnectionReturnTarget,
+      includeAutomations?: boolean
     ) => Effect.Effect<
       { url: string; expiresIn: number },
       ConflictError | NotFoundError
@@ -708,7 +715,8 @@ export class ConnectionsService extends Context.Service<
         auth: AuthContext,
         includeInsights?: boolean,
         client?: ConnectionClient,
-        returnTarget?: ConnectionReturnTarget
+        returnTarget?: ConnectionReturnTarget,
+        includeAutomations?: boolean
       ) {
         let connection: ReturnType<typeof getConnection>;
         try {
@@ -721,11 +729,14 @@ export class ConnectionsService extends Context.Service<
             resource: "platform",
           });
         }
+        const automations =
+          platform.toUpperCase() === "INSTAGRAM" && includeAutomations === true;
         const state = yield* states.mint(
           workspaceId,
           auth,
           client,
-          returnTarget
+          returnTarget,
+          automations
         );
         const url = yield* Effect.tryPromise({
           try: () =>
@@ -733,6 +744,7 @@ export class ConnectionsService extends Context.Service<
               connection.auth.getConnectUrl({
                 state,
                 includeInsights,
+                includeAutomations: automations,
                 temporaryStore,
               })
             ),
@@ -899,6 +911,7 @@ export class ConnectionsService extends Context.Service<
                   errorReason: input.errorReason,
                   state: input.state,
                   userId: verified.principal,
+                  includeAutomations: verified.includeAutomations,
                   temporaryStore,
                   upsert: async (value) => {
                     const status = await Effect.runPromise(
