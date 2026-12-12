@@ -1,5 +1,6 @@
 import { PostWrite } from "@delulu/contracts";
 import { MediaId, makeId, PostGroupId } from "@delulu/core";
+import { facebookPageAudienceIssue } from "@delulu/core/publishing/facebook";
 import { parseTwitterPostId } from "@delulu/core/publishing/twitter";
 import { Schema } from "effect";
 
@@ -136,14 +137,13 @@ const settingsFor = (platform: string, privacy?: string) => {
   switch (platform.toUpperCase()) {
     case "BLUESKY":
       return { platform: "BLUESKY", values: {} } as const;
-    case "FACEBOOK":
-      return {
-        platform: "FACEBOOK",
-        values: {
-          privacy:
-            privacy === "FRIENDS" || privacy === "ONLY_ME" ? privacy : "PUBLIC",
-        },
-      } as const;
+    case "FACEBOOK": {
+      const issue = facebookPageAudienceIssue(privacy ?? "PUBLIC");
+      if (issue) {
+        throw new Error(issue);
+      }
+      return { platform: "FACEBOOK", values: { privacy: "PUBLIC" } } as const;
+    }
     case "FARCASTER":
       return { platform: "FARCASTER", values: {} } as const;
     case "INSTAGRAM":

@@ -98,3 +98,9 @@ export type FacebookPagesWithToken = z.infer<
   typeof FacebookPagesWithTokenSchema
 >;
 export type FacebookPagesPublic = z.infer<typeof FacebookPagesPublicSchema>;
+
+// Older drafts may contain profile-only audiences. Never widen those on a Page.
+export const facebookPageAudienceIssue = (privacy: string) =>
+  privacy === "PUBLIC"
+    ? undefined
+    : "Facebook Page publishing supports public posts only. Select Public explicitly or remove the Page.";

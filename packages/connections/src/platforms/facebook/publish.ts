@@ -1,12 +1,14 @@
-import {
-  getValidMediaUrls,
-  type MediaType,
-  type SocialPublishInputType,
+import { facebookPageAudienceIssue } from "@delulu/core/publishing/facebook";
+import type {
+  MediaType,
+  SocialPublishInputType,
 } from "@delulu/core/publishing/post";
 import axios from "axios";
 import { Duration, Effect } from "effect";
 import {
+  ambiguousPublish,
   type ConnectionError,
+  fromUnknownCreate,
   fromUnknownHttp,
   invalidMedia,
   mediaProcessingError,
@@ -25,7 +27,9 @@ import {
   POLL_MAX_ATTEMPTS,
   PROVIDER,
 } from "./constants";
+import { facebookRules } from "./rules";
 
+const REQUEST_TIMEOUT = 30_000;
 const graph = (path: string) =>
   `https://graph.facebook.com/${GRAPH_VERSION}/${path}`;
 
@@ -45,6 +49,7 @@ interface FacebookVideoInitResponse {
 }
 interface FacebookVideoStatus {
   video_status: string;
+  publishing_phase?: { status?: string; publish_status?: string };
   processing_phase?: {
     status: string;
     errors?: { message: string; code: number }[];
@@ -98,11 +103,19 @@ const uploadPhoto = (
     try: () =>
       axios
         .post<FacebookMediaUploadResponse>(
-          `${graph(`${profile.profileId}/photos`)}?${params.toString()}`
+          `${graph(`${profile.profileId}/photos`)}?${params.toString()}`,
+          undefined,
+          { timeout: REQUEST_TIMEOUT }
         )
-        .then((r) => r.data.id),
+        .then((r) => r.data?.id),
     catch: (e) => fromUnknownHttp(PROVIDER, e),
-  });
+  }).pipe(
+    Effect.flatMap((id) =>
+      typeof id === "string" && id.trim()
+        ? Effect.succeed(id)
+        : Effect.fail(mediaProcessingError(PROVIDER, "Missing photo ID"))
+    )
+  );
 };
 
 // ── Reel (video) upload ──────────────────────────────────────────────────────
@@ -114,14 +127,18 @@ const initializeReelUpload = (
     const data = yield* Effect.tryPromise({
       try: () =>
         axios
-          .post(graph(`${profile.profileId}/video_reels`), {
-            upload_phase: "start",
-            access_token: profile.accessToken,
-          })
+          .post(
+            graph(`${profile.profileId}/video_reels`),
+            {
+              upload_phase: "start",
+              access_token: profile.accessToken,
+            },
+            { timeout: REQUEST_TIMEOUT }
+          )
           .then((r) => r.data as { video_id?: string; upload_url?: string }),
       catch: (e) => fromUnknownHttp(PROVIDER, e),
     });
-    const { video_id: videoId, upload_url: uploadUrl } = data;
+    const { video_id: videoId, upload_url: uploadUrl } = data ?? {};
     if (!(videoId && uploadUrl)) {
       return yield* Effect.fail(
         mediaProcessingError(PROVIDER, "Reel init missing video_id/upload_url")
@@ -183,16 +200,23 @@ const publishReel = (
     const data = yield* Effect.tryPromise({
       try: () =>
         axios
-          .post(graph(`${profile.profileId}/video_reels`), {
-            video_id: videoId,
-            upload_phase: "finish",
-            description,
-            access_token: profile.accessToken,
-            published: "1",
-          })
+          .post(
+            graph(`${profile.profileId}/video_reels`),
+            {
+              video_id: videoId,
+              upload_phase: "finish",
+              description,
+              access_token: profile.accessToken,
+              video_state: "PUBLISHED",
+            },
+            { timeout: REQUEST_TIMEOUT }
+          )
           .then((r) => r.data as { success?: boolean }),
-      catch: (e) => fromUnknownHttp(PROVIDER, e),
+      catch: (e) => fromUnknownCreate(PROVIDER, e),
     });
+    if (typeof data?.success !== "boolean") {
+      return yield* Effect.fail(ambiguousPublish(PROVIDER));
+    }
     if (!data.success) {
       return yield* Effect.fail(
         mediaProcessingError(PROVIDER, "Reel publish failed")
@@ -210,6 +234,7 @@ const checkVideoStatus = (
     try: () =>
       axios
         .get(graph(videoId), {
+          timeout: REQUEST_TIMEOUT,
           params: {
             fields: "status,id,title,description,updated_time",
             access_token: accessToken,
@@ -231,23 +256,29 @@ const waitForVideoProcessing = (
 
     const status = yield* checkVideoStatus(videoId, accessToken);
 
-    if (status.video_status === "error") {
-      return yield* Effect.fail(
-        mediaProcessingError(PROVIDER, "Video processing failed")
-      );
-    }
-    if (status.processing_phase?.status === "error") {
-      return yield* Effect.fail(
-        mediaProcessingError(PROVIDER, "Video processing phase failed")
-      );
+    const publication = status?.publishing_phase;
+    if (!status?.video_status) {
+      return yield* Effect.fail(ambiguousPublish(PROVIDER));
     }
     if (
-      status.video_status === "ready" ||
-      status.video_status === "published" ||
-      (status.video_status === "upload_complete" &&
-        status.processing_phase?.status === "complete")
+      status.video_status === "error" ||
+      status.video_status === "expired" ||
+      status.processing_phase?.status === "error" ||
+      publication?.status === "error" ||
+      publication?.publish_status === "error"
     ) {
+      return yield* Effect.fail(
+        mediaProcessingError(PROVIDER, "Reel processing or publication failed")
+      );
+    }
+    if (publication?.publish_status === "published") {
       return;
+    }
+    if (
+      publication?.publish_status === "draft" ||
+      publication?.publish_status === "scheduled"
+    ) {
+      return yield* Effect.fail(ambiguousPublish(PROVIDER));
     }
 
     yield* Effect.sleep(Duration.millis(POLL_INTERVAL_MS));
@@ -268,7 +299,13 @@ const processReelMedia = (
       uploadReelContent(uploadUrl, videoUrl, profile.accessToken).pipe(
         Effect.flatMap(() => publishReel(profile, videoId, text)),
         Effect.flatMap(() =>
-          waitForVideoProcessing(videoId, profile.accessToken)
+          waitForVideoProcessing(videoId, profile.accessToken).pipe(
+            Effect.mapError((error) =>
+              error.code === "MEDIA_PROCESSING_FAILED"
+                ? error
+                : ambiguousPublish(PROVIDER)
+            )
+          )
         ),
         Effect.map(() => videoId)
       )
@@ -304,10 +341,11 @@ const createFeedPost = (
     try: () =>
       axios
         .post<FacebookPostResponse>(graph(`${profile.profileId}/feed`), data, {
+          timeout: REQUEST_TIMEOUT,
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
         })
         .then((r) => r.data),
-    catch: (e) => fromUnknownHttp(PROVIDER, e),
+    catch: (e) => fromUnknownCreate(PROVIDER, e),
   });
 };
 
@@ -319,6 +357,7 @@ const getPostDetails = (
     try: () =>
       axios
         .get<FacebookPostDetails>(graph(postId), {
+          timeout: REQUEST_TIMEOUT,
           params: { access_token: accessToken, fields: "id,permalink_url" },
         })
         .then((r) => r.data),
@@ -339,14 +378,26 @@ const publishContent = (
       );
     }
 
-    const validMedia = getValidMediaUrls(firstContent.media) as MediaType[];
-
-    // Process all media in parallel (mirrors ResultAsync.combine).
+    if (content.providerSettings?.type === "FACEBOOK") {
+      const issue = facebookPageAudienceIssue(
+        content.providerSettings.settings.privacy
+      );
+      if (issue) {
+        return yield* Effect.fail(invalidMedia(PROVIDER, issue));
+      }
+    }
+    const validation = facebookRules.validate(firstContent);
+    if (!validation.valid) {
+      return yield* Effect.fail(
+        invalidMedia(PROVIDER, validation.errors.join(". "))
+      );
+    }
+    const validMedia = firstContent.media;
     const mediaIds = yield* Effect.all(
       validMedia.map((media) =>
         processMedia(media, profile, firstContent.text)
       ),
-      { concurrency: "unbounded" }
+      { concurrency: 4 }
     );
 
     const hasVideos = validMedia.some((media) => media.mediaType === "VIDEO");
@@ -368,15 +419,21 @@ const publishContent = (
       firstContent.text,
       mediaIds
     );
+    if (typeof postResponse?.id !== "string" || !postResponse.id.trim()) {
+      return yield* Effect.fail(ambiguousPublish(PROVIDER));
+    }
     const postDetails = yield* getPostDetails(
       postResponse.id,
       profile.accessToken
-    );
+    ).pipe(Effect.option);
     return {
       platformPostId: postResponse.id,
       postId: content.postId,
       platformId: profile.id,
-      platformPostUrl: postDetails.permalink_url,
+      platformPostUrl:
+        postDetails._tag === "Some"
+          ? (postDetails.value?.permalink_url ?? "")
+          : "",
       postedAt: new Date(),
     } satisfies PostResult;
   });

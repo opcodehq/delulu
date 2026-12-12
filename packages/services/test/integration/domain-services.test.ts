@@ -230,6 +230,69 @@ describe("M2 PostService and JobService", () => {
     );
   });
 
+  it("preserves private Facebook drafts and blocks public Page delivery", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const identity = yield* IdentityService;
+        const connections = yield* ConnectionsService;
+        const posts = yield* PostService;
+        const memberships = yield* MembershipService;
+        const owner = yield* identity.resolve({ sub: crypto.randomUUID() });
+        const workspaceId = owner.personalWorkspace!.id;
+        const member = Option.getOrThrow(
+          yield* memberships.resolve({ workspaceId, userId: owner.user.id })
+        );
+        const actor = { memberId: member.memberId, role: member.role };
+        yield* connections.upsertFromOAuth(workspaceId, {
+          socialType: "FACEBOOK",
+          profileId: crypto.randomUUID(),
+          accessToken: "access-secret",
+        });
+        const account = (yield* connections.list(workspaceId, 10, 0)).data[0]!;
+        const groupId = makeId(PostGroupId);
+        const settings = {
+          platform: "FACEBOOK",
+          values: { privacy: "ONLY_ME" },
+        } as const;
+        const value = {
+          groups: [
+            {
+              id: groupId,
+              isDefault: true,
+              segments: [{ text: "Private", media: [] }],
+            },
+          ],
+          targets: [
+            { connectionId: account.id, groupId, settings, scheduledAt: null },
+          ],
+        };
+        const saved = yield* posts.create({
+          workspaceId,
+          actor,
+          value: { ...value, intent: "draft" },
+        });
+        expect(
+          (yield* posts.get(workspaceId, saved.id)).targets[0]?.settings
+        ).toEqual(settings);
+        const failure = yield* posts
+          .create({
+            workspaceId,
+            actor,
+            value: { ...value, intent: "publish_now" },
+          })
+          .pipe(Effect.flip);
+        expect(failure).toMatchObject({
+          _tag: "ValidationError",
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              path: "targets[0].settings.values.privacy",
+            }),
+          ]),
+        });
+      }).pipe(Effect.provide(AppLayer))
+    );
+  });
+
   it("atomically creates a scheduled post, target, and idempotent publish job", async () => {
     const externalSubmissionId = `submission-${crypto.randomUUID()}`;
     const program = Effect.gen(function* () {

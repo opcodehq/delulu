@@ -19,6 +19,7 @@ import {
   type WorkspaceId,
   type WorkspaceRole,
 } from "@delulu/core";
+import { facebookPageAudienceIssue } from "@delulu/core/publishing/facebook";
 import { PinterestTargetValues } from "@delulu/core/publishing/pinterest";
 import { validateTwitterContent } from "@delulu/core/publishing/twitter";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
@@ -431,6 +432,20 @@ export class PostService extends Context.Service<
               path: `targets[${index}].settings.platform`,
               message: "Provider settings do not match the connection platform",
             });
+          }
+          if (
+            target.settings.platform === "FACEBOOK" &&
+            value.intent !== "draft"
+          ) {
+            const message = facebookPageAudienceIssue(
+              target.settings.values.privacy
+            );
+            if (message) {
+              issues.push({
+                path: `targets[${index}].settings.values.privacy`,
+                message,
+              });
+            }
           }
           if (
             target.settings.platform === "PINTEREST" &&

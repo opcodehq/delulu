@@ -9,11 +9,7 @@ export const facebookSettings: PlatformSettings = {
       key: "privacy",
       label: "Audience",
       type: "select",
-      options: [
-        { value: "PUBLIC", label: "Public" },
-        { value: "FRIENDS", label: "Friends" },
-        { value: "ONLY_ME", label: "Only me" },
-      ],
+      options: [{ value: "PUBLIC", label: "Public" }],
     },
   ],
 };

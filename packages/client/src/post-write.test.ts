@@ -226,3 +226,17 @@ describe("applyTwitterPostOptions", () => {
     );
   });
 });
+
+it.each([
+  "ONLY_ME",
+  "FRIENDS",
+  "private",
+])("never downgrades %s to a public Page post", (privacy) => {
+  expect(() =>
+    makeSimplePostWrite({
+      caption: "Private",
+      connections: [{ id: "connection_aaaaaaaaaaaa", platform: "FACEBOOK" }],
+      privacy,
+    })
+  ).toThrow("public");
+});
