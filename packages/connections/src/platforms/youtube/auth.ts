@@ -11,6 +11,7 @@ import type {
   PlatformAuth,
   TokenRefreshResult,
 } from "../../types";
+import { grantsScopes, hasOfflineAccess } from "../video-consent";
 import { SCOPES } from "./constants";
 
 /**
@@ -34,15 +35,6 @@ const fetchTimeout = (url: string, init?: RequestInit, timeoutMs = 15_000) => {
     clearTimeout(timer)
   );
 };
-
-const REQUIRED_SCOPES = SCOPES;
-
-function validatePermissions(grantedScope: string): boolean {
-  const grantedScopes = grantedScope.split(" ");
-  return REQUIRED_SCOPES.every((requiredScope) =>
-    grantedScopes.includes(requiredScope)
-  );
-}
 
 interface GoogleTokenResponse {
   access_token: string;
@@ -128,10 +120,7 @@ export const youtubeAuth: PlatformAuth = {
       );
 
       if (!tokenResponse.ok) {
-        console.error(
-          "YouTube token exchange failed:",
-          await tokenResponse.text()
-        );
+        console.error("YouTube token exchange failed:", tokenResponse.status);
         return callbackRedirect(
           "/socials?error=youtube_auth_failed&code=YOUTUBE_002&provider=YOUTUBE"
         );
@@ -140,7 +129,12 @@ export const youtubeAuth: PlatformAuth = {
       const tokenData = (await tokenResponse.json()) as GoogleTokenResponse;
 
       // Check if user granted all required permissions
-      if (!validatePermissions(tokenData.scope)) {
+      if (!hasOfflineAccess(tokenData)) {
+        return callbackRedirect(
+          "/socials?error=youtube_auth_failed&code=YOUTUBE_002&provider=YOUTUBE"
+        );
+      }
+      if (!grantsScopes(tokenData.scope, SCOPES)) {
         return callbackRedirect(
           "/socials?error=youtube_insufficient_permissions&code=YOUTUBE_003&provider=YOUTUBE"
         );
@@ -162,7 +156,7 @@ export const youtubeAuth: PlatformAuth = {
         (await channelResponse.json()) as YouTubeChannelResponse;
 
       // Check if user has a YouTube channel
-      if (!channelData.items || channelData.items.length === 0) {
+      if (!channelData.items?.[0]?.id?.trim()) {
         return callbackRedirect(
           "/socials?error=youtube_no_channel&code=YOUTUBE_006&provider=YOUTUBE"
         );

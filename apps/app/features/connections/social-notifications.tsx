@@ -62,6 +62,11 @@ const ERROR_MESSAGES = {
     description:
       "We could not load the LinkedIn Pages you manage. Please try connecting again.",
   },
+  tiktok_insufficient_permissions: {
+    title: "TikTok publishing access is missing",
+    description:
+      "Reconnect TikTok and allow profile access and direct publishing.",
+  },
   youtube_auth_failed: {
     title: "YouTube Authentication Failed",
     description:
