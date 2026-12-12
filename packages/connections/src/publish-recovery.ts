@@ -1,4 +1,5 @@
 import { tikTokCheckpoint } from "./platforms/tiktok/checkpoint";
+import { canResumeYouTube } from "./platforms/youtube/checkpoint";
 import type { PublishableSocialType } from "./types";
 
 export function canResumePublish(
@@ -10,10 +11,7 @@ export function canResumePublish(
     return false;
   }
   if (platform === "YOUTUBE") {
-    return (
-      typeof state.youtubeUploadUrl === "string" &&
-      state.youtubeUploadUrl.trim().length > 0
-    );
+    return canResumeYouTube(state);
   }
   if (platform !== "TIKTOK") {
     return false;
