@@ -340,19 +340,17 @@ it.each([
   "unsigned endpoint",
 ])("rejects a %s video transfer without sending a Pin", async (reason) => {
   vi.spyOn(axios, "get").mockResolvedValue({ data: { id: "222" } });
-  const post = vi
-    .spyOn(axios, "post")
-    .mockResolvedValueOnce({
-      data: {
-        media_type: "video",
-        media_id: "123",
-        upload_url:
-          reason === "unsigned endpoint"
-            ? "http://example.test/"
-            : "https://pinterest-media-upload.s3-accelerate.amazonaws.com/",
-        upload_parameters: { key: "key" },
-      },
-    });
+  const post = vi.spyOn(axios, "post").mockResolvedValueOnce({
+    data: {
+      media_type: "video",
+      media_id: "123",
+      upload_url:
+        reason === "unsigned endpoint"
+          ? "http://example.test/"
+          : "https://pinterest-media-upload.s3-accelerate.amazonaws.com/",
+      upload_parameters: { key: "key" },
+    },
+  });
   const fetcher = vi.fn(async (url: string, init: RequestInit) => {
     if (init.method === "POST") {
       await new Request(url, init).arrayBuffer();
@@ -387,4 +385,57 @@ it.each([
     videoRun({ ...progress, ...change }, vi.fn())
   ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
   expect(post).not.toHaveBeenCalled();
+});
+
+it("refreshes under the connection lock before a scheduled Pin reads the board", async () => {
+  const update = vi.fn(() => Effect.void);
+  const lock = vi.fn();
+  const store = Layer.succeed(
+    ConnectionStore,
+    ConnectionStore.of({
+      getSocialProviderWithDecryptedTokens: () =>
+        Effect.succeed({
+          _id: "connection_pinterest",
+          socialType: "PINTEREST",
+          accessToken: "expired",
+          refreshToken: "renew",
+          expiresIn: 0,
+        }),
+      updateSocialProvider: update,
+      withTokenRefreshLock: <A, E>(
+        id: string,
+        refresh: Effect.Effect<A, E>
+      ) => {
+        lock(id);
+        return refresh;
+      },
+    })
+  );
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          access_token: "fresh",
+          refresh_token: "rotated",
+          expires_in: 86_400,
+        })
+      )
+  );
+  const get = vi.spyOn(axios, "get").mockResolvedValue({ data: { id: "222" } });
+  vi.spyOn(axios, "post").mockResolvedValue({ data: { id: "555" } });
+  await Effect.runPromise(
+    pinterestPublisher
+      .publish({ socialProviderId: "connection_pinterest", content: content() })
+      .pipe(Effect.provide(store))
+  );
+  expect(lock).toHaveBeenCalledTimes(1);
+  expect(update).toHaveBeenCalledWith(
+    expect.objectContaining({ accessToken: "fresh", refreshToken: "rotated" })
+  );
+  expect(get).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ headers: { Authorization: "Bearer fresh" } })
+  );
 });

@@ -7,10 +7,9 @@ import {
   fromUnknownCreate,
   fromUnknownHttp,
   invalidMedia,
-  profileNotFound,
   publishRejected,
 } from "../../errors";
-import { ConnectionStore } from "../../services/connection-store";
+import { ensureFreshToken } from "../../services/token-service";
 import type {
   PlatformPublisher,
   PostResult,
@@ -146,13 +145,7 @@ export const pinterestPublisher: PlatformPublisher = {
   id: "PINTEREST",
   publish: (ctx) =>
     Effect.gen(function* () {
-      const store = yield* ConnectionStore;
-      const profile = yield* store.getSocialProviderWithDecryptedTokens(
-        ctx.socialProviderId
-      );
-      if (!profile?.accessToken) {
-        return yield* profileNotFound(PROVIDER);
-      }
-      return yield* publishContent(ctx, profile.accessToken, profile._id);
+      const accessToken = yield* ensureFreshToken(ctx.socialProviderId);
+      return yield* publishContent(ctx, accessToken, ctx.socialProviderId);
     }),
 };
