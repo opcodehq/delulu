@@ -35433,6 +35433,9 @@
                                     "-Infinity",
                                     "NaN"
                                   ]
+                                },
+                                {
+                                  "type": "null"
                                 }
                               ]
                             },
@@ -35448,6 +35451,9 @@
                                     "-Infinity",
                                     "NaN"
                                   ]
+                                },
+                                {
+                                  "type": "null"
                                 }
                               ]
                             },
@@ -35463,6 +35469,9 @@
                                     "-Infinity",
                                     "NaN"
                                   ]
+                                },
+                                {
+                                  "type": "null"
                                 }
                               ]
                             },
@@ -35478,6 +35487,9 @@
                                     "-Infinity",
                                     "NaN"
                                   ]
+                                },
+                                {
+                                  "type": "null"
                                 }
                               ]
                             },
@@ -35493,6 +35505,9 @@
                                     "-Infinity",
                                     "NaN"
                                   ]
+                                },
+                                {
+                                  "type": "null"
                                 }
                               ]
                             }
@@ -35505,6 +35520,25 @@
                             "profileViews"
                           ],
                           "additionalProperties": false
+                        },
+                        "missing": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string",
+                                "enum": [
+                                  "not_reported",
+                                  "incomplete_period",
+                                  "unique_reach_unavailable",
+                                  "outside_history"
+                                ]
+                              }
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         },
                         "points": {
                           "type": "array",
@@ -35526,6 +35560,9 @@
                                       "-Infinity",
                                       "NaN"
                                     ]
+                                  },
+                                  {
+                                    "type": "null"
                                   }
                                 ]
                               },
@@ -35541,6 +35578,9 @@
                                       "-Infinity",
                                       "NaN"
                                     ]
+                                  },
+                                  {
+                                    "type": "null"
                                   }
                                 ]
                               },
@@ -35556,6 +35596,9 @@
                                       "-Infinity",
                                       "NaN"
                                     ]
+                                  },
+                                  {
+                                    "type": "null"
                                   }
                                 ]
                               },
@@ -35571,6 +35614,9 @@
                                       "-Infinity",
                                       "NaN"
                                     ]
+                                  },
+                                  {
+                                    "type": "null"
                                   }
                                 ]
                               },
@@ -35586,6 +35632,9 @@
                                       "-Infinity",
                                       "NaN"
                                     ]
+                                  },
+                                  {
+                                    "type": "null"
                                   }
                                 ]
                               }
@@ -35634,6 +35683,9 @@
                                     "-Infinity",
                                     "NaN"
                                   ]
+                                },
+                                {
+                                  "type": "null"
                                 }
                               ]
                             },
@@ -35649,6 +35701,9 @@
                                     "-Infinity",
                                     "NaN"
                                   ]
+                                },
+                                {
+                                  "type": "null"
                                 }
                               ]
                             },
@@ -35664,6 +35719,9 @@
                                     "-Infinity",
                                     "NaN"
                                   ]
+                                },
+                                {
+                                  "type": "null"
                                 }
                               ]
                             },
@@ -35679,6 +35737,9 @@
                                     "-Infinity",
                                     "NaN"
                                   ]
+                                },
+                                {
+                                  "type": "null"
                                 }
                               ]
                             },
@@ -35694,6 +35755,9 @@
                                     "-Infinity",
                                     "NaN"
                                   ]
+                                },
+                                {
+                                  "type": "null"
                                 }
                               ]
                             }
@@ -35706,6 +35770,25 @@
                             "profileViews"
                           ],
                           "additionalProperties": false
+                        },
+                        "missing": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string",
+                                "enum": [
+                                  "not_reported",
+                                  "incomplete_period",
+                                  "unique_reach_unavailable",
+                                  "outside_history"
+                                ]
+                              }
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         },
                         "points": {
                           "type": "array",
@@ -35727,6 +35810,9 @@
                                       "-Infinity",
                                       "NaN"
                                     ]
+                                  },
+                                  {
+                                    "type": "null"
                                   }
                                 ]
                               },
@@ -35742,6 +35828,9 @@
                                       "-Infinity",
                                       "NaN"
                                     ]
+                                  },
+                                  {
+                                    "type": "null"
                                   }
                                 ]
                               },
@@ -35757,6 +35846,9 @@
                                       "-Infinity",
                                       "NaN"
                                     ]
+                                  },
+                                  {
+                                    "type": "null"
                                   }
                                 ]
                               },
@@ -35772,6 +35864,9 @@
                                       "-Infinity",
                                       "NaN"
                                     ]
+                                  },
+                                  {
+                                    "type": "null"
                                   }
                                 ]
                               },
@@ -35787,6 +35882,9 @@
                                       "-Infinity",
                                       "NaN"
                                     ]
+                                  },
+                                  {
+                                    "type": "null"
                                   }
                                 ]
                               }
@@ -35826,6 +35924,9 @@
                                 "-Infinity",
                                 "NaN"
                               ]
+                            },
+                            {
+                              "type": "null"
                             }
                           ]
                         },
@@ -35841,6 +35942,9 @@
                                 "-Infinity",
                                 "NaN"
                               ]
+                            },
+                            {
+                              "type": "null"
                             }
                           ]
                         },
@@ -35856,6 +35960,9 @@
                                 "-Infinity",
                                 "NaN"
                               ]
+                            },
+                            {
+                              "type": "null"
                             }
                           ]
                         },
@@ -35871,6 +35978,9 @@
                                 "-Infinity",
                                 "NaN"
                               ]
+                            },
+                            {
+                              "type": "null"
                             }
                           ]
                         },
@@ -35886,6 +35996,9 @@
                                 "-Infinity",
                                 "NaN"
                               ]
+                            },
+                            {
+                              "type": "null"
                             }
                           ]
                         }
@@ -35945,6 +36058,9 @@
                                   "-Infinity",
                                   "NaN"
                                 ]
+                              },
+                              {
+                                "type": "null"
                               }
                             ]
                           },
@@ -35960,6 +36076,9 @@
                                   "-Infinity",
                                   "NaN"
                                 ]
+                              },
+                              {
+                                "type": "null"
                               }
                             ]
                           },
@@ -35975,6 +36094,32 @@
                                   "-Infinity",
                                   "NaN"
                                 ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "receipt": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "postId": {
+                                    "type": "string"
+                                  },
+                                  "targetId": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "postId",
+                                  "targetId"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
                               }
                             ]
                           }
@@ -35987,7 +36132,8 @@
                           "publishedAt",
                           "impressions",
                           "reach",
-                          "engagements"
+                          "engagements",
+                          "receipt"
                         ],
                         "additionalProperties": false
                       }

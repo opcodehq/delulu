@@ -45,8 +45,8 @@ describe("analytics domain", () => {
     ).toEqual({
       impressions: 50,
       reach: 100,
-      engagements: 0,
-      followersGained: 100,
+      engagements: null,
+      followersGained: null,
       profileViews: -50,
     });
   });

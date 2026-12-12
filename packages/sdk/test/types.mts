@@ -65,3 +65,14 @@ export const sized: Upload = { ...file, sizeBytes: 42 };
 export const unsized: Upload = file;
 // @ts-expect-error Byte counts must be numeric.
 export const nonnumeric: Upload = { ...file, sizeBytes: "Infinity" };
+
+type Insights = Operations["analytics.insights"]["output"];
+export const unavailableReach: Insights["current"]["totals"]["reach"] = null;
+export const unavailableChange: Insights["percentageChange"]["reach"] = null;
+export const missingMetrics: Insights["current"]["missing"] = {
+	reach: "unique_reach_unavailable",
+};
+export const linkedPost: Insights["topPosts"][number]["receipt"] = {
+	postId: "post_1",
+	targetId: "target_1",
+};

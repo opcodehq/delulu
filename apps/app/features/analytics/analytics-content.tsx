@@ -102,7 +102,7 @@ export function AnalyticsContent({
     );
   }
 
-  if (error && !insights) {
+  if (error) {
     return <OperationsError error={error} onRetry={onSync} />;
   }
 
@@ -113,7 +113,7 @@ export function AnalyticsContent({
           <span className="hidden text-muted-foreground text-xs sm:inline">
             {formatSyncTime(insights?.cachedAt)}
           </span>
-          {(insights?.stale || error) && (
+          {insights?.stale && (
             <Badge className="text-xs" variant="secondary">
               Cached data
             </Badge>
@@ -176,9 +176,19 @@ export function AnalyticsContent({
         currentTotals={insights?.current.totals}
         isLoading={isLoading}
         percentageChange={insights?.percentageChange}
-        postsTracked={insights?.topPosts.length ?? 0}
       />
 
+      {insights && (
+        <p className="text-muted-foreground text-sm">
+          {insights.current.since} to {insights.current.until} (exclusive), UTC.
+          A dash means the provider did not return a complete value. Changes
+          require a nonzero previous value.
+          {insights.current.missing?.reach === "unique_reach_unavailable" &&
+            " Unique reach is unavailable across multiple reporting windows."}
+          {insights.previous.missing?.reach === "outside_history" &&
+            " The previous period falls outside the available history."}
+        </p>
+      )}
       {/* Engagement chart */}
       <PageSection>
         <Suspense fallback={<PageLoading label="Loading chart" />}>

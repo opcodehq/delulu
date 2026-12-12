@@ -48,7 +48,7 @@ const EngagementChart = lazy(() =>
 const chartPoints = Array.from({ length: 30 }, (_, i) => ({
   date: new Date(Date.UTC(2026, 8, i + 1)).toISOString(),
   impressions: 80 + i * 12 + (i % 3) * 40,
-  reach: 40 + i * 8,
+  reach: i === 8 ? null : 40 + i * 8,
   profileViews: 10 + i * 2,
   engagements: 12 + i,
   followersGained: i % 5,
