@@ -663,7 +663,9 @@ describe("LinkedIn current API contract", () => {
     expect(post.mock.calls[1]?.[0]).toBe("https://api.linkedin.com/rest/posts");
   });
 
-  it("publishes an image using the current Posts API media shape", async () => {
+  it.each([
+    1, 2,
+  ])("keeps the audience and descriptions on a %i-image post", async (count) => {
     const Store = Layer.succeed(ConnectionStore, {
       getSocialProviderWithDecryptedTokens: () =>
         Effect.succeed({
@@ -684,27 +686,32 @@ describe("LinkedIn current API contract", () => {
           : new Response("media", { headers: { "content-length": "5" } })
       )
     );
-    const post = vi
-      .spyOn(axios, "post")
-      .mockResolvedValueOnce({
+    const post = vi.spyOn(axios, "post");
+    for (let n = 1; n <= count; n++) {
+      post.mockResolvedValueOnce({
         data: {
           value: {
-            uploadUrl: "https://uploads.linkedin.test/image",
-            image: "urn:li:image:image_1",
+            uploadUrl: `https://uploads.linkedin.test/image${n}`,
+            image: `urn:li:image:image_${n}`,
           },
         },
-      })
-      .mockResolvedValueOnce({
-        headers: { "x-restli-id": "urn:li:share:image_post" },
-        data: {},
       });
-
+    }
+    post.mockResolvedValueOnce({
+      headers: { "x-restli-id": "urn:li:share:image_post" },
+      data: {},
+    });
     await Effect.runPromise(
       linkedinPublisher
         .publish({
           socialProviderId: "connection_linkedin",
           content: {
             postId: "post_image",
+            providerSettings: {
+              type: "LINKEDIN",
+              socialProviderId: "connection_linkedin",
+              settings: { visibility: "CONNECTIONS" },
+            },
             socialProviderId: "connection_linkedin",
             content: [
               {
@@ -718,6 +725,14 @@ describe("LinkedIn current API contract", () => {
                     url: "https://media.example.test/image.jpg",
                     altText: "Product image",
                   },
+                  ...(count === 2
+                    ? [
+                        {
+                          mediaType: "IMAGE" as const,
+                          url: "https://media.example.test/second.jpg",
+                        },
+                      ]
+                    : []),
                 ],
               },
             ],
@@ -726,13 +741,69 @@ describe("LinkedIn current API contract", () => {
         .pipe(Effect.provide(Store))
     );
 
-    expect(post.mock.calls[1]?.[1]).toMatchObject({
-      content: {
-        media: { id: "urn:li:image:image_1" },
-      },
+    const first = { id: "urn:li:image:image_1", altText: "Product image" };
+    const payload = post.mock.calls[count][1];
+    expect(payload).toMatchObject({
+      visibility: "CONNECTIONS",
+      author: "urn:li:person:member_1",
     });
+    expect(payload).toHaveProperty(
+      "content",
+      count === 1
+        ? { media: first }
+        : { multiImage: { images: [first, { id: "urn:li:image:image_2" }] } }
+    );
   });
 
+  it("never widens a restricted Page audience to public", async () => {
+    const Store = Layer.succeed(ConnectionStore, {
+      getSocialProviderWithDecryptedTokens: () =>
+        Effect.succeed({
+          _id: "page",
+          socialType: "LINKEDIN" as const,
+          profileId: "123",
+          linkedinTargetType: "organization" as const,
+          accessToken: "current",
+        }),
+      updateSocialProvider: () => Effect.void,
+    });
+    const post = vi
+      .spyOn(axios, "post")
+      .mockRejectedValue(new Error("unexpected request"));
+    await expect(
+      Effect.runPromise(
+        linkedinPublisher
+          .publish({
+            socialProviderId: "page",
+            content: {
+              postId: "restricted",
+              socialProviderId: "page",
+              providerSettings: {
+                type: "LINKEDIN",
+                socialProviderId: "page",
+                settings: { visibility: "CONNECTIONS" },
+              },
+              content: [
+                {
+                  order: 0,
+                  name: "post",
+                  text: "Private",
+                  tags: [],
+                  media: [
+                    {
+                      mediaType: "IMAGE",
+                      url: "https://media.test/picture.jpg",
+                    },
+                  ],
+                },
+              ],
+            },
+          })
+          .pipe(Effect.provide(Store))
+      )
+    ).rejects.toMatchObject({ code: "PUBLISH_REJECTED" });
+    expect(post).not.toHaveBeenCalled();
+  });
   it("rejects a create response that has no durable post ID", async () => {
     const Store = Layer.succeed(ConnectionStore, {
       getSocialProviderWithDecryptedTokens: () =>
@@ -768,6 +839,6 @@ describe("LinkedIn current API contract", () => {
           })
           .pipe(Effect.provide(Store))
       )
-    ).rejects.toMatchObject({ code: "PUBLISH_REJECTED" });
+    ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
   });
 });

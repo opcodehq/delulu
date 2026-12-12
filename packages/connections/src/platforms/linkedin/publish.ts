@@ -5,6 +5,7 @@ import {
 import axios from "axios";
 import { Duration, Effect } from "effect";
 import {
+  ambiguousPublish,
   type ConnectionError,
   fromUnknownCreate,
   fromUnknownHttp,
@@ -31,6 +32,7 @@ import {
   VIDEO_POLL_INTERVAL_MS,
   VIDEO_POLL_MAX_ATTEMPTS,
 } from "./constants";
+import { linkedinRules } from "./rules";
 
 interface LinkedInProfile {
   id: string;
@@ -44,7 +46,7 @@ interface LinkedInMediaAsset {
   assetUrn: string;
   type: "IMAGE" | "VIDEO" | "DOCUMENT";
   title?: string;
-  description?: string;
+  altText?: string;
 }
 
 type PostContentType =
@@ -60,9 +62,7 @@ type VideoStatus =
   | "PROCESSING_FAILED"
   | "WAITING_UPLOAD";
 
-interface BuildLinkedInPostDataOptions {
-  visibility?: "PUBLIC" | "CONNECTIONS";
-}
+type Visibility = "PUBLIC" | "CONNECTIONS";
 
 // LinkedIn's REST API auth/version headers, shared across every call.
 const jsonHeaders = (accessToken: string) => ({
@@ -437,12 +437,12 @@ function buildLinkedInPostData(
   text: string,
   media: LinkedInMediaAsset[],
   contentType: PostContentType,
-  options?: BuildLinkedInPostDataOptions
+  visibility: Visibility
 ) {
   const basePost = {
     author: authorUrn,
     commentary: escapeLinkedInText(text),
-    visibility: options?.visibility || "PUBLIC",
+    visibility,
     distribution: {
       feedDistribution: "MAIN_FEED",
       targetEntities: [],
@@ -461,7 +461,7 @@ function buildLinkedInPostData(
         ...basePost,
         content: {
           media: {
-            altText: media[0]?.description || "Image",
+            ...(media[0].altText ? { altText: media[0].altText } : {}),
             id: media[0]?.assetUrn,
           },
         },
@@ -473,7 +473,7 @@ function buildLinkedInPostData(
         content: {
           multiImage: {
             images: media.map((m) => ({
-              altText: m.description || "Image",
+              ...(m.altText ? { altText: m.altText } : {}),
               id: m.assetUrn,
             })),
           },
@@ -511,10 +511,13 @@ const createAndPublishPost = (
   text: string,
   mediaAssets: LinkedInMediaAsset[],
   profile: LinkedInProfile,
-  isOrg?: boolean
+  visibility: Visibility
 ): Effect.Effect<{ id: string }, ConnectionError> =>
   Effect.gen(function* () {
-    const authorUrn = ownerUrn(profile.profileId, isOrg ?? false);
+    const authorUrn = ownerUrn(
+      profile.profileId,
+      profile.targetType === "organization"
+    );
 
     // Determine content type based on media.
     let contentType: PostContentType;
@@ -534,23 +537,24 @@ const createAndPublishPost = (
       authorUrn,
       text,
       mediaAssets,
-      contentType
+      contentType,
+      visibility
     );
 
     const response = yield* Effect.tryPromise({
       try: () =>
         axios.post("https://api.linkedin.com/rest/posts", postData, {
           headers: jsonHeaders(profile.accessToken),
+          maxRedirects: 0,
+          timeout: 30_000,
         }),
       catch: (error: unknown) => fromUnknownCreate(PROVIDER, error),
     });
 
     // The new API returns the post ID in the x-restli-id header.
     const postId = response.headers["x-restli-id"] || response.data?.id;
-    if (typeof postId !== "string" || postId.length === 0) {
-      return yield* Effect.fail(
-        publishRejected(PROVIDER, "post creation returned no ID")
-      );
+    if (typeof postId !== "string" || !postId.trim()) {
+      return yield* ambiguousPublish(PROVIDER);
     }
     return { id: postId };
   });
@@ -559,8 +563,7 @@ const createAndPublishPost = (
 
 const publishContent = (
   content: SocialPublishInputType,
-  profile: LinkedInProfile,
-  isOrg?: boolean
+  profile: LinkedInProfile
 ): Effect.Effect<PostResult, ConnectionError> =>
   Effect.gen(function* () {
     const firstContent = content.content[0];
@@ -570,6 +573,43 @@ const publishContent = (
       );
     }
 
+    const settings = content.providerSettings;
+    const visibility =
+      settings === undefined
+        ? "PUBLIC"
+        : settings?.type === "LINKEDIN" &&
+            settings.socialProviderId === profile.id
+          ? settings.settings?.visibility
+          : undefined;
+    if (visibility !== "PUBLIC" && visibility !== "CONNECTIONS") {
+      return yield* publishRejected(
+        PROVIDER,
+        "Missing or invalid LinkedIn visibility"
+      );
+    }
+    const isOrg = profile.targetType === "organization";
+    if (
+      visibility === "CONNECTIONS" &&
+      (isOrg || profile.profileId.startsWith("urn:li:organization:"))
+    ) {
+      return yield* publishRejected(
+        PROVIDER,
+        "Connections-only posts require a LinkedIn member"
+      );
+    }
+    if (
+      content.content.length !== 1 ||
+      firstContent.media.some((item) => !item.url?.trim())
+    ) {
+      return yield* invalidMedia(
+        PROVIDER,
+        "Expected one post with resolved attachment URLs"
+      );
+    }
+    const check = linkedinRules.validate(firstContent);
+    if (!check.valid) {
+      return yield* invalidMedia(PROVIDER, check.errors.join(". "));
+    }
     const validMedia = getValidMediaUrls(firstContent.media);
     const imageMedia = validMedia.filter(
       (media) => media.mediaType === "IMAGE" && media.url
@@ -599,7 +639,6 @@ const publishContent = (
           assetUrn,
           type: "VIDEO",
           title: video.altText || "Video",
-          description: "Video description",
         },
       ];
     } else if (documentMedia.length > 0) {
@@ -617,7 +656,6 @@ const publishContent = (
           assetUrn,
           type: "DOCUMENT",
           title: doc.altText || "Document",
-          description: "Document",
         },
       ];
     } else if (imageMedia.length > 0) {
@@ -632,11 +670,10 @@ const publishContent = (
           )
         )
       );
-      mediaAssets = assetUrns.map((assetUrn) => ({
+      mediaAssets = assetUrns.map((assetUrn, index) => ({
         assetUrn,
         type: "IMAGE",
-        title: "Image",
-        description: "Image description",
+        altText: imageMedia[index].altText?.trim(),
       }));
     } else {
       mediaAssets = [];
@@ -646,7 +683,7 @@ const publishContent = (
       firstContent.text,
       mediaAssets,
       profile,
-      isOrg
+      visibility
     );
 
     return {
@@ -665,11 +702,7 @@ export const linkedinPublisher: PlatformPublisher = {
       Effect.flatMap((profile) =>
         ensureFreshToken(ctx.socialProviderId).pipe(
           Effect.flatMap((accessToken) =>
-            publishContent(
-              ctx.content,
-              { ...profile, accessToken },
-              profile.targetType === "organization"
-            )
+            publishContent(ctx.content, { ...profile, accessToken })
           )
         )
       )
