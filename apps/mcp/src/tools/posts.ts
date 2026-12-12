@@ -120,6 +120,12 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
         .enum(["draft", "schedule", "publish_now"])
         .default("draft")
         .describe("Explicit post delivery intent"),
+      story: z
+        .boolean()
+        .optional()
+        .describe(
+          "Story only on Facebook Pages or Instagram. Use one image or video with empty text. Facebook Stories are public."
+        ),
       x: xOptions,
     },
     async (params, extra) => {

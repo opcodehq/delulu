@@ -26,7 +26,7 @@ it("bounds reel transfer and releases its source when upload fails", async () =>
   vi.spyOn(axios, "post").mockResolvedValue({
     data: {
       video_id: "video",
-      upload_url: "https://upload.test/video",
+      upload_url: "https://rupload.facebook.com/video-upload/v23.0/video",
     },
   });
   const timeout = vi.spyOn(AbortSignal, "timeout");
@@ -144,7 +144,10 @@ it.each([
   const post = vi
     .spyOn(axios, "post")
     .mockResolvedValueOnce({
-      data: { video_id: "video", upload_url: "https://upload.test/video" },
+      data: {
+        video_id: "video",
+        upload_url: "https://rupload.facebook.com/video-upload/v23.0/video",
+      },
     })
     .mockResolvedValueOnce({ data: { success: true } });
   vi.stubGlobal(
@@ -154,7 +157,7 @@ it.each([
       .mockResolvedValueOnce(
         new Response("video", { headers: { "content-length": "5" } })
       )
-      .mockResolvedValueOnce(new Response("ok"))
+      .mockResolvedValueOnce(Response.json({ success: true }))
   );
   const get = vi.spyOn(axios, "get");
   if (state === "unavailable") {
@@ -213,7 +216,10 @@ it("checkpoints before finish and recovers a lost acknowledgement by reading onl
   const post = vi
     .spyOn(axios, "post")
     .mockResolvedValueOnce({
-      data: { video_id: "123", upload_url: "https://upload.test/video" },
+      data: {
+        video_id: "123",
+        upload_url: "https://rupload.facebook.com/video-upload/v23.0/123",
+      },
     })
     .mockImplementationOnce(async () => {
       atFinish = saved;
@@ -224,7 +230,7 @@ it("checkpoints before finish and recovers a lost acknowledgement by reading onl
     .mockResolvedValueOnce(
       new Response("video", { headers: { "content-length": "5" } })
     )
-    .mockResolvedValueOnce(new Response("ok"));
+    .mockResolvedValueOnce(Response.json({ success: true }));
   vi.stubGlobal("fetch", transfer);
   const get = vi
     .spyOn(axios, "get")
@@ -301,4 +307,184 @@ it.each([
     feed("PUBLIC", media, undefined, undefined, destination).pipe(Effect.flip)
   );
   expect(post).not.toHaveBeenCalled();
+});
+
+const story = (
+  media: MediaType,
+  state: Record<string, unknown> = {},
+  persist = vi.fn(async (_state: Record<string, unknown>) => undefined),
+  text = ""
+) =>
+  facebookPublisher
+    .publish({
+      socialProviderId: "facebook",
+      providerState: state,
+      persistProviderState: persist,
+      content: {
+        postId: "post",
+        socialProviderId: "facebook",
+        providerSettings: {
+          type: "FACEBOOK",
+          socialProviderId: "facebook",
+          settings: { privacy: "PUBLIC", shareToStory: true },
+        },
+        content: [{ order: 0, name: "Post", text, tags: [], media: [media] }],
+      },
+    })
+    .pipe(Effect.provide(store));
+const photo = {
+  mediaType: "IMAGE",
+  url: "https://cdn.test/image.jpg",
+} as const;
+const clip = {
+  mediaType: "VIDEO",
+  url: "https://cdn.test/movie.mp4",
+  durationSeconds: 60,
+} as const;
+it("publishes a fresh unpublished photo as a Story only and retains the Story post ID", async () => {
+  const post = vi
+    .spyOn(axios, "post")
+    .mockResolvedValueOnce({ data: { id: "123" } })
+    .mockResolvedValueOnce({ data: { success: true, post_id: 456 } });
+  const save = vi.fn(async (_state: Record<string, unknown>) => undefined);
+  const result = await Effect.runPromise(story(photo, {}, save));
+  expect(result.platformPostId).toBe("456");
+  expect(
+    post.mock.calls.map(([url]) => new URL(url).pathname.split("/").at(-1))
+  ).toEqual(["photos", "photo_stories"]);
+  expect(post.mock.calls[0][1]).toMatchObject({
+    published: false,
+    url: photo.url,
+  });
+  expect(post.mock.calls[1][1]).toEqual({ photo_id: "123" });
+  expect(save.mock.invocationCallOrder[0]).toBeLessThan(
+    post.mock.invocationCallOrder[1]
+  );
+  expect(save.mock.calls[0][0]).toEqual({
+    facebookPageId: "page",
+    facebookStoryMediaId: "123",
+    facebookStoryType: "photo",
+    facebookPolls: 0,
+  });
+});
+it("resumes a lost video Story receipt by matching its exact media on the original Page", async () => {
+  const post = vi
+    .spyOn(axios, "post")
+    .mockResolvedValueOnce({
+      data: {
+        video_id: "123",
+        upload_url: "https://rupload.facebook.com/video-upload/v23.0/123",
+      },
+    })
+    .mockRejectedValueOnce(new Error("lost"));
+  const get = vi.spyOn(axios, "get").mockResolvedValue({
+    data: {
+      data: [
+        {
+          post_id: "66",
+          media_id: "123",
+          media_type: "photo",
+          status: "PUBLISHED",
+        },
+        {
+          post_id: "77",
+          media_id: "123",
+          media_type: "video",
+          status: "PUBLISHED",
+          url: "https://facebook.com/stories/77",
+        },
+      ],
+    },
+  });
+  const transfer = vi
+    .fn()
+    .mockResolvedValueOnce(
+      new Response("video", { headers: { "content-length": "5" } })
+    )
+    .mockResolvedValueOnce(Response.json({ success: true }));
+  vi.stubGlobal("fetch", transfer);
+  const save = vi.fn(async (_state: Record<string, unknown>) => undefined);
+  expect(
+    await Effect.runPromise(story(clip, {}, save).pipe(Effect.flip))
+  ).toMatchObject({ code: "PUBLISH_CONTINUATION" });
+  const state = save.mock.calls.at(-1)![0];
+  expect(await Effect.runPromise(story(clip, state, save))).toMatchObject({
+    platformPostId: "77",
+    platformPostUrl: "https://facebook.com/stories/77",
+  });
+  expect(post).toHaveBeenCalledTimes(2);
+  expect(post.mock.calls[1][0]).toContain("/page/video_stories");
+  expect(post.mock.calls[1][1]).toEqual({
+    upload_phase: "finish",
+    video_id: "123",
+  });
+  expect(transfer).toHaveBeenCalledTimes(2);
+  expect(get.mock.calls[0][0]).toContain("/page/stories");
+});
+it("rejects invalid stories and incompatible checkpoints before any upload", async () => {
+  const post = vi
+    .spyOn(axios, "post")
+    .mockRejectedValue(new Error("unexpected"));
+  for (const input of [
+    story(photo, {}, undefined, "caption"),
+    story({ ...clip, durationSeconds: 61 }),
+    story({ ...photo, altText: "caption" }),
+    story(photo, {
+      facebookPageId: "other",
+      facebookStoryMediaId: "123",
+      facebookStoryType: "photo",
+      facebookPolls: 0,
+    }),
+    story(clip, {
+      facebookReelId: "123",
+      facebookPageId: "page",
+      facebookPolls: 0,
+    }),
+  ]) {
+    await Effect.runPromise(input.pipe(Effect.flip));
+  }
+  expect(post).not.toHaveBeenCalled();
+});
+
+it("never sends a Page token to an unrelated Story upload host", async () => {
+  vi.spyOn(axios, "post").mockResolvedValue({
+    data: {
+      video_id: "123",
+      upload_url: "https://upload.test/video-upload/v23.0/123",
+    },
+  });
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  await Effect.runPromise(story(clip).pipe(Effect.flip));
+  expect(send).not.toHaveBeenCalled();
+});
+it("does not repeat a Story after an unsafe numeric post ID or an exhausted lookup", async () => {
+  const post = vi
+    .spyOn(axios, "post")
+    .mockResolvedValueOnce({ data: { id: "123" } })
+    .mockResolvedValueOnce({
+      data: { success: true, post_id: Number.MAX_SAFE_INTEGER + 1 },
+    });
+  const save = vi.fn(async (_state: Record<string, unknown>) => undefined);
+  expect(
+    await Effect.runPromise(story(photo, {}, save).pipe(Effect.flip))
+  ).toMatchObject({ code: "PUBLISH_CONTINUATION" });
+  const get = vi.spyOn(axios, "get").mockResolvedValue({
+    data: {
+      data: [
+        {
+          media_type: "photo",
+          media_id: "124",
+          post_id: "77",
+          status: "PUBLISHED",
+        },
+      ],
+    },
+  });
+  const final = { ...save.mock.calls[0][0], facebookPolls: 29 };
+  expect(
+    await Effect.runPromise(story(photo, final, save).pipe(Effect.flip))
+  ).toMatchObject({ code: "AMBIGUOUS_PUBLISH", retryable: false });
+  expect(post).toHaveBeenCalledTimes(2);
+  expect(get).toHaveBeenCalledTimes(1);
 });

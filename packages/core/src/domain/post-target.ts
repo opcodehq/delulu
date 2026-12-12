@@ -40,6 +40,7 @@ export const PlatformSettings = Schema.Union([
     "FACEBOOK",
     Schema.Struct({
       privacy: Schema.Literals(["PUBLIC", "FRIENDS", "ONLY_ME"]),
+      shareToStory: Schema.optional(Schema.Boolean),
       destinationLink: Schema.optional(
         Schema.String.check(
           Schema.makeFilter(

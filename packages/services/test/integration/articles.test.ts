@@ -953,6 +953,95 @@ describe("article revision and CMS publishing", () => {
     );
   });
 
+  it("does not consume a Shopify state or exchange it at WordPress.com", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(Response.json({}));
+    const h = harness();
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const articles = yield* ArticleService;
+        const start = yield* articles.beginAuthorization(
+          f.auth,
+          f.workspaceId,
+          "shopify",
+          { shop: "store" }
+        );
+        const state = new URL(start.url).searchParams.get("state")!;
+        const error = yield* articles
+          .completeWordPressCom(f.auth, f.workspaceId, {
+            state,
+            code: "example",
+          })
+          .pipe(Effect.flip);
+        expect(error._tag).toBe("ValidationError");
+        expect(fetchMock).not.toHaveBeenCalled();
+        const sql = yield* SqlClient.SqlClient;
+        const rows =
+          yield* sql`SELECT 1 FROM cms_oauth_states WHERE workspace_id=${f.workspaceId} AND provider='shopify' AND consumed_at IS NULL`;
+        expect(rows).toHaveLength(1);
+      })
+    );
+  });
+
+  it("keeps the connected WordPress site when a reconnect returns incomplete grants or an invalid identity", async () => {
+    const success = {
+      access_token: "fixture",
+      blog_id: "42",
+      blog_url: "https://example.com/",
+      token_type: "Bearer",
+      scope: "users posts media",
+    };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json(success));
+    const h = harness();
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const articles = yield* ArticleService;
+        const connect = Effect.fnUntraced(function* () {
+          const start = yield* articles.beginWordPressCom(
+            f.auth,
+            f.workspaceId
+          );
+          return yield* articles.completeWordPressCom(f.auth, f.workspaceId, {
+            state: new URL(start.url).searchParams.get("state")!,
+            code: "test-code",
+          });
+        });
+        const connected = yield* connect();
+        const sql = yield* SqlClient.SqlClient;
+        const read = sql`SELECT id, site_id, encrypted_credentials FROM cms_connections WHERE workspace_id = ${f.workspaceId} AND provider='wordpress_com'`;
+        const before = yield* read;
+        expect(before).toMatchObject([{ id: connected.id, siteId: "42" }]);
+        for (const override of [
+          { scope: "posts users" },
+          { scope: "media users" },
+          { scope: "media posts" },
+          { scope: undefined },
+          { access_token: " " },
+          { blog_id: 0 },
+          { blog_id: "../site" },
+          { token_type: "basic" },
+        ]) {
+          fetchMock.mockResolvedValueOnce(
+            Response.json({ ...success, ...override })
+          );
+          const error = yield* connect().pipe(Effect.flip);
+          expect(["ValidationError", "ProviderUnavailableError"]).toContain(
+            error._tag
+          );
+        }
+        expect(
+          h.requests.filter((request) => request.siteId !== null)
+        ).toHaveLength(1);
+        expect(yield* read).toEqual(before);
+      })
+    );
+  });
+
   it("binds and consumes OAuth state once, accepts real response fields and preserves the connected identity", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       Response.json({
@@ -1715,7 +1804,10 @@ describe("Shopify, Wix and Webflow article destinations", () => {
           f.auth,
           f.workspaceId,
           "webflow",
-          { query: againQuery, siteId: "site-b" }
+          {
+            query: new URLSearchParams({ state: again }).toString(),
+            siteId: "site-b",
+          }
         );
         expect(connection).toMatchObject({
           provider: "webflow",

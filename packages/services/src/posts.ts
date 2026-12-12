@@ -21,8 +21,11 @@ import {
   type WorkspaceRole,
 } from "@delulu/core";
 import {
+  type FacebookStoryMedia,
   facebookLinkIssue,
   facebookPageAudienceIssue,
+  facebookStoryIssue,
+  facebookStoryMediaIssue,
 } from "@delulu/core/publishing/facebook";
 import {
   GoogleBusinessTargetValues,
@@ -501,11 +504,34 @@ export class PostService extends Context.Service<
         const segmentsByGroup = new Map(
           value.groups.map((group) => [group.id, group.segments])
         );
+        const isSubmitting = (scheduledAt: string | null) =>
+          value.intent !== "draft" &&
+          (value.intent !== undefined || scheduledAt !== null);
+        const storyIds = new Set<string>();
+        for (const target of value.targets) {
+          if (
+            target.settings.platform === "FACEBOOK" &&
+            target.settings.values.shareToStory &&
+            isSubmitting(target.scheduledAt)
+          ) {
+            const media = segmentsByGroup.get(target.groupId)?.[0]?.media[0];
+            if (media) {
+              storyIds.add(media.id);
+            }
+          }
+        }
+        const storyRows = storyIds.size
+          ? yield* sql<
+              FacebookStoryMedia & { id: string }
+            >`SELECT id,media_type,mime_type,size_bytes,width,height,duration_seconds,alt_text
+          FROM media WHERE workspace_id=${workspaceId} AND id IN ${sql.in([...storyIds])} AND status='ready' AND deleted_at IS NULL`.pipe(
+              Effect.orDie
+            )
+          : [];
+        const storyMedia = new Map(storyRows.map((item) => [item.id, item]));
         value.targets.forEach((target, index) => {
           const segments = segmentsByGroup.get(target.groupId) ?? [];
-          const submitting =
-            value.intent !== "draft" &&
-            (value.intent !== undefined || target.scheduledAt !== null);
+          const submitting = isSubmitting(target.scheduledAt);
           const thread = threadIssue(target.settings.platform, segments.length);
           if (submitting && thread) {
             issues.push({ path: `targets[${index}].groupId`, message: thread });
@@ -550,13 +576,19 @@ export class PostService extends Context.Service<
           }
           if (target.settings.platform === "FACEBOOK") {
             if (submitting) {
-              const issue = facebookLinkIssue(
-                target.settings.values.destinationLink,
-                segments
-              );
+              const values = target.settings.values;
+              const issue = values.shareToStory
+                ? (facebookStoryIssue(values, segments) ??
+                  facebookStoryMediaIssue(
+                    storyMedia.get(segments[0].media[0].id)
+                  ))
+                : facebookLinkIssue(values.destinationLink, segments);
               if (issue) {
+                const field = values.shareToStory
+                  ? "shareToStory"
+                  : "destinationLink";
                 issues.push({
-                  path: `targets[${index}].settings.values.destinationLink`,
+                  path: `targets[${index}].settings.values.${field}`,
                   message: issue,
                 });
               }

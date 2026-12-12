@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isDestinationLink } from "./destination-link";
+import { type StorySegments, storyContentIssue } from "./story";
 
 /**
  * Facebook Page Picture Data Schema
@@ -133,5 +134,90 @@ export function facebookLinkIssue(
   }
   if (segments.length !== 1 || segments[0]?.media.length) {
     return "Facebook Page links require a single message without media.";
+  }
+}
+
+export function facebookStoryIssue(
+  settings: {
+    readonly shareToStory?: boolean;
+    readonly destinationLink?: string;
+  },
+  segments: StorySegments
+) {
+  if (!settings.shareToStory) {
+    return;
+  }
+  if (settings.destinationLink) {
+    return "Remove the Page link for a Facebook Story";
+  }
+  const issue = storyContentIssue("a Facebook Story", segments);
+  if (issue) {
+    return issue;
+  }
+  const media = segments[0].media[0];
+  if (media.mediaType === "DOCUMENT") {
+    return "Use one image or video for a Facebook Story";
+  }
+  if (media.mediaType === "VIDEO") {
+    return videoDurationIssue(media.durationSeconds);
+  }
+}
+
+function videoDurationIssue(seconds: number | string | null | undefined) {
+  if (seconds != null && !(Number(seconds) >= 3 && Number(seconds) <= 60)) {
+    return "Use a video between 3 and 60 seconds for a Facebook Story";
+  }
+}
+
+const photoFormats = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/gif",
+  "image/bmp",
+  "image/tiff",
+]);
+export interface FacebookStoryMedia {
+  mediaType: string;
+  mimeType: string;
+  sizeBytes: number | string;
+  durationSeconds: number | string | null;
+  width: number | null;
+  height: number | null;
+  altText: string | null;
+}
+export function facebookStoryMediaIssue(media: FacebookStoryMedia | undefined) {
+  if (!media) {
+    return "Choose a ready media file from this workspace for the Facebook Story";
+  }
+  if (media.altText?.trim()) {
+    return "Remove the media description for a Facebook Story";
+  }
+  if (media.mediaType === "image") {
+    if (
+      !(
+        photoFormats.has(media.mimeType) &&
+        Number(media.sizeBytes) > 0 &&
+        Number(media.sizeBytes) <= 10_000_000
+      )
+    ) {
+      return "Use a JPEG, PNG, GIF, BMP or TIFF up to 10 MB for a Facebook Story";
+    }
+    return;
+  }
+  if (media.mediaType !== "video" || media.mimeType !== "video/mp4") {
+    return "Use an image or MP4 for a Facebook Story";
+  }
+  const duration = videoDurationIssue(media.durationSeconds);
+  if (duration) {
+    return duration;
+  }
+  if (
+    (media.width !== null && media.width < 540) ||
+    (media.height !== null && media.height < 960) ||
+    (media.width !== null &&
+      media.height !== null &&
+      media.width * 16 !== media.height * 9)
+  ) {
+    return "Use a vertical 9:16 video at least 540 × 960 for a Facebook Story";
   }
 }

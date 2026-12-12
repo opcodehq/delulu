@@ -431,8 +431,8 @@ test("completes a Webflow callback by choosing one of several authorized sites",
       { id: "site-b", name: "Docs" },
     ];
     sessionStorage.setItem(
-      "cms.oauth",
-      JSON.stringify({ workspaceId: "workspace_a", provider: "webflow" })
+      "cms.oauth.webflow",
+      JSON.stringify({ workspaceId: "workspace_a", state: "s1" })
     );
   });
   await page.goto("/articles/webflow-callback?code=webflow-code&state=s1");
@@ -452,6 +452,96 @@ test("completes a Webflow callback by choosing one of several authorized sites",
   const writes = await page.evaluate(() => window.fixtureConfig?.cmsWrites);
   expect(writes?.map((write) => write.body)).toEqual([
     { query: "code=webflow-code&state=s1" },
-    { query: "code=webflow-code&state=s1", siteId: "site-b" },
+    { query: "state=s1", siteId: "site-b" },
   ]);
+});
+
+test("binds callbacks to the original provider, workspace and state", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig ??= {};
+    window.fixtureConfig.wordpressComAvailable = true;
+    sessionStorage.setItem(
+      "cms.oauth.webflow",
+      JSON.stringify({ workspaceId: "workspace_a", state: "webflow-pending" })
+    );
+  });
+  await page.goto("/articles");
+  await page
+    .getByRole("button", { name: "Connect WordPress.com", exact: true })
+    .click();
+  await expect(
+    page.getByText(
+      "WordPress.com · Editorial · https://editorial.example.com",
+      { exact: true }
+    )
+  ).toBeVisible();
+  expect(new URL(page.url()).search).toBe("");
+  expect(
+    await page.evaluate(() =>
+      window.fixtureConfig?.cmsWrites?.map((write) => write.body)
+    )
+  ).toEqual([{ state: "wordpress-pending", code: "wp-code" }]);
+  expect(
+    await page.evaluate(() => sessionStorage.getItem("cms.oauth.wordpress"))
+  ).toBeNull();
+  expect(
+    await page.evaluate(() => sessionStorage.getItem("cms.oauth.webflow"))
+  ).toBeTruthy();
+  await page.goto(
+    "/articles/webflow-callback?state=wordpress-pending&code=wrong"
+  );
+  await expect(
+    page.getByText("does not match a pending connection")
+  ).toBeVisible();
+  expect(new URL(page.url()).search).toBe("");
+  expect(
+    await page.evaluate(() => window.fixtureConfig?.cmsWrites ?? [])
+  ).toEqual([]);
+  expect(
+    await page.evaluate(() => sessionStorage.getItem("cms.oauth.webflow"))
+  ).toBeTruthy();
+});
+
+test("does not spend another workspace's Wix state or a matching state on unrelated pages", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    sessionStorage.setItem(
+      "cms.oauth.wix",
+      JSON.stringify({ workspaceId: "workspace_b", state: "wix-pending" })
+    );
+    sessionStorage.setItem(
+      "cms.oauth.shopify",
+      JSON.stringify({ workspaceId: "workspace_a", state: "shopify-pending" })
+    );
+  });
+  await page.goto(
+    "/articles/wix-callback?state=wix-pending&signedInstance=fixture"
+  );
+  await expect(
+    page.getByText("does not match a pending connection")
+  ).toBeVisible();
+  expect(new URL(page.url()).search).toBe("");
+  expect(
+    await page.evaluate(() => sessionStorage.getItem("cms.oauth.wix"))
+  ).toBeTruthy();
+  await page.goto("/articles?state=shopify-pending&code=wrong-page");
+  await expect(
+    page.getByRole("button", { name: "Connect Shopify" })
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() => sessionStorage.getItem("cms.oauth.shopify"))
+  ).toBeTruthy();
+  await page.goto(
+    "/articles/shopify-callback?state=shopify-pending&error=access_denied"
+  );
+  await expect(
+    page.getByText("Authorization was not completed. Reconnect to continue.")
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() => sessionStorage.getItem("cms.oauth.shopify"))
+  ).toBeNull();
+  expect(new URL(page.url()).search).toBe("");
 });

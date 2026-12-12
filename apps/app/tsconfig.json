@@ -4,8 +4,7 @@
     "allowImportingTsExtensions": true,
     "baseUrl": ".",
     "paths": {
-      "@/*": ["./*"],
-      "@delulu/*": ["../../packages/*"]
+      "@/*": ["./*"]
     },
     "strictFunctionTypes": true,
     "noImplicitThis": true,

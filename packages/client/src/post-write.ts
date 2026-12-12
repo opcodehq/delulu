@@ -133,6 +133,28 @@ export interface SimplePostInput {
   readonly privacy?: string;
 }
 
+export function storySettings(platform: string): TargetSettings {
+  switch (platform.toUpperCase()) {
+    case "FACEBOOK":
+      return {
+        platform: "FACEBOOK",
+        values: { privacy: "PUBLIC", shareToStory: true },
+      };
+    case "INSTAGRAM":
+      return {
+        platform: "INSTAGRAM",
+        values: {
+          shareToFeed: false,
+          shareToStory: true,
+          trialReels: false,
+          graduationStrategy: "MANUAL",
+        },
+      };
+    default:
+      throw new Error("Stories require Instagram or Facebook Page targets");
+  }
+}
+
 const settingsFor = (platform: string, input: ComposerPostInput) => {
   const { privacy } = input;
   switch (platform.toUpperCase()) {

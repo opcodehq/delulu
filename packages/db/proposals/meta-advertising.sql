@@ -1,0 +1,73 @@
+-- Private integration candidate only. Reconcile the two applied migration
+-- histories and the original advertising schema before assigning a journal ID.
+CREATE TABLE meta_ad_app_revisions (
+  id uuid PRIMARY KEY,
+  workspace_id text NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  app_id text NOT NULL CHECK (app_id ~ '^[1-9][0-9]{0,24}$'),
+  redirect_uri text NOT NULL,
+  encrypted_secret text NOT NULL,
+  revoked_at timestamptz,
+  UNIQUE (workspace_id, id)
+);
+CREATE UNIQUE INDEX meta_ad_app_active ON meta_ad_app_revisions(workspace_id)
+  WHERE revoked_at IS NULL;
+
+CREATE TABLE meta_ad_attempts (
+  id uuid PRIMARY KEY,
+  workspace_id text NOT NULL,
+  user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  revision_id uuid NOT NULL,
+  state_hash text NOT NULL UNIQUE,
+  proof_hash text NOT NULL,
+  phase text NOT NULL DEFAULT 'pending',
+  expires_at timestamptz NOT NULL DEFAULT clock_timestamp() + interval '10 minutes',
+  claimed_at timestamptz,
+  encrypted_token text,
+  token_deadline timestamptz,
+  completion_id uuid,
+  receipt jsonb,
+  FOREIGN KEY (workspace_id, revision_id) REFERENCES meta_ad_app_revisions(workspace_id,id) ON DELETE CASCADE,
+  UNIQUE (workspace_id, completion_id),
+  CHECK (phase IN ('pending','issuing','received','selecting','cancelled','completed','expired','uncertain')),
+  CHECK ((phase IN ('received','selecting')) = (encrypted_token IS NOT NULL)),
+  CHECK ((phase = 'selecting') = (token_deadline IS NOT NULL)),
+  CHECK ((phase = 'completed') = (receipt IS NOT NULL)),
+  CHECK ((phase = 'completed') = (completion_id IS NOT NULL))
+);
+CREATE INDEX meta_ad_attempt_expiry ON meta_ad_attempts(expires_at)
+  WHERE phase IN ('pending','issuing','received','selecting');
+
+CREATE TABLE meta_ad_grants (
+  id uuid PRIMARY KEY,
+  workspace_id text NOT NULL,
+  revision_id uuid NOT NULL,
+  subject text NOT NULL,
+  encrypted_token text NOT NULL,
+  expires_at timestamptz NOT NULL,
+  FOREIGN KEY (workspace_id,revision_id) REFERENCES meta_ad_app_revisions(workspace_id,id) ON DELETE CASCADE,
+  UNIQUE(workspace_id,id)
+);
+CREATE TABLE meta_ad_accounts (
+  workspace_id text NOT NULL,
+  account_id text NOT NULL CHECK (account_id ~ '^act_[1-9][0-9]{0,24}$'),
+  grant_id uuid NOT NULL,
+  name text NOT NULL,
+  currency text NOT NULL,
+  time_zone text NOT NULL,
+  account_status integer NOT NULL,
+  PRIMARY KEY(workspace_id,account_id),
+  FOREIGN KEY (workspace_id,grant_id) REFERENCES meta_ad_grants(workspace_id,id) ON DELETE CASCADE
+);
+CREATE INDEX meta_ad_accounts_grant ON meta_ad_accounts(workspace_id,grant_id);
+
+CREATE FUNCTION protect_meta_ad_revision() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.revoked_at IS NOT NULL OR NEW.revoked_at IS NULL OR
+    (NEW.id,NEW.workspace_id,NEW.app_id,NEW.redirect_uri,NEW.encrypted_secret)
+      IS DISTINCT FROM (OLD.id,OLD.workspace_id,OLD.app_id,OLD.redirect_uri,OLD.encrypted_secret) THEN
+    RAISE EXCEPTION 'Meta advertising revisions can only be retired';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER meta_ad_revision_immutable BEFORE UPDATE ON meta_ad_app_revisions
+  FOR EACH ROW EXECUTE FUNCTION protect_meta_ad_revision();

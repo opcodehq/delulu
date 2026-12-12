@@ -1,6 +1,7 @@
 import {
   applyTwitterPostOptions,
   type SimplePostConnection,
+  storySettings,
   type TwitterPostOptions,
 } from "@delulu/client";
 import { CliError } from "./cli-error.js";
@@ -404,21 +405,24 @@ export const submitPost = async (
   );
   if (
     story &&
-    accounts.some((account) => account.platform.toUpperCase() !== "INSTAGRAM")
+    accounts.some(
+      (account) =>
+        !["INSTAGRAM", "FACEBOOK"].includes(account.platform.toUpperCase())
+    )
   ) {
     throw new CliError({
       code: "INVALID_INSTAGRAM_STORY",
-      message: "--story requires Instagram targets only",
+      message: "--story requires Instagram or Facebook Page targets",
       exitCode: 2,
     });
   }
   validateTrialReelTargets(trialReel, accounts);
   const baseConnections = accounts.map((account): PostConnectionInput => {
     const connection = { id: account.id, platform: account.platform };
-    if (
-      !(trialReel || story) ||
-      account.platform.toUpperCase() !== "INSTAGRAM"
-    ) {
+    if (story) {
+      return { ...connection, settings: storySettings(account.platform) };
+    }
+    if (!trialReel || account.platform.toUpperCase() !== "INSTAGRAM") {
       return connection;
     }
     return {
@@ -426,8 +430,8 @@ export const submitPost = async (
       settings: {
         platform: "INSTAGRAM",
         values: {
-          shareToFeed: !story,
-          shareToStory: story,
+          shareToFeed: true,
+          shareToStory: false,
           trialReels: trialReel,
           graduationStrategy: resolvedGraduationStrategy ?? "MANUAL",
         },

@@ -212,3 +212,35 @@ test("Instagram requires a single video for Reel controls", async ({
   await expect(feed).toBeChecked();
   await expect(page.getByRole("switch", { name: "Trial Reel" })).toBeDisabled();
 });
+
+test("Facebook Story mode persists on reopening and never silently discards a Page link", async ({
+  page,
+}) => {
+  await page.goto("/post?accounts&facebook");
+  await chip(page, "Example Page").click();
+  const settings = await postSettings(page);
+  const options = settings.getByRole("button", {
+    name: "Example Page options",
+  });
+  await options.click();
+  const link = page.getByLabel("Page link", { exact: true });
+  await link.fill("https://example.test/launch");
+  const story = page.getByRole("switch", { name: "Publish as Story only" });
+  await story.click();
+  await expect(
+    page.getByText("Remove the Page link for a Facebook Story", { exact: true })
+  ).toBeVisible();
+  await expect(link).toHaveValue("https://example.test/launch");
+  await link.fill("");
+  await expect(link).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await options.click();
+  await expect(story).toBeChecked();
+  await expect(
+    page.getByText("Use one image or video for a Facebook Story", {
+      exact: true,
+    })
+  ).toBeVisible();
+  await story.click();
+  await expect(link).toBeVisible();
+});

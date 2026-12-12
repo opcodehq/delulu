@@ -1134,7 +1134,10 @@ program
   .option("--now", "Publish immediately")
   .option("--at <timestamp>", "Schedule at an ISO 8601 timestamp")
   .option("--privacy <status>", "Platform privacy setting")
-  .option("--story", "Publish one image or video as an Instagram Story only")
+  .option(
+    "--story",
+    "Publish one image or video as an Instagram or Facebook Page Story only"
+  )
   .option("--trial-reel", "Publish Instagram video as a Trial Reel")
   .option(
     "--graduation-strategy <strategy>",

@@ -6,16 +6,6 @@ import {
   UserId,
 } from "@delulu/core";
 import { makePostgresTypes } from "@delulu/db/postgres-types";
-import {
-  ApiKeyVerifier,
-  AsTokenService,
-  AuthConfig,
-  deriveChallengeS256,
-  generateApiKey,
-  IdentityService,
-  MembershipService,
-  OAuthFlowService,
-} from "@delulu/services";
 import { PgClient } from "@effect/sql-pg";
 import {
   Effect,
@@ -26,6 +16,16 @@ import {
 } from "effect";
 import { SqlClient } from "effect/sql";
 import { beforeAll, describe, expect, it } from "vitest";
+import {
+  ApiKeyVerifier,
+  AsTokenService,
+  AuthConfig,
+  deriveChallengeS256,
+  generateApiKey,
+  IdentityService,
+  MembershipService,
+  OAuthFlowService,
+} from "../../src/index";
 
 const ISSUER = "https://api.delulu.test";
 const RESOURCE = "https://api.delulu.test";

@@ -16,7 +16,7 @@ import {
 } from "@delulu/design-system/components/ui/card";
 import { Input } from "@delulu/design-system/components/ui/input";
 import { Textarea } from "@delulu/design-system/components/ui/textarea";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { PageShell } from "@/shell/navigation/page-shell";
 import { useApiClient } from "@/shell/providers/api-client";
 import { useWorkspaceSelection } from "@/shell/providers/workspace";
@@ -31,6 +31,7 @@ import {
   errorMessage as message,
   PublicationOptionsFields,
   providerLabel,
+  redirectToCms,
   remoteIdLabel,
   selectClass,
 } from "./destinations";
@@ -83,7 +84,6 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
   const [busy, setBusy] = useState(false);
   const [remoteId, setRemoteId] = useState("");
   const [settingUp, setSettingUp] = useState<string | null>(null);
-  const oauthHandled = useRef(false);
   const refresh = () =>
     registry.invalidateResources({
       queryKey: workspaceKeys.resource(workspaceId, "articles"),
@@ -100,29 +100,6 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
       setBusy(false);
     }
   };
-  useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    const state = params.get("state");
-    const code = params.get("code");
-    const context = sessionStorage.getItem("wordpress.oauth.workspace");
-    if (!(state && code) || context !== workspaceId || oauthHandled.current) {
-      return;
-    }
-    oauthHandled.current = true;
-    history.replaceState(null, "", location.pathname);
-    sessionStorage.removeItem("wordpress.oauth.workspace");
-    perform(async () => {
-      await runEffect(
-        client.cmsConnections.completeWordPressCom({
-          params: { workspaceId },
-          payload: { state, code },
-        })
-      );
-      await registry.invalidateResources({
-        queryKey: workspaceKeys.resource(workspaceId, "cms-connections"),
-      });
-    });
-  }, [workspaceId, client, registry]);
   const selected = articles.data?.data.find(
     (article) => article.id === selectedId
   );
@@ -476,11 +453,7 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
                           params: { workspaceId },
                         })
                       );
-                      sessionStorage.setItem(
-                        "wordpress.oauth.workspace",
-                        workspaceId
-                      );
-                      location.assign(result.url);
+                      redirectToCms("wordpress", workspaceId, result.url);
                     })
                   }
                   variant="outline"

@@ -30,15 +30,21 @@ are deployed and verified together. It defaults to false. Self-hosted deployment
 retain their existing article availability. Enabling this flag does not bypass
 workspace authorization, funded account entitlement or account quota checks.
 
-Shopify, Wix and Webflow article destinations each need their provider application
-credentials; a provider with any value missing reports itself unavailable and its
-connect action stays disabled. Register the dashboard callback for each provider:
+WordPress.com, Shopify, Wix and Webflow require provider application credentials.
+Missing required values disable the corresponding connect action. Register the
+following paths on the dashboard origin for each environment.
 
 | Provider | Variables | Callback path |
 | --- | --- | --- |
+| WordPress.com | `WORDPRESS_COM_CLIENT_ID`, `WORDPRESS_COM_CLIENT_SECRET`, `WORDPRESS_COM_REDIRECT_URI` | `/articles/wordpress-callback` |
 | Shopify | `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET`, `SHOPIFY_REDIRECT_URI` | `/articles/shopify-callback` |
 | Wix | `WIX_APP_ID`, `WIX_APP_SECRET`, `WIX_REDIRECT_URI`, optional `WIX_SHARE_URL_ID` (unlisted apps) | `/articles/wix-callback` (post-installation URL) |
 | Webflow | `WEBFLOW_CLIENT_ID`, `WEBFLOW_CLIENT_SECRET`, `WEBFLOW_REDIRECT_URI` | `/articles/webflow-callback` |
+
+WordPress.com requires the returned site grant to include `posts media users`.
+The dashboard binds each callback to the initiating provider, workspace and
+state in the same tab. Restart any pending authorization begun before this
+dashboard update. Existing connections do not need a new login.
 
 The Shopify app requests `write_content` and must use expiring offline tokens; the
 Wix app needs the Manage Blog and Read Members permissions; the Webflow Data Client
@@ -58,3 +64,9 @@ request; an unapproved project has a 0 QPM quota and connections fail with
 `google_business_api_unavailable`. The OAuth consent screen requests
 `https://www.googleapis.com/auth/business.manage`. The app's connect option stays
 admin-only (`googleBusiness` feature flag) until that approval is in place.
+
+## Workspace completion webhooks
+
+Leave `DELULU_WEBHOOK_WORKSPACES` empty to disable outbound events. See
+[operator enrollment and verification](../../docs/workspace-webhooks.md)
+before configuring the workspace allowlist and `DELULU_WEBHOOK_SVIX_TOKEN`.

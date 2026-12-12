@@ -7,6 +7,10 @@
     ".": {
       "import": "./src/index.ts",
       "types": "./src/index.ts"
+    },
+    "./meta-advertising": {
+      "import": "./src/meta-advertising.ts",
+      "types": "./src/meta-advertising.ts"
     }
   },
   "scripts": {

@@ -12,7 +12,7 @@ export const facebookMeta: PlatformMeta = {
     // pages the user must choose from before a provider is upserted.
     multiStepConnect: true,
     supportsThreads: false,
-    supportsStories: false,
+    supportsStories: true,
     supportsDocuments: false,
   },
 };
