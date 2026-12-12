@@ -94,6 +94,8 @@ jobs:
           key: ci-install-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
           fail-on-cache-miss: true
       - run: pnpm test
+      - name: Check browser connection bundle boundary
+        run: pnpm exec tsx --test scripts/check-browser-connections.test.ts
 
   browser:
     needs: setup

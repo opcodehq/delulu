@@ -81,6 +81,9 @@ importers:
       '@types/node':
         specifier: ^22.14.1
         version: 22.15.34
+      esbuild:
+        specifier: 0.25.5
+        version: 0.25.5
       lefthook:
         specifier: ^2.1.0
         version: 2.1.0

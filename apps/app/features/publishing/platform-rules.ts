@@ -3,7 +3,10 @@
  * Combines media requirements, character limits, layout rules, and video validation
  */
 
-import { getAllCharacterLimits, getAllMediaRules } from "@delulu/connections";
+import {
+  getAllCharacterLimits,
+  getAllMediaRules,
+} from "@delulu/connections/catalog";
 import type {
   FullPostType,
   SocialProviderType,
