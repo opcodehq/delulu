@@ -234,7 +234,10 @@ test("connection choices contain their icons and descriptions", async ({
   const choices = dialog
     .getByRole("button")
     .filter({ hasText: "Connect your" });
-  await expect(choices).toHaveCount(7);
+  await expect(choices).toHaveCount(8);
+  await expect(
+    dialog.getByRole("button", { name: "Connect your Snapchat Public Profile" })
+  ).toBeEnabled();
   for (const choice of await choices.all()) {
     await choice.scrollIntoViewIfNeeded();
     const overflow = await choice.evaluate((button) => {
