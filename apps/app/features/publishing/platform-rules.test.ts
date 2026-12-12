@@ -85,3 +85,30 @@ describe("threaded composer layout", () => {
     ).toBe(false);
   });
 });
+
+describe("Threads carousel media", () => {
+  it("allows mixed media until the shared twenty-item cap", () => {
+    expect(
+      getDynamicMediaLimits(SocialTypes.THREADS, [
+        { mediaType: "IMAGE" },
+        { mediaType: "VIDEO" },
+      ])
+    ).toMatchObject({
+      canMixTypes: true,
+      canAddImages: true,
+      canAddVideos: true,
+      remainingImages: 18,
+      remainingVideos: 18,
+    });
+    expect(
+      getDynamicMediaLimits(
+        SocialTypes.THREADS,
+        Array.from({ length: 20 }, () => ({ mediaType: "VIDEO" as const }))
+      )
+    ).toMatchObject({
+      canAddImages: false,
+      canAddVideos: false,
+      remainingImages: 0,
+    });
+  });
+});

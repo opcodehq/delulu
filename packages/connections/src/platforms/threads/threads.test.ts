@@ -144,7 +144,7 @@ describe("Threads publishing", () => {
     expect(result.platformPostId).toBe("thread_1");
   });
 
-  it("rejects unsupported mixed image and video content", () => {
+  it("accepts mixed image and video carousels", () => {
     expect(
       threadsRules.validate({
         text: "Mixed media",
@@ -154,8 +154,30 @@ describe("Threads publishing", () => {
         ],
       })
     ).toEqual({
-      valid: false,
-      errors: ["Threads does not support mixing videos and images"],
+      valid: true,
+      errors: [],
     });
+  });
+});
+
+describe("Threads carousel limits", () => {
+  it("accepts twenty items and rejects a twenty-first item or a document", () => {
+    const media: { mediaType: "IMAGE" | "VIDEO"; url: string }[] = Array.from(
+      { length: 20 },
+      (_, index) => ({
+        mediaType: index % 2 ? "VIDEO" : "IMAGE",
+        url: `https://media.test/${index}`,
+      })
+    );
+    expect(threadsRules.validate({ text: "", media }).valid).toBe(true);
+    expect(
+      threadsRules.validate({ text: "", media: [...media, media[0]!] }).valid
+    ).toBe(false);
+    expect(
+      threadsRules.validate({
+        text: "",
+        media: [{ mediaType: "DOCUMENT", url: "https://media.test/file.pdf" }],
+      }).valid
+    ).toBe(false);
   });
 });

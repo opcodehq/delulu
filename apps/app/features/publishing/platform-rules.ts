@@ -77,7 +77,7 @@ export const PLATFORM_IMAGE_LIMITS: Record<SocialType, number> = {
   [SocialTypes.PINTEREST]: getAllMediaRules().PINTEREST?.maxImages ?? 1,
   [SocialTypes.TIKTOK]: 35,
   [SocialTypes.YOUTUBE]: 1, // Thumbnail only
-  [SocialTypes.THREADS]: 10,
+  [SocialTypes.THREADS]: getAllMediaRules().THREADS?.maxImages ?? 20,
   [SocialTypes.FARCASTER]: 2,
   [SocialTypes.BLUESKY]: 4,
   [SocialTypes.LENS]: 4,
@@ -908,6 +908,24 @@ export function getDynamicMediaLimits(
       ],
       instruction: `${platformName}: Up to ${baseMaxImages} images, 1 video, or 1 document`,
       platformHint: "Choose format",
+    };
+  }
+
+  if (socialType === SocialTypes.THREADS) {
+    const remaining = Math.max(0, baseMaxImages - state.totalCount);
+    const canAdd = remaining > 0 && state.documents === 0;
+    return {
+      maxImages: baseMaxImages,
+      maxVideos: baseMaxImages,
+      remainingImages: remaining,
+      remainingVideos: remaining,
+      canAddImages: canAdd,
+      canAddVideos: canAdd,
+      canAddDocuments: false,
+      canMixTypes: true,
+      acceptedMimeTypes: canAdd ? ["image/*", "video/*"] : [],
+      instruction: `Threads: ${remaining} media slots remaining`,
+      platformHint: "Image and video carousel",
     };
   }
 
