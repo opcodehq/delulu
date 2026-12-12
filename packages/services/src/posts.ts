@@ -19,6 +19,7 @@ import {
   type WorkspaceId,
   type WorkspaceRole,
 } from "@delulu/core";
+import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
 import { PinterestTargetValues } from "@delulu/core/publishing/pinterest";
 import { validateTwitterContent } from "@delulu/core/publishing/twitter";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
@@ -442,6 +443,19 @@ export class PostService extends Context.Service<
               message:
                 "Select a Pinterest board before scheduling or publishing",
             });
+          }
+          if (
+            target.settings.platform === "INSTAGRAM" &&
+            value.intent !== "draft"
+          ) {
+            const message = instagramStoryIssue(
+              target.settings.values,
+              value.groups.find((group) => group.id === target.groupId)
+                ?.segments ?? []
+            );
+            if (message) {
+              issues.push({ path: `targets[${index}].settings`, message });
+            }
           }
           if (
             target.settings.platform === "TWITTER" &&

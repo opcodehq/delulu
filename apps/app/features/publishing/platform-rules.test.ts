@@ -86,10 +86,13 @@ describe("threaded composer layout", () => {
   });
 });
 
-describe("Threads carousel media", () => {
+describe.each([
+  SocialTypes.THREADS,
+  SocialTypes.INSTAGRAM,
+])("%s carousel media", (platform) => {
   it("allows mixed media until the shared twenty-item cap", () => {
     expect(
-      getDynamicMediaLimits(SocialTypes.THREADS, [
+      getDynamicMediaLimits(platform, [
         { mediaType: "IMAGE" },
         { mediaType: "VIDEO" },
       ])
@@ -102,7 +105,7 @@ describe("Threads carousel media", () => {
     });
     expect(
       getDynamicMediaLimits(
-        SocialTypes.THREADS,
+        platform,
         Array.from({ length: 20 }, () => ({ mediaType: "VIDEO" as const }))
       )
     ).toMatchObject({
