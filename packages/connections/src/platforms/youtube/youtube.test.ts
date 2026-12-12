@@ -196,3 +196,136 @@ describe("durable YouTube upload", () => {
     );
   });
 });
+
+it("recovers a confirmed video without another OAuth exchange", async () => {
+  const fetcher = vi.fn().mockRejectedValue(new Error("offline"));
+  vi.stubGlobal("fetch", fetcher);
+  const result = await run(context({ youtubeVideoId: "existing" }));
+  expect(result.platformPostId).toBe("existing");
+  expect(fetcher).not.toHaveBeenCalled();
+});
+it.each([
+  "bytes=2-3",
+  "bytes=0-5",
+  "bytes=0-1.5",
+  "nonsense",
+  "bytes=0-0,2-3",
+])("rejects an impossible probe range %s before sending a chunk", async (range) => {
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ access_token: "access" }))
+    .mockResolvedValueOnce(
+      new Response("v", {
+        status: 206,
+        headers: { "content-range": "bytes 0-0/5" },
+      })
+    )
+    .mockResolvedValueOnce(
+      new Response(null, { status: 308, headers: { range } })
+    )
+    .mockRejectedValue(new Error("unexpected"));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(
+    run(
+      context({ youtubeUploadUrl: "https://www.googleapis.com/upload/session" })
+    )
+  ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH", retryable: false });
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+it.each([
+  { youtubeUploadUrl: " " },
+  { youtubeVideoId: 123 },
+  { youtubeVideoId: " " },
+  { youtubeUploadUrl: "https://www.googleapis.com:444/upload/session" },
+])("never creates another upload with malformed progress %j", async (state) => {
+  const fetcher = vi.fn().mockRejectedValue(new Error("offline"));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(run(context(state))).rejects.toMatchObject({
+    code: "AMBIGUOUS_PUBLISH",
+  });
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("sends authored metadata, visibility and disclosures without adding Shorts or a category", async () => {
+  const ctx = context();
+  ctx.content.providerSettings = {
+    type: "YOUTUBE",
+    socialProviderId: "youtube",
+    settings: {
+      privacy: "UNLISTED",
+      madeForKids: true,
+      containsSyntheticMedia: true,
+    },
+  };
+  ctx.content.content[0].tags = ["two words", "tag"];
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ access_token: "access" }))
+    .mockResolvedValueOnce(
+      new Response("v", {
+        status: 206,
+        headers: { "content-range": "bytes 0-0/5" },
+      })
+    )
+    .mockResolvedValueOnce(
+      new Response(null, {
+        headers: { location: "https://www.googleapis.com/upload/session" },
+      })
+    )
+    .mockResolvedValueOnce(Response.json({ id: "confirmed" }));
+  vi.stubGlobal("fetch", fetcher);
+  const result = await run(ctx);
+  expect(JSON.parse(fetcher.mock.calls[2][1].body)).toEqual({
+    snippet: {
+      title: "Title",
+      description: "Caption",
+      tags: ["two words", "tag"],
+    },
+    status: {
+      privacyStatus: "unlisted",
+      selfDeclaredMadeForKids: true,
+      containsSyntheticMedia: true,
+    },
+  });
+  expect(result.platformPostUrl).toBe(
+    "https://www.youtube.com/watch?v=confirmed"
+  );
+});
+
+it.each([
+  "age restriction",
+  "extra segment",
+  "extra media",
+  "invalid title",
+  "overlong tags",
+])("blocks %s before a new upload", async (reason) => {
+  const ctx = context();
+  const segment = ctx.content.content[0];
+  if (reason === "age restriction") {
+    ctx.content.providerSettings = {
+      type: "YOUTUBE",
+      socialProviderId: "youtube",
+      settings: {
+        privacy: "PRIVATE",
+        madeForKids: false,
+        ageRestriction: true,
+      },
+    };
+  }
+  if (reason === "extra segment") {
+    ctx.content.content.push(segment);
+  }
+  if (reason === "extra media") {
+    segment.media.push(segment.media[0]);
+  }
+  if (reason === "invalid title") {
+    segment.title = "<hidden>";
+  }
+  if (reason === "overlong tags") {
+    segment.tags = ["a".repeat(494), "two b"];
+  }
+  const fetcher = vi.fn().mockRejectedValue(new Error("unexpected"));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(run(ctx)).rejects.toMatchObject({ code: "INVALID_MEDIA" });
+  expect(fetcher).not.toHaveBeenCalled();
+});

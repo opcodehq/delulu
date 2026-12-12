@@ -1,5 +1,6 @@
 import { PostWrite } from "@delulu/contracts";
 import { MediaId, makeId, PostGroupId } from "@delulu/core";
+import { facebookPageAudienceIssue } from "@delulu/core/publishing/facebook";
 import { parseTwitterPostId } from "@delulu/core/publishing/twitter";
 import { Schema } from "effect";
 
@@ -132,20 +133,28 @@ export interface SimplePostInput {
   readonly privacy?: string;
 }
 
-const settingsFor = (platform: string, privacy?: string) => {
+const settingsFor = (platform: string, input: ComposerPostInput) => {
+  const { privacy } = input;
   switch (platform.toUpperCase()) {
     case "BLUESKY":
       return { platform: "BLUESKY", values: {} } as const;
-    case "FACEBOOK":
+    case "FACEBOOK": {
+      const issue = facebookPageAudienceIssue(privacy ?? "PUBLIC", input);
+      if (issue) {
+        throw new Error(issue);
+      }
       return {
         platform: "FACEBOOK",
-        values: {
-          privacy:
-            privacy === "FRIENDS" || privacy === "ONLY_ME" ? privacy : "PUBLIC",
-        },
+        values: { privacy: privacy ?? "PUBLIC" },
       } as const;
+    }
     case "FARCASTER":
       return { platform: "FARCASTER", values: {} } as const;
+    case "GOOGLE_BUSINESS":
+      return {
+        platform: "GOOGLE_BUSINESS",
+        values: { topicType: "STANDARD" },
+      } as const;
     case "INSTAGRAM":
       return {
         platform: "INSTAGRAM",
@@ -262,8 +271,7 @@ export const makeComposerPostWrite = (
     targets: input.connections.map((connection) => ({
       connectionId: connection.id,
       groupId: customGroups.get(connection.id)?.id ?? defaultGroup.id,
-      settings:
-        connection.settings ?? settingsFor(connection.platform, input.privacy),
+      settings: connection.settings ?? settingsFor(connection.platform, input),
       scheduledAt: input.scheduledAt ?? null,
     })),
     intent: input.intent,

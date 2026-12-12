@@ -49,10 +49,22 @@ describe("publish failure classification", () => {
 
   it("does not prove a multi-segment failure created nothing", async () => {
     const outcome = await runPublish(
-      "BLUESKY",
+      "LINKEDIN",
       { content: content(2), socialProviderId: "connection_1" },
       missingConnection
     );
     expect(outcome).toMatchObject({ status: "FAILED", retrySafe: false });
+  });
+
+  it.each([
+    "TWITTER",
+    "THREADS",
+  ] as const)("keeps definite %s thread failures retry-safe because segments are checkpointed", async (platform) => {
+    const outcome = await runPublish(
+      platform,
+      { content: content(3), socialProviderId: "connection_1" },
+      missingConnection
+    );
+    expect(outcome).toMatchObject({ status: "FAILED", retrySafe: true });
   });
 });

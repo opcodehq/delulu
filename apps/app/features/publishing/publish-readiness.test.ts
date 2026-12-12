@@ -106,3 +106,31 @@ describe("getPublishIssues", () => {
     ).toEqual([]);
   });
 });
+
+it("checks the selected Instagram Story separately from the default caption", () => {
+  const ig = provider("ig", SocialTypes.INSTAGRAM);
+  const settings = {
+    ig: {
+      type: "INSTAGRAM",
+      socialProviderId: "ig",
+      settings: {
+        shareToStory: true,
+        shareToFeed: false,
+        trialReels: false,
+        graduationStrategy: "MANUAL",
+      },
+    },
+  } as const;
+  const photo = { mediaType: "IMAGE" } as const;
+  const content = [segment("Feed caption", [photo])];
+  expect(getPublishIssues([ig], post(content), settings)).toMatchObject([
+    { message: expect.stringContaining("caption") },
+  ]);
+  expect(
+    getPublishIssues(
+      [ig],
+      post(content, [{ socialProvider: ig, content: [segment("", [photo])] }]),
+      settings
+    )
+  ).toEqual([]);
+});

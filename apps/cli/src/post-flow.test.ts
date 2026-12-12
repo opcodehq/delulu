@@ -170,6 +170,75 @@ describe("submitPost", () => {
     ).rejects.toMatchObject({ code: "ACCOUNT_REQUIRED", exitCode: 2 });
   });
 
+  it("creates an Instagram Story without a caption", async () => {
+    const create = vi.fn(async () => post("draft"));
+    await submitPost(
+      {
+        caption: "",
+        intent: "draft",
+        story: true,
+        mediaSources: ["reel.mp4"],
+        accountSelectors: ["instagram"],
+      },
+      adapterFor({
+        listAccounts: async () => [
+          { id: "connection_instagram1", platform: "INSTAGRAM" },
+        ],
+        create,
+      })
+    );
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        caption: "",
+        connections: [
+          expect.objectContaining({
+            settings: {
+              platform: "INSTAGRAM",
+              values: {
+                shareToStory: true,
+                shareToFeed: false,
+                trialReels: false,
+                graduationStrategy: "MANUAL",
+              },
+            },
+          }),
+        ],
+      })
+    );
+  });
+  it("rejects Story conflicts before upload", async () => {
+    const addMedia = vi.fn(async () => ({
+      id: "media_test",
+      mediaType: "VIDEO",
+    }));
+    for (const change of [
+      { caption: "drop me" },
+      { trialReel: true },
+      { mediaSources: [] },
+      { accountSelectors: ["linkedin"] },
+    ]) {
+      await expect(
+        submitPost(
+          {
+            caption: "",
+            intent: "draft",
+            story: true,
+            mediaSources: ["reel.mp4"],
+            accountSelectors: ["instagram"],
+            ...change,
+          },
+          adapterFor({
+            listAccounts: async () => [
+              { id: "connection_instagram1", platform: "INSTAGRAM" },
+              { id: "connection_linkedin1", platform: "LINKEDIN" },
+            ],
+            addMedia,
+          })
+        )
+      ).rejects.toMatchObject({ code: "INVALID_INSTAGRAM_STORY" });
+    }
+    expect(addMedia).not.toHaveBeenCalled();
+  });
   it("adds Trial Reel settings only to selected Instagram targets", async () => {
     const create = vi.fn(async () => post("draft"));
     await submitPost(

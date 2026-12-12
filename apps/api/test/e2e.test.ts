@@ -15,7 +15,7 @@ import {
 import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Layer, Redacted } from "effect";
 import { SqlClient } from "effect/sql";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { buildWebHandler } from "../src/app";
 import { makeBaseLayer } from "../src/base-layer";
 
@@ -1053,6 +1053,30 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     expect(res.status).toBe(401);
     const body = (await res.json()) as { error: { code: string } };
     expect(body.error.code).toBe("UnauthorizedError");
+  });
+
+  it("serves public Bluesky metadata using only the configured API origin", async () => {
+    vi.stubEnv("BLUESKY_API_ORIGIN", "https://api.example.com");
+    try {
+      const result = await get("/oauth/bluesky-client.json");
+      expect(result.status).toBe(200);
+      expect(await result.json()).toMatchObject({
+        client_id: "https://api.example.com/oauth/bluesky-client.json",
+        redirect_uris: [
+          "https://api.example.com/v1/connections/callback/bluesky",
+        ],
+        dpop_bound_access_tokens: true,
+        token_endpoint_auth_method: "none",
+      });
+      const invalid = await get(
+        "/v1/connections/callback/bluesky?code=code&state=unknown&iss=https://bsky.social"
+      );
+      expect(invalid.headers.get("location")).toBe(
+        "http://localhost:3000/connection-result?error=invalid_state"
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("keeps social OAuth callbacks public but rejects unsigned state", async () => {

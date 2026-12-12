@@ -12640,6 +12640,16 @@
                                                     "FRIENDS",
                                                     "ONLY_ME"
                                                   ]
+                                                },
+                                                "destinationLink": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
                                                 }
                                               },
                                               "required": [
@@ -12677,6 +12687,140 @@
                                                   ]
                                                 }
                                               },
+                                              "additionalProperties": false
+                                            }
+                                          },
+                                          "required": [
+                                            "platform",
+                                            "values"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "platform": {
+                                              "type": "string",
+                                              "enum": [
+                                                "GOOGLE_BUSINESS"
+                                              ]
+                                            },
+                                            "values": {
+                                              "type": "object",
+                                              "properties": {
+                                                "topicType": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "STANDARD",
+                                                    "EVENT",
+                                                    "OFFER"
+                                                  ]
+                                                },
+                                                "languageCode": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "callToActionType": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "BOOK",
+                                                        "ORDER",
+                                                        "SHOP",
+                                                        "LEARN_MORE",
+                                                        "SIGN_UP",
+                                                        "CALL"
+                                                      ]
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "callToActionUrl": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "eventTitle": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string",
+                                                      "maxLength": 58
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "eventStart": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "eventEnd": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "offerCouponCode": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string",
+                                                      "maxLength": 58
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "offerRedeemUrl": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "offerTerms": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string",
+                                                      "maxLength": 5000
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                }
+                                              },
+                                              "required": [
+                                                "topicType"
+                                              ],
                                               "additionalProperties": false
                                             }
                                           },
@@ -13013,6 +13157,16 @@
                                                       "type": "null"
                                                     }
                                                   ]
+                                                },
+                                                "containsSyntheticMedia": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "boolean"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
                                                 }
                                               },
                                               "required": [
@@ -13284,6 +13438,16 @@
                                                 "FRIENDS",
                                                 "ONLY_ME"
                                               ]
+                                            },
+                                            "destinationLink": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "string"
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
                                             }
                                           },
                                           "required": [
@@ -13321,6 +13485,140 @@
                                               ]
                                             }
                                           },
+                                          "additionalProperties": false
+                                        }
+                                      },
+                                      "required": [
+                                        "platform",
+                                        "values"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "platform": {
+                                          "type": "string",
+                                          "enum": [
+                                            "GOOGLE_BUSINESS"
+                                          ]
+                                        },
+                                        "values": {
+                                          "type": "object",
+                                          "properties": {
+                                            "topicType": {
+                                              "type": "string",
+                                              "enum": [
+                                                "STANDARD",
+                                                "EVENT",
+                                                "OFFER"
+                                              ]
+                                            },
+                                            "languageCode": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "string"
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            },
+                                            "callToActionType": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "BOOK",
+                                                    "ORDER",
+                                                    "SHOP",
+                                                    "LEARN_MORE",
+                                                    "SIGN_UP",
+                                                    "CALL"
+                                                  ]
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            },
+                                            "callToActionUrl": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "string"
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            },
+                                            "eventTitle": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "string",
+                                                  "maxLength": 58
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            },
+                                            "eventStart": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "string"
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            },
+                                            "eventEnd": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "string"
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            },
+                                            "offerCouponCode": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "string",
+                                                  "maxLength": 58
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            },
+                                            "offerRedeemUrl": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "string"
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            },
+                                            "offerTerms": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "string",
+                                                  "maxLength": 5000
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "topicType"
+                                          ],
                                           "additionalProperties": false
                                         }
                                       },
@@ -13649,6 +13947,16 @@
                                               "type": "boolean"
                                             },
                                             "ageRestriction": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "boolean"
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            },
+                                            "containsSyntheticMedia": {
                                               "anyOf": [
                                                 {
                                                   "type": "boolean"
@@ -14218,6 +14526,16 @@
                                               "FRIENDS",
                                               "ONLY_ME"
                                             ]
+                                          },
+                                          "destinationLink": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
                                           }
                                         },
                                         "required": [
@@ -14255,6 +14573,140 @@
                                             ]
                                           }
                                         },
+                                        "additionalProperties": false
+                                      }
+                                    },
+                                    "required": [
+                                      "platform",
+                                      "values"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "platform": {
+                                        "type": "string",
+                                        "enum": [
+                                          "GOOGLE_BUSINESS"
+                                        ]
+                                      },
+                                      "values": {
+                                        "type": "object",
+                                        "properties": {
+                                          "topicType": {
+                                            "type": "string",
+                                            "enum": [
+                                              "STANDARD",
+                                              "EVENT",
+                                              "OFFER"
+                                            ]
+                                          },
+                                          "languageCode": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "callToActionType": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "enum": [
+                                                  "BOOK",
+                                                  "ORDER",
+                                                  "SHOP",
+                                                  "LEARN_MORE",
+                                                  "SIGN_UP",
+                                                  "CALL"
+                                                ]
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "callToActionUrl": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "eventTitle": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "maxLength": 58
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "eventStart": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "eventEnd": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "offerCouponCode": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "maxLength": 58
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "offerRedeemUrl": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "offerTerms": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "maxLength": 5000
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "topicType"
+                                        ],
                                         "additionalProperties": false
                                       }
                                     },
@@ -14591,6 +15043,16 @@
                                                 "type": "null"
                                               }
                                             ]
+                                          },
+                                          "containsSyntheticMedia": {
+                                            "anyOf": [
+                                              {
+                                                "type": "boolean"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
                                           }
                                         },
                                         "required": [
@@ -14862,6 +15324,16 @@
                                           "FRIENDS",
                                           "ONLY_ME"
                                         ]
+                                      },
+                                      "destinationLink": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -14899,6 +15371,140 @@
                                         ]
                                       }
                                     },
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "platform",
+                                  "values"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "platform": {
+                                    "type": "string",
+                                    "enum": [
+                                      "GOOGLE_BUSINESS"
+                                    ]
+                                  },
+                                  "values": {
+                                    "type": "object",
+                                    "properties": {
+                                      "topicType": {
+                                        "type": "string",
+                                        "enum": [
+                                          "STANDARD",
+                                          "EVENT",
+                                          "OFFER"
+                                        ]
+                                      },
+                                      "languageCode": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "callToActionType": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "enum": [
+                                              "BOOK",
+                                              "ORDER",
+                                              "SHOP",
+                                              "LEARN_MORE",
+                                              "SIGN_UP",
+                                              "CALL"
+                                            ]
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "callToActionUrl": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "eventTitle": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "maxLength": 58
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "eventStart": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "eventEnd": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "offerCouponCode": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "maxLength": 58
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "offerRedeemUrl": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "offerTerms": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "maxLength": 5000
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "topicType"
+                                    ],
                                     "additionalProperties": false
                                   }
                                 },
@@ -15227,6 +15833,16 @@
                                         "type": "boolean"
                                       },
                                       "ageRestriction": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "containsSyntheticMedia": {
                                         "anyOf": [
                                           {
                                             "type": "boolean"
@@ -15683,6 +16299,16 @@
                                         "FRIENDS",
                                         "ONLY_ME"
                                       ]
+                                    },
+                                    "destinationLink": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
                                     }
                                   },
                                   "required": [
@@ -15720,6 +16346,140 @@
                                       ]
                                     }
                                   },
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "platform",
+                                "values"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "platform": {
+                                  "type": "string",
+                                  "enum": [
+                                    "GOOGLE_BUSINESS"
+                                  ]
+                                },
+                                "values": {
+                                  "type": "object",
+                                  "properties": {
+                                    "topicType": {
+                                      "type": "string",
+                                      "enum": [
+                                        "STANDARD",
+                                        "EVENT",
+                                        "OFFER"
+                                      ]
+                                    },
+                                    "languageCode": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "callToActionType": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "enum": [
+                                            "BOOK",
+                                            "ORDER",
+                                            "SHOP",
+                                            "LEARN_MORE",
+                                            "SIGN_UP",
+                                            "CALL"
+                                          ]
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "callToActionUrl": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "eventTitle": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "maxLength": 58
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "eventStart": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "eventEnd": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "offerCouponCode": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "maxLength": 58
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "offerRedeemUrl": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "offerTerms": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "maxLength": 5000
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "topicType"
+                                  ],
                                   "additionalProperties": false
                                 }
                               },
@@ -16048,6 +16808,16 @@
                                       "type": "boolean"
                                     },
                                     "ageRestriction": {
+                                      "anyOf": [
+                                        {
+                                          "type": "boolean"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "containsSyntheticMedia": {
                                       "anyOf": [
                                         {
                                           "type": "boolean"
@@ -16450,6 +17220,16 @@
                                               "FRIENDS",
                                               "ONLY_ME"
                                             ]
+                                          },
+                                          "destinationLink": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
                                           }
                                         },
                                         "required": [
@@ -16487,6 +17267,140 @@
                                             ]
                                           }
                                         },
+                                        "additionalProperties": false
+                                      }
+                                    },
+                                    "required": [
+                                      "platform",
+                                      "values"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "platform": {
+                                        "type": "string",
+                                        "enum": [
+                                          "GOOGLE_BUSINESS"
+                                        ]
+                                      },
+                                      "values": {
+                                        "type": "object",
+                                        "properties": {
+                                          "topicType": {
+                                            "type": "string",
+                                            "enum": [
+                                              "STANDARD",
+                                              "EVENT",
+                                              "OFFER"
+                                            ]
+                                          },
+                                          "languageCode": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "callToActionType": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "enum": [
+                                                  "BOOK",
+                                                  "ORDER",
+                                                  "SHOP",
+                                                  "LEARN_MORE",
+                                                  "SIGN_UP",
+                                                  "CALL"
+                                                ]
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "callToActionUrl": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "eventTitle": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "maxLength": 58
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "eventStart": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "eventEnd": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "offerCouponCode": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "maxLength": 58
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "offerRedeemUrl": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "offerTerms": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "maxLength": 5000
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "topicType"
+                                        ],
                                         "additionalProperties": false
                                       }
                                     },
@@ -16823,6 +17737,16 @@
                                                 "type": "null"
                                               }
                                             ]
+                                          },
+                                          "containsSyntheticMedia": {
+                                            "anyOf": [
+                                              {
+                                                "type": "boolean"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
                                           }
                                         },
                                         "required": [
@@ -17094,6 +18018,16 @@
                                           "FRIENDS",
                                           "ONLY_ME"
                                         ]
+                                      },
+                                      "destinationLink": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -17131,6 +18065,140 @@
                                         ]
                                       }
                                     },
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "platform",
+                                  "values"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "platform": {
+                                    "type": "string",
+                                    "enum": [
+                                      "GOOGLE_BUSINESS"
+                                    ]
+                                  },
+                                  "values": {
+                                    "type": "object",
+                                    "properties": {
+                                      "topicType": {
+                                        "type": "string",
+                                        "enum": [
+                                          "STANDARD",
+                                          "EVENT",
+                                          "OFFER"
+                                        ]
+                                      },
+                                      "languageCode": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "callToActionType": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "enum": [
+                                              "BOOK",
+                                              "ORDER",
+                                              "SHOP",
+                                              "LEARN_MORE",
+                                              "SIGN_UP",
+                                              "CALL"
+                                            ]
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "callToActionUrl": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "eventTitle": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "maxLength": 58
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "eventStart": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "eventEnd": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "offerCouponCode": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "maxLength": 58
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "offerRedeemUrl": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "offerTerms": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "maxLength": 5000
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "topicType"
+                                    ],
                                     "additionalProperties": false
                                   }
                                 },
@@ -17459,6 +18527,16 @@
                                         "type": "boolean"
                                       },
                                       "ageRestriction": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "containsSyntheticMedia": {
                                         "anyOf": [
                                           {
                                             "type": "boolean"
@@ -18003,6 +19081,16 @@
                                                         "FRIENDS",
                                                         "ONLY_ME"
                                                       ]
+                                                    },
+                                                    "destinationLink": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "string"
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
                                                     }
                                                   },
                                                   "required": [
@@ -18040,6 +19128,140 @@
                                                       ]
                                                     }
                                                   },
+                                                  "additionalProperties": false
+                                                }
+                                              },
+                                              "required": [
+                                                "platform",
+                                                "values"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "platform": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "GOOGLE_BUSINESS"
+                                                  ]
+                                                },
+                                                "values": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "topicType": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "STANDARD",
+                                                        "EVENT",
+                                                        "OFFER"
+                                                      ]
+                                                    },
+                                                    "languageCode": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "string"
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
+                                                    },
+                                                    "callToActionType": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "string",
+                                                          "enum": [
+                                                            "BOOK",
+                                                            "ORDER",
+                                                            "SHOP",
+                                                            "LEARN_MORE",
+                                                            "SIGN_UP",
+                                                            "CALL"
+                                                          ]
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
+                                                    },
+                                                    "callToActionUrl": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "string"
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
+                                                    },
+                                                    "eventTitle": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "string",
+                                                          "maxLength": 58
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
+                                                    },
+                                                    "eventStart": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "string"
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
+                                                    },
+                                                    "eventEnd": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "string"
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
+                                                    },
+                                                    "offerCouponCode": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "string",
+                                                          "maxLength": 58
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
+                                                    },
+                                                    "offerRedeemUrl": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "string"
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
+                                                    },
+                                                    "offerTerms": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "string",
+                                                          "maxLength": 5000
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "topicType"
+                                                  ],
                                                   "additionalProperties": false
                                                 }
                                               },
@@ -18376,6 +19598,16 @@
                                                           "type": "null"
                                                         }
                                                       ]
+                                                    },
+                                                    "containsSyntheticMedia": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "boolean"
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
                                                     }
                                                   },
                                                   "required": [
@@ -18647,6 +19879,16 @@
                                                     "FRIENDS",
                                                     "ONLY_ME"
                                                   ]
+                                                },
+                                                "destinationLink": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
                                                 }
                                               },
                                               "required": [
@@ -18684,6 +19926,140 @@
                                                   ]
                                                 }
                                               },
+                                              "additionalProperties": false
+                                            }
+                                          },
+                                          "required": [
+                                            "platform",
+                                            "values"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "platform": {
+                                              "type": "string",
+                                              "enum": [
+                                                "GOOGLE_BUSINESS"
+                                              ]
+                                            },
+                                            "values": {
+                                              "type": "object",
+                                              "properties": {
+                                                "topicType": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "STANDARD",
+                                                    "EVENT",
+                                                    "OFFER"
+                                                  ]
+                                                },
+                                                "languageCode": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "callToActionType": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "BOOK",
+                                                        "ORDER",
+                                                        "SHOP",
+                                                        "LEARN_MORE",
+                                                        "SIGN_UP",
+                                                        "CALL"
+                                                      ]
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "callToActionUrl": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "eventTitle": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string",
+                                                      "maxLength": 58
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "eventStart": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "eventEnd": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "offerCouponCode": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string",
+                                                      "maxLength": 58
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "offerRedeemUrl": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "offerTerms": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string",
+                                                      "maxLength": 5000
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                }
+                                              },
+                                              "required": [
+                                                "topicType"
+                                              ],
                                               "additionalProperties": false
                                             }
                                           },
@@ -19012,6 +20388,16 @@
                                                   "type": "boolean"
                                                 },
                                                 "ageRestriction": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "boolean"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "containsSyntheticMedia": {
                                                   "anyOf": [
                                                     {
                                                       "type": "boolean"
@@ -19529,6 +20915,16 @@
                                           "FRIENDS",
                                           "ONLY_ME"
                                         ]
+                                      },
+                                      "destinationLink": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -19566,6 +20962,140 @@
                                         ]
                                       }
                                     },
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "platform",
+                                  "values"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "platform": {
+                                    "type": "string",
+                                    "enum": [
+                                      "GOOGLE_BUSINESS"
+                                    ]
+                                  },
+                                  "values": {
+                                    "type": "object",
+                                    "properties": {
+                                      "topicType": {
+                                        "type": "string",
+                                        "enum": [
+                                          "STANDARD",
+                                          "EVENT",
+                                          "OFFER"
+                                        ]
+                                      },
+                                      "languageCode": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "callToActionType": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "enum": [
+                                              "BOOK",
+                                              "ORDER",
+                                              "SHOP",
+                                              "LEARN_MORE",
+                                              "SIGN_UP",
+                                              "CALL"
+                                            ]
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "callToActionUrl": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "eventTitle": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "maxLength": 58
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "eventStart": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "eventEnd": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "offerCouponCode": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "maxLength": 58
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "offerRedeemUrl": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "offerTerms": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "maxLength": 5000
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "topicType"
+                                    ],
                                     "additionalProperties": false
                                   }
                                 },
@@ -19894,6 +21424,16 @@
                                         "type": "boolean"
                                       },
                                       "ageRestriction": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "containsSyntheticMedia": {
                                         "anyOf": [
                                           {
                                             "type": "boolean"
@@ -20297,6 +21837,16 @@
                                               "FRIENDS",
                                               "ONLY_ME"
                                             ]
+                                          },
+                                          "destinationLink": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
                                           }
                                         },
                                         "required": [
@@ -20334,6 +21884,140 @@
                                             ]
                                           }
                                         },
+                                        "additionalProperties": false
+                                      }
+                                    },
+                                    "required": [
+                                      "platform",
+                                      "values"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "platform": {
+                                        "type": "string",
+                                        "enum": [
+                                          "GOOGLE_BUSINESS"
+                                        ]
+                                      },
+                                      "values": {
+                                        "type": "object",
+                                        "properties": {
+                                          "topicType": {
+                                            "type": "string",
+                                            "enum": [
+                                              "STANDARD",
+                                              "EVENT",
+                                              "OFFER"
+                                            ]
+                                          },
+                                          "languageCode": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "callToActionType": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "enum": [
+                                                  "BOOK",
+                                                  "ORDER",
+                                                  "SHOP",
+                                                  "LEARN_MORE",
+                                                  "SIGN_UP",
+                                                  "CALL"
+                                                ]
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "callToActionUrl": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "eventTitle": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "maxLength": 58
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "eventStart": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "eventEnd": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "offerCouponCode": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "maxLength": 58
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "offerRedeemUrl": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "offerTerms": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "maxLength": 5000
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "topicType"
+                                        ],
                                         "additionalProperties": false
                                       }
                                     },
@@ -20670,6 +22354,16 @@
                                                 "type": "null"
                                               }
                                             ]
+                                          },
+                                          "containsSyntheticMedia": {
+                                            "anyOf": [
+                                              {
+                                                "type": "boolean"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
                                           }
                                         },
                                         "required": [
@@ -20941,6 +22635,16 @@
                                           "FRIENDS",
                                           "ONLY_ME"
                                         ]
+                                      },
+                                      "destinationLink": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -20978,6 +22682,140 @@
                                         ]
                                       }
                                     },
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "platform",
+                                  "values"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "platform": {
+                                    "type": "string",
+                                    "enum": [
+                                      "GOOGLE_BUSINESS"
+                                    ]
+                                  },
+                                  "values": {
+                                    "type": "object",
+                                    "properties": {
+                                      "topicType": {
+                                        "type": "string",
+                                        "enum": [
+                                          "STANDARD",
+                                          "EVENT",
+                                          "OFFER"
+                                        ]
+                                      },
+                                      "languageCode": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "callToActionType": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "enum": [
+                                              "BOOK",
+                                              "ORDER",
+                                              "SHOP",
+                                              "LEARN_MORE",
+                                              "SIGN_UP",
+                                              "CALL"
+                                            ]
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "callToActionUrl": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "eventTitle": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "maxLength": 58
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "eventStart": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "eventEnd": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "offerCouponCode": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "maxLength": 58
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "offerRedeemUrl": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "offerTerms": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "maxLength": 5000
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "topicType"
+                                    ],
                                     "additionalProperties": false
                                   }
                                 },
@@ -21306,6 +23144,16 @@
                                         "type": "boolean"
                                       },
                                       "ageRestriction": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "containsSyntheticMedia": {
                                         "anyOf": [
                                           {
                                             "type": "boolean"
@@ -21828,6 +23676,16 @@
                                               "FRIENDS",
                                               "ONLY_ME"
                                             ]
+                                          },
+                                          "destinationLink": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
                                           }
                                         },
                                         "required": [
@@ -21865,6 +23723,140 @@
                                             ]
                                           }
                                         },
+                                        "additionalProperties": false
+                                      }
+                                    },
+                                    "required": [
+                                      "platform",
+                                      "values"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "platform": {
+                                        "type": "string",
+                                        "enum": [
+                                          "GOOGLE_BUSINESS"
+                                        ]
+                                      },
+                                      "values": {
+                                        "type": "object",
+                                        "properties": {
+                                          "topicType": {
+                                            "type": "string",
+                                            "enum": [
+                                              "STANDARD",
+                                              "EVENT",
+                                              "OFFER"
+                                            ]
+                                          },
+                                          "languageCode": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "callToActionType": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "enum": [
+                                                  "BOOK",
+                                                  "ORDER",
+                                                  "SHOP",
+                                                  "LEARN_MORE",
+                                                  "SIGN_UP",
+                                                  "CALL"
+                                                ]
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "callToActionUrl": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "eventTitle": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "maxLength": 58
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "eventStart": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "eventEnd": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "offerCouponCode": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "maxLength": 58
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "offerRedeemUrl": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "offerTerms": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "maxLength": 5000
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "topicType"
+                                        ],
                                         "additionalProperties": false
                                       }
                                     },
@@ -22201,6 +24193,16 @@
                                                 "type": "null"
                                               }
                                             ]
+                                          },
+                                          "containsSyntheticMedia": {
+                                            "anyOf": [
+                                              {
+                                                "type": "boolean"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
                                           }
                                         },
                                         "required": [
@@ -22472,6 +24474,16 @@
                                           "FRIENDS",
                                           "ONLY_ME"
                                         ]
+                                      },
+                                      "destinationLink": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -22509,6 +24521,140 @@
                                         ]
                                       }
                                     },
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "platform",
+                                  "values"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "platform": {
+                                    "type": "string",
+                                    "enum": [
+                                      "GOOGLE_BUSINESS"
+                                    ]
+                                  },
+                                  "values": {
+                                    "type": "object",
+                                    "properties": {
+                                      "topicType": {
+                                        "type": "string",
+                                        "enum": [
+                                          "STANDARD",
+                                          "EVENT",
+                                          "OFFER"
+                                        ]
+                                      },
+                                      "languageCode": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "callToActionType": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "enum": [
+                                              "BOOK",
+                                              "ORDER",
+                                              "SHOP",
+                                              "LEARN_MORE",
+                                              "SIGN_UP",
+                                              "CALL"
+                                            ]
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "callToActionUrl": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "eventTitle": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "maxLength": 58
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "eventStart": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "eventEnd": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "offerCouponCode": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "maxLength": 58
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "offerRedeemUrl": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "offerTerms": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "maxLength": 5000
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "topicType"
+                                    ],
                                     "additionalProperties": false
                                   }
                                 },
@@ -22837,6 +24983,16 @@
                                         "type": "boolean"
                                       },
                                       "ageRestriction": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "containsSyntheticMedia": {
                                         "anyOf": [
                                           {
                                             "type": "boolean"
@@ -23293,6 +25449,16 @@
                                         "FRIENDS",
                                         "ONLY_ME"
                                       ]
+                                    },
+                                    "destinationLink": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
                                     }
                                   },
                                   "required": [
@@ -23330,6 +25496,140 @@
                                       ]
                                     }
                                   },
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "platform",
+                                "values"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "platform": {
+                                  "type": "string",
+                                  "enum": [
+                                    "GOOGLE_BUSINESS"
+                                  ]
+                                },
+                                "values": {
+                                  "type": "object",
+                                  "properties": {
+                                    "topicType": {
+                                      "type": "string",
+                                      "enum": [
+                                        "STANDARD",
+                                        "EVENT",
+                                        "OFFER"
+                                      ]
+                                    },
+                                    "languageCode": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "callToActionType": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "enum": [
+                                            "BOOK",
+                                            "ORDER",
+                                            "SHOP",
+                                            "LEARN_MORE",
+                                            "SIGN_UP",
+                                            "CALL"
+                                          ]
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "callToActionUrl": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "eventTitle": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "maxLength": 58
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "eventStart": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "eventEnd": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "offerCouponCode": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "maxLength": 58
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "offerRedeemUrl": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "offerTerms": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "maxLength": 5000
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "topicType"
+                                  ],
                                   "additionalProperties": false
                                 }
                               },
@@ -23658,6 +25958,16 @@
                                       "type": "boolean"
                                     },
                                     "ageRestriction": {
+                                      "anyOf": [
+                                        {
+                                          "type": "boolean"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "containsSyntheticMedia": {
                                       "anyOf": [
                                         {
                                           "type": "boolean"
@@ -24000,6 +26310,16 @@
                                       "FRIENDS",
                                       "ONLY_ME"
                                     ]
+                                  },
+                                  "destinationLink": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
                                   }
                                 },
                                 "required": [
@@ -24037,6 +26357,140 @@
                                     ]
                                   }
                                 },
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "platform",
+                              "values"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "platform": {
+                                "type": "string",
+                                "enum": [
+                                  "GOOGLE_BUSINESS"
+                                ]
+                              },
+                              "values": {
+                                "type": "object",
+                                "properties": {
+                                  "topicType": {
+                                    "type": "string",
+                                    "enum": [
+                                      "STANDARD",
+                                      "EVENT",
+                                      "OFFER"
+                                    ]
+                                  },
+                                  "languageCode": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "callToActionType": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "enum": [
+                                          "BOOK",
+                                          "ORDER",
+                                          "SHOP",
+                                          "LEARN_MORE",
+                                          "SIGN_UP",
+                                          "CALL"
+                                        ]
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "callToActionUrl": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "eventTitle": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "maxLength": 58
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "eventStart": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "eventEnd": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "offerCouponCode": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "maxLength": 58
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "offerRedeemUrl": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "offerTerms": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "maxLength": 5000
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "topicType"
+                                ],
                                 "additionalProperties": false
                               }
                             },
@@ -24373,6 +26827,16 @@
                                         "type": "null"
                                       }
                                     ]
+                                  },
+                                  "containsSyntheticMedia": {
+                                    "anyOf": [
+                                      {
+                                        "type": "boolean"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
                                   }
                                 },
                                 "required": [
@@ -24677,6 +27141,16 @@
                                     "FRIENDS",
                                     "ONLY_ME"
                                   ]
+                                },
+                                "destinationLink": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
                                 }
                               },
                               "required": [
@@ -24714,6 +27188,140 @@
                                   ]
                                 }
                               },
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "platform",
+                            "values"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "platform": {
+                              "type": "string",
+                              "enum": [
+                                "GOOGLE_BUSINESS"
+                              ]
+                            },
+                            "values": {
+                              "type": "object",
+                              "properties": {
+                                "topicType": {
+                                  "type": "string",
+                                  "enum": [
+                                    "STANDARD",
+                                    "EVENT",
+                                    "OFFER"
+                                  ]
+                                },
+                                "languageCode": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "callToActionType": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "BOOK",
+                                        "ORDER",
+                                        "SHOP",
+                                        "LEARN_MORE",
+                                        "SIGN_UP",
+                                        "CALL"
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "callToActionUrl": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "eventTitle": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "maxLength": 58
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "eventStart": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "eventEnd": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "offerCouponCode": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "maxLength": 58
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "offerRedeemUrl": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "offerTerms": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "maxLength": 5000
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "topicType"
+                              ],
                               "additionalProperties": false
                             }
                           },
@@ -25050,6 +27658,16 @@
                                       "type": "null"
                                     }
                                   ]
+                                },
+                                "containsSyntheticMedia": {
+                                  "anyOf": [
+                                    {
+                                      "type": "boolean"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
                                 }
                               },
                               "required": [
@@ -25300,6 +27918,16 @@
                                   "FRIENDS",
                                   "ONLY_ME"
                                 ]
+                              },
+                              "destinationLink": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
                               }
                             },
                             "required": [
@@ -25337,6 +27965,140 @@
                                 ]
                               }
                             },
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "platform",
+                          "values"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "platform": {
+                            "type": "string",
+                            "enum": [
+                              "GOOGLE_BUSINESS"
+                            ]
+                          },
+                          "values": {
+                            "type": "object",
+                            "properties": {
+                              "topicType": {
+                                "type": "string",
+                                "enum": [
+                                  "STANDARD",
+                                  "EVENT",
+                                  "OFFER"
+                                ]
+                              },
+                              "languageCode": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "callToActionType": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "BOOK",
+                                      "ORDER",
+                                      "SHOP",
+                                      "LEARN_MORE",
+                                      "SIGN_UP",
+                                      "CALL"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "callToActionUrl": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "eventTitle": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "maxLength": 58
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "eventStart": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "eventEnd": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "offerCouponCode": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "maxLength": 58
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "offerRedeemUrl": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "offerTerms": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "maxLength": 5000
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "topicType"
+                            ],
                             "additionalProperties": false
                           }
                         },
@@ -25673,6 +28435,16 @@
                                     "type": "null"
                                   }
                                 ]
+                              },
+                              "containsSyntheticMedia": {
+                                "anyOf": [
+                                  {
+                                    "type": "boolean"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
                               }
                             },
                             "required": [
@@ -25835,6 +28607,16 @@
                                     "FRIENDS",
                                     "ONLY_ME"
                                   ]
+                                },
+                                "destinationLink": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
                                 }
                               },
                               "required": [
@@ -25872,6 +28654,140 @@
                                   ]
                                 }
                               },
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "platform",
+                            "values"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "platform": {
+                              "type": "string",
+                              "enum": [
+                                "GOOGLE_BUSINESS"
+                              ]
+                            },
+                            "values": {
+                              "type": "object",
+                              "properties": {
+                                "topicType": {
+                                  "type": "string",
+                                  "enum": [
+                                    "STANDARD",
+                                    "EVENT",
+                                    "OFFER"
+                                  ]
+                                },
+                                "languageCode": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "callToActionType": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "BOOK",
+                                        "ORDER",
+                                        "SHOP",
+                                        "LEARN_MORE",
+                                        "SIGN_UP",
+                                        "CALL"
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "callToActionUrl": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "eventTitle": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "maxLength": 58
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "eventStart": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "eventEnd": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "offerCouponCode": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "maxLength": 58
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "offerRedeemUrl": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "offerTerms": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "maxLength": 5000
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "topicType"
+                              ],
                               "additionalProperties": false
                             }
                           },
@@ -26200,6 +29116,16 @@
                                   "type": "boolean"
                                 },
                                 "ageRestriction": {
+                                  "anyOf": [
+                                    {
+                                      "type": "boolean"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "containsSyntheticMedia": {
                                   "anyOf": [
                                     {
                                       "type": "boolean"

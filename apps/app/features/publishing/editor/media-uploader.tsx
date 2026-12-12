@@ -92,8 +92,9 @@ interface MediaUploaderProps {
    * `toolbar`: action row under a text editor, media grid above it.
    * `tile`: a single tall drop zone for video-first layouts.
    * `cover`: one wide image slot, used for Article covers.
+   * `actions`: add controls alongside an existing video preview.
    */
-  variant?: "toolbar" | "tile" | "cover";
+  variant?: "toolbar" | "tile" | "cover" | "actions";
   /** Overrides the tile's call to action, e.g. when a shared platform needs video. */
   tileLabel?: string;
   extraActions?: React.ReactNode;
@@ -687,7 +688,7 @@ export function MediaUploader({
     onDrop: handleDrop,
   };
 
-  const mediaGrid = mediaFiles.length > 0 && (
+  const mediaGrid = variant !== "actions" && mediaFiles.length > 0 && (
     <motion.div
       animate={{ opacity: 1, height: "auto" }}
       className={cn(

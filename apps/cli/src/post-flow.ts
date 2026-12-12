@@ -122,6 +122,7 @@ export interface SubmitPostInput {
   readonly idempotencyKey?: string;
   readonly scheduledAt?: string;
   readonly privacy?: string;
+  readonly story?: boolean;
   readonly trialReel?: boolean;
   readonly graduationStrategy?: string;
   readonly twitter?: TwitterPostOptions;
@@ -348,8 +349,25 @@ export const submitPost = async (
   adapter: PostFlowAdapter
 ): Promise<PostFlowResult> => {
   const trialReel = input.trialReel === true;
+  const story = input.story === true;
+  if (
+    story &&
+    (input.caption.trim() ||
+      input.altText ||
+      trialReel ||
+      input.twitter ||
+      input.privacy ||
+      splitValues(input.mediaSources).length !== 1)
+  ) {
+    throw new CliError({
+      code: "INVALID_INSTAGRAM_STORY",
+      message:
+        "--story requires one image or video without a caption, alt text or other platform options",
+      exitCode: 2,
+    });
+  }
   const resolvedGraduationStrategy = validateTrialReelOptions(input);
-  if (!input.caption.trim()) {
+  if (!(story || input.caption.trim())) {
     throw new CliError({
       code: "CONTENT_REQUIRED",
       message: "Caption cannot be empty",
@@ -384,10 +402,23 @@ export const submitPost = async (
     await adapter.listAccounts(),
     input.accountSelectors ?? []
   );
+  if (
+    story &&
+    accounts.some((account) => account.platform.toUpperCase() !== "INSTAGRAM")
+  ) {
+    throw new CliError({
+      code: "INVALID_INSTAGRAM_STORY",
+      message: "--story requires Instagram targets only",
+      exitCode: 2,
+    });
+  }
   validateTrialReelTargets(trialReel, accounts);
   const baseConnections = accounts.map((account): PostConnectionInput => {
     const connection = { id: account.id, platform: account.platform };
-    if (!trialReel || account.platform.toUpperCase() !== "INSTAGRAM") {
+    if (
+      !(trialReel || story) ||
+      account.platform.toUpperCase() !== "INSTAGRAM"
+    ) {
       return connection;
     }
     return {
@@ -395,9 +426,9 @@ export const submitPost = async (
       settings: {
         platform: "INSTAGRAM",
         values: {
-          shareToFeed: true,
-          shareToStory: false,
-          trialReels: true,
+          shareToFeed: !story,
+          shareToStory: story,
+          trialReels: trialReel,
           graduationStrategy: resolvedGraduationStrategy ?? "MANUAL",
         },
       },
@@ -410,6 +441,16 @@ export const submitPost = async (
     )
   );
   if (media[0]) {
+    if (
+      story &&
+      !["IMAGE", "VIDEO"].includes(media[0].mediaType.toUpperCase())
+    ) {
+      throw new CliError({
+        code: "INVALID_INSTAGRAM_STORY",
+        message: "Story media must be an image or video",
+        exitCode: 2,
+      });
+    }
     validateTrialReelMedia(trialReel, media[0]);
   }
   const result = await adapter.create({

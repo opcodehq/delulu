@@ -432,7 +432,7 @@ it.each([
               includeAutomations
             );
             const state = new URL(grant.url).searchParams.get("state")!;
-            const callback = yield* connections.handleCallback({
+            const { response: callback } = yield* connections.handleCallback({
               platform: "instagram",
               state,
               code: "fixture",

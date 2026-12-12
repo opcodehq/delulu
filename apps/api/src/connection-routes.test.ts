@@ -12,6 +12,11 @@ import { ConnectionRoutes } from "./connection-routes";
 const bodies = {
   facebook: { state: "signed", code: "code", pageId: "page", pageName: "Page" },
   linkedin: { state: "signed", selectionId: "selection", targetId: "member" },
+  "google-business": {
+    state: "signed",
+    selectionId: "selection",
+    targetId: "locations/1",
+  },
 };
 
 function makeHandler(reconcileDefect = false) {
@@ -27,6 +32,18 @@ function makeHandler(reconcileDefect = false) {
     Layer.succeed(ConnectionsService, {
       completeFacebook: complete,
       completeLinkedIn: complete,
+      completeGoogleBusiness: complete,
+      listGoogleBusinessLocations: (input: { selectionId: string }) =>
+        input.selectionId === "expired"
+          ? Effect.fail({ _tag: "ConflictError" })
+          : Effect.succeed([
+              {
+                id: "locations/1",
+                account: "accounts/1",
+                title: "Bakery",
+                eligible: true,
+              },
+            ]),
     } as unknown as ConnectionsService["Service"]),
     Layer.succeed(ConnectionStateService, {
       verify: () =>
@@ -56,6 +73,7 @@ function makeHandler(reconcileDefect = false) {
 describe.each([
   "facebook",
   "linkedin",
+  "google-business",
 ] as const)("%s completion", (provider) => {
   it.each([
     "{",
@@ -93,6 +111,35 @@ describe.each([
       expect(await response.json()).toMatchObject({ status: "created" });
       expect(app.complete).toHaveBeenCalledOnce();
       expect(app.reconcile).toHaveBeenCalledOnce();
+    } finally {
+      await app.dispose();
+    }
+  });
+});
+
+describe("Business Profile location listing", () => {
+  it.each([
+    ["selection", 200, { targets: [{ id: "locations/1", title: "Bakery" }] }],
+    [
+      "expired",
+      400,
+      {
+        error: {
+          code: "ConflictError",
+          message: "Business Profile location selection expired",
+        },
+      },
+    ],
+  ])("lists locations for selection %s", async (selection, status, body) => {
+    const app = makeHandler();
+    try {
+      const response = await app.handler(
+        new Request(
+          `https://api.test/v1/connections/google-business/targets?state=signed&selection=${selection}`
+        )
+      );
+      expect(response.status).toBe(status);
+      expect(await response.json()).toMatchObject(body);
     } finally {
       await app.dispose();
     }
