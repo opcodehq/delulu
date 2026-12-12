@@ -1,4 +1,5 @@
 import { getValidMediaUrls } from "@delulu/core/publishing/post";
+import { youtubeContentIssue } from "@delulu/core/publishing/youtube";
 import { Effect } from "effect";
 import {
   ambiguousPublish,
@@ -90,6 +91,13 @@ const upload = async (ctx: PublishContext, refreshToken: string) => {
     : undefined;
   let authorization: string | undefined;
   if (!id) {
+    const issue = youtubeContentIssue(
+      ctx.content.content,
+      settings?.ageRestriction
+    );
+    if (issue) {
+      throw invalidMedia(PROVIDER, issue);
+    }
     authorization = await authorize(refreshToken);
     const source = await inspectMedia(video.url);
     if (source.size > MAX_FILE_SIZE) {
@@ -114,21 +122,16 @@ const upload = async (ctx: PublishContext, refreshToken: string) => {
             body: JSON.stringify({
               snippet: {
                 title:
-                  content.title ||
-                  content.text?.slice(0, 80) ||
-                  "YouTube Short",
-                description:
-                  (content.text ?? "") +
-                  ((content.text ?? "").includes("#Shorts")
-                    ? ""
-                    : "\n\n#Shorts"),
+                  content.title?.trim() ||
+                  Array.from(content.text.trim()).slice(0, 80).join("") ||
+                  "Untitled video",
+                description: content.text,
                 tags: content.tags ?? [],
-                categoryId: "24",
-                defaultLanguage: "en",
               },
               status: {
                 privacyStatus: settings?.privacy?.toLowerCase() ?? "public",
                 selfDeclaredMadeForKids: settings?.madeForKids ?? false,
+                containsSyntheticMedia: settings?.containsSyntheticMedia,
               },
             }),
           }
@@ -248,7 +251,7 @@ const upload = async (ctx: PublishContext, refreshToken: string) => {
   }
   return {
     platformPostId: id,
-    platformPostUrl: `https://www.youtube.com/shorts/${id}`,
+    platformPostUrl: `https://www.youtube.com/watch?v=${id}`,
     platformId: ctx.socialProviderId,
     postId: ctx.content.postId,
     postedAt: new Date(),
