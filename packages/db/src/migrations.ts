@@ -77,12 +77,26 @@ export const runMigrations = (options: {
                 })
             )
           );
+          const recorded = new Set<number>();
+          let head = 0;
           for (const row of rows) {
+            recorded.add(row.migration_id);
+            head = Math.max(head, row.migration_id);
             const expected = names.get(row.migration_id);
             if (expected !== undefined && expected !== row.name) {
               return yield* new Migrator.MigrationError({
                 kind: "BadState",
                 message: `Applied migration ${row.migration_id} is named "${row.name}"; loaded name is "${expected}"`,
+              });
+            }
+          }
+          // PgMigrator skips every ID at or below the journal head. Check
+          // only steps this binary knows, so older readers can still run.
+          for (const [knownId, name] of names) {
+            if (knownId <= head && !recorded.has(knownId)) {
+              return yield* new Migrator.MigrationError({
+                kind: "BadState",
+                message: `Missing migration ${knownId} "${name}" below journal head ${head}`,
               });
             }
           }

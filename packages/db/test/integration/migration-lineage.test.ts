@@ -315,3 +315,32 @@ it("same-lineage concurrent runners apply each migration only once", async () =>
     );
     expect(rows).toEqual([{ id: 1 }, { id: 2 }]);
   }));
+
+it("rejects a missing known step below the journal head before running later SQL", async () =>
+  isolatedDatabase(async (url) => {
+    await withDatabase(
+      url,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const first = migration(1, "one", Effect.void);
+        const third = migration(3, "three", Effect.void);
+        yield* run([first, third]);
+        const outcome = yield* run([
+          first,
+          migration(2, "two", sql`CREATE TABLE skipped_step(id integer)`),
+          third,
+          migration(4, "four", sql`CREATE TABLE later_step(id integer)`),
+        ]).pipe(Effect.result);
+        expect(outcome).toMatchObject({
+          _tag: "Failure",
+          failure: { kind: "BadState" },
+        });
+        expect(
+          yield* sql`SELECT migration_id FROM lineage_journal ORDER BY migration_id`
+        ).toEqual([{ migration_id: 1 }, { migration_id: 3 }]);
+        expect(
+          yield* sql`SELECT to_regclass('skipped_step') AS skipped,to_regclass('later_step') AS later`
+        ).toEqual([{ skipped: null, later: null }]);
+      })
+    );
+  }));
