@@ -235,6 +235,9 @@ test("connection choices contain their icons and descriptions", async ({
     .getByRole("button")
     .filter({ hasText: "Connect your" });
   await expect(choices).toHaveCount(9);
+  await expect(
+    dialog.getByRole("button", { name: "Connect a verified business location" })
+  ).toBeEnabled();
   for (const name of ["Bluesky", "Pinterest"]) {
     await expect(
       dialog.getByRole("button", { name: "Connect your " + name + " account" })

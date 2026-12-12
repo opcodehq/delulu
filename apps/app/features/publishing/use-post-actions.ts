@@ -2,6 +2,10 @@ import {
   type ComposerPostConnection,
   makeComposerPostWrite,
 } from "@delulu/client";
+import {
+  DEFAULT_GOOGLE_BUSINESS_SETTINGS,
+  validateGoogleBusinessContent,
+} from "@delulu/core/publishing/google-business";
 import { validateTwitterContent } from "@delulu/core/publishing/twitter";
 import { useParams } from "next/navigation";
 import { useState } from "react";
@@ -150,6 +154,17 @@ export function usePostActions() {
         const errors = validateTwitterContent(configured.settings, content);
         if (errors.length) {
           throw new Error(errors.join("; "));
+        }
+      }
+      if (!isDraft && connection.platform === "GOOGLE_BUSINESS") {
+        const errors = validateGoogleBusinessContent(
+          configured?.type === "GOOGLE_BUSINESS"
+            ? configured.settings
+            : DEFAULT_GOOGLE_BUSINESS_SETTINGS,
+          alternative?.content ?? post.content
+        );
+        if (errors.length) {
+          throw new Error(`${item.name}: ${errors.join("; ")}`);
         }
       }
       return {

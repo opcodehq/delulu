@@ -39,6 +39,14 @@ describe("browser connection metadata", () => {
       expect(getAllCharacterLimits()[item.id]).toBe(item.rules.maxLength);
     }
   });
+  it("exposes Google Business photo and summary limits to the composer", () => {
+    expect(getAllMediaRules().GOOGLE_BUSINESS).toMatchObject({
+      maxImages: 1,
+      requiresVideo: false,
+      allowsMultipleImages: false,
+    });
+    expect(getAllCharacterLimits().GOOGLE_BUSINESS).toBe(1500);
+  });
   it("keeps the existing runtime helper exports compatible", () => {
     expect(runtimeMedia()).toEqual(getAllMediaRules());
     expect(runtimeLimits()).toEqual(getAllCharacterLimits());

@@ -28,7 +28,7 @@ import { PgClient } from "@effect/sql-pg";
 import axios from "axios";
 import { Effect, String as EffectString, Layer, Redacted } from "effect";
 import { SqlClient } from "effect/sql";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { publishTarget } from "./publish-target";
 
 const followups: unknown[] = [];
@@ -927,5 +927,218 @@ describe("Durable publish outcomes", () => {
       }).pipe(Effect.provide(Pg))
     );
     expect(rows[0]?.status).toBe(state === "expired" ? "failed" : "published");
+  });
+});
+
+describe("Google Business Profile through the publish pipeline", () => {
+  const ACCESS = "ya29.integration-access";
+  const offer = {
+    platform: "GOOGLE_BUSINESS",
+    values: {
+      topicType: "OFFER",
+      languageCode: "en",
+      eventTitle: "10% off pastries",
+      eventStart: "2027-03-01T08:00",
+      eventEnd: "2027-03-31T18:00",
+      offerCouponCode: "SAVE10",
+      offerRedeemUrl: "https://bakery.example.test/redeem",
+      offerTerms: "One per customer.",
+    },
+  };
+  const seedLocation = async (settings: unknown = offer) => {
+    // The Pinterest seed provides one ready image; re-point it at a location.
+    const seeded = await seed("Fresh pastries all month", false, true);
+    const cipher = makeTokenCipher("integration-key");
+    const access = await Effect.runPromise(cipher.encrypt(ACCESS));
+    const location = `locations/${crypto.randomUUID().replaceAll("-", "")}`;
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE connections SET platform = 'GOOGLE_BUSINESS', profile_id = ${location},
+          access_token = ${access.ciphertext}, cipher_version = 'v1',
+          expires_at = now() + interval '1 day',
+          metadata = ${JSON.stringify({ googleBusinessAccount: "accounts/987" })}::jsonb
+          WHERE id = ${seeded.connectionId}`;
+        yield* sql`UPDATE post_targets SET settings = ${JSON.stringify(settings)}::jsonb
+          WHERE id = ${seeded.targetId}`;
+      }).pipe(Effect.provide(Pg))
+    );
+    return { ...seeded, location };
+  };
+  const readTarget = (targetId: string) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const rows = yield* sql<{
+          status: string;
+          retrySafe: boolean;
+          platformPostId: string | null;
+          error: string | null;
+        }>`SELECT status, retry_safe, platform_post_id, error FROM post_targets WHERE id = ${targetId}`;
+        return rows[0];
+      }).pipe(Effect.provide(Pg))
+    );
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("publishes a scheduled offer with photo to the selected location", async () => {
+    const seeded = await seedLocation();
+    const fetcher = vi.fn().mockResolvedValue(
+      Response.json({
+        name: `accounts/987/${seeded.location}/localPosts/555`,
+        searchUrl: "https://local.google.com/place?lpsid=555",
+        state: "LIVE",
+      })
+    );
+    vi.stubGlobal("fetch", fetcher);
+    await execute(seeded, runPublish);
+    expect(fetcher).toHaveBeenCalledOnce();
+    const [url, init] = fetcher.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(
+      `https://mybusiness.googleapis.com/v4/accounts/987/${seeded.location}/localPosts`
+    );
+    expect((init.headers as Record<string, string>).Authorization).toBe(
+      `Bearer ${ACCESS}`
+    );
+    expect(JSON.parse(String(init.body))).toEqual({
+      topicType: "OFFER",
+      languageCode: "en",
+      summary: "Fresh pastries all month",
+      event: {
+        title: "10% off pastries",
+        schedule: {
+          startDate: { year: 2027, month: 3, day: 1 },
+          startTime: { hours: 8, minutes: 0 },
+          endDate: { year: 2027, month: 3, day: 31 },
+          endTime: { hours: 18, minutes: 0 },
+        },
+      },
+      offer: {
+        couponCode: "SAVE10",
+        redeemOnlineUrl: "https://bakery.example.test/redeem",
+        termsConditions: "One per customer.",
+      },
+      media: [
+        { mediaFormat: "PHOTO", sourceUrl: "https://example.test/pin.jpg" },
+      ],
+    });
+    expect(await readTarget(seeded.targetId)).toMatchObject({
+      status: "published",
+      platformPostId: `accounts/987/${seeded.location}/localPosts/555`,
+    });
+  });
+
+  it("recovers processing offers across worker invocations using only the saved post", async () => {
+    const seeded = await seedLocation();
+    const name = `accounts/987/${seeded.location}/localPosts/555`;
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ name, state: "PROCESSING" }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ name, state: "LIVE" }));
+    vi.stubGlobal("fetch", fetcher);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const next = await execute(seeded, runPublish);
+      expect(next).toBeGreaterThan(Date.now());
+      expect(await readTarget(seeded.targetId)).toMatchObject({
+        status: "pending",
+        platformPostId: null,
+        retrySafe: false,
+      });
+    }
+    await execute(seeded, runPublish);
+    await execute(seeded, runPublish);
+    expect(await readTarget(seeded.targetId)).toMatchObject({
+      status: "published",
+      platformPostId: name,
+    });
+    const root = `https://mybusiness.googleapis.com/v4/accounts/987/${seeded.location}/localPosts`;
+    expect(fetcher.mock.calls.map(([url, init]) => [url, init.method])).toEqual(
+      [
+        [root, "POST"],
+        [root + "/555", "GET"],
+        [root + "/555", "GET"],
+      ]
+    );
+  });
+
+  it("checks a saved processing receipt after a crash before the worker released its lease", async () => {
+    const seeded = await seedLocation();
+    const name = `accounts/987/${seeded.location}/localPosts/555`;
+    const state = { googleBusinessPost: name, googleBusinessPolls: 1 };
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`DELETE FROM post_targets WHERE id = ${seeded.targetId}`;
+        yield* sql`INSERT INTO post_targets
+          (id, post_id, connection_id, group_id, settings, status, attempts, retry_safe, updated_at, provider_state)
+          VALUES (${seeded.targetId}, ${seeded.postId}, ${seeded.connectionId}, ${seeded.groupId},
+            ${JSON.stringify(offer)}::jsonb, 'publishing', 1, false, now() - interval '1 hour', ${JSON.stringify(state)}::jsonb)`;
+      }).pipe(Effect.provide(Pg))
+    );
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ name, state: "LIVE" }));
+    vi.stubGlobal("fetch", fetcher);
+    await execute(seeded, runPublish);
+    await execute(seeded, runPublish);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(fetcher).toHaveBeenCalledWith(
+      `https://mybusiness.googleapis.com/v4/${name}`,
+      expect.objectContaining({ method: "GET" })
+    );
+    expect(await readTarget(seeded.targetId)).toMatchObject({
+      status: "published",
+      platformPostId: name,
+    });
+  });
+
+  it("records a definite provider rejection as retry-safe", async () => {
+    const seeded = await seedLocation();
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          Response.json(
+            { error: { code: 400, message: "Offer dates are invalid" } },
+            { status: 400 }
+          )
+        )
+    );
+    await execute(seeded, runPublish);
+    const target = await readTarget(seeded.targetId);
+    expect(target).toMatchObject({ status: "failed", retrySafe: true });
+    expect(target?.error).toContain("Offer dates are invalid");
+    expect(target?.error).not.toContain(ACCESS);
+  });
+
+  it("blocks automatic and manual retry after an uncertain create", async () => {
+    const seeded = await seedLocation();
+    const fetcher = vi
+      .fn()
+      .mockResolvedValue(new Response("upstream reset", { status: 502 }));
+    vi.stubGlobal("fetch", fetcher);
+    await execute(seeded, runPublish);
+    await execute(seeded, runPublish);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(await readTarget(seeded.targetId)).toMatchObject({
+      status: "failed",
+      retrySafe: false,
+    });
+  });
+
+  it("fails an incomplete event before contacting the provider", async () => {
+    const seeded = await seedLocation({
+      platform: "GOOGLE_BUSINESS",
+      values: { topicType: "EVENT", eventTitle: "Open day" },
+    });
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    await execute(seeded, runPublish);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await readTarget(seeded.targetId)).toMatchObject({
+      status: "failed",
+      retrySafe: true,
+    });
   });
 });

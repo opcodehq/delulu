@@ -30,10 +30,18 @@ import {
 } from "@/shell/state/resources";
 import { useFeatureFlag } from "@/shell/use-feature-flag";
 
+const ALL_SOCIAL_PLATFORMS: SupportedSocialPlatform[] = [
+  ...publishingOAuthPlatforms,
+  "GOOGLE_BUSINESS",
+];
+
 function useSocialPlatforms() {
   const twitterEnabled = useFeatureFlag("twitter");
-  return publishingOAuthPlatforms.filter(
-    (p) => p !== "TWITTER" || twitterEnabled
+  const googleBusinessEnabled = useFeatureFlag("googleBusiness");
+  return ALL_SOCIAL_PLATFORMS.filter(
+    (p) =>
+      (p !== "TWITTER" || twitterEnabled) &&
+      (p !== "GOOGLE_BUSINESS" || googleBusinessEnabled)
   );
 }
 

@@ -76,6 +76,8 @@ export const PLATFORM_IMAGE_LIMITS: Record<SocialType, number> = {
   [SocialTypes.FACEBOOK]: 10,
   [SocialTypes.INSTAGRAM]: getAllMediaRules().INSTAGRAM?.maxImages ?? 20,
   [SocialTypes.PINTEREST]: getAllMediaRules().PINTEREST?.maxImages ?? 1,
+  [SocialTypes.GOOGLE_BUSINESS]:
+    getAllMediaRules().GOOGLE_BUSINESS?.maxImages ?? 1,
   [SocialTypes.TIKTOK]: 35,
   [SocialTypes.YOUTUBE]: 1, // Thumbnail only
   [SocialTypes.THREADS]: getAllMediaRules().THREADS?.maxImages ?? 20,
@@ -100,6 +102,7 @@ const PLATFORM_DISPLAY_NAMES: Record<SocialType, string> = {
   [SocialTypes.PINTEREST]: "Pinterest",
   [SocialTypes.FARCASTER]: "Farcaster",
   [SocialTypes.BLUESKY]: "Bluesky",
+  [SocialTypes.GOOGLE_BUSINESS]: "Google Business Profile",
   [SocialTypes.LENS]: "Lens",
   [SocialTypes.DEFAULT]: "Default",
 };
@@ -254,6 +257,7 @@ export function getDefaultPlaceholder(
     [SocialTypes.PINTEREST]: "Describe your pin...",
     [SocialTypes.FARCASTER]: "Share your thoughts...",
     [SocialTypes.BLUESKY]: "What's up?",
+    [SocialTypes.GOOGLE_BUSINESS]: "Share an update with local customers...",
     [SocialTypes.LENS]: "Share with your community...",
     [SocialTypes.DEFAULT]: "What's on your mind?",
   };
@@ -611,6 +615,32 @@ export function getMediaState(
   };
 }
 
+/** Destinations that publish exactly one attachment. */
+const SINGLE_MEDIA_PLATFORMS: Partial<
+  Record<
+    SocialType,
+    {
+      readonly mimeTypes: readonly string[];
+      readonly add: string;
+      readonly full: string;
+      readonly hint: string;
+    }
+  >
+> = {
+  [SocialTypes.PINTEREST]: {
+    mimeTypes: ["image/*", "video/*"],
+    add: "Pinterest: Add one image or video per Pin",
+    full: "Pinterest: One image or video per Pin",
+    hint: "Image or video Pin",
+  },
+  [SocialTypes.GOOGLE_BUSINESS]: {
+    mimeTypes: ["image/jpeg", "image/png"],
+    add: "Google Business Profile: Add one JPG or PNG photo",
+    full: "Google Business Profile: One photo per post",
+    hint: "Photo post",
+  },
+};
+
 /**
  * Get dynamic media limits adjusted for platform and current media state
  * This is the single source of truth for all media validation rules
@@ -623,22 +653,22 @@ export function getDynamicMediaLimits(
   const platformName = getPlatformDisplayName(socialType);
   const baseMaxImages = PLATFORM_IMAGE_LIMITS[socialType];
 
-  if (socialType === SocialTypes.PINTEREST) {
+  const singleMedia = SINGLE_MEDIA_PLATFORMS[socialType];
+  if (singleMedia) {
+    const supportsVideo = singleMedia.mimeTypes.includes("video/*");
     const canAdd = state.totalCount === 0;
     return {
       maxImages: baseMaxImages,
-      maxVideos: 1,
+      maxVideos: Number(supportsVideo),
       remainingImages: canAdd ? baseMaxImages : 0,
-      remainingVideos: canAdd ? 1 : 0,
+      remainingVideos: Number(canAdd && supportsVideo),
       canAddImages: canAdd,
-      canAddVideos: canAdd,
+      canAddVideos: canAdd && supportsVideo,
       canAddDocuments: false,
       canMixTypes: false,
-      acceptedMimeTypes: canAdd ? ["image/*", "video/*"] : [],
-      instruction: canAdd
-        ? "Pinterest: Add one image or video per Pin"
-        : "Pinterest: One image or video per Pin",
-      platformHint: "Image or video Pin",
+      acceptedMimeTypes: canAdd ? [...singleMedia.mimeTypes] : [],
+      instruction: canAdd ? singleMedia.add : singleMedia.full,
+      platformHint: singleMedia.hint,
     };
   }
 

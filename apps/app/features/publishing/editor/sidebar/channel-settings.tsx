@@ -17,6 +17,7 @@ const SETTINGS_SUMMARY: Partial<Record<string, string>> = {
   TIKTOK: "Privacy, interactions, content disclosure",
   YOUTUBE: "Visibility, made for kids",
   PINTEREST: "Board, section, destination link",
+  GOOGLE_BUSINESS: "Post type, button, event or offer details",
 };
 
 /** Selected accounts that expose platform-specific publish options. */

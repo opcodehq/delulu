@@ -323,6 +323,12 @@ export interface FixtureConfig
   holdOrgSwitch?: boolean;
   /** A teammate already shared the post with anyone; creating conflicts. */
   shareConflict?: boolean;
+  googleBusinessTargets?: {
+    id: string;
+    title: string;
+    address?: string;
+    eligible: boolean;
+  }[];
   linkedInTargets?: {
     id: string;
     name: string;
@@ -830,6 +836,21 @@ export function installFixtures() {
       unhandled.push(`${method} ${url.pathname}`);
       status = 501;
       body = { message: `Missing fixture: ${method} ${url.pathname}` };
+    } else if (
+      url.pathname === "/v1/connections/google-business/targets" &&
+      method === "GET"
+    ) {
+      body = {
+        targets: config.googleBusinessTargets ?? [
+          {
+            id: "locations/verified",
+            title: "Main Bakery",
+            address: "1 Main St",
+            eligible: true,
+          },
+          { id: "locations/pending", title: "Pending Cafe", eligible: false },
+        ],
+      };
     } else if (url.pathname === "/v1/connections/linkedin/targets") {
       body = {
         targets: config.linkedInTargets ?? [
