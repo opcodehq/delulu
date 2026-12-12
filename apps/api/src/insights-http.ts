@@ -1,5 +1,7 @@
 import { AnalyticsProviderError } from "@delulu/core/domain/analytics";
 import { Effect, Schema } from "effect";
+
+const threadsPath = /^\/v1\.0\/\d+\/(threads|threads_insights|insights)$/;
 export const providerError = (message: string, retryable: boolean) =>
   new AnalyticsProviderError({ message, retryable });
 
@@ -10,15 +12,18 @@ export const fetchInsightsJson = Effect.fn("LiveInsights.fetchJson")(function* <
   schema: Schema.Codec<A, I>,
   url: URL,
   accessToken: string,
-  provider: "Instagram" | "YouTube" = "Instagram"
+  provider: "Instagram" | "YouTube" | "Threads" = "Instagram"
 ) {
   const allowed =
-    provider === "Instagram"
-      ? url.origin === "https://graph.instagram.com"
-      : (url.origin === "https://youtubeanalytics.googleapis.com" &&
-          url.pathname === "/v2/reports") ||
-        (url.origin === "https://www.googleapis.com" &&
-          url.pathname === "/youtube/v3/videos");
+    provider === "Threads"
+      ? url.origin === "https://graph.threads.net" &&
+        threadsPath.test(url.pathname)
+      : provider === "Instagram"
+        ? url.origin === "https://graph.instagram.com"
+        : (url.origin === "https://youtubeanalytics.googleapis.com" &&
+            url.pathname === "/v2/reports") ||
+          (url.origin === "https://www.googleapis.com" &&
+            url.pathname === "/youtube/v3/videos");
   if (!allowed) {
     return yield* providerError(
       "Invalid " + provider + " insights destination",

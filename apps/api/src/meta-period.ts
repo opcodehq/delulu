@@ -6,6 +6,7 @@ import { Schema } from "effect";
 
 const metric = Schema.Struct({
   name: Schema.String,
+  period: Schema.optional(Schema.String),
   values: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -17,7 +18,7 @@ const metric = Schema.Struct({
   total_value: Schema.optional(Schema.Struct({ value: Schema.Number })),
 });
 export const MetricsResponse = Schema.Struct({ data: Schema.Array(metric) });
-export type InstagramMetric = typeof metric.Type;
+export type MetaMetric = typeof metric.Type;
 const fields = {
   views: "impressions",
   total_interactions: "engagements",
@@ -50,7 +51,7 @@ export function reportingWindows(since: string, until: string) {
 export function summarizePeriod(
   since: string,
   until: string,
-  windows: readonly (readonly InstagramMetric[])[]
+  windows: readonly (readonly MetaMetric[])[]
 ) {
   type Values = { -readonly [K in keyof InsightTotals]: number | null };
   const days = new Map<string, Values>();
@@ -125,7 +126,7 @@ export function summarizePeriod(
   });
 }
 
-export function mediaTotals(metrics: readonly InstagramMetric[]) {
+export function mediaTotals(metrics: readonly MetaMetric[]) {
   const values = new Map<string, number>();
   for (const metric of metrics) {
     const value = metric.total_value?.value ?? metric.values?.at(-1)?.value;

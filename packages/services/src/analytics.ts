@@ -55,8 +55,10 @@ const pacific = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit",
 });
 
-export function reportingRange(now: Date, days: number, youtube: boolean) {
-  const until = youtube ? pacific.format(now) : now.toISOString().slice(0, 10);
+export function reportingRange(now: Date, days: number, usePacific: boolean) {
+  const until = usePacific
+    ? pacific.format(now)
+    : now.toISOString().slice(0, 10);
   const offset = (n: number) =>
     new Date(Date.parse(until) - n * 86_400_000).toISOString().slice(0, 10);
   return { until, since: offset(days), previousSince: offset(2 * days) };
@@ -64,26 +66,37 @@ export function reportingRange(now: Date, days: number, youtube: boolean) {
 
 const reporting = (platform: string) => {
   const youtube = platform === "YOUTUBE";
+  const threads = platform === "THREADS";
   return {
     platform,
-    timeZone: youtube ? "America/Los_Angeles" : "UTC",
+    timeZone: youtube || threads ? "America/Los_Angeles" : "UTC",
     interval: "day" as const,
     unit: "count" as const,
     endExclusive: true as const,
     maxWindowDays: 90,
     freshSeconds: INSIGHTS_FRESH_SECONDS,
-    definitions: {
-      impressions: "Views",
-      engagements: youtube
-        ? "Likes, comments and shares"
-        : "Total interactions",
-      followersGained: youtube ? "Subscribers gained" : "Followers gained",
-      reach: youtube ? "Unavailable" : "Unique accounts reached",
-      profileViews: youtube ? "Unavailable" : "Profile views",
-    },
-    ranking: youtube
-      ? "Interactions among the 50 most viewed videos in the selected period"
-      : "Lifetime interactions among the 50 most recent posts",
+    definitions: threads
+      ? {
+          impressions: "Unavailable for profiles",
+          engagements: "Likes, top-level replies, reposts and quotes",
+          followersGained: "Unavailable",
+          reach: "Unavailable",
+          profileViews: "Profile views",
+        }
+      : {
+          impressions: "Views",
+          engagements: youtube
+            ? "Likes, comments and shares"
+            : "Total interactions",
+          followersGained: youtube ? "Subscribers gained" : "Followers gained",
+          reach: youtube ? "Unavailable" : "Unique accounts reached",
+          profileViews: youtube ? "Unavailable" : "Profile views",
+        },
+    ranking: threads
+      ? "Lifetime interactions among the 10 most recent posts"
+      : youtube
+        ? "Interactions among the 50 most viewed videos in the selected period"
+        : "Lifetime interactions among the 50 most recent posts",
   };
 };
 
@@ -373,7 +386,7 @@ export class AnalyticsService extends Context.Service<
           const { since, until, previousSince } = reportingRange(
             DateTime.toDateUtc(now),
             input.windowDays,
-            youtube
+            youtube || connection.platform === "THREADS"
           );
           const current = yield* loadPeriod({
             ...input,

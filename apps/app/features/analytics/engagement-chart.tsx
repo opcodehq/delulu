@@ -26,7 +26,7 @@ import type { InsightPoint } from "@/features/analytics/analytics-content";
 const { CartesianGrid, Area, AreaChart, XAxis, YAxis } = RechartsPrimitive;
 
 interface EngagementChartProps {
-  youtube?: boolean;
+  platform?: string;
   insights: readonly InsightPoint[];
   isLoading: boolean;
 }
@@ -106,8 +106,9 @@ export function aggregateWeekly(daily: readonly InsightPoint[]): ChartPoint[] {
 export function EngagementChart({
   insights,
   isLoading,
-  youtube,
+  platform,
 }: EngagementChartProps) {
+  const youtube = platform === "YOUTUBE";
   const config = youtube
     ? {
         ...chartConfig,
@@ -168,8 +169,9 @@ export function EngagementChart({
           <>
             {granularity === "weekly" && (
               <p className="text-muted-foreground text-sm">
-                {!youtube && "Weekly reach is the average daily reach. "}Gaps
-                indicate missing observations.
+                {platform === "INSTAGRAM" &&
+                  "Weekly reach is the average daily reach. "}
+                Gaps indicate missing observations.
               </p>
             )}
             <ChartContainer className="h-56 w-full" config={config}>

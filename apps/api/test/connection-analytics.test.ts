@@ -160,3 +160,74 @@ it("refreshes one expired YouTube grant under contention and isolates reports by
     }).pipe(Effect.provide(layer))
   );
 });
+
+it("keeps Threads period interactions separate from profile views and fails closed on revocation", async () => {
+  const profile = String(Date.now());
+  const request = vi.fn(async (input: URL, init: RequestInit) => {
+    expect(new Headers(init.headers).get("authorization")).toBe(
+      "Bearer threads-test"
+    );
+    expect(input.origin).toBe("https://graph.threads.net");
+    if (input.pathname === `/v1.0/${profile}/threads`) {
+      return Response.json({ data: [] });
+    }
+    expect(input.pathname).toBe(`/v1.0/${profile}/threads_insights`);
+    const end = Number(input.searchParams.get("until")) * 1000;
+    return Response.json({
+      data: [
+        {
+          name: "views",
+          period: "day",
+          values: [{ value: 0, end_time: new Date(end).toISOString() }],
+        },
+        ...["likes", "replies", "reposts", "quotes"].map((name, i) => ({
+          name,
+          period: "day",
+          total_value: { value: i },
+        })),
+      ],
+    });
+  });
+  vi.stubGlobal("fetch", request);
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const owner = yield* (yield* IdentityService).resolve({
+        sub: crypto.randomUUID(),
+      });
+      const workspaceId = owner.personalWorkspace!.id;
+      const analytics = yield* AnalyticsService;
+      const sql = yield* SqlClient.SqlClient;
+      const connectionId = crypto.randomUUID();
+      const access = yield* cipher.encrypt("threads-test");
+      yield* sql`INSERT INTO connections(id,workspace_id,profile_id,platform,access_token) VALUES(${connectionId},${workspaceId},${profile},'THREADS',${access.ciphertext})`;
+      const load = () =>
+        analytics.insights({ workspaceId, connectionId, windowDays: 1 });
+      const result = yield* load();
+      expect(result.reporting).toMatchObject({
+        platform: "THREADS",
+        timeZone: "America/Los_Angeles",
+      });
+      expect(result.current.totals).toMatchObject({
+        impressions: null,
+        profileViews: 0,
+        engagements: 6,
+        followersGained: null,
+      });
+      expect(result.current.points).toMatchObject([
+        { profileViews: 0, engagements: null },
+      ]);
+      yield* load();
+      expect(request).toHaveBeenCalledTimes(3);
+      expireReports();
+      request.mockResolvedValueOnce(new Response(null, { status: 403 }));
+      expect(yield* Effect.result(load())).toMatchObject({
+        failure: { retryable: false },
+      });
+      yield* sql`UPDATE connections SET disconnected_at=now() WHERE id=${connectionId}`;
+      expect(yield* Effect.result(load())).toMatchObject({
+        failure: { _tag: "NotFoundError" },
+      });
+      expect(request).toHaveBeenCalledTimes(4);
+    }).pipe(Effect.provide(layer))
+  );
+});

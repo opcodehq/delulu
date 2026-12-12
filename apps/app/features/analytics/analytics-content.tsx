@@ -14,6 +14,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@delulu/design-system/components/ui/select";
+import { socialDisplayNames } from "@delulu/design-system/lib/social-config";
 import { Icon } from "@delulu/design-system/providers/icon";
 import {
   Analytics01Icon,
@@ -97,19 +98,21 @@ export function AnalyticsContent({
         pages={[]}
       >
         <EmptyState
-          description="Connect Instagram or YouTube to start tracking analytics."
+          description="Connect Instagram, Threads or YouTube to start tracking analytics."
           title="No accounts connected"
         />
       </PageShell>
     );
   }
 
-  const youtube =
+  const platform =
     accounts
       .find((account) => account.id === selectedProviderId)
-      ?.platform.toUpperCase() === "YOUTUBE";
+      ?.platform.toUpperCase() ?? "INSTAGRAM";
+  const youtube = platform === "YOUTUBE";
+  const threads = platform === "THREADS";
   const reconnect =
-    youtube &&
+    (youtube || threads) &&
     error &&
     "_tag" in error &&
     error._tag === "AnalyticsProviderError" &&
@@ -162,9 +165,9 @@ export function AnalyticsContent({
           <SelectContent>
             {accounts.map((account) => (
               <SelectItem key={account.id} value={account.id}>
-                {account.platform.toUpperCase() === "YOUTUBE"
-                  ? "YouTube"
-                  : "Instagram"}{" "}
+                {socialDisplayNames[
+                  account.platform.toUpperCase() as keyof typeof socialDisplayNames
+                ] ?? account.platform}{" "}
                 · @{account.username || account.displayName || "account"}
               </SelectItem>
             ))}
@@ -199,7 +202,8 @@ export function AnalyticsContent({
               <Link className="underline" href="/socials">
                 Connected accounts
               </Link>
-              . Reconnect YouTube with analytics access if needed.
+              . Reconnect {threads ? "Threads" : "YouTube"} with analytics
+              access if needed.
             </p>
           )}
         </div>
@@ -210,13 +214,15 @@ export function AnalyticsContent({
             currentTotals={insights?.current.totals}
             isLoading={isLoading}
             percentageChange={insights?.percentageChange}
-            youtube={youtube}
+            platform={platform}
           />
 
           {insights && (
             <p className="text-muted-foreground text-sm">
               {insights.current.since} to {insights.current.until} (exclusive),{" "}
-              {youtube ? "Pacific time" : "UTC"}.
+              {youtube || threads ? "Pacific time" : "UTC"}.
+              {threads &&
+                " Threads reports daily profile views and period totals for likes, top-level replies, reposts and quotes."}
               {youtube &&
                 " Interactions count likes, comments and shares. YouTube may delay recent days."}{" "}
               A dash means the provider did not return a complete value. Changes
@@ -233,7 +239,7 @@ export function AnalyticsContent({
               <EngagementChart
                 insights={insights?.current.points ?? []}
                 isLoading={isLoading}
-                youtube={youtube}
+                platform={platform}
               />
             </Suspense>
           </PageSection>
@@ -242,8 +248,8 @@ export function AnalyticsContent({
           <PageSection>
             <TopPostsList
               isLoading={isLoading}
+              platform={platform}
               posts={insights?.topPosts ?? []}
-              youtube={youtube}
             />
           </PageSection>
         </>

@@ -23,7 +23,9 @@ export function AnalyticsClient() {
   });
   const reportingAccounts =
     accounts.data?.data.filter((account) =>
-      ["INSTAGRAM", "YOUTUBE"].includes(account.platform.toUpperCase())
+      ["INSTAGRAM", "YOUTUBE", "THREADS"].includes(
+        account.platform.toUpperCase()
+      )
     ) ?? [];
   const [requestedProviderId, setSelectedProviderId] = useState("");
   const [days, setDays] = useState(30);

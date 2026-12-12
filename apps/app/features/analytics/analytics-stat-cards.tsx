@@ -17,7 +17,7 @@ import {
 type Totals = import("@delulu/core/domain/analytics").InsightTotals;
 
 interface AnalyticsStatCardsProps {
-  youtube: boolean;
+  platform: string;
   currentTotals: Totals | undefined;
   percentageChange: Totals | undefined;
   isLoading: boolean;
@@ -49,7 +49,7 @@ function ChangeIndicator({ change }: { change: number | null }) {
 }
 
 export function AnalyticsStatCards({
-  youtube,
+  platform,
   currentTotals,
   percentageChange,
   isLoading,
@@ -57,40 +57,49 @@ export function AnalyticsStatCards({
   const v = (n: number | null | undefined) =>
     isLoading || n === undefined ? "..." : n === null ? "—" : formatNumber(n);
 
+  const youtube = platform === "YOUTUBE";
+  const threads = platform === "THREADS";
   const stats = [
     {
-      label: "Views",
-      value: v(currentTotals?.impressions),
-      change: percentageChange?.impressions ?? null,
+      label: threads ? "Profile Views" : "Views",
+      value: v(
+        threads ? currentTotals?.profileViews : currentTotals?.impressions
+      ),
+      change:
+        (threads
+          ? percentageChange?.profileViews
+          : percentageChange?.impressions) ?? null,
       icon: ViewIcon,
       color: "text-blue-600 dark:text-blue-400",
     },
-    ...(youtube
-      ? [
-          {
-            label: "Subscribers gained",
-            value: v(currentTotals?.followersGained),
-            change: percentageChange?.followersGained ?? null,
-            icon: UserMultipleIcon,
-            color: "text-blue-600 dark:text-blue-400",
-          },
-        ]
-      : [
-          {
-            label: "Reach",
-            value: v(currentTotals?.reach),
-            change: percentageChange?.reach ?? null,
-            icon: WifiConnected01Icon,
-            color: "text-purple-600 dark:text-purple-400",
-          },
-          {
-            label: "Profile Views",
-            value: v(currentTotals?.profileViews),
-            change: percentageChange?.profileViews ?? null,
-            icon: UserMultipleIcon,
-            color: "text-orange-600 dark:text-orange-400",
-          },
-        ]),
+    ...(threads
+      ? []
+      : youtube
+        ? [
+            {
+              label: "Subscribers gained",
+              value: v(currentTotals?.followersGained),
+              change: percentageChange?.followersGained ?? null,
+              icon: UserMultipleIcon,
+              color: "text-blue-600 dark:text-blue-400",
+            },
+          ]
+        : [
+            {
+              label: "Reach",
+              value: v(currentTotals?.reach),
+              change: percentageChange?.reach ?? null,
+              icon: WifiConnected01Icon,
+              color: "text-purple-600 dark:text-purple-400",
+            },
+            {
+              label: "Profile Views",
+              value: v(currentTotals?.profileViews),
+              change: percentageChange?.profileViews ?? null,
+              icon: UserMultipleIcon,
+              color: "text-orange-600 dark:text-orange-400",
+            },
+          ]),
     {
       label: "Interactions",
       value: v(currentTotals?.engagements),
@@ -126,9 +135,11 @@ export function AnalyticsStatCards({
       {/* Desktop: full cards */}
       <div
         className={
-          youtube
-            ? "hidden grid-cols-3 gap-2 md:grid"
-            : "hidden grid-cols-4 gap-2 md:grid"
+          threads
+            ? "hidden grid-cols-2 gap-2 md:grid"
+            : youtube
+              ? "hidden grid-cols-3 gap-2 md:grid"
+              : "hidden grid-cols-4 gap-2 md:grid"
         }
       >
         {stats.map((item) => (

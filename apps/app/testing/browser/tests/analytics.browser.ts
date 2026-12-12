@@ -50,3 +50,27 @@ test("switches from UTC Instagram insights to Pacific YouTube reports and back",
   await expect(page.getByText("(exclusive), UTC")).toBeVisible();
   await expect(page.getByText("A channel update")).toHaveCount(0);
 });
+
+test("Threads shows profile views and period interactions without unsupported account metrics", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = { connections: true, threadsReporting: true };
+  });
+  await page.goto("/analytics");
+  await page.getByRole("combobox", { name: "Reporting account" }).click();
+  await page.getByRole("option", { name: "Threads" }).click();
+  await expect(
+    page.getByText("Threads reports daily profile views", { exact: false })
+  ).toBeVisible();
+  await expect(
+    page.getByText("17", { exact: true }).filter({ visible: true }).first()
+  ).toBeVisible();
+  await expect(
+    page.getByText("Lifetime interactions on the 10 most recent posts")
+  ).toBeVisible();
+  await expect(page.getByText("Reach", { exact: true })).toHaveCount(0);
+  await expect(
+    page.getByText("Subscribers gained", { exact: true })
+  ).toHaveCount(0);
+});

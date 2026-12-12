@@ -332,6 +332,7 @@ export interface FixtureConfig
   agencyConflict?: boolean;
   agencyWrites?: { method: string; body: unknown }[];
   connections?: boolean;
+  threadsReporting?: boolean;
   /** Make workspace A a team workspace with this role and sharing policy. */
   team?: {
     role: WorkspaceRole;
@@ -948,35 +949,54 @@ export function installFixtures() {
       (url.pathname ===
         "/v1/workspaces/workspace_a/analytics/connections/connection_insta0000001/insights" ||
         url.pathname ===
-          "/v1/workspaces/workspace_a/analytics/connections/connection_youtube/insights")
+          "/v1/workspaces/workspace_a/analytics/connections/connection_youtube/insights" ||
+        url.pathname ===
+          "/v1/workspaces/workspace_a/analytics/connections/connection_threads/insights")
     ) {
       const youtube = url.pathname.endsWith("/connection_youtube/insights");
-      const totals = {
-        impressions: youtube ? 12 : 4,
-        reach: youtube ? null : 3,
-        engagements: 2,
-        profileViews: youtube ? null : 0,
-        followersGained: 0,
-      };
+      const threads = url.pathname.endsWith("/connection_threads/insights");
+      const totals = threads
+        ? {
+            impressions: null,
+            profileViews: 17,
+            reach: null,
+            engagements: 2,
+            followersGained: null,
+          }
+        : {
+            impressions: youtube ? 12 : 4,
+            reach: youtube ? null : 3,
+            engagements: 2,
+            profileViews: youtube ? null : 0,
+            followersGained: 0,
+          };
       const period = {
         since: "2026-10-02",
         until: "2026-10-03",
         totals,
-        points: [{ date: "2026-10-02", ...totals }],
+        points: [
+          {
+            date: "2026-10-02",
+            ...totals,
+            engagements: threads ? null : totals.engagements,
+          },
+        ],
       };
       body = {
         reporting: {
-          platform: youtube ? "YOUTUBE" : "INSTAGRAM",
-          timeZone: youtube ? "America/Los_Angeles" : "UTC",
+          platform: threads ? "THREADS" : youtube ? "YOUTUBE" : "INSTAGRAM",
+          timeZone: threads || youtube ? "America/Los_Angeles" : "UTC",
           interval: "day",
           unit: "count",
           endExclusive: true,
           maxWindowDays: 90,
           freshSeconds: 3600,
           definitions: {},
-          ranking: youtube
-            ? "Interactions among the 50 most viewed videos in the selected period"
-            : "Lifetime interactions among the 50 most recent posts",
+          ranking: threads
+            ? "Lifetime interactions among the 10 most recent posts"
+            : youtube
+              ? "Interactions among the 50 most viewed videos in the selected period"
+              : "Lifetime interactions among the 50 most recent posts",
         },
         current: period,
         previous: {
@@ -1121,6 +1141,19 @@ export function installFixtures() {
           profileId: "42",
           displayName: "Farcaster #42",
           username: null,
+        },
+      ]);
+    } else if (
+      config.threadsReporting &&
+      url.pathname.endsWith("/connections")
+    ) {
+      body = list([
+        ...fixtureConnections,
+        {
+          ...fixtureConnections[0],
+          platform: "THREADS",
+          id: "connection_threads",
+          profileId: "4321",
         },
       ]);
     } else if (config.connections && url.pathname.endsWith("/connections")) {

@@ -52,7 +52,10 @@ The SDK operation is `analytics.insights`. Request 1 to 90 completed days. The d
 | Platform | Reporting day | How top posts are ranked |
 | --- | --- | --- |
 | Instagram | UTC | Lifetime interactions across up to 50 recent posts |
+| Threads | Pacific time | Lifetime interactions across up to 10 recent posts |
 | YouTube | Pacific time | Likes, comments and shares among the 50 most viewed videos in the period |
+
+For Threads, set `includeInsights: true` during authorization to request `threads_manage_insights`. Reconnect accounts that only granted publishing access. [Threads Insights](https://developers.facebook.com/documentation/threads/insights.md) returns daily profile views in `profileViews`. The account's `engagements` total combines likes, top-level replies, reposts and quotes. Daily interaction counts are unavailable. Only individual posts report views in `impressions`.
 
 For YouTube, request `includeInsights: true` when connecting. Reconnect older channels to grant `yt-analytics.readonly`. Upload access alone cannot read reports. See Google's [channel reports](https://developers.google.com/youtube/analytics/channel_reports) and [day boundaries](https://developers.google.com/youtube/analytics/dimensions#day).
 
