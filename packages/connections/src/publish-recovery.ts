@@ -19,10 +19,13 @@ export function canResumePublish(
     return false;
   }
   const checkpoint = tikTokCheckpoint(state);
-  if (!checkpoint) {
+  if (!checkpoint || checkpoint.status === "SEND_TO_USER_INBOX") {
     return false;
   }
   // A reported transient rejection can start over. A crashed retry may
   // already have submitted a new create before saving its replacement ID.
-  return checkpoint.status !== "FAILED" || reason === "retryable-error";
+  return (
+    checkpoint.status !== "FAILED" ||
+    (reason === "retryable-error" && checkpoint.reason === "internal")
+  );
 }

@@ -19,10 +19,10 @@ export function tikTokCheckpoint(state: Record<string, unknown>) {
   if (postId !== undefined) {
     return;
   }
-  if (status === "INITIATED") {
+  if (status === "INITIATED" || status === "SEND_TO_USER_INBOX") {
     return { status, id } as const;
   }
-  if (status === "FAILED" && state.tiktokFailReason === "internal") {
-    return { status, id } as const;
+  if (status === "FAILED") {
+    return { status, id, reason: state.tiktokFailReason } as const;
   }
 }
