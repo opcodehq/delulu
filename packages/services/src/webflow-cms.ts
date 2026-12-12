@@ -63,13 +63,18 @@ const CollectionDetail = Schema.Struct({
   slug: Schema.optional(Schema.String),
   fields: Schema.Array(Field),
 });
+const itemIdPattern = /^[0-9a-f]{24}$/;
 const Item = Schema.Struct({
-  id: Schema.String,
+  id: Schema.String.check(Schema.isPattern(itemIdPattern)),
+  isArchived: Schema.optional(Schema.Boolean),
   isDraft: Schema.optional(Schema.Boolean),
   lastPublished: Schema.optional(Schema.NullOr(Schema.String)),
   fieldData: Schema.Record(Schema.String, Schema.Unknown),
 });
-const itemIdPattern = /^[0-9a-f]{24}$/;
+const matchesState = (item: typeof Item.Type, live: boolean) =>
+  item.isArchived !== true &&
+  item.isDraft === !live &&
+  (!live || Boolean(item.lastPublished));
 const builtInFields = new Set(["name", "slug"]);
 
 const rejected = (message: string) =>
@@ -401,7 +406,7 @@ export const makeWebflowDestination = (
       remoteId: item.id,
       remoteUrl: itemUrl(input.connection, settings, item, live),
       remoteLiveId: null,
-      statusMatches: (item.isDraft ?? false) === !live,
+      statusMatches: matchesState(item, live),
     };
   }),
   verify: Effect.fnUntraced(function* (input: DestinationVerifyInput) {
@@ -425,7 +430,7 @@ export const makeWebflowDestination = (
         item.fieldData.name === input.content.title &&
         typeof body === "string" &&
         comparableText(body) === comparableText(input.content.html) &&
-        (live ? Boolean(item.lastPublished) : (item.isDraft ?? false) === true),
+        matchesState(item, live),
       remoteUrl: itemUrl(input.connection, settings, item, live),
       remoteLiveId: null,
     };

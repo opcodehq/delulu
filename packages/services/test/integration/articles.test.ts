@@ -1142,7 +1142,7 @@ describe("Shopify, Wix and Webflow article destinations", () => {
                 body: "<p>x</p>",
                 isPublished: true,
                 handle: "first-selected-title",
-                blog: { handle: "news" },
+                blog: { id: "gid://shopify/Blog/7", handle: "news" },
               },
               userErrors: [],
             },
