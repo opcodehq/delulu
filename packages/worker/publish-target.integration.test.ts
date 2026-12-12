@@ -86,7 +86,7 @@ const Pg = PgClient.layer({
 });
 
 const seed = (
-  text: string,
+  text: string | string[],
   withThumbnail = false,
   pinterest = false,
   agency = false
@@ -130,8 +130,17 @@ const seed = (
         yield* sql`INSERT INTO media (id, workspace_id, bucket_key, url, media_type, mime_type, size_bytes, status)
           VALUES (${mediaId}, ${workspaceId}, 'pin.jpg', 'https://example.test/pin.jpg', 'image', 'image/jpeg', 10, 'ready')`;
       }
+      const segments = (Array.isArray(text) ? text : [text]).map((text) => ({
+        text,
+        ...(pinterest ? { title: "Pin title" } : {}),
+        media: withThumbnail
+          ? [{ id: mediaId, thumbnailMediaId }]
+          : pinterest
+            ? [{ id: mediaId, altText: "A green vase" }]
+            : [],
+      }));
       yield* sql`INSERT INTO posts (id, workspace_id, status, content, created_by_member_id, source)
-    VALUES (${postId}, ${workspaceId}, 'scheduled', ${JSON.stringify({ groups: [{ id: groupId, isDefault: true, segments: [{ text, ...(pinterest ? { title: "Pin title" } : {}), media: withThumbnail ? [{ id: mediaId, thumbnailMediaId }] : pinterest ? [{ id: mediaId, altText: "A green vase" }] : [] }] }] })}::jsonb, ${memberId}, 'api')`;
+    VALUES (${postId}, ${workspaceId}, 'scheduled', ${JSON.stringify({ groups: [{ id: groupId, isDefault: true, segments }] })}::jsonb, ${memberId}, 'api')`;
       yield* sql`INSERT INTO post_targets (id, post_id, connection_id, group_id, settings, status)
       VALUES (${targetId}, ${postId}, ${connectionId}, ${groupId}, ${JSON.stringify(pinterest ? { platform: "PINTEREST", values: { boardId: "222", boardSectionId: "333", destinationLink: "https://shop.example.test/vase" } } : { platform: "TWITTER", values: {} })}::jsonb, 'pending')`;
       return {
@@ -491,6 +500,23 @@ describe("Durable publish outcomes", () => {
     expect(state[0]).toMatchObject({
       target: "published",
       post: "published",
+    });
+  });
+
+  it("rejects a stored Pinterest thread before sending any part", async () => {
+    const seeded = await seed(["First", "Second"], false, true);
+    await execute(seeded, async () => {
+      throw new Error("publisher must not run");
+    });
+    const state = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql`SELECT status, error FROM post_targets WHERE id = ${seeded.targetId}`;
+      }).pipe(Effect.provide(Pg))
+    );
+    expect(state[0]).toMatchObject({
+      status: "failed",
+      error: "Threads aren't supported. Keep a single post",
     });
   });
 

@@ -94,7 +94,7 @@ export function usePostActions() {
       !shouldDefaultUseMultiPostLayout(platformsInDefault)
     ) {
       throw new Error(
-        "Shared thread content can only be published to X and Threads. Remove the extra posts or create platform-specific content."
+        "A selected account does not support threads. Remove the extra posts or create platform-specific content."
       );
     }
     const incompatibleAlternative = post.alternativeContent.find(

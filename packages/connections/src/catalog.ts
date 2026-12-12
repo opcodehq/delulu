@@ -1,3 +1,4 @@
+import type { SocialType } from "@delulu/core/publishing/post";
 import { blueskyMeta } from "./platforms/bluesky/meta";
 import { blueskyRules } from "./platforms/bluesky/rules";
 import { facebookMeta } from "./platforms/facebook/meta";
@@ -45,6 +46,21 @@ const catalog: Record<PublishableSocialType, PlatformDescription> = {
   YOUTUBE: { meta: youtubeMeta, rules: youtubeRules },
   FACEBOOK: { meta: facebookMeta, rules: facebookRules },
 };
+
+export function supportsThread(platform: SocialType): boolean {
+  return (
+    platform !== "DEFAULT" &&
+    platform !== "LENS" &&
+    catalog[platform]?.meta.capabilities.supportsThreads === true
+  );
+}
+
+export function threadIssue(platform: SocialType, count: number) {
+  if (count > 1 && !supportsThread(platform)) {
+    return "Threads aren't supported. Keep a single post";
+  }
+  return undefined;
+}
 
 export function listConnectionMetadata(): Array<
   PlatformDescription & { readonly id: PublishableSocialType }

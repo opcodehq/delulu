@@ -6,6 +6,7 @@
 import {
   getAllCharacterLimits,
   getAllMediaRules,
+  supportsThread,
 } from "@delulu/connections/catalog";
 import type {
   FullPostType,
@@ -168,10 +169,6 @@ export function shouldDefaultUseVideoLayout(
   );
 }
 
-const supportsThread = (platform: SocialType) =>
-  platform === SocialTypes.TWITTER ||
-  platform === SocialTypes.THREADS ||
-  platform === SocialTypes.BLUESKY;
 export function shouldDefaultUseMultiPostLayout(
   platformsInDefault: SocialType[]
 ): boolean {

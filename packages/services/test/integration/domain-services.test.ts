@@ -230,7 +230,7 @@ describe("M2 PostService and JobService", () => {
     );
   });
 
-  it("saves an incomplete Story draft and rejects it before scheduling", async () => {
+  it("allows incomplete Instagram drafts but rejects invalid Stories and threads at scheduling", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {
         const identity = yield* IdentityService;
@@ -293,6 +293,46 @@ describe("M2 PostService and JobService", () => {
             expect.objectContaining({
               message: "Use one image or video for an Instagram Story",
             }),
+          ]),
+        });
+        const thread = {
+          groups: [
+            {
+              id: groupId,
+              isDefault: true,
+              segments: [
+                { text: "First", media: [] },
+                { text: "Second", media: [] },
+              ],
+            },
+          ],
+          targets: value.targets.map((target) => ({
+            ...target,
+            settings: {
+              ...settings,
+              values: {
+                ...settings.values,
+                shareToStory: false,
+                shareToFeed: true,
+              },
+            },
+          })),
+        };
+        yield* posts.create({
+          workspaceId,
+          actor,
+          value: { ...thread, intent: "draft" },
+        });
+        const invalidThread = yield* posts
+          .create({ workspaceId, actor, value: thread })
+          .pipe(Effect.flip);
+        expect(invalidThread).toMatchObject({
+          _tag: "ValidationError",
+          issues: expect.arrayContaining([
+            {
+              path: "targets[0].groupId",
+              message: "Threads aren't supported. Keep a single post",
+            },
           ]),
         });
       }).pipe(Effect.provide(AppLayer))

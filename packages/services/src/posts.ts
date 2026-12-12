@@ -1,4 +1,5 @@
 import { connectionRegistry } from "@delulu/connections";
+import { threadIssue } from "@delulu/connections/catalog";
 import {
   ConflictError,
   NotFoundError,
@@ -421,7 +422,18 @@ export class PostService extends Context.Service<
                 WHERE workspace_id = ${workspaceId} AND id IN ${sql.in(connectionIds)}`,
               })(undefined).pipe(Effect.orDie);
         const platformById = new Map(rows.map((row) => [row.id, row.platform]));
+        const segmentsByGroup = new Map(
+          value.groups.map((group) => [group.id, group.segments])
+        );
         value.targets.forEach((target, index) => {
+          const segments = segmentsByGroup.get(target.groupId) ?? [];
+          const submitting =
+            value.intent !== "draft" &&
+            (value.intent !== undefined || target.scheduledAt !== null);
+          const thread = threadIssue(target.settings.platform, segments.length);
+          if (submitting && thread) {
+            issues.push({ path: `targets[${index}].groupId`, message: thread });
+          }
           const platform = platformById.get(target.connectionId);
           if (!platform) {
             issues.push({
@@ -451,21 +463,13 @@ export class PostService extends Context.Service<
           ) {
             const message = instagramStoryIssue(
               target.settings.values,
-              value.groups.find((group) => group.id === target.groupId)
-                ?.segments ?? []
+              segments
             );
             if (message) {
               issues.push({ path: `targets[${index}].settings`, message });
             }
           }
-          if (
-            target.settings.platform === "YOUTUBE" &&
-            value.intent !== "draft" &&
-            (value.intent !== undefined || target.scheduledAt !== null)
-          ) {
-            const segments =
-              value.groups.find((group) => group.id === target.groupId)
-                ?.segments ?? [];
+          if (target.settings.platform === "YOUTUBE" && submitting) {
             const message = youtubeContentIssue(
               segments,
               target.settings.values.ageRestriction
@@ -478,9 +482,6 @@ export class PostService extends Context.Service<
             target.settings.platform === "TWITTER" &&
             value.intent !== "draft"
           ) {
-            const segments =
-              value.groups.find((group) => group.id === target.groupId)
-                ?.segments ?? [];
             for (const message of validateTwitterContent(
               target.settings.values,
               segments
