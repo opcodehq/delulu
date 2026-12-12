@@ -125,12 +125,12 @@ const seed = (
           VALUES (${mediaId}, ${workspaceId}, 'video.mp4', 'https://example.test/video.mp4', 'video', 'video/mp4', 100, 'ready'),
                  (${thumbnailMediaId}, ${workspaceId}, 'cover.jpg', 'https://example.test/cover.jpg', 'image', 'image/jpeg', 10, 'ready')`;
       }
-      if (pinterest) {
+      if (pinterest && !withThumbnail) {
         yield* sql`INSERT INTO media (id, workspace_id, bucket_key, url, media_type, mime_type, size_bytes, status)
           VALUES (${mediaId}, ${workspaceId}, 'pin.jpg', 'https://example.test/pin.jpg', 'image', 'image/jpeg', 10, 'ready')`;
       }
       yield* sql`INSERT INTO posts (id, workspace_id, status, content, created_by_member_id, source)
-    VALUES (${postId}, ${workspaceId}, 'scheduled', ${JSON.stringify({ groups: [{ id: groupId, isDefault: true, segments: [{ text, ...(pinterest ? { title: "Pin title" } : {}), media: pinterest ? [{ id: mediaId, altText: "A green vase" }] : withThumbnail ? [{ id: mediaId, thumbnailMediaId }] : [] }] }] })}::jsonb, ${memberId}, 'api')`;
+    VALUES (${postId}, ${workspaceId}, 'scheduled', ${JSON.stringify({ groups: [{ id: groupId, isDefault: true, segments: [{ text, ...(pinterest ? { title: "Pin title" } : {}), media: withThumbnail ? [{ id: mediaId, thumbnailMediaId }] : pinterest ? [{ id: mediaId, altText: "A green vase" }] : [] }] }] })}::jsonb, ${memberId}, 'api')`;
       yield* sql`INSERT INTO post_targets (id, post_id, connection_id, group_id, settings, status)
       VALUES (${targetId}, ${postId}, ${connectionId}, ${groupId}, ${JSON.stringify(pinterest ? { platform: "PINTEREST", values: { boardId: "222", boardSectionId: "333", destinationLink: "https://shop.example.test/vase" } } : { platform: "TWITTER", values: {} })}::jsonb, 'pending')`;
       return {
@@ -150,6 +150,65 @@ const seed = (
   );
 
 describe("Durable publish outcomes", () => {
+  it.each([
+    false,
+    true,
+  ])("resumes a video Pin only before create (creating=%s)", async (creating) => {
+    const seeded = await seed("Pin video", true, true);
+    const checkpoint = {
+      pinterestMediaId: "123",
+      pinterestConnectionId: seeded.connectionId,
+      pinterestBoardId: "222",
+      pinterestPolls: 1,
+      ...(creating ? { pinterestCreating: true } : {}),
+    };
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`DELETE FROM post_targets WHERE id = ${seeded.targetId}`;
+        yield* sql`INSERT INTO post_targets
+          (id, post_id, connection_id, group_id, settings, status, attempts, retry_safe, updated_at, provider_state)
+          VALUES (${seeded.targetId}, ${seeded.postId}, ${seeded.connectionId}, ${seeded.groupId},
+            '{"platform":"PINTEREST","values":{"boardId":"222"}}'::jsonb,
+            'publishing', 1, false, now() - interval '1 hour', ${JSON.stringify(checkpoint)}::jsonb)`;
+      }).pipe(Effect.provide(Pg))
+    );
+    let calls = 0;
+    const runner: typeof runPublish = async (platform, ctx) => {
+      calls++;
+      expect(platform).toBe("PINTEREST");
+      expect(ctx.providerState).toEqual(checkpoint);
+      expect(ctx.content.content[0]?.media[0]).toMatchObject({
+        mediaType: "VIDEO",
+        thumbnailBucketUrl: "https://example.test/cover.jpg",
+      });
+      return {
+        status: "PUBLISHED",
+        result: {
+          platformPostId: "777",
+          platformPostUrl: "https://www.pinterest.com/pin/777/",
+          platformId: seeded.connectionId,
+          postId: seeded.postId,
+          postedAt: new Date(),
+        },
+      };
+    };
+    await execute(seeded, runner);
+    await execute(seeded, runner);
+    expect(calls).toBe(creating ? 0 : 1);
+    const [target] = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql`SELECT status, retry_safe, platform_post_id FROM post_targets WHERE id=${seeded.targetId}`;
+      }).pipe(Effect.provide(Pg))
+    );
+    expect(target).toMatchObject(
+      creating
+        ? { status: "failed", retrySafe: false }
+        : { status: "published", platformPostId: "777" }
+    );
+  });
+
   it("delivers the bound Pinterest destination, title and asset alt text to the provider", async () => {
     const seeded = await seed("Pin description", false, true);
     let calls = 0;
@@ -396,11 +455,17 @@ describe("Durable publish outcomes", () => {
     });
   });
 
-  it("keeps an abandoned publishing lease blocked from manual retry", async () => {
-    const seeded = await seed("stale lease");
+  it.each([
+    true,
+    false,
+  ])("keeps an abandoned publishing lease blocked from manual retry (missing media: %s)", async (missingMedia) => {
+    const seeded = await seed("stale lease", missingMedia);
     await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
+        if (missingMedia) {
+          yield* sql`UPDATE media SET deleted_at = now() WHERE id = ${seeded.mediaId}`;
+        }
         // updated_at is trigger-maintained on UPDATE, so recreate an abandoned lease.
         yield* sql`DELETE FROM post_targets WHERE id = ${seeded.targetId}`;
         yield* sql`INSERT INTO post_targets
@@ -425,6 +490,64 @@ describe("Durable publish outcomes", () => {
     expect(state[0]).toEqual({ status: "failed", retrySafe: false });
   });
 
+  it.each([
+    { status: "INITIATED", id: "publish_existing", resume: true },
+    { status: "PUBLISH_COMPLETE", id: "publish_existing", resume: true },
+    { status: "INITIATED", id: "", resume: false },
+    { status: "UNKNOWN", id: "publish_existing", resume: false },
+    { status: "FAILED", id: "publish_existing", resume: false },
+    { status: "SEND_TO_USER_INBOX", id: "publish_existing", resume: false },
+  ])("recovers an expired TikTok lease only for a known operation ($status, $id)", async ({
+    status,
+    id,
+    resume,
+  }) => {
+    const seeded = await seed("recover video", true);
+    const checkpoint = { tiktokStatus: status, tiktokPublishId: id };
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE connections SET platform = 'TIKTOK' WHERE id = ${seeded.connectionId}`;
+        yield* sql`DELETE FROM post_targets WHERE id = ${seeded.targetId}`;
+        yield* sql`INSERT INTO post_targets
+          (id, post_id, connection_id, group_id, settings, status, attempts, retry_safe, updated_at, provider_state)
+          VALUES (${seeded.targetId}, ${seeded.postId}, ${seeded.connectionId}, ${seeded.groupId},
+            ${JSON.stringify({ platform: "TIKTOK", values: { privacy: "SELF_ONLY" } })}::jsonb,
+            'publishing', 1, false, now() - interval '1 hour', ${JSON.stringify(checkpoint)}::jsonb)`;
+      }).pipe(Effect.provide(Pg))
+    );
+    let calls = 0;
+    const runner: typeof runPublish = async (platform, context) => {
+      calls++;
+      expect(platform).toBe("TIKTOK");
+      expect(context.providerState).toEqual(checkpoint);
+      return {
+        status: "PUBLISHED",
+        result: {
+          platformPostId: id,
+          platformPostUrl: "",
+          platformId: seeded.connectionId,
+          postId: seeded.postId,
+          postedAt: new Date(),
+        },
+      };
+    };
+    await execute(seeded, runner);
+    await execute(seeded, runner);
+    expect(calls).toBe(resume ? 1 : 0);
+    const [target] = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql`SELECT status, attempts, retry_safe, platform_post_id FROM post_targets WHERE id = ${seeded.targetId}`;
+      }).pipe(Effect.provide(Pg))
+    );
+    expect(target).toMatchObject(
+      resume
+        ? { status: "published", attempts: 2, platformPostId: id }
+        : { status: "failed", attempts: 1, retrySafe: false }
+    );
+  });
+
   it("retries a failed upload only when its durable checkpoint can resume the same operation", async () => {
     const seeded = await seed("retry upload", true);
     await Effect.runPromise(
@@ -436,7 +559,7 @@ describe("Durable publish outcomes", () => {
     await expect(
       execute(seeded, async (_platform, context) => {
         await context.persistProviderState?.({
-          youtubeUploadUrl: "https://upload.example.test/session-1",
+          youtubeUploadUrl: "https://www.googleapis.com/upload/session-1",
         });
         return {
           status: "FAILED",

@@ -22,6 +22,7 @@ import {
 import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
 import { PinterestTargetValues } from "@delulu/core/publishing/pinterest";
 import { validateTwitterContent } from "@delulu/core/publishing/twitter";
+import { youtubeContentIssue } from "@delulu/core/publishing/youtube";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { JobService } from "./jobs";
@@ -452,6 +453,22 @@ export class PostService extends Context.Service<
               target.settings.values,
               value.groups.find((group) => group.id === target.groupId)
                 ?.segments ?? []
+            );
+            if (message) {
+              issues.push({ path: `targets[${index}].settings`, message });
+            }
+          }
+          if (
+            target.settings.platform === "YOUTUBE" &&
+            value.intent !== "draft" &&
+            (value.intent !== undefined || target.scheduledAt !== null)
+          ) {
+            const segments =
+              value.groups.find((group) => group.id === target.groupId)
+                ?.segments ?? [];
+            const message = youtubeContentIssue(
+              segments,
+              target.settings.values.ageRestriction
             );
             if (message) {
               issues.push({ path: `targets[${index}].settings`, message });
