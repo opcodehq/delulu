@@ -252,7 +252,10 @@ describe("M2 PostService and JobService", () => {
         const groupId = makeId(PostGroupId);
         const settings = {
           platform: "FACEBOOK",
-          values: { privacy: "ONLY_ME" },
+          values: {
+            privacy: "ONLY_ME",
+            destinationLink: "https://example.test/story",
+          },
         } as const;
         const value = {
           groups: [

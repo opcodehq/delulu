@@ -1,6 +1,10 @@
 import { POST_PUBLISH_FAILED, POST_PUBLISHED } from "@delulu/analytics/events";
 import { getConnection } from "@delulu/connections";
-import { ConnectionStore, runPublish } from "@delulu/connections/worker";
+import {
+  ConnectionStore,
+  canResumePublish,
+  runPublish,
+} from "@delulu/connections/worker";
 import { rollupPostStatus, type TokenCipher } from "@delulu/core";
 import type {
   ProviderSetting,
@@ -216,7 +220,7 @@ const processProgram = (
       {
         expectedAttempts = Number(row.attempts),
         acquiredLease = false,
-        retrySafe = true,
+        retrySafe = row.status !== "publishing",
       } = {}
     ) =>
       sql.withTransaction(
@@ -245,9 +249,12 @@ const processProgram = (
             WHERE id = ${row.postId}`;
         })
       );
-    const savedOutcome = (
-      row.providerState as Record<string, unknown> | undefined
-    )?.executionOutcome as Awaited<ReturnType<PublishRunner>> | undefined;
+    const providerState = row.providerState as
+      | Record<string, unknown>
+      | undefined;
+    const savedOutcome = providerState?.executionOutcome as
+      | Awaited<ReturnType<PublishRunner>>
+      | undefined;
     if (row.status === "failed" && savedOutcome?.status !== "PUBLISHED") {
       return;
     }
@@ -441,10 +448,7 @@ const processProgram = (
         if (
           target.status === "publishing" &&
           !savedOutcome &&
-          !(
-            platform === "YOUTUBE" &&
-            (row.providerState as Record<string, unknown>)?.youtubeUploadUrl
-          )
+          !canResumePublish(platform, providerState, "expired-lease")
         ) {
           yield* failBeforePublish(
             "Publication outcome is uncertain. Verify the provider account before retrying to avoid a duplicate.",
@@ -481,7 +485,7 @@ const processProgram = (
           {
             content: publishInput,
             socialProviderId: String(row.connectionId),
-            providerState: row.providerState as Record<string, unknown>,
+            providerState,
             persistProviderState: async (state) => {
               const updated = await Effect.runPromise(
                 sql<{ id: string }>`UPDATE post_targets
@@ -501,12 +505,9 @@ const processProgram = (
       const states = yield* sql<{
         providerState: Record<string, unknown>;
       }>`SELECT provider_state FROM post_targets WHERE id = ${targetId}`;
-      const state = states[0]?.providerState ?? {};
-      const resumable =
-        (platform === "YOUTUBE" &&
-          typeof state.youtubeUploadUrl === "string") ||
-        (platform === "TIKTOK" && typeof state.tiktokPublishId === "string");
-      if (!resumable) {
+      if (
+        !canResumePublish(platform, states[0]?.providerState, "retryable-error")
+      ) {
         outcome = {
           ...outcome,
           retryable: false,

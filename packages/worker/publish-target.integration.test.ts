@@ -396,11 +396,17 @@ describe("Durable publish outcomes", () => {
     });
   });
 
-  it("keeps an abandoned publishing lease blocked from manual retry", async () => {
-    const seeded = await seed("stale lease");
+  it.each([
+    true,
+    false,
+  ])("keeps an abandoned publishing lease blocked from manual retry (missing media: %s)", async (missingMedia) => {
+    const seeded = await seed("stale lease", missingMedia);
     await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
+        if (missingMedia) {
+          yield* sql`UPDATE media SET deleted_at = now() WHERE id = ${seeded.mediaId}`;
+        }
         // updated_at is trigger-maintained on UPDATE, so recreate an abandoned lease.
         yield* sql`DELETE FROM post_targets WHERE id = ${seeded.targetId}`;
         yield* sql`INSERT INTO post_targets
@@ -423,6 +429,71 @@ describe("Durable publish outcomes", () => {
       }).pipe(Effect.provide(Pg))
     );
     expect(state[0]).toEqual({ status: "failed", retrySafe: false });
+  });
+
+  it.each([
+    { status: "REEL", id: "123", resume: true },
+    { status: "REEL", id: "", resume: false },
+    { status: "INITIATED", id: "publish_existing", resume: true },
+    { status: "PUBLISH_COMPLETE", id: "publish_existing", resume: true },
+    { status: "INITIATED", id: "", resume: false },
+    { status: "UNKNOWN", id: "publish_existing", resume: false },
+    { status: "FAILED", id: "publish_existing", resume: false },
+    { status: "SEND_TO_USER_INBOX", id: "publish_existing", resume: false },
+  ])("recovers an expired video lease only for a known operation ($status, $id)", async ({
+    status,
+    id,
+    resume,
+  }) => {
+    const seeded = await seed("recover video", true);
+    const expectedPlatform = status === "REEL" ? "FACEBOOK" : "TIKTOK";
+    const privacy = status === "REEL" ? "PUBLIC" : "SELF_ONLY";
+    const checkpoint =
+      status === "REEL"
+        ? { facebookPageId: "page", facebookReelId: id, facebookPolls: 1 }
+        : { tiktokStatus: status, tiktokPublishId: id };
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE connections SET platform = ${expectedPlatform} WHERE id = ${seeded.connectionId}`;
+        yield* sql`DELETE FROM post_targets WHERE id = ${seeded.targetId}`;
+        yield* sql`INSERT INTO post_targets
+          (id, post_id, connection_id, group_id, settings, status, attempts, retry_safe, updated_at, provider_state)
+          VALUES (${seeded.targetId}, ${seeded.postId}, ${seeded.connectionId}, ${seeded.groupId},
+            ${JSON.stringify({ platform: expectedPlatform, values: { privacy } })}::jsonb,
+            'publishing', 1, false, now() - interval '1 hour', ${JSON.stringify(checkpoint)}::jsonb)`;
+      }).pipe(Effect.provide(Pg))
+    );
+    let calls = 0;
+    const runner: typeof runPublish = async (platform, context) => {
+      calls++;
+      expect(platform).toBe(expectedPlatform);
+      expect(context.providerState).toEqual(checkpoint);
+      return {
+        status: "PUBLISHED",
+        result: {
+          platformPostId: id,
+          platformPostUrl: "",
+          platformId: seeded.connectionId,
+          postId: seeded.postId,
+          postedAt: new Date(),
+        },
+      };
+    };
+    await execute(seeded, runner);
+    await execute(seeded, runner);
+    expect(calls).toBe(resume ? 1 : 0);
+    const [target] = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql`SELECT status, attempts, retry_safe, platform_post_id FROM post_targets WHERE id = ${seeded.targetId}`;
+      }).pipe(Effect.provide(Pg))
+    );
+    expect(target).toMatchObject(
+      resume
+        ? { status: "published", attempts: 2, platformPostId: id }
+        : { status: "failed", attempts: 1, retrySafe: false }
+    );
   });
 
   it("retries a failed upload only when its durable checkpoint can resume the same operation", async () => {

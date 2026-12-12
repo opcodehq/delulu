@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isDestinationLink } from "./destination-link";
 
 /**
  * Facebook Page Picture Data Schema
@@ -118,4 +119,19 @@ export function facebookPageAudienceIssue(
     return;
   }
   return "Facebook Page publishing supports public posts only. Select Public explicitly or remove the Page.";
+}
+
+export function facebookLinkIssue(
+  link: string | undefined,
+  segments: readonly { readonly media: readonly unknown[] }[]
+) {
+  if (!link) {
+    return;
+  }
+  if (!isDestinationLink(link)) {
+    return "Enter an HTTP or HTTPS link without credentials.";
+  }
+  if (segments.length !== 1 || segments[0]?.media.length) {
+    return "Facebook Page links require a single message without media.";
+  }
 }
