@@ -1,5 +1,6 @@
 "use client";
 
+import { listConnectionMetadata } from "@delulu/connections/catalog";
 import { useState } from "react";
 import { AnalyticsContent } from "@/features/analytics/analytics-content";
 import { OperationsError } from "@/features/workspace/query-state";
@@ -7,6 +8,12 @@ import { FeatureGate } from "@/shell/feature-gate";
 import { useApiClient } from "@/shell/providers/api-client";
 import { useWorkspaceSelection } from "@/shell/providers/workspace";
 import { useResourceAtom } from "@/shell/state/resources";
+
+const reportingPlatforms = new Set<string>(
+  listConnectionMetadata()
+    .filter(({ meta }) => meta.capabilities.analytics)
+    .map(({ id }) => id)
+);
 
 export function AnalyticsClient() {
   const { resources } = useApiClient();
@@ -23,9 +30,7 @@ export function AnalyticsClient() {
   });
   const reportingAccounts =
     accounts.data?.data.filter((account) =>
-      ["INSTAGRAM", "YOUTUBE", "THREADS", "PINTEREST"].includes(
-        account.platform.toUpperCase()
-      )
+      reportingPlatforms.has(account.platform.toUpperCase())
     ) ?? [];
   const [requestedProviderId, setSelectedProviderId] = useState("");
   const [days, setDays] = useState(30);

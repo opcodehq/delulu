@@ -144,7 +144,10 @@ export function EngagementChart({
     Object.keys(chartConfig) as (keyof typeof chartConfig)[]
   ).filter(
     (key) =>
-      (youtube || pinterest || key !== "engagements") &&
+      (youtube ||
+        pinterest ||
+        platform === "FACEBOOK" ||
+        key !== "engagements") &&
       dailyData.some((point) => point[key] !== null)
   );
   return (
@@ -176,7 +179,7 @@ export function EngagementChart({
           <>
             {granularity === "weekly" && (
               <p className="text-muted-foreground text-sm">
-                {platform === "INSTAGRAM" &&
+                {(platform === "INSTAGRAM" || platform === "FACEBOOK") &&
                   "Weekly reach is the average daily reach. "}
                 Gaps indicate missing observations.
               </p>

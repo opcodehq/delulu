@@ -98,7 +98,7 @@ export function AnalyticsContent({
         pages={[]}
       >
         <EmptyState
-          description="Connect Instagram, Pinterest, Threads or YouTube to start tracking analytics."
+          description="Connect Facebook Pages, Instagram, Pinterest, Threads or YouTube to start tracking analytics."
           title="No accounts connected"
         />
       </PageShell>
@@ -112,7 +112,10 @@ export function AnalyticsContent({
   const youtube = platform === "YOUTUBE";
   const threads = platform === "THREADS";
   const reconnect =
-    (youtube || threads || platform === "PINTEREST") &&
+    (youtube ||
+      threads ||
+      platform === "PINTEREST" ||
+      platform === "FACEBOOK") &&
     error &&
     "_tag" in error &&
     error._tag === "AnalyticsProviderError" &&
@@ -224,6 +227,8 @@ export function AnalyticsContent({
                 ? "Pacific time"
                 : insights.reporting.timeZone}
               .
+              {platform === "FACEBOOK" &&
+                " Page views of content include ads. Interactions cover post engagements. Recent posts are ranked by lifetime reactions."}
               {platform === "PINTEREST" &&
                 " Organic impressions and engagements include only your Pins. Estimates and processing days are excluded."}
               {threads &&
@@ -233,7 +238,7 @@ export function AnalyticsContent({
               A dash means the provider did not return a complete value. Changes
               require a nonzero previous value.
               {insights.current.missing?.reach === "unique_reach_unavailable" &&
-                " Unique reach is unavailable across multiple reporting windows."}
+                " Unique reach cannot be added across reporting periods."}
               {insights.previous.missing?.reach === "outside_history" &&
                 " The previous period falls outside the available history."}
             </p>

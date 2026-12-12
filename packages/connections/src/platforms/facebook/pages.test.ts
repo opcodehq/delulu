@@ -77,3 +77,16 @@ it("keeps Page tokens encrypted and retries interrupted persistence without acce
   );
   expect(cache.size).toBe(0);
 });
+
+it("requests the Page feed permissions for publishing and keeps reporting optional", async () => {
+  const { facebookAuth } = await import("./auth");
+  for (const includeInsights of [false, true]) {
+    const url = new URL(await facebookAuth.getConnectUrl({ includeInsights }));
+    const scopes = url.searchParams.get("scope")?.split(",") ?? [];
+    expect(scopes).toEqual(
+      expect.arrayContaining(["pages_read_engagement", "pages_manage_posts"])
+    );
+    expect(scopes.includes("read_insights")).toBe(includeInsights);
+    expect(new Set(scopes).size).toBe(scopes.length);
+  }
+});

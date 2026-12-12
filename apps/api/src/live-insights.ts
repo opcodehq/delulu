@@ -13,6 +13,7 @@ import { makePostgresConnectionStore } from "@delulu/db";
 import { LiveInsightsProvider } from "@delulu/services";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
+import { facebookPeriod, facebookPosts } from "./facebook-insights";
 import { fetchInsightsJson, providerError } from "./insights-http";
 import {
   MetricsResponse,
@@ -287,7 +288,8 @@ export const LiveInsightsProviderLive = Layer.effect(
         row.platform !== "INSTAGRAM" &&
         row.platform !== "YOUTUBE" &&
         row.platform !== "THREADS" &&
-        row.platform !== "PINTEREST"
+        row.platform !== "PINTEREST" &&
+        row.platform !== "FACEBOOK"
       ) {
         return yield* providerError(
           `Live insights are not supported for ${row.platform}`,
@@ -325,6 +327,9 @@ export const LiveInsightsProviderLive = Layer.effect(
         if (connection.platform === "PINTEREST") {
           return yield* pinterestPeriod(connection, request);
         }
+        if (connection.platform === "FACEBOOK") {
+          return yield* facebookPeriod(connection, request);
+        }
         return yield* instagramPeriod(connection, request);
       }
     );
@@ -347,6 +352,9 @@ export const LiveInsightsProviderLive = Layer.effect(
 
         if (connection.platform === "PINTEREST") {
           return yield* pinterestPins(connection, request);
+        }
+        if (connection.platform === "FACEBOOK") {
+          return yield* facebookPosts(connection);
         }
         return yield* recentMetaMedia(connection, request.limit);
       }

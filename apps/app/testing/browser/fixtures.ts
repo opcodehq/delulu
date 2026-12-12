@@ -9,6 +9,7 @@ import {
   type AgencyFundingFixtureConfig,
   agencyFundingFixture,
 } from "./agency-funding-fixtures";
+import { analyticsFixture, reportPath } from "./analytics-fixtures";
 import {
   type ArticleFixtureConfig,
   createArticleFixtures,
@@ -979,109 +980,9 @@ export function installFixtures() {
     } else if (
       config.connections &&
       method === "GET" &&
-      (url.pathname ===
-        "/v1/workspaces/workspace_a/analytics/connections/connection_insta0000001/insights" ||
-        url.pathname ===
-          "/v1/workspaces/workspace_a/analytics/connections/connection_youtube/insights" ||
-        url.pathname ===
-          "/v1/workspaces/workspace_a/analytics/connections/connection_threads/insights" ||
-        url.pathname ===
-          "/v1/workspaces/workspace_a/analytics/connections/connection_pinterest/insights")
+      reportPath.test(url.pathname)
     ) {
-      const youtube = url.pathname.endsWith("/connection_youtube/insights");
-      const threads = url.pathname.endsWith("/connection_threads/insights");
-      const pinterest = url.pathname.endsWith("/connection_pinterest/insights");
-      const totals = pinterest
-        ? {
-            impressions: 26,
-            engagements: 0,
-            reach: null,
-            profileViews: null,
-            followersGained: null,
-          }
-        : threads
-          ? {
-              impressions: null,
-              profileViews: 17,
-              reach: null,
-              engagements: 2,
-              followersGained: null,
-            }
-          : {
-              impressions: youtube ? 12 : 4,
-              reach: youtube ? null : 3,
-              engagements: 2,
-              profileViews: youtube ? null : 0,
-              followersGained: 0,
-            };
-      const period = {
-        since: "2026-10-02",
-        until: "2026-10-03",
-        totals,
-        points: [
-          {
-            date: "2026-10-02",
-            ...totals,
-            engagements: threads ? null : totals.engagements,
-          },
-        ],
-      };
-      body = {
-        reporting: {
-          platform: pinterest
-            ? "PINTEREST"
-            : threads
-              ? "THREADS"
-              : youtube
-                ? "YOUTUBE"
-                : "INSTAGRAM",
-          timeZone: threads || youtube ? "America/Los_Angeles" : "UTC",
-          interval: "day",
-          unit: "count",
-          endExclusive: true,
-          maxWindowDays: 90,
-          freshSeconds: 3600,
-          definitions: {},
-          ranking: pinterest
-            ? "Top 10 Pins by organic engagements in the selected period"
-            : threads
-              ? "Lifetime interactions among the 10 most recent posts"
-              : youtube
-                ? "Interactions among the 50 most viewed videos in the selected period"
-                : "Lifetime interactions among the 50 most recent posts",
-        },
-        current: period,
-        previous: {
-          ...period,
-          since: "2026-10-01",
-          until: "2026-10-02",
-          points: [],
-        },
-        percentageChange: {
-          impressions: 0,
-          reach: null,
-          engagements: 0,
-          followersGained: null,
-          profileViews: null,
-        },
-        cachedAt: now,
-        stale: false,
-        topPosts: youtube
-          ? [
-              {
-                id: "report",
-                caption: "A channel update",
-                permalink: "https://www.youtube.com/watch?v=report",
-                mediaType: "VIDEO",
-                publishedAt: now,
-                impressions: 12,
-                reach: null,
-                engagements: 2,
-                receipt: null,
-              },
-            ]
-          : [],
-      };
+      body = analyticsFixture(url.pathname.split("/").at(-2)!, now);
     } else if (url.pathname.endsWith("/analytics/operational")) {
       body = {
         workspaceId: url.pathname.split("/")[3],
@@ -1212,6 +1113,13 @@ export function installFixtures() {
           platform: "PINTEREST",
           id: "connection_pinterest",
           profileId: "creator",
+        },
+        {
+          ...fixtureConnections[0],
+          platform: "FACEBOOK",
+          id: "connection_facebook",
+          profileId: "103",
+          username: "bakery",
         },
       ]);
     } else if (config.connections && url.pathname.endsWith("/connections")) {

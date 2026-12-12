@@ -1,10 +1,16 @@
+import { FACEBOOK_GRAPH_VERSION } from "@delulu/connections";
 import { AnalyticsProviderError } from "@delulu/core/domain/analytics";
 import { Effect, Schema } from "effect";
 
 const pinterestPath =
   /^\/v5\/(user_account(\/analytics(\/top_pins)?)?|pins\/\d+)$/;
 const threadsPath = /^\/v1\.0\/\d+\/(threads|threads_insights|insights)$/;
+const facebookPath = /^\d+\/(insights|published_posts)$/;
 const destinations = {
+  Facebook: (url: URL) =>
+    url.origin === "https://graph.facebook.com" &&
+    url.pathname.startsWith(`/${FACEBOOK_GRAPH_VERSION}/`) &&
+    facebookPath.test(url.pathname.slice(FACEBOOK_GRAPH_VERSION.length + 2)),
   Pinterest: (url: URL) =>
     url.origin === "https://api.pinterest.com" &&
     pinterestPath.test(url.pathname),

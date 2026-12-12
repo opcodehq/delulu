@@ -58,6 +58,7 @@ export function AnalyticsStatCards({
     isLoading || n === undefined ? "..." : n === null ? "—" : formatNumber(n);
 
   const youtube = platform === "YOUTUBE";
+  const facebook = platform === "FACEBOOK";
   const threads = platform === "THREADS";
   const pinterest = platform === "PINTEREST";
   const stats = [
@@ -87,10 +88,15 @@ export function AnalyticsStatCards({
           ]
         : [
             {
-              label: "Reach",
-              value: v(currentTotals?.reach),
-              change: percentageChange?.reach ?? null,
-              icon: WifiConnected01Icon,
+              label: facebook ? "New follows" : "Reach",
+              value: v(
+                facebook ? currentTotals?.followersGained : currentTotals?.reach
+              ),
+              change:
+                (facebook
+                  ? percentageChange?.followersGained
+                  : percentageChange?.reach) ?? null,
+              icon: facebook ? UserMultipleIcon : WifiConnected01Icon,
               color: "text-purple-600 dark:text-purple-400",
             },
             {

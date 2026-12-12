@@ -2,7 +2,17 @@ import {
   InsightPeriod,
   type InsightTotals,
 } from "@delulu/core/domain/analytics";
-import { Schema } from "effect";
+import { DateTime, Schema } from "effect";
+
+export const pacificMidnight = (day: string) =>
+  String(
+    DateTime.toEpochMillis(
+      DateTime.makeZonedUnsafe(day + "T00:00:00Z", {
+        timeZone: "America/Los_Angeles",
+        adjustForTimeZone: true,
+      })
+    ) / 1000
+  );
 
 const metric = Schema.Struct({
   name: Schema.String,
@@ -100,7 +110,10 @@ export function summarizePeriod(
       .filter((v) => v !== null);
     if (!windows.length) {
       missing[field] = "outside_history";
-    } else if (field === "reach" && windows.length > 1) {
+    } else if (
+      field === "reach" &&
+      (windows.length > 1 || (!parts.length && observations.length > 1))
+    ) {
       missing[field] = "unique_reach_unavailable";
     } else if (parts.length && parts.length === windows.length) {
       totals[field] = parts.reduce((sum, v) => sum + v, 0);

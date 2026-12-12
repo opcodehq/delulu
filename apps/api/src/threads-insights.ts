@@ -1,8 +1,9 @@
-import { DateTime, Effect } from "effect";
+import { Effect } from "effect";
 import { fetchInsightsJson, providerError } from "./insights-http";
 import {
   type MetaMetric,
   MetricsResponse,
+  pacificMidnight,
   summarizePeriod,
 } from "./meta-period";
 
@@ -11,16 +12,6 @@ const actions = ["likes", "replies", "reposts", "quotes"];
 export const THREADS_METRICS = ["views", ...actions].join(",");
 const invalid = () => providerError("Invalid Threads insights response", false);
 const count = (value: number) => Number.isSafeInteger(value) && value >= 0;
-
-const midnight = (day: string) =>
-  String(
-    DateTime.toEpochMillis(
-      DateTime.makeZonedUnsafe(day + "T00:00:00Z", {
-        timeZone: "America/Los_Angeles",
-        adjustForTimeZone: true,
-      })
-    ) / 1000
-  );
 
 function interactions(values: Map<string, number>) {
   return actions.every((name) => values.has(name))
@@ -64,8 +55,8 @@ export const threadsPeriod = Effect.fn("Threads.period")(function* (
   );
   url.search = new URLSearchParams({
     metric: THREADS_METRICS,
-    since: midnight(range.since),
-    until: midnight(range.until),
+    since: pacificMidnight(range.since),
+    until: pacificMidnight(range.until),
   }).toString();
   const { data } = yield* fetchInsightsJson(
     MetricsResponse,

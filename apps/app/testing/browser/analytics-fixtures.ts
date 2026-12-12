@@ -1,0 +1,131 @@
+import type {
+  InsightTotals,
+  LiveInsights,
+} from "@delulu/core/domain/analytics";
+
+export const reportPath =
+  /^\/v1\/workspaces\/workspace_a\/analytics\/connections\/connection_(insta0000001|youtube|pinterest|threads|facebook)\/insights$/;
+
+const empty = {
+  impressions: null,
+  engagements: null,
+  reach: null,
+  profileViews: null,
+  followersGained: null,
+};
+const reports: Record<
+  string,
+  { platform: string; timeZone: string; ranking: string; totals: InsightTotals }
+> = {
+  connection_insta0000001: {
+    platform: "INSTAGRAM",
+    timeZone: "UTC",
+    ranking: "Lifetime interactions among the 50 most recent posts",
+    totals: {
+      impressions: 4,
+      reach: 3,
+      engagements: 2,
+      profileViews: 0,
+      followersGained: 0,
+    },
+  },
+  connection_threads: {
+    platform: "THREADS",
+    timeZone: "America/Los_Angeles",
+    ranking: "Lifetime interactions among the 10 most recent posts",
+    totals: { ...empty, profileViews: 17, engagements: 2 },
+  },
+  connection_youtube: {
+    platform: "YOUTUBE",
+    timeZone: "America/Los_Angeles",
+    ranking:
+      "Interactions among the 50 most viewed videos in the selected period",
+    totals: { ...empty, impressions: 12, engagements: 2, followersGained: 0 },
+  },
+  connection_pinterest: {
+    platform: "PINTEREST",
+    timeZone: "UTC",
+    ranking: "Top 10 Pins by organic engagements in the selected period",
+    totals: { ...empty, impressions: 26, engagements: 0 },
+  },
+  connection_facebook: {
+    platform: "FACEBOOK",
+    timeZone: "America/Los_Angeles",
+    ranking: "Lifetime reactions among the 10 most recent published Page posts",
+    totals: {
+      ...empty,
+      impressions: 37,
+      engagements: 12,
+      profileViews: 3,
+      followersGained: 2,
+    },
+  },
+};
+
+export function analyticsFixture(id: string, now: string): LiveInsights {
+  const { platform, timeZone, ranking, totals } = reports[id]!;
+  const period = {
+    since: "2026-10-02",
+    until: "2026-10-03",
+    totals,
+    points: [
+      {
+        date: "2026-10-02",
+        ...totals,
+        engagements: platform === "THREADS" ? null : totals.engagements,
+      },
+    ],
+  };
+  const posts: Record<string, LiveInsights["topPosts"]> = {
+    YOUTUBE: [
+      {
+        id: "report",
+        caption: "A channel update",
+        permalink: "https://www.youtube.com/watch?v=report",
+        mediaType: "VIDEO",
+        publishedAt: now,
+        impressions: 12,
+        reach: null,
+        engagements: 2,
+        receipt: null,
+      },
+    ],
+    FACEBOOK: [
+      {
+        id: "103_456",
+        caption: "Bakery launch",
+        permalink: "https://www.facebook.com/103/posts/456",
+        mediaType: "POST",
+        publishedAt: now,
+        impressions: 18,
+        reach: 7,
+        engagements: 5,
+        receipt: null,
+      },
+    ],
+  };
+  return {
+    reporting: {
+      platform,
+      timeZone,
+      interval: "day",
+      unit: "count",
+      endExclusive: true,
+      maxWindowDays: 90,
+      freshSeconds: 3600,
+      definitions: {},
+      ranking,
+    },
+    current: period,
+    previous: {
+      ...period,
+      since: "2026-10-01",
+      until: "2026-10-02",
+      points: [],
+    },
+    percentageChange: { ...empty, impressions: 0, engagements: 0 },
+    cachedAt: now,
+    stale: false,
+    topPosts: posts[platform] ?? [],
+  };
+}

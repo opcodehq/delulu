@@ -102,3 +102,31 @@ test("Pinterest separates organic impressions from video views", async ({
   await expect(page.getByText("Profile Views", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Reach", { exact: true })).toHaveCount(0);
 });
+
+test("Facebook distinguishes daily Page engagement from lifetime post reactions", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = { connections: true, reportingAccounts: true };
+  });
+  await page.goto("/analytics");
+  await page.getByRole("combobox", { name: "Reporting account" }).click();
+  await page.getByRole("option", { name: "Facebook" }).click();
+  await expect(
+    page.getByText(
+      "Lifetime reactions among the 10 most recent published Page posts"
+    )
+  ).toBeVisible();
+  await expect(
+    page.getByText("New follows", { exact: true }).filter({ visible: true })
+  ).toBeVisible();
+  await expect(
+    page.getByText("Page views of content include ads.", { exact: false })
+  ).toBeVisible();
+  const post = page.getByRole("link", { name: "Bakery launch" });
+  await expect(post).toHaveAttribute(
+    "href",
+    "https://www.facebook.com/103/posts/456"
+  );
+  await expect(post).toContainText("Reactions 5");
+});

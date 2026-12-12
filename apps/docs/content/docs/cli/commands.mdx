@@ -76,6 +76,8 @@ Default rows include `selector`, `platform`, `name`, and `expires`.
 
 ## `delulu connect`
 
+By default, the CLI waits for and matches the signed authorization attempt even when you reconnect an existing account. For Facebook, choose a Page in the browser to complete the connection. The browser only shows Page names and available tasks.
+
 Start social-provider authorization and wait for the callback.
 
 ```bash
@@ -115,7 +117,7 @@ Currency defaults to `USD`.
 
 ## `delulu insights`
 
-Read [connection insights](/api-reference/#connection-insights) with `stats:read`. Use an Instagram, Pinterest, Threads or YouTube connection ID from `delulu accounts`. Set `--days` to 1 through 90 completed days. The default is 30.
+Read [connection insights](/api-reference/#connection-insights) with `stats:read`. Use a Facebook Page, Instagram, Pinterest, Threads or YouTube connection ID from `delulu accounts`. Set `--days` to 1 through 90 completed days. The default is 30.
 
 ```bash
 delulu --json insights CONNECTION_ID --days 7

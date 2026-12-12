@@ -5,7 +5,7 @@ import { type ClientSource, resolveClient } from "../tool-client.ts";
 export function registerStatsTools(server: McpServer, client: ClientSource) {
   server.tool(
     "get_insights",
-    "Get Instagram, Pinterest, Threads or YouTube metrics, reporting dates and top posts for a connected account. Missing values are null.",
+    "Get Facebook Pages, Instagram, Pinterest, Threads or YouTube metrics, reporting dates and top posts for a connected account. Missing values are null.",
     {
       connectionId: z
         .string()

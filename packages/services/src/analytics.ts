@@ -77,6 +77,17 @@ const reports: Readonly<
     Pick<LiveInsights["reporting"], "timeZone" | "definitions" | "ranking">
   >
 > = {
+  FACEBOOK: {
+    timeZone: "America/Los_Angeles",
+    definitions: {
+      impressions: "Page content views including ads",
+      engagements: "Page post engagements",
+      followersGained: "New follows",
+      reach: "Daily unique media viewers",
+      profileViews: "Page profile views",
+    },
+    ranking: "Lifetime reactions among the 10 most recent published Page posts",
+  },
   INSTAGRAM: {
     timeZone: "UTC",
     definitions: {

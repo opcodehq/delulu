@@ -44,6 +44,7 @@ const BASE_SCOPES = [
   "public_profile",
   "pages_show_list",
   "pages_manage_posts",
+  "pages_read_engagement",
   "business_management",
   "publish_video",
 ];
@@ -59,7 +60,7 @@ export const facebookAuth: PlatformAuth = {
       redirect_uri: e.callbackUrl,
       response_type: "code",
       scope: (ctx?.includeInsights
-        ? [...BASE_SCOPES, "pages_read_engagement", "read_insights"]
+        ? [...BASE_SCOPES, "read_insights"]
         : BASE_SCOPES
       ).join(","),
       state: ctx?.state ?? JSON.stringify({ state: nanoid(10) }),

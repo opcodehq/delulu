@@ -138,7 +138,7 @@ export function TopPostsList({
                       </span>
                       {formatNumber(post.impressions)}
                     </span>
-                    {platform === "INSTAGRAM" && (
+                    {(platform === "INSTAGRAM" || platform === "FACEBOOK") && (
                       <span className="flex items-center gap-1">
                         <Icon icon={UserMultipleIcon} size={12} />
                         <span className="sr-only">Accounts reached </span>
@@ -147,7 +147,11 @@ export function TopPostsList({
                     )}{" "}
                     <span className="flex items-center gap-1">
                       <Icon icon={Comment01Icon} size={12} />
-                      <span className="sr-only">Interactions </span>
+                      <span className="sr-only">
+                        {platform === "FACEBOOK"
+                          ? "Reactions "
+                          : "Interactions "}
+                      </span>
                       {formatNumber(post.engagements)}
                     </span>
                   </div>

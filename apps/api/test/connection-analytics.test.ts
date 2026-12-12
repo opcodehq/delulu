@@ -325,3 +325,109 @@ it("renews Pinterest, excludes paid impressions, scopes Pin rankings to the repo
     }).pipe(Effect.provide(layer))
   );
 });
+
+it("joins Facebook Page posts to their exact publishing receipt without masking revoked access", async () => {
+  const profile = String(Date.now());
+  const post = profile + "_456";
+  const request = vi.fn(async (url: URL, init: RequestInit) => {
+    expect(url.origin).toBe("https://graph.facebook.com");
+    expect(new Headers(init.headers).get("Authorization")).toBe(
+      "Bearer page-token"
+    );
+    expect(url.searchParams.has("access_token")).toBe(false);
+    if (url.pathname.endsWith("/published_posts")) {
+      expect(url.pathname).toBe(`/v23.0/${profile}/published_posts`);
+      return Response.json({
+        data: [
+          {
+            id: post,
+            created_time: "2026-01-02T07:00:00+0000",
+            message: "Launch",
+            permalink_url: "https://www.facebook.com/" + profile + "/posts/456",
+            insights: {
+              data: [
+                {
+                  name: "post_media_view",
+                  period: "lifetime",
+                  values: [{ value: 18 }],
+                },
+                {
+                  name: "post_reactions_by_type_total",
+                  period: "lifetime",
+                  values: [{ value: { like: 2, love: 3 } }],
+                },
+              ],
+            },
+          },
+        ],
+      });
+    }
+    expect(url.pathname).toBe(`/v23.0/${profile}/insights`);
+    const end_time = new Date(
+      Number(url.searchParams.get("until")) * 1000
+    ).toISOString();
+    return Response.json({
+      data: [
+        ["page_media_view", 0],
+        ["page_post_engagements", 9],
+        ["page_views_total", 3],
+        ["page_total_media_view_unique", 4],
+        ["page_daily_follows", 1],
+      ].map(([name, value]) => ({
+        name,
+        period: "day",
+        values: [{ end_time, value }],
+      })),
+    });
+  });
+  vi.stubGlobal("fetch", request);
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const owner = yield* (yield* IdentityService).resolve({
+        sub: crypto.randomUUID(),
+      });
+      const workspaceId = owner.personalWorkspace!.id;
+      const analytics = yield* AnalyticsService;
+      const sql = yield* SqlClient.SqlClient;
+      const connectionId = crypto.randomUUID();
+      const access = yield* cipher.encrypt("page-token");
+      yield* sql`INSERT INTO connections(id,workspace_id,profile_id,platform,access_token) VALUES(${connectionId},${workspaceId},${profile},'FACEBOOK',${access.ciphertext})`;
+      const postId = crypto.randomUUID();
+      const targetId = crypto.randomUUID();
+      yield* sql`INSERT INTO posts (id,workspace_id,status,content,created_by_member_id,source)
+  SELECT ${postId},${workspaceId},'published','{"groups":[{"id":"group","isDefault":true,"segments":[]}]}',id,'app'
+  FROM workspace_members WHERE workspace_id=${workspaceId} AND user_id=${owner.user.id}`;
+      yield* sql`INSERT INTO post_targets(id,post_id,connection_id,group_id,status,platform_post_id,posted_at)
+ VALUES (${targetId},${postId},${connectionId},'group','published',${post},now())`;
+      const load = () =>
+        analytics.insights({ workspaceId, connectionId, windowDays: 1 });
+      const result = yield* load();
+      expect(result.reporting).toMatchObject({
+        platform: "FACEBOOK",
+        timeZone: "America/Los_Angeles",
+      });
+      expect(result.current.totals).toEqual({
+        impressions: 0,
+        engagements: 9,
+        profileViews: 3,
+        reach: 4,
+        followersGained: 1,
+      });
+      expect(result.topPosts).toMatchObject([
+        {
+          id: post,
+          impressions: 18,
+          engagements: 5,
+          receipt: { postId, targetId },
+        },
+      ]);
+      yield* load();
+      expect(request).toHaveBeenCalledTimes(3);
+      expireReports();
+      request.mockResolvedValueOnce(new Response(null, { status: 403 }));
+      expect(yield* Effect.result(load())).toMatchObject({
+        failure: { retryable: false },
+      });
+    }).pipe(Effect.provide(layer))
+  );
+});
