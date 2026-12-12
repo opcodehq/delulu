@@ -16,6 +16,7 @@ const SETTINGS_SUMMARY: Partial<Record<string, string>> = {
   INSTAGRAM: "Trial Reel, comment automation",
   TIKTOK: "Privacy, interactions, content disclosure",
   YOUTUBE: "Visibility, made for kids",
+  FACEBOOK: "Public Page, destination link",
   PINTEREST: "Board, section, destination link",
 };
 

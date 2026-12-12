@@ -1,4 +1,7 @@
-import { facebookPageAudienceIssue } from "@delulu/core/publishing/facebook";
+import {
+  facebookLinkIssue,
+  facebookPageAudienceIssue,
+} from "@delulu/core/publishing/facebook";
 import type { MediaType } from "@delulu/core/publishing/post";
 import axios from "axios";
 import { Duration, Effect } from "effect";
@@ -380,12 +383,14 @@ const processReelMedia = (
 const createFeedPost = (
   profile: FacebookProfile,
   message: string,
-  mediaIds: string[]
+  mediaIds: string[],
+  destinationLink?: string
 ): Effect.Effect<FacebookPostResponse, ConnectionError> => {
   const data: Record<string, string | { media_fbid: string }[]> = {
     access_token: profile.accessToken,
     message,
     published: "1",
+    ...(destinationLink ? { link: destinationLink } : {}),
   };
   if (mediaIds.length > 0) {
     data.attached_media = mediaIds.map((id) => ({ media_fbid: id }));
@@ -432,6 +437,14 @@ const publishContent = (
       );
     }
 
+    const destinationLink =
+      content.providerSettings?.type === "FACEBOOK"
+        ? content.providerSettings.settings.destinationLink
+        : undefined;
+    const linkIssue = facebookLinkIssue(destinationLink, content.content);
+    if (linkIssue) {
+      return yield* Effect.fail(invalidMedia(PROVIDER, linkIssue));
+    }
     if (content.providerSettings?.type === "FACEBOOK") {
       const issue = facebookPageAudienceIssue(
         content.providerSettings.settings.privacy
@@ -479,7 +492,8 @@ const publishContent = (
     const postResponse = yield* createFeedPost(
       profile,
       firstContent.text,
-      mediaIds
+      mediaIds,
+      destinationLink
     );
     if (typeof postResponse?.id !== "string" || !postResponse.id.trim()) {
       return yield* Effect.fail(ambiguousPublish(PROVIDER));

@@ -78,7 +78,8 @@ const feed = (
   privacy: "PUBLIC" | "FRIENDS" | "ONLY_ME",
   media: MediaType[] = [],
   providerState?: Record<string, unknown>,
-  persistProviderState?: (state: Record<string, unknown>) => Promise<void>
+  persistProviderState?: (state: Record<string, unknown>) => Promise<void>,
+  destinationLink?: string
 ) =>
   facebookPublisher
     .publish({
@@ -91,7 +92,7 @@ const feed = (
         providerSettings: {
           type: "FACEBOOK",
           socialProviderId: "facebook",
-          settings: { privacy },
+          settings: { privacy, destinationLink },
         },
         content: [{ order: 0, name: "Post", text: "Hello", tags: [], media }],
       },
@@ -268,4 +269,36 @@ it.each([
   );
   expect(post).not.toHaveBeenCalled();
   expect(failure.code).toBe("AMBIGUOUS_PUBLISH");
+});
+
+const link = "https://example.test/product?a=1&b=2";
+it("publishes an authored link alongside the Page message", async () => {
+  const post = vi
+    .spyOn(axios, "post")
+    .mockResolvedValue({ data: { id: "page_2" } });
+  vi.spyOn(axios, "get").mockResolvedValue({
+    data: { permalink_url: "https://facebook.com/page_2" },
+  });
+  const result = await Effect.runPromise(
+    feed("PUBLIC", [], undefined, undefined, link)
+  );
+  expect(result.platformPostId).toBe("page_2");
+  expect(post.mock.calls[0]?.[1]).toMatchObject({ message: "Hello", link });
+});
+it.each([
+  "javascript:alert(1)",
+  "https://user:pass@example.test",
+  link,
+])("rejects unsupported Page link combinations before upload %s", async (destination) => {
+  const post = vi
+    .spyOn(axios, "post")
+    .mockRejectedValue(new Error("unexpected"));
+  const media: MediaType[] =
+    destination === link
+      ? [{ mediaType: "IMAGE", url: "https://media.test/image.jpg" }]
+      : [];
+  await Effect.runPromise(
+    feed("PUBLIC", media, undefined, undefined, destination).pipe(Effect.flip)
+  );
+  expect(post).not.toHaveBeenCalled();
 });

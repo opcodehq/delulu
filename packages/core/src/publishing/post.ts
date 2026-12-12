@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isDestinationLink } from "./destination-link";
 import { pinterestSettingsSchema } from "./pinterest";
 import { type TwitterSettings, twitterSettingsSchema } from "./twitter";
 
@@ -338,6 +339,7 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
     type: z.literal(SocialTypes.FACEBOOK),
     settings: z.object({
       privacy: z.enum(["PUBLIC", "FRIENDS", "ONLY_ME"]),
+      destinationLink: z.string().refine(isDestinationLink).optional(),
     }),
   }),
   z.object({
@@ -398,6 +400,7 @@ export interface YouTubeSettings {
 }
 
 export interface FacebookSettings {
+  destinationLink?: string;
   privacy: "PUBLIC" | "FRIENDS" | "ONLY_ME";
 }
 
