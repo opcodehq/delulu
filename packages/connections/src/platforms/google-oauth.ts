@@ -46,7 +46,10 @@ export const hasGoogleScopes = (
   granted: string | undefined,
   required: readonly string[]
 ): boolean => {
-  const scopes = new Set((granted ?? "").split(" "));
+  if (typeof granted !== "string") {
+    return false;
+  }
+  const scopes = new Set(granted.split(" "));
   return required.every((scope) => scopes.has(scope));
 };
 
@@ -75,7 +78,10 @@ export const exchangeGoogleCode = async (input: {
   }
   const token = (await response.json()) as Partial<GoogleTokenResponse>;
   return typeof token.access_token === "string" &&
-    typeof token.expires_in === "number"
+    token.access_token.trim().length > 0 &&
+    typeof token.expires_in === "number" &&
+    Number.isSafeInteger(token.expires_in) &&
+    token.expires_in > 0
     ? (token as GoogleTokenResponse)
     : null;
 };

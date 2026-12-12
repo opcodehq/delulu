@@ -775,6 +775,16 @@ describe("Business Profile OAuth and location selection", () => {
       "google_business_offline_access_missing",
     ],
     [
+      "a blank offline token",
+      [tokenResponse({ refresh_token: "  " })],
+      "google_business_offline_access_missing",
+    ],
+    [
+      "an expired access token",
+      [tokenResponse({ expires_in: 0 })],
+      "google_business_auth_failed",
+    ],
+    [
       "an unapproved API project",
       [tokenResponse(), new Response("", { status: 429 })],
       "google_business_api_unavailable",

@@ -70,7 +70,10 @@ export const googleBusinessAuth: PlatformAuth = {
         return failure("google_business_insufficient_permissions", "003");
       }
       // Scheduled posts outlive the hourly access token.
-      if (!token.refresh_token) {
+      if (
+        typeof token.refresh_token !== "string" ||
+        !token.refresh_token.trim()
+      ) {
         return failure("google_business_offline_access_missing", "004");
       }
       let locations: Awaited<

@@ -17,6 +17,7 @@ import {
   hasGoogleScopes,
   refreshGoogleAccessToken,
 } from "../google-oauth";
+import { hasOfflineAccess } from "../video-consent";
 import { SCOPES } from "./constants";
 
 /**
@@ -96,7 +97,7 @@ export const youtubeAuth: PlatformAuth = {
         code,
         callbackUrl: e.callbackUrl,
       });
-      if (!tokenData) {
+      if (!(tokenData && hasOfflineAccess(tokenData))) {
         console.error("YouTube token exchange failed");
         return callbackRedirect(
           "/socials?error=youtube_auth_failed&code=YOUTUBE_002&provider=YOUTUBE"
@@ -126,7 +127,7 @@ export const youtubeAuth: PlatformAuth = {
         (await channelResponse.json()) as YouTubeChannelResponse;
 
       // Check if user has a YouTube channel
-      if (!channelData.items || channelData.items.length === 0) {
+      if (!channelData.items?.[0]?.id?.trim()) {
         return callbackRedirect(
           "/socials?error=youtube_no_channel&code=YOUTUBE_006&provider=YOUTUBE"
         );
