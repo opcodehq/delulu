@@ -13,6 +13,7 @@ import {
   ViewIcon,
   WifiConnected01Icon,
 } from "@delulu/icons";
+import { reportsImpressions } from "./metric-labels";
 
 type Totals = import("@delulu/core/domain/analytics").InsightTotals;
 
@@ -60,7 +61,7 @@ export function AnalyticsStatCards({
   const youtube = platform === "YOUTUBE";
   const facebook = platform === "FACEBOOK";
   const threads = platform === "THREADS";
-  const usesImpressions = platform === "PINTEREST" || platform === "LINKEDIN";
+  const usesImpressions = reportsImpressions(platform);
   const stats = [
     {
       label: threads

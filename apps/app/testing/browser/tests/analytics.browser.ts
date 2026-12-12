@@ -162,3 +162,32 @@ test("LinkedIn distinguishes account impressions from workspace delivery ranking
   ).toBeVisible();
   await expect(page.getByText("Reach", { exact: true })).toHaveCount(0);
 });
+
+test("X labels the timeline sample and links to period results", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = { connections: true, reportingAccounts: true };
+  });
+  await page.goto("/analytics");
+  const account = page.getByRole("combobox", { name: "Reporting account" });
+  await expect(account).not.toContainText("X (Twitter)");
+  await account.click();
+  await page.getByRole("option", { name: "X (Twitter)" }).click();
+  await expect(
+    page.getByText(
+      "Period engagements on up to 100 recent X posts, excluding reposts"
+    )
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "Team update" })).toHaveAttribute(
+    "href",
+    "https://x.com/i/status/123"
+  );
+  await expect(
+    page
+      .getByText("Impressions", { exact: true })
+      .filter({ visible: true })
+      .first()
+  ).toBeVisible();
+  await expect(page.getByText("Reach", { exact: true })).toHaveCount(0);
+});

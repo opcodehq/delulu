@@ -15,6 +15,7 @@ import {
   ViewIcon,
 } from "@delulu/icons";
 import type { InsightPost } from "@/features/analytics/analytics-content";
+import { reportsImpressions } from "./metric-labels";
 
 interface TopPostsListProps {
   platform: string;
@@ -137,7 +138,7 @@ export function TopPostsList({
                     <span className="flex items-center gap-1">
                       <Icon icon={ViewIcon} size={12} />
                       <span className="sr-only">
-                        {platform === "PINTEREST" || platform === "LINKEDIN"
+                        {reportsImpressions(platform)
                           ? "Impressions "
                           : "Views "}
                       </span>

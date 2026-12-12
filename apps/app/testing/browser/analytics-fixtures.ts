@@ -4,7 +4,7 @@ import type {
 } from "@delulu/core/domain/analytics";
 
 export const reportPath =
-  /^\/v1\/workspaces\/workspace_a\/analytics\/connections\/connection_(insta0000001|youtube|linkedin|pinterest|threads|facebook)\/insights$/;
+  /^\/v1\/workspaces\/workspace_a\/analytics\/connections\/connection_(insta0000001|youtube|x|linkedin|pinterest|threads|facebook)\/insights$/;
 
 const empty = {
   impressions: null,
@@ -41,6 +41,13 @@ const reports: Record<
     ranking:
       "Interactions among the 50 most viewed videos in the selected period",
     totals: { ...empty, impressions: 12, engagements: 2, followersGained: 0 },
+  },
+  connection_x: {
+    platform: "TWITTER",
+    timeZone: "UTC",
+    ranking:
+      "Period engagements on up to 100 recent X posts, excluding reposts",
+    totals: { ...empty, impressions: 183, engagements: 19 },
   },
   connection_linkedin: {
     platform: "LINKEDIN",
@@ -94,6 +101,19 @@ export function analyticsFixture(id: string, now: string): LiveInsights {
         impressions: 12,
         reach: null,
         engagements: 2,
+        receipt: null,
+      },
+    ],
+    TWITTER: [
+      {
+        id: "123",
+        caption: "Team update",
+        permalink: "https://x.com/i/status/123",
+        mediaType: "POST",
+        publishedAt: now,
+        impressions: 40,
+        reach: null,
+        engagements: 9,
         receipt: null,
       },
     ],

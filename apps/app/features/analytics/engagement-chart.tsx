@@ -22,6 +22,7 @@ import {
 } from "@delulu/design-system/components/ui/tabs";
 import { useId, useState } from "react";
 import type { InsightPoint } from "@/features/analytics/analytics-content";
+import { reportsImpressions } from "./metric-labels";
 
 const { CartesianGrid, Area, AreaChart, XAxis, YAxis } = RechartsPrimitive;
 
@@ -109,7 +110,7 @@ export function EngagementChart({
   platform,
 }: EngagementChartProps) {
   const youtube = platform === "YOUTUBE";
-  const usesImpressions = platform === "PINTEREST" || platform === "LINKEDIN";
+  const usesImpressions = reportsImpressions(platform);
   const config = usesImpressions
     ? {
         ...chartConfig,

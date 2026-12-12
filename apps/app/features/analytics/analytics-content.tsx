@@ -98,7 +98,7 @@ export function AnalyticsContent({
         pages={[]}
       >
         <EmptyState
-          description="Connect Facebook Pages, Instagram, LinkedIn, Pinterest, Threads or YouTube to start tracking analytics."
+          description="Connect Facebook Pages, Instagram, LinkedIn, Pinterest, Threads, X or YouTube to start tracking analytics."
           title="No accounts connected"
         />
       </PageShell>
@@ -230,6 +230,8 @@ export function AnalyticsContent({
               .
               {platform === "FACEBOOK" &&
                 " Page views of content include ads. Interactions cover post engagements. Recent posts are ranked by lifetime reactions."}
+              {platform === "TWITTER" &&
+                " Each period covers up to 100 recent posts as of its end. Reposts are excluded. The two periods may cover different posts."}
               {platform === "LINKEDIN" &&
                 " Interactions include reactions or Page likes, comments and shares. Rankings only include posts published through this workspace."}
               {platform === "PINTEREST" &&

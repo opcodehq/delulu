@@ -6,7 +6,10 @@ const pinterestPath =
   /^\/v5\/(user_account(\/analytics(\/top_pins)?)?|pins\/\d+)$/;
 const threadsPath = /^\/v1\.0\/\d+\/(threads|threads_insights|insights)$/;
 const facebookPath = /^\d+\/(insights|published_posts)$/;
+const xPath = /^\/2\/(users\/(me|[1-9]\d{0,19}\/tweets)|tweets\/analytics)$/;
 const destinations = {
+  X: (url: URL) =>
+    url.origin === "https://api.x.com" && xPath.test(url.pathname),
   LinkedIn: (url: URL) =>
     url.origin === "https://api.linkedin.com" &&
     [

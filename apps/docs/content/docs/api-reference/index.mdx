@@ -56,6 +56,7 @@ The SDK operation is `analytics.insights`. Request 1 to 90 completed days. The d
 | LinkedIn members and Pages | UTC | Lifetime interactions on up to five recent workspace deliveries |
 | Pinterest | UTC | Organic engagements on up to 10 of your Pins during the period |
 | Threads | Pacific time | Lifetime interactions across up to 10 recent posts |
+| X | UTC | Period engagements across up to 100 recent posts from the connected account, excluding reposts |
 | YouTube | Pacific time | Likes, comments and shares among the 50 most viewed videos in the period |
 
 For Facebook, request `includeInsights: true` to add `read_insights` to the [Page publishing permissions](https://developers.facebook.com/docs/graph-api/reference/page/feed/). Reconnect older grants missing `pages_read_engagement`. Open the returned authorization URL and choose a Page. The picker requires permission to create content. Reports also require the `ANALYZE` task and [Page Insights eligibility](https://developers.facebook.com/docs/graph-api/reference/insights/). Personal profiles are unsupported.
@@ -67,6 +68,8 @@ LinkedIn reports daily impressions and interactions across the connected account
 Pinterest uses `user_accounts:read` and `pins:read`. Reconnect legacy accounts missing either permission. Reports cover organic activity on your Pins. Paid activity is excluded. A comparison that starts more than 90 days ago has the missing reason `outside_history`. Processing and estimated values stay null. Deleted and non-owned Pins are omitted from the ranking. See the [Pinterest API contract](https://github.com/pinterest/api-description/blob/main/v5/openapi.yaml).
 
 For Threads, set `includeInsights: true` during authorization to request `threads_manage_insights`. Reconnect accounts that only granted publishing access. [Threads Insights](https://developers.facebook.com/documentation/threads/insights.md) returns daily profile views in `profileViews`. The account's `engagements` total combines likes, top-level replies, reposts and quotes. Daily interaction counts are unavailable. Only individual posts report views in `impressions`.
+
+X reporting is off by default. Operators can enable `X_ANALYTICS_ENABLED=true` after verifying plan access and read costs. The integration uses `tweet.read` and `users.read`. Each period uses a single [timeline page](https://docs.x.com/x-api/posts/timelines/integrate) ending at its exclusive cutoff. The posts can differ between periods. Counts come from [daily post analytics](https://docs.x.com/x-api/posts/get-post-analytics). Missing daily metrics leave the affected total null. Rankings reuse the period response.
 
 For YouTube, request `includeInsights: true` when connecting. Reconnect older channels to grant `yt-analytics.readonly`. Upload access alone cannot read reports. See Google's [channel reports](https://developers.google.com/youtube/analytics/channel_reports) and [day boundaries](https://developers.google.com/youtube/analytics/dimensions#day).
 

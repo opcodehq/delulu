@@ -39,7 +39,11 @@ export function AnalyticsClient() {
     (account) => account.id === requestedProviderId
   )
     ? requestedProviderId
-    : (reportingAccounts[0]?.id ?? "");
+    : (reportingAccounts.find(
+        (account) => account.platform.toUpperCase() !== "TWITTER"
+      )?.id ??
+      reportingAccounts[0]?.id ??
+      "");
 
   const insightOptions = resources.analytics.insights(
     workspaceId,

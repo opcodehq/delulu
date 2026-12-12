@@ -25,7 +25,12 @@ const INSIGHTS_FRESH_SECONDS = 60 * 60;
 const INSIGHTS_STALE_RETENTION_SECONDS = 24 * 60 * 60;
 
 const CachedStats = Schema.Struct({ value: WorkspaceOperationalStats });
+const rankMedia = (items: readonly InsightMedia[]) =>
+  [...items]
+    .sort((left, right) => (right.engagements ?? -1) - (left.engagements ?? -1))
+    .slice(0, 10);
 const CachedInsightPeriod = Schema.Struct({
+  media: Schema.optional(Schema.Array(InsightMedia)),
   value: InsightPeriod,
   cachedAt: Schema.String,
 });
@@ -66,6 +71,12 @@ export function reportingRange(now: Date, days: number, usePacific: boolean) {
   return { until, since: offset(days), previousSince: offset(2 * days) };
 }
 
+const reconnectMessages: Readonly<Record<string, string>> = {
+  LINKEDIN: "Reconnect LinkedIn to renew reporting access.",
+  TWITTER: "Reconnect X to renew reporting access.",
+  YOUTUBE: "Reconnect YouTube with analytics access to view channel reports.",
+  PINTEREST: "Reconnect Pinterest to view Pin reports.",
+};
 const unavailable = {
   impressions: "Unavailable",
   engagements: "Unavailable",
@@ -121,6 +132,17 @@ const reports: Readonly<
     },
     ranking: "Lifetime interactions among the 10 most recent posts",
   },
+  TWITTER: {
+    timeZone: "UTC",
+    definitions: {
+      ...unavailable,
+      impressions:
+        "Impressions across up to 100 recent X posts, excluding reposts",
+      engagements: "X engagements across the same posts",
+    },
+    ranking:
+      "Period engagements on up to 100 recent X posts, excluding reposts",
+  },
   LINKEDIN: {
     timeZone: "UTC",
     definitions: {
@@ -146,6 +168,7 @@ const reports: Readonly<
 export class LiveInsightsProvider extends Context.Service<
   LiveInsightsProvider,
   {
+    readonly xAnalyticsEnabled: boolean;
     readonly refreshGrant: (
       workspaceId: string,
       connectionId: string,
@@ -153,7 +176,10 @@ export class LiveInsightsProvider extends Context.Service<
     ) => Effect.Effect<void, AnalyticsProviderError>;
     readonly fetchPeriod: (
       request: InsightPeriodRequest
-    ) => Effect.Effect<InsightPeriod, AnalyticsProviderError>;
+    ) => Effect.Effect<
+      InsightPeriod | { period: InsightPeriod; media: readonly InsightMedia[] },
+      AnalyticsProviderError
+    >;
     readonly fetchRecentMedia: (
       request: InsightPeriodRequest & {
         readonly limit: number;
@@ -321,7 +347,12 @@ export class AnalyticsService extends Context.Service<
           .pipe(Effect.result);
         if (fetched._tag === "Success") {
           const next = {
-            value: fetched.success,
+            ...("period" in fetched.success
+              ? {
+                  value: fetched.success.period,
+                  media: rankMedia(fetched.success.media),
+                }
+              : { value: fetched.success }),
             cachedAt: DateTime.formatIso(now),
           };
           yield* cache
@@ -382,12 +413,7 @@ export class AnalyticsService extends Context.Service<
             .pipe(Effect.result);
           if (fetched._tag === "Success") {
             const next = {
-              value: [...fetched.success]
-                .sort(
-                  (left, right) =>
-                    (right.engagements ?? -1) - (left.engagements ?? -1)
-                )
-                .slice(0, 10),
+              value: rankMedia(fetched.success),
               cachedAt: DateTime.formatIso(now),
             };
             yield* cache
@@ -412,22 +438,25 @@ export class AnalyticsService extends Context.Service<
           const currentRevision = sql<{
             revision: string;
             platform: string;
-            granted: boolean;
+            canRefresh: boolean;
             needsRefresh: boolean;
           }>`SELECT xmin::text AS revision, platform,
-            (platform='PINTEREST' OR (platform='LINKEDIN' AND refresh_token IS NOT NULL) OR metadata->>'youtubeAnalytics' = 'true') AS granted,
+            (platform='PINTEREST' OR (platform IN ('LINKEDIN','TWITTER') AND refresh_token IS NOT NULL) OR (platform='YOUTUBE' AND metadata->>'youtubeAnalytics' = 'true')) AS can_refresh,
             expires_at <= now() + interval '2 minutes' AS needs_refresh
             FROM connections
             WHERE id=${input.connectionId} AND workspace_id=${input.workspaceId}
-            AND disconnected_at IS NULL AND (expires_at IS NULL OR expires_at>now() OR platform IN ('YOUTUBE','PINTEREST','LINKEDIN'))`.pipe(
+            AND disconnected_at IS NULL AND (expires_at IS NULL OR expires_at>now() OR platform IN ('YOUTUBE','PINTEREST','LINKEDIN','TWITTER'))`.pipe(
             Effect.orDie
           );
           let connection = (yield* currentRevision)[0];
           const platform = connection?.platform;
-          const youtube = platform === "YOUTUBE";
-          const linkedin = platform === "LINKEDIN";
-          const renewable = youtube || platform === "PINTEREST" || linkedin;
-          if (renewable && connection?.granted && connection.needsRefresh) {
+          if (platform === "TWITTER" && !provider.xAnalyticsEnabled) {
+            return yield* new AnalyticsProviderError({
+              message: "X reporting is disabled for this deployment.",
+              retryable: false,
+            });
+          }
+          if (connection?.canRefresh && connection.needsRefresh) {
             yield* provider.refreshGrant(
               input.workspaceId,
               input.connectionId,
@@ -441,16 +470,14 @@ export class AnalyticsService extends Context.Service<
               resource: "connection",
             });
           }
+          const reconnect = reconnectMessages[connection.platform];
           if (
-            renewable &&
-            (!(linkedin || connection.granted) || connection.needsRefresh)
+            reconnect &&
+            (connection.needsRefresh ||
+              (platform === "YOUTUBE" && !connection.canRefresh))
           ) {
             return yield* new AnalyticsProviderError({
-              message: linkedin
-                ? "Reconnect LinkedIn to renew reporting access."
-                : youtube
-                  ? "Reconnect YouTube with analytics access to view channel reports."
-                  : "Reconnect Pinterest to view Pin reports.",
+              message: reconnect,
               retryable: false,
             });
           }
@@ -480,13 +507,20 @@ export class AnalyticsService extends Context.Service<
             since: previousSince,
             until: since,
           });
-          const recentMedia = yield* loadRecentMedia({
-            platform: connection.platform,
-            ...input,
-            revision,
-            since,
-            until,
-          });
+          // X returns post and daily counts together. Keep a single cache entry for that snapshot.
+          const recentMedia = current.media
+            ? {
+                value: current.media,
+                cachedAt: current.cachedAt,
+                stale: current.stale,
+              }
+            : yield* loadRecentMedia({
+                platform: connection.platform,
+                ...input,
+                revision,
+                since,
+                until,
+              });
           // Keep local delivery identity out of the provider cache. A post may
           // be deleted, superseded or delivered while the same metrics are warm.
           const mediaIds = recentMedia.value.map((item) => item.id);
@@ -531,7 +565,7 @@ export class AnalyticsService extends Context.Service<
               previous.value.totals
             ),
             topPosts: recentMedia.value
-              .filter((item) => !linkedin || byMedia.has(item.id))
+              .filter((item) => platform !== "LINKEDIN" || byMedia.has(item.id))
               .map((item) => ({
                 ...item,
                 receipt: byMedia.get(item.id) ?? null,

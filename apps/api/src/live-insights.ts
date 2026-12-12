@@ -29,6 +29,7 @@ import {
   threadsMediaTotals,
   threadsPeriod,
 } from "./threads-insights";
+import { xPeriod } from "./x-insights";
 import { youtubePeriod, youtubeVideos } from "./youtube-insights";
 
 const threadsId = /^\d+$/;
@@ -238,7 +239,7 @@ export const LiveInsightsProviderLive = Layer.effect(
           Effect.gen(function* () {
             const rows =
               yield* sql`SELECT id FROM connections WHERE id=${connectionId}
-          AND workspace_id=${workspaceId} AND xmin::text=${revision} AND (platform='PINTEREST' OR (platform='LINKEDIN' AND refresh_token IS NOT NULL) OR (platform='YOUTUBE' AND metadata->>'youtubeAnalytics'='true')) AND disconnected_at IS NULL FOR UPDATE`.pipe(
+          AND workspace_id=${workspaceId} AND xmin::text=${revision} AND (platform='PINTEREST' OR (platform IN ('LINKEDIN','TWITTER') AND refresh_token IS NOT NULL) OR (platform='YOUTUBE' AND metadata->>'youtubeAnalytics'='true')) AND disconnected_at IS NULL FOR UPDATE`.pipe(
                 Effect.mapError(() =>
                   networkError("Analytics", "check analytics grant")
                 )
@@ -288,6 +289,7 @@ export const LiveInsightsProviderLive = Layer.effect(
         return yield* providerError("Insights connection was not found", false);
       }
       if (
+        row.platform !== "TWITTER" &&
         row.platform !== "LINKEDIN" &&
         row.platform !== "INSTAGRAM" &&
         row.platform !== "YOUTUBE" &&
@@ -321,12 +323,19 @@ export const LiveInsightsProviderLive = Layer.effect(
     const fetchPeriod = Effect.fn("LiveInsights.fetchPeriod")(
       function* (
         request
-      ): Effect.fn.Return<typeof InsightPeriod.Type, AnalyticsProviderError> {
+      ): Effect.fn.Return<
+        | typeof InsightPeriod.Type
+        | { period: InsightPeriod; media: readonly InsightMedia[] },
+        AnalyticsProviderError
+      > {
         const connection = yield* credentials(
           request.workspaceId,
           request.connectionId,
           request.revision
         );
+        if (connection.platform === "TWITTER") {
+          return yield* xPeriod(connection, request);
+        }
         if (connection.platform === "YOUTUBE") {
           return yield* youtubePeriod(connection, request);
         }
@@ -371,11 +380,20 @@ export const LiveInsightsProviderLive = Layer.effect(
         if (connection.platform === "FACEBOOK") {
           return yield* facebookPosts(connection);
         }
+        if (connection.platform === "TWITTER") {
+          return yield* providerError(
+            "X rankings require a period report",
+            false
+          );
+        }
         return yield* recentMetaMedia(connection, request.limit);
       }
     );
 
     return LiveInsightsProvider.of({
+      get xAnalyticsEnabled() {
+        return process.env.X_ANALYTICS_ENABLED === "true";
+      },
       refreshGrant,
       fetchPeriod,
       fetchRecentMedia,

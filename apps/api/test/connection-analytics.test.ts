@@ -574,3 +574,108 @@ it.each([
     }).pipe(Effect.provide(layer))
   );
 });
+
+it("keeps X reporting opt-in, caches rankings with each period and refuses stale data on revocation", async () => {
+  const id = String(Date.now());
+  const profile = id + "1";
+  const request = vi.fn(async (url: URL, init: RequestInit) => {
+    if (String(url) === "https://api.x.com/2/oauth2/token") {
+      expect(String(init.body)).toContain("refresh_token=x-refresh");
+      return Response.json({
+        access_token: "x-token",
+        refresh_token: "rotated-x-refresh",
+        expires_in: 7200,
+      });
+    }
+    expect(url.origin).toBe("https://api.x.com");
+    expect(new Headers(init.headers).get("authorization")).toBe(
+      "Bearer x-token"
+    );
+    expect(init.redirect).toBe("error");
+    if (url.pathname === "/2/users/me") {
+      return Response.json({ data: { id: profile } });
+    }
+    if (url.pathname === "/2/users/" + profile + "/tweets") {
+      expect(url.searchParams.get("exclude")).toBe("retweets");
+      return Response.json({
+        data: [
+          {
+            id,
+            author_id: profile,
+            created_at: "2020-02-02T00:00:00Z",
+            text: "Launch",
+          },
+        ],
+      });
+    }
+    expect(url.pathname).toBe("/2/tweets/analytics");
+    expect(url.searchParams.get("ids")).toBe(id);
+    expect(url.searchParams.get("granularity")).toBe("daily");
+    return Response.json({
+      data: [
+        {
+          id,
+          timestamped_metrics: [
+            {
+              timestamp: url.searchParams.get("start_time"),
+              metrics: { impressions: 0, engagements: 8 },
+            },
+          ],
+        },
+      ],
+    });
+  });
+  vi.stubGlobal("fetch", request);
+  try {
+    vi.stubEnv("X_ANALYTICS_ENABLED", "false");
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const owner = yield* (yield* IdentityService).resolve({
+          sub: crypto.randomUUID(),
+        });
+        const workspaceId = owner.personalWorkspace!.id;
+        const analytics = yield* AnalyticsService;
+        const sql = yield* SqlClient.SqlClient;
+        const connectionId = crypto.randomUUID();
+        const token = yield* cipher.encrypt("expired-x-token");
+        const refresh = yield* cipher.encrypt("x-refresh");
+        yield* sql`INSERT INTO connections(id,workspace_id,profile_id,platform,access_token,refresh_token,expires_at) VALUES(${connectionId},${workspaceId},${profile},'TWITTER',${token.ciphertext},${refresh.ciphertext},now()-interval '1 hour')`;
+        const load = () =>
+          analytics.insights({ workspaceId, connectionId, windowDays: 1 });
+        expect(yield* Effect.result(load())).toMatchObject({
+          failure: { retryable: false },
+        });
+        expect(request).not.toHaveBeenCalled();
+        vi.stubEnv("X_ANALYTICS_ENABLED", "true");
+        const report = yield* load();
+        expect(report.reporting.platform).toBe("TWITTER");
+        expect(report.current.totals).toMatchObject({
+          impressions: 0,
+          engagements: 8,
+          reach: null,
+        });
+        expect(report.previous.totals.engagements).toBe(8);
+        expect(report.topPosts).toMatchObject([
+          {
+            id,
+            caption: "Launch",
+            engagements: 8,
+            permalink: "https://x.com/i/status/" + id,
+          },
+        ]);
+        expect((yield* load()).topPosts).toEqual(report.topPosts);
+        expect(request).toHaveBeenCalledTimes(7);
+        expireReports();
+        request.mockResolvedValueOnce(new Response(null, { status: 429 }));
+        expect((yield* load()).stale).toBe(true);
+        expireReports();
+        request.mockResolvedValueOnce(new Response(null, { status: 403 }));
+        expect(yield* Effect.result(load())).toMatchObject({
+          failure: { retryable: false },
+        });
+      }).pipe(Effect.provide(layer))
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
