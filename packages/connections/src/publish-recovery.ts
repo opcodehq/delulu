@@ -1,3 +1,4 @@
+import { canResumeBluesky } from "./platforms/bluesky/checkpoint";
 import { tikTokCheckpoint } from "./platforms/tiktok/checkpoint";
 import type { PublishableSocialType } from "./types";
 
@@ -8,6 +9,9 @@ export function canResumePublish(
 ): boolean {
   if (!state) {
     return false;
+  }
+  if (platform === "BLUESKY") {
+    return canResumeBluesky(state);
   }
   if (platform === "YOUTUBE") {
     return (

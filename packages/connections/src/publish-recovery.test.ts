@@ -50,3 +50,20 @@ it("resumes YouTube uploads only for the corresponding publisher", () => {
   ).toBe(false);
   expect(canResumePublish("TWITTER", state, "expired-lease")).toBe(false);
 });
+
+it("only resumes confirmed Bluesky records between creates", () => {
+  const state = {
+    blueskyReceipts: [
+      { uri: "at://did:plc:alice/app.bsky.feed.post/key", cid: "cid" },
+    ],
+  };
+  for (const reason of ["retryable-error", "expired-lease"] as const) {
+    expect(canResumePublish("BLUESKY", state, reason)).toBe(true);
+    expect(
+      canResumePublish("BLUESKY", { ...state, blueskyCreating: true }, reason)
+    ).toBe(false);
+    expect(canResumePublish("BLUESKY", { blueskyReceipts: [{}] }, reason)).toBe(
+      false
+    );
+  }
+});

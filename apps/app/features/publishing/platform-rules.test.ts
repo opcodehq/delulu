@@ -61,9 +61,10 @@ describe("Pinterest image Pin media", () => {
 });
 
 describe("threaded composer layout", () => {
-  it("supports multiple ordered posts for X and Threads", () => {
+  it("supports multiple ordered posts for X, Threads and Bluesky", () => {
     expect(shouldUseMultiPostLayout(SocialTypes.TWITTER, [])).toBe(true);
     expect(shouldUseMultiPostLayout(SocialTypes.THREADS, [])).toBe(true);
+    expect(shouldUseMultiPostLayout(SocialTypes.BLUESKY, [])).toBe(true);
   });
 
   it("supports shared threaded content when every default target supports it", () => {
@@ -71,6 +72,7 @@ describe("threaded composer layout", () => {
       shouldUseMultiPostLayout(SocialTypes.DEFAULT, [
         SocialTypes.TWITTER,
         SocialTypes.THREADS,
+        SocialTypes.BLUESKY,
       ])
     ).toBe(true);
   });
