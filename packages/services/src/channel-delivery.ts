@@ -42,9 +42,7 @@ export class ChannelDeliveryError extends Schema.TaggedError<ChannelDeliveryErro
 
 /**
  * What a channel provider must implement to take part in channel-message
- * delivery. Telegram is the only implementation; Discord (bot or webhook) and
- * Slack (`chat.postMessage`, files upload v2) would add one each, together
- * with their own connect flow and a `ChannelProvider` literal. Each operation
+ * delivery. Each operation
  * is exactly one provider write so that the committed `running` intent fully
  * describes what may have happened remotely.
  */

@@ -24,6 +24,7 @@ import {
   type ChannelMessageView,
   type ChannelProvider,
   type ChannelSendOptions,
+  DiscordWebhookConnect,
   TelegramBotConnect,
 } from "@delulu/core/domain/channel-message";
 import { formatChannelText } from "@delulu/core/domain/channel-message-format";
@@ -36,6 +37,7 @@ import type {
   ChannelMedia,
   PreparedChannelMessage,
 } from "./channel-delivery";
+import { discordAdapter, verifyDiscordWebhook } from "./channel-discord";
 import {
   makeTelegramAdapter,
   TelegramBotApi,
@@ -260,6 +262,11 @@ export class ChannelMessageService extends Context.Service<
       workspaceId: string,
       input: typeof TelegramBotConnect.Type
     ) => Effect.Effect<ChannelConnectionView, ChannelError>;
+    readonly connectDiscord: (
+      auth: AuthContext,
+      workspaceId: string,
+      input: typeof DiscordWebhookConnect.Type
+    ) => Effect.Effect<ChannelConnectionView, ChannelError>;
     readonly disconnect: (
       auth: AuthContext,
       workspaceId: string,
@@ -298,6 +305,7 @@ export class ChannelMessageService extends Context.Service<
         (yield* ChannelMessagingConfig).enabled;
       const adapters: Record<ChannelProvider, ChannelDeliveryAdapter> = {
         telegram: makeTelegramAdapter(telegramApi),
+        discord: discordAdapter,
       };
       const unavailableReason =
         "Channel messages are not available on this installation yet";
@@ -1098,16 +1106,18 @@ export class ChannelMessageService extends Context.Service<
                 }
                 const destination = yield* sql<{
                   remoteChatId: string;
-                }>`SELECT remote_chat_id FROM channel_destinations WHERE id = ${delivery.destinationId}`.pipe(
+                  provider: ChannelProvider;
+                }>`SELECT d.remote_chat_id,c.provider FROM channel_destinations d JOIN channel_connections c ON c.id=d.connection_id WHERE d.id = ${delivery.destinationId}`.pipe(
                   Effect.orDie
                 );
                 const ids =
                   delivery.remoteMessageIds.length > 0
                     ? delivery.remoteMessageIds
                     : [value.remoteMessageId];
-                const url = destination[0]
-                  ? telegramMessageUrl(destination[0].remoteChatId, ids[0]!)
-                  : null;
+                const url =
+                  destination[0]?.provider === "telegram"
+                    ? telegramMessageUrl(destination[0].remoteChatId, ids[0]!)
+                    : null;
                 yield* sql`UPDATE channel_message_deliveries SET status = 'succeeded', remote_message_ids = ${ids}::text[], remote_url = COALESCE(remote_url, ${url}), error = NULL, resolved_by_user_id = ${auth.userId}, updated_at = now() WHERE id = ${deliveryId}`.pipe(
                   Effect.orDie
                 );
@@ -1140,6 +1150,31 @@ export class ChannelMessageService extends Context.Service<
         }
       );
 
+      const storeConnection = Effect.fn(
+        "ChannelMessageService.storeConnection"
+      )(function* (
+        auth: AuthContext,
+        workspaceId: string,
+        provider: ChannelProvider,
+        credentials: string,
+        bot: { accountId: string; name: string }
+      ) {
+        const encrypted = yield* cipher.encrypt(credentials).pipe(Effect.orDie);
+        return yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              yield* quota.lock(workspaceId);
+              yield* authorize(auth, workspaceId, "accounts:write");
+              const rows =
+                yield* sql<ConnectionRow>`INSERT INTO channel_connections (id, workspace_id, provider, account_id, name, encrypted_credentials, cipher_version, created_by_user_id) VALUES (${crypto.randomUUID()}, ${workspaceId}, ${provider}, ${bot.accountId}, ${bot.name}, ${encrypted.ciphertext}, ${encrypted.cipherVersion}, ${auth.userId}) ON CONFLICT (workspace_id, provider, account_id) DO UPDATE SET name = EXCLUDED.name, encrypted_credentials = EXCLUDED.encrypted_credentials, cipher_version = EXCLUDED.cipher_version, connected_at = CASE WHEN channel_connections.disconnected_at IS NULL THEN channel_connections.connected_at ELSE now() END, disconnected_at = NULL RETURNING *`.pipe(
+                  Effect.orDie
+                );
+              return publicConnection(rows[0]!);
+            })
+          )
+          .pipe(Effect.catchTag("SqlError", Effect.die));
+      });
+
       const connectTelegram = Effect.fn(
         "ChannelMessageService.connectTelegram"
       )(function* (
@@ -1153,23 +1188,35 @@ export class ChannelMessageService extends Context.Service<
         const bot = yield* verifyTelegramBot(telegramApi, value.botToken).pipe(
           Effect.mapError(verifyError)
         );
-        const encrypted = yield* cipher
-          .encrypt(value.botToken)
-          .pipe(Effect.orDie);
-        return yield* sql
-          .withTransaction(
-            Effect.gen(function* () {
-              yield* quota.lock(workspaceId);
-              yield* authorize(auth, workspaceId, "accounts:write");
-              const rows =
-                yield* sql<ConnectionRow>`INSERT INTO channel_connections (id, workspace_id, provider, account_id, name, encrypted_credentials, cipher_version, created_by_user_id) VALUES (${crypto.randomUUID()}, ${workspaceId}, 'telegram', ${bot.accountId}, ${bot.name}, ${encrypted.ciphertext}, ${encrypted.cipherVersion}, ${auth.userId}) ON CONFLICT (workspace_id, provider, account_id) DO UPDATE SET name = EXCLUDED.name, encrypted_credentials = EXCLUDED.encrypted_credentials, cipher_version = EXCLUDED.cipher_version, connected_at = CASE WHEN channel_connections.disconnected_at IS NULL THEN channel_connections.connected_at ELSE now() END, disconnected_at = NULL RETURNING *`.pipe(
-                  Effect.orDie
-                );
-              return publicConnection(rows[0]!);
-            })
-          )
-          .pipe(Effect.catchTag("SqlError", Effect.die));
+        return yield* storeConnection(
+          auth,
+          workspaceId,
+          "telegram",
+          value.botToken,
+          bot
+        );
       });
+      const connectDiscord = Effect.fn("ChannelMessageService.connectDiscord")(
+        function* (
+          auth: AuthContext,
+          workspaceId: string,
+          input: typeof DiscordWebhookConnect.Type
+        ) {
+          yield* authorize(auth, workspaceId, "accounts:write");
+          yield* requireEnabled();
+          const value = yield* decode(DiscordWebhookConnect, input);
+          const hook = yield* verifyDiscordWebhook(value.webhookUrl).pipe(
+            Effect.mapError((e) => invalid(e.message, "connection"))
+          );
+          return yield* storeConnection(
+            auth,
+            workspaceId,
+            "discord",
+            value.webhookUrl,
+            hook
+          );
+        }
+      );
 
       /** Ends a grant and its destinations; history stays, credentials are wiped. */
       const disconnect = Effect.fn("ChannelMessageService.disconnect")(
@@ -1239,14 +1286,38 @@ export class ChannelMessageService extends Context.Service<
               cipherVersion: connection.cipherVersion,
             })
             .pipe(
-              Effect.mapError(() => invalid("Reconnect the bot", "connection"))
+              Effect.mapError(() =>
+                invalid("Reconnect the channel account", "connection")
+              )
             );
-          const verified = yield* verifyTelegramDestination(telegramApi, {
-            token,
-            botId: connection.accountId,
-            chatId: value.chatId,
-            threadId: value.threadId,
-          }).pipe(Effect.mapError(verifyError));
+          const verified =
+            connection.provider === "discord"
+              ? yield* verifyDiscordWebhook(token).pipe(
+                  Effect.mapError((e) => invalid(e.message, "connection")),
+                  Effect.flatMap((hook) =>
+                    hook.accountId === connection.accountId &&
+                    value.chatId === hook.channel &&
+                    value.threadId === undefined
+                      ? Effect.succeed({
+                          kind: "channel" as const,
+                          remoteChatId: hook.channel,
+                          remoteThreadId: null,
+                          title: hook.name + " · " + hook.channel,
+                          canEdit: true,
+                        })
+                      : Effect.fail(
+                          invalid(
+                            "Enter the Discord channel ID assigned to this webhook."
+                          )
+                        )
+                  )
+                )
+              : yield* verifyTelegramDestination(telegramApi, {
+                  token,
+                  botId: connection.accountId,
+                  chatId: value.chatId,
+                  threadId: value.threadId,
+                }).pipe(Effect.mapError(verifyError));
           return yield* sql
             .withTransaction(
               Effect.gen(function* () {
@@ -1285,10 +1356,10 @@ export class ChannelMessageService extends Context.Service<
                   });
                 }
                 const rows = previous[0]
-                  ? yield* sql<DestinationRow>`UPDATE channel_destinations SET kind = ${verified.kind}, title = ${verified.title}, can_edit = ${verified.canEdit}, verified_at = now(), disconnected_at = NULL WHERE id = ${destinationId} RETURNING *, 'telegram' AS provider`.pipe(
+                  ? yield* sql<DestinationRow>`UPDATE channel_destinations SET kind = ${verified.kind}, title = ${verified.title}, can_edit = ${verified.canEdit}, verified_at = now(), disconnected_at = NULL WHERE id = ${destinationId} RETURNING *, ${connection.provider}::text AS provider`.pipe(
                       Effect.orDie
                     )
-                  : yield* sql<DestinationRow>`INSERT INTO channel_destinations (id, workspace_id, connection_id, kind, remote_chat_id, remote_thread_id, title, can_edit) VALUES (${destinationId}, ${workspaceId}, ${connectionId}, ${verified.kind}, ${verified.remoteChatId}, ${verified.remoteThreadId}, ${verified.title}, ${verified.canEdit}) RETURNING *, 'telegram' AS provider`.pipe(
+                  : yield* sql<DestinationRow>`INSERT INTO channel_destinations (id, workspace_id, connection_id, kind, remote_chat_id, remote_thread_id, title, can_edit) VALUES (${destinationId}, ${workspaceId}, ${connectionId}, ${verified.kind}, ${verified.remoteChatId}, ${verified.remoteThreadId}, ${verified.title}, ${verified.canEdit}) RETURNING *, ${connection.provider}::text AS provider`.pipe(
                       Effect.orDie
                     );
                 yield* quota.refreshConnections(workspaceId);
@@ -1421,7 +1492,9 @@ export class ChannelMessageService extends Context.Service<
               ciphertext: destination.encryptedCredentials,
               cipherVersion: destination.cipherVersion,
             })
-            .pipe(Effect.mapError(() => invalid("Reconnect the bot")));
+            .pipe(
+              Effect.mapError(() => invalid("Reconnect the channel account"))
+            );
           return {
             destination,
             message,
@@ -1513,6 +1586,7 @@ export class ChannelMessageService extends Context.Service<
         resolve,
         destinations,
         connectTelegram,
+        connectDiscord,
         disconnect,
         addDestination,
         removeDestination,

@@ -73,6 +73,15 @@ export const createChannelDestinationEffects = defineResourceEffects(
             payload,
           }),
       }),
+    connectDiscord: (workspaceId: string) =>
+      mutationEffect({
+        mutationKey: workspaceKeys.resource(workspaceId, "channel-connections"),
+        effect: (payload: EndpointPayload<Destinations["connectDiscord"]>) =>
+          client.channelDestinations.connectDiscord({
+            params: { workspaceId },
+            payload,
+          }),
+      }),
     addDestination: (workspaceId: string, id: string) =>
       mutationEffect({
         mutationKey: workspaceKeys.resource(workspaceId, "channel-connections"),

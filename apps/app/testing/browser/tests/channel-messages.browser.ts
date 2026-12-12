@@ -174,3 +174,29 @@ test("hosted installations without the feature explain why it is unavailable", a
     0
   );
 });
+
+test("connects a Discord webhook without exposing its secret or offering Telegram topics", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = {};
+  });
+  await page.goto("/channel-messages");
+  const field = page.getByLabel("Discord webhook URL");
+  await field.fill(
+    "https://discord.com/api/webhooks/123456789012345678/browser_fixture_webhook_token_only"
+  );
+  await page.getByRole("button", { name: "Connect webhook" }).click();
+  await expect(
+    page.getByText("Discord webhook Launch Discord", { exact: true })
+  ).toBeVisible();
+  await expect(field).toHaveValue("");
+  await expect(page.getByLabel("Topic ID (optional)")).toHaveCount(0);
+  await page
+    .getByLabel("Discord channel ID", { exact: true })
+    .fill("234567890123456789");
+  await page.getByRole("button", { name: "Add destination" }).click();
+  await expect(
+    page.getByText("234567890123456789 · channel", { exact: true })
+  ).toBeVisible();
+});

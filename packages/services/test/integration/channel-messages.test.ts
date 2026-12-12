@@ -12,7 +12,7 @@ import { makePostgresTypes } from "@delulu/db/postgres-types";
 import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Layer, Redacted } from "effect";
 import { SqlClient } from "effect/sql";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AuthorizationService } from "../../src/authorization";
 import {
   ChannelMessageService,
@@ -850,4 +850,75 @@ describe("channel message delivery", () => {
       })
     );
   });
+});
+
+it("stores an encrypted Discord grant, verifies the destination and delivers the saved revision only once", async () => {
+  const id = "123456789012345678";
+  const channel = "234567890123456789";
+  const webhookUrl =
+    "https://discord.com/api/webhooks/" +
+    id +
+    "/fixture_token_1234567890123456789012";
+  const fetcher = vi.fn(async (url: string) =>
+    url === webhookUrl
+      ? Response.json({
+          type: 1,
+          id,
+          channel_id: channel,
+          guild_id: "345678901234567890",
+          name: "Launch",
+        })
+      : Response.json({
+          id: "456789012345678901",
+          webhook_id: id,
+          channel_id: channel,
+        })
+  );
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    await harness().run(
+      Effect.gen(function* () {
+        const { auth, service, workspaceId, message } = yield* fixture;
+        const connection = yield* service.connectDiscord(auth, workspaceId, {
+          webhookUrl,
+        });
+        expect(connection.provider).toBe("discord");
+        const sql = yield* SqlClient.SqlClient;
+        const rows = yield* sql<{
+          encryptedCredentials: string;
+        }>`SELECT encrypted_credentials FROM channel_connections WHERE id=${connection.id}`;
+        expect(rows[0]?.encryptedCredentials).not.toContain("fixture_token");
+        const mismatch = yield* service
+          .addDestination(auth, workspaceId, connection.id, { chatId: "1234" })
+          .pipe(Effect.flip);
+        expect(mismatch._tag).toBe("ValidationError");
+        const destination = yield* service.addDestination(
+          auth,
+          workspaceId,
+          connection.id,
+          { chatId: channel }
+        );
+        expect(destination.provider).toBe("discord");
+        const sent = yield* service.send(
+          auth,
+          workspaceId,
+          message.id,
+          sendCommand([destination.id])
+        );
+        const delivery = sent.data[0]!;
+        yield* service.executeDelivery(workspaceId, delivery.id);
+        yield* service.executeDelivery(workspaceId, delivery.id);
+        const latest = yield* service.get(auth, workspaceId, message.id);
+        expect(latest.deliveries[0]).toMatchObject({
+          status: "succeeded",
+          remoteMessageIds: ["456789012345678901"],
+        });
+        expect(
+          fetcher.mock.calls.filter(([url]) => url.endsWith("?wait=true"))
+        ).toHaveLength(1);
+      })
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
