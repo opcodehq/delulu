@@ -6,7 +6,7 @@ export const facebookMeta: PlatformMeta = {
   editor: "normal",
   capabilities: {
     publish: true,
-    analytics: false,
+    analytics: true,
     supportsDM: false,
     // Facebook is the multi-step (page-picker) connect: OAuth returns a list of
     // pages the user must choose from before a provider is upserted.

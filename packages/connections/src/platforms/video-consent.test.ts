@@ -96,3 +96,70 @@ it("does not associate a TikTok token with another creator", async () => {
   await tiktokAuth.handleCallback(ctx);
   expect(ctx.upsert).not.toHaveBeenCalled();
 });
+
+it.each([
+  true,
+  false,
+])("tracks granted YouTube analytics access independently of publishing (%s)", async (granted) => {
+  const analytics = "https://www.googleapis.com/auth/yt-analytics.readonly";
+  const url = new URL(
+    await youtubeAuth.getConnectUrl({ includeInsights: true })
+  );
+  expect(url.searchParams.get("scope")?.split(" ")).toEqual([
+    ...youtube.split(" "),
+    analytics,
+  ]);
+  const ctx = context();
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          ...token,
+          scope: granted ? `${youtube} ${analytics}` : youtube,
+        })
+      )
+      .mockResolvedValueOnce(Response.json(videoApps[1].profile))
+  );
+  await youtubeAuth.handleCallback(ctx);
+  expect(ctx.upsert).toHaveBeenCalledWith(
+    expect.objectContaining({ metadata: { youtubeAnalytics: granted } })
+  );
+});
+
+it.each([
+  true,
+  false,
+])("requests approved TikTok reporting consent independently of publishing and stores the actual grant (%s)", async (granted) => {
+  try {
+    vi.stubEnv("TIKTOK_ANALYTICS_ENABLED", "false");
+    const scope = async (includeInsights: boolean) =>
+      new URL(
+        await tiktokAuth.getConnectUrl({ includeInsights })
+      ).searchParams.get("scope");
+    expect(await scope(true)).toBe(tiktok);
+    vi.stubEnv("TIKTOK_ANALYTICS_ENABLED", "true");
+    expect(await scope(false)).toBe(tiktok);
+    expect(await scope(true)).toBe(tiktok + ",video.list");
+    const ctx = context();
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json({
+            ...token,
+            scope: granted ? tiktok + ",video.list" : tiktok,
+          })
+        )
+        .mockResolvedValueOnce(Response.json(videoApps[0]?.profile))
+    );
+    await tiktokAuth.handleCallback(ctx);
+    expect(ctx.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ metadata: { tiktokAnalytics: granted } })
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

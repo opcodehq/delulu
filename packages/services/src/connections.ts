@@ -7,13 +7,16 @@ import {
   type ConnectionUpsertResult,
   callbackRedirect,
   connectFacebookPage,
+  connectFacebookTarget,
   connectGoogleBusinessLocation,
   connectLinkedInTarget,
   ensureFreshToken,
+  type FacebookPageChoice,
   type GoogleBusinessLocation,
   getConnection,
   isConnectionError,
   type LinkedInTarget,
+  listStoredFacebookPages,
   listStoredGoogleBusinessLocations,
   listStoredLinkedInTargets,
   networkError,
@@ -511,6 +514,13 @@ export class ConnectionsService extends Context.Service<
         },
       ConflictError
     >;
+    readonly listFacebookPages: (input: {
+      state: string;
+      selectionId: string;
+    }) => Effect.Effect<readonly FacebookPageChoice[], ConflictError>;
+    readonly completeFacebookPage: (
+      input: DestinationSelectionInput
+    ) => Effect.Effect<DestinationSelectionResult, ConflictError>;
     readonly listLinkedInTargets: (input: {
       readonly state: string;
       readonly selectionId: string;
@@ -747,13 +757,22 @@ export class ConnectionsService extends Context.Service<
       });
       // Match the signed CLI attempt without returning the state or its signature in account listings.
       const authorizationId = (
-        platform: string,
         client: ConnectionClient | undefined,
         state: string
       ) =>
-        platform === "INSTAGRAM" && client === "cli"
+        client === "cli"
           ? Effect.promise(() => sha256Hex(state))
           : Effect.succeed(undefined);
+      const withAttempt = (
+        value: ConnectionUpsertInput,
+        attempt: string | undefined
+      ): ConnectionUpsertInput =>
+        attempt
+          ? {
+              ...value,
+              metadata: { ...value.metadata, authorizationId: attempt },
+            }
+          : value;
       const mint = Effect.fn("ConnectionsService.mint")(function* (
         workspaceId: WorkspaceId,
         platform: string,
@@ -800,7 +819,7 @@ export class ConnectionsService extends Context.Service<
               resource: "connection",
             }),
         });
-        const attempt = yield* authorizationId(connection.id, client, state);
+        const attempt = yield* authorizationId(client, state);
         return {
           url,
           ...(attempt ? { authorizationId: attempt } : {}),
@@ -1009,11 +1028,7 @@ export class ConnectionsService extends Context.Service<
               resource: "platform",
             });
           }
-          const attempt = yield* authorizationId(
-            connection.id,
-            verified.client,
-            input.state
-          );
+          const attempt = yield* authorizationId(verified.client, signedState);
           return yield* Effect.tryPromise({
             try: async () => {
               let connected:
@@ -1039,15 +1054,7 @@ export class ConnectionsService extends Context.Service<
                     const status = await Effect.runPromise(
                       upsertFromOAuth(
                         verified.workspaceId as WorkspaceId,
-                        attempt
-                          ? {
-                              ...value,
-                              metadata: {
-                                ...value.metadata,
-                                authorizationId: attempt,
-                              },
-                            }
-                          : value,
+                        withAttempt(value, attempt),
                         verified.principal,
                         value.socialType === "INSTAGRAM" &&
                           verified.includeAutomations === true
@@ -1284,10 +1291,13 @@ export class ConnectionsService extends Context.Service<
         readonly list: (input: {
           readonly cipher: TokenCipher["Service"];
           readonly userId: string;
+          readonly state: string;
           readonly selectionId: string;
           readonly temporaryStore: typeof temporaryStore;
         }) => Promise<readonly Target[]>;
-        readonly connect: typeof connectLinkedInTarget;
+        readonly connect: (
+          input: Parameters<typeof connectLinkedInTarget>[0] & { state: string }
+        ) => ReturnType<typeof connectLinkedInTarget>;
         readonly expired: string;
         readonly failed: string;
       }) => ({
@@ -1299,6 +1309,7 @@ export class ConnectionsService extends Context.Service<
                 options.list({
                   cipher,
                   userId: verified.principal,
+                  state: input.state,
                   selectionId: input.selectionId,
                   temporaryStore,
                 }),
@@ -1313,11 +1324,16 @@ export class ConnectionsService extends Context.Service<
         complete: Effect.fn(`ConnectionsService.complete${options.name}`)(
           function* (input: DestinationSelectionInput) {
             const verified = yield* states.verify(input.state);
+            const attempt = yield* authorizationId(
+              verified.client,
+              input.state
+            );
             const result = yield* Effect.tryPromise({
               try: () =>
                 options.connect({
                   cipher,
                   userId: verified.principal,
+                  state: input.state,
                   selectionId: input.selectionId,
                   targetId: input.targetId,
                   temporaryStore,
@@ -1325,7 +1341,7 @@ export class ConnectionsService extends Context.Service<
                     Effect.runPromise(
                       upsertFromOAuth(
                         verified.workspaceId as WorkspaceId,
-                        value,
+                        withAttempt(value, attempt),
                         verified.principal
                       )
                     ),
@@ -1343,6 +1359,13 @@ export class ConnectionsService extends Context.Service<
             };
           }
         ),
+      });
+      const facebook = destinationSelection({
+        name: "FacebookPage",
+        list: listStoredFacebookPages,
+        connect: connectFacebookTarget,
+        expired: "Facebook Page selection expired",
+        failed: "Facebook Page connection failed",
       });
       const linkedIn = destinationSelection({
         name: "LinkedIn",
@@ -1370,6 +1393,8 @@ export class ConnectionsService extends Context.Service<
         confirmTransfer,
         confirmOAuthTransfer,
         completeFacebook,
+        listFacebookPages: facebook.list,
+        completeFacebookPage: facebook.complete,
         listLinkedInTargets: linkedIn.list,
         completeLinkedIn: linkedIn.complete,
         listGoogleBusinessLocations: googleBusiness.list,

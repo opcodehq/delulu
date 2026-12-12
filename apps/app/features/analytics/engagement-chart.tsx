@@ -22,15 +22,18 @@ import {
 } from "@delulu/design-system/components/ui/tabs";
 import { useId, useState } from "react";
 import type { InsightPoint } from "@/features/analytics/analytics-content";
+import { reportsImpressions } from "./metric-labels";
 
 const { CartesianGrid, Area, AreaChart, XAxis, YAxis } = RechartsPrimitive;
 
 interface EngagementChartProps {
+  platform?: string;
   insights: readonly InsightPoint[];
   isLoading: boolean;
 }
 
 const chartConfig = {
+  engagements: { label: "Interactions", color: "hsl(189, 80%, 40%)" },
   impressions: {
     label: "Views",
     color: "hsl(142, 76%, 36%)",
@@ -65,7 +68,12 @@ function formatDate(timestamp: string, short = false): string {
 
 type ChartPoint = Pick<
   InsightPoint,
-  "date" | "impressions" | "reach" | "profileViews" | "followersGained"
+  | "date"
+  | "engagements"
+  | "impressions"
+  | "reach"
+  | "profileViews"
+  | "followersGained"
 >;
 
 export function aggregateWeekly(daily: readonly InsightPoint[]): ChartPoint[] {
@@ -86,6 +94,7 @@ export function aggregateWeekly(daily: readonly InsightPoint[]): ChartPoint[] {
     };
     weeks.push({
       date: days[0]!.date,
+      engagements: combine("engagements"),
       impressions: combine("impressions"),
       reach: combine("reach"),
       followersGained: combine("followersGained"),
@@ -95,12 +104,42 @@ export function aggregateWeekly(daily: readonly InsightPoint[]): ChartPoint[] {
   return weeks;
 }
 
-export function EngagementChart({ insights, isLoading }: EngagementChartProps) {
+export function EngagementChart({
+  insights,
+  isLoading,
+  platform,
+}: EngagementChartProps) {
+  const youtube = platform === "YOUTUBE";
+  const usesImpressions = reportsImpressions(platform);
+  const tiktok = platform === "TIKTOK";
+  const config =
+    usesImpressions || tiktok
+      ? {
+          ...chartConfig,
+          impressions: {
+            ...chartConfig.impressions,
+            label: tiktok ? "Lifetime views" : "Impressions",
+          },
+          engagements: {
+            ...chartConfig.engagements,
+            label: tiktok ? "Lifetime interactions" : "Engagements",
+          },
+        }
+      : youtube
+        ? {
+            ...chartConfig,
+            followersGained: {
+              ...chartConfig.followersGained,
+              label: "Subscribers gained",
+            },
+          }
+        : chartConfig;
   const pattern = useId().replace(/:/g, "");
   const [granularity, setGranularity] = useState<"daily" | "weekly">("daily");
 
   const dailyData = insights.map((d) => ({
     date: d.date,
+    engagements: d.engagements,
     impressions: d.impressions,
     reach: d.reach,
     followersGained: d.followersGained,
@@ -112,11 +151,21 @@ export function EngagementChart({ insights, isLoading }: EngagementChartProps) {
 
   const series = (
     Object.keys(chartConfig) as (keyof typeof chartConfig)[]
-  ).filter((key) => dailyData.some((point) => point[key] !== null));
+  ).filter(
+    (key) =>
+      (youtube ||
+        tiktok ||
+        usesImpressions ||
+        platform === "FACEBOOK" ||
+        key !== "engagements") &&
+      dailyData.some((point) => point[key] !== null)
+  );
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
-        <CardTitle className="text-lg">Account activity</CardTitle>
+        <CardTitle className="text-lg">
+          {tiktok ? "Videos by publication date" : "Account activity"}
+        </CardTitle>
         <Tabs
           onValueChange={(v) => setGranularity(v as "daily" | "weekly")}
           value={granularity}
@@ -142,11 +191,12 @@ export function EngagementChart({ insights, isLoading }: EngagementChartProps) {
           <>
             {granularity === "weekly" && (
               <p className="text-muted-foreground text-sm">
-                Weekly reach is the average daily reach. Gaps indicate missing
-                observations.
+                {(platform === "INSTAGRAM" || platform === "FACEBOOK") &&
+                  "Weekly reach is the average daily reach. "}
+                Gaps indicate missing observations.
               </p>
             )}
-            <ChartContainer className="h-56 w-full" config={chartConfig}>
+            <ChartContainer className="h-56 w-full" config={config}>
               <AreaChart accessibilityLayer data={chartData}>
                 {series.map((key) => (
                   <ChartDitherPattern
@@ -204,11 +254,12 @@ export function EngagementChart({ insights, isLoading }: EngagementChartProps) {
                   label:
                     key === "reach" && granularity === "weekly"
                       ? "Average daily reach"
-                      : chartConfig[key].label,
+                      : config[key].label,
                 })),
               ]}
               data={chartData.map((point) => ({
                 date: point.date,
+                engagements: point.engagements ?? "—",
                 followersGained: point.followersGained ?? "—",
                 impressions: point.impressions ?? "—",
                 reach: point.reach ?? "—",

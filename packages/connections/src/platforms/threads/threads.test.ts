@@ -3,6 +3,7 @@ import { Effect, Layer } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runPublish } from "../../runtime";
 import { ConnectionStore } from "../../services/connection-store";
+import { threadsAuth } from "./auth";
 import { threadsPublisher } from "./publish";
 import { threadsRules } from "./rules";
 
@@ -41,6 +42,7 @@ const content = (
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 describe("Threads publishing", () => {
@@ -303,4 +305,61 @@ describe("Threads carousel limits", () => {
       }).valid
     ).toBe(false);
   });
+});
+
+it("only requests read access to insights when requested", async () => {
+  for (const includeInsights of [undefined, false, true]) {
+    const url = new URL(await threadsAuth.getConnectUrl({ includeInsights }));
+    expect(url.searchParams.get("scope")?.split(",")).toEqual([
+      "threads_basic",
+      "threads_content_publish",
+      ...(includeInsights ? ["threads_manage_insights"] : []),
+    ]);
+  }
+});
+
+const callback = () => ({
+  code: "fixture-code",
+  userId: "user",
+  error: null,
+  errorReason: null,
+  temporaryStore: { get: vi.fn(), put: vi.fn(), delete: vi.fn() },
+  upsert: vi.fn().mockResolvedValue({ status: "created" }),
+});
+
+it("keeps reporting credentials intact during exchange and off profile URLs", async () => {
+  vi.stubEnv("THREADS_CLIENT_SECRET", "fixture+&secret");
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({ access_token: "short+&access" }))
+    .mockResolvedValueOnce(
+      Response.json({ access_token: "long-token", expires_in: 3600 })
+    )
+    .mockResolvedValueOnce(Response.json({ id: "123", username: "example" }));
+  const ctx = callback();
+  await threadsAuth.handleCallback(ctx);
+  const exchange = new URL(String(request.mock.calls[1]?.[0]));
+  expect(exchange.searchParams.get("client_secret")).toBe("fixture+&secret");
+  expect(exchange.searchParams.get("access_token")).toBe("short+&access");
+  expect(String(request.mock.calls[2]?.[0])).not.toContain("long-token");
+  expect(
+    new Headers(request.mock.calls[2]?.[1]?.headers).get("Authorization")
+  ).toBe("Bearer long-token");
+  expect(
+    request.mock.calls.every(([, init]) => init?.redirect === "error")
+  ).toBe(true);
+  expect(ctx.upsert).toHaveBeenCalledWith(
+    expect.objectContaining({ profileId: "123", accessToken: "long-token" })
+  );
+});
+it("keeps token exchange diagnostics out of callback logs", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({ access_token: "short" }))
+    .mockResolvedValueOnce(new Response("private diagnostic", { status: 400 }));
+  const ctx = callback();
+  const result = await threadsAuth.handleCallback(ctx);
+  expect(result.headers.get("location")).toContain("THREADS_003");
+  expect(ctx.upsert).not.toHaveBeenCalled();
+  expect(JSON.stringify(log.mock.calls)).not.toContain("private diagnostic");
 });

@@ -1,8 +1,10 @@
 #!/usr/bin/env node
+import { writeFile } from "node:fs/promises";
 import {
   type ApiClient,
   decodeAutomationPatch,
   decodeAutomationWrite,
+  insightsCsv,
   makeSimplePostWrite,
   runEffect,
 } from "@delulu/client";
@@ -357,6 +359,59 @@ program
         })
       );
       return presentAccounts(page, global.full);
+    })
+  );
+
+program
+  .command("insights <connection-id>")
+  .description(
+    "Read Facebook Pages, Google Business Profile, Instagram, LinkedIn, Pinterest, Threads, TikTok, X or YouTube analytics for a connected account"
+  )
+  .option("--days <count>", "Completed reporting days (1 to 90)", "30")
+  .option("--csv <path>", "Save the report to a new CSV file")
+  .action((connectionId: string, command) =>
+    run(async ({ client, workspaceId }) => {
+      const windowDays = positiveInteger(command.days, "--days", 90);
+      const id = await workspaceId();
+      const report = await runEffect(
+        client.analytics.insights({
+          params: { workspaceId: id, connectionId },
+          query: { windowDays },
+        })
+      );
+      if (command.csv !== undefined) {
+        try {
+          await writeFile(command.csv, insightsCsv(id, connectionId, report), {
+            flag: "wx",
+            mode: 0o600,
+          });
+        } catch (cause) {
+          throw new CliError({
+            code: "export_failed",
+            exitCode: 1,
+            message:
+              cause instanceof Error &&
+              "code" in cause &&
+              cause.code === "EEXIST"
+                ? "The export file already exists. Choose a new path."
+                : "Unable to save the CSV file. Check the destination and permissions.",
+          });
+        }
+      }
+      return {
+        status: "ok",
+        message: `${report.reporting.platform} insights`,
+        summary: {
+          workspace: id,
+          connection: connectionId,
+          since: report.current.since,
+          untilExclusive: report.current.until,
+          timeZone: report.reporting.timeZone,
+          ...(command.csv ? { csv: command.csv } : {}),
+          stale: report.stale,
+        },
+        data: report,
+      };
     })
   );
 

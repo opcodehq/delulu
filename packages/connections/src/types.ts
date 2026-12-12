@@ -41,7 +41,7 @@ export interface ConnectContext {
   tokenCipher?: TokenCipher["Service"];
   /** M2 signs this centrally with the workspace and initiator principal. */
   state?: string;
-  /** Instagram-only: opt-in insights scope (admin feature). */
+  /** Request optional reporting permissions where available. */
   includeInsights?: boolean;
   includeAutomations?: boolean;
   /** Short-lived storage for per-attempt OAuth material such as PKCE. */

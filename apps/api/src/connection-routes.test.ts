@@ -10,6 +10,11 @@ import { describe, expect, it, vi } from "vitest";
 import { ConnectionRoutes } from "./connection-routes";
 
 const bodies = {
+  "facebook-page": {
+    state: "signed",
+    selectionId: "selection",
+    targetId: "123",
+  },
   facebook: { state: "signed", code: "code", pageId: "page", pageName: "Page" },
   linkedin: { state: "signed", selectionId: "selection", targetId: "member" },
   "google-business": {
@@ -31,6 +36,11 @@ function makeHandler(reconcileDefect = false) {
   const dependencies = Layer.mergeAll(
     Layer.succeed(ConnectionsService, {
       completeFacebook: complete,
+      completeFacebookPage: complete,
+      listFacebookPages: () =>
+        Effect.succeed([
+          { id: "123", name: "Store", canPublish: true, canAnalyze: true },
+        ]),
       completeLinkedIn: complete,
       completeGoogleBusiness: complete,
       listGoogleBusinessLocations: (input: { selectionId: string }) =>
@@ -72,6 +82,7 @@ function makeHandler(reconcileDefect = false) {
 
 describe.each([
   "facebook",
+  "facebook-page",
   "linkedin",
   "google-business",
 ] as const)("%s completion", (provider) => {
@@ -89,6 +100,7 @@ describe.each([
         })
       );
       expect(response.status).toBe(400);
+      expect(response.headers.get("cache-control")).toBe("no-store");
       expect(app.complete).not.toHaveBeenCalled();
     } finally {
       await app.dispose();
@@ -108,6 +120,7 @@ describe.each([
         })
       );
       expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store");
       expect(await response.json()).toMatchObject({ status: "created" });
       expect(app.complete).toHaveBeenCalledOnce();
       expect(app.reconcile).toHaveBeenCalledOnce();
@@ -139,9 +152,30 @@ describe("Business Profile location listing", () => {
         )
       );
       expect(response.status).toBe(status);
+      expect(response.headers.get("cache-control")).toBe("no-store");
       expect(await response.json()).toMatchObject(body);
     } finally {
       await app.dispose();
     }
   });
+});
+
+it("lists available Facebook Pages for the destination picker", async () => {
+  const app = makeHandler();
+  try {
+    const response = await app.handler(
+      new Request(
+        "https://api.test/v1/connections/facebook-page/targets?state=signed&selection=selection"
+      )
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({
+      targets: [
+        { id: "123", name: "Store", canPublish: true, canAnalyze: true },
+      ],
+    });
+  } finally {
+    await app.dispose();
+  }
 });

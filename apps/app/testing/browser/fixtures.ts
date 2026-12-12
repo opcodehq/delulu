@@ -9,6 +9,7 @@ import {
   type AgencyFundingFixtureConfig,
   agencyFundingFixture,
 } from "./agency-funding-fixtures";
+import { analyticsFixture, reportPath } from "./analytics-fixtures";
 import {
   type ArticleFixtureConfig,
   createArticleFixtures,
@@ -335,6 +336,7 @@ export interface FixtureConfig
   agencyConflict?: boolean;
   agencyWrites?: { method: string; body: unknown }[];
   connections?: boolean;
+  reportingAccounts?: boolean;
   /** Make workspace A a team workspace with this role and sharing policy. */
   team?: {
     role: WorkspaceRole;
@@ -913,6 +915,39 @@ export function installFixtures() {
           resource: "connection",
         });
       }
+      912;
+    } else if (
+      url.pathname === "/v1/connections/facebook-page/targets" &&
+      method === "GET"
+    ) {
+      body = {
+        targets: [
+          { id: "101", name: "Read only", canPublish: false, canAnalyze: true },
+          { id: "102", name: "Cafe", canPublish: true, canAnalyze: false },
+          { id: "103", name: "Bakery", canPublish: true, canAnalyze: true },
+        ],
+      };
+    } else if (
+      url.pathname === "/v1/connections/facebook-page/complete" &&
+      method === "POST"
+    ) {
+      const payload = jsonBody(init?.body);
+      if (
+        payload.selectionId === "test" &&
+        payload.state === "signed" &&
+        payload.targetId === "103" &&
+        Object.keys(payload).length === 3
+      ) {
+        body = {
+          status: "created",
+          name: "Bakery",
+          profileId: "103",
+          returnTarget: "onboarding-connect",
+        };
+      } else {
+        status = 400;
+        body = { error: { message: "Invalid Facebook destination" } };
+      }
     } else if (method !== "GET") {
       unhandled.push(`${method} ${url.pathname}`);
       status = 501;
@@ -947,6 +982,12 @@ export function installFixtures() {
       body = memberships(config.team, config.workspaceBrands);
     } else if (url.pathname === "/v1/me/email-preferences") {
       body = { productLifecycleEnabled: true, marketingEnabled: false };
+    } else if (
+      config.connections &&
+      method === "GET" &&
+      reportPath.test(url.pathname)
+    ) {
+      body = analyticsFixture(url.pathname.split("/").at(-2)!, now);
     } else if (url.pathname.endsWith("/analytics/operational")) {
       body = {
         workspaceId: url.pathname.split("/")[3],
@@ -1058,6 +1099,39 @@ export function installFixtures() {
           profileId: "42",
           displayName: "Farcaster #42",
           username: null,
+        },
+      ]);
+    } else if (
+      config.reportingAccounts &&
+      url.pathname.endsWith("/connections")
+    ) {
+      body = list([
+        ...fixtureConnections,
+        {
+          ...fixtureConnections[0],
+          platform: "GOOGLE_BUSINESS",
+          id: "connection_googlebusiness",
+          profileId: "locations/123",
+          username: "bakery",
+        },
+        {
+          ...fixtureConnections[0],
+          platform: "THREADS",
+          id: "connection_threads",
+          profileId: "4321",
+        },
+        {
+          ...fixtureConnections[0],
+          platform: "PINTEREST",
+          id: "connection_pinterest",
+          profileId: "creator",
+        },
+        {
+          ...fixtureConnections[0],
+          platform: "FACEBOOK",
+          id: "connection_facebook",
+          profileId: "103",
+          username: "bakery",
         },
       ]);
     } else if (config.connections && url.pathname.endsWith("/connections")) {

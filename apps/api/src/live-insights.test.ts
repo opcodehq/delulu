@@ -1,15 +1,8 @@
 import { Effect, Schema } from "effect";
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  mediaTotals,
-  reportingWindows,
-  summarizePeriod,
-} from "./instagram-period";
-import {
-  fetchInsightsJson,
-  instagramPeriod,
-  recentInstagramMedia,
-} from "./live-insights";
+import { fetchInsightsJson } from "./insights-http";
+import { instagramPeriod, recentMetaMedia } from "./live-insights";
+import { mediaTotals, reportingWindows, summarizePeriod } from "./meta-period";
 
 const metrics = Schema.Struct({ count: Schema.Number });
 const url = new URL("https://graph.instagram.com/v24.0/123/insights");
@@ -194,7 +187,7 @@ it("deduplicates media and stops repeated cursors without following provider URL
       )
     );
   vi.stubGlobal("fetch", request);
-  const posts = await Effect.runPromise(recentInstagramMedia(connection, 50));
+  const posts = await Effect.runPromise(recentMetaMedia(connection, 50));
   expect(posts.map((p) => p.id)).toEqual(["a", "b"]);
   expect(posts[0]?.engagements).toBeNull();
   expect(request).toHaveBeenCalledTimes(4);
@@ -218,7 +211,7 @@ it("rejects malformed publication times before loading media insights", async ()
   );
   vi.stubGlobal("fetch", request);
   expect(
-    await Effect.runPromise(Effect.result(recentInstagramMedia(connection, 1)))
+    await Effect.runPromise(Effect.result(recentMetaMedia(connection, 1)))
   ).toMatchObject({ failure: { retryable: false } });
   expect(request).toHaveBeenCalledTimes(1);
 });

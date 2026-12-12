@@ -339,6 +339,20 @@ export class DeluluApiClient {
   }
 
   // Stats
+  async getInsights(input: {
+    connectionId: string;
+    windowDays: number;
+    workspaceId?: string;
+  }) {
+    const workspaceId = await this.resolveWorkspaceId(input.workspaceId);
+    return this.run(
+      this.client.analytics.insights({
+        params: { workspaceId, connectionId: input.connectionId },
+        query: { windowDays: input.windowDays },
+      })
+    );
+  }
+
   async getUsage(requestedWorkspaceId?: string) {
     const workspaceId = await this.resolveWorkspaceId(requestedWorkspaceId);
     return this.run(this.client.billing.usage({ params: { workspaceId } }));

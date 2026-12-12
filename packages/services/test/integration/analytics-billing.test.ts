@@ -41,6 +41,8 @@ const Pg = PgClient.layer({
 const Provider = Layer.succeed(
   LiveInsightsProvider,
   LiveInsightsProvider.of({
+    xAnalyticsEnabled: false,
+    refreshGrant: () => Effect.die("Unexpected grant refresh"),
     fetchPeriod: () =>
       Effect.fail(
         new AnalyticsProviderError({
@@ -458,6 +460,7 @@ describe("M4 analytics and billing services", () => {
 it("isolates warm insights across disconnect, reconnect, expiry and an in-flight credential change", async () => {
   const cache = new Map<string, string>();
   let calls = 0;
+  let mediaCalls = 0;
   let changeDuringRead = false;
   let failure: AnalyticsProviderError | null = null;
   const service = AnalyticsService.layer.pipe(
@@ -473,6 +476,8 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           return LiveInsightsProvider.of({
+            xAnalyticsEnabled: false,
+            refreshGrant: () => Effect.die("Unexpected grant refresh"),
             fetchPeriod: ({ since, until }) =>
               Effect.succeed({
                 since,
@@ -488,6 +493,7 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
               }),
             fetchRecentMedia: ({ connectionId }) =>
               Effect.gen(function* () {
+                mediaCalls++;
                 if (failure) {
                   return yield* failure;
                 }
@@ -559,6 +565,8 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
       yield* denied();
       yield* sql`UPDATE connections SET expires_at=NULL WHERE id=${connectionId}`;
       expect((yield* load()).current.totals.impressions).toBe(3);
+      yield* analytics.insights({ workspaceId, connectionId, windowDays: 14 });
+      expect(mediaCalls).toBe(2);
       for (const [key, entry] of cache) {
         cache.set(
           key,

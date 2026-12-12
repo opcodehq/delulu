@@ -28,7 +28,7 @@ import type {
   PublishContext,
 } from "../../types";
 import {
-  LINKEDIN_VERSION,
+  linkedinHeaders,
   MAX_DOCUMENT_BYTES,
   MAX_VIDEO_BYTES,
   MIN_VIDEO_BYTES,
@@ -67,14 +67,6 @@ type VideoStatus =
   | "WAITING_UPLOAD";
 
 type Visibility = "PUBLIC" | "CONNECTIONS";
-
-// LinkedIn's REST API auth/version headers, shared across every call.
-const jsonHeaders = (accessToken: string) => ({
-  Authorization: `Bearer ${accessToken}`,
-  "Content-Type": "application/json",
-  "LinkedIn-Version": LINKEDIN_VERSION,
-  "X-Restli-Protocol-Version": "2.0.0",
-});
 
 const binaryHeaders = (accessToken: string) => ({
   Authorization: `Bearer ${accessToken}`,
@@ -154,7 +146,7 @@ const uploadImageToLinkedIn = (
               owner: ownerUrn(profileId, isOrg),
             },
           },
-          { headers: jsonHeaders(accessToken) }
+          { headers: linkedinHeaders(accessToken) }
         ),
       catch: (e) => fromUnknownHttp(PROVIDER, e),
     });
@@ -198,7 +190,7 @@ const uploadDocumentToLinkedIn = (
               owner: ownerUrn(profileId, isOrg),
             },
           },
-          { headers: jsonHeaders(accessToken) }
+          { headers: linkedinHeaders(accessToken) }
         ),
       catch: (e) => fromUnknownHttp(PROVIDER, e),
     });
@@ -226,7 +218,7 @@ const waitForDocumentProcessing = (
       try: () =>
         axios.get(
           `https://api.linkedin.com/rest/documents/${encodeURIComponent(documentUrn)}`,
-          { headers: jsonHeaders(accessToken) }
+          { headers: linkedinHeaders(accessToken) }
         ),
       catch: (error) => fromUnknownHttp(PROVIDER, error),
     });
@@ -309,7 +301,7 @@ const uploadVideoToLinkedIn = (
               uploadThumbnail: false,
             },
           },
-          { headers: jsonHeaders(accessToken) }
+          { headers: linkedinHeaders(accessToken) }
         ),
       catch: (error) => fromUnknownHttp(PROVIDER, error),
     });
@@ -367,7 +359,7 @@ const uploadVideoToLinkedIn = (
               uploadedPartIds,
             },
           },
-          { headers: jsonHeaders(accessToken) }
+          { headers: linkedinHeaders(accessToken) }
         ),
       catch: (error: unknown) => fromUnknownHttp(PROVIDER, error),
     });
@@ -385,11 +377,7 @@ const checkVideoProcessingStatus = (
   return Effect.tryPromise({
     try: () =>
       axios.get(`https://api.linkedin.com/rest/videos/${encodedUrn}`, {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "LinkedIn-Version": LINKEDIN_VERSION,
-          "X-Restli-Protocol-Version": "2.0.0",
-        },
+        headers: linkedinHeaders(accessToken),
       }),
     catch: (error: unknown) => fromUnknownHttp(PROVIDER, error),
   }).pipe(Effect.map((response) => response.data.status as VideoStatus));
@@ -548,7 +536,7 @@ const createAndPublishPost = (
     const response = yield* Effect.tryPromise({
       try: () =>
         axios.post("https://api.linkedin.com/rest/posts", postData, {
-          headers: jsonHeaders(profile.accessToken),
+          headers: linkedinHeaders(profile.accessToken),
           maxRedirects: 0,
           timeout: 30_000,
         }),

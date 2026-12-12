@@ -113,7 +113,13 @@ jobs:
       - run: pnpm pg:migrate
       - run: pnpm --filter=@delulu/db test:integration
       - run: pnpm --filter=@delulu/services test:integration
-      - run: pnpm --filter=@delulu/http-api test:integration
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify the installed Python SDK and run HTTP API integration tests
+        run: |
+          python3 -m pip install 'setuptools>=68' wheel
+          python3 packages/python-sdk/verify.py --api
       - run: pnpm --filter=@delulu/worker test:integration
       - run: pnpm --filter=@delulu/migrate-convex test:integration
 

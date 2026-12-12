@@ -15,8 +15,11 @@ import {
   ViewIcon,
 } from "@delulu/icons";
 import type { InsightPost } from "@/features/analytics/analytics-content";
+import { reportsImpressions } from "./metric-labels";
 
 interface TopPostsListProps {
+  platform: string;
+  ranking?: string;
   posts: readonly InsightPost[];
   isLoading: boolean;
 }
@@ -58,13 +61,16 @@ function formatWatchTime(ms: number | undefined): string {
   return `${minutes}m ${remaining}s`;
 }
 
-export function TopPostsList({ posts, isLoading }: TopPostsListProps) {
+export function TopPostsList({
+  posts,
+  isLoading,
+  platform,
+  ranking,
+}: TopPostsListProps) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-lg">
-          Top recent posts by lifetime interactions
-        </CardTitle>
+        <CardTitle className="text-lg">{ranking ?? "Top posts"}</CardTitle>
       </CardHeader>
       <CardContent>
         {isLoading ? (
@@ -110,7 +116,10 @@ export function TopPostsList({ posts, isLoading }: TopPostsListProps) {
                   {/* Caption + date */}
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm">
-                      {post.caption || "No caption"}
+                      {post.caption ||
+                        (platform === "LINKEDIN"
+                          ? "LinkedIn post"
+                          : "No caption")}
                     </p>
                     <div className="flex items-center gap-2">
                       <span className="text-muted-foreground text-xs">
@@ -118,7 +127,7 @@ export function TopPostsList({ posts, isLoading }: TopPostsListProps) {
                       </span>
                       {post.mediaType === "VIDEO" && (
                         <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                          Reel
+                          {platform === "INSTAGRAM" ? "Reel" : "Video"}
                         </span>
                       )}
                     </div>
@@ -128,17 +137,27 @@ export function TopPostsList({ posts, isLoading }: TopPostsListProps) {
                   <div className="flex flex-shrink-0 items-center gap-3 text-muted-foreground text-xs">
                     <span className="flex items-center gap-1">
                       <Icon icon={ViewIcon} size={12} />
-                      <span className="sr-only">Views </span>
+                      <span className="sr-only">
+                        {reportsImpressions(platform)
+                          ? "Impressions "
+                          : "Views "}
+                      </span>
                       {formatNumber(post.impressions)}
                     </span>
-                    <span className="flex items-center gap-1">
-                      <Icon icon={UserMultipleIcon} size={12} />
-                      <span className="sr-only">Accounts reached </span>
-                      {formatNumber(post.reach)}
-                    </span>
+                    {(platform === "INSTAGRAM" || platform === "FACEBOOK") && (
+                      <span className="flex items-center gap-1">
+                        <Icon icon={UserMultipleIcon} size={12} />
+                        <span className="sr-only">Accounts reached </span>
+                        {formatNumber(post.reach)}
+                      </span>
+                    )}{" "}
                     <span className="flex items-center gap-1">
                       <Icon icon={Comment01Icon} size={12} />
-                      <span className="sr-only">Interactions </span>
+                      <span className="sr-only">
+                        {platform === "FACEBOOK"
+                          ? "Reactions "
+                          : "Interactions "}
+                      </span>
                       {formatNumber(post.engagements)}
                     </span>
                   </div>

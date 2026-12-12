@@ -10,10 +10,6 @@ import type {
 } from "../../types";
 import { GRAPH_VERSION } from "./constants";
 
-/**
- * Threads scopes. Mirrors the connect-url THREADS block (single source of
- * truth for the OAuth authorize URL). Keep in sync with the authorize scope.
- */
 const BASE_SCOPES = ["threads_basic", "threads_content_publish"];
 
 /**
@@ -46,22 +42,27 @@ interface ThreadsUser {
 const fetchTimeout = (url: string, init?: RequestInit, timeoutMs = 15_000) => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  return fetch(url, { ...init, signal: controller.signal }).finally(() =>
-    clearTimeout(timer)
-  );
+  return fetch(url, {
+    ...init,
+    redirect: "error",
+    signal: controller.signal,
+  }).finally(() => clearTimeout(timer));
 };
 
 export const threadsAuth: PlatformAuth = {
   scopes: BASE_SCOPES,
   isMultiStep: false,
 
-  getConnectUrl(_ctx?: ConnectContext): string {
+  getConnectUrl(ctx?: ConnectContext): string {
     const params = new URLSearchParams({
       client_id: threadsEnv().THREADS_CLIENT_ID,
       redirect_uri: threadsEnv().THREADS_CALLBACK_URL,
       response_type: "code",
-      scope: BASE_SCOPES.join(","),
-      state: _ctx?.state ?? nanoid(),
+      scope: (ctx?.includeInsights
+        ? [...BASE_SCOPES, "threads_manage_insights"]
+        : BASE_SCOPES
+      ).join(","),
+      state: ctx?.state ?? nanoid(),
     });
     return `https://threads.net/oauth/authorize?${params.toString()}`;
   },
@@ -111,14 +112,14 @@ export const threadsAuth: PlatformAuth = {
       const tokenData = (await tokenResponse.json()) as ThreadsTokenResponse;
 
       // 2. Long-lived token
-      const longLivedResponse = await fetchTimeout(
-        `https://graph.threads.net/access_token?grant_type=th_exchange_token&client_secret=${e.THREADS_CLIENT_SECRET}&access_token=${tokenData.access_token}`
-      );
+      const exchange = new URL("https://graph.threads.net/access_token");
+      exchange.search = new URLSearchParams({
+        grant_type: "th_exchange_token",
+        client_secret: e.THREADS_CLIENT_SECRET,
+        access_token: tokenData.access_token,
+      }).toString();
+      const longLivedResponse = await fetchTimeout(exchange.href);
       if (!longLivedResponse.ok) {
-        console.error(
-          "Threads long-lived token exchange failed:",
-          await longLivedResponse.text()
-        );
         return callbackRedirect(
           "/socials?error=token_invalid&code=THREADS_003&provider=threads"
         );
@@ -128,10 +129,10 @@ export const threadsAuth: PlatformAuth = {
 
       // 3. Profile
       const userResponse = await fetchTimeout(
-        `https://graph.threads.net/${GRAPH_VERSION}/me?fields=id,username,name,threads_profile_picture_url&access_token=${longLived.access_token}`
+        `https://graph.threads.net/${GRAPH_VERSION}/me?fields=id,username,name,threads_profile_picture_url`,
+        { headers: { Authorization: "Bearer " + longLived.access_token } }
       );
       if (!userResponse.ok) {
-        console.error("Threads user fetch failed:", await userResponse.text());
         return callbackRedirect(
           "/socials?error=user_fetch_failed&code=THREADS_004&provider=threads"
         );
@@ -157,8 +158,7 @@ export const threadsAuth: PlatformAuth = {
 
       ctx.onConnected?.({ provider: "threads", username: user.username });
       return callbackRedirect("/socials?success=true&provider=threads");
-    } catch (err) {
-      console.error("Threads callback error:", err);
+    } catch {
       return callbackRedirect(
         "/socials?error=server_error&code=THREADS_500&provider=threads"
       );

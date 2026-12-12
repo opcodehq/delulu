@@ -101,8 +101,11 @@ export const insightPeriodCacheKey = (input: {
   `analytics:insights:v3:${input.workspaceId}:${input.connectionId}:${input.revision}:${input.since}:${input.until}`;
 
 export const recentMediaCacheKey = (input: {
+  readonly platform: string;
+  readonly since: string;
+  readonly until: string;
   readonly workspaceId: string;
   readonly connectionId: string;
   readonly revision: string;
 }): string =>
-  `analytics:insights:v3:${input.workspaceId}:${input.connectionId}:${input.revision}:recent-media`;
+  `analytics:insights:v3:${input.workspaceId}:${input.connectionId}:${input.revision}:recent-media:${input.platform === "YOUTUBE" || input.platform === "PINTEREST" ? `${input.since}:${input.until}` : "lifetime"}`;

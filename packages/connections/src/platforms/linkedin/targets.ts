@@ -6,7 +6,7 @@ import type {
   ConnectionTemporaryStore,
   ConnectionUpsertResult,
 } from "../../types";
-import { LINKEDIN_VERSION } from "./constants";
+import { linkedinHeaders } from "./constants";
 
 export type LinkedInTargetType = "member" | "organization";
 
@@ -60,13 +60,6 @@ const ORGANIZATION_LOOKUP_CONCURRENCY = 4;
 const ORGANIZATION_DISCOVERY_TIMEOUT_MS = 10_000;
 const MAX_ORGANIZATION_ACL_PAGES = 5;
 const MAX_ORGANIZATIONS = 100;
-
-const linkedinHeaders = (accessToken: string) => ({
-  Authorization: `Bearer ${accessToken}`,
-  "Content-Type": "application/json",
-  "LinkedIn-Version": LINKEDIN_VERSION,
-  "X-Restli-Protocol-Version": "2.0.0",
-});
 
 const fetchLinkedInJson = async <T>(
   url: string,

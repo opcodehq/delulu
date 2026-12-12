@@ -16,13 +16,14 @@ client.request("articles.create", {
 		idempotencyKey: "12345678-1234-4234-8234-123456789abc",
 	},
 });
-export const wordpressOptions: Operations["articles.publish"]["input"]["body"]["options"] = {
-	status: "publish",
-	authorId: 37,
-	featuredMediaId: 82,
-	categories: [3],
-	tags: [7],
-};
+export const wordpressOptions: Operations["articles.publish"]["input"]["body"]["options"] =
+	{
+		status: "publish",
+		authorId: 37,
+		featuredMediaId: 82,
+		categories: [3],
+		tags: [7],
+	};
 // @ts-expect-error Workspace path parameters are required.
 client.request("posts.list");
 // @ts-expect-error Internal runtime operations are not public SDK operations.
@@ -67,6 +68,9 @@ export const unsized: Upload = file;
 export const nonnumeric: Upload = { ...file, sizeBytes: "Infinity" };
 
 type Insights = Operations["analytics.insights"]["output"];
+export const endExclusive: Insights["reporting"]["endExclusive"] = true;
+export const reportingZone: Insights["reporting"]["timeZone"] =
+	"America/Los_Angeles";
 export const unavailableReach: Insights["current"]["totals"]["reach"] = null;
 export const unavailableChange: Insights["percentageChange"]["reach"] = null;
 export const missingMetrics: Insights["current"]["missing"] = {

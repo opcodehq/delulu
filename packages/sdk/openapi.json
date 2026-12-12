@@ -35941,6 +35941,86 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "reporting": {
+                      "type": "object",
+                      "properties": {
+                        "platform": {
+                          "type": "string"
+                        },
+                        "timeZone": {
+                          "type": "string"
+                        },
+                        "interval": {
+                          "type": "string",
+                          "enum": [
+                            "day"
+                          ]
+                        },
+                        "unit": {
+                          "type": "string",
+                          "enum": [
+                            "count"
+                          ]
+                        },
+                        "endExclusive": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        },
+                        "maxWindowDays": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        },
+                        "freshSeconds": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        },
+                        "definitions": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        },
+                        "ranking": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "platform",
+                        "timeZone",
+                        "interval",
+                        "unit",
+                        "endExclusive",
+                        "maxWindowDays",
+                        "freshSeconds",
+                        "definitions",
+                        "ranking"
+                      ],
+                      "additionalProperties": false
+                    },
                     "current": {
                       "type": "object",
                       "properties": {
@@ -36678,6 +36758,7 @@
                     }
                   },
                   "required": [
+                    "reporting",
                     "current",
                     "previous",
                     "percentageChange",
