@@ -1,4 +1,5 @@
 import { connectionRegistry } from "@delulu/connections";
+import { threadIssue } from "@delulu/connections/catalog";
 import {
   ConflictError,
   NotFoundError,
@@ -23,8 +24,10 @@ import {
   GoogleBusinessTargetValues,
   validateGoogleBusinessContent,
 } from "@delulu/core/publishing/google-business";
+import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
 import { PinterestTargetValues } from "@delulu/core/publishing/pinterest";
 import { validateTwitterContent } from "@delulu/core/publishing/twitter";
+import { youtubeContentIssue } from "@delulu/core/publishing/youtube";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { JobService } from "./jobs";
@@ -455,7 +458,18 @@ export class PostService extends Context.Service<
                 WHERE workspace_id = ${workspaceId} AND id IN ${sql.in(connectionIds)}`,
               })(undefined).pipe(Effect.orDie);
         const platformById = new Map(rows.map((row) => [row.id, row.platform]));
+        const segmentsByGroup = new Map(
+          value.groups.map((group) => [group.id, group.segments])
+        );
         value.targets.forEach((target, index) => {
+          const segments = segmentsByGroup.get(target.groupId) ?? [];
+          const submitting =
+            value.intent !== "draft" &&
+            (value.intent !== undefined || target.scheduledAt !== null);
+          const thread = threadIssue(target.settings.platform, segments.length);
+          if (submitting && thread) {
+            issues.push({ path: `targets[${index}].groupId`, message: thread });
+          }
           const platform = platformById.get(target.connectionId);
           if (!platform) {
             issues.push({
@@ -483,9 +497,6 @@ export class PostService extends Context.Service<
             target.settings.platform === "GOOGLE_BUSINESS" &&
             value.intent !== "draft"
           ) {
-            const segments =
-              value.groups.find((group) => group.id === target.groupId)
-                ?.segments ?? [];
             for (const message of validateGoogleBusinessContent(
               target.settings.values,
               segments
@@ -494,12 +505,30 @@ export class PostService extends Context.Service<
             }
           }
           if (
+            target.settings.platform === "INSTAGRAM" &&
+            value.intent !== "draft"
+          ) {
+            const message = instagramStoryIssue(
+              target.settings.values,
+              segments
+            );
+            if (message) {
+              issues.push({ path: `targets[${index}].settings`, message });
+            }
+          }
+          if (target.settings.platform === "YOUTUBE" && submitting) {
+            const message = youtubeContentIssue(
+              segments,
+              target.settings.values.ageRestriction
+            );
+            if (message) {
+              issues.push({ path: `targets[${index}].settings`, message });
+            }
+          }
+          if (
             target.settings.platform === "TWITTER" &&
             value.intent !== "draft"
           ) {
-            const segments =
-              value.groups.find((group) => group.id === target.groupId)
-                ?.segments ?? [];
             for (const message of validateTwitterContent(
               target.settings.values,
               segments

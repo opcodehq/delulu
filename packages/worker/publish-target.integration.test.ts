@@ -25,6 +25,7 @@ import {
   JobService,
 } from "@delulu/services";
 import { PgClient } from "@effect/sql-pg";
+import axios from "axios";
 import { Effect, String as EffectString, Layer, Redacted } from "effect";
 import { SqlClient } from "effect/sql";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -85,7 +86,7 @@ const Pg = PgClient.layer({
 });
 
 const seed = (
-  text: string,
+  text: string | string[],
   withThumbnail = false,
   pinterest = false,
   agency = false
@@ -129,8 +130,17 @@ const seed = (
         yield* sql`INSERT INTO media (id, workspace_id, bucket_key, url, media_type, mime_type, size_bytes, status)
           VALUES (${mediaId}, ${workspaceId}, 'pin.jpg', 'https://example.test/pin.jpg', 'image', 'image/jpeg', 10, 'ready')`;
       }
+      const segments = (Array.isArray(text) ? text : [text]).map((text) => ({
+        text,
+        ...(pinterest ? { title: "Pin title" } : {}),
+        media: withThumbnail
+          ? [{ id: mediaId, thumbnailMediaId }]
+          : pinterest
+            ? [{ id: mediaId, altText: "A green vase" }]
+            : [],
+      }));
       yield* sql`INSERT INTO posts (id, workspace_id, status, content, created_by_member_id, source)
-    VALUES (${postId}, ${workspaceId}, 'scheduled', ${JSON.stringify({ groups: [{ id: groupId, isDefault: true, segments: [{ text, ...(pinterest ? { title: "Pin title" } : {}), media: withThumbnail ? [{ id: mediaId, thumbnailMediaId }] : pinterest ? [{ id: mediaId, altText: "A green vase" }] : [] }] }] })}::jsonb, ${memberId}, 'api')`;
+    VALUES (${postId}, ${workspaceId}, 'scheduled', ${JSON.stringify({ groups: [{ id: groupId, isDefault: true, segments }] })}::jsonb, ${memberId}, 'api')`;
       yield* sql`INSERT INTO post_targets (id, post_id, connection_id, group_id, settings, status)
       VALUES (${targetId}, ${postId}, ${connectionId}, ${groupId}, ${JSON.stringify(pinterest ? { platform: "PINTEREST", values: { boardId: "222", boardSectionId: "333", destinationLink: "https://shop.example.test/vase" } } : { platform: "TWITTER", values: {} })}::jsonb, 'pending')`;
       return {
@@ -150,6 +160,93 @@ const seed = (
   );
 
 describe("Durable publish outcomes", () => {
+  it.each([
+    "processing",
+    "publishing",
+    "published",
+  ] as const)("resumes only safe Instagram states after a crash during %s", async (stage) => {
+    const seeded = await seed("Instagram Reel", true);
+    const profileId = crypto.randomUUID();
+    const token = await Effect.runPromise(
+      makeTokenCipher("integration-key").encrypt("test-instagram-token")
+    );
+    const identity = {
+      postId: seeded.postId,
+      profileId,
+      connectionId: seeded.connectionId,
+    };
+    const checkpoint =
+      stage === "published"
+        ? { ...identity, stage: "instagram_published", mediaId: "published_id" }
+        : {
+            ...identity,
+            stage: "instagram_" + stage,
+            containerId: "existing",
+            ...(stage === "processing" ? { polls: 1 } : {}),
+          };
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE connections SET platform='INSTAGRAM',profile_id=${profileId},access_token=${token.ciphertext} WHERE id=${seeded.connectionId}`;
+        yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
+        yield* sql`INSERT INTO post_targets
+        (id,post_id,connection_id,group_id,settings,status,attempts,retry_safe,updated_at,provider_state)
+        VALUES (${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.groupId},
+          '{"platform":"INSTAGRAM","values":{}}'::jsonb,'publishing',1,false,now()-interval '1 hour',${JSON.stringify(checkpoint)}::jsonb)`;
+      }).pipe(Effect.provide(Pg))
+    );
+    const post = vi
+      .spyOn(axios, "post")
+      .mockResolvedValue({ data: { id: "published_id" } });
+    const get = vi.spyOn(axios, "get").mockResolvedValue({
+      data: { permalink: "https://instagram.test/post" },
+    });
+    if (stage === "processing") {
+      get
+        .mockResolvedValueOnce({
+          data: { id: "existing", status_code: "IN_PROGRESS" },
+        })
+        .mockResolvedValueOnce({
+          data: { id: "existing", status_code: "FINISHED" },
+        });
+    }
+    try {
+      const next = await execute(seeded, runPublish);
+      if (stage === "processing") {
+        expect(next).toBeGreaterThan(0);
+        expect(post).not.toHaveBeenCalled();
+        await execute(seeded, runPublish);
+        expect(
+          new URL(post.mock.calls[0][0]).searchParams.get("creation_id")
+        ).toBe("existing");
+      }
+      await execute(seeded, runPublish);
+      expect(post).toHaveBeenCalledTimes(stage === "processing" ? 1 : 0);
+      const [target] = await Effect.runPromise(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          return yield* sql`SELECT status,retry_safe,platform_post_id,provider_state FROM post_targets WHERE id=${seeded.targetId}`;
+        }).pipe(Effect.provide(Pg))
+      );
+      expect(target).toMatchObject(
+        stage === "publishing"
+          ? { status: "failed", retrySafe: false, platformPostId: null }
+          : {
+              status: "published",
+              platformPostId: "published_id",
+              providerState: {
+                stage: "instagram_published",
+                mediaId: "published_id",
+              },
+            }
+      );
+      expect(JSON.stringify(target)).not.toContain("test-instagram-token");
+    } finally {
+      post.mockRestore();
+      get.mockRestore();
+    }
+  });
+
   it.each([
     false,
     true,
@@ -406,6 +503,23 @@ describe("Durable publish outcomes", () => {
     });
   });
 
+  it("rejects a stored Pinterest thread before sending any part", async () => {
+    const seeded = await seed(["First", "Second"], false, true);
+    await execute(seeded, async () => {
+      throw new Error("publisher must not run");
+    });
+    const state = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql`SELECT status, error FROM post_targets WHERE id = ${seeded.targetId}`;
+      }).pipe(Effect.provide(Pg))
+    );
+    expect(state[0]).toMatchObject({
+      status: "failed",
+      error: "Threads aren't supported. Keep a single post",
+    });
+  });
+
   it("records permanent platform validation failures", async () => {
     const seeded = await seed("x".repeat(5000));
     await execute(seeded, async () => {
@@ -559,7 +673,7 @@ describe("Durable publish outcomes", () => {
     await expect(
       execute(seeded, async (_platform, context) => {
         await context.persistProviderState?.({
-          youtubeUploadUrl: "https://upload.example.test/session-1",
+          youtubeUploadUrl: "https://www.googleapis.com/upload/session-1",
         });
         return {
           status: "FAILED",

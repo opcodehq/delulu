@@ -38,6 +38,7 @@ export interface PlatformMeta {
 // ── Auth ──────────────────────────────────────────────────────────────────
 
 export interface ConnectContext {
+  tokenCipher?: TokenCipher["Service"];
   /** M2 signs this centrally with the workspace and initiator principal. */
   state?: string;
   /** Instagram-only: opt-in insights scope (admin feature). */
@@ -62,6 +63,7 @@ export interface ConnectionTemporaryStore {
  * provides Postgres persistence while connections stay framework-independent.
  */
 export interface CallbackContext {
+  issuer?: string | null;
   /** Shared runtime cipher for encrypted multi-step selections. */
   tokenCipher?: TokenCipher["Service"];
   /** Raw provider state, verified centrally by the M2 API before dispatch. */
@@ -250,6 +252,9 @@ export interface PlatformConnection {
 /** Publishing execution requires connection token storage. */
 export interface PlatformPublisher {
   id: PublishableSocialType;
+  /** Every thread segment is checkpointed with `publishSegments`, so a
+   * definite failure of a later segment can be retried without duplicates. */
+  checkpointsSegments?: true;
   publish(
     ctx: PublishContext
   ): Effect.Effect<PostResult, ConnectionError, ConnectionStore>;

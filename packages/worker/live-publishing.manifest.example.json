@@ -1,6 +1,67 @@
 {
   "cases": [
     {
+      "name": "instagram-story",
+      "platform": "INSTAGRAM",
+      "connectionId": "connection_instagram",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "replaced-by-live-run",
+        "content": [
+          {
+            "order": 0,
+            "name": "Story",
+            "text": "",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/one.jpg"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "INSTAGRAM",
+          "socialProviderId": "connection_instagram",
+          "settings": {
+            "shareToStory": true,
+            "shareToFeed": false,
+            "trialReels": false,
+            "graduationStrategy": "MANUAL"
+          }
+        }
+      }
+    },
+    {
+      "name": "instagram-mixed-carousel",
+      "platform": "INSTAGRAM",
+      "connectionId": "connection_instagram",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "replaced-by-live-run",
+        "content": [
+          {
+            "order": 0,
+            "name": "Carousel",
+            "text": "Live carousel verification",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/one.jpg"
+              },
+              {
+                "mediaType": "VIDEO",
+                "url": "https://media.example.test/reel.mp4",
+                "durationSeconds": 10
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "name": "instagram-reel",
       "platform": "INSTAGRAM",
       "connectionId": "connection_instagram",

@@ -73,6 +73,7 @@ describe("public command output contract", () => {
     const output = JSON.parse(result.stdout);
     expect(output.data.options).toEqual(
       expect.arrayContaining([
+        expect.objectContaining({ flags: "--story" }),
         expect.objectContaining({ flags: "--trial-reel" }),
         expect.objectContaining({
           flags: "--graduation-strategy <strategy>",

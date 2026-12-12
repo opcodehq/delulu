@@ -85,9 +85,10 @@ describe("Google Business Profile photo media", () => {
 });
 
 describe("threaded composer layout", () => {
-  it("supports multiple ordered posts for X and Threads", () => {
+  it("supports multiple ordered posts for X, Threads and Bluesky", () => {
     expect(shouldUseMultiPostLayout(SocialTypes.TWITTER, [])).toBe(true);
     expect(shouldUseMultiPostLayout(SocialTypes.THREADS, [])).toBe(true);
+    expect(shouldUseMultiPostLayout(SocialTypes.BLUESKY, [])).toBe(true);
   });
 
   it("supports shared threaded content when every default target supports it", () => {
@@ -95,6 +96,7 @@ describe("threaded composer layout", () => {
       shouldUseMultiPostLayout(SocialTypes.DEFAULT, [
         SocialTypes.TWITTER,
         SocialTypes.THREADS,
+        SocialTypes.BLUESKY,
       ])
     ).toBe(true);
   });
@@ -107,5 +109,35 @@ describe("threaded composer layout", () => {
         SocialTypes.LINKEDIN,
       ])
     ).toBe(false);
+  });
+});
+
+describe.each([
+  SocialTypes.THREADS,
+  SocialTypes.INSTAGRAM,
+])("%s carousel media", (platform) => {
+  it("allows mixed media until the shared twenty-item cap", () => {
+    expect(
+      getDynamicMediaLimits(platform, [
+        { mediaType: "IMAGE" },
+        { mediaType: "VIDEO" },
+      ])
+    ).toMatchObject({
+      canMixTypes: true,
+      canAddImages: true,
+      canAddVideos: true,
+      remainingImages: 18,
+      remainingVideos: 18,
+    });
+    expect(
+      getDynamicMediaLimits(
+        platform,
+        Array.from({ length: 20 }, () => ({ mediaType: "VIDEO" as const }))
+      )
+    ).toMatchObject({
+      canAddImages: false,
+      canAddVideos: false,
+      remainingImages: 0,
+    });
   });
 });

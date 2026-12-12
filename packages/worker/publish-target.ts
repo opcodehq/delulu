@@ -1,5 +1,6 @@
 import { POST_PUBLISH_FAILED, POST_PUBLISHED } from "@delulu/analytics/events";
 import { getConnection } from "@delulu/connections";
+import { threadIssue } from "@delulu/connections/catalog";
 import {
   ConnectionStore,
   canResumePublish,
@@ -382,6 +383,11 @@ const processProgram = (
       rules = getConnection(platform).rules;
     } catch {
       yield* failBeforePublish(`Unsupported platform ${platform}`);
+      return;
+    }
+    const thread = threadIssue(platform, publishInput.content.length);
+    if (thread) {
+      yield* failBeforePublish(thread);
       return;
     }
     for (const segment of publishInput.content) {

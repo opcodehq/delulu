@@ -1,12 +1,14 @@
+import { threadIssue } from "@delulu/connections/catalog";
+import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
 import type {
   FullPostType,
+  ProviderSetting,
   SocialProviderType,
   SocialType,
 } from "@delulu/core/publishing/post";
 import {
   PLATFORM_CHARACTER_LIMITS,
   PLATFORM_MEDIA_RULES,
-  shouldUseMultiPostLayout,
 } from "@/features/publishing/platform-rules";
 
 export interface PublishIssue {
@@ -42,7 +44,8 @@ function mediaIssue(socialType: SocialType, segments: Segment[]) {
  */
 export function getPublishIssues(
   selected: SocialProviderType[],
-  post: Pick<FullPostType, "content" | "alternativeContent">
+  post: Pick<FullPostType, "content" | "alternativeContent">,
+  settings: Record<string, ProviderSetting> = {}
 ): PublishIssue[] {
   if (selected.length === 0) {
     return [{ id: "channels", message: "Choose at least one channel" }];
@@ -62,12 +65,19 @@ export function getPublishIssues(
         message: `${name}: ${message}`,
       });
 
-    // Mirrors the save-time guard in use-post-actions: only X and Threads
-    // accept ordered threads.
-    if (segments.length > 1 && !shouldUseMultiPostLayout(socialType, [])) {
-      push("thread", "Threads aren't supported. Keep a single post");
+    const thread = threadIssue(socialType, segments.length);
+    if (thread) {
+      push("thread", thread);
     }
 
+    const target = settings[socialId];
+    if (socialType === "INSTAGRAM" && target?.type === "INSTAGRAM") {
+      const issue = instagramStoryIssue(target.settings, segments);
+      if (issue) {
+        push("story", issue);
+        continue;
+      }
+    }
     const media = mediaIssue(socialType, segments);
     if (media) {
       push("media", media);

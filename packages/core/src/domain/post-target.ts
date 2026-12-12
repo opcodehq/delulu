@@ -101,6 +101,7 @@ export const PlatformSettings = Schema.Union([
       privacy: Schema.Literals(["PUBLIC", "PRIVATE", "UNLISTED"]),
       madeForKids: Schema.Boolean,
       ageRestriction: Schema.optional(Schema.Boolean),
+      containsSyntheticMedia: Schema.optional(Schema.Boolean),
     })
   ),
 ]);

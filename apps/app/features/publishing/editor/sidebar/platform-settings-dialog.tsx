@@ -30,8 +30,13 @@ export function PlatformSettingsDialog({
   onClose,
 }: PlatformSettingsDialogProps) {
   const post = usePost();
-  // Check if we have video content
-  const hasVideo = post.content.some((content) =>
+  const content =
+    post.alternativeContent.find(
+      (item) => item.socialProvider.socialId === socialId
+    )?.content ?? post.content;
+  const media = content[0]?.media;
+  const isReel = media?.length === 1 && media[0]?.mediaType === "VIDEO";
+  const hasVideo = content.some((content) =>
     content.media?.some((media) => media.mediaType === "VIDEO")
   );
   const renderSettings = () => {
@@ -42,7 +47,7 @@ export function PlatformSettingsDialog({
         );
       case "INSTAGRAM":
         return (
-          <InstagramSettingsDisplay hasVideo={hasVideo} providerId={socialId} />
+          <InstagramSettingsDisplay isReel={isReel} providerId={socialId} />
         );
       case "YOUTUBE":
         return <YouTubeSettingsDisplay providerId={socialId} />;

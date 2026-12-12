@@ -1,9 +1,11 @@
 import type { UserId, WorkspaceId } from "@delulu/core";
 import {
   AuthConfig,
+  blueskyMetadata,
   ConnectionStateService,
   ConnectionsService,
   SetupService,
+  type VerifiedConnectionState,
 } from "@delulu/services";
 import { Effect, Schema } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
@@ -15,9 +17,8 @@ export const ConnectionRoutes = HttpRouter.use((router) =>
     const setup = yield* SetupService;
     const config = yield* AuthConfig;
 
-    const reconcileFromState = (state: string) =>
+    const reconcile = (verified: VerifiedConnectionState) =>
       Effect.gen(function* () {
-        const verified = yield* connectionStates.verify(state);
         if (!verified.principal.startsWith("u:")) {
           return;
         }
@@ -30,6 +31,16 @@ export const ConnectionRoutes = HttpRouter.use((router) =>
           Effect.logError("Connection setup reconciliation failed")
         )
       );
+    const reconcileFromState = (state: string) =>
+      connectionStates
+        .verify(state)
+        .pipe(Effect.flatMap(reconcile), Effect.ignore);
+    yield* router.add("GET", "/oauth/bluesky-client.json", () =>
+      Effect.try({
+        try: () => HttpServerResponse.jsonUnsafe(blueskyMetadata()),
+        catch: () => HttpServerResponse.empty({ status: 503 }),
+      }).pipe(Effect.catch((response) => Effect.succeed(response)))
+    );
     yield* router.add(
       "GET",
       "/v1/connections/callback/:platform",
@@ -40,14 +51,15 @@ export const ConnectionRoutes = HttpRouter.use((router) =>
         return connections
           .handleCallback({
             platform,
+            issuer: url.searchParams.get("iss"),
             state,
             code: url.searchParams.get("code"),
             error: url.searchParams.get("error"),
             errorReason: url.searchParams.get("error_reason"),
           })
           .pipe(
-            Effect.tap(() => reconcileFromState(state)),
-            Effect.map(HttpServerResponse.fromWeb),
+            Effect.tap(({ verified }) => reconcile(verified)),
+            Effect.map(({ response }) => HttpServerResponse.fromWeb(response)),
             Effect.catch((error) =>
               Effect.succeed(
                 HttpServerResponse.redirect(

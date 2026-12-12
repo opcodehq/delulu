@@ -230,6 +230,115 @@ describe("M2 PostService and JobService", () => {
     );
   });
 
+  it("allows incomplete Instagram drafts but rejects invalid Stories and threads at scheduling", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const identity = yield* IdentityService;
+        const connections = yield* ConnectionsService;
+        const posts = yield* PostService;
+        const memberships = yield* MembershipService;
+        const owner = yield* identity.resolve({ sub: crypto.randomUUID() });
+        const workspaceId = owner.personalWorkspace!.id;
+        const member = Option.getOrThrow(
+          yield* memberships.resolve({ workspaceId, userId: owner.user.id })
+        );
+        const actor = { memberId: member.memberId, role: member.role };
+        yield* connections.upsertFromOAuth(workspaceId, {
+          socialType: "INSTAGRAM",
+          profileId: crypto.randomUUID(),
+          accessToken: "access-secret",
+        });
+        const account = (yield* connections.list(workspaceId, 10, 0)).data[0]!;
+        const groupId = makeId(PostGroupId);
+        const settings = {
+          platform: "INSTAGRAM",
+          values: {
+            shareToFeed: false,
+            shareToStory: true,
+            trialReels: false,
+            graduationStrategy: "MANUAL",
+          },
+        } as const;
+        const value = {
+          groups: [
+            {
+              id: groupId,
+              isDefault: true,
+              segments: [{ text: "Incomplete", media: [] }],
+            },
+          ],
+          targets: [
+            {
+              connectionId: account.id,
+              groupId,
+              settings,
+              scheduledAt: new Date(Date.now() + 60_000).toISOString(),
+            },
+          ],
+        };
+        const saved = yield* posts.create({
+          workspaceId,
+          actor,
+          value: { ...value, intent: "draft" },
+        });
+        expect(
+          (yield* posts.get(workspaceId, saved.id)).targets[0]?.settings
+        ).toEqual(settings);
+        const failure = yield* posts
+          .create({ workspaceId, actor, value })
+          .pipe(Effect.flip);
+        expect(failure).toMatchObject({
+          _tag: "ValidationError",
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              message: "Use one image or video for an Instagram Story",
+            }),
+          ]),
+        });
+        const thread = {
+          groups: [
+            {
+              id: groupId,
+              isDefault: true,
+              segments: [
+                { text: "First", media: [] },
+                { text: "Second", media: [] },
+              ],
+            },
+          ],
+          targets: value.targets.map((target) => ({
+            ...target,
+            settings: {
+              ...settings,
+              values: {
+                ...settings.values,
+                shareToStory: false,
+                shareToFeed: true,
+              },
+            },
+          })),
+        };
+        yield* posts.create({
+          workspaceId,
+          actor,
+          value: { ...thread, intent: "draft" },
+        });
+        const invalidThread = yield* posts
+          .create({ workspaceId, actor, value: thread })
+          .pipe(Effect.flip);
+        expect(invalidThread).toMatchObject({
+          _tag: "ValidationError",
+          issues: expect.arrayContaining([
+            {
+              path: "targets[0].groupId",
+              message: "Threads aren't supported. Keep a single post",
+            },
+          ]),
+        });
+      }).pipe(Effect.provide(AppLayer))
+    );
+  });
+
   it("atomically creates a scheduled post, target, and idempotent publish job", async () => {
     const externalSubmissionId = `submission-${crypto.randomUUID()}`;
     const program = Effect.gen(function* () {
@@ -920,6 +1029,86 @@ describe("X publishing settings persistence", () => {
           })
           .pipe(Effect.flip);
         expect(rejected._tag).toBe("ValidationError");
+      }).pipe(Effect.provide(AppLayer))
+    );
+  });
+});
+
+describe("YouTube metadata", () => {
+  it("round trips disclosure and metadata and blocks unsupported restrictions at delivery", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const identity = yield* IdentityService;
+        const memberships = yield* MembershipService;
+        const posts = yield* PostService;
+        const connections = yield* makeConnectionRepository();
+        const resolved = yield* identity.resolve({
+          sub: `clerk_${crypto.randomUUID()}`,
+        });
+        const workspaceId = resolved.personalWorkspace!.id;
+        const member = Option.getOrThrow(
+          yield* memberships.resolve({ workspaceId, userId: resolved.user.id })
+        );
+        const actor = { memberId: member.memberId, role: member.role };
+        const connection = yield* connections.insert(
+          Connection.insert.make({
+            id: makeId(ConnectionId),
+            legacyConvexId: null,
+            workspaceId,
+            platform: "YOUTUBE",
+            profileId: crypto.randomUUID(),
+            username: "writer",
+            displayName: "Writer",
+            accessToken: "opaque",
+            refreshToken: null,
+            cipherVersion: "v1",
+            expiresAt: null,
+            metadata: {},
+          })
+        );
+        const groupId = makeId(PostGroupId);
+        const values = {
+          privacy: "UNLISTED" as const,
+          madeForKids: false,
+          containsSyntheticMedia: true,
+          ageRestriction: true,
+        };
+        const segment = {
+          text: "Description",
+          title: "Title",
+          tags: ["one", "two words"],
+          media: [],
+        };
+        const value = {
+          groups: [{ id: groupId, isDefault: true, segments: [segment] }],
+          targets: [
+            {
+              connectionId: connection.id,
+              groupId,
+              settings: { platform: "YOUTUBE" as const, values },
+              scheduledAt: null,
+            },
+          ],
+        };
+        const draft = yield* posts.create({ workspaceId, actor, value });
+        const read = yield* posts.get(workspaceId, draft.id);
+        expect(read.targets[0]?.settings.values).toEqual(values);
+        expect(read.groups[0]?.segments[0]).toMatchObject(segment);
+        const error = yield* posts
+          .create({
+            workspaceId,
+            actor,
+            value: { ...value, intent: "publish_now" },
+          })
+          .pipe(Effect.flip);
+        expect(error).toMatchObject({
+          _tag: "ValidationError",
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              message: expect.stringContaining("age restriction"),
+            }),
+          ]),
+        });
       }).pipe(Effect.provide(AppLayer))
     );
   });

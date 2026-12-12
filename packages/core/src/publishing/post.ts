@@ -333,6 +333,7 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
       privacy: z.enum(["PUBLIC", "PRIVATE", "UNLISTED"]),
       madeForKids: z.boolean(),
       ageRestriction: z.boolean().optional(),
+      containsSyntheticMedia: z.boolean().optional(),
     }),
   }),
   z.object({
@@ -407,6 +408,7 @@ export interface YouTubeSettings {
   privacy: "PUBLIC" | "PRIVATE" | "UNLISTED";
   madeForKids: boolean;
   ageRestriction?: boolean;
+  containsSyntheticMedia?: boolean;
 }
 
 export interface FacebookSettings {

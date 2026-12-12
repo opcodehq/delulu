@@ -6,6 +6,7 @@
 import {
   getAllCharacterLimits,
   getAllMediaRules,
+  supportsThread,
 } from "@delulu/connections/catalog";
 import type {
   FullPostType,
@@ -73,13 +74,13 @@ export const PLATFORM_IMAGE_LIMITS: Record<SocialType, number> = {
   [SocialTypes.TWITTER]: 4,
   [SocialTypes.LINKEDIN]: 4,
   [SocialTypes.FACEBOOK]: 10,
-  [SocialTypes.INSTAGRAM]: 10,
+  [SocialTypes.INSTAGRAM]: getAllMediaRules().INSTAGRAM?.maxImages ?? 20,
   [SocialTypes.PINTEREST]: getAllMediaRules().PINTEREST?.maxImages ?? 1,
   [SocialTypes.GOOGLE_BUSINESS]:
     getAllMediaRules().GOOGLE_BUSINESS?.maxImages ?? 1,
   [SocialTypes.TIKTOK]: 35,
   [SocialTypes.YOUTUBE]: 1, // Thumbnail only
-  [SocialTypes.THREADS]: 10,
+  [SocialTypes.THREADS]: getAllMediaRules().THREADS?.maxImages ?? 20,
   [SocialTypes.FARCASTER]: 2,
   [SocialTypes.BLUESKY]: 4,
   [SocialTypes.LENS]: 4,
@@ -93,7 +94,7 @@ export const PLATFORM_IMAGE_LIMITS: Record<SocialType, number> = {
 const PLATFORM_DISPLAY_NAMES: Record<SocialType, string> = {
   [SocialTypes.TIKTOK]: "TikTok",
   [SocialTypes.YOUTUBE]: "YouTube Shorts",
-  [SocialTypes.INSTAGRAM]: "Instagram Reels",
+  [SocialTypes.INSTAGRAM]: "Instagram",
   [SocialTypes.THREADS]: "Threads",
   [SocialTypes.TWITTER]: "X (Twitter)",
   [SocialTypes.LINKEDIN]: "LinkedIn",
@@ -171,43 +172,21 @@ export function shouldDefaultUseVideoLayout(
   );
 }
 
-/**
- * Determines if Default should use multi-post layout (threads)
- * True if ONLY multi-post platforms (Twitter, Threads) are in default
- */
 export function shouldDefaultUseMultiPostLayout(
   platformsInDefault: SocialType[]
 ): boolean {
-  if (platformsInDefault.length === 0) {
-    return false;
-  }
-
-  const multiPostPlatforms = [
-    SocialTypes.TWITTER,
-    SocialTypes.THREADS,
-  ] as const;
-
-  return platformsInDefault.every((platform) =>
-    (multiPostPlatforms as readonly SocialType[]).includes(platform)
+  return (
+    platformsInDefault.length > 0 && platformsInDefault.every(supportsThread)
   );
 }
 
-/**
- * Determines whether the active composer can safely create an ordered thread.
- * Platform-specific editors support threads directly. Shared content only does
- * when every destination still using it supports multiple ordered posts.
- */
 export function shouldUseMultiPostLayout(
   socialType: SocialType,
   platformsInDefault: SocialType[]
 ): boolean {
-  if (
-    socialType === SocialTypes.TWITTER ||
-    socialType === SocialTypes.THREADS
-  ) {
+  if (supportsThread(socialType)) {
     return true;
   }
-
   return (
     socialType === SocialTypes.DEFAULT &&
     shouldDefaultUseMultiPostLayout(platformsInDefault)
@@ -809,63 +788,6 @@ export function getDynamicMediaLimits(
     };
   }
 
-  // Instagram: Carousel (10 images) OR Reels (1 video)
-  if (socialType === SocialTypes.INSTAGRAM) {
-    if (state.videos > 0) {
-      // Reels mode - no more media allowed
-      return {
-        maxImages: 0,
-        maxVideos: 1,
-        remainingImages: 0,
-        remainingVideos: 0,
-        canAddImages: false,
-        canAddVideos: false,
-        canAddDocuments: false,
-        canMixTypes: false,
-        acceptedMimeTypes: [],
-        instruction: "Instagram Reels: 1 video only",
-        platformHint: "Reels mode",
-      };
-    }
-
-    if (state.images > 0) {
-      // Carousel mode - can add more images, no videos
-      const remaining = Math.max(0, 10 - state.images);
-      return {
-        maxImages: 10,
-        maxVideos: 0,
-        remainingImages: remaining,
-        remainingVideos: 0,
-        canAddImages: remaining > 0,
-        canAddVideos: false,
-        canAddDocuments: false,
-        canMixTypes: false,
-        acceptedMimeTypes: remaining > 0 ? ["image/*"] : [],
-        instruction:
-          remaining > 0
-            ? `Instagram Carousel: Add up to ${remaining} more ${remaining === 1 ? "image" : "images"}`
-            : "Instagram Carousel: Maximum 10 images reached",
-        platformHint: "Carousel mode",
-      };
-    }
-
-    // Empty state - allow either
-    return {
-      maxImages: 10,
-      maxVideos: 1,
-      remainingImages: 10,
-      remainingVideos: 1,
-      canAddImages: true,
-      canAddVideos: true,
-      canAddDocuments: false,
-      canMixTypes: false,
-      acceptedMimeTypes: ["image/*", "video/mp4", "video/quicktime"],
-      instruction:
-        "Instagram: Up to 10 images (Carousel) OR 1 video (Reels, 9:16 vertical)",
-      platformHint: "Choose format",
-    };
-  }
-
   // LinkedIn: Multiple images OR single video OR single document (can't mix)
   if (socialType === SocialTypes.LINKEDIN) {
     if (state.documents > 0) {
@@ -938,6 +860,31 @@ export function getDynamicMediaLimits(
       ],
       instruction: `${platformName}: Up to ${baseMaxImages} images, 1 video, or 1 document`,
       platformHint: "Choose format",
+    };
+  }
+
+  if (
+    socialType === SocialTypes.THREADS ||
+    socialType === SocialTypes.INSTAGRAM
+  ) {
+    const formats =
+      socialType === SocialTypes.INSTAGRAM
+        ? ["image/jpeg", "video/mp4", "video/quicktime"]
+        : ["image/*", "video/*"];
+    const remaining = Math.max(0, baseMaxImages - state.totalCount);
+    const canAdd = remaining > 0 && state.documents === 0;
+    return {
+      maxImages: baseMaxImages,
+      maxVideos: baseMaxImages,
+      remainingImages: remaining,
+      remainingVideos: remaining,
+      canAddImages: canAdd,
+      canAddVideos: canAdd,
+      canAddDocuments: false,
+      canMixTypes: true,
+      acceptedMimeTypes: canAdd ? formats : [],
+      instruction: `${platformName}: ${remaining} media slots remaining`,
+      platformHint: "Image and video carousel",
     };
   }
 
