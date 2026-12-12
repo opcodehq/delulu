@@ -57,6 +57,7 @@ test("an empty agency list supports creation and a saved brand preview", async (
         logoUrl: null,
         darkLogoUrl: null,
         supportUrl: null,
+        supportEmail: null,
         privacyUrl: null,
         termsUrl: null,
       },
@@ -232,6 +233,21 @@ test("an administrator enables approved branding and unsafe URLs preserve unsave
   await expect(
     page.getByLabel("Enable branded appearance and public welcome page")
   ).toBeChecked();
+
+  const supportEmail = page.getByLabel("Support email", { exact: true });
+  await supportEmail.clear();
+  await page.getByRole("button", { name: "Save brand", exact: true }).click();
+  await expect(
+    page.getByText("Saved revision 3", { exact: true })
+  ).toBeVisible();
+  const lastWrite = await page.evaluate(() =>
+    window.fixtureConfig?.agencyWrites?.at(-1)
+  );
+  expect(lastWrite).toMatchObject({
+    method: "PATCH",
+    body: { expectedRevision: 2, supportEmail: null },
+  });
+  await expect(supportEmail).toHaveValue("");
 });
 
 test("agency input survives workspace bootstrap without duplicate agency reads", async ({
