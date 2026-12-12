@@ -15,6 +15,11 @@ export {
 export * from "./errors";
 export { connectFacebookPage } from "./platforms/facebook/auth";
 export {
+  connectGoogleBusinessLocation,
+  type GoogleBusinessLocation,
+  listStoredGoogleBusinessLocations,
+} from "./platforms/google-business/locations";
+export {
   connectLinkedInTarget,
   discoverLinkedInOrganizations,
   type LinkedInTarget,

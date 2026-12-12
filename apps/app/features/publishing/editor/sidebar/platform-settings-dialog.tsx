@@ -7,6 +7,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@delulu/design-system/components/ui/dialog";
+import { GoogleBusinessSettingsDisplay } from "@/features/publishing/editor/sidebar/google-business-settings";
 import { InstagramSettingsDisplay } from "@/features/publishing/editor/sidebar/instagram-settings";
 import { PinterestSettingsDisplay } from "@/features/publishing/editor/sidebar/pinterest-settings";
 import { TikTokSettingsDisplay } from "@/features/publishing/editor/sidebar/tiktok-settings";
@@ -47,6 +48,8 @@ export function PlatformSettingsDialog({
         return <YouTubeSettingsDisplay providerId={socialId} />;
       case "PINTEREST":
         return <PinterestSettingsDisplay providerId={socialId} />;
+      case "GOOGLE_BUSINESS":
+        return <GoogleBusinessSettingsDisplay providerId={socialId} />;
       default:
         return (
           <div className="py-8 text-center text-muted-foreground text-sm">

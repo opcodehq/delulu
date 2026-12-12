@@ -82,6 +82,36 @@ const ERROR_MESSAGES = {
     description:
       "You need to create a YouTube channel first. Please visit YouTube.com to create a channel, then try connecting again.",
   },
+  google_business_auth_failed: {
+    title: "Google Business Profile Connection Failed",
+    description:
+      "Google did not authorize the connection. Please try again and approve the requested access.",
+  },
+  google_business_insufficient_permissions: {
+    title: "Business Profile Access Required",
+    description:
+      "Allow managing your Business Profile listings so we can publish posts to your locations.",
+  },
+  google_business_offline_access_missing: {
+    title: "Reconnect Google Business Profile",
+    description:
+      "Google did not grant ongoing access, which scheduled posts need. Please connect again and approve access.",
+  },
+  google_business_api_unavailable: {
+    title: "Business Profile API Unavailable",
+    description:
+      "Google is not accepting Business Profile requests from this app right now. Please try again later.",
+  },
+  google_business_locations_failed: {
+    title: "Locations Unavailable",
+    description:
+      "We could not load your Business Profile locations. Please try connecting again.",
+  },
+  google_business_no_locations: {
+    title: "No Business Locations Found",
+    description:
+      "This Google account does not manage any Business Profile locations. Connect with an account that owns or manages one.",
+  },
   internal_error: {
     title: "Internal Error",
     description: "An unexpected error occurred. Please try again later.",

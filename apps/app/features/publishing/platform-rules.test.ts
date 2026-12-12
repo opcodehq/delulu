@@ -2,6 +2,7 @@ import { SocialTypes } from "@delulu/core/publishing/post";
 import { describe, expect, it } from "vitest";
 import {
   getDynamicMediaLimits,
+  PLATFORM_CHARACTER_LIMITS,
   shouldDefaultUseVideoLayout,
   shouldUseMultiPostLayout,
 } from "@/features/publishing/platform-rules";
@@ -57,6 +58,29 @@ describe("Pinterest image Pin media", () => {
       canAddVideos: false,
       remainingImages: 0,
     });
+  });
+});
+
+describe("Google Business Profile photo media", () => {
+  it("offers one JPG or PNG photo and no video", () => {
+    expect(
+      getDynamicMediaLimits(SocialTypes.GOOGLE_BUSINESS, [])
+    ).toMatchObject({
+      maxImages: 1,
+      maxVideos: 0,
+      canAddImages: true,
+      canAddVideos: false,
+      acceptedMimeTypes: ["image/jpeg", "image/png"],
+    });
+    expect(
+      getDynamicMediaLimits(SocialTypes.GOOGLE_BUSINESS, [
+        { mediaType: "IMAGE" },
+      ])
+    ).toMatchObject({ canAddImages: false, remainingImages: 0 });
+    expect(PLATFORM_CHARACTER_LIMITS[SocialTypes.GOOGLE_BUSINESS]).toBe(1500);
+    expect(shouldUseMultiPostLayout(SocialTypes.GOOGLE_BUSINESS, [])).toBe(
+      false
+    );
   });
 });
 

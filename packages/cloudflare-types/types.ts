@@ -44,6 +44,7 @@ export interface CloudflareEnv {
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
   YOUTUBE_CALLBACK_URL: string;
+  GOOGLE_BUSINESS_CALLBACK_URL: string;
   THREADS_CLIENT_ID: string;
   THREADS_CLIENT_SECRET: string;
   THREADS_CALLBACK_URL: string;

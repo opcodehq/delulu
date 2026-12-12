@@ -19,6 +19,10 @@ import {
   type WorkspaceId,
   type WorkspaceRole,
 } from "@delulu/core";
+import {
+  GoogleBusinessTargetValues,
+  validateGoogleBusinessContent,
+} from "@delulu/core/publishing/google-business";
 import { PinterestTargetValues } from "@delulu/core/publishing/pinterest";
 import { validateTwitterContent } from "@delulu/core/publishing/twitter";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
@@ -42,24 +46,58 @@ const decodePlatformSettings = Schema.decodeUnknownSync(PlatformSettings);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const isValidPinterestValue = Object.fromEntries(
-  Object.entries(PinterestTargetValues.fields).map(([key, field]) => [
-    key,
-    Schema.is(Schema.Struct({ [key]: field })),
-  ])
-);
-// Older Pinterest targets stored free-text board names. Drop values the
-// publisher cannot use so the user reselects them; writes stay strict.
-const viewablePinterestValues = (values: Record<string, unknown>) => {
-  const isValid = (key: string) =>
-    isValidPinterestValue[key]?.({ [key]: values[key] }) === true;
+/** Per-field validity so one bad stored value cannot hide the whole post. */
+const fieldValidators = (
+  fields: Readonly<Record<string, Schema.Top>>
+): Readonly<Record<string, (values: Record<string, unknown>) => boolean>> =>
+  Object.fromEntries(
+    Object.entries(fields).map(([key, field]) => {
+      const is = Schema.is(Schema.Struct({ [key]: field }) as never);
+      return [
+        key,
+        (values: Record<string, unknown>) => is({ [key]: values[key] }),
+      ];
+    })
+  );
+
+/**
+ * Platforms whose stored values are dropped field-by-field when invalid so the
+ * user re-enters them; write and publish validation stay strict. Older
+ * Pinterest targets stored free-text board names.
+ */
+const viewableFieldRules: Partial<
+  Record<
+    string,
+    {
+      readonly isValid: ReturnType<typeof fieldValidators>;
+      readonly dependsOn?: Readonly<Record<string, string>>;
+    }
+  >
+> = {
+  PINTEREST: {
+    isValid: fieldValidators(PinterestTargetValues.fields),
+    // A section belongs to the board being replaced.
+    dependsOn: { boardSectionId: "boardId" },
+  },
+  GOOGLE_BUSINESS: {
+    isValid: fieldValidators(GoogleBusinessTargetValues.fields),
+  },
+};
+
+const viewableValues = (
+  platform: string,
+  values: Record<string, unknown>
+): Record<string, unknown> => {
+  const rules = viewableFieldRules[platform];
+  if (!rules) {
+    return values;
+  }
+  const isValid = (key: string) => rules.isValid[key]?.(values) === true;
   return Object.fromEntries(
-    Object.entries(values).filter(
-      ([key]) =>
-        isValid(key) &&
-        // A section belongs to the board being replaced.
-        (key !== "boardSectionId" || isValid("boardId"))
-    )
+    Object.entries(values).filter(([key]) => {
+      const parent = rules.dependsOn?.[key];
+      return isValid(key) && (parent === undefined || isValid(parent));
+    })
   );
 };
 
@@ -82,9 +120,7 @@ export const decodePostTargetSettingsForView = (
       ...value,
       values: {
         ...definition.settings.defaults,
-        ...(value.platform === "PINTEREST"
-          ? viewablePinterestValues(values)
-          : values),
+        ...viewableValues(value.platform, values),
       },
     });
   }
@@ -442,6 +478,20 @@ export class PostService extends Context.Service<
               message:
                 "Select a Pinterest board before scheduling or publishing",
             });
+          }
+          if (
+            target.settings.platform === "GOOGLE_BUSINESS" &&
+            value.intent !== "draft"
+          ) {
+            const segments =
+              value.groups.find((group) => group.id === target.groupId)
+                ?.segments ?? [];
+            for (const message of validateGoogleBusinessContent(
+              target.settings.values,
+              segments
+            )) {
+              issues.push({ path: `targets[${index}].settings`, message });
+            }
           }
           if (
             target.settings.platform === "TWITTER" &&

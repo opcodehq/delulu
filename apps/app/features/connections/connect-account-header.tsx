@@ -38,11 +38,17 @@ const ALL_SOCIAL_PLATFORMS: SupportedSocialPlatform[] = [
   // 'PINTEREST',
   // 'FARCASTER',
   "YOUTUBE",
+  "GOOGLE_BUSINESS",
 ];
 
 function useSocialPlatforms() {
   const twitterEnabled = useFeatureFlag("twitter");
-  return ALL_SOCIAL_PLATFORMS.filter((p) => p !== "TWITTER" || twitterEnabled);
+  const googleBusinessEnabled = useFeatureFlag("googleBusiness");
+  return ALL_SOCIAL_PLATFORMS.filter(
+    (p) =>
+      (p !== "TWITTER" || twitterEnabled) &&
+      (p !== "GOOGLE_BUSINESS" || googleBusinessEnabled)
+  );
 }
 
 function ConnectPlatformButton({
