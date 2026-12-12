@@ -31,6 +31,7 @@ import { PublicBrandPreview } from "@/testing/browser/brand-preview";
 import { ControlPreview } from "@/testing/browser/control-preview";
 import { DmPreview } from "@/testing/browser/dm-preview";
 import { installFixtures, pending, requests } from "@/testing/browser/fixtures";
+import { MetaPreview } from "@/testing/browser/meta-preview";
 import { navigate, usePathname } from "@/testing/browser/navigation";
 import { TwitterEditorFixture } from "@/testing/browser/twitter-preview";
 
@@ -77,7 +78,9 @@ function App() {
         }}
         searchParams={location.search}
       >
-        {route.startsWith("/b/") ? (
+        {route === "/__meta" ? (
+          <MetaPreview />
+        ) : route.startsWith("/b/") ? (
           <PublicBrandPreview key={route} slug={route.slice(3)} />
         ) : route.startsWith("/share/") ? (
           <SharedPostPage token={route.slice("/share/".length)} />

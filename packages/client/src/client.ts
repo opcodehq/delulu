@@ -46,15 +46,8 @@ const tokenError = (cause: unknown) =>
     ? cause
     : new Error("Failed to get an API access token", { cause });
 
-/**
- * Create the contract-derived Effect client. Token lookup happens for every
- * request so refreshable browser, CLI, and MCP credentials never go stale.
- */
-export const createApiClient = ({
-  baseUrl,
-  getToken,
-}: ApiClientConfig): ApiClient => {
-  const AuthenticationClient = HttpApiMiddleware.layerClient(
+export const authenticationClient = (getToken: ApiClientConfig["getToken"]) =>
+  HttpApiMiddleware.layerClient(
     Authentication,
     Effect.fn("Authentication.client")(function* ({ next, request }) {
       const token = yield* Effect.tryPromise({
@@ -66,9 +59,17 @@ export const createApiClient = ({
     })
   );
 
+/**
+ * Create the contract-derived Effect client. Token lookup happens for every
+ * request so refreshable browser, CLI, and MCP credentials never go stale.
+ */
+export const createApiClient = ({
+  baseUrl,
+  getToken,
+}: ApiClientConfig): ApiClient => {
   return Effect.runSync(
     HttpApiClient.make(Api, { baseUrl }).pipe(
-      Effect.provide(AuthenticationClient),
+      Effect.provide(authenticationClient(getToken)),
       Effect.provide(FetchHttpClient.layer)
     )
   );
