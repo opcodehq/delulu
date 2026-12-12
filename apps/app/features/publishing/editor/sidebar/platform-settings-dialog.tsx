@@ -14,6 +14,7 @@ import { TikTokSettingsDisplay } from "@/features/publishing/editor/sidebar/tikt
 import { YouTubeSettingsDisplay } from "@/features/publishing/editor/sidebar/youtube-settings";
 import { usePost } from "@/features/publishing/store";
 import { FacebookSettingsDisplay } from "./facebook-settings";
+import { LinkedInSettingsDisplay } from "./linkedin-settings";
 
 interface PlatformSettingsDialogProps {
   platform: SocialType;
@@ -46,6 +47,8 @@ export function PlatformSettingsDialog({
         return (
           <TikTokSettingsDisplay hasVideo={hasVideo} providerId={socialId} />
         );
+      case "LINKEDIN":
+        return <LinkedInSettingsDisplay providerId={socialId} />;
       case "INSTAGRAM":
         return (
           <InstagramSettingsDisplay isReel={isReel} providerId={socialId} />

@@ -141,3 +141,21 @@ describe.each([
     });
   });
 });
+
+it("allows twenty LinkedIn images without mixing in a video or document", () => {
+  const images = Array.from({ length: 20 }, () => ({
+    mediaType: "IMAGE" as const,
+  }));
+  expect(
+    getDynamicMediaLimits(SocialTypes.LINKEDIN, images.slice(1))
+  ).toMatchObject({
+    canAddImages: true,
+    remainingImages: 1,
+    canAddVideos: false,
+    canAddDocuments: false,
+  });
+  expect(getDynamicMediaLimits(SocialTypes.LINKEDIN, images)).toMatchObject({
+    canAddImages: false,
+    remainingImages: 0,
+  });
+});

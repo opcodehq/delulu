@@ -83,23 +83,30 @@ const samplePost = (workspaceId: string) => ({
   ],
   targets: [],
 });
-const revisionPost = (status: "scheduled" | "published", pinterest = false) => {
+const revisionPost = (
+  status: "scheduled" | "published",
+  platform?: "PINTEREST" | "LINKEDIN"
+) => {
   const groupId = "post_group_123456789012";
   const target = {
     id: "post_target_123456789012",
     revisionId: "post_revision_000000000002",
-    connectionId: "connection_x",
+    connectionId:
+      platform === "LINKEDIN" ? "connection_linkedin" : "connection_x",
     groupId,
-    settings: pinterest
-      ? {
-          platform: "PINTEREST",
-          values: {
-            boardId: "222",
-            boardSectionId: "333",
-            destinationLink: "https://shop.example.test/vase",
-          },
-        }
-      : { platform: "TWITTER", values: { replyRestriction: "everyone" } },
+    settings:
+      platform === "LINKEDIN"
+        ? { platform, values: { visibility: "CONNECTIONS" } }
+        : platform === "PINTEREST"
+          ? {
+              platform: "PINTEREST",
+              values: {
+                boardId: "222",
+                boardSectionId: "333",
+                destinationLink: "https://shop.example.test/vase",
+              },
+            }
+          : { platform: "TWITTER", values: { replyRestriction: "everyone" } },
     scheduledAt: "2026-10-09T12:00:00.000Z",
     status: status === "published" ? "published" : "pending",
     attempts: status === "published" ? 1 : 0,
@@ -120,7 +127,19 @@ const revisionPost = (status: "scheduled" | "published", pinterest = false) => {
       {
         id: groupId,
         isDefault: true,
-        segments: [{ text: "New draft caption", media: [] }],
+        segments: [
+          {
+            text: "New draft caption",
+            ...(platform === "LINKEDIN"
+              ? {
+                  title: "Quarterly results",
+                  media: [
+                    { id: "media_deck12345678", altText: "Report cover" },
+                  ],
+                }
+              : { media: [] }),
+          },
+        ],
       },
     ],
     selectedGroups: [
@@ -299,6 +318,7 @@ export interface FixtureConfig
     CancellationFixtureConfig {
   facebookPage?: boolean;
   pinterestPost?: boolean;
+  linkedinPost?: "member" | "organization";
   revisionPost?: "scheduled" | "published";
   revisionWrites?: unknown[];
   pendingReview?: boolean;
@@ -369,7 +389,14 @@ export function installFixtures() {
   const agencies = config.agencies ?? [];
   const creationKeys = new Map<string, AgencyView>();
   let selectedPost = config.revisionPost
-    ? revisionPost(config.revisionPost, config.pinterestPost)
+    ? revisionPost(
+        config.revisionPost,
+        config.pinterestPost
+          ? "PINTEREST"
+          : config.linkedinPost
+            ? "LINKEDIN"
+            : undefined
+      )
     : null;
   let selectedReview = {
     id: "post_review_123456789012",
@@ -481,6 +508,26 @@ export function installFixtures() {
       if (status === 501) {
         unhandled.push(`${method} ${url.pathname}`);
       }
+    } else if (
+      config.linkedinPost &&
+      method === "GET" &&
+      url.pathname === "/v1/workspaces/workspace_a/media/media_deck12345678"
+    ) {
+      body = {
+        id: "media_deck12345678",
+        bucketKey: "sealed/report.pdf",
+        url: "/report.pdf",
+        mediaType: "document",
+        mimeType: "application/pdf",
+        sizeBytes: "2048",
+        width: null,
+        height: null,
+        durationSeconds: null,
+        thumbnails: [],
+        altText: null,
+        status: "ready",
+        createdAt: now,
+      };
     } else if (mediaUploadResponse) {
       body = mediaUploadResponse.body;
       status = mediaUploadResponse.status;
@@ -1022,13 +1069,19 @@ export function installFixtures() {
                 username: "examplepage",
               },
             ]
-          : config.pinterestPost
-            ? fixtureConnections.map((connection) =>
-                connection.id === "connection_x"
-                  ? { ...connection, platform: "PINTEREST" }
-                  : connection
+          : config.linkedinPost
+            ? fixtureConnections.map((account) =>
+                account.platform === "LINKEDIN"
+                  ? { ...account, accountType: config.linkedinPost }
+                  : account
               )
-            : fixtureConnections
+            : config.pinterestPost
+              ? fixtureConnections.map((connection) =>
+                  connection.id === "connection_x"
+                    ? { ...connection, platform: "PINTEREST" }
+                    : connection
+                )
+              : fixtureConnections
       );
     } else if (listEndpoint.test(url.pathname)) {
       body = list();

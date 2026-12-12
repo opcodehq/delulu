@@ -10,9 +10,6 @@ export const LINKEDIN_VERSION = "202607";
 /** Character limit for LinkedIn commentary — the LINKEDIN slice of platform-rules. */
 export const CHARACTER_LIMIT = 3000;
 
-/** Max images per multi-image post (carousel). */
-export const MAX_IMAGES = 4;
-
 /** Document upload ceiling (100MB) — from the prior provider's guard. */
 export const MAX_DOCUMENT_BYTES = 100 * 1024 * 1024;
 
