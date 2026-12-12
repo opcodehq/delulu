@@ -245,3 +245,87 @@ it.each([
   });
   expect(fetcher).not.toHaveBeenCalled();
 });
+
+it("sends authored metadata, visibility and disclosures without adding Shorts or a category", async () => {
+  const ctx = context();
+  ctx.content.providerSettings = {
+    type: "YOUTUBE",
+    socialProviderId: "youtube",
+    settings: {
+      privacy: "UNLISTED",
+      madeForKids: true,
+      containsSyntheticMedia: true,
+    },
+  };
+  ctx.content.content[0].tags = ["two words", "tag"];
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ access_token: "access" }))
+    .mockResolvedValueOnce(
+      new Response("v", {
+        status: 206,
+        headers: { "content-range": "bytes 0-0/5" },
+      })
+    )
+    .mockResolvedValueOnce(
+      new Response(null, {
+        headers: { location: "https://www.googleapis.com/upload/session" },
+      })
+    )
+    .mockResolvedValueOnce(Response.json({ id: "confirmed" }));
+  vi.stubGlobal("fetch", fetcher);
+  const result = await run(ctx);
+  expect(JSON.parse(fetcher.mock.calls[2][1].body)).toEqual({
+    snippet: {
+      title: "Title",
+      description: "Caption",
+      tags: ["two words", "tag"],
+    },
+    status: {
+      privacyStatus: "unlisted",
+      selfDeclaredMadeForKids: true,
+      containsSyntheticMedia: true,
+    },
+  });
+  expect(result.platformPostUrl).toBe(
+    "https://www.youtube.com/watch?v=confirmed"
+  );
+});
+
+it.each([
+  "age restriction",
+  "extra segment",
+  "extra media",
+  "invalid title",
+  "overlong tags",
+])("blocks %s before a new upload", async (reason) => {
+  const ctx = context();
+  const segment = ctx.content.content[0];
+  if (reason === "age restriction") {
+    ctx.content.providerSettings = {
+      type: "YOUTUBE",
+      socialProviderId: "youtube",
+      settings: {
+        privacy: "PRIVATE",
+        madeForKids: false,
+        ageRestriction: true,
+      },
+    };
+  }
+  if (reason === "extra segment") {
+    ctx.content.content.push(segment);
+  }
+  if (reason === "extra media") {
+    segment.media.push(segment.media[0]);
+  }
+  if (reason === "invalid title") {
+    segment.title = "<hidden>";
+  }
+  if (reason === "overlong tags") {
+    segment.tags = ["a".repeat(494), "two b"];
+  }
+  const fetcher = vi.fn().mockRejectedValue(new Error("unexpected"));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(run(ctx)).rejects.toMatchObject({ code: "INVALID_MEDIA" });
+  expect(fetcher).not.toHaveBeenCalled();
+});

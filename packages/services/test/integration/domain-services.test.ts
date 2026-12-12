@@ -924,3 +924,83 @@ describe("X publishing settings persistence", () => {
     );
   });
 });
+
+describe("YouTube metadata", () => {
+  it("round trips disclosure and metadata and blocks unsupported restrictions at delivery", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const identity = yield* IdentityService;
+        const memberships = yield* MembershipService;
+        const posts = yield* PostService;
+        const connections = yield* makeConnectionRepository();
+        const resolved = yield* identity.resolve({
+          sub: `clerk_${crypto.randomUUID()}`,
+        });
+        const workspaceId = resolved.personalWorkspace!.id;
+        const member = Option.getOrThrow(
+          yield* memberships.resolve({ workspaceId, userId: resolved.user.id })
+        );
+        const actor = { memberId: member.memberId, role: member.role };
+        const connection = yield* connections.insert(
+          Connection.insert.make({
+            id: makeId(ConnectionId),
+            legacyConvexId: null,
+            workspaceId,
+            platform: "YOUTUBE",
+            profileId: crypto.randomUUID(),
+            username: "writer",
+            displayName: "Writer",
+            accessToken: "opaque",
+            refreshToken: null,
+            cipherVersion: "v1",
+            expiresAt: null,
+            metadata: {},
+          })
+        );
+        const groupId = makeId(PostGroupId);
+        const values = {
+          privacy: "UNLISTED" as const,
+          madeForKids: false,
+          containsSyntheticMedia: true,
+          ageRestriction: true,
+        };
+        const segment = {
+          text: "Description",
+          title: "Title",
+          tags: ["one", "two words"],
+          media: [],
+        };
+        const value = {
+          groups: [{ id: groupId, isDefault: true, segments: [segment] }],
+          targets: [
+            {
+              connectionId: connection.id,
+              groupId,
+              settings: { platform: "YOUTUBE" as const, values },
+              scheduledAt: null,
+            },
+          ],
+        };
+        const draft = yield* posts.create({ workspaceId, actor, value });
+        const read = yield* posts.get(workspaceId, draft.id);
+        expect(read.targets[0]?.settings.values).toEqual(values);
+        expect(read.groups[0]?.segments[0]).toMatchObject(segment);
+        const error = yield* posts
+          .create({
+            workspaceId,
+            actor,
+            value: { ...value, intent: "publish_now" },
+          })
+          .pipe(Effect.flip);
+        expect(error).toMatchObject({
+          _tag: "ValidationError",
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              message: expect.stringContaining("age restriction"),
+            }),
+          ]),
+        });
+      }).pipe(Effect.provide(AppLayer))
+    );
+  });
+});
