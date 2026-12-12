@@ -17,6 +17,11 @@ export { blueskyMetadata } from "./platforms/bluesky/constants";
 export { blueskySignedState } from "./platforms/bluesky/oauth";
 export { connectFacebookPage } from "./platforms/facebook/auth";
 export {
+  connectFacebookTarget,
+  type FacebookPageChoice,
+  listStoredFacebookPages,
+} from "./platforms/facebook/pages";
+export {
   type SignerCredentials,
   verifyFarcasterSigner,
 } from "./platforms/farcaster/auth";

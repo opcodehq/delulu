@@ -2,6 +2,7 @@
 
 import { lazy, Suspense } from "react";
 import ExtensionAuthSuccessPage from "@/app/extension-auth-success/page";
+import { FacebookPageSelect } from "@/app/facebook-page-select/facebook-page-select";
 import { GoogleBusinessLocationSelect } from "@/app/google-business-location-select/google-business-location-select";
 import { LinkedInAccountSelect } from "@/app/linkedin-account-select/linkedin-account-select";
 import "@/app/styles.css";
@@ -82,6 +83,8 @@ function App() {
           <SharedPostPage token={route.slice("/share/".length)} />
         ) : route === "/google-business-location-select" ? (
           <GoogleBusinessLocationSelect />
+        ) : route === "/facebook-page-select" ? (
+          <FacebookPageSelect />
         ) : route === "/linkedin-account-select" ? (
           <LinkedInAccountSelect />
         ) : route === "/extension-auth-success" ? (

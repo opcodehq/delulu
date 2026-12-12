@@ -7,13 +7,16 @@ import {
   type ConnectionUpsertResult,
   callbackRedirect,
   connectFacebookPage,
+  connectFacebookTarget,
   connectGoogleBusinessLocation,
   connectLinkedInTarget,
   ensureFreshToken,
+  type FacebookPageChoice,
   type GoogleBusinessLocation,
   getConnection,
   isConnectionError,
   type LinkedInTarget,
+  listStoredFacebookPages,
   listStoredGoogleBusinessLocations,
   listStoredLinkedInTargets,
   networkError,
@@ -511,6 +514,13 @@ export class ConnectionsService extends Context.Service<
         },
       ConflictError
     >;
+    readonly listFacebookPages: (input: {
+      state: string;
+      selectionId: string;
+    }) => Effect.Effect<readonly FacebookPageChoice[], ConflictError>;
+    readonly completeFacebookPage: (
+      input: DestinationSelectionInput
+    ) => Effect.Effect<DestinationSelectionResult, ConflictError>;
     readonly listLinkedInTargets: (input: {
       readonly state: string;
       readonly selectionId: string;
@@ -1284,10 +1294,13 @@ export class ConnectionsService extends Context.Service<
         readonly list: (input: {
           readonly cipher: TokenCipher["Service"];
           readonly userId: string;
+          readonly state: string;
           readonly selectionId: string;
           readonly temporaryStore: typeof temporaryStore;
         }) => Promise<readonly Target[]>;
-        readonly connect: typeof connectLinkedInTarget;
+        readonly connect: (
+          input: Parameters<typeof connectLinkedInTarget>[0] & { state: string }
+        ) => ReturnType<typeof connectLinkedInTarget>;
         readonly expired: string;
         readonly failed: string;
       }) => ({
@@ -1299,6 +1312,7 @@ export class ConnectionsService extends Context.Service<
                 options.list({
                   cipher,
                   userId: verified.principal,
+                  state: input.state,
                   selectionId: input.selectionId,
                   temporaryStore,
                 }),
@@ -1318,6 +1332,7 @@ export class ConnectionsService extends Context.Service<
                 options.connect({
                   cipher,
                   userId: verified.principal,
+                  state: input.state,
                   selectionId: input.selectionId,
                   targetId: input.targetId,
                   temporaryStore,
@@ -1343,6 +1358,13 @@ export class ConnectionsService extends Context.Service<
             };
           }
         ),
+      });
+      const facebook = destinationSelection({
+        name: "FacebookPage",
+        list: listStoredFacebookPages,
+        connect: connectFacebookTarget,
+        expired: "Facebook Page selection expired",
+        failed: "Facebook Page connection failed",
       });
       const linkedIn = destinationSelection({
         name: "LinkedIn",
@@ -1370,6 +1392,8 @@ export class ConnectionsService extends Context.Service<
         confirmTransfer,
         confirmOAuthTransfer,
         completeFacebook,
+        listFacebookPages: facebook.list,
+        completeFacebookPage: facebook.complete,
         listLinkedInTargets: linkedIn.list,
         completeLinkedIn: linkedIn.complete,
         listGoogleBusinessLocations: googleBusiness.list,

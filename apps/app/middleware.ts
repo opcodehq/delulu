@@ -40,6 +40,7 @@ const agentConnectionRoute = createRouteMatcher([
 const oauthConsentRoute = createRouteMatcher(["/oauth/consent(.*)"]);
 const connectionResultRoute = createRouteMatcher(["/connection-result(.*)"]);
 const destinationSelectionRoute = createRouteMatcher([
+  "/facebook-page-select",
   "/linkedin-account-select",
   "/google-business-location-select",
 ]);

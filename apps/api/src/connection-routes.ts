@@ -186,6 +186,13 @@ export const ConnectionRoutes = HttpRouter.use((router) =>
         );
       });
     yield* destinationSelectionRoutes({
+      path: "facebook-page",
+      label: "Facebook Page",
+      expired: "Facebook Page selection expired",
+      list: connections.listFacebookPages,
+      complete: connections.completeFacebookPage,
+    });
+    yield* destinationSelectionRoutes({
       path: "linkedin",
       label: "LinkedIn",
       expired: "LinkedIn account selection expired",

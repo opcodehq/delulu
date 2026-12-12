@@ -510,3 +510,134 @@ it.each([
     request.mockRestore();
   }
 });
+
+it("binds encrypted Facebook Page choices to the verified attempt and connects only the selected identity", async () => {
+  const pageId = String(Date.now());
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async () => {
+      throw new Error("unexpected request");
+    })
+    .mockResolvedValueOnce(Response.json({ access_token: "short" }))
+    .mockResolvedValueOnce(Response.json({ access_token: "long-token" }))
+    .mockResolvedValueOnce(
+      Response.json({
+        data: [
+          {
+            id: "54321",
+            name: "Reports only",
+            tasks: ["ANALYZE"],
+            access_token: "other",
+          },
+        ],
+        paging: {
+          next: "https://other.example/",
+          cursors: { after: "next-cursor" },
+        },
+      })
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        data: [
+          {
+            id: pageId,
+            name: "Test Store",
+            tasks: ["CREATE_CONTENT", "ANALYZE"],
+            access_token: "page-secret",
+          },
+        ],
+      })
+    );
+  try {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const user = yield* (yield* IdentityService).resolve({
+          sub: crypto.randomUUID(),
+        });
+        const workspaceId = user.personalWorkspace!.id;
+        const connections = yield* ConnectionsService;
+        const mint = (insights: boolean) =>
+          connections.mint(
+            workspaceId,
+            "FACEBOOK",
+            { userId: user.user.id, credential: "session", scopes: "full" },
+            insights,
+            "cli"
+          );
+        const first = new URL((yield* mint(true)).url);
+        const second = new URL((yield* mint(false)).url);
+        expect(first.searchParams.get("scope")?.split(",")).toEqual(
+          expect.arrayContaining(["pages_read_engagement", "read_insights"])
+        );
+        expect(second.searchParams.get("scope")).not.toContain("read_insights");
+        const state = first.searchParams.get("state")!;
+        const { response } = yield* connections.handleCallback({
+          platform: "facebook",
+          state,
+          code: "private-code",
+          error: null,
+          errorReason: null,
+        });
+        const redirect = new URL(response.headers.get("location")!);
+        expect(redirect.pathname).toBe("/facebook-page-select");
+        expect(redirect.href).not.toContain("private-code");
+        expect(
+          request.mock.calls.every(
+            ([url, init]) =>
+              new URL(String(url)).origin === "https://graph.facebook.com" &&
+              init?.redirect === "error"
+          )
+        ).toBe(true);
+        expect(String(request.mock.calls[3]?.[0])).toContain(
+          "after=next-cursor"
+        );
+        expect(String(request.mock.calls[3]?.[0])).not.toContain("long-token");
+        const selectionId = redirect.searchParams.get("selection")!;
+        const input = { selectionId, state };
+        const choices = yield* connections.listFacebookPages(input);
+        expect(choices).toEqual([
+          {
+            id: "54321",
+            name: "Reports only",
+            canPublish: false,
+            canAnalyze: true,
+          },
+          {
+            id: pageId,
+            name: "Test Store",
+            canPublish: true,
+            canAnalyze: true,
+          },
+        ]);
+        const complete = (targetId: string, signed = state) =>
+          connections.completeFacebookPage({
+            state: signed,
+            selectionId,
+            targetId,
+          });
+        expect(
+          yield* Effect.result(
+            complete(pageId, second.searchParams.get("state")!)
+          )
+        ).toMatchObject({ _tag: "Failure" });
+        expect(yield* Effect.result(complete("54321"))).toMatchObject({
+          _tag: "Failure",
+        });
+        expect(yield* complete(pageId)).toMatchObject({
+          profileId: pageId,
+          name: "Test Store",
+          client: "cli",
+          status: "created",
+        });
+        expect(yield* Effect.result(complete(pageId))).toMatchObject({
+          _tag: "Failure",
+        });
+        expect(
+          (yield* connections.list(workspaceId, 10, 0)).data
+        ).toMatchObject([{ platform: "FACEBOOK", profileId: pageId }]);
+      }).pipe(Effect.provide(makeLayer()))
+    );
+  } finally {
+    request.mockRestore();
+  }
+});

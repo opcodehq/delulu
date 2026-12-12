@@ -909,6 +909,39 @@ export function installFixtures() {
           resource: "connection",
         });
       }
+      912;
+    } else if (
+      url.pathname === "/v1/connections/facebook-page/targets" &&
+      method === "GET"
+    ) {
+      body = {
+        targets: [
+          { id: "101", name: "Read only", canPublish: false, canAnalyze: true },
+          { id: "102", name: "Cafe", canPublish: true, canAnalyze: false },
+          { id: "103", name: "Bakery", canPublish: true, canAnalyze: true },
+        ],
+      };
+    } else if (
+      url.pathname === "/v1/connections/facebook-page/complete" &&
+      method === "POST"
+    ) {
+      const payload = jsonBody(init?.body);
+      if (
+        payload.selectionId === "test" &&
+        payload.state === "signed" &&
+        payload.targetId === "103" &&
+        Object.keys(payload).length === 3
+      ) {
+        body = {
+          status: "created",
+          name: "Bakery",
+          profileId: "103",
+          returnTarget: "onboarding-connect",
+        };
+      } else {
+        status = 400;
+        body = { error: { message: "Invalid Facebook destination" } };
+      }
     } else if (method !== "GET") {
       unhandled.push(`${method} ${url.pathname}`);
       status = 501;
