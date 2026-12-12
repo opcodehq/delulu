@@ -26,6 +26,7 @@ import type {
   PostResult,
   PublishContext,
 } from "../../types";
+import { tikTokCheckpoint } from "./checkpoint";
 import {
   PHOTO_INIT_URL,
   PHOTO_TITLE_LIMIT,
@@ -372,29 +373,24 @@ const publishContent = (
       );
     }
 
-    const storedPublishId =
-      typeof providerState?.tiktokPublishId === "string"
-        ? providerState.tiktokPublishId
-        : undefined;
-    const storedPostId =
-      typeof providerState?.tiktokPublicPostId === "string"
-        ? providerState.tiktokPublicPostId
-        : undefined;
-    const storedStatus = providerState?.tiktokStatus;
-    if (storedStatus === "SEND_TO_USER_INBOX") {
-      return yield* Effect.fail(sentToInbox());
+    const checkpoint = providerState && tikTokCheckpoint(providerState);
+    if (!checkpoint && providerState && Object.keys(providerState).length > 0) {
+      return yield* ambiguousPublish(PROVIDER);
     }
-    // A FAILED checkpoint proves nothing was posted, so a retry starts over.
-    const hasStoredPublish =
-      storedPublishId !== undefined &&
-      (storedStatus === "INITIATED" || storedStatus === "PUBLISH_COMPLETE");
+    if (checkpoint?.status === "SEND_TO_USER_INBOX") {
+      return yield* sentToInbox();
+    }
+    // Only a confirmed rejection permits a fresh create on a retry.
+    const storedPublishId =
+      checkpoint?.status === "FAILED" ? undefined : checkpoint?.id;
+    const storedPostId =
+      checkpoint?.status === "PUBLISH_COMPLETE" ? checkpoint.postId : undefined;
     if (
-      storedStatus === "PUBLISH_COMPLETE" &&
-      storedPublishId !== undefined &&
+      checkpoint?.status === "PUBLISH_COMPLETE" &&
       (storedPostId !== undefined || tiktokSettings.privacy === "SELF_ONLY")
     ) {
       return {
-        platformPostId: storedPostId ?? storedPublishId,
+        platformPostId: storedPostId ?? checkpoint.id,
         postId: content.postId,
         platformId: profile.id,
         platformPostUrl: storedPostId
@@ -403,14 +399,8 @@ const publishContent = (
         postedAt: new Date(),
       } satisfies PostResult;
     }
-    if (hasStoredPublish && !persistProviderState) {
-      return yield* Effect.fail(
-        publishRejected(PROVIDER, "Durable publish progress is unavailable")
-      );
-    }
-
     const freshAccessToken = yield* ensureFreshToken(profile.id);
-    if (!hasStoredPublish) {
+    if (!storedPublishId) {
       const creator = yield* getTikTokCreatorInfo({
         accessToken: freshAccessToken,
       });
@@ -457,7 +447,7 @@ const publishContent = (
     }
 
     let publishId: string;
-    if (hasStoredPublish && storedPublishId) {
+    if (storedPublishId) {
       publishId = storedPublishId;
     } else {
       publishId = videoMedia?.url
@@ -509,7 +499,7 @@ const publishContent = (
       });
 
     let publicPostId = typeof storedPostId === "string" ? storedPostId : null;
-    if (storedStatus !== "PUBLISH_COMPLETE") {
+    if (checkpoint?.status !== "PUBLISH_COMPLETE") {
       publicPostId = yield* settle(
         yield* pollPublish(freshAccessToken, publishId, false)
       );
