@@ -6,7 +6,7 @@ export const googleBusinessMeta: PlatformMeta = {
   editor: "normal",
   capabilities: {
     publish: true,
-    analytics: false,
+    analytics: true,
     supportsDM: false,
     // One grant can manage many locations; the user picks one per connection.
     multiStepConnect: true,

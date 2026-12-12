@@ -52,6 +52,7 @@ The SDK operation is `analytics.insights`. Request 1 to 90 completed days. The d
 | Platform | Reporting day | How top posts are ranked |
 | --- | --- | --- |
 | Facebook Pages | Pacific time | Lifetime reactions across up to 10 recently published Page posts |
+| Google Business Profile | UTC date window | Location metrics only. Google retired post insights. |
 | Instagram | UTC | Lifetime interactions across up to 50 recent posts |
 | LinkedIn members and Pages | UTC | Lifetime interactions on up to five recent workspace deliveries |
 | Pinterest | UTC | Organic engagements on up to 10 of your Pins during the period |
@@ -62,6 +63,8 @@ The SDK operation is `analytics.insights`. Request 1 to 90 completed days. The d
 For Facebook, request `includeInsights: true` to add `read_insights` to the [Page publishing permissions](https://developers.facebook.com/docs/graph-api/reference/page/feed/). Reconnect older grants missing `pages_read_engagement`. Open the returned authorization URL and choose a Page. The picker requires permission to create content. Reports also require the `ANALYZE` task and [Page Insights eligibility](https://developers.facebook.com/docs/graph-api/reference/insights/). Personal profiles are unsupported.
 
 Facebook maps content views, including ads, to `impressions`. The account's `engagements` measures post engagement during the period. Each top post reports lifetime reactions in that field. Daily `reach` counts unique media viewers. Viewers can appear on several days, so the API leaves multi-day reach null.
+
+Google Business Profile uses `business.manage` and the [Performance API](https://developers.google.com/my-business/reference/performance/rest/v1/locations/fetchMultiDailyMetricsTimeSeries) for the chosen location. Impressions sum four device and surface counts across desktop, mobile, Maps and Search. One person can count on multiple surfaces. Engagements sum call clicks, website clicks and direction requests. An [omitted value on a dated observation](https://developers.google.com/my-business/reference/performance/rest/v1/TimeSeries) counts as zero. A missing observation leaves the total incomplete. Google [retired local post insights](https://developers.google.com/my-business/content/sunset-dates), so `topPosts` is empty.
 
 LinkedIn reports daily impressions and interactions across the connected account. Interactions combine reactions (likes for Pages), comments and shares. Rankings use only unambiguous publishing receipts from this workspace. [Page reports](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/organizations/share-statistics) require administrator access and `rw_organization_admin`. [Member reports](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/members/post-statistics) require `r_member_postAnalytics`. After approval, operators can set `LINKEDIN_MEMBER_ANALYTICS_ENABLED=true` and members can reconnect with `includeInsights: true`.
 

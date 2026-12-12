@@ -4,7 +4,7 @@ import type {
 } from "@delulu/core/domain/analytics";
 
 export const reportPath =
-  /^\/v1\/workspaces\/workspace_a\/analytics\/connections\/connection_(insta0000001|youtube|x|linkedin|pinterest|threads|facebook)\/insights$/;
+  /^\/v1\/workspaces\/workspace_a\/analytics\/connections\/connection_(insta0000001|youtube|googlebusiness|x|linkedin|pinterest|threads|facebook)\/insights$/;
 
 const empty = {
   impressions: null,
@@ -41,6 +41,13 @@ const reports: Record<
     ranking:
       "Interactions among the 50 most viewed videos in the selected period",
     totals: { ...empty, impressions: 12, engagements: 2, followersGained: 0 },
+  },
+  connection_googlebusiness: {
+    platform: "GOOGLE_BUSINESS",
+    timeZone: "UTC",
+    ranking:
+      "Post rankings are unavailable for Google Business Profile locations",
+    totals: { ...empty, impressions: 452, engagements: 85 },
   },
   connection_x: {
     platform: "TWITTER",

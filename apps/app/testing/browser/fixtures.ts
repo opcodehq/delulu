@@ -1104,6 +1104,13 @@ export function installFixtures() {
         ...fixtureConnections,
         {
           ...fixtureConnections[0],
+          platform: "GOOGLE_BUSINESS",
+          id: "connection_googlebusiness",
+          profileId: "locations/123",
+          username: "bakery",
+        },
+        {
+          ...fixtureConnections[0],
           platform: "THREADS",
           id: "connection_threads",
           profileId: "4321",

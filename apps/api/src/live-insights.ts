@@ -14,6 +14,7 @@ import { LiveInsightsProvider } from "@delulu/services";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { facebookPeriod, facebookPosts } from "./facebook-insights";
+import { googleBusinessPeriod } from "./google-business-insights";
 import { fetchInsightsJson, providerError } from "./insights-http";
 import { linkedinPeriod, linkedinPosts } from "./linkedin-insights";
 import {
@@ -239,7 +240,7 @@ export const LiveInsightsProviderLive = Layer.effect(
           Effect.gen(function* () {
             const rows =
               yield* sql`SELECT id FROM connections WHERE id=${connectionId}
-          AND workspace_id=${workspaceId} AND xmin::text=${revision} AND (platform='PINTEREST' OR (platform IN ('LINKEDIN','TWITTER') AND refresh_token IS NOT NULL) OR (platform='YOUTUBE' AND metadata->>'youtubeAnalytics'='true')) AND disconnected_at IS NULL FOR UPDATE`.pipe(
+          AND workspace_id=${workspaceId} AND xmin::text=${revision} AND (platform='PINTEREST' OR (platform IN ('LINKEDIN','TWITTER','GOOGLE_BUSINESS') AND refresh_token IS NOT NULL) OR (platform='YOUTUBE' AND metadata->>'youtubeAnalytics'='true')) AND disconnected_at IS NULL FOR UPDATE`.pipe(
                 Effect.mapError(() =>
                   networkError("Analytics", "check analytics grant")
                 )
@@ -289,6 +290,7 @@ export const LiveInsightsProviderLive = Layer.effect(
         return yield* providerError("Insights connection was not found", false);
       }
       if (
+        row.platform !== "GOOGLE_BUSINESS" &&
         row.platform !== "TWITTER" &&
         row.platform !== "LINKEDIN" &&
         row.platform !== "INSTAGRAM" &&
@@ -335,6 +337,12 @@ export const LiveInsightsProviderLive = Layer.effect(
         );
         if (connection.platform === "TWITTER") {
           return yield* xPeriod(connection, request);
+        }
+        if (connection.platform === "GOOGLE_BUSINESS") {
+          return {
+            period: yield* googleBusinessPeriod(connection, request),
+            media: [],
+          };
         }
         if (connection.platform === "YOUTUBE") {
           return yield* youtubePeriod(connection, request);
@@ -385,6 +393,9 @@ export const LiveInsightsProviderLive = Layer.effect(
             "X rankings require a period report",
             false
           );
+        }
+        if (connection.platform === "GOOGLE_BUSINESS") {
+          return [];
         }
         return yield* recentMetaMedia(connection, request.limit);
       }

@@ -98,7 +98,7 @@ export function AnalyticsContent({
         pages={[]}
       >
         <EmptyState
-          description="Connect Facebook Pages, Instagram, LinkedIn, Pinterest, Threads, X or YouTube to start tracking analytics."
+          description="Connect Facebook Pages, Google Business Profile, Instagram, LinkedIn, Pinterest, Threads, X or YouTube to start tracking analytics."
           title="No accounts connected"
         />
       </PageShell>
@@ -114,6 +114,7 @@ export function AnalyticsContent({
   const reconnect =
     (youtube ||
       threads ||
+      platform === "GOOGLE_BUSINESS" ||
       platform === "LINKEDIN" ||
       platform === "PINTEREST" ||
       platform === "FACEBOOK") &&
@@ -230,6 +231,8 @@ export function AnalyticsContent({
               .
               {platform === "FACEBOOK" &&
                 " Page views of content include ads. Interactions cover post engagements. Recent posts are ranked by lifetime reactions."}
+              {platform === "GOOGLE_BUSINESS" &&
+                " Impressions combine Maps and Search across desktop and mobile. Engagements count website clicks, call clicks and direction requests. Google does not provide post rankings."}
               {platform === "TWITTER" &&
                 " Each period covers up to 100 recent posts as of its end. Reposts are excluded. The two periods may cover different posts."}
               {platform === "LINKEDIN" &&
@@ -259,15 +262,16 @@ export function AnalyticsContent({
             </Suspense>
           </PageSection>
 
-          {/* Top posts */}
-          <PageSection>
-            <TopPostsList
-              isLoading={isLoading}
-              platform={platform}
-              posts={insights?.topPosts ?? []}
-              ranking={insights?.reporting.ranking}
-            />
-          </PageSection>
+          {platform !== "GOOGLE_BUSINESS" && (
+            <PageSection>
+              <TopPostsList
+                isLoading={isLoading}
+                platform={platform}
+                posts={insights?.topPosts ?? []}
+                ranking={insights?.reporting.ranking}
+              />
+            </PageSection>
+          )}
         </>
       )}
     </PageShell>

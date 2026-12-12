@@ -1,6 +1,13 @@
 import { InsightMedia } from "@delulu/core/domain/analytics";
 import { Effect, Schema } from "effect";
-import { dailyInsights, date, dayMs, type ReportDates } from "./daily-insights";
+import {
+  calendar,
+  calendarDay,
+  dailyInsights,
+  date,
+  dayMs,
+  type ReportDates,
+} from "./daily-insights";
 import { fetchInsightsJson, providerError } from "./insights-http";
 
 interface Account {
@@ -128,11 +135,6 @@ const pageStats = Effect.fn("LinkedIn.pageStats")(function* (
   return counts;
 });
 
-const calendar = Schema.Struct({
-  year: Schema.Int,
-  month: Schema.Int,
-  day: Schema.Int,
-});
 const memberResponse = Schema.Struct({
   elements: Schema.Array(
     Schema.Struct({
@@ -153,15 +155,6 @@ const memberResponse = Schema.Struct({
 function restDate(value: string) {
   const [year, month, day] = value.split("-").map(Number);
   return "(day:" + day + ",month:" + month + ",year:" + year + ")";
-}
-function calendarDay(value: typeof calendar.Type) {
-  const time = Date.UTC(value.year, value.month - 1, value.day);
-  const parsed = new Date(time);
-  return parsed.getUTCFullYear() === value.year &&
-    parsed.getUTCMonth() + 1 === value.month &&
-    parsed.getUTCDate() === value.day
-    ? time
-    : Number.NaN;
 }
 const metrics = ["IMPRESSION", "REACTION", "COMMENT", "RESHARE"] as const;
 const memberStats = Effect.fn("LinkedIn.memberStats")(function* (

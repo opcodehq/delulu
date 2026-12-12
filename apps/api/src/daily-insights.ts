@@ -2,6 +2,7 @@ import {
   InsightPeriod,
   type InsightTotals,
 } from "@delulu/core/domain/analytics";
+import { Schema } from "effect";
 
 export interface ReportDates {
   readonly since: string;
@@ -73,4 +74,19 @@ export function dailyInsights(
     },
     missing,
   });
+}
+
+export const calendar = Schema.Struct({
+  year: Schema.Int,
+  month: Schema.Int,
+  day: Schema.Int,
+});
+export function calendarDay(value: typeof calendar.Type) {
+  const time = Date.UTC(value.year, value.month - 1, value.day);
+  const parsed = new Date(time);
+  return parsed.getUTCFullYear() === value.year &&
+    parsed.getUTCMonth() + 1 === value.month &&
+    parsed.getUTCDate() === value.day
+    ? time
+    : Number.NaN;
 }

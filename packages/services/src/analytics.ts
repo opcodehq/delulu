@@ -73,6 +73,8 @@ export function reportingRange(now: Date, days: number, usePacific: boolean) {
 
 const reconnectMessages: Readonly<Record<string, string>> = {
   LINKEDIN: "Reconnect LinkedIn to renew reporting access.",
+  GOOGLE_BUSINESS:
+    "Reconnect Google Business Profile to renew location access.",
   TWITTER: "Reconnect X to renew reporting access.",
   YOUTUBE: "Reconnect YouTube with analytics access to view channel reports.",
   PINTEREST: "Reconnect Pinterest to view Pin reports.",
@@ -131,6 +133,16 @@ const reports: Readonly<
       profileViews: "Profile views",
     },
     ranking: "Lifetime interactions among the 10 most recent posts",
+  },
+  GOOGLE_BUSINESS: {
+    timeZone: "UTC",
+    definitions: {
+      ...unavailable,
+      impressions: "Desktop and mobile impressions across Maps and Search",
+      engagements: "Website clicks, call clicks and direction requests",
+    },
+    ranking:
+      "Post rankings are unavailable for Google Business Profile locations",
   },
   TWITTER: {
     timeZone: "UTC",
@@ -441,11 +453,11 @@ export class AnalyticsService extends Context.Service<
             canRefresh: boolean;
             needsRefresh: boolean;
           }>`SELECT xmin::text AS revision, platform,
-            (platform='PINTEREST' OR (platform IN ('LINKEDIN','TWITTER') AND refresh_token IS NOT NULL) OR (platform='YOUTUBE' AND metadata->>'youtubeAnalytics' = 'true')) AS can_refresh,
+            (platform='PINTEREST' OR (platform IN ('LINKEDIN','TWITTER','GOOGLE_BUSINESS') AND refresh_token IS NOT NULL) OR (platform='YOUTUBE' AND metadata->>'youtubeAnalytics' = 'true')) AS can_refresh,
             expires_at <= now() + interval '2 minutes' AS needs_refresh
             FROM connections
             WHERE id=${input.connectionId} AND workspace_id=${input.workspaceId}
-            AND disconnected_at IS NULL AND (expires_at IS NULL OR expires_at>now() OR platform IN ('YOUTUBE','PINTEREST','LINKEDIN','TWITTER'))`.pipe(
+            AND disconnected_at IS NULL AND (expires_at IS NULL OR expires_at>now() OR platform IN ('YOUTUBE','PINTEREST','LINKEDIN','TWITTER','GOOGLE_BUSINESS'))`.pipe(
             Effect.orDie
           );
           let connection = (yield* currentRevision)[0];
@@ -507,7 +519,7 @@ export class AnalyticsService extends Context.Service<
             since: previousSince,
             until: since,
           });
-          // X returns post and daily counts together. Keep a single cache entry for that snapshot.
+          // Some providers return the complete report in one call, including an empty ranking when unsupported.
           const recentMedia = current.media
             ? {
                 value: current.media,

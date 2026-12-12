@@ -191,3 +191,27 @@ test("X labels the timeline sample and links to period results", async ({
   ).toBeVisible();
   await expect(page.getByText("Reach", { exact: true })).toHaveCount(0);
 });
+
+test("Google locations show profile actions without a post leaderboard", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = { connections: true, reportingAccounts: true };
+  });
+  await page.goto("/analytics");
+  await page.getByRole("combobox", { name: "Reporting account" }).click();
+  await page.getByRole("option", { name: "Google Business Profile" }).click();
+  await expect(
+    page.getByText("Impressions combine Maps and Search", { exact: false })
+  ).toBeVisible();
+  await expect(
+    page
+      .getByText("Engagements", { exact: true })
+      .filter({ visible: true })
+      .first()
+  ).toBeVisible();
+  await expect(page.getByText("No post data yet", { exact: true })).toHaveCount(
+    0
+  );
+  await expect(page.getByText("Reach", { exact: true })).toHaveCount(0);
+});

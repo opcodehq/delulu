@@ -679,3 +679,76 @@ it("keeps X reporting opt-in, caches rankings with each period and refuses stale
     vi.unstubAllEnvs();
   }
 });
+
+it("uses the selected Google location for daily performance without inventing post rankings", async () => {
+  const location = "locations/" + Date.now();
+  const request = vi.fn(async (url: URL, init: RequestInit) => {
+    expect(url.origin).toBe(
+      "https://businessprofileperformance.googleapis.com"
+    );
+    expect(url.pathname).toBe(
+      "/v1/" + location + ":fetchMultiDailyMetricsTimeSeries"
+    );
+    expect(new Headers(init.headers).get("authorization")).toBe(
+      "Bearer location-grant"
+    );
+    const params = url.searchParams;
+    const metrics = params.getAll("dailyMetrics");
+    expect(metrics).toHaveLength(7);
+    const part = (field: string) => {
+      const start = params.get("dailyRange.start_date." + field);
+      expect(start).toBe(params.get("dailyRange.end_date." + field));
+      return Number(start);
+    };
+    const date = { year: part("year"), month: part("month"), day: part("day") };
+    return Response.json({
+      multiDailyMetricTimeSeries: [
+        {
+          dailyMetricTimeSeries: metrics.map((dailyMetric) => ({
+            dailyMetric,
+            timeSeries: {
+              datedValues: [
+                {
+                  date,
+                  ...(dailyMetric === "CALL_CLICKS" ? {} : { value: "2" }),
+                },
+              ],
+            },
+          })),
+        },
+      ],
+    });
+  });
+  vi.stubGlobal("fetch", request);
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const owner = yield* (yield* IdentityService).resolve({
+        sub: crypto.randomUUID(),
+      });
+      const workspaceId = owner.personalWorkspace!.id;
+      const analytics = yield* AnalyticsService;
+      const sql = yield* SqlClient.SqlClient;
+      const connectionId = crypto.randomUUID();
+      const access = yield* cipher.encrypt("location-grant");
+      yield* sql`INSERT INTO connections(id,workspace_id,profile_id,platform,access_token) VALUES(${connectionId},${workspaceId},${location},'GOOGLE_BUSINESS',${access.ciphertext})`;
+      const load = () =>
+        analytics.insights({ workspaceId, connectionId, windowDays: 1 });
+      const report = yield* load();
+      expect(report.current.totals).toMatchObject({
+        impressions: 8,
+        engagements: 4,
+        reach: null,
+      });
+      expect(report.previous.totals.engagements).toBe(4);
+      expect(report.topPosts).toEqual([]);
+      expect(report.reporting.ranking).toContain("unavailable");
+      yield* load();
+      expect(request).toHaveBeenCalledTimes(2);
+      yield* sql`UPDATE connections SET disconnected_at=now() WHERE id=${connectionId}`;
+      expect(yield* Effect.result(load())).toMatchObject({
+        failure: { _tag: "NotFoundError" },
+      });
+      expect(request).toHaveBeenCalledTimes(2);
+    }).pipe(Effect.provide(layer))
+  );
+});

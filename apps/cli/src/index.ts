@@ -363,7 +363,7 @@ program
 program
   .command("insights <connection-id>")
   .description(
-    "Read Facebook Pages, Instagram, LinkedIn, Pinterest, Threads, X or YouTube analytics for a connected account"
+    "Read Facebook Pages, Google Business Profile, Instagram, LinkedIn, Pinterest, Threads, X or YouTube analytics for a connected account"
   )
   .option("--days <count>", "Completed reporting days (1 to 90)", "30")
   .action((connectionId: string, command) =>

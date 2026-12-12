@@ -1,2 +1,5 @@
 export const reportsImpressions = (platform?: string) =>
-  platform === "PINTEREST" || platform === "LINKEDIN" || platform === "TWITTER";
+  platform === "GOOGLE_BUSINESS" ||
+  platform === "PINTEREST" ||
+  platform === "LINKEDIN" ||
+  platform === "TWITTER";
