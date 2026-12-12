@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  matchesAuthorization,
   type PostFlowAdapter,
   type PostFlowResult,
   parseTwitterOptions,
@@ -29,6 +30,32 @@ const adapterFor = (
   sleep: async () => undefined,
   now: () => 0,
   ...overrides,
+});
+
+it("matches the current Instagram authorization even when the account ID is reused", () => {
+  const old = { id: "same", platform: "INSTAGRAM", authorizationId: "old" };
+  const before = [old];
+  expect(matchesAuthorization(old, before, "instagram", "current")).toBe(false);
+  expect(
+    matchesAuthorization(
+      { ...old, id: "different" },
+      before,
+      "instagram",
+      "current"
+    )
+  ).toBe(false);
+  expect(
+    matchesAuthorization(
+      { ...old, authorizationId: "current" },
+      before,
+      "instagram",
+      "current"
+    )
+  ).toBe(true);
+  expect(matchesAuthorization(old, before, "instagram")).toBe(false);
+  expect(matchesAuthorization({ ...old, id: "new" }, before, "instagram")).toBe(
+    true
+  );
 });
 
 describe("submitPost", () => {
@@ -143,6 +170,75 @@ describe("submitPost", () => {
     ).rejects.toMatchObject({ code: "ACCOUNT_REQUIRED", exitCode: 2 });
   });
 
+  it("creates an Instagram Story without a caption", async () => {
+    const create = vi.fn(async () => post("draft"));
+    await submitPost(
+      {
+        caption: "",
+        intent: "draft",
+        story: true,
+        mediaSources: ["reel.mp4"],
+        accountSelectors: ["instagram"],
+      },
+      adapterFor({
+        listAccounts: async () => [
+          { id: "connection_instagram1", platform: "INSTAGRAM" },
+        ],
+        create,
+      })
+    );
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        caption: "",
+        connections: [
+          expect.objectContaining({
+            settings: {
+              platform: "INSTAGRAM",
+              values: {
+                shareToStory: true,
+                shareToFeed: false,
+                trialReels: false,
+                graduationStrategy: "MANUAL",
+              },
+            },
+          }),
+        ],
+      })
+    );
+  });
+  it("rejects Story conflicts before upload", async () => {
+    const addMedia = vi.fn(async () => ({
+      id: "media_test",
+      mediaType: "VIDEO",
+    }));
+    for (const change of [
+      { caption: "drop me" },
+      { trialReel: true },
+      { mediaSources: [] },
+      { accountSelectors: ["linkedin"] },
+    ]) {
+      await expect(
+        submitPost(
+          {
+            caption: "",
+            intent: "draft",
+            story: true,
+            mediaSources: ["reel.mp4"],
+            accountSelectors: ["instagram"],
+            ...change,
+          },
+          adapterFor({
+            listAccounts: async () => [
+              { id: "connection_instagram1", platform: "INSTAGRAM" },
+              { id: "connection_linkedin1", platform: "LINKEDIN" },
+            ],
+            addMedia,
+          })
+        )
+      ).rejects.toMatchObject({ code: "INVALID_INSTAGRAM_STORY" });
+    }
+    expect(addMedia).not.toHaveBeenCalled();
+  });
   it("adds Trial Reel settings only to selected Instagram targets", async () => {
     const create = vi.fn(async () => post("draft"));
     await submitPost(

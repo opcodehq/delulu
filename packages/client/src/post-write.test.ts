@@ -226,3 +226,37 @@ describe("applyTwitterPostOptions", () => {
     );
   });
 });
+
+it.each([
+  "ONLY_ME",
+  "FRIENDS",
+  "private",
+])("never downgrades %s to a public Page post", (privacy) => {
+  expect(() =>
+    makeSimplePostWrite({
+      caption: "Private",
+      intent: "publish_now",
+      connections: [{ id: "connection_aaaaaaaaaaaa", platform: "FACEBOOK" }],
+      privacy,
+    })
+  ).toThrow("public");
+});
+
+it.each([
+  "FRIENDS",
+  "ONLY_ME",
+] as const)("preserves %s on explicit and implicit drafts", (privacy) => {
+  const input = {
+    caption: "Private",
+    connections: [{ id: "connection_aaaaaaaaaaaa", platform: "FACEBOOK" }],
+    privacy,
+  };
+  for (const intent of ["draft", undefined] as const) {
+    expect(
+      makeSimplePostWrite({ ...input, intent }).targets[0]?.settings
+    ).toEqual({ platform: "FACEBOOK", values: { privacy } });
+  }
+  expect(() =>
+    makeSimplePostWrite({ ...input, scheduledAt: "2027-01-01T00:00:00.000Z" })
+  ).toThrow("public");
+});

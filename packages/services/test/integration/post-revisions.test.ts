@@ -239,6 +239,67 @@ describe("immutable social revisions", () => {
     );
   });
 
+  it("keeps an incomplete Business Profile event as a draft but rejects scheduling it", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const sql = yield* SqlClient.SqlClient;
+        const posts = yield* PostService;
+        const target = setup.value.targets[0]!;
+        yield* sql`UPDATE connections SET platform = 'GOOGLE_BUSINESS' WHERE id = ${target.connectionId}`;
+        const withSettings = (values: Record<string, unknown>) => ({
+          ...setup.value,
+          targets: [
+            {
+              ...target,
+              settings: { platform: "GOOGLE_BUSINESS" as const, values },
+            },
+          ],
+        });
+        const incomplete = withSettings({
+          topicType: "EVENT",
+          eventTitle: "Open day",
+        });
+        const draft = yield* posts.create({
+          ...setup,
+          value: { ...incomplete, intent: "draft" } as never,
+        });
+        expect(draft.status).toBe("draft");
+        expect(draft.targets[0]?.settings).toEqual({
+          platform: "GOOGLE_BUSINESS",
+          values: { topicType: "EVENT", eventTitle: "Open day" },
+        });
+        const rejected = yield* posts
+          .create({ ...setup, value: incomplete as never })
+          .pipe(Effect.result);
+        expect(rejected._tag).toBe("Failure");
+        if (rejected._tag === "Failure") {
+          expect(rejected.failure).toMatchObject({
+            _tag: "ValidationError",
+            issues: [
+              {
+                path: "targets[0].settings",
+                message: "Add a start and end date and time for your event",
+              },
+            ],
+          });
+        }
+        const scheduled = yield* posts.create({
+          ...setup,
+          value: withSettings({
+            topicType: "EVENT",
+            eventTitle: "Open day",
+            eventStart: "2027-05-01T10:00",
+            eventEnd: "2027-05-01T16:00",
+            callToActionType: "SIGN_UP",
+            callToActionUrl: "https://bakery.example.test/rsvp",
+          }) as never,
+        });
+        expect(scheduled.targets[0]?.settings.platform).toBe("GOOGLE_BUSINESS");
+      }).pipe(Effect.provide(App))
+    );
+  });
+
   it("returns one post and enqueues once for concurrent identical scoped submissions", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {

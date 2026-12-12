@@ -31,6 +31,17 @@ export const facebookRules: PlatformRules = {
     }
 
     const valid = getValidMediaUrls(input.media);
+    if (
+      valid.length !== input.media.length ||
+      valid.some((item) => !item.url?.trim() || item.mediaType === "DOCUMENT")
+    ) {
+      errors.push(
+        "Each Facebook attachment must be an image or video with a URL"
+      );
+    }
+    if (!(input.text.trim() || valid.length)) {
+      errors.push("Add text or media for Facebook");
+    }
     const videos = valid.filter((m) => m.mediaType === "VIDEO");
     const images = valid.filter((m) => m.mediaType === "IMAGE");
 

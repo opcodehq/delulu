@@ -71,6 +71,29 @@ export function YouTubeSettingsDisplay({ providerId }: { providerId: string }) {
           onCheckedChange={(madeForKids) => update({ madeForKids })}
         />
       </div>
+      <div className="flex items-start justify-between gap-4">
+        <div className="space-y-1">
+          <Label htmlFor={`youtube-synthetic-${providerId}`}>
+            Altered or synthetic content
+          </Label>
+          <p className="text-muted-foreground text-xs">
+            Disclose realistic scenes or people created or changed digitally.
+          </p>
+        </div>
+        <Switch
+          checked={settings.containsSyntheticMedia ?? false}
+          id={`youtube-synthetic-${providerId}`}
+          onCheckedChange={(containsSyntheticMedia) =>
+            update({ containsSyntheticMedia })
+          }
+        />
+      </div>
+      {settings.ageRestriction && (
+        <p role="alert">
+          YouTube cannot apply the saved age restriction through this upload.
+          Remove this target or publish directly on YouTube.
+        </p>
+      )}
     </div>
   );
 }

@@ -49,6 +49,13 @@ export function registerAccountTools(server: McpServer, client: ClientSource) {
       platform: z.string().describe("Supported social platform"),
       workspaceId: z.string().optional().describe("Workspace ID"),
       includeInsights: z.boolean().optional().default(true),
+      includeAutomations: z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe(
+          "Request Instagram comment and message access for existing automations"
+        ),
     },
     async (params, extra) => {
       const result = await resolveClient(
@@ -58,6 +65,7 @@ export function registerAccountTools(server: McpServer, client: ClientSource) {
       ).connectAccount(params.platform, {
         workspaceId: params.workspaceId,
         includeInsights: params.includeInsights,
+        includeAutomations: params.includeAutomations,
       });
       return {
         content: [

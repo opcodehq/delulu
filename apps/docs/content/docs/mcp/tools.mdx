@@ -56,6 +56,9 @@ Start provider consent and return its authorization URL.
 | `platform` | string | yes | — |
 | `workspaceId` | string | no | resolved workspace |
 | `includeInsights` | boolean | no | `true` |
+| `includeAutomations` | boolean | no | `false` |
+
+For Instagram, enable `includeAutomations` when reconnecting an account that needs comment and message permissions for existing automations. Publishing and insights work independently of this option.
 
 The caller must surface the URL and inspect account/setup status after the callback.
 

@@ -245,13 +245,21 @@ export class DeluluApiClient {
 
   async connectAccount(
     platform: string,
-    options: { workspaceId?: string; includeInsights?: boolean } = {}
+    options: {
+      workspaceId?: string;
+      includeInsights?: boolean;
+      includeAutomations?: boolean;
+    } = {}
   ) {
     const workspaceId = await this.resolveWorkspaceId(options.workspaceId);
     return this.run(
       this.client.connections.mint({
         params: { workspaceId, platform },
-        payload: { includeInsights: options.includeInsights, client: "mcp" },
+        payload: {
+          includeInsights: options.includeInsights,
+          includeAutomations: options.includeAutomations,
+          client: "mcp",
+        },
       })
     );
   }
