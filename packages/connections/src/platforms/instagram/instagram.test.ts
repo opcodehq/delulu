@@ -185,6 +185,75 @@ describe("instagramPublisher.publish (Effect DI)", () => {
       }),
     updateSocialProvider: () => Effect.void,
   });
+  const story = (kind: "IMAGE" | "VIDEO", shareToFeed = false) =>
+    instagramPublisher
+      .publish({
+        socialProviderId: "connection_ig",
+        content: {
+          postId: "story",
+          socialProviderId: "connection_ig",
+          providerSettings: {
+            type: "INSTAGRAM",
+            socialProviderId: "connection_ig",
+            settings: {
+              shareToStory: true,
+              shareToFeed,
+              trialReels: false,
+              graduationStrategy: "MANUAL",
+            },
+          },
+          content: [
+            {
+              order: 0,
+              name: "Story",
+              text: "",
+              tags: [],
+              media: [media(kind)],
+            },
+          ],
+        },
+      })
+      .pipe(Effect.provide(Store));
+  it.each([
+    "IMAGE",
+    "VIDEO",
+  ] as const)("publishes a %s Story with no feed fields", async (kind) => {
+    const post = vi
+      .spyOn(axios, "post")
+      .mockResolvedValueOnce({ data: { id: "story_container" } })
+      .mockResolvedValueOnce({ data: { id: "story_id" } });
+    vi.spyOn(axios, "get").mockResolvedValue({
+      data: { status_code: "FINISHED", account_type: "BUSINESS" },
+    });
+    const result = await Effect.runPromise(story(kind));
+    const params = new URL(post.mock.calls[0][0]).searchParams;
+    expect(params.get("media_type")).toBe("STORIES");
+    expect(params.has(kind === "IMAGE" ? "image_url" : "video_url")).toBe(true);
+    expect(params.has("caption")).toBe(false);
+    expect(params.has("share_to_feed")).toBe(false);
+    expect(result.platformPostId).toBe("story_id");
+  });
+  it("stops before upload if the account cannot publish Stories", async () => {
+    const post = vi
+      .spyOn(axios, "post")
+      .mockRejectedValue(new Error("unexpected"));
+    vi.spyOn(axios, "get").mockResolvedValue({
+      data: { account_type: "MEDIA_CREATOR" },
+    });
+    const error = await Effect.runPromise(story("VIDEO").pipe(Effect.flip));
+    expect(error.retryable).toBe(false);
+    expect(post).not.toHaveBeenCalled();
+  });
+  it("rejects simultaneous feed and Story destinations before uploading", async () => {
+    const post = vi
+      .spyOn(axios, "post")
+      .mockRejectedValue(new Error("unexpected"));
+    const error = await Effect.runPromise(
+      story("IMAGE", true).pipe(Effect.flip)
+    );
+    expect(post).not.toHaveBeenCalled();
+    expect(error.retryable).toBe(false);
+  });
   it.each([
     { status: "ERROR", code: "MEDIA_PROCESSING_FAILED", calls: 2 },
     { status: "FINISHED", code: "AMBIGUOUS_PUBLISH", calls: 4 },

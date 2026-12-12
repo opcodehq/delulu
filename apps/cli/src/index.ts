@@ -173,6 +173,7 @@ const helpExamples: Readonly<Record<string, readonly string[]>> = {
   connect: ["delulu connect linkedin"],
   post: [
     'delulu post "Caption" --to linkedin --draft',
+    "delulu post --to instagram --story --media story.jpg --draft",
     'delulu post "Caption" --to linkedin --media video.mp4 --now',
     'delulu post "Caption" --to instagram --media video.mp4 --trial-reel --now',
     'delulu post "Take" --to x --quote https://x.com/user/status/123 --replies following',
@@ -1051,6 +1052,7 @@ program
   .option("--now", "Publish immediately")
   .option("--at <timestamp>", "Schedule at an ISO 8601 timestamp")
   .option("--privacy <status>", "Platform privacy setting")
+  .option("--story", "Publish one image or video as an Instagram Story only")
   .option("--trial-reel", "Publish Instagram video as a Trial Reel")
   .option(
     "--graduation-strategy <strategy>",
@@ -1072,7 +1074,7 @@ program
         argument: caption,
         file: command.file,
         stdin: process.stdin,
-        required: true,
+        required: !command.story,
       });
       const intents = [command.draft, command.now, command.at].filter(
         Boolean
@@ -1104,7 +1106,8 @@ program
           : "draft";
       const fingerprintValue = {
         workspaceId: id,
-        content,
+        content: content ?? "",
+        ...(command.story ? { story: true } : {}),
         to: splitValues(command.to).sort(),
         media: splitValues(command.media),
         intent,
@@ -1184,7 +1187,8 @@ program
       try {
         result = await submitPost(
           {
-            caption: content as string,
+            caption: content ?? "",
+            story: Boolean(command.story),
             accountSelectors: command.to,
             mediaSources: command.media,
             altText: command.alt,
@@ -1214,7 +1218,7 @@ program
                 altText,
                 idempotencyKey: `${operation.idempotencyKey}:media:${mediaIndex++}`,
               });
-              if (!command.trialReel) {
+              if (!(command.trialReel || command.story)) {
                 return { id: mediaId, mediaType: "UNKNOWN" };
               }
               const media = await runEffect(
