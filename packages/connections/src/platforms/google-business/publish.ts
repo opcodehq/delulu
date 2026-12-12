@@ -13,6 +13,7 @@ import {
   ambiguousPublish,
   type ConnectionError,
   invalidMedia,
+  PublishContinuation,
   profileNotFound,
   publishRejected,
   rateLimited,
@@ -20,21 +21,27 @@ import {
 } from "../../errors";
 import { ConnectionStore } from "../../services/connection-store";
 import { ensureFreshToken } from "../../services/token-service";
-import type { PlatformPublisher, PostResult } from "../../types";
+import type {
+  PlatformPublisher,
+  PostResult,
+  PublishContext,
+} from "../../types";
 import { LOCAL_POSTS_API, MAX_IMAGES, PROVIDER } from "./constants";
 
-const CREATE_TIMEOUT_MS = 30_000;
+const MAX_STATUS_POLLS = 12;
+const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_PROVIDER_MESSAGE = 300;
 const ACCOUNT_NAME = /^accounts\/[A-Za-z0-9_-]+$/;
 const LOCATION_NAME = /^locations\/[A-Za-z0-9_-]+$/;
 const FALLBACK_POST_URL = "https://business.google.com/";
 
+const LocalPostName = Schema.String.check(
+  Schema.isPattern(
+    /^accounts\/[A-Za-z0-9_-]+\/locations\/[A-Za-z0-9_-]+\/localPosts\/[A-Za-z0-9_-]+$/
+  )
+);
 const LocalPostResponse = Schema.Struct({
-  name: Schema.String.check(
-    Schema.isPattern(
-      /^accounts\/[A-Za-z0-9_-]+\/locations\/[A-Za-z0-9_-]+\/localPosts\/[A-Za-z0-9_-]+$/
-    )
-  ),
+  name: LocalPostName,
   searchUrl: Schema.optional(Schema.String),
   state: Schema.optional(Schema.String),
 });
@@ -177,6 +184,103 @@ const settingsFor = (
   );
 };
 
+const PendingPost = Schema.Struct({
+  googleBusinessPost: LocalPostName,
+  googleBusinessPolls: Schema.Number.check(
+    Schema.isInt(),
+    Schema.isBetween({ minimum: 0, maximum: MAX_STATUS_POLLS })
+  ),
+});
+
+const saveProgress = (ctx: PublishContext, state: Record<string, unknown>) => {
+  const persist = ctx.persistProviderState;
+  return persist
+    ? Effect.tryPromise({
+        try: () => persist(state),
+        catch: () => ambiguousPublish(PROVIDER),
+      })
+    : Effect.fail(ambiguousPublish(PROVIDER));
+};
+
+const scheduleStatusCheck = Effect.fnUntraced(function* (
+  ctx: PublishContext,
+  name: string,
+  polls: number
+) {
+  if (polls >= MAX_STATUS_POLLS) {
+    return yield* ambiguousPublish(PROVIDER);
+  }
+  yield* saveProgress(ctx, {
+    googleBusinessPost: name,
+    googleBusinessPolls: polls,
+  });
+  return yield* new PublishContinuation({
+    provider: PROVIDER,
+    code: "PUBLISH_CONTINUATION",
+    message: "Check the processing Business Profile post",
+    retryable: true,
+    resumeAt: Date.now() + Math.min(30_000 * 2 ** polls, 300_000),
+  });
+});
+
+const submitOrPollPost = Effect.fnUntraced(function* (
+  ctx: PublishContext,
+  parent: string,
+  pending: typeof PendingPost.Type | undefined,
+  accessToken: string,
+  body: ReturnType<typeof buildGoogleBusinessLocalPost>
+) {
+  const resource = pending?.googleBusinessPost ?? parent;
+  const response = yield* Effect.tryPromise({
+    try: () =>
+      fetch(`${LOCAL_POSTS_API}/${resource}`, {
+        method: pending ? "GET" : "POST",
+        redirect: "error",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: pending ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      }),
+    catch: () => ambiguousPublish(PROVIDER),
+  }).pipe(Effect.result);
+  const polls = pending ? pending.googleBusinessPolls + 1 : 0;
+  if (response._tag === "Failure") {
+    return pending
+      ? yield* scheduleStatusCheck(ctx, resource, polls)
+      : yield* response.failure;
+  }
+  const result = response.success;
+  if (!result.ok) {
+    const message = yield* Effect.promise(() => providerMessage(result));
+    if (pending) {
+      // A failed read says nothing about whether the earlier create succeeded.
+      return result.status === 429 || result.status >= 500
+        ? yield* scheduleStatusCheck(ctx, resource, polls)
+        : yield* ambiguousPublish(PROVIDER);
+    }
+    return yield* classifyGoogleBusinessCreateFailure(result.status, message);
+  }
+  const created = yield* Effect.tryPromise({
+    try: () => result.json() as Promise<unknown>,
+    catch: () => ambiguousPublish(PROVIDER),
+  }).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(LocalPostResponse)),
+    Effect.mapError(() => ambiguousPublish(PROVIDER))
+  );
+  if (
+    !created.name.startsWith(`${parent}/`) ||
+    (pending && created.name !== resource)
+  ) {
+    return yield* ambiguousPublish(PROVIDER);
+  }
+  if (created.state === "PROCESSING") {
+    return yield* scheduleStatusCheck(ctx, created.name, polls);
+  }
+  return created;
+});
+
 export const googleBusinessPublisher: PlatformPublisher = {
   id: "GOOGLE_BUSINESS",
   publish: (ctx) =>
@@ -213,42 +317,36 @@ export const googleBusinessPublisher: PlatformPublisher = {
       ) {
         return yield* invalidMedia(PROVIDER, "publish at most one photo");
       }
-      const body = buildGoogleBusinessLocalPost(settings, segment);
-      const accessToken = yield* ensureFreshToken(ctx.socialProviderId);
-      const response = yield* Effect.tryPromise({
-        try: () =>
-          fetch(`${LOCAL_POSTS_API}/${account}/${location}/localPosts`, {
-            method: "POST",
-            redirect: "error",
-            headers: {
-              Authorization: `Bearer ${accessToken}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify(body),
-            signal: AbortSignal.timeout(CREATE_TIMEOUT_MS),
-          }),
-        // The request may have reached the provider before the failure.
-        catch: () => ambiguousPublish(PROVIDER),
-      });
-      if (!response.ok) {
-        const message = yield* Effect.promise(() => providerMessage(response));
-        return yield* classifyGoogleBusinessCreateFailure(
-          response.status,
-          message
-        );
+      const parent = `${account}/${location}/localPosts`;
+      const state = ctx.providerState;
+      const pending =
+        state && Object.keys(state).length > 0
+          ? yield* Schema.decodeUnknownEffect(PendingPost)(state).pipe(
+              Effect.mapError(() => ambiguousPublish(PROVIDER))
+            )
+          : undefined;
+      if (pending && !pending.googleBusinessPost.startsWith(`${parent}/`)) {
+        return yield* ambiguousPublish(PROVIDER);
       }
-      const created = yield* Effect.tryPromise({
-        try: () => response.json() as Promise<unknown>,
-        catch: () => ambiguousPublish(PROVIDER),
-      }).pipe(
-        Effect.flatMap(Schema.decodeUnknownEffect(LocalPostResponse)),
-        Effect.mapError(() => ambiguousPublish(PROVIDER))
+      const accessToken = yield* ensureFreshToken(ctx.socialProviderId);
+      const created = yield* submitOrPollPost(
+        ctx,
+        parent,
+        pending,
+        accessToken,
+        buildGoogleBusinessLocalPost(settings, segment)
       );
       if (created.state === "REJECTED") {
+        if (pending) {
+          yield* saveProgress(ctx, {});
+        }
         return yield* publishRejected(
           PROVIDER,
           "the post was rejected by content review"
         );
+      }
+      if (created.state !== "LIVE") {
+        return yield* ambiguousPublish(PROVIDER);
       }
       return {
         platformPostId: created.name,

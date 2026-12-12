@@ -439,6 +439,128 @@ describe("Business Profile failure classification", () => {
     expect(JSON.stringify(outcome)).not.toContain(ACCESS);
   });
 
+  it.each([
+    "PROCESSING",
+    "LOCAL_POST_STATE_UNSPECIFIED",
+    "",
+  ])("does not count %s as live without durable progress", async (state) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(created(state)));
+    expect(
+      await publishOutcome(content({ topicType: "STANDARD" }))
+    ).toMatchObject({ status: "FAILED", retryable: false, retrySafe: false });
+  });
+
+  it("rejects a live receipt belonging to a different location", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        Response.json({
+          name: "accounts/111/locations/999/localPosts/333",
+          state: "LIVE",
+        })
+      )
+    );
+    expect(
+      await publishOutcome(content({ topicType: "STANDARD" }))
+    ).toMatchObject({ status: "FAILED", retrySafe: false });
+  });
+
+  it("refuses to poll a mismatched location or recreate a malformed receipt", async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    for (const name of [
+      "accounts/111/locations/999/localPosts/333",
+      "accounts/111/locations/222/localPosts/../333",
+      "",
+    ]) {
+      const result = await runPublish(
+        "GOOGLE_BUSINESS",
+        {
+          content: content({ topicType: "STANDARD" }),
+          socialProviderId: "connection_gbp",
+          providerState: { googleBusinessPost: name, googleBusinessPolls: 0 },
+          persistProviderState: vi.fn(),
+        },
+        storeLayer()
+      );
+      expect(result).toMatchObject({ status: "FAILED", retrySafe: false });
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("bounds repeated pending results and fails closed when checkpoint persistence fails", async () => {
+    const fetcher = vi
+      .fn()
+      .mockImplementation(() => Promise.resolve(created("PROCESSING")));
+    vi.stubGlobal("fetch", fetcher);
+    const context = {
+      content: content({ topicType: "STANDARD" }),
+      socialProviderId: "connection_gbp",
+    };
+    const result = await runPublish(
+      "GOOGLE_BUSINESS",
+      {
+        ...context,
+        persistProviderState: vi
+          .fn()
+          .mockRejectedValue(new Error("lost lease")),
+      },
+      storeLayer()
+    );
+    expect(result).toMatchObject({ status: "FAILED", retrySafe: false });
+    let providerState: Record<string, unknown> = {};
+    const persistProviderState = async (state: Record<string, unknown>) => {
+      providerState = state;
+    };
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const outcome = await runPublish(
+        "GOOGLE_BUSINESS",
+        { ...context, providerState, persistProviderState },
+        storeLayer()
+      );
+      if (outcome.status === "CONTINUE") {
+        continue;
+      }
+      expect(outcome).toMatchObject({ status: "FAILED", retrySafe: false });
+      expect(
+        fetcher.mock.calls.filter(([, init]) => init.method === "POST")
+      ).toHaveLength(2);
+      return;
+    }
+    throw new Error("Pending status polling never settled");
+  });
+
+  it("clears a pending receipt only after the exact post is rejected", async () => {
+    const persistProviderState = vi.fn().mockResolvedValue(undefined);
+    const ctx = {
+      content: content({ topicType: "STANDARD" }),
+      socialProviderId: "connection_gbp",
+      providerState: {
+        googleBusinessPost: "accounts/111/locations/222/localPosts/333",
+        googleBusinessPolls: 0,
+      },
+      persistProviderState,
+    };
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          name: "accounts/111/locations/222/localPosts/999",
+          state: "REJECTED",
+        })
+      )
+      .mockResolvedValueOnce(created("REJECTED"));
+    vi.stubGlobal("fetch", fetcher);
+    expect(
+      await runPublish("GOOGLE_BUSINESS", ctx, storeLayer())
+    ).toMatchObject({ status: "FAILED", retrySafe: false });
+    expect(persistProviderState).not.toHaveBeenCalled();
+    expect(
+      await runPublish("GOOGLE_BUSINESS", ctx, storeLayer())
+    ).toMatchObject({ status: "FAILED", retrySafe: true });
+    expect(persistProviderState).toHaveBeenCalledWith({});
+  });
+
   it("treats a post rejected by content review as definite", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(created("REJECTED")));
     expect(

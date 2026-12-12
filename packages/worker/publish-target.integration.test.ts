@@ -790,6 +790,40 @@ describe("Google Business Profile through the publish pipeline", () => {
     });
   });
 
+  it("recovers processing offers across worker invocations using only the saved post", async () => {
+    const seeded = await seedLocation();
+    const name = `accounts/987/${seeded.location}/localPosts/555`;
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ name, state: "PROCESSING" }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ name, state: "LIVE" }));
+    vi.stubGlobal("fetch", fetcher);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const next = await execute(seeded, runPublish);
+      expect(next).toBeGreaterThan(Date.now());
+      expect(await readTarget(seeded.targetId)).toMatchObject({
+        status: "pending",
+        platformPostId: null,
+        retrySafe: false,
+      });
+    }
+    await execute(seeded, runPublish);
+    await execute(seeded, runPublish);
+    expect(await readTarget(seeded.targetId)).toMatchObject({
+      status: "published",
+      platformPostId: name,
+    });
+    const root = `https://mybusiness.googleapis.com/v4/accounts/987/${seeded.location}/localPosts`;
+    expect(fetcher.mock.calls.map(([url, init]) => [url, init.method])).toEqual(
+      [
+        [root, "POST"],
+        [root + "/555", "GET"],
+        [root + "/555", "GET"],
+      ]
+    );
+  });
+
   it("records a definite provider rejection as retry-safe", async () => {
     const seeded = await seedLocation();
     vi.stubGlobal(
