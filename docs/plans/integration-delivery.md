@@ -75,3 +75,19 @@ Use the [provider access register](provider-access.md). Prepare evidence while e
 Follow [local verification](../TESTING.md). Add failing regressions before fixes, then run affected tests, typechecks, boundary checks, lint, disposable PostgreSQL and desktop/mobile browser tests where applicable. Record commit, environment, evidence and outstanding failures per capability. Run a production build with valid configuration. Real OAuth, staging, publishing, application submissions, registry releases and ad spend require separate authorization.
 
 After the core release, schedule commerce, CRM, creator tools, voice, messaging and broader automations. Leave customer email, calendars, cloud files, and especially a unified comment, reply or DM inbox for the final backlog. Existing scheduling, transactional invitations and publishing status events remain in scope.
+
+## Verification record · 2026-12-12
+
+The work below is on review branches. None of these results confirms live provider access. Production deployment runs on pushes to main under [the infrastructure workflow](../../.github/workflows/deploy-infra.yml). Hold those pushes for deployment authorization.
+
+| Change | Evidence | Remaining work |
+| --- | --- | --- |
+| 270, 281, 283 | 270 closed as superseded. 283 at `f7cad382` incorporates 281. Segment retries and mixed carousel ordering exercised locally. | Confirm the final merge base and live account eligibility. |
+| 289, 290 | SDK at `a7df33c1` passed external package installation. Migration guard at `5228d7a6` passed 14 local tests. | Regenerate the SDK after the integration contracts land. Guard tests do not resolve the divergent 0045 histories. |
+| 284, 285 | Telegram and support-email changes tested together on disposable PostgreSQL. Browser coverage includes explicit clearing of a saved address at `ade5e830`. | Obtain journal and schema evidence before merging. The original workspace snapshot remains unavailable. |
+| 291, 293, 280 | Local SSE isolation at `0bedbeaf`, TikTok worker recovery at `c5cfcce7`, Google Business processing and receipt recovery at `0ca0d8f8`. | Verify hosted MCP project isolation separately. Check live grants and recovery using authorized accounts. |
+| 294, 295, 296, 297 | Time zone assertions at `df869cb4`, Instagram mixed media at `7e056e97`, Story delivery at `c1414655`, Facebook audience and receipt safety at `573bb062`. | Preserve both service validators and their tests during integration. Confirm live account eligibility. Facebook Page Stories and durable Reel resume remain open. |
+
+Local verification used Node 24, pnpm 10.8, PostgreSQL 18 and Chromium. The full combined browser run through 295 passed 192 tests with eight skips. After adding 296, all 12 composer and Google Business browser checks passed. After adding 297, 200 connection tests, 195 service integration tests, 30 worker integration tests and 47 CLI tests passed together. The OpenNext landing build passed locally through 296 with self-host test configuration and analytics disabled. Remote landing failures on 280, 285 and 295 need Cloudflare log evidence.
+
+The local verification branch contains temporary merges and generated SDK updates. Keep it out of the release history. Preserve both feature flags when integrating Google Business and Telegram. Regenerate and check the SDK against Google Business, Telegram and branded notices together. The combined packed SDK exposed 91 operations in local checks.
