@@ -95,3 +95,15 @@ it.each([
   );
   await expect(refresh()).rejects.toMatchObject({ retryable: status >= 429 });
 });
+
+it.each([
+  ["PINTEREST_CLIENT_ID", ""],
+  ["PINTEREST_CLIENT_SECRET", " "],
+  ["PINTEREST_CALLBACK_URL", "invalid"],
+  ["PINTEREST_CALLBACK_URL", "http://example.org/callback"],
+  ["PINTEREST_CALLBACK_URL", "https://user@example.org/callback"],
+  ["PINTEREST_CALLBACK_URL", "https://example.org/#fragment"],
+])("rejects an unusable %s before redirecting", (key, value) => {
+  vi.stubEnv(key, value);
+  expect(() => pinterestAuth.getConnectUrl()).toThrow();
+});

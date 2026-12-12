@@ -91,6 +91,24 @@ export const pinterestAuth: PlatformAuth = {
 
   getConnectUrl(ctx?: ConnectContext): string {
     const e = pinterestEnv();
+    if (
+      !(
+        e.clientId.trim() &&
+        e.clientSecret.trim() &&
+        URL.canParse(e.callbackUrl)
+      )
+    ) {
+      throw new Error("Pinterest authorization is not configured");
+    }
+    const callback = new URL(e.callbackUrl);
+    if (
+      callback.protocol !== "https:" ||
+      callback.username ||
+      callback.password ||
+      callback.hash
+    ) {
+      throw new Error("Configure a public HTTPS Pinterest callback URL");
+    }
     const params = new URLSearchParams({
       client_id: e.clientId,
       redirect_uri: e.callbackUrl,
