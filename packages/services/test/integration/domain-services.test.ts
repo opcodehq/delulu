@@ -694,7 +694,7 @@ describe("M2 PostService and JobService", () => {
     expect(result.total).toBe(1);
   });
 
-  it("moves a connection after the destination user proves provider ownership", async () => {
+  it("isolates OAuth transfer credentials until the destination user confirms ownership", async () => {
     const program = Effect.gen(function* () {
       const identity = yield* IdentityService;
       const connections = yield* ConnectionsService;
@@ -743,6 +743,17 @@ describe("M2 PostService and JobService", () => {
       if (!(result.status === "transfer_required" && result.transferToken)) {
         return yield* Effect.die("missing OAuth transfer grant");
       }
+      const sql = yield* SqlClient.SqlClient;
+      const read = () =>
+        sql<{
+          accessToken: string;
+          workspaceId: string;
+        }>`SELECT access_token,workspace_id FROM connections WHERE id=${connection.id}`;
+      const original = {
+        accessToken: "old-opaque",
+        workspaceId: source.personalWorkspace.id,
+      };
+      expect((yield* read())[0]).toEqual(original);
       const unauthorized = yield* connections
         .confirmOAuthTransfer({
           connectionId: connection.id,
@@ -755,12 +766,21 @@ describe("M2 PostService and JobService", () => {
           transferToken: result.transferToken,
         })
         .pipe(Effect.result);
+      expect((yield* read())[0]).toEqual(original);
       yield* connections.confirmOAuthTransfer({
         connectionId: connection.id,
         destinationWorkspaceId: destination.personalWorkspace.id,
         auth,
         transferToken: result.transferToken,
       });
+      const transferred = (yield* read())[0]!;
+      expect(transferred.workspaceId).toBe(destination.personalWorkspace.id);
+      expect(
+        yield* makeTokenCipher("integration-encryption-secret").decrypt({
+          ciphertext: transferred.accessToken,
+          cipherVersion: "v1",
+        })
+      ).toBe("fresh-provider-token");
       const list = yield* connections.list(
         destination.personalWorkspace.id,
         10,

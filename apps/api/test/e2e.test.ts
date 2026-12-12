@@ -1,4 +1,5 @@
 import { UnauthorizedError } from "@delulu/contracts";
+import type { WorkspaceId } from "@delulu/core";
 import { makePostgresTypes } from "@delulu/db/postgres-types";
 import {
   SORTED_TEST_PRODUCT_ID,
@@ -7,8 +8,7 @@ import {
 import {
   ClerkAdminService,
   ClerkTokenVerifier,
-  ConnectionStateConfig,
-  ConnectionStateService,
+  ConnectionsService,
   deriveChallengeS256,
   RateLimiterService,
 } from "@delulu/services";
@@ -36,15 +36,7 @@ const TestPg = PgClient.layer({
   transformResultNames: EffectString.snakeToCamel,
   transformJson: true,
 });
-const ConnectionState = ConnectionStateService.layer.pipe(
-  Layer.provide(
-    Layer.succeed(
-      ConnectionStateConfig,
-      ConnectionStateConfig.of({ secret: "e2e-connection-state-secret" })
-    )
-  )
-);
-
+let base: ReturnType<typeof makeBaseLayer>;
 const toPem = (der: ArrayBuffer): string => {
   const bytes = new Uint8Array(der);
   let binary = "";
@@ -94,7 +86,7 @@ beforeAll(async () => {
       updateUserPublicMetadata: () => Effect.void,
     })
   );
-  const base = makeBaseLayer(
+  base = makeBaseLayer(
     {
       DATABASE_URL,
       JOBS: {
@@ -106,6 +98,7 @@ beforeAll(async () => {
       APP_BASE_URL: "http://localhost:3000",
       AS_SIGNING_KEY: toPem(pkcs8),
       AS_SIGNING_KID: "e2e-kid",
+      ENCRYPTION_SECRET: "e2e-encryption-secret",
       CONNECTION_STATE_SECRET: "e2e-connection-state-secret",
       META_APP_SECRET: "e2e-meta-secret",
       META_VERIFY_TOKEN: "e2e-meta-verify",
@@ -632,6 +625,7 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     };
     const sourceWorkspaceId = source.personalWorkspace?.id ?? "";
     const destinationWorkspaceId = destination.personalWorkspace?.id ?? "";
+    const profileId = crypto.randomUUID();
     const connectionId = `connection_${crypto.randomUUID()}`;
     expect(sourceWorkspaceId).toBeTruthy();
     expect(destinationWorkspaceId).toBeTruthy();
@@ -645,7 +639,7 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
             ${connectionId},
             ${sourceWorkspaceId},
             'INSTAGRAM',
-            ${`profile_${crypto.randomUUID()}`},
+            ${profileId},
             'opaque',
             'v1'
           )`;
@@ -653,14 +647,17 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     );
     const transferToken = await Effect.runPromise(
       Effect.gen(function* () {
-        const states = yield* ConnectionStateService;
-        return yield* states.mintTransfer({
-          connectionId,
-          sourceWorkspaceId,
-          destinationWorkspaceId,
-          principal: `u:${destination.user.id}`,
-        });
-      }).pipe(Effect.provide(ConnectionState))
+        const connections = yield* ConnectionsService;
+        const result = yield* connections.upsertFromOAuth(
+          destinationWorkspaceId as WorkspaceId,
+          { socialType: "INSTAGRAM", profileId, accessToken: "new-credential" },
+          `u:${destination.user.id}`
+        );
+        if (result.status !== "transfer_required" || !result.transferToken) {
+          throw new Error("Missing staged credentials");
+        }
+        return result.transferToken;
+      }).pipe(Effect.provide(base))
     );
 
     if (disconnected) {

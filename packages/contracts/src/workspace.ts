@@ -439,6 +439,15 @@ export const ConnectionsGroup = HttpApiGroup.make("connections")
       success: TikTokCreatorInfoView,
       error: [...domainErrors, ProviderUnavailableErrorResponse],
     }),
+    HttpApiEndpoint.post("connectFarcaster", "/farcaster", {
+      params: WorkspacePath,
+      payload: Schema.Struct({
+        apiKey: Schema.String.check(Schema.isPattern(/^[!-~]{1,512}$/)),
+        signerUuid: Schema.String.check(Schema.isUUID()),
+      }),
+      success: Schema.Struct({ fid: Schema.String }),
+      error: [...domainErrors, ProviderUnavailableErrorResponse],
+    }),
     HttpApiEndpoint.post("mint", "/connect/:platform", {
       params: { ...WorkspacePath, platform: Schema.String },
       payload: Schema.Struct({
