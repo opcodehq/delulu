@@ -10,7 +10,7 @@ import {
   type InsightPeriod,
 } from "@delulu/core/domain/analytics";
 import { makePostgresConnectionStore } from "@delulu/db";
-import { LiveInsightsProvider } from "@delulu/services";
+import { insightRefreshGrant, LiveInsightsProvider } from "@delulu/services";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { facebookPeriod, facebookPosts } from "./facebook-insights";
@@ -30,6 +30,7 @@ import {
   threadsMediaTotals,
   threadsPeriod,
 } from "./threads-insights";
+import { tiktokPeriod } from "./tiktok-insights";
 import { xPeriod } from "./x-insights";
 import { youtubePeriod, youtubeVideos } from "./youtube-insights";
 
@@ -240,7 +241,7 @@ export const LiveInsightsProviderLive = Layer.effect(
           Effect.gen(function* () {
             const rows =
               yield* sql`SELECT id FROM connections WHERE id=${connectionId}
-          AND workspace_id=${workspaceId} AND xmin::text=${revision} AND (platform='PINTEREST' OR (platform IN ('LINKEDIN','TWITTER','GOOGLE_BUSINESS') AND refresh_token IS NOT NULL) OR (platform='YOUTUBE' AND metadata->>'youtubeAnalytics'='true')) AND disconnected_at IS NULL FOR UPDATE`.pipe(
+          AND workspace_id=${workspaceId} AND xmin::text=${revision} AND ${insightRefreshGrant(sql)} AND disconnected_at IS NULL FOR UPDATE`.pipe(
                 Effect.mapError(() =>
                   networkError("Analytics", "check analytics grant")
                 )
@@ -291,6 +292,7 @@ export const LiveInsightsProviderLive = Layer.effect(
       }
       if (
         row.platform !== "GOOGLE_BUSINESS" &&
+        row.platform !== "TIKTOK" &&
         row.platform !== "TWITTER" &&
         row.platform !== "LINKEDIN" &&
         row.platform !== "INSTAGRAM" &&
@@ -337,6 +339,9 @@ export const LiveInsightsProviderLive = Layer.effect(
         );
         if (connection.platform === "TWITTER") {
           return yield* xPeriod(connection, request);
+        }
+        if (connection.platform === "TIKTOK") {
+          return yield* tiktokPeriod(connection, request);
         }
         if (connection.platform === "GOOGLE_BUSINESS") {
           return {
@@ -388,9 +393,12 @@ export const LiveInsightsProviderLive = Layer.effect(
         if (connection.platform === "FACEBOOK") {
           return yield* facebookPosts(connection);
         }
-        if (connection.platform === "TWITTER") {
+        if (
+          connection.platform === "TWITTER" ||
+          connection.platform === "TIKTOK"
+        ) {
           return yield* providerError(
-            "X rankings require a period report",
+            "Rankings require a period report",
             false
           );
         }

@@ -62,13 +62,17 @@ export function AnalyticsStatCards({
   const facebook = platform === "FACEBOOK";
   const threads = platform === "THREADS";
   const usesImpressions = reportsImpressions(platform);
+  const tiktok = platform === "TIKTOK";
+  const compact = threads || usesImpressions || tiktok;
   const stats = [
     {
-      label: threads
-        ? "Profile Views"
-        : usesImpressions
-          ? "Impressions"
-          : "Views",
+      label: tiktok
+        ? "Lifetime views"
+        : threads
+          ? "Profile Views"
+          : usesImpressions
+            ? "Impressions"
+            : "Views",
       value: v(
         threads ? currentTotals?.profileViews : currentTotals?.impressions
       ),
@@ -79,7 +83,7 @@ export function AnalyticsStatCards({
       icon: ViewIcon,
       color: "text-blue-600 dark:text-blue-400",
     },
-    ...(threads || usesImpressions
+    ...(compact
       ? []
       : youtube
         ? [
@@ -113,7 +117,11 @@ export function AnalyticsStatCards({
             },
           ]),
     {
-      label: usesImpressions ? "Engagements" : "Interactions",
+      label: tiktok
+        ? "Lifetime interactions"
+        : usesImpressions
+          ? "Engagements"
+          : "Interactions",
       value: v(currentTotals?.engagements),
       change: percentageChange?.engagements ?? null,
       icon: Comment01Icon,
@@ -147,7 +155,7 @@ export function AnalyticsStatCards({
       {/* Desktop: full cards */}
       <div
         className={
-          threads || usesImpressions
+          compact
             ? "hidden grid-cols-2 gap-2 md:grid"
             : youtube
               ? "hidden grid-cols-3 gap-2 md:grid"

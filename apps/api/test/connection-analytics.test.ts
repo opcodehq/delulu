@@ -752,3 +752,80 @@ it("uses the selected Google location for daily performance without inventing po
     }).pipe(Effect.provide(layer))
   );
 });
+
+it("requires an actual TikTok video.list grant and caches video totals by publication date", async () => {
+  const profile = crypto.randomUUID();
+  const request = vi.fn(async (url: URL, init: RequestInit) => {
+    expect(url.origin).toBe("https://open.tiktokapis.com");
+    expect(init.redirect).toBe("error");
+    expect(new Headers(init.headers).get("authorization")).toBe(
+      "Bearer creator"
+    );
+    if (url.pathname === "/v2/user/info/") {
+      return Response.json({
+        data: { user: { open_id: profile } },
+        error: { code: "ok" },
+      });
+    }
+    expect(url.pathname).toBe("/v2/video/list/");
+    expect(init.method).toBe("POST");
+    const body = JSON.parse(String(init.body));
+    expect(body.max_count).toBe(20);
+    return Response.json({
+      data: {
+        videos: [
+          {
+            id: "912345",
+            title: "Creator update",
+            share_url: "https://www.tiktok.com/@example/video/912345",
+            create_time: body.cursor / 1000 - 100,
+            view_count: 23,
+            like_count: 0,
+            comment_count: 1,
+            share_count: 2,
+          },
+        ],
+        has_more: false,
+      },
+      error: { code: "ok" },
+    });
+  });
+  vi.stubGlobal("fetch", request);
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const owner = yield* (yield* IdentityService).resolve({
+        sub: crypto.randomUUID(),
+      });
+      const workspaceId = owner.personalWorkspace!.id;
+      const analytics = yield* AnalyticsService;
+      const sql = yield* SqlClient.SqlClient;
+      const connectionId = crypto.randomUUID();
+      const access = yield* cipher.encrypt("creator");
+      yield* sql`INSERT INTO connections(id,workspace_id,profile_id,platform,access_token) VALUES(${connectionId},${workspaceId},${profile},'TIKTOK',${access.ciphertext})`;
+      const load = () =>
+        analytics.insights({ workspaceId, connectionId, windowDays: 1 });
+      expect(yield* Effect.result(load())).toMatchObject({
+        failure: { retryable: false },
+      });
+      expect(request).not.toHaveBeenCalled();
+      yield* sql`UPDATE connections SET metadata='{"tiktokAnalytics":true}' WHERE id=${connectionId}`;
+      const result = yield* load();
+      expect(result.current.totals).toMatchObject({
+        impressions: 23,
+        engagements: 3,
+        reach: null,
+      });
+      expect(result.reporting.definitions.impressions).toContain("Lifetime");
+      expect(result.topPosts).toMatchObject([
+        { caption: "Creator update", impressions: 23, engagements: 3 },
+      ]);
+      expect((yield* load()).topPosts).toEqual(result.topPosts);
+      expect(request).toHaveBeenCalledTimes(4);
+      yield* sql`UPDATE connections SET metadata='{"tiktokAnalytics":false}' WHERE id=${connectionId}`;
+      expect(yield* Effect.result(load())).toMatchObject({
+        failure: { retryable: false },
+      });
+      expect(request).toHaveBeenCalledTimes(4);
+    }).pipe(Effect.provide(layer))
+  );
+});

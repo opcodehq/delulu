@@ -71,10 +71,18 @@ export function reportingRange(now: Date, days: number, usePacific: boolean) {
   return { until, since: offset(days), previousSince: offset(2 * days) };
 }
 
+// Used for the initial read and the revision check under the token refresh lock.
+export const insightRefreshGrant = (sql: SqlClient.SqlClient) => sql`(
+ platform='PINTEREST'
+ OR (platform IN ('LINKEDIN','TWITTER','GOOGLE_BUSINESS') AND refresh_token IS NOT NULL)
+ OR (platform='YOUTUBE' AND metadata->>'youtubeAnalytics' = 'true')
+ OR (platform='TIKTOK' AND metadata->>'tiktokAnalytics' = 'true')
+)`;
 const reconnectMessages: Readonly<Record<string, string>> = {
   LINKEDIN: "Reconnect LinkedIn to renew reporting access.",
   GOOGLE_BUSINESS:
     "Reconnect Google Business Profile to renew location access.",
+  TIKTOK: "Reconnect TikTok with video list access to view video reports.",
   TWITTER: "Reconnect X to renew reporting access.",
   YOUTUBE: "Reconnect YouTube with analytics access to view channel reports.",
   PINTEREST: "Reconnect Pinterest to view Pin reports.",
@@ -143,6 +151,18 @@ const reports: Readonly<
     },
     ranking:
       "Post rankings are unavailable for Google Business Profile locations",
+  },
+  TIKTOK: {
+    timeZone: "UTC",
+    definitions: {
+      ...unavailable,
+      impressions:
+        "Lifetime views of public videos grouped by publication date",
+      engagements:
+        "Lifetime likes, comments and shares grouped by publication date",
+    },
+    ranking:
+      "Lifetime interactions on up to 100 public videos published during the period",
   },
   TWITTER: {
     timeZone: "UTC",
@@ -453,11 +473,11 @@ export class AnalyticsService extends Context.Service<
             canRefresh: boolean;
             needsRefresh: boolean;
           }>`SELECT xmin::text AS revision, platform,
-            (platform='PINTEREST' OR (platform IN ('LINKEDIN','TWITTER','GOOGLE_BUSINESS') AND refresh_token IS NOT NULL) OR (platform='YOUTUBE' AND metadata->>'youtubeAnalytics' = 'true')) AS can_refresh,
+            ${insightRefreshGrant(sql)} AS can_refresh,
             expires_at <= now() + interval '2 minutes' AS needs_refresh
             FROM connections
             WHERE id=${input.connectionId} AND workspace_id=${input.workspaceId}
-            AND disconnected_at IS NULL AND (expires_at IS NULL OR expires_at>now() OR platform IN ('YOUTUBE','PINTEREST','LINKEDIN','TWITTER','GOOGLE_BUSINESS'))`.pipe(
+            AND disconnected_at IS NULL AND (expires_at IS NULL OR expires_at>now() OR platform IN ${sql.in(Object.keys(reconnectMessages))})`.pipe(
             Effect.orDie
           );
           let connection = (yield* currentRevision)[0];
@@ -486,7 +506,8 @@ export class AnalyticsService extends Context.Service<
           if (
             reconnect &&
             (connection.needsRefresh ||
-              (platform === "YOUTUBE" && !connection.canRefresh))
+              ((platform === "YOUTUBE" || platform === "TIKTOK") &&
+                !connection.canRefresh))
           ) {
             return yield* new AnalyticsProviderError({
               message: reconnect,

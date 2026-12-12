@@ -57,6 +57,7 @@ The SDK operation is `analytics.insights`. Request 1 to 90 completed days. The d
 | LinkedIn members and Pages | UTC | Lifetime interactions on up to five recent workspace deliveries |
 | Pinterest | UTC | Organic engagements on up to 10 of your Pins during the period |
 | Threads | Pacific time | Lifetime interactions across up to 10 recent posts |
+| TikTok | UTC publication date | Lifetime likes, comments and shares across up to 100 public videos published during the period |
 | X | UTC | Period engagements across up to 100 recent posts from the connected account, excluding reposts |
 | YouTube | Pacific time | Likes, comments and shares among the 50 most viewed videos in the period |
 
@@ -71,6 +72,8 @@ LinkedIn reports daily impressions and interactions across the connected account
 Pinterest uses `user_accounts:read` and `pins:read`. Reconnect legacy accounts missing either permission. Reports cover organic activity on your Pins. Paid activity is excluded. A comparison that starts more than 90 days ago has the missing reason `outside_history`. Processing and estimated values stay null. Deleted and non-owned Pins are omitted from the ranking. See the [Pinterest API contract](https://github.com/pinterest/api-description/blob/main/v5/openapi.yaml).
 
 For Threads, set `includeInsights: true` during authorization to request `threads_manage_insights`. Reconnect accounts that only granted publishing access. [Threads Insights](https://developers.facebook.com/documentation/threads/insights.md) returns daily profile views in `profileViews`. The account's `engagements` total combines likes, top-level replies, reposts and quotes. Daily interaction counts are unavailable. Only individual posts report views in `impressions`.
+
+TikTok uses [List Videos](https://developers.tiktok.com/doc/tiktok-api-v2-video-list/). After approval for `video.list`, set `TIKTOK_ANALYTICS_ENABLED=true` and reconnect with `includeInsights: true`. The [video counters](https://developers.tiktok.com/doc/tiktok-api-v2-video-object/) reflect lifetime views and interactions as of retrieval. Each day groups videos by publication date. Older videos have had longer to collect views. We read up to five pages per period. Days outside those pages or cut short by the page limit remain incomplete.
 
 X reporting is off by default. Operators can enable `X_ANALYTICS_ENABLED=true` after verifying plan access and read costs. The integration uses `tweet.read` and `users.read`. Each period uses a single [timeline page](https://docs.x.com/x-api/posts/timelines/integrate) ending at its exclusive cutoff. The posts can differ between periods. Counts come from [daily post analytics](https://docs.x.com/x-api/posts/get-post-analytics). Missing daily metrics leave the affected total null. Rankings reuse the period response.
 

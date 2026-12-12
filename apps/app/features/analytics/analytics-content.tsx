@@ -98,7 +98,7 @@ export function AnalyticsContent({
         pages={[]}
       >
         <EmptyState
-          description="Connect Facebook Pages, Google Business Profile, Instagram, LinkedIn, Pinterest, Threads, X or YouTube to start tracking analytics."
+          description="Connect Facebook Pages, Google Business Profile, Instagram, LinkedIn, Pinterest, Threads, TikTok, X or YouTube to start tracking analytics."
           title="No accounts connected"
         />
       </PageShell>
@@ -115,6 +115,7 @@ export function AnalyticsContent({
     (youtube ||
       threads ||
       platform === "GOOGLE_BUSINESS" ||
+      platform === "TIKTOK" ||
       platform === "LINKEDIN" ||
       platform === "PINTEREST" ||
       platform === "FACEBOOK") &&
@@ -233,6 +234,8 @@ export function AnalyticsContent({
                 " Page views of content include ads. Interactions cover post engagements. Recent posts are ranked by lifetime reactions."}
               {platform === "GOOGLE_BUSINESS" &&
                 " Impressions combine Maps and Search across desktop and mobile. Engagements count website clicks, call clicks and direction requests. Google does not provide post rankings."}
+              {platform === "TIKTOK" &&
+                " Lifetime views, likes, comments and shares are grouped by video publication date. Older videos have had longer to accumulate interactions. The report covers up to 100 public videos per period."}
               {platform === "TWITTER" &&
                 " Each period covers up to 100 recent posts as of its end. Reposts are excluded. The two periods may cover different posts."}
               {platform === "LINKEDIN" &&

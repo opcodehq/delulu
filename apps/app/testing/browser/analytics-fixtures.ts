@@ -4,7 +4,7 @@ import type {
 } from "@delulu/core/domain/analytics";
 
 export const reportPath =
-  /^\/v1\/workspaces\/workspace_a\/analytics\/connections\/connection_(insta0000001|youtube|googlebusiness|x|linkedin|pinterest|threads|facebook)\/insights$/;
+  /^\/v1\/workspaces\/workspace_a\/analytics\/connections\/connection_(insta0000001|youtube|tiktok|googlebusiness|x|linkedin|pinterest|threads|facebook)\/insights$/;
 
 const empty = {
   impressions: null,
@@ -47,6 +47,13 @@ const reports: Record<
     timeZone: "UTC",
     ranking:
       "Post rankings are unavailable for Google Business Profile locations",
+    totals: { ...empty, impressions: 452, engagements: 85 },
+  },
+  connection_tiktok: {
+    platform: "TIKTOK",
+    timeZone: "UTC",
+    ranking:
+      "Lifetime interactions on up to 100 public videos published during the period",
     totals: { ...empty, impressions: 452, engagements: 85 },
   },
   connection_x: {
@@ -108,6 +115,19 @@ export function analyticsFixture(id: string, now: string): LiveInsights {
         impressions: 12,
         reach: null,
         engagements: 2,
+        receipt: null,
+      },
+    ],
+    TIKTOK: [
+      {
+        id: "987",
+        caption: "Video update",
+        permalink: "https://www.tiktok.com/@example/video/987",
+        mediaType: "VIDEO",
+        publishedAt: now,
+        impressions: 100,
+        reach: null,
+        engagements: 7,
         receipt: null,
       },
     ],

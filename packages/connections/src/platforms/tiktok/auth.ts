@@ -71,7 +71,10 @@ export const tiktokAuth: PlatformAuth = {
       response_type: "code",
       client_key: tiktokEnv().TIKTOK_CLIENT_ID,
       redirect_uri: tiktokEnv().TIKTOK_CALLBACK_URL,
-      scope: SCOPES,
+      scope:
+        _ctx?.includeInsights && process.env.TIKTOK_ANALYTICS_ENABLED === "true"
+          ? SCOPES + ",video.list"
+          : SCOPES,
       state: _ctx?.state ?? nanoid(10),
     });
     return `${AUTHORIZE_URL}?${params.toString()}`;
@@ -166,6 +169,9 @@ export const tiktokAuth: PlatformAuth = {
         refreshToken: refresh_token,
         expiresIn: Date.now() + expires_in * 1000,
         profileId: open_id,
+        metadata: {
+          tiktokAnalytics: grantsScopes(response.scope, ["video.list"]),
+        },
         username,
         fullName: display_name,
         profileImage: avatar_url,

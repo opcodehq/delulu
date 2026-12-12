@@ -215,3 +215,27 @@ test("Google locations show profile actions without a post leaderboard", async (
   );
   await expect(page.getByText("Reach", { exact: true })).toHaveCount(0);
 });
+
+test("TikTok labels lifetime video totals by publish date", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = { connections: true, reportingAccounts: true };
+  });
+  await page.goto("/analytics");
+  await page.getByRole("combobox", { name: "Reporting account" }).click();
+  await page.getByRole("option", { name: "TikTok" }).click();
+  await expect(
+    page.getByText("Videos by publication date", { exact: true })
+  ).toBeVisible();
+  await expect(
+    page
+      .getByText("Lifetime views", { exact: true })
+      .filter({ visible: true })
+      .first()
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Video update" })
+  ).toHaveAttribute("href", "https://www.tiktok.com/@example/video/987");
+  await expect(page.getByText("Reach", { exact: true })).toHaveCount(0);
+});

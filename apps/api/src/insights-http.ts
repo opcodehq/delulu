@@ -10,6 +10,9 @@ const xPath = /^\/2\/(users\/(me|[1-9]\d{0,19}\/tweets)|tweets\/analytics)$/;
 const googleBusinessPath =
   /^\/v1\/locations\/\d+:fetchMultiDailyMetricsTimeSeries$/;
 const destinations = {
+  TikTok: (url: URL) =>
+    url.origin === "https://open.tiktokapis.com" &&
+    (url.pathname === "/v2/user/info/" || url.pathname === "/v2/video/list/"),
   GoogleBusiness: (url: URL) =>
     url.origin === "https://businessprofileperformance.googleapis.com" &&
     googleBusinessPath.test(url.pathname),
@@ -50,22 +53,32 @@ export const fetchInsightsJson = Effect.fn("LiveInsights.fetchJson")(function* <
   url: URL,
   accessToken: string,
   provider: keyof typeof destinations = "Instagram",
-  onNotFound?: () => A
+  onNotFound?: () => A,
+  videoPage?: { cursor: number; max_count: number }
 ) {
-  const allowed = destinations[provider](url);
+  const videoList = provider === "TikTok" && url.pathname === "/v2/video/list/";
+  const allowed =
+    destinations[provider](url) && videoList === Boolean(videoPage);
   if (!allowed) {
     return yield* providerError(
       "Invalid " + provider + " insights destination",
       false
     );
   }
+  const headers: Record<string, string> =
+    provider === "LinkedIn" && url.pathname.startsWith("/rest/")
+      ? linkedinHeaders(accessToken)
+      : { Authorization: "Bearer " + accessToken };
+  if (videoPage) {
+    headers["Content-Type"] = "application/json";
+  }
   const response = yield* Effect.tryPromise({
     try: (signal) =>
       fetch(url, {
-        headers:
-          provider === "LinkedIn" && url.pathname.startsWith("/rest/")
-            ? linkedinHeaders(accessToken)
-            : { Authorization: "Bearer " + accessToken },
+        headers,
+        ...(videoPage
+          ? { method: "POST", body: JSON.stringify(videoPage) }
+          : {}),
         redirect: "error",
         signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
       }),

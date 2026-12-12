@@ -111,21 +111,29 @@ export function EngagementChart({
 }: EngagementChartProps) {
   const youtube = platform === "YOUTUBE";
   const usesImpressions = reportsImpressions(platform);
-  const config = usesImpressions
-    ? {
-        ...chartConfig,
-        impressions: { ...chartConfig.impressions, label: "Impressions" },
-        engagements: { ...chartConfig.engagements, label: "Engagements" },
-      }
-    : youtube
+  const tiktok = platform === "TIKTOK";
+  const config =
+    usesImpressions || tiktok
       ? {
           ...chartConfig,
-          followersGained: {
-            ...chartConfig.followersGained,
-            label: "Subscribers gained",
+          impressions: {
+            ...chartConfig.impressions,
+            label: tiktok ? "Lifetime views" : "Impressions",
+          },
+          engagements: {
+            ...chartConfig.engagements,
+            label: tiktok ? "Lifetime interactions" : "Engagements",
           },
         }
-      : chartConfig;
+      : youtube
+        ? {
+            ...chartConfig,
+            followersGained: {
+              ...chartConfig.followersGained,
+              label: "Subscribers gained",
+            },
+          }
+        : chartConfig;
   const pattern = useId().replace(/:/g, "");
   const [granularity, setGranularity] = useState<"daily" | "weekly">("daily");
 
@@ -146,6 +154,7 @@ export function EngagementChart({
   ).filter(
     (key) =>
       (youtube ||
+        tiktok ||
         usesImpressions ||
         platform === "FACEBOOK" ||
         key !== "engagements") &&
@@ -154,7 +163,9 @@ export function EngagementChart({
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
-        <CardTitle className="text-lg">Account activity</CardTitle>
+        <CardTitle className="text-lg">
+          {tiktok ? "Videos by publication date" : "Account activity"}
+        </CardTitle>
         <Tabs
           onValueChange={(v) => setGranularity(v as "daily" | "weekly")}
           value={granularity}
