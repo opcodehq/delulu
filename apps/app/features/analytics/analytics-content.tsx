@@ -265,7 +265,7 @@ export function AnalyticsContent({
                 : insights.reporting.timeZone}
               .
               {platform === "FACEBOOK" &&
-                " Page views of content include ads. Interactions cover post engagements. Recent posts are ranked by lifetime reactions."}
+                " Page content views include Stories and ads. Individual Story metrics are unavailable here. Interactions cover post engagements. Recent posts are ranked by lifetime reactions."}
               {platform === "GOOGLE_BUSINESS" &&
                 " Impressions combine Maps and Search across desktop and mobile. Engagements count website clicks, call clicks and direction requests. Google does not provide post rankings."}
               {platform === "TIKTOK" &&

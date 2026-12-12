@@ -123,7 +123,10 @@ test("Facebook distinguishes daily Page engagement from lifetime post reactions"
     page.getByText("New follows", { exact: true }).filter({ visible: true })
   ).toBeVisible();
   await expect(
-    page.getByText("Page views of content include ads.", { exact: false })
+    page.getByText(
+      "Page content views include Stories and ads. Individual Story metrics are unavailable here.",
+      { exact: false }
+    )
   ).toBeVisible();
   const post = page.getByRole("link", { name: "Bakery launch" });
   await expect(post).toHaveAttribute(

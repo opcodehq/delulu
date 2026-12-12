@@ -12,6 +12,7 @@ import {
 import type { PublishContext } from "../../types";
 import { storyCheckpoint } from "./checkpoint";
 import { POLL_INTERVAL_MS, POLL_MAX_ATTEMPTS, PROVIDER } from "./constants";
+import { facebookPermalink } from "./permalink";
 import {
   type FacebookProfile,
   graph,
@@ -36,20 +37,6 @@ interface Story {
   post_id?: unknown;
   status?: unknown;
   url?: unknown;
-}
-
-const storyPath = /^\/stories\/[1-9][0-9]*\/?$/;
-
-// Only use a provider permalink when it points at a Facebook Story.
-function permalink(value: unknown) {
-  const url = typeof value === "string" ? URL.parse(value) : null;
-  return url &&
-    ["https://www.facebook.com", "https://facebook.com"].includes(url.origin) &&
-    !url.username &&
-    !url.password &&
-    storyPath.test(url.pathname)
-    ? url.origin + url.pathname
-    : "";
 }
 
 const lookup = Effect.fnUntraced(function* (
@@ -89,7 +76,10 @@ const lookup = Effect.fnUntraced(function* (
   }
   const platformPostId = id(matches[0].post_id, postId);
   if (platformPostId) {
-    return { platformPostId, platformPostUrl: permalink(matches[0].url) };
+    return {
+      platformPostId,
+      platformPostUrl: facebookPermalink(matches[0].url, "story") ?? "",
+    };
   }
 });
 

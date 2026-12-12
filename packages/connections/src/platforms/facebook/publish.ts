@@ -24,13 +24,14 @@ import type {
 } from "../../types";
 import { reelCheckpoint } from "./checkpoint";
 import { POLL_INTERVAL_MS, POLL_MAX_ATTEMPTS, PROVIDER } from "./constants";
+import { facebookPermalink } from "./permalink";
 import { facebookRules } from "./rules";
 import { publishStory } from "./story";
 import {
   type FacebookProfile,
   graph,
+  graphOptions,
   initializeVideoUpload,
-  REQUEST_TIMEOUT,
   uploadPhoto,
   uploadVideoContent,
 } from "./upload";
@@ -87,10 +88,9 @@ const publishReel = (
               video_id: videoId,
               upload_phase: "finish",
               description,
-              access_token: profile.accessToken,
               video_state: "PUBLISHED",
             },
-            { timeout: REQUEST_TIMEOUT }
+            graphOptions(profile)
           )
           .then((r) => r.data as { success?: boolean }),
       catch: (e) => fromUnknownCreate(PROVIDER, e),
@@ -109,16 +109,15 @@ const publishReel = (
 
 const checkVideoStatus = (
   videoId: string,
-  accessToken: string
+  profile: FacebookProfile
 ): Effect.Effect<FacebookVideoStatus, ConnectionError> =>
   Effect.tryPromise({
     try: () =>
       axios
         .get(graph(videoId), {
-          timeout: REQUEST_TIMEOUT,
+          ...graphOptions(profile),
           params: {
             fields: "status,id,title,description,updated_time",
-            access_token: accessToken,
           },
         })
         .then((r) => r.data.status as FacebookVideoStatus),
@@ -127,10 +126,10 @@ const checkVideoStatus = (
 
 const checkPublication = (
   videoId: string,
-  accessToken: string
+  profile: FacebookProfile
 ): Effect.Effect<boolean, ConnectionError> =>
   Effect.gen(function* () {
-    const status = yield* checkVideoStatus(videoId, accessToken);
+    const status = yield* checkVideoStatus(videoId, profile);
 
     const publication = status?.publishing_phase;
     if (!status?.video_status) {
@@ -236,10 +235,7 @@ const processReelMedia = (
     }
     const videoId = id;
     for (let polls = saved?.polls ?? 0; polls < POLL_MAX_ATTEMPTS; polls++) {
-      const published = yield* checkPublication(
-        videoId,
-        profile.accessToken
-      ).pipe(
+      const published = yield* checkPublication(videoId, profile).pipe(
         Effect.catch((error): Effect.Effect<never, ConnectionError> => {
           if (error.code === "MEDIA_PROCESSING_FAILED") {
             return Effect.fail(error);
@@ -263,14 +259,15 @@ const processReelMedia = (
 
 // ── Feed post ────────────────────────────────────────────────────────────────
 
+const feedId = /^(?:[a-zA-Z0-9]+_)?[1-9][0-9]*$/;
 const createFeedPost = (
   profile: FacebookProfile,
   message: string,
   mediaIds: string[],
   destinationLink?: string
 ): Effect.Effect<FacebookPostResponse, ConnectionError> => {
+  const options = graphOptions(profile);
   const data: Record<string, string | { media_fbid: string }[]> = {
-    access_token: profile.accessToken,
     message,
     published: "1",
     ...(destinationLink ? { link: destinationLink } : {}),
@@ -282,8 +279,11 @@ const createFeedPost = (
     try: () =>
       axios
         .post<FacebookPostResponse>(graph(`${profile.profileId}/feed`), data, {
-          timeout: REQUEST_TIMEOUT,
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          ...options,
+          headers: {
+            ...options.headers,
+            "Content-Type": "application/x-www-form-urlencoded",
+          },
         })
         .then((r) => r.data),
     catch: (e) => fromUnknownCreate(PROVIDER, e),
@@ -292,14 +292,14 @@ const createFeedPost = (
 
 const getPostDetails = (
   postId: string,
-  accessToken: string
+  profile: FacebookProfile
 ): Effect.Effect<FacebookPostDetails, ConnectionError> =>
   Effect.tryPromise({
     try: () =>
       axios
         .get<FacebookPostDetails>(graph(postId), {
-          timeout: REQUEST_TIMEOUT,
-          params: { access_token: accessToken, fields: "id,permalink_url" },
+          ...graphOptions(profile),
+          params: { fields: "id,permalink_url" },
         })
         .then((r) => r.data),
     catch: (e) => fromUnknownHttp(PROVIDER, e),
@@ -397,20 +397,24 @@ const publishContent = (
       mediaIds,
       destinationLink
     );
-    if (typeof postResponse?.id !== "string" || !postResponse.id.trim()) {
+    if (
+      typeof postResponse?.id !== "string" ||
+      !feedId.test(postResponse.id) ||
+      (postResponse.id.includes("_") &&
+        !postResponse.id.startsWith(profile.profileId + "_"))
+    ) {
       return yield* Effect.fail(ambiguousPublish(PROVIDER));
     }
-    const postDetails = yield* getPostDetails(
-      postResponse.id,
-      profile.accessToken
-    ).pipe(Effect.option);
+    const postDetails = yield* getPostDetails(postResponse.id, profile).pipe(
+      Effect.option
+    );
     return {
       platformPostId: postResponse.id,
       postId: content.postId,
       platformId: profile.id,
       platformPostUrl:
-        postDetails._tag === "Some"
-          ? (postDetails.value?.permalink_url ?? "")
+        postDetails._tag === "Some" && postDetails.value?.id === postResponse.id
+          ? (facebookPermalink(postDetails.value.permalink_url, "post") ?? "")
           : "",
       postedAt: new Date(),
     } satisfies PostResult;

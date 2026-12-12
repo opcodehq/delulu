@@ -1,4 +1,4 @@
-import { FACEBOOK_GRAPH_VERSION } from "@delulu/connections";
+import { FACEBOOK_GRAPH_VERSION, facebookPermalink } from "@delulu/connections";
 import { InsightMedia } from "@delulu/core/domain/analytics";
 import { Effect, Schema } from "effect";
 import type { ReportDates } from "./daily-insights";
@@ -7,6 +7,7 @@ import {
   type MetaMetric,
   MetricsResponse,
   pacificMidnight,
+  reportingWindows,
   summarizePeriod,
 } from "./meta-period";
 
@@ -33,7 +34,7 @@ const endpoint = (page: Page, edge: string) =>
     `https://graph.facebook.com/${FACEBOOK_GRAPH_VERSION}/${encodeURIComponent(page.profileId)}/${edge}`
   );
 
-export const facebookPeriod = Effect.fn("Facebook.period")(function* (
+const pageWindow = Effect.fn("Facebook.window")(function* (
   page: Page,
   range: ReportDates
 ) {
@@ -57,20 +58,47 @@ export const facebookPeriod = Effect.fn("Facebook.period")(function* (
     if (!name || metric.period !== "day" || !metric.values) {
       return yield* invalid();
     }
+    const values = [];
     for (const sample of metric.values) {
       const end = Date.parse(sample.end_time ?? "");
       if (!(Number.isFinite(end) && count(sample.value))) {
         return yield* invalid();
       }
-      const key = name + new Date(end).toISOString().slice(0, 10);
+      // Graph timestamps mark the end of the Pacific reporting day.
+      const date = new Date(end).toISOString().slice(0, 10);
+      if (date <= range.since || date > range.until) {
+        continue;
+      }
+      const key = name + date;
       if (observed.has(key) && observed.get(key) !== sample.value) {
         return yield* invalid();
       }
       observed.set(key, sample.value);
+      values.push(sample);
     }
-    records.push({ name, values: metric.values });
+    records.push({ name, values });
   }
-  return summarizePeriod(range.since, range.until, [records]);
+  return records;
+});
+
+export const facebookPeriod = Effect.fn("Facebook.period")(function* (
+  page: Page,
+  range: ReportDates
+) {
+  const windows = yield* Effect.forEach(
+    reportingWindows(range.since, range.until),
+    (window) => pageWindow(page, window),
+    { concurrency: 1 }
+  );
+  const report = summarizePeriod(range.since, range.until, windows);
+  if (
+    Object.values(report.totals).some(
+      (value) => value !== null && !count(value)
+    )
+  ) {
+    return yield* invalid();
+  }
+  return report;
 });
 
 const postInsights = Schema.Struct({
@@ -100,8 +128,8 @@ const published = Schema.Struct({
     })
   ),
 });
+const sameMedia = Schema.toEquivalence(InsightMedia);
 const postId = /^\d+_\d+$/;
-const facebookLink = /^https:\/\/(?:www\.)?facebook\.com\//;
 export const facebookPosts = Effect.fn("Facebook.posts")(function* (
   page: Page
 ) {
@@ -129,14 +157,16 @@ export const facebookPosts = Effect.fn("Facebook.posts")(function* (
       return yield* invalid();
     }
     const totals = new Map<string, number>();
+    const seen = new Set<string>();
     for (const metric of item.insights?.data ?? []) {
       if (
         !postMetrics.includes(metric.name) ||
-        totals.has(metric.name) ||
+        seen.has(metric.name) ||
         metric.values.length > 1
       ) {
         return yield* invalid();
       }
+      seen.add(metric.name);
       const value = metric.values[0]?.value;
       if (value === undefined) {
         continue;
@@ -150,10 +180,11 @@ export const facebookPosts = Effect.fn("Facebook.posts")(function* (
           return yield* invalid();
         }
         if (counts.length) {
-          totals.set(
-            metric.name,
-            counts.reduce((sum, n) => sum + n, 0)
-          );
+          const sum = counts.reduce((total, n) => total + n, 0);
+          if (!count(sum)) {
+            return yield* invalid();
+          }
+          totals.set(metric.name, sum);
         }
       } else if (typeof value === "number" && count(value)) {
         totals.set(metric.name, value);
@@ -161,22 +192,21 @@ export const facebookPosts = Effect.fn("Facebook.posts")(function* (
         return yield* invalid();
       }
     }
-    posts.set(
-      item.id,
-      InsightMedia.make({
-        id: item.id,
-        caption: item.message ?? null,
-        mediaType: "POST",
-        permalink:
-          item.permalink_url && facebookLink.test(item.permalink_url)
-            ? item.permalink_url
-            : null,
-        publishedAt: new Date(time).toISOString(),
-        impressions: totals.get("post_media_view") ?? null,
-        reach: totals.get("post_total_media_view_unique") ?? null,
-        engagements: totals.get("post_reactions_by_type_total") ?? null,
-      })
-    );
+    const media = InsightMedia.make({
+      id: item.id,
+      caption: item.message ?? null,
+      mediaType: "POST",
+      permalink: facebookPermalink(item.permalink_url, "post"),
+      publishedAt: new Date(time).toISOString(),
+      impressions: totals.get("post_media_view") ?? null,
+      reach: totals.get("post_total_media_view_unique") ?? null,
+      engagements: totals.get("post_reactions_by_type_total") ?? null,
+    });
+    const previous = posts.get(item.id);
+    if (previous && !sameMedia(previous, media)) {
+      return yield* invalid();
+    }
+    posts.set(item.id, media);
   }
   return [...posts.values()].slice(0, 10);
 });

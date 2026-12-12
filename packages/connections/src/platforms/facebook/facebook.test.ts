@@ -109,6 +109,10 @@ it.each([
   expect(post).not.toHaveBeenCalled();
   expect(error.retryable).toBe(false);
 });
+const pageOptions = {
+  headers: { Authorization: "Bearer token" },
+  maxRedirects: 0,
+};
 it("retains feed receipts after permalink errors", async () => {
   const post = vi
     .spyOn(axios, "post")
@@ -192,6 +196,10 @@ it.each([
       },
     });
   }
+  expect(post.mock.calls[1]?.[2]).toMatchObject(pageOptions);
+  expect(post.mock.calls[1]?.[1]).not.toHaveProperty("access_token");
+  expect(get.mock.calls[0]?.[1]).toMatchObject(pageOptions);
+  expect(get.mock.calls[0]?.[1]?.params).not.toHaveProperty("access_token");
   expect(post.mock.calls[1]?.[1]).toMatchObject({
     upload_phase: "finish",
     video_state: "PUBLISHED",
@@ -282,13 +290,22 @@ it("publishes an authored link alongside the Page message", async () => {
   const post = vi
     .spyOn(axios, "post")
     .mockResolvedValue({ data: { id: "page_2" } });
-  vi.spyOn(axios, "get").mockResolvedValue({
-    data: { permalink_url: "https://facebook.com/page_2" },
+  const get = vi.spyOn(axios, "get").mockResolvedValue({
+    data: {
+      id: "page_2",
+      permalink_url:
+        "https://facebook.com/page/posts/2?tracking=private#fragment",
+    },
   });
   const result = await Effect.runPromise(
     feed("PUBLIC", [], undefined, undefined, link)
   );
   expect(result.platformPostId).toBe("page_2");
+  expect(result.platformPostUrl).toBe("https://facebook.com/page/posts/2");
+  expect(post.mock.calls[0]?.[2]).toMatchObject(pageOptions);
+  expect(post.mock.calls[0]?.[1]).not.toHaveProperty("access_token");
+  expect(get.mock.calls[0]?.[1]).toMatchObject(pageOptions);
+  expect(get.mock.calls[0]?.[1]?.params).not.toHaveProperty("access_token");
   expect(post.mock.calls[0]?.[1]).toMatchObject({ message: "Hello", link });
 });
 it.each([
@@ -530,4 +547,29 @@ it("does not repeat a Story after an unsafe numeric post ID or an exhausted look
   ).toMatchObject({ code: "AMBIGUOUS_PUBLISH", retryable: false });
   expect(post).toHaveBeenCalledTimes(2);
   expect(get).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  "other_2",
+  "../me",
+  "page_2?query=1",
+])("stops before reading a malformed or unrelated feed receipt %s", async (id) => {
+  vi.spyOn(axios, "post").mockResolvedValueOnce({ data: { id } });
+  const get = vi.spyOn(axios, "get").mockRejectedValue(new Error("unexpected"));
+  expect(
+    await Effect.runPromise(feed("PUBLIC").pipe(Effect.flip))
+  ).toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+  expect(get).not.toHaveBeenCalled();
+});
+it.each([
+  ["page_3", "https://facebook.com/page/posts/3"],
+  ["page_2", "https://facebook.com/l.php?u=https://example.org"],
+  ["page_2", "https://example.org/page/posts/2"],
+])("discards unrelated feed links while retaining delivery %s %s", async (id, permalink_url) => {
+  vi.spyOn(axios, "post").mockResolvedValueOnce({ data: { id: "page_2" } });
+  vi.spyOn(axios, "get").mockResolvedValueOnce({ data: { id, permalink_url } });
+  expect(await Effect.runPromise(feed("PUBLIC"))).toMatchObject({
+    platformPostId: "page_2",
+    platformPostUrl: "",
+  });
 });

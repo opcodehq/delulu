@@ -22,6 +22,7 @@ export {
   type FacebookPageChoice,
   listStoredFacebookPages,
 } from "./platforms/facebook/pages";
+export { facebookPermalink } from "./platforms/facebook/permalink";
 export {
   type SignerCredentials,
   verifyFarcasterSigner,
