@@ -265,7 +265,10 @@ export class AnalyticsService extends Context.Service<
           if (fetched._tag === "Success") {
             const next = {
               value: [...fetched.success]
-                .sort((left, right) => right.engagements - left.engagements)
+                .sort(
+                  (left, right) =>
+                    (right.engagements ?? -1) - (left.engagements ?? -1)
+                )
                 .slice(0, 10),
               cachedAt: DateTime.formatIso(now),
             };

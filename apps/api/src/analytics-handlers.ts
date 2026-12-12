@@ -34,7 +34,10 @@ export const AnalyticsHandlers = HttpApiBuilder.group(
           return yield* analytics.insights({
             workspaceId: access.workspaceId,
             connectionId: params.connectionId,
-            windowDays: Math.min(90, Math.max(1, query.windowDays ?? 30)),
+            windowDays: Math.min(
+              90,
+              Math.max(1, Math.trunc(query.windowDays ?? 30))
+            ),
           });
         })
       );

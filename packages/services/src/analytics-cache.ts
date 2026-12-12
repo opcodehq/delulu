@@ -98,11 +98,11 @@ export const insightPeriodCacheKey = (input: {
   readonly since: string;
   readonly until: string;
 }): string =>
-  `analytics:insights:v2:${input.workspaceId}:${input.connectionId}:${input.revision}:${input.since}:${input.until}`;
+  `analytics:insights:v3:${input.workspaceId}:${input.connectionId}:${input.revision}:${input.since}:${input.until}`;
 
 export const recentMediaCacheKey = (input: {
   readonly workspaceId: string;
   readonly connectionId: string;
   readonly revision: string;
 }): string =>
-  `analytics:insights:v2:${input.workspaceId}:${input.connectionId}:${input.revision}:recent-media`;
+  `analytics:insights:v3:${input.workspaceId}:${input.connectionId}:${input.revision}:recent-media`;

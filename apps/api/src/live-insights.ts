@@ -2,20 +2,20 @@ import { TokenCipher } from "@delulu/core";
 import {
   AnalyticsProviderError,
   InsightMedia,
-  InsightPeriod,
+  type InsightPeriod,
 } from "@delulu/core/domain/analytics";
 import { LiveInsightsProvider } from "@delulu/services";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 
+import {
+  MetricsResponse,
+  mediaTotals,
+  reportingWindows,
+  summarizePeriod,
+} from "./instagram-period";
+
 const API_BASE = "https://graph.instagram.com/v24.0";
-const PERIOD_METRICS = [
-  "views",
-  "reach",
-  "total_interactions",
-  "follower_count",
-  "profile_views",
-].join(",");
 const MEDIA_METRICS = [
   "views",
   "reach",
@@ -26,16 +26,6 @@ const MEDIA_METRICS = [
   "total_interactions",
 ].join(",");
 
-const MetricValue = Schema.Struct({
-  value: Schema.Number,
-  end_time: Schema.optional(Schema.String),
-});
-const Metric = Schema.Struct({
-  name: Schema.String,
-  values: Schema.optional(Schema.Array(MetricValue)),
-  total_value: Schema.optional(Schema.Struct({ value: Schema.Number })),
-});
-const MetricsResponse = Schema.Struct({ data: Schema.Array(Metric) });
 const MediaItem = Schema.Struct({
   id: Schema.String,
   caption: Schema.optional(Schema.String),
@@ -43,7 +33,17 @@ const MediaItem = Schema.Struct({
   timestamp: Schema.String,
   permalink: Schema.optional(Schema.String),
 });
-const MediaResponse = Schema.Struct({ data: Schema.Array(MediaItem) });
+const MediaResponse = Schema.Struct({
+  data: Schema.Array(MediaItem),
+  paging: Schema.optional(
+    Schema.Struct({
+      next: Schema.optional(Schema.String),
+      cursors: Schema.optional(
+        Schema.Struct({ after: Schema.optional(Schema.String) })
+      ),
+    })
+  ),
+});
 
 const providerError = (message: string, retryable: boolean) =>
   new AnalyticsProviderError({ message, retryable });
@@ -95,6 +95,126 @@ interface ConnectionCredentials {
   readonly profileId: string;
   readonly accessToken: string;
 }
+
+export const instagramPeriod = Effect.fn("Instagram.period")(function* (
+  connection: ConnectionCredentials,
+  request: { since: string; until: string }
+) {
+  const today = yield* DateTime.now;
+  const oldest = DateTime.formatIsoDateUtc(
+    DateTime.subtract(today, { days: 90 })
+  );
+  if (request.since < oldest) {
+    return summarizePeriod(request.since, request.until, []);
+  }
+  const windows = yield* Effect.forEach(
+    reportingWindows(request.since, request.until),
+    (window) =>
+      Effect.gen(function* () {
+        const load = (metric: string, type: "total_value" | "time_series") => {
+          const url = new URL(
+            API_BASE +
+              "/" +
+              encodeURIComponent(connection.profileId) +
+              "/insights"
+          );
+          url.searchParams.set("metric", metric);
+          url.searchParams.set("metric_type", type);
+          url.searchParams.set("period", "day");
+          url.searchParams.set(
+            "since",
+            String(Date.parse(window.since) / 1000)
+          );
+          url.searchParams.set(
+            "until",
+            String(Date.parse(window.until) / 1000)
+          );
+          return fetchInsightsJson(
+            MetricsResponse,
+            url,
+            connection.accessToken
+          );
+        };
+        const totals = yield* load(
+          "views,reach,total_interactions,profile_views",
+          "total_value"
+        );
+        const daily = yield* load("reach,follower_count", "time_series");
+        return [...totals.data, ...daily.data];
+      })
+  );
+  return summarizePeriod(request.since, request.until, windows);
+});
+
+export const recentInstagramMedia = Effect.fn("Instagram.recentMedia")(
+  function* (connection: ConnectionCredentials, limit: number) {
+    const items = new Map<string, typeof MediaItem.Type>();
+    const cursors = new Set<string>();
+    let after: string | undefined;
+    for (let page = 0; page < 10 && items.size < limit; page++) {
+      const url = new URL(
+        API_BASE + "/" + encodeURIComponent(connection.profileId) + "/media"
+      );
+      url.searchParams.set(
+        "fields",
+        "id,caption,media_type,timestamp,permalink"
+      );
+      url.searchParams.set("limit", String(Math.min(25, limit - items.size)));
+      if (after) {
+        url.searchParams.set("after", after);
+      }
+      const media = yield* fetchInsightsJson(
+        MediaResponse,
+        url,
+        connection.accessToken
+      );
+      for (const item of media.data) {
+        if (items.size >= limit) {
+          break;
+        }
+        if (item.id) {
+          items.set(item.id, item);
+        }
+      }
+      after = media.paging?.cursors?.after;
+      if (!(media.paging?.next && after) || cursors.has(after)) {
+        break;
+      }
+      cursors.add(after);
+    }
+    return yield* Effect.forEach(
+      [...items.values()],
+      (item) =>
+        Effect.gen(function* () {
+          const published = DateTime.make(item.timestamp);
+          if (published._tag === "None") {
+            return yield* providerError(
+              "Invalid Instagram publication time",
+              false
+            );
+          }
+          const url = new URL(
+            API_BASE + "/" + encodeURIComponent(item.id) + "/insights"
+          );
+          url.searchParams.set("metric", MEDIA_METRICS);
+          const metrics = yield* fetchInsightsJson(
+            MetricsResponse,
+            url,
+            connection.accessToken
+          );
+          return InsightMedia.make({
+            id: item.id,
+            caption: item.caption ?? null,
+            mediaType: item.media_type,
+            permalink: item.permalink ?? null,
+            publishedAt: DateTime.formatIso(published.value),
+            ...mediaTotals(metrics.data),
+          });
+        }),
+      { concurrency: 5 }
+    );
+  }
+);
 
 /** Worker-safe live insights adapter. Provider calls are cached by AnalyticsService. */
 export const LiveInsightsProviderLive = Layer.effect(
@@ -150,85 +270,7 @@ export const LiveInsightsProviderLive = Layer.effect(
           request.workspaceId,
           request.connectionId
         );
-        const url = new URL(`${API_BASE}/${connection.profileId}/insights`);
-        url.searchParams.set("metric", PERIOD_METRICS);
-        url.searchParams.set("period", "day");
-        url.searchParams.set("since", request.since);
-        url.searchParams.set("until", request.until);
-        const response = yield* fetchInsightsJson(
-          MetricsResponse,
-          url,
-          connection.accessToken
-        );
-        const byDate = new Map<
-          string,
-          {
-            impressions: number;
-            reach: number;
-            engagements: number;
-            followersGained: number;
-            profileViews: number;
-          }
-        >();
-        for (const metric of response.data) {
-          for (const point of metric.values ?? []) {
-            if (!point.end_time) {
-              continue;
-            }
-            const parsed = DateTime.make(point.end_time);
-            if (parsed._tag === "None") {
-              continue;
-            }
-            const date = DateTime.formatIsoDateUtc(parsed.value);
-            const entry = byDate.get(date) ?? {
-              impressions: 0,
-              reach: 0,
-              engagements: 0,
-              followersGained: 0,
-              profileViews: 0,
-            };
-            if (metric.name === "views") {
-              entry.impressions += point.value;
-            }
-            if (metric.name === "reach") {
-              entry.reach += point.value;
-            }
-            if (metric.name === "total_interactions") {
-              entry.engagements += point.value;
-            }
-            if (metric.name === "follower_count") {
-              entry.followersGained += point.value;
-            }
-            if (metric.name === "profile_views") {
-              entry.profileViews += point.value;
-            }
-            byDate.set(date, entry);
-          }
-        }
-        const points = [...byDate.entries()]
-          .sort(([left], [right]) => left.localeCompare(right))
-          .map(([date, values]) => ({ date, ...values }));
-        return InsightPeriod.make({
-          since: request.since,
-          until: request.until,
-          totals: points.reduce(
-            (total, point) => ({
-              impressions: total.impressions + point.impressions,
-              reach: total.reach + point.reach,
-              engagements: total.engagements + point.engagements,
-              followersGained: total.followersGained + point.followersGained,
-              profileViews: total.profileViews + point.profileViews,
-            }),
-            {
-              impressions: 0,
-              reach: 0,
-              engagements: 0,
-              followersGained: 0,
-              profileViews: 0,
-            }
-          ),
-          points,
-        });
+        return yield* instagramPeriod(connection, request);
       }
     );
 
@@ -243,57 +285,7 @@ export const LiveInsightsProviderLive = Layer.effect(
           request.workspaceId,
           request.connectionId
         );
-        const url = new URL(`${API_BASE}/${connection.profileId}/media`);
-        url.searchParams.set(
-          "fields",
-          "id,caption,media_type,timestamp,permalink"
-        );
-        url.searchParams.set("limit", String(Math.min(25, request.limit)));
-        const media = yield* fetchInsightsJson(
-          MediaResponse,
-          url,
-          connection.accessToken
-        );
-        return yield* Effect.forEach(
-          media.data,
-          Effect.fn("LiveInsights.fetchMediaItem")(function* (item) {
-            const metricsUrl = new URL(`${API_BASE}/${item.id}/insights`);
-            metricsUrl.searchParams.set("metric", MEDIA_METRICS);
-            const metrics = yield* fetchInsightsJson(
-              MetricsResponse,
-              metricsUrl,
-              connection.accessToken
-            );
-            const totals = Object.fromEntries(
-              metrics.data.map((metric) => [
-                metric.name,
-                metric.total_value?.value ??
-                  (metric.values ?? []).reduce(
-                    (sum, value) => sum + value.value,
-                    0
-                  ),
-              ])
-            );
-            return InsightMedia.make({
-              id: item.id,
-              caption: item.caption ?? null,
-              mediaType: item.media_type,
-              permalink: item.permalink ?? null,
-              publishedAt: DateTime.formatIso(
-                DateTime.makeUnsafe(item.timestamp)
-              ),
-              impressions: totals.views ?? 0,
-              reach: totals.reach ?? 0,
-              engagements:
-                totals.total_interactions ??
-                (totals.likes ?? 0) +
-                  (totals.comments ?? 0) +
-                  (totals.saved ?? 0) +
-                  (totals.shares ?? 0),
-            });
-          }),
-          { concurrency: 5 }
-        );
+        return yield* recentInstagramMedia(connection, request.limit);
       }
     );
 
