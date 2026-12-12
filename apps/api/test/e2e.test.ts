@@ -1173,6 +1173,17 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
       workspaceId,
     });
 
+    const revoked = await postForm("/oauth/revoke", {
+      token: tokenBody.access_token,
+    });
+    expect(revoked.status).toBe(200);
+    expect(
+      await (
+        await postForm("/oauth/introspect", { token: tokenBody.access_token })
+      ).json()
+    ).toEqual({ active: false });
+    expect((await get("/v1/me", tokenBody.access_token)).status).toBe(401);
+
     const replay = await postForm("/oauth/token", {
       grant_type: "urn:ietf:params:oauth:grant-type:device_code",
       device_code: device.device_code,
@@ -1184,7 +1195,7 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     });
   });
 
-  it("runs the full OAuth code→token→refresh flow and accepts the AS token", async () => {
+  it("invalidates API access and introspection for both generations after refresh reuse", async () => {
     const verifier = "e2e-verifier-abcdefghijklmnopqrstuvwxyz";
     const challenge = await deriveChallengeS256(verifier);
     const redirectUri = "http://127.0.0.1:5555/callback";
@@ -1200,7 +1211,7 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
         resource: ISSUER,
         state: "xyz",
       },
-      "dev-token"
+      `test-token:oauth_${crypto.randomUUID()}`
     );
     expect(finalizeRes.status).toBe(200);
     const { redirect_to } = (await finalizeRes.json()) as {
@@ -1223,10 +1234,8 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     };
     expect(tokens.access_token).toBeTruthy();
 
-    // The AS-issued token authenticates through the middleware's oauth path.
-    // (Uses a fresh window so the earlier 429 test does not bleed in.)
     const meRes = await get("/v1/me", tokens.access_token);
-    expect([200, 429]).toContain(meRes.status);
+    expect(meRes.status).toBe(200);
 
     const refreshRes = await postForm("/oauth/token", {
       grant_type: "refresh_token",
@@ -1234,6 +1243,20 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
       client_id: "delulu-cli",
     });
     expect(refreshRes.status).toBe(200);
+
+    const rotated = (await refreshRes.json()) as { access_token: string };
+    const introspect = async (token: string) => {
+      const response = await postForm("/oauth/introspect", { token });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      return response.json();
+    };
+    expect(await introspect(rotated.access_token)).toMatchObject({
+      active: true,
+      scopes: ["posts:read"],
+      aud: ISSUER,
+    });
+    expect((await get("/v1/me", rotated.access_token)).status).toBe(200);
 
     // Reusing the now-rotated refresh token is rejected.
     const reuseRes = await postForm("/oauth/token", {
@@ -1244,6 +1267,10 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     expect(reuseRes.status).toBe(400);
     const reuseBody = (await reuseRes.json()) as { error: string };
     expect(reuseBody.error).toBe("invalid_grant");
+    for (const token of [tokens.access_token, rotated.access_token]) {
+      expect(await introspect(token)).toEqual({ active: false });
+      expect((await get("/v1/me", token)).status).toBe(401);
+    }
   });
 });
 
