@@ -133,16 +133,20 @@ export interface SimplePostInput {
   readonly privacy?: string;
 }
 
-const settingsFor = (platform: string, privacy?: string) => {
+const settingsFor = (platform: string, input: ComposerPostInput) => {
+  const { privacy } = input;
   switch (platform.toUpperCase()) {
     case "BLUESKY":
       return { platform: "BLUESKY", values: {} } as const;
     case "FACEBOOK": {
-      const issue = facebookPageAudienceIssue(privacy ?? "PUBLIC");
+      const issue = facebookPageAudienceIssue(privacy ?? "PUBLIC", input);
       if (issue) {
         throw new Error(issue);
       }
-      return { platform: "FACEBOOK", values: { privacy: "PUBLIC" } } as const;
+      return {
+        platform: "FACEBOOK",
+        values: { privacy: privacy ?? "PUBLIC" },
+      } as const;
     }
     case "FARCASTER":
       return { platform: "FARCASTER", values: {} } as const;
@@ -262,8 +266,7 @@ export const makeComposerPostWrite = (
     targets: input.connections.map((connection) => ({
       connectionId: connection.id,
       groupId: customGroups.get(connection.id)?.id ?? defaultGroup.id,
-      settings:
-        connection.settings ?? settingsFor(connection.platform, input.privacy),
+      settings: connection.settings ?? settingsFor(connection.platform, input),
       scheduledAt: input.scheduledAt ?? null,
     })),
     intent: input.intent,

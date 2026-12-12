@@ -274,6 +274,23 @@ describe("M2 PostService and JobService", () => {
         expect(
           (yield* posts.get(workspaceId, saved.id)).targets[0]?.settings
         ).toEqual(settings);
+        const implicit = yield* posts.create({ workspaceId, actor, value });
+        expect(implicit.status).toBe("draft");
+        expect(implicit.targets[0]?.settings).toEqual(settings);
+        const scheduled = yield* posts
+          .create({
+            workspaceId,
+            actor,
+            value: {
+              ...value,
+              targets: value.targets.map((target) => ({
+                ...target,
+                scheduledAt: new Date(Date.now() + 60_000).toISOString(),
+              })),
+            },
+          })
+          .pipe(Effect.flip);
+        expect(scheduled._tag).toBe("ValidationError");
         const failure = yield* posts
           .create({
             workspaceId,

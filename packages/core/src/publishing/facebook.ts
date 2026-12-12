@@ -100,7 +100,22 @@ export type FacebookPagesWithToken = z.infer<
 export type FacebookPagesPublic = z.infer<typeof FacebookPagesPublicSchema>;
 
 // Older drafts may contain profile-only audiences. Never widen those on a Page.
-export const facebookPageAudienceIssue = (privacy: string) =>
-  privacy === "PUBLIC"
-    ? undefined
-    : "Facebook Page publishing supports public posts only. Select Public explicitly or remove the Page.";
+export function facebookPageAudienceIssue(
+  privacy: string,
+  write?: {
+    readonly intent?: "draft" | "schedule" | "publish_now";
+    readonly scheduledAt?: string | null;
+  }
+) {
+  const draft =
+    write &&
+    (write.intent === "draft" ||
+      (write.intent === undefined && write.scheduledAt == null));
+  if (
+    privacy === "PUBLIC" ||
+    (draft && (privacy === "FRIENDS" || privacy === "ONLY_ME"))
+  ) {
+    return;
+  }
+  return "Facebook Page publishing supports public posts only. Select Public explicitly or remove the Page.";
+}

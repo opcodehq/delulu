@@ -433,12 +433,10 @@ export class PostService extends Context.Service<
               message: "Provider settings do not match the connection platform",
             });
           }
-          if (
-            target.settings.platform === "FACEBOOK" &&
-            value.intent !== "draft"
-          ) {
+          if (target.settings.platform === "FACEBOOK") {
             const message = facebookPageAudienceIssue(
-              target.settings.values.privacy
+              target.settings.values.privacy,
+              { intent: value.intent, scheduledAt: target.scheduledAt }
             );
             if (message) {
               issues.push({
