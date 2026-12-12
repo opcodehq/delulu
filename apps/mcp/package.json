@@ -16,7 +16,7 @@
     "./tools/media": "./dist/tools/media.js"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && esbuild src/api-client.ts --bundle --platform=node --format=esm --target=node20 --sourcemap --outfile=dist/api-client.js && node scripts/check-build.mjs",
     "dev": "tsx src/index.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
@@ -28,6 +28,7 @@
   },
   "devDependencies": {
     "effect": "catalog:",
+    "esbuild": "^0.25.5",
     "tsx": "^4.19.0",
     "typescript": "catalog:",
     "vitest": "^3.1.1"

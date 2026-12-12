@@ -57,7 +57,7 @@ const article = (isPublished: boolean) => ({
   body: "<p>Body</p>\n",
   isPublished,
   handle: "launch-notes",
-  blog: { handle: "news" },
+  blog: { id: "gid://shopify/Blog/7", handle: "news" },
   author: { name: "Editorial" },
 });
 const publishInput = (
@@ -339,6 +339,34 @@ describe("Shopify article client", () => {
       )
     ).toMatchObject({ _tag: "Failure", failure: { outcome: "rejected" } });
     expect(http.requests).toHaveLength(0);
+  });
+
+  it("rejects receipts from another blog and malformed article IDs", async () => {
+    for (const remote of [
+      {
+        ...article(true),
+        blog: { id: "gid://shopify/Blog/8", handle: "news" },
+      },
+      { ...article(true), id: "42" },
+    ]) {
+      const http = fakeCmsHttp(
+        { data: { articleCreate: { article: remote, userErrors: [] } } },
+        { data: { article: remote } }
+      );
+      const destination = makeShopifyDestination(http.service);
+      expect(await run(destination.publish(publishInput()))).toMatchObject({
+        _tag: "Failure",
+        failure: { outcome: "unknown" },
+      });
+      expect(
+        await Effect.runPromise(
+          destination.verify({
+            ...publishInput(),
+            remoteId: article(true).id,
+          })
+        )
+      ).toMatchObject({ matches: false });
+    }
   });
 
   it("verifies a remote article by identity, visible text and visibility", async () => {

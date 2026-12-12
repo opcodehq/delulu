@@ -29,6 +29,11 @@ import {
   validateGoogleBusinessContent,
 } from "@delulu/core/publishing/google-business";
 import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
+import {
+  isLinkedInPage,
+  linkedInAudienceIssue,
+  linkedInImageLimitIssue,
+} from "@delulu/core/publishing/linkedin";
 import { PinterestTargetValues } from "@delulu/core/publishing/pinterest";
 import { spotlightLimits } from "@delulu/core/publishing/snapchat";
 import { validateTwitterContent } from "@delulu/core/publishing/twitter";
@@ -190,6 +195,8 @@ const TargetRow = Schema.Struct({
   attempts: Schema.Number,
 });
 const ConnectionPlatform = Schema.Struct({
+  profileId: Schema.String,
+  accountType: Schema.NullOr(Schema.String),
   id: Schema.String,
   platform: Schema.String,
 });
@@ -459,10 +466,11 @@ export class PostService extends Context.Service<
             : yield* SqlSchema.findAll({
                 Request: Schema.Void,
                 Result: ConnectionPlatform,
-                execute: () => sql`SELECT id, platform FROM active_connections
+                execute:
+                  () => sql`SELECT id, platform, profile_id, metadata->>'linkedinTargetType' AS account_type FROM active_connections
                 WHERE workspace_id = ${workspaceId} AND id IN ${sql.in(connectionIds)}`,
               })(undefined).pipe(Effect.orDie);
-        const platformById = new Map(rows.map((row) => [row.id, row.platform]));
+        const connectionsById = new Map(rows.map((row) => [row.id, row]));
         const spotlightGroups = new Set(
           value.targets
             .filter(
@@ -502,7 +510,8 @@ export class PostService extends Context.Service<
           if (submitting && thread) {
             issues.push({ path: `targets[${index}].groupId`, message: thread });
           }
-          const platform = platformById.get(target.connectionId);
+          const connection = connectionsById.get(target.connectionId);
+          const platform = connection?.platform;
           if (!platform) {
             issues.push({
               path: `targets[${index}].connectionId`,
@@ -513,6 +522,31 @@ export class PostService extends Context.Service<
               path: `targets[${index}].settings.platform`,
               message: "Provider settings do not match the connection platform",
             });
+          }
+          if (
+            submitting &&
+            connection?.platform === "LINKEDIN" &&
+            target.settings.platform === "LINKEDIN"
+          ) {
+            const imageIssue = linkedInImageLimitIssue(
+              segments[0]?.media.length ?? 0
+            );
+            if (imageIssue) {
+              issues.push({
+                path: `targets[${index}].groupId`,
+                message: imageIssue,
+              });
+            }
+            const message = linkedInAudienceIssue(
+              target.settings.values.visibility,
+              isLinkedInPage(connection.profileId, connection.accountType)
+            );
+            if (message) {
+              issues.push({
+                path: `targets[${index}].settings.values.visibility`,
+                message,
+              });
+            }
           }
           if (target.settings.platform === "FACEBOOK") {
             if (submitting) {

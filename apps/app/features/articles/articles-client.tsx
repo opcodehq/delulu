@@ -662,89 +662,99 @@ function ArticleEditor({
           stay unchanged.
         </p>
         {article && canPublish && (
-          <fieldset className="space-y-3 rounded-md border p-4" disabled={busy}>
-            <legend className="px-1 font-medium text-sm">
-              Select saved revision for publishing
-            </legend>
-            <label className="block space-y-1">
-              <span className="text-sm">Destination site</span>
-              <select
-                aria-label="Destination site"
-                className={selectClass}
-                onChange={(event) => {
-                  setDestination(event.target.value);
-                  setOptions(
-                    defaultOptions(
-                      connections.find(
-                        (connection) => connection.id === event.target.value
-                      )?.provider
-                    )
-                  );
-                  publicationKey.current = crypto.randomUUID();
-                }}
-                value={destination}
-              >
-                <option value="">Choose a site</option>
-                {connections.map((connection) => (
-                  <option
-                    disabled={!connection.ready}
-                    key={connection.id}
-                    value={connection.id}
-                  >
-                    {providerLabel[connection.provider]} · {connection.name}
-                    {connection.ready ? "" : " (needs setup)"}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block space-y-1">
-              <span className="text-sm">Remote operation</span>
-              <select
-                aria-label="Remote operation"
-                className={selectClass}
-                onChange={(event) => {
-                  setOperation(event.target.value as typeof operation);
-                  publicationKey.current = crypto.randomUUID();
-                }}
-                value={operation}
-              >
-                <option value="create">Create post</option>
-                <option value="update">Update existing post</option>
-              </select>
-            </label>
-            <PublicationOptionsFields
-              images={images}
-              onChange={(next) => {
-                setOptions(next);
-                publicationKey.current = crypto.randomUUID();
-              }}
-              provider={destinationProvider}
-              value={options}
-            />
-            <label className="block space-y-1" htmlFor={`${prefix}-schedule`}>
-              <span className="text-sm">Schedule (optional)</span>
-              <Input
-                id={`${prefix}-schedule`}
-                onChange={(event) => {
-                  setSchedule(event.target.value);
-                  publicationKey.current = crypto.randomUUID();
-                }}
-                type="datetime-local"
-                value={schedule}
-              />
-            </label>
-            {dirty && <p>Save your changes before selecting a revision.</p>}
-            <Button
-              className="min-h-11"
-              disabled={dirty || !destination}
-              onClick={publish}
-              type="button"
+          <form onSubmit={(event) => event.preventDefault()}>
+            <fieldset
+              className="space-y-3 rounded-md border p-4"
+              disabled={busy}
             >
-              {schedule
-                ? "Schedule selected revision"
-                : "Send selected revision"}
-            </Button>
-          </fieldset>
+              <legend className="px-1 font-medium text-sm">
+                Select saved revision for publishing
+              </legend>
+              <label className="block space-y-1">
+                <span className="text-sm">Destination site</span>
+                <select
+                  aria-label="Destination site"
+                  className={selectClass}
+                  onChange={(event) => {
+                    setDestination(event.target.value);
+                    setOptions(
+                      defaultOptions(
+                        connections.find(
+                          (connection) => connection.id === event.target.value
+                        )?.provider
+                      )
+                    );
+                    publicationKey.current = crypto.randomUUID();
+                  }}
+                  value={destination}
+                >
+                  <option value="">Choose a site</option>
+                  {connections.map((connection) => (
+                    <option
+                      disabled={!connection.ready}
+                      key={connection.id}
+                      value={connection.id}
+                    >
+                      {providerLabel[connection.provider]} · {connection.name}
+                      {connection.ready ? "" : " (needs setup)"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block space-y-1">
+                <span className="text-sm">Remote operation</span>
+                <select
+                  aria-label="Remote operation"
+                  className={selectClass}
+                  onChange={(event) => {
+                    setOperation(event.target.value as typeof operation);
+                    publicationKey.current = crypto.randomUUID();
+                  }}
+                  value={operation}
+                >
+                  <option value="create">Create post</option>
+                  <option value="update">Update existing post</option>
+                </select>
+              </label>
+              <PublicationOptionsFields
+                images={images}
+                key={destination}
+                onChange={(next) => {
+                  setOptions(next);
+                  publicationKey.current = crypto.randomUUID();
+                }}
+                provider={destinationProvider}
+                value={options}
+              />
+              <label className="block space-y-1" htmlFor={`${prefix}-schedule`}>
+                <span className="text-sm">Schedule (optional)</span>
+                <Input
+                  id={`${prefix}-schedule`}
+                  onChange={(event) => {
+                    setSchedule(event.target.value);
+                    publicationKey.current = crypto.randomUUID();
+                  }}
+                  type="datetime-local"
+                  value={schedule}
+                />
+              </label>
+              {dirty && <p>Save your changes before selecting a revision.</p>}
+              <Button
+                className="min-h-11"
+                disabled={dirty || !destination}
+                onClick={async (event) => {
+                  if (event.currentTarget.form?.reportValidity()) {
+                    await publish();
+                  }
+                }}
+                type="button"
+              >
+                {schedule
+                  ? "Schedule selected revision"
+                  : "Send selected revision"}
+              </Button>
+            </fieldset>
+          </form>
         )}
       </CardContent>
     </Card>

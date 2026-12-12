@@ -1,3 +1,4 @@
+import { LINKEDIN_MAX_IMAGES } from "@delulu/core/publishing/linkedin";
 import { spotlightLimits } from "@delulu/core/publishing/snapchat";
 /**
  * Consolidated platform rules and validation utilities
@@ -73,7 +74,7 @@ export const PLATFORM_CHARACTER_LIMITS: Record<SocialType, number | undefined> =
 
 export const PLATFORM_IMAGE_LIMITS: Record<SocialType, number> = {
   [SocialTypes.TWITTER]: 4,
-  [SocialTypes.LINKEDIN]: 4,
+  [SocialTypes.LINKEDIN]: LINKEDIN_MAX_IMAGES,
   [SocialTypes.FACEBOOK]: 10,
   [SocialTypes.INSTAGRAM]: getAllMediaRules().INSTAGRAM?.maxImages ?? 20,
   [SocialTypes.PINTEREST]: getAllMediaRules().PINTEREST?.maxImages ?? 1,

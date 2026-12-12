@@ -8,24 +8,17 @@ import {
 } from "@delulu/design-system/components/ui/card";
 import { Icon } from "@delulu/design-system/providers/icon";
 import {
-  DocumentAttachmentIcon,
+  Comment01Icon,
   UserMultipleIcon,
   ViewIcon,
   WifiConnected01Icon,
 } from "@delulu/icons";
 
-interface Totals {
-  impressions: number;
-  reach: number;
-  followersGained: number;
-  profileViews: number;
-  engagements: number;
-}
+type Totals = import("@delulu/core/domain/analytics").InsightTotals;
 
 interface AnalyticsStatCardsProps {
   currentTotals: Totals | undefined;
   percentageChange: Totals | undefined;
-  postsTracked: number;
   isLoading: boolean;
 }
 
@@ -39,13 +32,6 @@ function formatNumber(n: number): string {
   return String(n);
 }
 
-function calcChange(current: number, previous: number): number | null {
-  if (previous === 0) {
-    return current > 0 ? 100 : null;
-  }
-  return Math.round(((current - previous) / previous) * 100);
-}
-
 function ChangeIndicator({ change }: { change: number | null }) {
   if (change === null) {
     return null;
@@ -56,7 +42,7 @@ function ChangeIndicator({ change }: { change: number | null }) {
       className={`font-medium text-xs ${isPositive ? "text-green-600 dark:text-green-400" : "text-red-600 dark:text-red-400"}`}
     >
       {isPositive ? "+" : ""}
-      {change}%
+      {Number(change.toFixed(1))}%
     </span>
   );
 }
@@ -64,11 +50,10 @@ function ChangeIndicator({ change }: { change: number | null }) {
 export function AnalyticsStatCards({
   currentTotals,
   percentageChange,
-  postsTracked,
   isLoading,
 }: AnalyticsStatCardsProps) {
-  const v = (n: number | undefined) =>
-    isLoading || n === undefined ? "..." : formatNumber(n);
+  const v = (n: number | null | undefined) =>
+    isLoading || n === undefined ? "..." : n === null ? "—" : formatNumber(n);
 
   const stats = [
     {
@@ -93,10 +78,10 @@ export function AnalyticsStatCards({
       color: "text-orange-600 dark:text-orange-400",
     },
     {
-      label: "Posts Tracked",
-      value: isLoading ? "..." : String(postsTracked),
-      change: null,
-      icon: DocumentAttachmentIcon,
+      label: "Interactions",
+      value: v(currentTotals?.engagements),
+      change: percentageChange?.engagements ?? null,
+      icon: Comment01Icon,
       color: "text-muted-foreground",
     },
   ];

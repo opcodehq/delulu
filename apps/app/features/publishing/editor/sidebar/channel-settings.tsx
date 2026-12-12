@@ -13,6 +13,7 @@ import {
 } from "@/features/publishing/store";
 
 const SETTINGS_SUMMARY: Partial<Record<string, string>> = {
+  LINKEDIN: "Post audience",
   INSTAGRAM: "Story, feed sharing, Trial Reel, comment automation",
   TIKTOK: "Privacy, interactions, content disclosure",
   YOUTUBE: "Visibility, made for kids",

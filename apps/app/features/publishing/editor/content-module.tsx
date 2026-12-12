@@ -2,6 +2,8 @@
 
 import { type SocialType, SocialTypes } from "@delulu/core/publishing/post";
 import { Button } from "@delulu/design-system/components/ui/button";
+import { Input } from "@delulu/design-system/components/ui/input";
+import { Label } from "@delulu/design-system/components/ui/label";
 import { Textarea } from "@delulu/design-system/components/ui/textarea";
 import {
   Tooltip,
@@ -123,13 +125,13 @@ export function ContentModule({
         (item) => item.socialProvider.socialId === socialId
       )?.content || [];
 
-  const handleTextChange = useCallback(
-    (text: string, order: number) => {
+  const updateSegment = useCallback(
+    (order: number, fields: { text: string } | { title: string }) => {
       if (isGlobal) {
         setPost((currentPost) => ({
           ...currentPost,
           content: currentPost.content.map((item) =>
-            item.order === order ? { ...item, text } : item
+            item.order === order ? { ...item, ...fields } : item
           ),
         }));
       } else if (socialId) {
@@ -141,7 +143,7 @@ export function ContentModule({
                   ...item,
                   content: item.content.map((contentItem) =>
                     contentItem.order === order
-                      ? { ...contentItem, text }
+                      ? { ...contentItem, ...fields }
                       : contentItem
                   ),
                 }
@@ -390,6 +392,9 @@ export function ContentModule({
       onOpenChannel?.(xProviders[0].socialId);
     }
   };
+  const hasLinkedIn = isGlobal
+    ? platformsInDefault.includes(SocialTypes.LINKEDIN)
+    : socialType === SocialTypes.LINKEDIN;
   const hasTwitter = twitter.providerIds.length > 0;
   const quoteButton =
     hasTwitter && !twitter.isArticle && !showQuote ? (
@@ -517,38 +522,10 @@ export function ContentModule({
       <VideoContentLayout
         characterLimit={characterLimit}
         onRemoveVideo={() => handleRemoveVideo(0)}
-        onTextChange={(text) => handleTextChange(text, 0)}
+        onTextChange={(text) => updateSegment(0, { text })}
         onThumbnailUpdate={(thumbnail) => handleThumbnailUpdate(0, thumbnail)}
         onTitleChange={
-          showYouTubeTitle
-            ? (title) => {
-                if (isGlobal) {
-                  setPost((currentPost) => ({
-                    ...currentPost,
-                    content: currentPost.content.map((item) =>
-                      item.order === 0 ? { ...item, title } : item
-                    ),
-                  }));
-                } else {
-                  setPost((currentPost) => ({
-                    ...currentPost,
-                    alternativeContent: currentPost.alternativeContent.map(
-                      (item) =>
-                        item.socialProvider.socialId === socialId
-                          ? {
-                              ...item,
-                              content: item.content.map((contentItem) =>
-                                contentItem.order === 0
-                                  ? { ...contentItem, title }
-                                  : contentItem
-                              ),
-                            }
-                          : item
-                    ),
-                  }));
-                }
-              }
-            : undefined
+          showYouTubeTitle ? (title) => updateSegment(0, { title }) : undefined
         }
         orderId={0}
         platformsInDefault={platformsInDefault}
@@ -611,6 +588,22 @@ export function ContentModule({
             key={item.order}
           >
             <div className="px-1 pt-2 sm:px-2">
+              {hasLinkedIn &&
+                index === 0 &&
+                item.media[0]?.mediaType === "DOCUMENT" && (
+                  <div className="mb-4 space-y-2">
+                    <Label htmlFor={`linkedin-document-title-${socialId}`}>
+                      Document title
+                    </Label>
+                    <Input
+                      id={`linkedin-document-title-${socialId}`}
+                      onChange={(event) =>
+                        updateSegment(item.order, { title: event.target.value })
+                      }
+                      value={item.title ?? ""}
+                    />
+                  </div>
+                )}
               {twitter.isArticle && index === 0 && (
                 <>
                   <div className="mb-4">
@@ -641,7 +634,9 @@ export function ContentModule({
                       : "min-h-28"
                   )}
                   id={`post-content-${socialId}-${item.order}`}
-                  onChange={(e) => handleTextChange(e.target.value, item.order)}
+                  onChange={(e) =>
+                    updateSegment(item.order, { text: e.target.value })
+                  }
                   placeholder={
                     twitter.isArticle
                       ? "Start writing…"

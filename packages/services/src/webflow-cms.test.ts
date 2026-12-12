@@ -301,6 +301,31 @@ describe("Webflow CMS client", () => {
     expect(destination.normalizeRemoteId("not-an-id")).toBeNull();
   });
 
+  it("requires current live state on both publication and recovery", async () => {
+    const live = item(false, "2026-12-09T00:00:00Z");
+    for (const remote of [
+      { ...live, isDraft: true },
+      { ...live, isArchived: true },
+      { ...live, isDraft: undefined },
+      item(false),
+    ]) {
+      const destination = makeWebflowDestination(
+        fakeCmsHttp(remote, remote).service
+      );
+      const request = input({
+        options: { provider: "webflow", status: "published" },
+      });
+      expect(
+        await Effect.runPromise(destination.publish(request))
+      ).toMatchObject({ statusMatches: false });
+      expect(
+        await Effect.runPromise(
+          destination.verify({ ...request, remoteId: itemId })
+        )
+      ).toMatchObject({ matches: false });
+    }
+  });
+
   it("verifies the staged or live item by name, visible body and state", async () => {
     const http = fakeCmsHttp(item(true), item(false, "2026-12-09T00:00:00Z"));
     const destination = makeWebflowDestination(http.service);

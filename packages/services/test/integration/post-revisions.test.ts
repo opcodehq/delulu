@@ -104,6 +104,75 @@ const changed = (
 });
 
 describe("immutable social revisions", () => {
+  it("rejects a 21st LinkedIn attachment before queueing a delivery", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const group = setup.value.groups[0]!;
+        const media = Array.from({ length: 21 }, () => ({
+          id: makeId(MediaId),
+        }));
+        const result = yield* posts
+          .create({
+            ...setup,
+            value: {
+              ...setup.value,
+              groups: [
+                { ...group, segments: [{ text: "Product line", media }] },
+              ],
+            },
+          })
+          .pipe(Effect.result);
+        expect(result._tag).toBe("Failure");
+        if (result._tag === "Failure") {
+          expect(result.failure).toMatchObject({
+            _tag: "ValidationError",
+            issues: [{ message: "LinkedIn supports at most 20 images" }],
+          });
+        }
+      }).pipe(Effect.provide(App))
+    );
+  });
+
+  it("preserves restricted LinkedIn drafts but never queues them for a Page", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const sql = yield* SqlClient.SqlClient;
+        const posts = yield* PostService;
+        const target = setup.value.targets[0]!;
+        const settings = {
+          platform: "LINKEDIN",
+          values: { visibility: "CONNECTIONS" },
+        } as const;
+        const value = { ...setup.value, targets: [{ ...target, settings }] };
+        const member = yield* posts.create({ ...setup, value });
+        expect(member.targets[0]?.settings).toEqual(settings);
+        yield* sql`UPDATE connections SET metadata = '{"linkedinTargetType":"organization"}'::jsonb WHERE id = ${target.connectionId}`;
+        const draft = yield* posts.create({
+          ...setup,
+          value: { ...value, intent: "draft" },
+        });
+        expect(draft.draftTargets[0]?.settings).toEqual(settings);
+        const count = prepared.length;
+        const result = yield* posts
+          .create({ ...setup, value })
+          .pipe(Effect.result);
+        expect(result._tag).toBe("Failure");
+        if (result._tag === "Failure") {
+          expect(result.failure).toMatchObject({
+            _tag: "ValidationError",
+            issues: [{ path: "targets[0].settings.values.visibility" }],
+          });
+        }
+        expect(prepared).toHaveLength(count);
+        const page = yield* posts.create(setup);
+        expect(page.targets[0]?.settings).toEqual(target.settings);
+      }).pipe(Effect.provide(App))
+    );
+  });
+
   it("persists authored Pinterest destinations through revisions and reload without changing selected settings", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {
