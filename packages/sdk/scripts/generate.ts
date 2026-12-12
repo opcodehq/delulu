@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,12 +51,22 @@ interface Specification {
 	components?: { schemas?: Record<string, JsonSchema> };
 }
 const publicGroups = selectPublicSdkGroups(Object.keys(Api.groups));
-const spec = OpenApi.fromApi(Api) as Specification;
+const spec = OpenApi.fromApi({
+	...Api,
+	groups: Object.fromEntries(
+		Object.entries(Api.groups).filter(([name]) => publicGroups.has(name)),
+	),
+}) as Specification;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const outputOption = process.argv.indexOf("--output-dir");
+if (outputOption !== -1 && !process.argv[outputOption + 1]) {
+	throw new Error("--output-dir requires a directory");
+}
+const outputDirectory =
+	outputOption === -1 ? root : path.resolve(process.argv[outputOption + 1]);
 
 const methods: Method[] = ["get", "post", "put", "patch", "delete"];
 const SUCCESS_STATUS = /^2\d\d$/;
-const GROUP_SEPARATOR = /[._]/;
 const catalog: Record<
 	string,
 	{
@@ -125,10 +135,22 @@ function type(schema: JsonSchema | boolean | undefined): string {
 				([name, value]) =>
 					`${property(name)}${required.has(name) ? "" : "?"}: ${type(value)};`,
 			);
+			if (fields.length === 0) {
+				return `Record<string, ${schema.additionalProperties === false ? "never" : type(schema.additionalProperties)}>`;
+			}
 			const fixed = `{ ${fields.join(" ")} }`;
-			return schema.additionalProperties && fields.length === 0
-				? `Record<string, ${type(schema.additionalProperties)}>`
-				: fixed;
+			if (schema.additionalProperties === false) {
+				return fixed;
+			}
+			if (
+				schema.additionalProperties === undefined ||
+				schema.additionalProperties === true
+			) {
+				return `${fixed} & Record<string, unknown>`;
+			}
+			throw new Error(
+				"Mixed fixed properties and typed additional properties need explicit declaration support",
+			);
 		}
 		default:
 			return "unknown";
@@ -144,10 +166,6 @@ for (const [url, entries] of Object.entries(spec.paths)) {
 		const id = operation.operationId as string;
 		if (!id) {
 			throw new Error(`Missing operation ID: ${method} ${url}`);
-		}
-		const group = id.split(GROUP_SEPARATOR)[0];
-		if (!publicGroups.has(group)) {
-			continue;
 		}
 		if (catalog[id]) {
 			throw new Error(`Duplicate operation ID: ${id}`);
@@ -254,17 +272,18 @@ const selectedTags = new Set(
 	),
 );
 const outputs = {
-	"operations.js": `${generated}export const operations = Object.freeze(${JSON.stringify(catalog, null, 2)});\n`,
-	"operations.d.ts": `${generated}export interface Schemas {\n${schemaTypes.join("\n")}\n}\nexport interface Operations {\n${operationTypes.join("\n")}\n}\nexport declare const operations: Readonly<Record<keyof Operations, { method: string; path: string; pathParams: readonly string[]; queryParams: readonly string[]; headerParams: readonly string[]; authenticated: boolean; successResponses: Readonly<Record<string, "json" | "empty">> }>>;\n`,
+	"operations.js": `${generated}const catalog = ${JSON.stringify(catalog, null, 2)};\nfor (const operation of Object.values(catalog)) {\n  Object.freeze(operation.pathParams);\n  Object.freeze(operation.queryParams);\n  Object.freeze(operation.headerParams);\n  Object.freeze(operation.successResponses);\n  Object.freeze(operation);\n}\nexport const operations = Object.freeze(catalog);\n`,
+	"operations.d.ts": `${generated}export interface Schemas {\n${schemaTypes.join("\n")}\n}\nexport interface Operations {\n${operationTypes.join("\n")}\n}\nexport declare const operations: Readonly<Record<keyof Operations, Readonly<{ method: string; path: string; pathParams: readonly string[]; queryParams: readonly string[]; headerParams: readonly string[]; authenticated: boolean; successResponses: Readonly<Record<string, "json" | "empty">> }>>>;\n`,
 	"openapi.json": `${JSON.stringify({ ...spec, paths, tags: spec.tags?.filter((tag) => selectedTags.has(tag.name)), components: { ...spec.components, schemas } }, null, 2)}\n`,
 };
 for (const [name, value] of Object.entries(outputs)) {
-	const file = path.join(root, name);
+	const file = path.join(outputDirectory, name);
 	if (process.argv.includes("--check")) {
 		if ((await readFile(file, "utf8")) !== value) {
 			throw new Error(`Generated file out of date: ${name}`);
 		}
 	} else {
+		await mkdir(outputDirectory, { recursive: true });
 		await writeFile(file, value);
 	}
 }

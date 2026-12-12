@@ -1,4 +1,4 @@
-import { createClient, type Operations } from "../index.js";
+import { createClient, type Operations, operations } from "../index.js";
 
 const client = createClient({
 	baseUrl: "https://example.test",
@@ -30,3 +30,23 @@ client.request("posts.list", {
 	// @ts-expect-error Operation headers cannot replace the bearer credential.
 	headers: { Authorization: "replacement" },
 });
+
+export function inspectAutomationRun(
+	run: Operations["automations.runs"]["output"]["data"][number],
+) {
+	const input: unknown = run.input.customerField;
+	const output: unknown = run.output.resultField;
+	return { input, output };
+}
+// @ts-expect-error Open JSON objects are not primitive values.
+export const invalidRunInput: Operations["automations.runs"]["output"]["data"][number]["input"] = 42;
+// @ts-expect-error Published route metadata is immutable.
+operations["posts.list"].path = "/another-path";
+// @ts-expect-error Published method metadata is immutable.
+operations["posts.list"].method = "DELETE";
+// @ts-expect-error Published auth metadata is immutable.
+operations["posts.list"].authenticated = false;
+// @ts-expect-error Parameter containers are immutable.
+operations["posts.list"].pathParams.push("other");
+// @ts-expect-error Success response metadata is immutable.
+operations["posts.list"].successResponses["200"] = "empty";

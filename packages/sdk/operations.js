@@ -1,5 +1,5 @@
 // Generated from the public typed contract. Run pnpm --filter @delulu/sdk generate.
-export const operations = Object.freeze({
+const catalog = {
   "agencies.list": {
     "method": "GET",
     "path": "/v1/agencies",
@@ -1085,4 +1085,12 @@ export const operations = Object.freeze({
       "200": "json"
     }
   }
-});
+};
+for (const operation of Object.values(catalog)) {
+  Object.freeze(operation.pathParams);
+  Object.freeze(operation.queryParams);
+  Object.freeze(operation.headerParams);
+  Object.freeze(operation.successResponses);
+  Object.freeze(operation);
+}
+export const operations = Object.freeze(catalog);

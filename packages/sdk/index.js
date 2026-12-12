@@ -57,6 +57,29 @@ export class DeluluApiError extends Error {
 	}
 }
 
+const cancelledRequest = () =>
+	new DOMException("The request was cancelled.", "AbortError");
+
+async function resolveCredential(token, signal) {
+	if (signal?.aborted) throw cancelledRequest();
+	if (typeof token !== "function") return token;
+	if (!signal) return token();
+	let onAbort;
+	const cancelled = new Promise((_, reject) => {
+		onAbort = () => reject(cancelledRequest());
+		signal.addEventListener("abort", onAbort, { once: true });
+	});
+	try {
+		const credential = Promise.resolve().then(() => {
+			if (signal.aborted) throw cancelledRequest();
+			return token();
+		});
+		return await Promise.race([credential, cancelled]);
+	} finally {
+		signal.removeEventListener("abort", onAbort);
+	}
+}
+
 /** A portable fetch client. Requests are never automatically retried. */
 export function createClient({
 	baseUrl,
@@ -138,7 +161,7 @@ export function createClient({
 				}
 			}
 			headers.set("Accept", "application/json");
-			const credential = typeof token === "function" ? await token() : token;
+			const credential = await resolveCredential(token, input.signal);
 			if (operation.authenticated && !credential) {
 				throw new TypeError("An API token is required for this operation");
 			}
@@ -159,6 +182,7 @@ export function createClient({
 			input.signal?.addEventListener("abort", forwardAbort, { once: true });
 			if (input.signal?.aborted) controller.abort();
 			try {
+				if (controller.signal.aborted) throw cancelledRequest();
 				const response = await transport(url.toString(), {
 					method: operation.method,
 					headers,

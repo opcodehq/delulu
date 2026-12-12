@@ -45,13 +45,15 @@ export async function readResponseBody(response, { maxBytes, signal, abort }) {
 				throw new ResponseBodyFailure("response_too_large");
 			}
 			try {
-				chunks.push(decoder.decode(chunk.value, { stream: true }));
+				const text = decoder.decode(chunk.value, { stream: true });
+				if (text) chunks.push(text);
 			} catch {
 				throw new ResponseBodyFailure("invalid_json");
 			}
 		}
 		try {
-			chunks.push(decoder.decode());
+			const tail = decoder.decode();
+			if (tail) chunks.push(tail);
 		} catch {
 			throw new ResponseBodyFailure("invalid_json");
 		}
@@ -64,7 +66,8 @@ export async function readResponseBody(response, { maxBytes, signal, abort }) {
 	} finally {
 		signal.removeEventListener("abort", onAbort);
 		try {
-			await reader.cancel();
+			// Producer cleanup may never acknowledge cancellation; it must not hold the request open.
+			reader.cancel().catch(() => undefined);
 		} catch {
 			// A failed stream may already be closed; release its reader in either case.
 		} finally {
