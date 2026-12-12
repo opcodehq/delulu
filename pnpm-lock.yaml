@@ -481,6 +481,9 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1
+      esbuild:
+        specifier: ^0.25.5
+        version: 0.25.5
       tsx:
         specifier: ^4.19.0
         version: 4.20.3

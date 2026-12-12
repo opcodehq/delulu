@@ -1,4 +1,5 @@
 import { UnauthorizedError } from "@delulu/contracts";
+import { MemberId, makeId, WorkspaceId } from "@delulu/core";
 import { makePostgresTypes } from "@delulu/db/postgres-types";
 import {
   SORTED_TEST_PRODUCT_ID,
@@ -1247,6 +1248,40 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
 });
 
 describe("account API request admission", () => {
+  it("limits workspace discovery to the credential binding", async () => {
+    const session = `test-token:bound_${crypto.randomUUID()}`;
+    const { user } = (await (await get("/v1/me", session)).json()) as {
+      user: { id: string };
+    };
+    const workspaceId = makeId(WorkspaceId);
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO subscriptions(id,billing_owner_user_id,plan,status,provider_subscription_id,current_period_start,current_period_end)
+VALUES(${crypto.randomUUID()},${user.id},'ECHO','active',${crypto.randomUUID()},now(),now()+interval '1 month')`;
+        yield* sql`INSERT INTO workspaces(id,name,billing_owner_user_id) VALUES(${workspaceId},'Other workspace',${user.id})`;
+        yield* sql`INSERT INTO workspace_members(id,workspace_id,user_id,role) VALUES(${makeId(MemberId)},${workspaceId},${user.id},'owner')`;
+      }).pipe(Effect.provide(TestPg))
+    );
+    expect(
+      await (await get("/v1/me/workspaces", session)).json()
+    ).toMatchObject({ total: 2 });
+    const created = await postJson(
+      `/v1/workspaces/${workspaceId}/api-keys`,
+      { name: "Bound workspace", role: "owner", scopes: ["accounts:read"] },
+      session
+    );
+    expect(created.status).toBe(200);
+    const { token } = (await created.json()) as { token: string };
+    expect(await (await get("/v1/me/workspaces", token)).json()).toMatchObject({
+      data: [{ workspaceId }],
+      total: 1,
+      limit: 1,
+    });
+    expect(await (await get("/v1/me", token)).json()).toMatchObject({
+      personalWorkspace: null,
+    });
+  });
   it("admits one actual concurrent API request at the remaining monthly boundary", async () => {
     const sessionToken = `test-token:api-budget-${crypto.randomUUID()}`;
     const me = (await (await get("/v1/me", sessionToken)).json()) as {

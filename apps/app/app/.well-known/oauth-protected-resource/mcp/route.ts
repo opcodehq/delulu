@@ -3,10 +3,11 @@ import {
   protectedResourceHandler,
 } from "mcp-handler";
 
-const apiUrl = process.env.NEXT_PUBLIC_API_URL || "https://api.delulu.social";
+import { apiUrl, resource } from "../../../mcp/config";
+
 const handler = protectedResourceHandler({
   authServerUrls: [apiUrl],
-  resourceUrl: apiUrl,
+  resourceUrl: resource,
 });
 const corsHandler = metadataCorsOptionsRequestHandler();
 
