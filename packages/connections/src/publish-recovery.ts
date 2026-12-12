@@ -1,3 +1,4 @@
+import { pinterestCheckpoint } from "./platforms/pinterest/checkpoint";
 import { tikTokCheckpoint } from "./platforms/tiktok/checkpoint";
 import { canResumeYouTube } from "./platforms/youtube/checkpoint";
 import type { PublishableSocialType } from "./types";
@@ -9,6 +10,9 @@ export function canResumePublish(
 ): boolean {
   if (!state) {
     return false;
+  }
+  if (platform === "PINTEREST") {
+    return Boolean(pinterestCheckpoint(state));
   }
   if (platform === "YOUTUBE") {
     return canResumeYouTube(state);
