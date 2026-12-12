@@ -1,0 +1,70 @@
+import type { Operations } from "./operations.js";
+export { operations } from "./operations.js";
+export type { Operations, Schemas } from "./operations.js";
+
+export interface ClientOptions {
+	/** API origin, or self-hosted API base path. No credentials or query string. */
+	readonly baseUrl: string;
+	/** Retrieved for each call to allow token rotation and short-lived delegation. */
+	readonly token?:
+		| string
+		| (() => string | undefined | Promise<string | undefined>);
+	readonly fetch?: (
+		...args: Parameters<typeof globalThis.fetch>
+	) => ReturnType<typeof globalThis.fetch>;
+	/** Maximum actual response-body bytes, including errors. Defaults to 8 MiB. */
+	readonly maxResponseBytes?: number;
+}
+export interface RequestOptions {
+	readonly signal?: AbortSignal;
+}
+export type OperationInput<K extends keyof Operations> =
+	Operations[K]["input"] & RequestOptions;
+type RequestArguments<K extends keyof Operations> =
+	{} extends Operations[K]["input"]
+		? [input?: OperationInput<K>]
+		: [input: OperationInput<K>];
+
+export interface DeluluClient {
+	/** One call per request; writes are not retried automatically. */
+	request<K extends keyof Operations>(
+		operation: K,
+		...args: RequestArguments<K>
+	): Promise<Operations[K]["output"]>;
+}
+export declare function createClient(options: ClientOptions): DeluluClient;
+export type ProtocolFailureReason =
+	| "unexpected_status"
+	| "unexpected_body"
+	| "empty_response"
+	| "invalid_json"
+	| "response_too_large"
+	| "interrupted_response";
+export declare class DeluluProtocolError extends Error {
+	readonly reason: ProtocolFailureReason;
+	readonly status: number;
+	readonly requestId?: string;
+	readonly retryAfter?: string;
+	/** A write was sent but its result could not be confirmed. Never retry blindly. */
+	readonly mayHaveSucceeded: boolean;
+	constructor(input: {
+		reason: ProtocolFailureReason;
+		status: number;
+		requestId?: string;
+		retryAfter?: string;
+		mayHaveSucceeded: boolean;
+	});
+}
+export declare class DeluluApiError extends Error {
+	readonly status: number;
+	readonly body: unknown;
+	readonly requestId?: string;
+	readonly retryAfter?: string;
+	readonly code?: string;
+	constructor(input: {
+		status: number;
+		body: unknown;
+		requestId?: string;
+		retryAfter?: string;
+	});
+}
