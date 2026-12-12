@@ -18,6 +18,7 @@ import type { InsightPost } from "@/features/analytics/analytics-content";
 
 interface TopPostsListProps {
   platform: string;
+  ranking?: string;
   posts: readonly InsightPost[];
   isLoading: boolean;
 }
@@ -63,17 +64,12 @@ export function TopPostsList({
   posts,
   isLoading,
   platform,
+  ranking,
 }: TopPostsListProps) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-lg">
-          {platform === "THREADS"
-            ? "Lifetime interactions on the 10 most recent posts"
-            : platform === "YOUTUBE"
-              ? "Top interactions among the 50 most viewed videos this period"
-              : "Top recent posts by lifetime interactions"}
-        </CardTitle>
+        <CardTitle className="text-lg">{ranking ?? "Top posts"}</CardTitle>
       </CardHeader>
       <CardContent>
         {isLoading ? (
@@ -137,7 +133,9 @@ export function TopPostsList({
                   <div className="flex flex-shrink-0 items-center gap-3 text-muted-foreground text-xs">
                     <span className="flex items-center gap-1">
                       <Icon icon={ViewIcon} size={12} />
-                      <span className="sr-only">Views </span>
+                      <span className="sr-only">
+                        {platform === "PINTEREST" ? "Impressions " : "Views "}
+                      </span>
                       {formatNumber(post.impressions)}
                     </span>
                     {platform === "INSTAGRAM" && (

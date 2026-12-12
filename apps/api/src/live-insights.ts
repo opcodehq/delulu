@@ -20,6 +20,7 @@ import {
   reportingWindows,
   summarizePeriod,
 } from "./meta-period";
+import { pinterestPeriod, pinterestPins } from "./pinterest-insights";
 import {
   THREADS_BASE,
   THREADS_METRICS,
@@ -218,7 +219,7 @@ export const LiveInsightsProviderLive = Layer.effect(
     const cipher = yield* TokenCipher;
 
     const store = yield* makePostgresConnectionStore;
-    const refreshYouTube = Effect.fn("LiveInsights.refreshYouTube")(function* (
+    const refreshGrant = Effect.fn("LiveInsights.refreshGrant")(function* (
       workspaceId: string,
       connectionId: string,
       revision: string
@@ -234,10 +235,9 @@ export const LiveInsightsProviderLive = Layer.effect(
           Effect.gen(function* () {
             const rows =
               yield* sql`SELECT id FROM connections WHERE id=${connectionId}
-          AND workspace_id=${workspaceId} AND xmin::text=${revision} AND platform='YOUTUBE'
-          AND metadata->>'youtubeAnalytics'='true' AND disconnected_at IS NULL FOR UPDATE`.pipe(
+          AND workspace_id=${workspaceId} AND xmin::text=${revision} AND (platform='PINTEREST' OR (platform='YOUTUBE' AND metadata->>'youtubeAnalytics'='true')) AND disconnected_at IS NULL FOR UPDATE`.pipe(
                 Effect.mapError(() =>
-                  networkError("YouTube", "check analytics grant")
+                  networkError("Analytics", "check analytics grant")
                 )
               );
             if (rows.length === 0) {
@@ -255,8 +255,8 @@ export const LiveInsightsProviderLive = Layer.effect(
           Effect.mapError((error) =>
             providerError(
               error.retryable
-                ? "YouTube token renewal failed"
-                : "Reconnect YouTube to renew analytics access.",
+                ? "Analytics token renewal failed"
+                : "Reconnect the account to renew analytics access.",
               error.retryable
             )
           )
@@ -286,7 +286,8 @@ export const LiveInsightsProviderLive = Layer.effect(
       if (
         row.platform !== "INSTAGRAM" &&
         row.platform !== "YOUTUBE" &&
-        row.platform !== "THREADS"
+        row.platform !== "THREADS" &&
+        row.platform !== "PINTEREST"
       ) {
         return yield* providerError(
           `Live insights are not supported for ${row.platform}`,
@@ -321,6 +322,9 @@ export const LiveInsightsProviderLive = Layer.effect(
         if (connection.platform === "THREADS") {
           return yield* threadsPeriod(connection, request);
         }
+        if (connection.platform === "PINTEREST") {
+          return yield* pinterestPeriod(connection, request);
+        }
         return yield* instagramPeriod(connection, request);
       }
     );
@@ -341,12 +345,15 @@ export const LiveInsightsProviderLive = Layer.effect(
           return yield* youtubeVideos(connection, request);
         }
 
+        if (connection.platform === "PINTEREST") {
+          return yield* pinterestPins(connection, request);
+        }
         return yield* recentMetaMedia(connection, request.limit);
       }
     );
 
     return LiveInsightsProvider.of({
-      refreshYouTube,
+      refreshGrant,
       fetchPeriod,
       fetchRecentMedia,
     });

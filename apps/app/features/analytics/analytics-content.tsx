@@ -98,7 +98,7 @@ export function AnalyticsContent({
         pages={[]}
       >
         <EmptyState
-          description="Connect Instagram, Threads or YouTube to start tracking analytics."
+          description="Connect Instagram, Pinterest, Threads or YouTube to start tracking analytics."
           title="No accounts connected"
         />
       </PageShell>
@@ -112,7 +112,7 @@ export function AnalyticsContent({
   const youtube = platform === "YOUTUBE";
   const threads = platform === "THREADS";
   const reconnect =
-    (youtube || threads) &&
+    (youtube || threads || platform === "PINTEREST") &&
     error &&
     "_tag" in error &&
     error._tag === "AnalyticsProviderError" &&
@@ -202,8 +202,8 @@ export function AnalyticsContent({
               <Link className="underline" href="/socials">
                 Connected accounts
               </Link>
-              . Reconnect {threads ? "Threads" : "YouTube"} with analytics
-              access if needed.
+              . Reconnect {socialDisplayNames[platform]} with analytics access
+              if needed.
             </p>
           )}
         </div>
@@ -220,7 +220,12 @@ export function AnalyticsContent({
           {insights && (
             <p className="text-muted-foreground text-sm">
               {insights.current.since} to {insights.current.until} (exclusive),{" "}
-              {youtube || threads ? "Pacific time" : "UTC"}.
+              {insights.reporting.timeZone === "America/Los_Angeles"
+                ? "Pacific time"
+                : insights.reporting.timeZone}
+              .
+              {platform === "PINTEREST" &&
+                " Organic impressions and engagements include only your Pins. Estimates and processing days are excluded."}
               {threads &&
                 " Threads reports daily profile views and period totals for likes, top-level replies, reposts and quotes."}
               {youtube &&
@@ -250,6 +255,7 @@ export function AnalyticsContent({
               isLoading={isLoading}
               platform={platform}
               posts={insights?.topPosts ?? []}
+              ranking={insights?.reporting.ranking}
             />
           </PageSection>
         </>

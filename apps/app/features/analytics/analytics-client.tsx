@@ -23,7 +23,7 @@ export function AnalyticsClient() {
   });
   const reportingAccounts =
     accounts.data?.data.filter((account) =>
-      ["INSTAGRAM", "YOUTUBE", "THREADS"].includes(
+      ["INSTAGRAM", "YOUTUBE", "THREADS", "PINTEREST"].includes(
         account.platform.toUpperCase()
       )
     ) ?? [];

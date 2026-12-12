@@ -52,8 +52,11 @@ The SDK operation is `analytics.insights`. Request 1 to 90 completed days. The d
 | Platform | Reporting day | How top posts are ranked |
 | --- | --- | --- |
 | Instagram | UTC | Lifetime interactions across up to 50 recent posts |
+| Pinterest | UTC | Organic engagements on up to 10 of your Pins during the period |
 | Threads | Pacific time | Lifetime interactions across up to 10 recent posts |
 | YouTube | Pacific time | Likes, comments and shares among the 50 most viewed videos in the period |
+
+Pinterest uses `user_accounts:read` and `pins:read`. Reconnect legacy accounts missing either permission. Reports cover organic activity on your Pins. Paid activity is excluded. A comparison that starts more than 90 days ago has the missing reason `outside_history`. Processing and estimated values stay null. Deleted and non-owned Pins are omitted from the ranking. See the [Pinterest API contract](https://github.com/pinterest/api-description/blob/main/v5/openapi.yaml).
 
 For Threads, set `includeInsights: true` during authorization to request `threads_manage_insights`. Reconnect accounts that only granted publishing access. [Threads Insights](https://developers.facebook.com/documentation/threads/insights.md) returns daily profile views in `profileViews`. The account's `engagements` total combines likes, top-level replies, reposts and quotes. Daily interaction counts are unavailable. Only individual posts report views in `impressions`.
 

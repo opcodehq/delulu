@@ -108,4 +108,4 @@ export const recentMediaCacheKey = (input: {
   readonly connectionId: string;
   readonly revision: string;
 }): string =>
-  `analytics:insights:v3:${input.workspaceId}:${input.connectionId}:${input.revision}:recent-media:${input.platform === "YOUTUBE" ? `${input.since}:${input.until}` : "lifetime"}`;
+  `analytics:insights:v3:${input.workspaceId}:${input.connectionId}:${input.revision}:recent-media:${input.platform === "YOUTUBE" || input.platform === "PINTEREST" ? `${input.since}:${input.until}` : "lifetime"}`;

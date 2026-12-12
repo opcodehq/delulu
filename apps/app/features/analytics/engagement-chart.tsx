@@ -109,15 +109,22 @@ export function EngagementChart({
   platform,
 }: EngagementChartProps) {
   const youtube = platform === "YOUTUBE";
-  const config = youtube
+  const pinterest = platform === "PINTEREST";
+  const config = pinterest
     ? {
         ...chartConfig,
-        followersGained: {
-          ...chartConfig.followersGained,
-          label: "Subscribers gained",
-        },
+        impressions: { ...chartConfig.impressions, label: "Impressions" },
+        engagements: { ...chartConfig.engagements, label: "Engagements" },
       }
-    : chartConfig;
+    : youtube
+      ? {
+          ...chartConfig,
+          followersGained: {
+            ...chartConfig.followersGained,
+            label: "Subscribers gained",
+          },
+        }
+      : chartConfig;
   const pattern = useId().replace(/:/g, "");
   const [granularity, setGranularity] = useState<"daily" | "weekly">("daily");
 
@@ -137,7 +144,7 @@ export function EngagementChart({
     Object.keys(chartConfig) as (keyof typeof chartConfig)[]
   ).filter(
     (key) =>
-      (youtube || key !== "engagements") &&
+      (youtube || pinterest || key !== "engagements") &&
       dailyData.some((point) => point[key] !== null)
   );
   return (

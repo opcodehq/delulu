@@ -64,47 +64,66 @@ export function reportingRange(now: Date, days: number, usePacific: boolean) {
   return { until, since: offset(days), previousSince: offset(2 * days) };
 }
 
-const reporting = (platform: string) => {
-  const youtube = platform === "YOUTUBE";
-  const threads = platform === "THREADS";
-  return {
-    platform,
-    timeZone: youtube || threads ? "America/Los_Angeles" : "UTC",
-    interval: "day" as const,
-    unit: "count" as const,
-    endExclusive: true as const,
-    maxWindowDays: 90,
-    freshSeconds: INSIGHTS_FRESH_SECONDS,
-    definitions: threads
-      ? {
-          impressions: "Unavailable for profiles",
-          engagements: "Likes, top-level replies, reposts and quotes",
-          followersGained: "Unavailable",
-          reach: "Unavailable",
-          profileViews: "Profile views",
-        }
-      : {
-          impressions: "Views",
-          engagements: youtube
-            ? "Likes, comments and shares"
-            : "Total interactions",
-          followersGained: youtube ? "Subscribers gained" : "Followers gained",
-          reach: youtube ? "Unavailable" : "Unique accounts reached",
-          profileViews: youtube ? "Unavailable" : "Profile views",
-        },
-    ranking: threads
-      ? "Lifetime interactions among the 10 most recent posts"
-      : youtube
-        ? "Interactions among the 50 most viewed videos in the selected period"
-        : "Lifetime interactions among the 50 most recent posts",
-  };
+const unavailable = {
+  impressions: "Unavailable",
+  engagements: "Unavailable",
+  reach: "Unavailable",
+  followersGained: "Unavailable",
+  profileViews: "Unavailable",
+};
+const reports: Readonly<
+  Record<
+    string,
+    Pick<LiveInsights["reporting"], "timeZone" | "definitions" | "ranking">
+  >
+> = {
+  INSTAGRAM: {
+    timeZone: "UTC",
+    definitions: {
+      impressions: "Views",
+      engagements: "Total interactions",
+      followersGained: "Followers gained",
+      reach: "Unique accounts reached",
+      profileViews: "Profile views",
+    },
+    ranking: "Lifetime interactions among the 50 most recent posts",
+  },
+  YOUTUBE: {
+    timeZone: "America/Los_Angeles",
+    definitions: {
+      ...unavailable,
+      impressions: "Views",
+      engagements: "Likes, comments and shares",
+      followersGained: "Subscribers gained",
+    },
+    ranking:
+      "Interactions among the 50 most viewed videos in the selected period",
+  },
+  THREADS: {
+    timeZone: "America/Los_Angeles",
+    definitions: {
+      ...unavailable,
+      engagements: "Likes, top-level replies, reposts and quotes",
+      profileViews: "Profile views",
+    },
+    ranking: "Lifetime interactions among the 10 most recent posts",
+  },
+  PINTEREST: {
+    timeZone: "UTC",
+    definitions: {
+      ...unavailable,
+      impressions: "Organic Pin impressions",
+      engagements: "Organic Pin engagements",
+    },
+    ranking: "Top 10 Pins by organic engagements in the selected period",
+  },
 };
 
 /** Implemented by the Worker using the connection's granted permissions. */
 export class LiveInsightsProvider extends Context.Service<
   LiveInsightsProvider,
   {
-    readonly refreshYouTube: (
+    readonly refreshGrant: (
       workspaceId: string,
       connectionId: string,
       revision: string
@@ -351,33 +370,43 @@ export class AnalyticsService extends Context.Service<
             granted: boolean;
             needsRefresh: boolean;
           }>`SELECT xmin::text AS revision, platform,
-            metadata->>'youtubeAnalytics' = 'true' AS granted,
+            (platform='PINTEREST' OR metadata->>'youtubeAnalytics' = 'true') AS granted,
             expires_at <= now() + interval '2 minutes' AS needs_refresh
             FROM connections
             WHERE id=${input.connectionId} AND workspace_id=${input.workspaceId}
-            AND disconnected_at IS NULL AND (expires_at IS NULL OR expires_at>now() OR platform='YOUTUBE')`.pipe(
+            AND disconnected_at IS NULL AND (expires_at IS NULL OR expires_at>now() OR platform IN ('YOUTUBE','PINTEREST'))`.pipe(
             Effect.orDie
           );
           let connection = (yield* currentRevision)[0];
-          const youtube = connection?.platform === "YOUTUBE";
-          if (youtube && connection?.granted && connection.needsRefresh) {
-            yield* provider.refreshYouTube(
+          const platform = connection?.platform;
+          const youtube = platform === "YOUTUBE";
+          const renewable = youtube || platform === "PINTEREST";
+          if (renewable && connection?.granted && connection.needsRefresh) {
+            yield* provider.refreshGrant(
               input.workspaceId,
               input.connectionId,
               connection.revision
             );
             connection = (yield* currentRevision)[0];
           }
-          if (!connection || (youtube && connection.platform !== "YOUTUBE")) {
+          if (!connection || connection.platform !== platform) {
             return yield* new NotFoundError({
               message: "Connection not found",
               resource: "connection",
             });
           }
-          if (youtube && (!connection.granted || connection.needsRefresh)) {
+          if (renewable && (!connection.granted || connection.needsRefresh)) {
             return yield* new AnalyticsProviderError({
-              message:
-                "Reconnect YouTube with analytics access to view channel reports.",
+              message: youtube
+                ? "Reconnect YouTube with analytics access to view channel reports."
+                : "Reconnect Pinterest to view Pin reports.",
+              retryable: false,
+            });
+          }
+          const report = reports[connection.platform];
+          if (!report) {
+            return yield* new AnalyticsProviderError({
+              message: "Reporting is unavailable for this platform",
               retryable: false,
             });
           }
@@ -386,7 +415,7 @@ export class AnalyticsService extends Context.Service<
           const { since, until, previousSince } = reportingRange(
             DateTime.toDateUtc(now),
             input.windowDays,
-            youtube || connection.platform === "THREADS"
+            report.timeZone === "America/Los_Angeles"
           );
           const current = yield* loadPeriod({
             ...input,
@@ -435,7 +464,15 @@ export class AnalyticsService extends Context.Service<
             });
           }
           return {
-            reporting: reporting(connection.platform),
+            reporting: {
+              platform: connection.platform,
+              ...report,
+              interval: "day" as const,
+              unit: "count" as const,
+              endExclusive: true as const,
+              maxWindowDays: 90,
+              freshSeconds: INSIGHTS_FRESH_SECONDS,
+            },
             current: current.value,
             previous: previous.value,
             percentageChange: compareInsightTotals(

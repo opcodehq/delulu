@@ -332,7 +332,7 @@ export interface FixtureConfig
   agencyConflict?: boolean;
   agencyWrites?: { method: string; body: unknown }[];
   connections?: boolean;
-  threadsReporting?: boolean;
+  reportingAccounts?: boolean;
   /** Make workspace A a team workspace with this role and sharing policy. */
   team?: {
     role: WorkspaceRole;
@@ -951,25 +951,36 @@ export function installFixtures() {
         url.pathname ===
           "/v1/workspaces/workspace_a/analytics/connections/connection_youtube/insights" ||
         url.pathname ===
-          "/v1/workspaces/workspace_a/analytics/connections/connection_threads/insights")
+          "/v1/workspaces/workspace_a/analytics/connections/connection_threads/insights" ||
+        url.pathname ===
+          "/v1/workspaces/workspace_a/analytics/connections/connection_pinterest/insights")
     ) {
       const youtube = url.pathname.endsWith("/connection_youtube/insights");
       const threads = url.pathname.endsWith("/connection_threads/insights");
-      const totals = threads
+      const pinterest = url.pathname.endsWith("/connection_pinterest/insights");
+      const totals = pinterest
         ? {
-            impressions: null,
-            profileViews: 17,
+            impressions: 26,
+            engagements: 0,
             reach: null,
-            engagements: 2,
+            profileViews: null,
             followersGained: null,
           }
-        : {
-            impressions: youtube ? 12 : 4,
-            reach: youtube ? null : 3,
-            engagements: 2,
-            profileViews: youtube ? null : 0,
-            followersGained: 0,
-          };
+        : threads
+          ? {
+              impressions: null,
+              profileViews: 17,
+              reach: null,
+              engagements: 2,
+              followersGained: null,
+            }
+          : {
+              impressions: youtube ? 12 : 4,
+              reach: youtube ? null : 3,
+              engagements: 2,
+              profileViews: youtube ? null : 0,
+              followersGained: 0,
+            };
       const period = {
         since: "2026-10-02",
         until: "2026-10-03",
@@ -984,7 +995,13 @@ export function installFixtures() {
       };
       body = {
         reporting: {
-          platform: threads ? "THREADS" : youtube ? "YOUTUBE" : "INSTAGRAM",
+          platform: pinterest
+            ? "PINTEREST"
+            : threads
+              ? "THREADS"
+              : youtube
+                ? "YOUTUBE"
+                : "INSTAGRAM",
           timeZone: threads || youtube ? "America/Los_Angeles" : "UTC",
           interval: "day",
           unit: "count",
@@ -992,11 +1009,13 @@ export function installFixtures() {
           maxWindowDays: 90,
           freshSeconds: 3600,
           definitions: {},
-          ranking: threads
-            ? "Lifetime interactions among the 10 most recent posts"
-            : youtube
-              ? "Interactions among the 50 most viewed videos in the selected period"
-              : "Lifetime interactions among the 50 most recent posts",
+          ranking: pinterest
+            ? "Top 10 Pins by organic engagements in the selected period"
+            : threads
+              ? "Lifetime interactions among the 10 most recent posts"
+              : youtube
+                ? "Interactions among the 50 most viewed videos in the selected period"
+                : "Lifetime interactions among the 50 most recent posts",
         },
         current: period,
         previous: {
@@ -1144,7 +1163,7 @@ export function installFixtures() {
         },
       ]);
     } else if (
-      config.threadsReporting &&
+      config.reportingAccounts &&
       url.pathname.endsWith("/connections")
     ) {
       body = list([
@@ -1154,6 +1173,12 @@ export function installFixtures() {
           platform: "THREADS",
           id: "connection_threads",
           profileId: "4321",
+        },
+        {
+          ...fixtureConnections[0],
+          platform: "PINTEREST",
+          id: "connection_pinterest",
+          profileId: "creator",
         },
       ]);
     } else if (config.connections && url.pathname.endsWith("/connections")) {

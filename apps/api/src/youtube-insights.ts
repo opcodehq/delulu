@@ -1,18 +1,17 @@
-import { InsightMedia, InsightPeriod } from "@delulu/core/domain/analytics";
+import { InsightMedia } from "@delulu/core/domain/analytics";
 import { Effect, Schema } from "effect";
+import {
+  dailyInsights,
+  date,
+  lastDay,
+  type ReportDates as Range,
+} from "./daily-insights";
 import { fetchInsightsJson, providerError } from "./insights-http";
 
 interface Channel {
   readonly profileId: string;
   readonly accessToken: string;
 }
-interface Range {
-  readonly since: string;
-  readonly until: string;
-}
-const dayMs = 86_400_000;
-const date = (timestamp: number) =>
-  new Date(timestamp).toISOString().slice(0, 10);
 const reportSchema = Schema.Struct({
   columnHeaders: Schema.Array(Schema.Struct({ name: Schema.String })),
   rows: Schema.optional(Schema.Array(Schema.Array(Schema.Unknown))),
@@ -50,7 +49,7 @@ const query = Effect.fn("YouTube.report")(function* (
     dimensions: dimension,
     metrics: metrics.join(","),
     startDate: range.since,
-    endDate: date(Date.parse(range.until) - dayMs),
+    endDate: lastDay(range),
     sort: dimension === "day" ? "day" : "-views",
     maxResults: String(limit),
   }).toString();
@@ -126,48 +125,12 @@ const query = Effect.fn("YouTube.report")(function* (
   return records;
 });
 
-const unavailable = { reach: null, profileViews: null };
 export const youtubePeriod = Effect.fn("YouTube.period")(function* (
   channel: Channel,
   range: Range
 ) {
   const records = yield* query(channel, range, "day", 90);
-  const points = [];
-  const sums = { impressions: 0, engagements: 0, followersGained: 0 };
-  const gap = { impressions: null, engagements: null, followersGained: null };
-  for (
-    let time = Date.parse(range.since);
-    time < Date.parse(range.until);
-    time += dayMs
-  ) {
-    const day = date(time);
-    const metrics = records.get(day);
-    points.push({ date: day, ...unavailable, ...(metrics ?? gap) });
-    if (metrics) {
-      sums.impressions += metrics.impressions;
-      sums.engagements += metrics.engagements;
-      sums.followersGained += metrics.followersGained ?? 0;
-    }
-  }
-  const complete = records.size === points.length;
-  const reason = records.size ? "incomplete_period" : "not_reported";
-  return InsightPeriod.make({
-    since: range.since,
-    until: range.until,
-    points,
-    totals: { ...unavailable, ...(complete ? sums : gap) },
-    missing: {
-      reach: "not_reported",
-      profileViews: "not_reported",
-      ...(complete
-        ? {}
-        : {
-            impressions: reason,
-            engagements: reason,
-            followersGained: reason,
-          }),
-    },
-  });
+  return dailyInsights(range, records);
 });
 
 export const youtubeVideos = Effect.fn("YouTube.videos")(function* (

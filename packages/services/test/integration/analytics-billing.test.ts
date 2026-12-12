@@ -41,7 +41,7 @@ const Pg = PgClient.layer({
 const Provider = Layer.succeed(
   LiveInsightsProvider,
   LiveInsightsProvider.of({
-    refreshYouTube: () => Effect.die("Unexpected grant refresh"),
+    refreshGrant: () => Effect.die("Unexpected grant refresh"),
     fetchPeriod: () =>
       Effect.fail(
         new AnalyticsProviderError({
@@ -475,7 +475,7 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           return LiveInsightsProvider.of({
-            refreshYouTube: () => Effect.die("Unexpected grant refresh"),
+            refreshGrant: () => Effect.die("Unexpected grant refresh"),
             fetchPeriod: ({ since, until }) =>
               Effect.succeed({
                 since,

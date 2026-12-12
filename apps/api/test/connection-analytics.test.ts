@@ -231,3 +231,97 @@ it("keeps Threads period interactions separate from profile views and fails clos
     }).pipe(Effect.provide(layer))
   );
 });
+
+it("renews Pinterest, excludes paid impressions, scopes Pin rankings to the report and avoids out-of-range comparisons", async () => {
+  const profile = "test" + crypto.randomUUID();
+  const request = vi.fn(async (input: string | URL, init: RequestInit) => {
+    const url = new URL(input);
+    expect(url.origin).toBe("https://api.pinterest.com");
+    if (url.pathname === "/v5/oauth/token") {
+      expect(String(init.body)).toContain("refresh_token=pin-refresh");
+      return Response.json({ access_token: "pin-new", expires_in: 3600 });
+    }
+    expect(new Headers(init.headers).get("Authorization")).toBe(
+      "Bearer pin-new"
+    );
+    if (url.pathname === "/v5/user_account") {
+      return Response.json({ username: profile });
+    }
+    if (url.pathname === "/v5/pins/456") {
+      return Response.json({
+        id: "456",
+        title: "Design",
+        is_owner: true,
+        created_at: "2026-04-01T00:00:00Z",
+      });
+    }
+    expect(url.searchParams.get("content_type")).toBe("ORGANIC");
+    expect(url.searchParams.get("source")).toBe("YOUR_PINS");
+    expect(url.searchParams.has("ad_account_id")).toBe(false);
+    const metrics = { IMPRESSION: 12, ENGAGEMENT: 0 };
+    if (url.pathname === "/v5/user_account/analytics/top_pins") {
+      return Response.json({
+        sort_by: "ENGAGEMENT",
+        pins: [
+          {
+            pin_id: "456",
+            metrics,
+            data_status: { IMPRESSION: "READY", ENGAGEMENT: "READY" },
+          },
+        ],
+      });
+    }
+    expect(url.pathname).toBe("/v5/user_account/analytics");
+    return Response.json({
+      all: {
+        daily_metrics: [
+          {
+            date: url.searchParams.get("end_date"),
+            metrics,
+            data_status: "READY",
+          },
+        ],
+      },
+    });
+  });
+  vi.stubGlobal("fetch", request);
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const owner = yield* (yield* IdentityService).resolve({
+        sub: crypto.randomUUID(),
+      });
+      const workspaceId = owner.personalWorkspace!.id;
+      const analytics = yield* AnalyticsService;
+      const sql = yield* SqlClient.SqlClient;
+      const connectionId = crypto.randomUUID();
+      const access = yield* cipher.encrypt("pin-old");
+      const refresh = yield* cipher.encrypt("pin-refresh");
+      yield* sql`INSERT INTO connections(id,workspace_id,profile_id,platform,access_token,refresh_token,expires_at) VALUES(${connectionId},${workspaceId},${profile},'PINTEREST',${access.ciphertext},${refresh.ciphertext},now()-interval '1 hour')`;
+      const load = (windowDays = 1) =>
+        analytics.insights({ workspaceId, connectionId, windowDays });
+      const result = yield* load();
+      expect(result.reporting).toMatchObject({
+        platform: "PINTEREST",
+        timeZone: "UTC",
+      });
+      expect(result.current.totals).toMatchObject({
+        impressions: 12,
+        engagements: 0,
+        profileViews: null,
+      });
+      expect(result.topPosts).toMatchObject([
+        { id: "456", impressions: 12, engagements: 0 },
+      ]);
+      const calls = request.mock.calls.length;
+      yield* load();
+      expect(request.mock.calls.length).toBe(calls);
+      const long = yield* load(90);
+      expect(long.current.totals.impressions).toBeNull();
+      expect(long.previous.missing?.impressions).toBe("outside_history");
+      const paths = request.mock.calls.map(([url]) => new URL(url).pathname);
+      expect(paths.filter((p) => p.endsWith("/analytics"))).toHaveLength(3);
+      expect(paths.filter((p) => p.endsWith("/top_pins"))).toHaveLength(2);
+      expect(paths.filter((p) => p.endsWith("/token"))).toHaveLength(1);
+    }).pipe(Effect.provide(layer))
+  );
+});

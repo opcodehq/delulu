@@ -59,9 +59,10 @@ export function AnalyticsStatCards({
 
   const youtube = platform === "YOUTUBE";
   const threads = platform === "THREADS";
+  const pinterest = platform === "PINTEREST";
   const stats = [
     {
-      label: threads ? "Profile Views" : "Views",
+      label: threads ? "Profile Views" : pinterest ? "Impressions" : "Views",
       value: v(
         threads ? currentTotals?.profileViews : currentTotals?.impressions
       ),
@@ -72,7 +73,7 @@ export function AnalyticsStatCards({
       icon: ViewIcon,
       color: "text-blue-600 dark:text-blue-400",
     },
-    ...(threads
+    ...(threads || pinterest
       ? []
       : youtube
         ? [
@@ -101,7 +102,7 @@ export function AnalyticsStatCards({
             },
           ]),
     {
-      label: "Interactions",
+      label: pinterest ? "Engagements" : "Interactions",
       value: v(currentTotals?.engagements),
       change: percentageChange?.engagements ?? null,
       icon: Comment01Icon,
@@ -135,7 +136,7 @@ export function AnalyticsStatCards({
       {/* Desktop: full cards */}
       <div
         className={
-          threads
+          threads || pinterest
             ? "hidden grid-cols-2 gap-2 md:grid"
             : youtube
               ? "hidden grid-cols-3 gap-2 md:grid"

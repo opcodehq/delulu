@@ -55,7 +55,7 @@ test("Threads shows profile views and period interactions without unsupported ac
   page,
 }) => {
   await page.addInitScript(() => {
-    window.fixtureConfig = { connections: true, threadsReporting: true };
+    window.fixtureConfig = { connections: true, reportingAccounts: true };
   });
   await page.goto("/analytics");
   await page.getByRole("combobox", { name: "Reporting account" }).click();
@@ -67,10 +67,38 @@ test("Threads shows profile views and period interactions without unsupported ac
     page.getByText("17", { exact: true }).filter({ visible: true }).first()
   ).toBeVisible();
   await expect(
-    page.getByText("Lifetime interactions on the 10 most recent posts")
+    page.getByText("Lifetime interactions among the 10 most recent posts")
   ).toBeVisible();
   await expect(page.getByText("Reach", { exact: true })).toHaveCount(0);
   await expect(
     page.getByText("Subscribers gained", { exact: true })
   ).toHaveCount(0);
+});
+
+test("Pinterest separates organic impressions from video views", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = { connections: true, reportingAccounts: true };
+  });
+  await page.goto("/analytics");
+  await page.getByRole("combobox", { name: "Reporting account" }).click();
+  await page.getByRole("option", { name: "Pinterest" }).click();
+  await expect(
+    page.getByText("Top 10 Pins by organic engagements in the selected period")
+  ).toBeVisible();
+  await expect(
+    page
+      .getByText("Impressions", { exact: true })
+      .filter({ visible: true })
+      .first()
+  ).toBeVisible();
+  await expect(
+    page
+      .getByText("Engagements", { exact: true })
+      .filter({ visible: true })
+      .first()
+  ).toBeVisible();
+  await expect(page.getByText("Profile Views", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Reach", { exact: true })).toHaveCount(0);
 });

@@ -1,7 +1,23 @@
 import { AnalyticsProviderError } from "@delulu/core/domain/analytics";
 import { Effect, Schema } from "effect";
 
+const pinterestPath =
+  /^\/v5\/(user_account(\/analytics(\/top_pins)?)?|pins\/\d+)$/;
 const threadsPath = /^\/v1\.0\/\d+\/(threads|threads_insights|insights)$/;
+const destinations = {
+  Pinterest: (url: URL) =>
+    url.origin === "https://api.pinterest.com" &&
+    pinterestPath.test(url.pathname),
+  Threads: (url: URL) =>
+    url.origin === "https://graph.threads.net" &&
+    threadsPath.test(url.pathname),
+  Instagram: (url: URL) => url.origin === "https://graph.instagram.com",
+  YouTube: (url: URL) =>
+    (url.origin === "https://youtubeanalytics.googleapis.com" &&
+      url.pathname === "/v2/reports") ||
+    (url.origin === "https://www.googleapis.com" &&
+      url.pathname === "/youtube/v3/videos"),
+};
 export const providerError = (message: string, retryable: boolean) =>
   new AnalyticsProviderError({ message, retryable });
 
@@ -12,18 +28,10 @@ export const fetchInsightsJson = Effect.fn("LiveInsights.fetchJson")(function* <
   schema: Schema.Codec<A, I>,
   url: URL,
   accessToken: string,
-  provider: "Instagram" | "YouTube" | "Threads" = "Instagram"
+  provider: keyof typeof destinations = "Instagram",
+  onNotFound?: () => A
 ) {
-  const allowed =
-    provider === "Threads"
-      ? url.origin === "https://graph.threads.net" &&
-        threadsPath.test(url.pathname)
-      : provider === "Instagram"
-        ? url.origin === "https://graph.instagram.com"
-        : (url.origin === "https://youtubeanalytics.googleapis.com" &&
-            url.pathname === "/v2/reports") ||
-          (url.origin === "https://www.googleapis.com" &&
-            url.pathname === "/youtube/v3/videos");
+  const allowed = destinations[provider](url);
   if (!allowed) {
     return yield* providerError(
       "Invalid " + provider + " insights destination",
@@ -43,6 +51,9 @@ export const fetchInsightsJson = Effect.fn("LiveInsights.fetchJson")(function* <
     yield* Effect.promise(
       () => response.body?.cancel().catch(() => undefined) ?? Promise.resolve()
     );
+    if (response.status === 404 && onNotFound) {
+      return onNotFound();
+    }
     return yield* providerError(
       provider + " insights returned HTTP " + response.status,
       response.status === 429 || response.status >= 500
