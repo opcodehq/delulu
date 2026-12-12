@@ -154,5 +154,11 @@ test("Instagram requires a single video for Reel controls", async ({
   const feed = page.getByRole("switch", { name: "Share Reel to feed" });
   await expect(feed).toBeChecked();
   await expect(feed).toBeDisabled();
+  const story = page.getByRole("switch", { name: "Publish as Story only" });
+  await story.click();
+  await expect(feed).not.toBeChecked();
+  await expect(story).toBeChecked();
+  await story.click();
+  await expect(feed).toBeChecked();
   await expect(page.getByRole("switch", { name: "Trial Reel" })).toBeDisabled();
 });

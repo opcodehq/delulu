@@ -98,6 +98,7 @@ export function InstagramSettingsDisplay({
       : undefined;
 
   const settings = instagramSettings ?? DEFAULT_INSTAGRAM_SETTINGS;
+  const reelEnabled = isReel && !settings.shareToStory;
 
   const updateSettings = useCallback(
     (updates: Partial<InstagramSettings>) => {
@@ -208,11 +209,30 @@ export function InstagramSettingsDisplay({
     <div className="space-y-4">
       <h3 className="font-semibold">Instagram Settings</h3>
 
+      <div className="flex min-h-11 items-center justify-between gap-3">
+        <div>
+          <Label htmlFor="story-only">Publish as Story only</Label>
+          <p className="text-muted-foreground text-sm">
+            Use a business account and one image or video without a caption.
+          </p>
+        </div>
+        <Switch
+          checked={settings.shareToStory}
+          id="story-only"
+          onCheckedChange={(shareToStory) =>
+            updateSettings({
+              shareToStory,
+              shareToFeed: !shareToStory,
+              trialReels: false,
+            })
+          }
+        />
+      </div>
       <div className="flex min-h-11 items-center justify-between">
         <Label htmlFor="share-to-feed">Share Reel to feed</Label>
         <Switch
           checked={settings.shareToFeed}
-          disabled={!isReel}
+          disabled={!reelEnabled}
           id="share-to-feed"
           onCheckedChange={(shareToFeed) => updateSettings({ shareToFeed })}
         />
@@ -227,7 +247,7 @@ export function InstagramSettingsDisplay({
           </div>
           <Switch
             checked={settings.trialReels}
-            disabled={!isReel}
+            disabled={!reelEnabled}
             id="trial-reels"
             onCheckedChange={(checked) =>
               updateSettings({ trialReels: checked })
@@ -235,13 +255,13 @@ export function InstagramSettingsDisplay({
           />
         </div>
 
-        {!isReel && (
+        {!(isReel || settings.shareToStory) && (
           <p className="text-muted-foreground text-xs italic">
             Attach a single video to use Reel settings.
           </p>
         )}
 
-        {settings.trialReels && isReel && (
+        {settings.trialReels && reelEnabled && (
           <div className="space-y-2">
             <Label>Graduation Strategy</Label>
             <Select

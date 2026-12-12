@@ -1,3 +1,4 @@
+import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
 import type {
   ProviderSetting,
   SocialPublishInputType,
@@ -100,6 +101,16 @@ export function buildSingleContainerParams(
   caption: string,
   providerSettings?: ProviderSetting
 ): URLSearchParams {
+  if (
+    providerSettings?.type === "INSTAGRAM" &&
+    providerSettings.settings?.shareToStory
+  ) {
+    return new URLSearchParams({
+      access_token: accessToken,
+      media_type: "STORIES",
+      [media.mediaType === "VIDEO" ? "video_url" : "image_url"]: media.url,
+    });
+  }
   const params = new URLSearchParams({ access_token: accessToken, caption });
 
   setMedia(params, media, false);
@@ -231,9 +242,31 @@ const publishContent = (
       );
     }
 
+    const settings =
+      content.providerSettings?.type === "INSTAGRAM"
+        ? content.providerSettings.settings
+        : undefined;
+    const issue = instagramStoryIssue(settings, content.content);
+    if (issue) {
+      return yield* Effect.fail(invalidMedia(PROVIDER, issue));
+    }
     const { items, errors } = validateInstagram(firstContent);
     if (errors.length) {
       return yield* Effect.fail(invalidMedia(PROVIDER, errors.join(". ")));
+    }
+    if (settings?.shareToStory) {
+      const account = yield* get<{ account_type: string }>(base("me"), {
+        fields: "account_type",
+        access_token: profile.accessToken,
+      });
+      if (account?.account_type !== "BUSINESS") {
+        return yield* Effect.fail(
+          invalidMedia(
+            PROVIDER,
+            "Story publishing requires an Instagram business account"
+          )
+        );
+      }
     }
     const container = yield* items.length === 1
       ? createContainer(
