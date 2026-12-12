@@ -92,9 +92,23 @@ The work below is on review branches. None of these results confirms live provid
 | 302 | Reel recovery at `848f0f26` includes 293 and 297. 141 connection tests and 26 worker database tests passed. A lost acknowledgement resumes by polling the original video. | A crash after saving the video ID but before sending finish may require reconciliation. Confirm status semantics on a reviewer Page. |
 | 303, 304 | YouTube upload recovery at `b935dbfb` and authored metadata at `1727a733`. Six composer browser tests passed. Saved video IDs bypass repeat upload. | No forced Shorts tag, category or language. Unsupported age restriction blocks delivery. Confirm final visibility and eligibility after processing. |
 | 305 | Publishing consent at `484fb6f5` passed 122 provider tests. | On reconnect, require offline credentials. Keep the shared Google OAuth helpers from 280 and check the refresh grant before storing credentials. |
+| 306 | Page links at `70431fcb` passed eight composer browser checks, seven shared URL codec checks and provider and service tests. | Supports a message with a destination URL. Media and links cannot share a Page target. Verify the rendered preview on an authorized Page. |
 
 Local verification used Node 24, pnpm 10.8, PostgreSQL 18 and Chromium. Through 301 the combined run passed 196 browser tests with eight skips, 204 connection tests, 196 service integration tests, 30 worker tests, 65 API tests, 47 CLI tests, seven MCP tests and 32 SDK tests. After the 297 and 300 follow-ups, the combined MCP build, client, MCP, hosted handler and service suites passed again. The OpenNext landing build passed locally through 296 with self-host test configuration and analytics disabled. Remote landing failures on 280, 285 and 295 need Cloudflare log evidence.
 
 The local verification branch contains temporary merges and generated SDK updates. Keep it out of the release history. Preserve both feature flags when integrating Google Business and Telegram. Regenerate and check the SDK against Google Business, Telegram and branded notices together. The combined packed SDK exposed 91 operations in local checks.
 
 After integrating 302–305 locally, 240 provider and 32 SDK tests passed. Through 304, 197 service integration tests, 32 worker tests and eight composer checks passed. The externally installed SDK covered 91 operations after regeneration. Preserve all four recovery checks (TikTok, YouTube, Facebook and Google Business) and the delivery validators when reconciling branches. Regenerate the public schema after adding the YouTube disclosure.
+
+## Integration order after release clearance
+
+Recheck all heads and bases before merging. Each arrow means that the change on the left must be present when verifying the one on the right. Retarget stacked PRs after their base lands. Some dependencies are included as branch merges. Check ancestry before applying changes a second time.
+
+- Start with 290, 298 and 294. Keep 284 → 285 on hold until both database histories are accounted for.
+- Apply 281 → 283 → 295 → 296. Keep the selected account's content when adding the Page and Google Business settings dialogs.
+- Apply 293 before 280, 302 and 303. Integrate 297 → 302 → 306 and 303 → 304. Retain all recovery tests, including malformed state and expired leases.
+- When combining 280 with 305, retain the shared Google token exchange, scope check, offline credentials check and selected channel identity check.
+- Apply 291 → 300 and 301 together for delegated access coverage. Verify workspace isolation after revocation and rotation.
+- Apply 289 → 299 and regenerate the SDK against every accepted contract change, including 304 and 306. Test from an external install. Keep registry publication separate.
+
+Local verification through 306 passed 244 connection tests, 197 service integration tests, ten composer checks and external installation of the regenerated 91-operation SDK. This verification used manual conflict resolutions on a disposable branch. Repeat it on the actual release candidate.
