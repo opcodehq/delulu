@@ -62,6 +62,11 @@ const ERROR_MESSAGES = {
     description:
       "We could not load the LinkedIn Pages you manage. Please try connecting again.",
   },
+  pinterest_access_required: {
+    title: "Reconnect Pinterest",
+    description:
+      "Grant account and board access, plus permission to read and publish Pins.",
+  },
   tiktok_insufficient_permissions: {
     title: "TikTok publishing access is missing",
     description:
