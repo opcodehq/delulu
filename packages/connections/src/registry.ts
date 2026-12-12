@@ -8,11 +8,7 @@ import { threadsConnection } from "./platforms/threads/definition";
 import { tiktokConnection } from "./platforms/tiktok/definition";
 import { twitterConnection } from "./platforms/twitter/definition";
 import { youtubeConnection } from "./platforms/youtube/definition";
-import type {
-  PlatformConnection,
-  PlatformMediaRules,
-  PublishableSocialType,
-} from "./types";
+import type { PlatformConnection, PublishableSocialType } from "./types";
 
 /**
  * Isomorphic metadata registry — the single source of truth for meta, auth,
@@ -53,22 +49,4 @@ export function listPublishable(): PlatformConnection[] {
   return listConnections().filter((i) => i.meta.capabilities.publish);
 }
 
-export function getAllMediaRules(): Partial<
-  Record<PublishableSocialType, PlatformMediaRules>
-> {
-  const out: Partial<Record<PublishableSocialType, PlatformMediaRules>> = {};
-  for (const connection of listConnections()) {
-    out[connection.id] = connection.rules.media;
-  }
-  return out;
-}
-
-export function getAllCharacterLimits(): Partial<
-  Record<PublishableSocialType, number | undefined>
-> {
-  const out: Partial<Record<PublishableSocialType, number | undefined>> = {};
-  for (const connection of listConnections()) {
-    out[connection.id] = connection.rules.maxLength;
-  }
-  return out;
-}
+export { getAllCharacterLimits, getAllMediaRules } from "./catalog";

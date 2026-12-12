@@ -70,6 +70,7 @@ export const PlatformSettings = Schema.Union([
       allowDuet: Schema.Boolean,
       allowStitch: Schema.Boolean,
       promotionContent: Schema.Literals(["NONE", "SELF", "PAID", "BOTH"]),
+      isAigc: Schema.optional(Schema.Boolean),
     })
   ),
   settings(
