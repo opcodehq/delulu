@@ -297,6 +297,7 @@ export interface FixtureConfig
     ArticleFixtureConfig,
     MediaUploadFixtureConfig,
     CancellationFixtureConfig {
+  facebookPage?: boolean;
   pinterestPost?: boolean;
   revisionPost?: "scheduled" | "published";
   revisionWrites?: unknown[];
@@ -358,6 +359,7 @@ export function installFixtures() {
   window.fixtureConfig ??= {
     dashboardWarnings: new URLSearchParams(location.search).has("warnings"),
     connections: new URLSearchParams(location.search).has("accounts"),
+    facebookPage: new URLSearchParams(location.search).has("facebook"),
     signedOut: new URLSearchParams(location.search).has("signed-out"),
   };
   const config = window.fixtureConfig;
@@ -966,13 +968,25 @@ export function installFixtures() {
       };
     } else if (config.connections && url.pathname.endsWith("/connections")) {
       body = list(
-        config.pinterestPost
-          ? fixtureConnections.map((connection) =>
-              connection.id === "connection_x"
-                ? { ...connection, platform: "PINTEREST" }
-                : connection
-            )
-          : fixtureConnections
+        config.facebookPage
+          ? [
+              ...fixtureConnections,
+              {
+                ...fixtureConnections[0],
+                id: "connection_facebook",
+                profileId: "page",
+                platform: "FACEBOOK",
+                displayName: "Example Page",
+                username: "examplepage",
+              },
+            ]
+          : config.pinterestPost
+            ? fixtureConnections.map((connection) =>
+                connection.id === "connection_x"
+                  ? { ...connection, platform: "PINTEREST" }
+                  : connection
+              )
+            : fixtureConnections
       );
     } else if (listEndpoint.test(url.pathname)) {
       body = list();

@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect";
 import { Model } from "effect/schema";
 import { ConnectionId, PostGroupId, PostId, PostTargetId } from "../kernel/ids";
+import { isDestinationLink } from "../publishing/destination-link";
 import { GoogleBusinessTargetValues } from "../publishing/google-business";
 import { PinterestTargetValues } from "../publishing/pinterest";
 import { parseTwitterPostId } from "../publishing/twitter";
@@ -32,6 +33,15 @@ export const PlatformSettings = Schema.Union([
     "FACEBOOK",
     Schema.Struct({
       privacy: Schema.Literals(["PUBLIC", "FRIENDS", "ONLY_ME"]),
+      destinationLink: Schema.optional(
+        Schema.String.check(
+          Schema.makeFilter(
+            (value) =>
+              isDestinationLink(value) ||
+              "Enter an HTTP or HTTPS link without credentials"
+          )
+        )
+      ),
     })
   ),
   settings(

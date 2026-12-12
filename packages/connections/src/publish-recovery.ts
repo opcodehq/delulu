@@ -1,4 +1,5 @@
 import { canResumeBluesky } from "./platforms/bluesky/checkpoint";
+import { reelCheckpoint } from "./platforms/facebook/checkpoint";
 import { isPendingPost } from "./platforms/google-business/checkpoint";
 import { instagramCheckpoint } from "./platforms/instagram/checkpoint";
 import { pinterestCheckpoint } from "./platforms/pinterest/checkpoint";
@@ -13,6 +14,9 @@ export function canResumePublish(
 ): boolean {
   if (!state) {
     return false;
+  }
+  if (platform === "FACEBOOK") {
+    return Boolean(reelCheckpoint(state));
   }
   if (platform === "GOOGLE_BUSINESS") {
     return isPendingPost(state);

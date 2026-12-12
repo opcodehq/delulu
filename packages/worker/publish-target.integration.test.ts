@@ -605,35 +605,42 @@ describe("Durable publish outcomes", () => {
   });
 
   it.each([
+    { status: "REEL", id: "123", resume: true },
+    { status: "REEL", id: "", resume: false },
     { status: "INITIATED", id: "publish_existing", resume: true },
     { status: "PUBLISH_COMPLETE", id: "publish_existing", resume: true },
     { status: "INITIATED", id: "", resume: false },
     { status: "UNKNOWN", id: "publish_existing", resume: false },
     { status: "FAILED", id: "publish_existing", resume: false },
     { status: "SEND_TO_USER_INBOX", id: "publish_existing", resume: false },
-  ])("recovers an expired TikTok lease only for a known operation ($status, $id)", async ({
+  ])("recovers an expired video lease only for a known operation ($status, $id)", async ({
     status,
     id,
     resume,
   }) => {
     const seeded = await seed("recover video", true);
-    const checkpoint = { tiktokStatus: status, tiktokPublishId: id };
+    const expectedPlatform = status === "REEL" ? "FACEBOOK" : "TIKTOK";
+    const privacy = status === "REEL" ? "PUBLIC" : "SELF_ONLY";
+    const checkpoint =
+      status === "REEL"
+        ? { facebookPageId: "page", facebookReelId: id, facebookPolls: 1 }
+        : { tiktokStatus: status, tiktokPublishId: id };
     await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* sql`UPDATE connections SET platform = 'TIKTOK' WHERE id = ${seeded.connectionId}`;
+        yield* sql`UPDATE connections SET platform = ${expectedPlatform} WHERE id = ${seeded.connectionId}`;
         yield* sql`DELETE FROM post_targets WHERE id = ${seeded.targetId}`;
         yield* sql`INSERT INTO post_targets
           (id, post_id, connection_id, group_id, settings, status, attempts, retry_safe, updated_at, provider_state)
           VALUES (${seeded.targetId}, ${seeded.postId}, ${seeded.connectionId}, ${seeded.groupId},
-            ${JSON.stringify({ platform: "TIKTOK", values: { privacy: "SELF_ONLY" } })}::jsonb,
+            ${JSON.stringify({ platform: expectedPlatform, values: { privacy } })}::jsonb,
             'publishing', 1, false, now() - interval '1 hour', ${JSON.stringify(checkpoint)}::jsonb)`;
       }).pipe(Effect.provide(Pg))
     );
     let calls = 0;
     const runner: typeof runPublish = async (platform, context) => {
       calls++;
-      expect(platform).toBe("TIKTOK");
+      expect(platform).toBe(expectedPlatform);
       expect(context.providerState).toEqual(checkpoint);
       return {
         status: "PUBLISHED",

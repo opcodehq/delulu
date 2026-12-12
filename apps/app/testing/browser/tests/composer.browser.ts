@@ -153,6 +153,27 @@ test("media uploads declare their exact size and forward the single-write capabi
   ).toBeVisible();
 });
 
+test("Facebook Page link validates credentials and survives reopening", async ({
+  page,
+}) => {
+  await page.goto("/post?accounts&facebook");
+  await chip(page, "Example Page").click();
+  const settings = await postSettings(page);
+  const options = settings.getByRole("button", {
+    name: "Example Page options",
+  });
+  await options.click();
+  const link = page.getByLabel("Page link", { exact: true });
+  await link.fill("https://user:pass@example.test");
+  await expect(
+    page.getByText("Enter an HTTP or HTTPS link without credentials.")
+  ).toBeVisible();
+  await link.fill("https://example.test/product");
+  await page.keyboard.press("Escape");
+  await options.click();
+  await expect(link).toHaveValue("https://example.test/product");
+});
+
 test("Instagram requires a single video for Reel controls", async ({
   page,
 }) => {

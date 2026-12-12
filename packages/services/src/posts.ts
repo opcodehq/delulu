@@ -21,6 +21,10 @@ import {
   type WorkspaceRole,
 } from "@delulu/core";
 import {
+  facebookLinkIssue,
+  facebookPageAudienceIssue,
+} from "@delulu/core/publishing/facebook";
+import {
   GoogleBusinessTargetValues,
   validateGoogleBusinessContent,
 } from "@delulu/core/publishing/google-business";
@@ -481,6 +485,30 @@ export class PostService extends Context.Service<
               path: `targets[${index}].settings.platform`,
               message: "Provider settings do not match the connection platform",
             });
+          }
+          if (target.settings.platform === "FACEBOOK") {
+            if (submitting) {
+              const issue = facebookLinkIssue(
+                target.settings.values.destinationLink,
+                segments
+              );
+              if (issue) {
+                issues.push({
+                  path: `targets[${index}].settings.values.destinationLink`,
+                  message: issue,
+                });
+              }
+            }
+            const message = facebookPageAudienceIssue(
+              target.settings.values.privacy,
+              { intent: value.intent, scheduledAt: target.scheduledAt }
+            );
+            if (message) {
+              issues.push({
+                path: `targets[${index}].settings.values.privacy`,
+                message,
+              });
+            }
           }
           if (
             target.settings.platform === "PINTEREST" &&

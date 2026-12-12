@@ -13,6 +13,7 @@ import { PinterestSettingsDisplay } from "@/features/publishing/editor/sidebar/p
 import { TikTokSettingsDisplay } from "@/features/publishing/editor/sidebar/tiktok-settings";
 import { YouTubeSettingsDisplay } from "@/features/publishing/editor/sidebar/youtube-settings";
 import { usePost } from "@/features/publishing/store";
+import { FacebookSettingsDisplay } from "./facebook-settings";
 
 interface PlatformSettingsDialogProps {
   platform: SocialType;
@@ -48,6 +49,10 @@ export function PlatformSettingsDialog({
       case "INSTAGRAM":
         return (
           <InstagramSettingsDisplay isReel={isReel} providerId={socialId} />
+        );
+      case "FACEBOOK":
+        return (
+          <FacebookSettingsDisplay providerId={socialId} segments={content} />
         );
       case "YOUTUBE":
         return <YouTubeSettingsDisplay providerId={socialId} />;
