@@ -118,15 +118,13 @@ After integrating 302–305 locally, 240 provider and 32 SDK tests passed. Throu
 
 Recheck all heads and bases before merging. Each arrow means that the change on the left must be present when verifying the one on the right. Retarget stacked PRs after their base lands. Some dependencies are included as branch merges. Check ancestry before applying changes a second time.
 
-- Start with 290, 298 and 294. Keep 284 → 285 → 314 → 315 on hold until both database histories are accounted for.
-- Apply 281 → 283 → 295 → 296. Keep the selected account's content when adding the Page and Google Business settings dialogs.
-- Apply 293 before 280, 302 and 303. Integrate 297 → 302 → 306 and 303 → 304. Retain all recovery tests, including malformed state and expired leases.
-- When combining 280 with 305, retain the shared Google token exchange, scope check, offline credentials check and selected channel identity check.
-- Integrate 305 → 307 before 308. Both 308 and 309 use 293. Keep the YouTube and Bluesky recovery assertions together when combining 303 and 309. The combined branches passed 184 provider and 26 worker tests locally. Include 281 for 309. Preserve Google Business photo-only limits when adding Pinterest video support. Preserve all six provider-specific recovery checks.
-- Apply 309 → 310 and 281 → 312. When integrating 299 and 310 preserve Instagram automation consent, issuer and token cipher fields. Combine 311 with the existing API test workspace imports.
+- Start with 290 and 294. The checkout fixture from 298 is now in 291 via 301. Keep 284 → 285 → 314 → 315 on hold until both database histories are accounted for.
+- Verify 280 and 283 together before releasing either. The former includes Google authorization and the Pinterest grants needed by the latter. The latter carries recovery from 293, including the original thread work and the X media update. Keep the Google offline credential and channel identity checks, Pinterest video support and photo-only Google Business limits.
+- Integrate 297 with its Reel recovery and Page links. Preserve account selection in the Page and Google Business settings dialogs and all recovery tests, including malformed state and expired leases.
+- When integrating 299 and 310 preserve Instagram automation consent, issuer and token cipher fields. Combine 311 with the existing API test workspace imports.
 - Apply 316 → 317 and 311 → 318. Preserve both the Instagram and Farcaster browser handlers and both Google Business and Farcaster exports. Apply 319 after 307 and 310. Extend the shared OAuth choices with the separate Farcaster form and the gated Google Business option in Connected Accounts.
 - Apply 320 after 311 and combine the Snapchat admin flag with the existing Google Business and channel flags. Preserve the Facebook and Pinterest fixture paths. Confirm ten OAuth choices matching the browser test filter for an admin after 319, plus Farcaster and Google Business. Regenerate the SDK target settings. Apply 321 before expanding analytics.
-- Apply 291 → 300 and 301 together for delegated access coverage. Verify workspace isolation after revocation and rotation.
+- Keep 300 and 301 with 291 for delegated access coverage. Verify workspace isolation after revocation and rotation.
 - Apply 289 → 299 and regenerate the SDK against every accepted contract change, including 304 and 306. Test from an external install. Keep registry publication separate.
 
 Local verification through 306 passed 244 connection tests, 197 service integration tests, ten composer checks and external installation of the regenerated 91-operation SDK. This verification used manual conflict resolutions on a disposable branch. Repeat it on the actual release candidate.
@@ -162,3 +160,20 @@ Queued CI checks on several branches failed before test execution when GitHub co
 Instagram reporting uses completed UTC days. The existing impressions field carries views. Missing metrics and percentage changes without a nonzero baseline are nullable. A 90-day request omits the previous comparison outside the reporting horizon. Weekly reach is the average of daily values. Multi-window unique reach stays unavailable. Recent posts use lifetime interactions, independently of the date selector. Local receipt links require one unambiguous published target on the same connection and workspace. Resolve links again on cached reads. Regenerate the SDK before release. The combined package passed 32 tests and external installation with 94 operations. Provider comparison, exports and completion events remain open.
 
 The upload transition at `76084a9b` retains a single preview when the server assigns the media ID. Both browser projects reproduced two controls before the fix and one afterward. When 284 joins 311, preserve the region-scoped assertion and the upload transition check together. The combined checkout passed 314 provider, 34 worker, 16 browser, 203 service, 66 API and 15 database integration or fixture tests, plus nine local MCP and two hosted MCP tests. The MCP cancellation tests use the same request ID on simultaneous clients. Closing one stream or cancelling its tool stops only its downstream call.
+
+### Follow-up verification · 2026-12-12
+
+| Review branch | Evidence |
+| --- | --- |
+| 280 | The complete 305 head `19ae2fe7` is an ancestor of `0e15bce2`. Closed 305 as superseded. The shared Google helper checks every requested scope and the YouTube callback still requires offline access. |
+| 283 | Includes the full 293 head `c7654c8b` and the merge of 281 at `19fe6cfd`. Closed 293 as superseded. The exact merge passed 210 provider and 30 PostgreSQL worker tests, both typechecks and the Worker import check. |
+| 301 | Includes 298 at `3e6581d9`. The checkout fixture collision reproduced before integration. All 62 API checks passed twice against the same disposable database afterward. Access and introspection reject both generations of credentials after refresh reuse. |
+| 291 with 301 | The merge at `41cadfea` matched the tested tree `5c2542fc` and passed 63 API, eight OAuth, eight local MCP and two hosted MCP tests, the MCP build and four typechecks. |
+
+Instagram checkpoints retain ordered container IDs, processing progress and the confirmed receipt. A lost acknowledgement at publication requires reconciliation. The first worker fixture missed two read mocks because the packages resolved different Axios copies. Instagram rejected the synthetic credentials. The worker integration suite now shares Axios and fails on unmocked HTTP. No live post was attempted.
+
+The composer, scheduling service and worker now enforce the same thread capability. Drafts can retain extra segments. Only X, Threads and Bluesky accept them for delivery. The combined verification checkout passed 323 provider, 38 worker, 203 service, 66 HTTP API and 223 app tests plus 18 desktop and mobile checks. These counts overlap with the focused runs above.
+
+The Google Business branch at `ae869534` integrates 283 with 280. It preserves the Google Business flag, the shared publishing choices, the provider-specific recovery handlers and validation for each selected destination. Verification passed 287 provider, 36 worker, 183 service, 63 API, 215 app and 16 browser checks. The repeated checkout test required the isolated identifiers from 298 here too.
+
+The Facebook branch at `e3bfe2a2` integrates 297 with that Google Business head. Both Threads and Instagram reproduced missing controls when a carousel began with a video. The editor now shows every attachment, preserves thread controls and offers another upload alongside the thumbnail picker for a single Reel. Verification passed 306 provider, 38 worker, 184 service, 63 API, 219 app and 18 browser checks. The combined verification checkout also retained the stable upload preview from 311.
