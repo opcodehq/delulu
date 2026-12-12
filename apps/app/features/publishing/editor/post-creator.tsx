@@ -42,9 +42,11 @@ import { useResourceAtom } from "@/shell/state/resources";
 interface PostCreatorProps {
   postId?: string;
 }
+const CALENDAR_TIMESTAMP = /^-?(0|[1-9]\d*)$/;
 
 export function PostCreator({ postId }: PostCreatorProps = {}) {
   const searchParams = useSearchParams();
+  const calendarScheduledAt = searchParams.get("scheduledAt");
   const alternativeContent = useAlternativeContent();
   const socialProviders = useSelectedSocialProviders();
   const [activeModuleId, setActiveModuleId] = useState<string>("global");
@@ -177,18 +179,23 @@ export function PostCreator({ postId }: PostCreatorProps = {}) {
   // Handle scheduledAt query parameter from calendar after any text handoff
   // has cleared a previous draft.
   useEffect(() => {
-    if (!postId) {
-      const scheduledAtParam = searchParams.get("scheduledAt");
-      if (scheduledAtParam) {
-        const scheduledTime = Number.parseInt(scheduledAtParam, 10);
-        if (!Number.isNaN(scheduledTime)) {
-          const scheduledDate = new Date(scheduledTime);
-          setDateAlongWithTime(scheduledDate);
-          setTime(format(scheduledDate, "HH:mm"));
-        }
-      }
+    if (
+      postId ||
+      !calendarScheduledAt ||
+      !CALENDAR_TIMESTAMP.test(calendarScheduledAt)
+    ) {
+      return;
     }
-  }, [postId, searchParams, setDateAlongWithTime, setTime]);
+    const scheduledTime = Number(calendarScheduledAt);
+    const scheduledDate = new Date(scheduledTime);
+    if (
+      Number.isSafeInteger(scheduledTime) &&
+      Number.isFinite(scheduledDate.getTime())
+    ) {
+      setDateAlongWithTime(scheduledDate);
+      setTime(format(scheduledDate, "HH:mm"));
+    }
+  }, [postId, calendarScheduledAt, setDateAlongWithTime, setTime]);
 
   // Clear stale automation configs for new posts
   useEffect(() => {
