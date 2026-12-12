@@ -3401,14 +3401,38 @@
                                             }
                                           ]
                                         },
+                                        "authorId": {
+                                          "anyOf": [
+                                            {
+                                              "type": "integer",
+                                              "maximum": 9007199254740991,
+                                              "exclusiveMinimum": 0
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "featuredMediaId": {
+                                          "anyOf": [
+                                            {
+                                              "type": "integer",
+                                              "maximum": 9007199254740991,
+                                              "exclusiveMinimum": 0
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
                                         "categories": {
                                           "anyOf": [
                                             {
                                               "type": "array",
                                               "items": {
                                                 "type": "integer",
-                                                "minimum": 1,
-                                                "maximum": 9007199254740991
+                                                "maximum": 9007199254740991,
+                                                "exclusiveMinimum": 0
                                               }
                                             },
                                             {
@@ -3422,8 +3446,8 @@
                                               "type": "array",
                                               "items": {
                                                 "type": "integer",
-                                                "minimum": 1,
-                                                "maximum": 9007199254740991
+                                                "maximum": 9007199254740991,
+                                                "exclusiveMinimum": 0
                                               }
                                             },
                                             {
@@ -4434,14 +4458,38 @@
                                       }
                                     ]
                                   },
+                                  "authorId": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "maximum": 9007199254740991,
+                                        "exclusiveMinimum": 0
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "featuredMediaId": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "maximum": 9007199254740991,
+                                        "exclusiveMinimum": 0
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
                                   "categories": {
                                     "anyOf": [
                                       {
                                         "type": "array",
                                         "items": {
                                           "type": "integer",
-                                          "minimum": 1,
-                                          "maximum": 9007199254740991
+                                          "maximum": 9007199254740991,
+                                          "exclusiveMinimum": 0
                                         }
                                       },
                                       {
@@ -4455,8 +4503,8 @@
                                         "type": "array",
                                         "items": {
                                           "type": "integer",
-                                          "minimum": 1,
-                                          "maximum": 9007199254740991
+                                          "maximum": 9007199254740991,
+                                          "exclusiveMinimum": 0
                                         }
                                       },
                                       {
@@ -5979,14 +6027,38 @@
                                       }
                                     ]
                                   },
+                                  "authorId": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "maximum": 9007199254740991,
+                                        "exclusiveMinimum": 0
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "featuredMediaId": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "maximum": 9007199254740991,
+                                        "exclusiveMinimum": 0
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
                                   "categories": {
                                     "anyOf": [
                                       {
                                         "type": "array",
                                         "items": {
                                           "type": "integer",
-                                          "minimum": 1,
-                                          "maximum": 9007199254740991
+                                          "maximum": 9007199254740991,
+                                          "exclusiveMinimum": 0
                                         }
                                       },
                                       {
@@ -6000,8 +6072,8 @@
                                         "type": "array",
                                         "items": {
                                           "type": "integer",
-                                          "minimum": 1,
-                                          "maximum": 9007199254740991
+                                          "maximum": 9007199254740991,
+                                          "exclusiveMinimum": 0
                                         }
                                       },
                                       {
@@ -7013,14 +7085,38 @@
                                       }
                                     ]
                                   },
+                                  "authorId": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "maximum": 9007199254740991,
+                                        "exclusiveMinimum": 0
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "featuredMediaId": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "maximum": 9007199254740991,
+                                        "exclusiveMinimum": 0
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
                                   "categories": {
                                     "anyOf": [
                                       {
                                         "type": "array",
                                         "items": {
                                           "type": "integer",
-                                          "minimum": 1,
-                                          "maximum": 9007199254740991
+                                          "maximum": 9007199254740991,
+                                          "exclusiveMinimum": 0
                                         }
                                       },
                                       {
@@ -7034,8 +7130,8 @@
                                         "type": "array",
                                         "items": {
                                           "type": "integer",
-                                          "minimum": 1,
-                                          "maximum": 9007199254740991
+                                          "maximum": 9007199254740991,
+                                          "exclusiveMinimum": 0
                                         }
                                       },
                                       {
@@ -8052,14 +8148,38 @@
                                 }
                               ]
                             },
+                            "authorId": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "maximum": 9007199254740991,
+                                  "exclusiveMinimum": 0
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "featuredMediaId": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "maximum": 9007199254740991,
+                                  "exclusiveMinimum": 0
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
                             "categories": {
                               "anyOf": [
                                 {
                                   "type": "array",
                                   "items": {
                                     "type": "integer",
-                                    "minimum": 1,
-                                    "maximum": 9007199254740991
+                                    "maximum": 9007199254740991,
+                                    "exclusiveMinimum": 0
                                   }
                                 },
                                 {
@@ -8073,8 +8193,8 @@
                                   "type": "array",
                                   "items": {
                                     "type": "integer",
-                                    "minimum": 1,
-                                    "maximum": 9007199254740991
+                                    "maximum": 9007199254740991,
+                                    "exclusiveMinimum": 0
                                   }
                                 },
                                 {
@@ -8520,14 +8640,38 @@
                               }
                             ]
                           },
+                          "authorId": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "maximum": 9007199254740991,
+                                "exclusiveMinimum": 0
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "featuredMediaId": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "maximum": 9007199254740991,
+                                "exclusiveMinimum": 0
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "categories": {
                             "anyOf": [
                               {
                                 "type": "array",
                                 "items": {
                                   "type": "integer",
-                                  "minimum": 1,
-                                  "maximum": 9007199254740991
+                                  "maximum": 9007199254740991,
+                                  "exclusiveMinimum": 0
                                 }
                               },
                               {
@@ -8541,8 +8685,8 @@
                                 "type": "array",
                                 "items": {
                                   "type": "integer",
-                                  "minimum": 1,
-                                  "maximum": 9007199254740991
+                                  "maximum": 9007199254740991,
+                                  "exclusiveMinimum": 0
                                 }
                               },
                               {
@@ -8911,14 +9055,38 @@
                                 }
                               ]
                             },
+                            "authorId": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "maximum": 9007199254740991,
+                                  "exclusiveMinimum": 0
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "featuredMediaId": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "maximum": 9007199254740991,
+                                  "exclusiveMinimum": 0
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
                             "categories": {
                               "anyOf": [
                                 {
                                   "type": "array",
                                   "items": {
                                     "type": "integer",
-                                    "minimum": 1,
-                                    "maximum": 9007199254740991
+                                    "maximum": 9007199254740991,
+                                    "exclusiveMinimum": 0
                                   }
                                 },
                                 {
@@ -8932,8 +9100,8 @@
                                   "type": "array",
                                   "items": {
                                     "type": "integer",
-                                    "minimum": 1,
-                                    "maximum": 9007199254740991
+                                    "maximum": 9007199254740991,
+                                    "exclusiveMinimum": 0
                                   }
                                 },
                                 {
@@ -9429,14 +9597,38 @@
                                 }
                               ]
                             },
+                            "authorId": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "maximum": 9007199254740991,
+                                  "exclusiveMinimum": 0
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "featuredMediaId": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "maximum": 9007199254740991,
+                                  "exclusiveMinimum": 0
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
                             "categories": {
                               "anyOf": [
                                 {
                                   "type": "array",
                                   "items": {
                                     "type": "integer",
-                                    "minimum": 1,
-                                    "maximum": 9007199254740991
+                                    "maximum": 9007199254740991,
+                                    "exclusiveMinimum": 0
                                   }
                                 },
                                 {
@@ -9450,8 +9642,8 @@
                                   "type": "array",
                                   "items": {
                                     "type": "integer",
-                                    "minimum": 1,
-                                    "maximum": 9007199254740991
+                                    "maximum": 9007199254740991,
+                                    "exclusiveMinimum": 0
                                   }
                                 },
                                 {
@@ -9947,14 +10139,38 @@
                                 }
                               ]
                             },
+                            "authorId": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "maximum": 9007199254740991,
+                                  "exclusiveMinimum": 0
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "featuredMediaId": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "maximum": 9007199254740991,
+                                  "exclusiveMinimum": 0
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
                             "categories": {
                               "anyOf": [
                                 {
                                   "type": "array",
                                   "items": {
                                     "type": "integer",
-                                    "minimum": 1,
-                                    "maximum": 9007199254740991
+                                    "maximum": 9007199254740991,
+                                    "exclusiveMinimum": 0
                                   }
                                 },
                                 {
@@ -9968,8 +10184,8 @@
                                   "type": "array",
                                   "items": {
                                     "type": "integer",
-                                    "minimum": 1,
-                                    "maximum": 9007199254740991
+                                    "maximum": 9007199254740991,
+                                    "exclusiveMinimum": 0
                                   }
                                 },
                                 {

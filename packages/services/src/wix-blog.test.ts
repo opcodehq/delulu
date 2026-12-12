@@ -208,6 +208,36 @@ describe("Wix blog client", () => {
     expect(receipt.remoteLiveId).toBe(postId);
   });
 
+  it("never checkpoints or publishes a malformed draft ID and rejects invalid live IDs", async () => {
+    const invalid = fakeCmsHttp(token, {
+      draftPost: { id: "", status: "UNPUBLISHED" },
+    });
+    const ids: string[] = [];
+    const result = await run(
+      makeWixDestination(invalid.service, config).publish(
+        input({
+          checkpoint: (id) =>
+            Effect.sync(() => {
+              ids.push(id);
+            }),
+        })
+      )
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { outcome: "unknown" },
+    });
+    expect(ids).toEqual([]);
+    expect(invalid.requests).toHaveLength(2);
+    const lost = fakeCmsHttp(token, draft("UNPUBLISHED"), { postId: "" });
+    expect(
+      await run(makeWixDestination(lost.service, config).publish(input()))
+    ).toMatchObject({
+      _tag: "Failure",
+      failure: { outcome: "unknown" },
+    });
+  });
+
   it("distinguishes a rejected publish step, a lost publish response and a failed token", async () => {
     const rejected = await run(
       makeWixDestination(

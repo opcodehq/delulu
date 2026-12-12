@@ -66,14 +66,14 @@ const UserErrors = Schema.Array(
   Schema.Struct({ message: Schema.optional(Schema.String) })
 );
 const ArticleFields =
-  "id title body isPublished handle blog { handle } author { name }";
+  "id title body isPublished handle blog { id handle } author { name }";
 const Article = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
   body: Schema.String,
   isPublished: Schema.Boolean,
   handle: Schema.String,
-  blog: Schema.Struct({ handle: Schema.String }),
+  blog: Schema.Struct({ id: Schema.String, handle: Schema.String }),
 });
 const MutationPayload = Schema.Struct({
   article: Schema.NullOr(Article),
@@ -478,7 +478,10 @@ export const makeShopifyDestination = (
       );
     }
     const remote = payload.result.article;
-    if (!remote) {
+    if (
+      !(remote && articleGidPattern.test(remote.id)) ||
+      remote.blog.id !== settings.blogId
+    ) {
       return yield* unconfirmed();
     }
     return {
@@ -489,6 +492,7 @@ export const makeShopifyDestination = (
     };
   }),
   verify: Effect.fnUntraced(function* (input: DestinationVerifyInput) {
+    const settings = yield* settingsOf(input.connection);
     const options = yield* asShopifyOptions(input.options);
     const shop = yield* shopOf(input.connection);
     const credential = yield* decodeCredential(input.connection.credential);
@@ -505,7 +509,7 @@ export const makeShopifyDestination = (
     )(data).pipe(
       Effect.mapError(() => rejected("Shopify returned an invalid response"))
     );
-    if (!remote.article) {
+    if (!remote.article || remote.article.blog.id !== settings.blogId) {
       return { matches: false, remoteUrl: null, remoteLiveId: null };
     }
     return {
