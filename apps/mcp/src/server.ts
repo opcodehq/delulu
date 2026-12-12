@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { DeluluApiClient } from "./api-client.js";
+import type { ClientSource } from "./tool-client.js";
 import { registerAccountTools } from "./tools/accounts.js";
 import { registerMediaTools } from "./tools/media.js";
 import { registerPostTools } from "./tools/posts.js";
@@ -18,10 +19,7 @@ export function createServer(apiUrl: string, apiKey: string) {
   return server;
 }
 
-export function registerDeluluTools(
-  server: McpServer,
-  client: DeluluApiClient | ((extra: unknown) => DeluluApiClient)
-) {
+export function registerDeluluTools(server: McpServer, client: ClientSource) {
   registerPostTools(server, client);
   registerAccountTools(server, client);
   registerStatsTools(server, client);

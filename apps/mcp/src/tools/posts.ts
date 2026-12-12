@@ -1,12 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { DeluluApiClient } from "../api-client.js";
-
-type ClientSource = DeluluApiClient | ((extra: unknown) => DeluluApiClient);
-
-function resolveClient(client: ClientSource, extra: unknown) {
-  return typeof client === "function" ? client(extra) : client;
-}
+import { type ClientSource, resolveClient } from "../tool-client.js";
 
 const xOptions = z
   .object({
@@ -53,7 +47,9 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
       workspaceId: z.string().optional().describe("Workspace ID"),
     },
     async (params, extra) => {
-      const result = await resolveClient(client, extra).listPosts(params);
+      const result = await resolveClient(client, extra, "posts:read").listPosts(
+        params
+      );
       return {
         content: [
           { type: "text" as const, text: JSON.stringify(result, null, 2) },
@@ -70,7 +66,7 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
       workspaceId: z.string().optional().describe("Workspace ID"),
     },
     async (params, extra) => {
-      const result = await resolveClient(client, extra).getPost(
+      const result = await resolveClient(client, extra, "posts:read").getPost(
         params.id,
         params.workspaceId
       );
@@ -127,7 +123,7 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
       x: xOptions,
     },
     async (params, extra) => {
-      const resolved = resolveClient(client, extra);
+      const resolved = resolveClient(client, extra, "posts:write");
       const created = await resolved.createPost({
         ...params,
         status: params.intent === "schedule" ? "SCHEDULED" : "SAVED",
@@ -177,7 +173,11 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
     },
     async (params, extra) => {
       const { id, ...data } = params;
-      const result = await resolveClient(client, extra).updatePost(id, data);
+      const result = await resolveClient(
+        client,
+        extra,
+        "posts:write"
+      ).updatePost(id, data);
       return {
         content: [
           { type: "text" as const, text: JSON.stringify(result, null, 2) },
@@ -194,10 +194,11 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
       workspaceId: z.string().optional().describe("Workspace ID"),
     },
     async (params, extra) => {
-      const result = await resolveClient(client, extra).deletePost(
-        params.id,
-        params.workspaceId
-      );
+      const result = await resolveClient(
+        client,
+        extra,
+        "posts:write"
+      ).deletePost(params.id, params.workspaceId);
       return {
         content: [
           { type: "text" as const, text: JSON.stringify(result, null, 2) },
@@ -214,10 +215,11 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
       workspaceId: z.string().optional().describe("Workspace ID"),
     },
     async (params, extra) => {
-      const result = await resolveClient(client, extra).publishPostNow(
-        params.id,
-        params.workspaceId
-      );
+      const result = await resolveClient(
+        client,
+        extra,
+        "posts:write"
+      ).publishPostNow(params.id, params.workspaceId);
       return {
         content: [
           { type: "text" as const, text: JSON.stringify(result, null, 2) },
