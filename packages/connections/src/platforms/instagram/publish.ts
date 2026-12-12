@@ -1,16 +1,14 @@
 import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
-import type {
-  ProviderSetting,
-  SocialPublishInputType,
-} from "@delulu/core/publishing/post";
+import type { ProviderSetting } from "@delulu/core/publishing/post";
 import axios from "axios";
 import { Duration, Effect } from "effect";
 import {
+  ambiguousPublish,
   type ConnectionError,
   fromUnknownHttp,
   invalidMedia,
   mediaProcessingError,
-  mediaProcessingTimeout,
+  PublishContinuation,
   profileNotFound,
 } from "../../errors";
 import {
@@ -24,10 +22,14 @@ import type {
   PostResult,
   PublishContext,
 } from "../../types";
+import {
+  type InstagramCheckpoint,
+  instagramCheckpoint,
+  pollLimit,
+} from "./checkpoint";
 import { PROVIDER, PUBLISH_GRAPH_VERSION } from "./constants";
 import { type InstagramMedia, validateInstagram } from "./rules";
 
-const POLL_MAX_ATTEMPTS = 60; // 10 minutes at 10s intervals
 const POLL_INTERVAL_MS = 10_000;
 
 interface IgProfile {
@@ -36,7 +38,8 @@ interface IgProfile {
   accessToken: string;
 }
 interface IgContainerStatus {
-  status_code: "IN_PROGRESS" | "FINISHED" | "ERROR" | "EXPIRED";
+  id?: string;
+  status_code: "IN_PROGRESS" | "FINISHED" | "ERROR" | "EXPIRED" | "PUBLISHED";
   status?: string;
 }
 
@@ -48,9 +51,9 @@ const get = <T>(
   params: Record<string, string>
 ): Effect.Effect<T, ConnectionError> =>
   Effect.tryPromise({
-    try: () =>
+    try: (signal) =>
       axios
-        .get(url, { params, timeout: REQUEST_TIMEOUT })
+        .get(url, { params, timeout: REQUEST_TIMEOUT, maxRedirects: 0, signal })
         .then((r) => r.data as T),
     catch: (e) => fromUnknownHttp(PROVIDER, e),
   });
@@ -144,64 +147,94 @@ export function buildSingleContainerParams(
   return params;
 }
 
-const createCarouselContainer = (
-  items: InstagramMedia[],
-  profile: IgProfile,
-  caption: string
-): Effect.Effect<Container, ConnectionError> =>
-  Effect.gen(function* () {
-    const childIds = yield* Effect.forEach(
-      items,
-      (item) =>
-        Effect.gen(function* () {
-          const params = new URLSearchParams({
-            access_token: profile.accessToken,
-            is_carousel_item: "true",
-          });
-          setMedia(params, item, true);
-          const child = yield* createContainer(profile, params);
-          if (item.mediaType === "VIDEO") {
-            yield* waitForProcessing(child.id, profile.accessToken);
-          }
-          return child.id;
-        }),
-      { concurrency: 4 }
-    );
-
-    const carouselParams = new URLSearchParams({
-      media_type: "CAROUSEL",
-      children: childIds.join(","),
-      caption,
-      access_token: profile.accessToken,
-    });
-    return yield* createContainer(profile, carouselParams);
-  });
-
-// ── Processing / publish ─────────────────────────────────────────────────────
-
-const waitForProcessing = (
-  containerId: string,
-  accessToken: string,
-  attempt = 0
-): Effect.Effect<void, ConnectionError> =>
-  Effect.gen(function* () {
-    if (attempt >= POLL_MAX_ATTEMPTS) {
-      return yield* Effect.fail(mediaProcessingTimeout(PROVIDER));
-    }
-    const status = yield* get<IgContainerStatus>(
-      `https://graph.instagram.com/${PUBLISH_GRAPH_VERSION}/${containerId}`,
-      { fields: "id,status_code,status", access_token: accessToken }
-    );
-    if (status.status_code === "FINISHED") {
-      return;
-    }
-    if (status.status_code === "ERROR" || status.status_code === "EXPIRED") {
-      return yield* Effect.fail(
-        mediaProcessingError(PROVIDER, status.status ?? "unknown error")
+const createChildren = (items: InstagramMedia[], profile: IgProfile) =>
+  Effect.forEach(
+    items,
+    (item) => {
+      const params = new URLSearchParams({
+        access_token: profile.accessToken,
+        is_carousel_item: "true",
+      });
+      setMedia(params, item, true);
+      return createContainer(profile, params).pipe(
+        Effect.map((child) => child.id)
       );
+    },
+    { concurrency: 4 }
+  );
+
+const saveProgress = (ctx: PublishContext, state: Record<string, unknown>) => {
+  const persist = ctx.persistProviderState;
+  if (!persist) {
+    return Effect.void;
+  }
+  return Effect.tryPromise({
+    try: () => persist(state),
+    catch: () => ambiguousPublish(PROVIDER),
+  });
+};
+
+type Processing = Exclude<
+  InstagramCheckpoint,
+  { stage: "instagram_published" }
+>;
+const waitForProcessing = (
+  ctx: PublishContext,
+  state: Processing,
+  ids: string[],
+  accessToken: string
+) =>
+  Effect.gen(function* () {
+    for (let attempt = state.polls; attempt < pollLimit; attempt++) {
+      const ready = yield* Effect.forEach(
+        ids,
+        (containerId) =>
+          Effect.gen(function* () {
+            const status = yield* get<IgContainerStatus>(base(containerId), {
+              fields: "id,status_code,status",
+              access_token: accessToken,
+            });
+            if (
+              !status ||
+              (status.id !== undefined && status.id !== containerId) ||
+              status.status_code === "PUBLISHED"
+            ) {
+              return yield* ambiguousPublish(PROVIDER);
+            }
+            if (status.status_code === "FINISHED") {
+              return true;
+            }
+            if (status.status_code === "IN_PROGRESS") {
+              return false;
+            }
+            return yield* mediaProcessingError(
+              PROVIDER,
+              "Container processing failed"
+            );
+          }),
+        { concurrency: 4 }
+      );
+      if (ready.every(Boolean)) {
+        return;
+      }
+      if (attempt + 1 >= pollLimit) {
+        return yield* mediaProcessingError(
+          PROVIDER,
+          "Container processing timed out"
+        );
+      }
+      if (ctx.persistProviderState) {
+        yield* saveProgress(ctx, { ...state, polls: attempt + 1 });
+        return yield* new PublishContinuation({
+          provider: PROVIDER,
+          code: "PUBLISH_CONTINUATION",
+          retryable: true,
+          message: "Check Instagram container status",
+          resumeAt: Date.now() + POLL_INTERVAL_MS,
+        });
+      }
+      yield* Effect.sleep(Duration.millis(POLL_INTERVAL_MS));
     }
-    yield* Effect.sleep(Duration.millis(POLL_INTERVAL_MS));
-    return yield* waitForProcessing(containerId, accessToken, attempt + 1);
   });
 
 const publishContainer = (
@@ -223,18 +256,54 @@ const getPermalink = (
   mediaId: string,
   accessToken: string
 ): Effect.Effect<string, ConnectionError> =>
-  get<{ permalink: string }>(
-    `https://graph.instagram.com/${PUBLISH_GRAPH_VERSION}/${mediaId}`,
-    { fields: "id,permalink", access_token: accessToken }
-  ).pipe(Effect.map((r) => r?.permalink ?? ""));
+  get<{ id?: string; permalink: string }>(base(mediaId), {
+    fields: "id,permalink",
+    access_token: accessToken,
+  }).pipe(
+    Effect.map((r) => (r?.id && r.id !== mediaId ? "" : (r?.permalink ?? "")))
+  );
 
 // ── Orchestration ────────────────────────────────────────────────────────────
 
 const publishContent = (
-  content: SocialPublishInputType,
+  ctx: PublishContext,
   profile: IgProfile
 ): Effect.Effect<PostResult, ConnectionError> =>
   Effect.gen(function* () {
+    const { content, providerState = {} } = ctx;
+    const identity = {
+      postId: content.postId,
+      profileId: profile.profileId,
+      connectionId: profile.id,
+    };
+    const saved = instagramCheckpoint(providerState);
+    if (
+      Object.keys(providerState).length &&
+      (!saved ||
+        saved.postId !== identity.postId ||
+        saved.profileId !== identity.profileId ||
+        saved.connectionId !== identity.connectionId)
+    ) {
+      return yield* ambiguousPublish(PROVIDER);
+    }
+    const receipt = (
+      platformPostId: string,
+      platformPostUrl = ""
+    ): PostResult => ({
+      platformPostId,
+      postId: content.postId,
+      platformId: profile.id,
+      platformPostUrl,
+      postedAt: new Date(),
+    });
+    const withPermalink = (mediaId: string) =>
+      getPermalink(mediaId, profile.accessToken).pipe(
+        Effect.orElseSucceed(() => ""),
+        Effect.map((url) => receipt(mediaId, url))
+      );
+    if (saved?.stage === "instagram_published") {
+      return yield* withPermalink(saved.mediaId);
+    }
     const firstContent = content.content[0];
     if (!firstContent) {
       return yield* Effect.fail(
@@ -268,8 +337,16 @@ const publishContent = (
         );
       }
     }
-    const container = yield* items.length === 1
-      ? createContainer(
+    let processing: Extract<Processing, { stage: "instagram_processing" }>;
+    if (saved?.stage === "instagram_processing") {
+      processing = saved;
+    } else {
+      let container: Container;
+      if (items.length === 1) {
+        if (saved) {
+          return yield* ambiguousPublish(PROVIDER);
+        }
+        container = yield* createContainer(
           profile,
           buildSingleContainerParams(
             items[0],
@@ -277,29 +354,82 @@ const publishContent = (
             firstContent.text,
             content.providerSettings
           )
-        )
-      : createCarouselContainer(items, profile, firstContent.text);
-
-    yield* waitForProcessing(container.id, profile.accessToken);
-    const published = yield* publishContainer(container.id, profile);
-    const permalink = yield* getPermalink(
-      published.id,
+        );
+      } else {
+        const children = saved ?? {
+          ...identity,
+          stage: "instagram_children" as const,
+          children: yield* createChildren(items, profile),
+          polls: 0,
+        };
+        if (
+          children.children.length !== items.length ||
+          !instagramCheckpoint(children)
+        ) {
+          return yield* ambiguousPublish(PROVIDER);
+        }
+        if (!saved) {
+          yield* saveProgress(ctx, children);
+        }
+        const videoIds = children.children.filter(
+          (_, index) => items[index].mediaType === "VIDEO"
+        );
+        yield* waitForProcessing(ctx, children, videoIds, profile.accessToken);
+        container = yield* createContainer(
+          profile,
+          new URLSearchParams({
+            media_type: "CAROUSEL",
+            children: children.children.join(","),
+            caption: firstContent.text,
+            access_token: profile.accessToken,
+          })
+        );
+      }
+      processing = {
+        ...identity,
+        stage: "instagram_processing",
+        containerId: container.id,
+        polls: 0,
+      };
+      if (!instagramCheckpoint(processing)) {
+        return yield* ambiguousPublish(PROVIDER);
+      }
+      yield* saveProgress(ctx, processing);
+    }
+    yield* waitForProcessing(
+      ctx,
+      processing,
+      [processing.containerId],
       profile.accessToken
-    ).pipe(Effect.option);
-
-    return {
-      platformPostId: published.id,
-      postId: content.postId,
-      platformId: profile.id,
-      platformPostUrl: permalink._tag === "Some" ? permalink.value : "",
-      postedAt: new Date(),
-    } satisfies PostResult;
+    );
+    // An interruption beyond this point may mean a public post already exists.
+    yield* saveProgress(ctx, {
+      ...identity,
+      stage: "instagram_publishing",
+      containerId: processing.containerId,
+    });
+    const published = yield* publishContainer(processing.containerId, profile);
+    const confirmed = {
+      ...identity,
+      stage: "instagram_published",
+      mediaId: published.id,
+    };
+    if (!instagramCheckpoint(confirmed)) {
+      return yield* ambiguousPublish(PROVIDER);
+    }
+    const persisted = yield* saveProgress(ctx, confirmed).pipe(Effect.result);
+    // If the receipt write failed, immediately give the worker its confirmed
+    // identity for the fenced executionOutcome write. Skip the optional lookup.
+    if (persisted._tag === "Failure") {
+      return receipt(published.id);
+    }
+    return yield* withPermalink(published.id);
   });
 
 export const instagramPublisher: PlatformPublisher = {
   id: "INSTAGRAM",
   publish: (ctx: PublishContext) =>
     getProfile(ctx.socialProviderId).pipe(
-      Effect.flatMap((profile) => publishContent(ctx.content, profile))
+      Effect.flatMap((profile) => publishContent(ctx, profile))
     ),
 };

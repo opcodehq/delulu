@@ -2,6 +2,7 @@ import axios from "axios";
 import { Cause, Effect, Exit, Layer } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiError, invalidMedia, isConnectionError } from "../../errors";
+import { canResumePublish } from "../../publish-recovery";
 import { ConnectionStore } from "../../services/connection-store";
 import { buildSingleContainerParams, instagramPublisher } from "./publish";
 import { instagramRules } from "./rules";
@@ -185,6 +186,201 @@ describe("instagramPublisher.publish (Effect DI)", () => {
       }),
     updateSocialProvider: () => Effect.void,
   });
+  const delivery = (
+    state: Record<string, unknown>,
+    save: (state: Record<string, unknown>) => Promise<void>,
+    carousel = false
+  ) =>
+    instagramPublisher
+      .publish({
+        socialProviderId: "connection_ig",
+        providerState: state,
+        persistProviderState: save,
+        content: {
+          postId: "post",
+          socialProviderId: "connection_ig",
+          content: [
+            {
+              order: 0,
+              name: "media",
+              text: "caption",
+              tags: [],
+              media: carousel
+                ? [media("VIDEO"), media("IMAGE")]
+                : [media("VIDEO")],
+            },
+          ],
+        },
+      })
+      .pipe(Effect.provide(Store));
+
+  it("resumes a processed container and restores a published receipt without another write", async () => {
+    const post = vi
+      .spyOn(axios, "post")
+      .mockResolvedValueOnce({ data: { id: "container" } })
+      .mockResolvedValueOnce({ data: { id: "final" } });
+    const get = vi
+      .spyOn(axios, "get")
+      .mockRejectedValueOnce(new Error("connection interrupted"))
+      .mockResolvedValueOnce({ data: { status_code: "FINISHED" } })
+      .mockRejectedValue(new Error("no permalink"));
+    const saved: Record<string, unknown>[] = [];
+    const save = async (state: Record<string, unknown>) => {
+      saved.push(state);
+    };
+    await Effect.runPromise(delivery({}, save).pipe(Effect.flip));
+    expect(saved).toHaveLength(1);
+    expect(canResumePublish("INSTAGRAM", saved[0], "expired-lease")).toBe(true);
+    expect(
+      (await Effect.runPromise(delivery(saved[0], save))).platformPostId
+    ).toBe("final");
+    expect(canResumePublish("INSTAGRAM", saved.at(-2), "expired-lease")).toBe(
+      false
+    );
+    expect(canResumePublish("INSTAGRAM", saved.at(-1), "expired-lease")).toBe(
+      true
+    );
+    expect(
+      (await Effect.runPromise(delivery(saved.at(-1)!, save))).platformPostId
+    ).toBe("final");
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(get.mock.calls.at(-1)?.[0]).toContain("/final");
+    expect(JSON.stringify(saved)).not.toContain("access");
+  });
+
+  it("yields during carousel video and parent processing without recreating children", async () => {
+    const post = vi
+      .spyOn(axios, "post")
+      .mockResolvedValueOnce({ data: { id: "child_a" } })
+      .mockResolvedValueOnce({ data: { id: "child_b" } })
+      .mockResolvedValueOnce({ data: { id: "parent" } })
+      .mockResolvedValueOnce({ data: { id: "posted" } });
+    const pending = { data: { status_code: "IN_PROGRESS" } };
+    const ready = { data: { status_code: "FINISHED" } };
+    vi.spyOn(axios, "get")
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValueOnce(ready)
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValue(ready);
+    let state: Record<string, unknown> = {};
+    const run = () =>
+      delivery(
+        state,
+        async (next) => {
+          state = next;
+        },
+        true
+      );
+    for (const count of [2, 3]) {
+      expect(await Effect.runPromise(run().pipe(Effect.flip))).toMatchObject({
+        code: "PUBLISH_CONTINUATION",
+      });
+      expect(post).toHaveBeenCalledTimes(count);
+      expect(canResumePublish("INSTAGRAM", state, "expired-lease")).toBe(true);
+    }
+    expect((await Effect.runPromise(run())).platformPostId).toBe("posted");
+    expect(post).toHaveBeenCalledTimes(4);
+    expect(new URL(post.mock.calls[2][0]).searchParams.get("children")).toBe(
+      "child_a,child_b"
+    );
+  });
+
+  it("returns a confirmed ID immediately when persisting it fails", async () => {
+    const get = vi
+      .spyOn(axios, "get")
+      .mockResolvedValue({ data: { status_code: "FINISHED" } });
+    const post = vi
+      .spyOn(axios, "post")
+      .mockResolvedValueOnce({ data: { id: "container" } })
+      .mockResolvedValueOnce({ data: { id: "final" } });
+    let last: Record<string, unknown> = {};
+    const result = await Effect.runPromise(
+      delivery({}, async (next) => {
+        if (next.stage === "instagram_published") {
+          throw new Error("write failed");
+        }
+        last = next;
+      })
+    );
+    expect(result).toMatchObject({
+      platformPostId: "final",
+      platformPostUrl: "",
+    });
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(canResumePublish("INSTAGRAM", last, "expired-lease")).toBe(false);
+  });
+
+  it.each([
+    { status_code: "PUBLISHED", id: "container" },
+    { status_code: "FINISHED", id: "different" },
+    { status_code: "EXPIRED", id: "container" },
+    { status_code: "IN_PROGRESS", id: "container" },
+  ])("never submits on an unsafe or exhausted last poll %j", async (status) => {
+    const post = vi
+      .spyOn(axios, "post")
+      .mockRejectedValue(new Error("unexpected publish"));
+    vi.spyOn(axios, "get").mockResolvedValue({ data: status });
+    const error = await Effect.runPromise(
+      delivery(
+        {
+          stage: "instagram_processing",
+          containerId: "container",
+          postId: "post",
+          connectionId: "connection_ig",
+          profileId: "profile_1",
+          polls: 59,
+        },
+        async () => undefined
+      ).pipe(Effect.flip)
+    );
+    expect(error.retryable).toBe(false);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("blocks re-entry after a lost acknowledgement or failed pre-publish save", async () => {
+    const post = vi
+      .spyOn(axios, "post")
+      .mockResolvedValueOnce({ data: { id: "container" } })
+      .mockRejectedValue(new Error("lost response"));
+    vi.spyOn(axios, "get").mockResolvedValue({
+      data: { status_code: "FINISHED" },
+    });
+    let state: Record<string, unknown> = {};
+    const save = async (next: Record<string, unknown>) => {
+      state = next;
+    };
+    const fail = async (next: Record<string, unknown>) => {
+      if (Object.keys(state).length) {
+        throw new Error("lease lost");
+      }
+      await save(next);
+    };
+    await Effect.runPromise(delivery({}, fail).pipe(Effect.flip));
+    expect(post).toHaveBeenCalledTimes(1);
+    for (const candidate of [
+      { ...state, connectionId: "other" },
+      { ...state, profileId: "other" },
+      { ...state, postId: "other" },
+      { ...state, containerId: "../wrong" },
+      { ...state, polls: 60 },
+    ]) {
+      expect(
+        await Effect.runPromise(delivery(candidate, save).pipe(Effect.flip))
+      ).toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+    }
+    expect(post).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 2; i++) {
+      expect(
+        await Effect.runPromise(delivery(state, save).pipe(Effect.flip))
+      ).toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+      expect(canResumePublish("INSTAGRAM", state, "retryable-error")).toBe(
+        false
+      );
+      expect(post).toHaveBeenCalledTimes(2);
+    }
+  });
+
   const story = (kind: "IMAGE" | "VIDEO", shareToFeed = false) =>
     instagramPublisher
       .publish({

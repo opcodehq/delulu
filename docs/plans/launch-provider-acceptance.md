@@ -48,6 +48,14 @@ Evidence: [X create post](https://docs.x.com/x-api/posts/create-post) and [media
 
 The inspected [social enum](../../packages/core/src/publishing/post.ts) and [publisher registry](../../packages/connections/src/publish-registry.ts) cover nine selected social families plus Farcaster. Preserve existing behavior outside the launch commitment. Eight selected families require new publishing paths, and the existing nine require completion/acceptance rather than assumed readiness.
 
+## Instagram restart checks
+
+The worker schedules dispatch locally. It records the ordered carousel child IDs before polling videos, then records the final container before polling it. A processing response schedules another check in ten seconds, with up to 60 observations per phase. A restart uses the same IDs only for the original post, connection and profile. A crash during initial container allocation may leave unused containers.
+
+Before sending `media_publish`, the worker saves an in-flight marker. A lost response or a restart with this marker requires reconciliation against the authorized profile. Never infer a public media ID from a container ID. After a successful response, the worker saves the media ID before the optional permalink lookup. A missing permalink can coexist with a confirmed ID.
+
+The [adapter tests](../../packages/connections/src/platforms/instagram/instagram.test.ts) cover mixed media, missing acknowledgements, changed identities and bounded polling. The [worker tests](../../packages/worker/publish-target.integration.test.ts) exercise expired leases with PostgreSQL and mocked HTTP. Live visibility and moderation remain unverified.
+
 ## Required operation matrix per row
 
 For each provider, record separately: create draft where available, create/publish, processing/status, update, delete/trash, unpublish, cancel schedule and reconcile uncertain outcome. Assign each operation `supported`, `access-gated`, `unsupported` or `unverified`, including evidence/date and account/grant conditions. These are operation eligibility values, not execution statuses.
