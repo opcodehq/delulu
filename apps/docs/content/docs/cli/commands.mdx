@@ -121,7 +121,10 @@ Read [connection insights](/api-reference/#connection-insights) with `stats:read
 
 ```bash
 delulu --json insights CONNECTION_ID --days 7
+delulu insights CONNECTION_ID --days 7 --csv report.csv
 ```
+
+Use `--csv` with a new file path. The dashboard’s **Export CSV** button uses the same format. Rows include both periods, daily points, percentage changes, ranked posts and available publishing receipts. Blank metrics indicate missing data. Reported zeros remain numeric. Text that could execute as a spreadsheet formula receives a leading apostrophe.
 
 Use `data.reporting` for metric definitions and the reporting time zone. Check `data.stale` before exporting results.
 

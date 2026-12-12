@@ -239,3 +239,44 @@ test("TikTok labels lifetime video totals by publish date", async ({
   ).toHaveAttribute("href", "https://www.tiktok.com/@example/video/987");
   await expect(page.getByText("Reach", { exact: true })).toHaveCount(0);
 });
+
+test("downloads the selected report including comparison dates and post receipts", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = { connections: true, reportingAccounts: true };
+  });
+  await page.goto("/analytics");
+  const accounts = page.getByRole("combobox", { name: "Reporting account" });
+  await accounts.click();
+  await page.getByRole("option", { name: "Instagram" }).click();
+  const button = page.getByRole("button", { name: "Export CSV" });
+  await expect(button).toBeEnabled();
+  await accounts.click();
+  await page.getByRole("option", { name: "LinkedIn" }).click();
+  await expect(page.getByRole("link", { name: "LinkedIn post" })).toBeVisible();
+  await expect(button).toBeEnabled();
+  if ((page.viewportSize()?.width ?? 0) < 768) {
+    expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth
+      )
+    ).toBe(true);
+  }
+  const download = page.waitForEvent("download");
+  await button.click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("linkedin-insights-2026-10-02.csv");
+  const stream = await file.createReadStream();
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) {
+    chunks.push(chunk);
+  }
+  const csv = Buffer.concat(chunks).toString("utf8");
+  expect(csv).toContain("workspace_a,connection_linkedin,LINKEDIN,UTC,");
+  expect(csv).toContain(",current,day,2026-10-02,2026-10-03,2026-10-02,34,8,");
+  expect(csv).toContain(",previous,total,2026-10-01,2026-10-02,");
+  expect(csv).toContain("urn:li:share:123,post_a,target_a,");
+  expect(csv).not.toContain("connection_insta0000001");
+});

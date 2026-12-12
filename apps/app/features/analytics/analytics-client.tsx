@@ -95,6 +95,7 @@ export function AnalyticsClient() {
           await insights.refetch();
         }}
         selectedProviderId={selectedProviderId}
+        workspaceId={workspaceId}
       />
     </FeatureGate>
   );

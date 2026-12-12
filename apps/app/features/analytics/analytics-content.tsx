@@ -4,6 +4,7 @@ import type {
   createAnalyticsEffects,
   ResourceEffectSuccess,
 } from "@delulu/client";
+import { insightsCsv } from "@delulu/client";
 import { Badge } from "@delulu/design-system/components/ui/badge";
 import { Button } from "@delulu/design-system/components/ui/button";
 import { EmptyState } from "@delulu/design-system/components/ui/dither";
@@ -43,6 +44,7 @@ export type InsightPoint = Insights["current"]["points"][number];
 export type InsightPost = Insights["topPosts"][number];
 
 interface AnalyticsContentProps {
+  workspaceId: string;
   accounts: readonly {
     id: string;
     platform: string;
@@ -74,6 +76,7 @@ function formatSyncTime(timestamp: string | undefined): string {
 }
 
 export function AnalyticsContent({
+  workspaceId,
   accounts,
   selectedProviderId,
   onSelectProvider,
@@ -137,6 +140,37 @@ export function AnalyticsContent({
               Cached data
             </Badge>
           )}
+          <Button
+            disabled={
+              !insights ||
+              !!error ||
+              isRefreshing ||
+              isLoading ||
+              !selectedProviderId ||
+              insights.reporting.platform !== platform
+            }
+            onClick={() => {
+              if (!insights) {
+                return;
+              }
+              const file = new Blob(
+                [insightsCsv(workspaceId, selectedProviderId, insights)],
+                { type: "text/csv;charset=utf-8" }
+              );
+              const link = document.createElement("a");
+              link.href = URL.createObjectURL(file);
+              link.download =
+                platform.toLowerCase() +
+                "-insights-" +
+                insights.current.since +
+                ".csv";
+              link.click();
+              setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+            }}
+            variant="outline"
+          >
+            Export CSV
+          </Button>
           <Button
             disabled={isRefreshing || !selectedProviderId}
             onClick={onSync}

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -61,25 +61,28 @@ it("exports insights for the selected workspace and window without losing nulls"
     if (!address || typeof address === "string") {
       throw new Error("Missing local listener");
     }
-    const { stdout } = await promisify(execFile)(
-      process.execPath,
-      [
-        resolve(import.meta.dirname, "../dist/index.js"),
-        "--api-url",
-        `http://127.0.0.1:${address.port}`,
-        "--json",
-        "--workspace",
-        "ws",
-        "insights",
-        "channel",
-        "--days",
-        "1",
-      ],
-      {
-        env: { ...process.env, HOME: home, DELULU_TELEMETRY_DISABLED: "1" },
-        timeout: 5000,
-      }
-    );
+    const run = (...extra: string[]) =>
+      promisify(execFile)(
+        process.execPath,
+        [
+          resolve(import.meta.dirname, "../dist/index.js"),
+          "--api-url",
+          `http://127.0.0.1:${address.port}`,
+          "--json",
+          "--workspace",
+          "ws",
+          "insights",
+          "channel",
+          "--days",
+          "1",
+          ...extra,
+        ],
+        {
+          env: { ...process.env, HOME: home, DELULU_TELEMETRY_DISABLED: "1" },
+          timeout: 5000,
+        }
+      );
+    const { stdout } = await run();
     expect(calls).toEqual([
       "/v1/workspaces/ws/analytics/connections/channel/insights?windowDays=1",
     ]);
@@ -88,6 +91,15 @@ it("exports insights for the selected workspace and window without losing nulls"
       summary: { timeZone: "America/Los_Angeles", stale: true },
       data: { current: { totals } },
     });
+    const file = join(home, "insights.csv");
+    await run("--csv", file);
+    const csv = await readFile(file, "utf8");
+    expect(csv).toContain(
+      "ws,channel,YOUTUBE,America/Los_Angeles,true,2026-05-03T00:00:00Z,current,total,2026-05-02,2026-05-03,,0,0,,0,"
+    );
+    expect(csv).toContain(",previous,total,2026-05-01,2026-05-02,");
+    await expect(run("--csv", file)).rejects.toThrow();
+    expect(await readFile(file, "utf8")).toBe(csv);
   } finally {
     server.close();
     await rm(home, { recursive: true, force: true });
