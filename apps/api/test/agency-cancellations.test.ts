@@ -36,13 +36,13 @@ const provider = Layer.succeed(
     portal: () => Effect.succeed("https://billing.example.test/portal"),
     checkout: () => Effect.succeed("https://billing.example.test/personal"),
     createAccountCustomer: () =>
-      Effect.succeed({ customerId: "customer-test" }),
+      Effect.succeed({ customerId: `customer-${subject}` }),
     checkoutAccount: () =>
       Effect.sync(() => {
         checkouts++;
         return {
           url: "https://billing.example.test/account",
-          sessionId: "checkout-test",
+          sessionId: `checkout-${subject}`,
         };
       }),
   })
