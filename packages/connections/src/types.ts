@@ -250,6 +250,9 @@ export interface PlatformConnection {
 /** Publishing execution requires connection token storage. */
 export interface PlatformPublisher {
   id: PublishableSocialType;
+  /** Every thread segment is checkpointed with `publishSegments`, so a
+   * definite failure of a later segment can be retried without duplicates. */
+  checkpointsSegments?: true;
   publish(
     ctx: PublishContext
   ): Effect.Effect<PostResult, ConnectionError, ConnectionStore>;
