@@ -115,7 +115,10 @@ export function TopPostsList({
                   {/* Caption + date */}
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm">
-                      {post.caption || "No caption"}
+                      {post.caption ||
+                        (platform === "LINKEDIN"
+                          ? "LinkedIn post"
+                          : "No caption")}
                     </p>
                     <div className="flex items-center gap-2">
                       <span className="text-muted-foreground text-xs">
@@ -134,7 +137,9 @@ export function TopPostsList({
                     <span className="flex items-center gap-1">
                       <Icon icon={ViewIcon} size={12} />
                       <span className="sr-only">
-                        {platform === "PINTEREST" ? "Impressions " : "Views "}
+                        {platform === "PINTEREST" || platform === "LINKEDIN"
+                          ? "Impressions "
+                          : "Views "}
                       </span>
                       {formatNumber(post.impressions)}
                     </span>

@@ -15,6 +15,7 @@ import { DateTime, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { facebookPeriod, facebookPosts } from "./facebook-insights";
 import { fetchInsightsJson, providerError } from "./insights-http";
+import { linkedinPeriod, linkedinPosts } from "./linkedin-insights";
 import {
   MetricsResponse,
   mediaTotals,
@@ -65,6 +66,7 @@ const MediaResponse = Schema.Struct({
 
 interface ConnectionCredentials {
   readonly platform?: string;
+  readonly targetType?: string | null;
   readonly profileId: string;
   readonly accessToken: string;
 }
@@ -236,7 +238,7 @@ export const LiveInsightsProviderLive = Layer.effect(
           Effect.gen(function* () {
             const rows =
               yield* sql`SELECT id FROM connections WHERE id=${connectionId}
-          AND workspace_id=${workspaceId} AND xmin::text=${revision} AND (platform='PINTEREST' OR (platform='YOUTUBE' AND metadata->>'youtubeAnalytics'='true')) AND disconnected_at IS NULL FOR UPDATE`.pipe(
+          AND workspace_id=${workspaceId} AND xmin::text=${revision} AND (platform='PINTEREST' OR (platform='LINKEDIN' AND refresh_token IS NOT NULL) OR (platform='YOUTUBE' AND metadata->>'youtubeAnalytics'='true')) AND disconnected_at IS NULL FOR UPDATE`.pipe(
                 Effect.mapError(() =>
                   networkError("Analytics", "check analytics grant")
                 )
@@ -270,10 +272,11 @@ export const LiveInsightsProviderLive = Layer.effect(
     ): Effect.fn.Return<ConnectionCredentials, AnalyticsProviderError> {
       const rows = yield* sql<{
         platform: string;
+        targetType: string | null;
         profileId: string;
         accessToken: string;
         cipherVersion: "v1";
-      }>`SELECT platform, profile_id, access_token, cipher_version
+      }>`SELECT platform, profile_id, access_token, cipher_version, metadata->>'linkedinTargetType' AS target_type
           FROM connections WHERE id = ${connectionId} AND disconnected_at IS NULL
             AND workspace_id = ${workspaceId} AND xmin::text=${revision}`.pipe(
         Effect.mapError(() =>
@@ -285,6 +288,7 @@ export const LiveInsightsProviderLive = Layer.effect(
         return yield* providerError("Insights connection was not found", false);
       }
       if (
+        row.platform !== "LINKEDIN" &&
         row.platform !== "INSTAGRAM" &&
         row.platform !== "YOUTUBE" &&
         row.platform !== "THREADS" &&
@@ -306,7 +310,12 @@ export const LiveInsightsProviderLive = Layer.effect(
             providerError("Unable to decrypt the insights credential", false)
           )
         );
-      return { platform: row.platform, profileId: row.profileId, accessToken };
+      return {
+        targetType: row.targetType,
+        platform: row.platform,
+        profileId: row.profileId,
+        accessToken,
+      };
     });
 
     const fetchPeriod = Effect.fn("LiveInsights.fetchPeriod")(
@@ -320,6 +329,9 @@ export const LiveInsightsProviderLive = Layer.effect(
         );
         if (connection.platform === "YOUTUBE") {
           return yield* youtubePeriod(connection, request);
+        }
+        if (connection.platform === "LINKEDIN") {
+          return yield* linkedinPeriod(connection, request);
         }
         if (connection.platform === "THREADS") {
           return yield* threadsPeriod(connection, request);
@@ -348,6 +360,9 @@ export const LiveInsightsProviderLive = Layer.effect(
         );
         if (connection.platform === "YOUTUBE") {
           return yield* youtubeVideos(connection, request);
+        }
+        if (connection.platform === "LINKEDIN") {
+          return yield* linkedinPosts(connection, request.deliveries ?? []);
         }
 
         if (connection.platform === "PINTEREST") {

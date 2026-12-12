@@ -60,10 +60,14 @@ export function AnalyticsStatCards({
   const youtube = platform === "YOUTUBE";
   const facebook = platform === "FACEBOOK";
   const threads = platform === "THREADS";
-  const pinterest = platform === "PINTEREST";
+  const usesImpressions = platform === "PINTEREST" || platform === "LINKEDIN";
   const stats = [
     {
-      label: threads ? "Profile Views" : pinterest ? "Impressions" : "Views",
+      label: threads
+        ? "Profile Views"
+        : usesImpressions
+          ? "Impressions"
+          : "Views",
       value: v(
         threads ? currentTotals?.profileViews : currentTotals?.impressions
       ),
@@ -74,7 +78,7 @@ export function AnalyticsStatCards({
       icon: ViewIcon,
       color: "text-blue-600 dark:text-blue-400",
     },
-    ...(threads || pinterest
+    ...(threads || usesImpressions
       ? []
       : youtube
         ? [
@@ -108,7 +112,7 @@ export function AnalyticsStatCards({
             },
           ]),
     {
-      label: pinterest ? "Engagements" : "Interactions",
+      label: usesImpressions ? "Engagements" : "Interactions",
       value: v(currentTotals?.engagements),
       change: percentageChange?.engagements ?? null,
       icon: Comment01Icon,
@@ -142,7 +146,7 @@ export function AnalyticsStatCards({
       {/* Desktop: full cards */}
       <div
         className={
-          threads || pinterest
+          threads || usesImpressions
             ? "hidden grid-cols-2 gap-2 md:grid"
             : youtube
               ? "hidden grid-cols-3 gap-2 md:grid"

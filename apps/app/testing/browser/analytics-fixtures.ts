@@ -4,7 +4,7 @@ import type {
 } from "@delulu/core/domain/analytics";
 
 export const reportPath =
-  /^\/v1\/workspaces\/workspace_a\/analytics\/connections\/connection_(insta0000001|youtube|pinterest|threads|facebook)\/insights$/;
+  /^\/v1\/workspaces\/workspace_a\/analytics\/connections\/connection_(insta0000001|youtube|linkedin|pinterest|threads|facebook)\/insights$/;
 
 const empty = {
   impressions: null,
@@ -41,6 +41,13 @@ const reports: Record<
     ranking:
       "Interactions among the 50 most viewed videos in the selected period",
     totals: { ...empty, impressions: 12, engagements: 2, followersGained: 0 },
+  },
+  connection_linkedin: {
+    platform: "LINKEDIN",
+    timeZone: "UTC",
+    ranking:
+      "Lifetime interactions on the five most recent posts published through this workspace",
+    totals: { ...empty, impressions: 34, engagements: 8 },
   },
   connection_pinterest: {
     platform: "PINTEREST",
@@ -88,6 +95,19 @@ export function analyticsFixture(id: string, now: string): LiveInsights {
         reach: null,
         engagements: 2,
         receipt: null,
+      },
+    ],
+    LINKEDIN: [
+      {
+        id: "urn:li:share:123",
+        caption: null,
+        permalink: "https://www.linkedin.com/feed/update/urn:li:share:123/",
+        mediaType: "POST",
+        publishedAt: now,
+        impressions: 21,
+        reach: null,
+        engagements: 6,
+        receipt: { postId: "post_a", targetId: "target_a" },
       },
     ],
     FACEBOOK: [

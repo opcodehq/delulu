@@ -53,6 +53,7 @@ The SDK operation is `analytics.insights`. Request 1 to 90 completed days. The d
 | --- | --- | --- |
 | Facebook Pages | Pacific time | Lifetime reactions across up to 10 recently published Page posts |
 | Instagram | UTC | Lifetime interactions across up to 50 recent posts |
+| LinkedIn members and Pages | UTC | Lifetime interactions on up to five recent workspace deliveries |
 | Pinterest | UTC | Organic engagements on up to 10 of your Pins during the period |
 | Threads | Pacific time | Lifetime interactions across up to 10 recent posts |
 | YouTube | Pacific time | Likes, comments and shares among the 50 most viewed videos in the period |
@@ -60,6 +61,8 @@ The SDK operation is `analytics.insights`. Request 1 to 90 completed days. The d
 For Facebook, request `includeInsights: true` to add `read_insights` to the [Page publishing permissions](https://developers.facebook.com/docs/graph-api/reference/page/feed/). Reconnect older grants missing `pages_read_engagement`. Open the returned authorization URL and choose a Page. The picker requires permission to create content. Reports also require the `ANALYZE` task and [Page Insights eligibility](https://developers.facebook.com/docs/graph-api/reference/insights/). Personal profiles are unsupported.
 
 Facebook maps content views, including ads, to `impressions`. The account's `engagements` measures post engagement during the period. Each top post reports lifetime reactions in that field. Daily `reach` counts unique media viewers. Viewers can appear on several days, so the API leaves multi-day reach null.
+
+LinkedIn reports daily impressions and interactions across the connected account. Interactions combine reactions (likes for Pages), comments and shares. Rankings use only unambiguous publishing receipts from this workspace. [Page reports](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/organizations/share-statistics) require administrator access and `rw_organization_admin`. [Member reports](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/members/post-statistics) require `r_member_postAnalytics`. After approval, operators can set `LINKEDIN_MEMBER_ANALYTICS_ENABLED=true` and members can reconnect with `includeInsights: true`.
 
 Pinterest uses `user_accounts:read` and `pins:read`. Reconnect legacy accounts missing either permission. Reports cover organic activity on your Pins. Paid activity is excluded. A comparison that starts more than 90 days ago has the missing reason `outside_history`. Processing and estimated values stay null. Deleted and non-owned Pins are omitted from the ranking. See the [Pinterest API contract](https://github.com/pinterest/api-description/blob/main/v5/openapi.yaml).
 

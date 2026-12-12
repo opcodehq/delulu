@@ -109,8 +109,8 @@ export function EngagementChart({
   platform,
 }: EngagementChartProps) {
   const youtube = platform === "YOUTUBE";
-  const pinterest = platform === "PINTEREST";
-  const config = pinterest
+  const usesImpressions = platform === "PINTEREST" || platform === "LINKEDIN";
+  const config = usesImpressions
     ? {
         ...chartConfig,
         impressions: { ...chartConfig.impressions, label: "Impressions" },
@@ -145,7 +145,7 @@ export function EngagementChart({
   ).filter(
     (key) =>
       (youtube ||
-        pinterest ||
+        usesImpressions ||
         platform === "FACEBOOK" ||
         key !== "engagements") &&
       dailyData.some((point) => point[key] !== null)

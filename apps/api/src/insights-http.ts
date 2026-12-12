@@ -1,4 +1,4 @@
-import { FACEBOOK_GRAPH_VERSION } from "@delulu/connections";
+import { FACEBOOK_GRAPH_VERSION, linkedinHeaders } from "@delulu/connections";
 import { AnalyticsProviderError } from "@delulu/core/domain/analytics";
 import { Effect, Schema } from "effect";
 
@@ -7,6 +7,13 @@ const pinterestPath =
 const threadsPath = /^\/v1\.0\/\d+\/(threads|threads_insights|insights)$/;
 const facebookPath = /^\d+\/(insights|published_posts)$/;
 const destinations = {
+  LinkedIn: (url: URL) =>
+    url.origin === "https://api.linkedin.com" &&
+    [
+      "/rest/organizationalEntityShareStatistics",
+      "/rest/memberCreatorPostAnalytics",
+      "/v2/userinfo",
+    ].includes(url.pathname),
   Facebook: (url: URL) =>
     url.origin === "https://graph.facebook.com" &&
     url.pathname.startsWith(`/${FACEBOOK_GRAPH_VERSION}/`) &&
@@ -47,7 +54,10 @@ export const fetchInsightsJson = Effect.fn("LiveInsights.fetchJson")(function* <
   const response = yield* Effect.tryPromise({
     try: (signal) =>
       fetch(url, {
-        headers: { Authorization: "Bearer " + accessToken },
+        headers:
+          provider === "LinkedIn" && url.pathname.startsWith("/rest/")
+            ? linkedinHeaders(accessToken)
+            : { Authorization: "Bearer " + accessToken },
         redirect: "error",
         signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
       }),

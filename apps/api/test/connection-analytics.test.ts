@@ -431,3 +431,146 @@ it("joins Facebook Page posts to their exact publishing receipt without masking 
     }).pipe(Effect.provide(layer))
   );
 });
+
+const intervalStart = /start:(\d+)/;
+it.each([
+  "organization",
+  "member",
+])("reports LinkedIn %s metrics for the selected destination and drops deleted receipts", async (kind) => {
+  const profile =
+    kind === "member"
+      ? crypto.randomUUID()
+      : "urn:li:organization:" + Date.now();
+  const post = "urn:li:share:9812345";
+  const request = vi.fn(async (url: URL, init: RequestInit) => {
+    if (String(url) === "https://www.linkedin.com/oauth/v2/accessToken") {
+      expect(String(init.body)).toContain("refresh_token=refresh-page");
+      return Response.json({
+        access_token: "page-token",
+        refresh_token: "renewed",
+        expires_in: 86_400,
+      });
+    }
+    expect(url.origin).toBe("https://api.linkedin.com");
+    expect(init.redirect).toBe("error");
+    const headers = new Headers(init.headers);
+    expect(headers.get("authorization")).toBe("Bearer page-token");
+    if (url.pathname === "/v2/userinfo") {
+      return Response.json({ sub: profile });
+    }
+    expect(headers.get("linkedin-version")).toBe("202607");
+    expect(headers.get("x-restli-protocol-version")).toBe("2.0.0");
+    const params = url.searchParams;
+    if (kind === "organization") {
+      expect(url.pathname).toBe("/rest/organizationalEntityShareStatistics");
+      expect(params.get("organizationalEntity")).toBe(profile);
+      const interval = params.get("timeIntervals");
+      const start = Number(interval?.match(intervalStart)?.[1]);
+      if (!interval) {
+        expect(params.get("shares")).toBe("List(" + post + ")");
+      }
+      return Response.json({
+        elements: [
+          {
+            organizationalEntity: profile,
+            ...(interval
+              ? { timeRange: { start, end: start + 86_400_000 } }
+              : { share: post }),
+            totalShareStatistics: {
+              impressionCount: 0,
+              likeCount: 1,
+              commentCount: 2,
+              shareCount: 3,
+            },
+          },
+        ],
+      });
+    }
+    expect(url.pathname).toBe("/rest/memberCreatorPostAnalytics");
+    const metric = params.get("queryType")!;
+    const count = { IMPRESSION: 0, REACTION: 1, COMMENT: 2, RESHARE: 3 }[
+      metric
+    ];
+    const range = params.get("dateRange");
+    expect(params.get("aggregation")).toBe(range ? "DAILY" : "TOTAL");
+    expect(params.get("q")).toBe(range ? "me" : "entity");
+    if (!range) {
+      expect(params.get("entity")).toBe("(share:" + post + ")");
+    }
+    const dates = Array.from(
+      range?.matchAll(/day:(\d+),month:(\d+),year:(\d+)/g) ?? [],
+      ([, day, month, year]) => ({
+        day: Number(day),
+        month: Number(month),
+        year: Number(year),
+      })
+    );
+    return Response.json({
+      elements: [
+        {
+          count,
+          metricType: metric,
+          ...(range
+            ? { dateRange: { start: dates[0], end: dates[1] } }
+            : { targetEntity: { share: post } }),
+        },
+      ],
+    });
+  });
+  vi.stubGlobal("fetch", request);
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const owner = yield* (yield* IdentityService).resolve({
+        sub: crypto.randomUUID(),
+      });
+      const workspaceId = owner.personalWorkspace!.id;
+      const analytics = yield* AnalyticsService;
+      const sql = yield* SqlClient.SqlClient;
+      const connectionId = crypto.randomUUID();
+      const access = yield* cipher.encrypt("page-token");
+      yield* sql`INSERT INTO connections(id,workspace_id,profile_id,platform,access_token,metadata) VALUES(${connectionId},${workspaceId},${profile},'LINKEDIN',${access.ciphertext},jsonb_build_object('linkedinTargetType',${kind}::text))`;
+      if (kind === "organization") {
+        const refresh = yield* cipher.encrypt("refresh-page");
+        yield* sql`UPDATE connections SET refresh_token=${refresh.ciphertext},expires_at=now()-interval '1 hour' WHERE id=${connectionId}`;
+      }
+      const postId = crypto.randomUUID();
+      const targetId = crypto.randomUUID();
+      yield* sql`INSERT INTO posts (id,workspace_id,status,content,created_by_member_id,source)
+  SELECT ${postId},${workspaceId},'published','{"groups":[{"id":"group","isDefault":true,"segments":[]}]}',id,'app'
+  FROM workspace_members WHERE workspace_id=${workspaceId} AND user_id=${owner.user.id}`;
+      yield* sql`INSERT INTO post_targets(id,post_id,connection_id,group_id,status,platform_post_id,posted_at)
+ VALUES (${targetId},${postId},${connectionId},'group','published',${post},now())`;
+      const load = () =>
+        analytics.insights({ workspaceId, connectionId, windowDays: 1 });
+
+      const report = yield* load();
+      expect(report.reporting.platform).toBe("LINKEDIN");
+      expect(report.current.totals).toMatchObject({
+        impressions: 0,
+        engagements: 6,
+        reach: null,
+      });
+      expect(report.previous.totals.engagements).toBe(6);
+      expect(report.topPosts).toMatchObject([
+        { id: post, engagements: 6, receipt: { postId, targetId } },
+      ]);
+      if (kind === "organization") {
+        expect(
+          request.mock.calls.filter(([url]) =>
+            String(url).endsWith("/accessToken")
+          )
+        ).toHaveLength(1);
+      }
+      const calls = request.mock.calls.length;
+      yield* load();
+      expect(request).toHaveBeenCalledTimes(calls);
+      yield* sql`UPDATE posts SET deleted_at=now() WHERE id=${postId}`;
+      expect((yield* load()).topPosts).toEqual([]);
+      expireReports();
+      request.mockResolvedValueOnce(new Response(null, { status: 403 }));
+      expect(yield* Effect.result(load())).toMatchObject({
+        failure: { retryable: false },
+      });
+    }).pipe(Effect.provide(layer))
+  );
+});

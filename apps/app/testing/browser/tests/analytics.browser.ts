@@ -31,6 +31,8 @@ test("switches from UTC Instagram insights to Pacific YouTube reports and back",
   });
   await page.goto("/analytics");
   const account = page.getByRole("combobox", { name: "Reporting account" });
+  await account.click();
+  await page.getByRole("option", { name: "Instagram" }).click();
   await expect(account).toContainText("Instagram");
   await account.click();
   await page.getByRole("option", { name: "YouTube" }).click();
@@ -129,4 +131,34 @@ test("Facebook distinguishes daily Page engagement from lifetime post reactions"
     "https://www.facebook.com/103/posts/456"
   );
   await expect(post).toContainText("Reactions 5");
+});
+
+test("LinkedIn distinguishes account impressions from workspace delivery rankings", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = { connections: true, reportingAccounts: true };
+  });
+  await page.goto("/analytics");
+  const account = page.getByRole("combobox", { name: "Reporting account" });
+  await account.click();
+  await page.getByRole("option", { name: "LinkedIn" }).click();
+  await expect(
+    page.getByText(
+      "Lifetime interactions on the five most recent posts published through this workspace"
+    )
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "LinkedIn post" })
+  ).toHaveAttribute(
+    "href",
+    "https://www.linkedin.com/feed/update/urn:li:share:123/"
+  );
+  await expect(
+    page
+      .getByText("Impressions", { exact: true })
+      .filter({ visible: true })
+      .first()
+  ).toBeVisible();
+  await expect(page.getByText("Reach", { exact: true })).toHaveCount(0);
 });

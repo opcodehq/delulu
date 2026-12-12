@@ -31,6 +31,7 @@ export {
   type GoogleBusinessLocation,
   listStoredGoogleBusinessLocations,
 } from "./platforms/google-business/locations";
+export { linkedinHeaders } from "./platforms/linkedin/constants";
 export {
   connectLinkedInTarget,
   discoverLinkedInOrganizations,

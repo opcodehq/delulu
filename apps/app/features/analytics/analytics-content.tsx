@@ -98,7 +98,7 @@ export function AnalyticsContent({
         pages={[]}
       >
         <EmptyState
-          description="Connect Facebook Pages, Instagram, Pinterest, Threads or YouTube to start tracking analytics."
+          description="Connect Facebook Pages, Instagram, LinkedIn, Pinterest, Threads or YouTube to start tracking analytics."
           title="No accounts connected"
         />
       </PageShell>
@@ -114,6 +114,7 @@ export function AnalyticsContent({
   const reconnect =
     (youtube ||
       threads ||
+      platform === "LINKEDIN" ||
       platform === "PINTEREST" ||
       platform === "FACEBOOK") &&
     error &&
@@ -229,6 +230,8 @@ export function AnalyticsContent({
               .
               {platform === "FACEBOOK" &&
                 " Page views of content include ads. Interactions cover post engagements. Recent posts are ranked by lifetime reactions."}
+              {platform === "LINKEDIN" &&
+                " Interactions include reactions or Page likes, comments and shares. Rankings only include posts published through this workspace."}
               {platform === "PINTEREST" &&
                 " Organic impressions and engagements include only your Pins. Estimates and processing days are excluded."}
               {threads &&

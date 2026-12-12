@@ -844,3 +844,18 @@ describe("LinkedIn current API contract", () => {
     ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
   });
 });
+
+it("keeps member reporting opt-in and gated on app approval", () => {
+  const scope = (includeInsights: boolean) =>
+    new URL(
+      String(linkedinAuth.getConnectUrl({ includeInsights }))
+    ).searchParams
+      .get("scope")
+      ?.split(" ");
+  vi.stubEnv("LINKEDIN_MEMBER_ANALYTICS_ENABLED", "false");
+  expect(scope(true)).not.toContain("r_member_postAnalytics");
+  vi.stubEnv("LINKEDIN_MEMBER_ANALYTICS_ENABLED", "true");
+  expect(scope(false)).not.toContain("r_member_postAnalytics");
+  expect(scope(true)).toContain("r_member_postAnalytics");
+  expect(scope(true)).toContain("rw_organization_admin");
+});

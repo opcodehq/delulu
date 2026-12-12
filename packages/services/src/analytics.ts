@@ -18,6 +18,8 @@ import {
   recentMediaCacheKey,
 } from "./analytics-cache";
 
+import { sha256Hex } from "./crypto";
+
 const EDGE_STATS_TTL_SECONDS = 30;
 const INSIGHTS_FRESH_SECONDS = 60 * 60;
 const INSIGHTS_STALE_RETENTION_SECONDS = 24 * 60 * 60;
@@ -119,6 +121,16 @@ const reports: Readonly<
     },
     ranking: "Lifetime interactions among the 10 most recent posts",
   },
+  LINKEDIN: {
+    timeZone: "UTC",
+    definitions: {
+      ...unavailable,
+      impressions: "Post impressions",
+      engagements: "Reactions or Page likes, comments and shares",
+    },
+    ranking:
+      "Lifetime interactions on the five most recent posts published through this workspace",
+  },
   PINTEREST: {
     timeZone: "UTC",
     definitions: {
@@ -145,6 +157,7 @@ export class LiveInsightsProvider extends Context.Service<
     readonly fetchRecentMedia: (
       request: InsightPeriodRequest & {
         readonly limit: number;
+        readonly deliveries?: readonly { id: string; publishedAt: string }[];
       }
     ) => Effect.Effect<readonly InsightMedia[], AnalyticsProviderError>;
   }
@@ -324,7 +337,28 @@ export class AnalyticsService extends Context.Service<
 
       const loadRecentMedia = Effect.fn("AnalyticsService.loadRecentMedia")(
         function* (request: InsightPeriodRequest & { platform: string }) {
-          const key = recentMediaCacheKey(request);
+          // LinkedIn post analytics require explicit URNs. Never use another connection's receipts.
+          const deliveries =
+            request.platform === "LINKEDIN"
+              ? yield* sql<{
+                  id: string;
+                  publishedAt: string;
+                }>`SELECT t.platform_post_id AS id,
+ to_char(min(t.posted_at) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS published_at
+ FROM post_targets t JOIN posts p ON p.id=t.post_id
+ WHERE p.workspace_id=${request.workspaceId} AND p.deleted_at IS NULL
+ AND t.connection_id=${request.connectionId} AND t.superseded_at IS NULL
+ AND t.status='published' AND t.platform_post_id ~ '^urn:li:(share|ugcPost):[0-9]{1,20}$'
+ GROUP BY t.platform_post_id HAVING count(*)=1 AND min(t.posted_at) IS NOT NULL
+ ORDER BY min(t.posted_at) DESC,t.platform_post_id LIMIT 5`.pipe(Effect.orDie)
+              : undefined;
+          const suffix = deliveries
+            ? ":" +
+              (yield* Effect.promise(() =>
+                sha256Hex(JSON.stringify(deliveries))
+              ))
+            : "";
+          const key = recentMediaCacheKey(request) + suffix;
           const cachedRaw = yield* cache
             .get(key)
             .pipe(Effect.orElseSucceed(() => null));
@@ -344,7 +378,7 @@ export class AnalyticsService extends Context.Service<
             return { ...cached, stale: false };
           }
           const fetched = yield* provider
-            .fetchRecentMedia({ ...request, limit: 50 })
+            .fetchRecentMedia({ ...request, limit: 50, deliveries })
             .pipe(Effect.result);
           if (fetched._tag === "Success") {
             const next = {
@@ -381,17 +415,18 @@ export class AnalyticsService extends Context.Service<
             granted: boolean;
             needsRefresh: boolean;
           }>`SELECT xmin::text AS revision, platform,
-            (platform='PINTEREST' OR metadata->>'youtubeAnalytics' = 'true') AS granted,
+            (platform='PINTEREST' OR (platform='LINKEDIN' AND refresh_token IS NOT NULL) OR metadata->>'youtubeAnalytics' = 'true') AS granted,
             expires_at <= now() + interval '2 minutes' AS needs_refresh
             FROM connections
             WHERE id=${input.connectionId} AND workspace_id=${input.workspaceId}
-            AND disconnected_at IS NULL AND (expires_at IS NULL OR expires_at>now() OR platform IN ('YOUTUBE','PINTEREST'))`.pipe(
+            AND disconnected_at IS NULL AND (expires_at IS NULL OR expires_at>now() OR platform IN ('YOUTUBE','PINTEREST','LINKEDIN'))`.pipe(
             Effect.orDie
           );
           let connection = (yield* currentRevision)[0];
           const platform = connection?.platform;
           const youtube = platform === "YOUTUBE";
-          const renewable = youtube || platform === "PINTEREST";
+          const linkedin = platform === "LINKEDIN";
+          const renewable = youtube || platform === "PINTEREST" || linkedin;
           if (renewable && connection?.granted && connection.needsRefresh) {
             yield* provider.refreshGrant(
               input.workspaceId,
@@ -406,11 +441,16 @@ export class AnalyticsService extends Context.Service<
               resource: "connection",
             });
           }
-          if (renewable && (!connection.granted || connection.needsRefresh)) {
+          if (
+            renewable &&
+            (!(linkedin || connection.granted) || connection.needsRefresh)
+          ) {
             return yield* new AnalyticsProviderError({
-              message: youtube
-                ? "Reconnect YouTube with analytics access to view channel reports."
-                : "Reconnect Pinterest to view Pin reports.",
+              message: linkedin
+                ? "Reconnect LinkedIn to renew reporting access."
+                : youtube
+                  ? "Reconnect YouTube with analytics access to view channel reports."
+                  : "Reconnect Pinterest to view Pin reports.",
               retryable: false,
             });
           }
@@ -490,10 +530,12 @@ export class AnalyticsService extends Context.Service<
               current.value.totals,
               previous.value.totals
             ),
-            topPosts: recentMedia.value.map((item) => ({
-              ...item,
-              receipt: byMedia.get(item.id) ?? null,
-            })),
+            topPosts: recentMedia.value
+              .filter((item) => !linkedin || byMedia.has(item.id))
+              .map((item) => ({
+                ...item,
+                receipt: byMedia.get(item.id) ?? null,
+              })),
             stale: current.stale || previous.stale || recentMedia.stale,
             cachedAt: [
               current.cachedAt,
