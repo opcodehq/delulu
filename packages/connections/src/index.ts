@@ -15,6 +15,10 @@ export {
 export * from "./errors";
 export { connectFacebookPage } from "./platforms/facebook/auth";
 export {
+  type SignerCredentials,
+  verifyFarcasterSigner,
+} from "./platforms/farcaster/auth";
+export {
   connectLinkedInTarget,
   discoverLinkedInOrganizations,
   type LinkedInTarget,

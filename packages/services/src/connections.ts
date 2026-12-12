@@ -15,8 +15,10 @@ import {
   networkError,
   type PlatformMediaPage,
   type PublishableSocialType,
+  type SignerCredentials,
   type SocialProviderTokens,
   type TikTokCreatorInfo,
+  verifyFarcasterSigner,
   withConnectionClient,
   withConnectionReturnTarget,
   withConnectionSuccess,
@@ -420,6 +422,13 @@ export class ConnectionsService extends Context.Service<
     ) => Effect.Effect<
       { url: string; expiresIn: number },
       ConflictError | NotFoundError
+    >;
+    readonly connectFarcaster: (
+      workspaceId: WorkspaceId,
+      credentials: SignerCredentials
+    ) => Effect.Effect<
+      { fid: string },
+      ConflictError | ProductQuotaError | ProviderUnavailableError
     >;
     readonly upsertFromOAuth: (
       workspaceId: WorkspaceId,
@@ -873,6 +882,41 @@ export class ConnectionsService extends Context.Service<
             .pipe(Effect.catchTag("SqlError", Effect.die));
         }
       );
+      const connectFarcaster = Effect.fn("ConnectionsService.connectFarcaster")(
+        function* (workspaceId: WorkspaceId, credentials: SignerCredentials) {
+          const fid = yield* Effect.tryPromise({
+            try: () => verifyFarcasterSigner(credentials),
+            catch: () =>
+              new ProviderUnavailableError({
+                provider: "Farcaster",
+                message: "Could not verify the Farcaster signer",
+                retryable: true,
+              }),
+          });
+          if (!fid) {
+            return yield* new ConflictError({
+              message: "An approved Farcaster signer is required",
+              resource: "connection",
+            });
+          }
+          const result = yield* upsertFromOAuth(workspaceId, {
+            socialType: "FARCASTER",
+            profileId: fid,
+            fullName: "Farcaster #" + fid,
+            accessToken: JSON.stringify({
+              apiKey: credentials.apiKey,
+              signerUuid: credentials.signerUuid,
+            }),
+          });
+          if (result.status === "transfer_required") {
+            return yield* new ConflictError({
+              message: "This Farcaster account belongs to another workspace",
+              resource: "connection",
+            });
+          }
+          return { fid };
+        }
+      );
       const handleCallback = Effect.fn("ConnectionsService.handleCallback")(
         function* (input: {
           readonly platform: string;
@@ -1174,6 +1218,7 @@ export class ConnectionsService extends Context.Service<
         getTikTokCreatorInfo,
         remove,
         mint,
+        connectFarcaster,
         upsertFromOAuth,
         handleCallback,
         confirmTransfer,

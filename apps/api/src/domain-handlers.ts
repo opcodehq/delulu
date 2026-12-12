@@ -527,6 +527,20 @@ export const ConnectionsHandlers = HttpApiBuilder.group(
           });
         })
       )
+      .handle("connectFarcaster", ({ params, payload }) =>
+        Effect.gen(function* () {
+          const auth = yield* CurrentAuth;
+          const access = yield* workspaces.require({
+            workspaceId: params.workspaceId,
+            auth,
+            scope: "accounts:write",
+          });
+          return yield* connections.connectFarcaster(
+            access.workspaceId,
+            payload
+          );
+        })
+      )
       .handle("mint", ({ params, payload }) =>
         Effect.gen(function* () {
           const auth = yield* CurrentAuth;

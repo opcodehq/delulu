@@ -51,6 +51,17 @@ export const createConnectionEffects = defineResourceEffects(({ client }) => ({
       effect: (id: string) =>
         client.connections.remove({ params: { workspaceId, id } }),
     }),
+  connectFarcaster: (workspaceId: string) =>
+    mutationEffect({
+      mutationKey: workspaceKeys.resource(workspaceId, "connections"),
+      effect: (
+        payload: EndpointPayload<ApiClient["connections"]["connectFarcaster"]>
+      ) =>
+        client.connections.connectFarcaster({
+          params: { workspaceId },
+          payload,
+        }),
+    }),
   mint: (workspaceId: string, platform: string) =>
     mutationEffect({
       mutationKey: workspaceKeys.resource(workspaceId, "connections"),
