@@ -1,16 +1,23 @@
-import { Effect } from "effect";
+import type { Effect } from "effect";
 import { nanoid } from "nanoid";
 import {
   callbackRedirect,
   transferRequiredRedirect,
 } from "../../callback-response";
-import { type ConnectionError, tokenExpired } from "../../errors";
+import type { ConnectionError } from "../../errors";
 import type {
   CallbackContext,
   ConnectContext,
   PlatformAuth,
   TokenRefreshResult,
 } from "../../types";
+import {
+  exchangeGoogleCode,
+  googleAuthorizeUrl,
+  hasGoogleScopes,
+  refreshGoogleAccessToken,
+} from "../google-oauth";
+import { hasOfflineAccess } from "../video-consent";
 import { SCOPES } from "./constants";
 
 /**
@@ -22,8 +29,6 @@ const YT_HANDLE_PREFIX = /^@+/;
 const WHITESPACE = /\s+/g;
 
 const ytEnv = () => ({
-  clientId: process.env.GOOGLE_CLIENT_ID ?? "",
-  clientSecret: process.env.GOOGLE_CLIENT_SECRET ?? "",
   callbackUrl: process.env.YOUTUBE_CALLBACK_URL ?? "",
 });
 
@@ -34,23 +39,6 @@ const fetchTimeout = (url: string, init?: RequestInit, timeoutMs = 15_000) => {
     clearTimeout(timer)
   );
 };
-
-const REQUIRED_SCOPES = SCOPES;
-
-function validatePermissions(grantedScope: string): boolean {
-  const grantedScopes = grantedScope.split(" ");
-  return REQUIRED_SCOPES.every((requiredScope) =>
-    grantedScopes.includes(requiredScope)
-  );
-}
-
-interface GoogleTokenResponse {
-  access_token: string;
-  refresh_token?: string;
-  expires_in: number;
-  scope: string;
-  token_type: string;
-}
 
 interface YouTubeChannelResponse {
   items: Array<{
@@ -73,17 +61,11 @@ export const youtubeAuth: PlatformAuth = {
   isMultiStep: false,
 
   getConnectUrl(ctx?: ConnectContext): string {
-    const e = ytEnv();
-    const params = new URLSearchParams({
-      client_id: e.clientId,
-      redirect_uri: e.callbackUrl,
-      response_type: "code",
-      scope: SCOPES.join(" "),
-      access_type: "offline",
-      prompt: "consent",
+    return googleAuthorizeUrl({
+      callbackUrl: ytEnv().callbackUrl,
+      scopes: SCOPES,
       state: ctx?.state ?? nanoid(),
     });
-    return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
   },
 
   /**
@@ -111,36 +93,19 @@ export const youtubeAuth: PlatformAuth = {
     }
 
     try {
-      // Exchange code for access token
-      const tokenResponse = await fetchTimeout(
-        "https://oauth2.googleapis.com/token",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({
-            client_id: e.clientId,
-            client_secret: e.clientSecret,
-            code,
-            grant_type: "authorization_code",
-            redirect_uri: e.callbackUrl,
-          }).toString(),
-        }
-      );
-
-      if (!tokenResponse.ok) {
-        console.error(
-          "YouTube token exchange failed:",
-          await tokenResponse.text()
-        );
+      const tokenData = await exchangeGoogleCode({
+        code,
+        callbackUrl: e.callbackUrl,
+      });
+      if (!(tokenData && hasOfflineAccess(tokenData))) {
+        console.error("YouTube token exchange failed");
         return callbackRedirect(
           "/socials?error=youtube_auth_failed&code=YOUTUBE_002&provider=YOUTUBE"
         );
       }
 
-      const tokenData = (await tokenResponse.json()) as GoogleTokenResponse;
-
       // Check if user granted all required permissions
-      if (!validatePermissions(tokenData.scope)) {
+      if (!hasGoogleScopes(tokenData.scope, SCOPES)) {
         return callbackRedirect(
           "/socials?error=youtube_insufficient_permissions&code=YOUTUBE_003&provider=YOUTUBE"
         );
@@ -162,7 +127,7 @@ export const youtubeAuth: PlatformAuth = {
         (await channelResponse.json()) as YouTubeChannelResponse;
 
       // Check if user has a YouTube channel
-      if (!channelData.items || channelData.items.length === 0) {
+      if (!channelData.items?.[0]?.id?.trim()) {
         return callbackRedirect(
           "/socials?error=youtube_no_channel&code=YOUTUBE_006&provider=YOUTUBE"
         );
@@ -210,36 +175,6 @@ export const youtubeAuth: PlatformAuth = {
   refreshToken({
     refreshToken,
   }): Effect.Effect<TokenRefreshResult, ConnectionError> {
-    const e = ytEnv();
-    return Effect.gen(function* () {
-      const data = yield* Effect.tryPromise({
-        try: () =>
-          fetchTimeout("https://oauth2.googleapis.com/token", {
-            method: "POST",
-            headers: { "Content-Type": "application/x-www-form-urlencoded" },
-            body: new URLSearchParams({
-              grant_type: "refresh_token",
-              refresh_token: refreshToken,
-              client_id: e.clientId,
-              client_secret: e.clientSecret,
-            }).toString(),
-          }).then((r) => {
-            if (!r.ok) {
-              throw new Error(`YouTube refresh failed: ${r.status}`);
-            }
-            return r.json() as Promise<{
-              access_token: string;
-              refresh_token?: string;
-              expires_in?: number;
-            }>;
-          }),
-        catch: () => tokenExpired("YouTube", "refresh failed"),
-      });
-      return {
-        accessToken: data.access_token,
-        refreshToken: data.refresh_token,
-        expiresIn: Date.now() + (data.expires_in ?? 3600) * 1000,
-      };
-    });
+    return refreshGoogleAccessToken("YouTube", refreshToken);
   },
 };

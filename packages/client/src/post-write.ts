@@ -150,6 +150,11 @@ const settingsFor = (platform: string, input: ComposerPostInput) => {
     }
     case "FARCASTER":
       return { platform: "FARCASTER", values: {} } as const;
+    case "GOOGLE_BUSINESS":
+      return {
+        platform: "GOOGLE_BUSINESS",
+        values: { topicType: "STANDARD" },
+      } as const;
     case "INSTAGRAM":
       return {
         platform: "INSTAGRAM",

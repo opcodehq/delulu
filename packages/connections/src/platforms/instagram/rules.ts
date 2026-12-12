@@ -1,16 +1,41 @@
-import { getValidMediaUrls } from "@delulu/core/publishing/post";
+import type { MediaType } from "@delulu/core/publishing/post";
 import type {
   PlatformRules,
   ValidateInput,
   ValidationResult,
 } from "../../types";
-import { CAPTION_LIMIT, MAX_CAROUSEL_IMAGES } from "./constants";
+import { CAPTION_LIMIT, MAX_CAROUSEL_ITEMS } from "./constants";
 
-/**
- * Instagram rules — the INSTAGRAM slice of the old `platform-rules.ts`, plus the
- * publish-time validation the provider used to do inline. Single video (Reels)
- * OR up to 10 images (carousel); no mixing.
- */
+export type InstagramMedia = MediaType & {
+  url: string;
+  mediaType: "IMAGE" | "VIDEO";
+};
+
+export function validateInstagram({ text, media }: ValidateInput) {
+  const errors: string[] = [];
+  if (text.length > CAPTION_LIMIT) {
+    errors.push(`Caption exceeds Instagram's ${CAPTION_LIMIT} character limit`);
+  }
+  if (!media.length) {
+    errors.push("Instagram requires at least one image or video");
+  }
+  if (media.length > MAX_CAROUSEL_ITEMS) {
+    errors.push(
+      `Instagram supports at most ${MAX_CAROUSEL_ITEMS} images and videos combined`
+    );
+  }
+  const items = media.filter(
+    (m): m is InstagramMedia =>
+      (m.mediaType === "IMAGE" || m.mediaType === "VIDEO") && !!m.url?.trim()
+  );
+  if (items.length !== media.length) {
+    errors.push(
+      "Every Instagram attachment must be an image or video with a URL"
+    );
+  }
+  return { items, errors };
+}
+
 export const instagramRules: PlatformRules = {
   maxLength: CAPTION_LIMIT,
   media: {
@@ -18,36 +43,11 @@ export const instagramRules: PlatformRules = {
     requiresImage: false,
     requiresEither: true,
     allowsMultipleImages: true,
-    allowsMultipleVideos: false,
-    maxImages: MAX_CAROUSEL_IMAGES,
+    allowsMultipleVideos: true,
+    maxImages: MAX_CAROUSEL_ITEMS,
   },
   validate(input: ValidateInput): ValidationResult {
-    const errors: string[] = [];
-
-    if (input.text.length > CAPTION_LIMIT) {
-      errors.push(
-        `Caption exceeds Instagram's ${CAPTION_LIMIT} character limit`
-      );
-    }
-
-    const valid = getValidMediaUrls(input.media);
-    if (valid.length === 0) {
-      errors.push("Instagram requires at least one image or video");
-    }
-
-    const videos = valid.filter((m) => m.mediaType === "VIDEO");
-    const images = valid.filter((m) => m.mediaType === "IMAGE");
-
-    if (videos.length > 1) {
-      errors.push("Instagram supports only one video per post");
-    }
-    if (videos.length > 0 && images.length > 0) {
-      errors.push("Instagram does not support mixing videos and images");
-    }
-    if (images.length > MAX_CAROUSEL_IMAGES) {
-      errors.push(`Instagram supports at most ${MAX_CAROUSEL_IMAGES} images`);
-    }
-
+    const { errors } = validateInstagram(input);
     return { valid: errors.length === 0, errors };
   },
 };

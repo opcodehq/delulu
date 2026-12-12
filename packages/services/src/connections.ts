@@ -1,4 +1,5 @@
 import {
+  blueskySignedState,
   type ConnectionClient,
   type ConnectionReturnTarget,
   ConnectionStore,
@@ -6,11 +7,14 @@ import {
   type ConnectionUpsertResult,
   callbackRedirect,
   connectFacebookPage,
+  connectGoogleBusinessLocation,
   connectLinkedInTarget,
   ensureFreshToken,
+  type GoogleBusinessLocation,
   getConnection,
   isConnectionError,
   type LinkedInTarget,
+  listStoredGoogleBusinessLocations,
   listStoredLinkedInTargets,
   networkError,
   type PlatformMediaPage,
@@ -375,6 +379,19 @@ const toOutput = (row: Record<string, unknown>): ConnectionOutput => {
   };
 };
 
+interface DestinationSelectionInput {
+  readonly state: string;
+  readonly selectionId: string;
+  readonly targetId: string;
+}
+
+type DestinationSelectionResult = ConnectionUpsertResult & {
+  readonly name: string;
+  readonly profileId: string;
+  readonly client?: ConnectionClient;
+  readonly returnTarget?: ConnectionReturnTarget;
+};
+
 export class ConnectionsService extends Context.Service<
   ConnectionsService,
   {
@@ -433,9 +450,11 @@ export class ConnectionsService extends Context.Service<
       readonly code: string | null;
       readonly error: string | null;
       readonly errorReason: string | null;
+      readonly issuer?: string | null;
+
       readonly state: string;
     }) => Effect.Effect<
-      Response,
+      { response: Response; verified: VerifiedConnectionState },
       ConflictError | NotFoundError | ProductQuotaError
     >;
     readonly confirmTransfer: (input: {
@@ -474,20 +493,16 @@ export class ConnectionsService extends Context.Service<
       readonly state: string;
       readonly selectionId: string;
     }) => Effect.Effect<readonly LinkedInTarget[], ConflictError>;
-    readonly completeLinkedIn: (input: {
+    readonly completeLinkedIn: (
+      input: DestinationSelectionInput
+    ) => Effect.Effect<DestinationSelectionResult, ConflictError>;
+    readonly listGoogleBusinessLocations: (input: {
       readonly state: string;
       readonly selectionId: string;
-      readonly targetId: string;
-    }) => Effect.Effect<
-      (ConnectionUpsertResult & {
-        readonly name: string;
-        readonly profileId: string;
-      }) & {
-        readonly client?: ConnectionClient;
-        readonly returnTarget?: ConnectionReturnTarget;
-      },
-      ConflictError
-    >;
+    }) => Effect.Effect<readonly GoogleBusinessLocation[], ConflictError>;
+    readonly completeGoogleBusiness: (
+      input: DestinationSelectionInput
+    ) => Effect.Effect<DestinationSelectionResult, ConflictError>;
   }
 >()("@delulu/services/ConnectionsService") {
   static readonly layer = Layer.effect(
@@ -733,6 +748,7 @@ export class ConnectionsService extends Context.Service<
               connection.auth.getConnectUrl({
                 state,
                 includeInsights,
+                tokenCipher: cipher,
                 temporaryStore,
               })
             ),
@@ -865,9 +881,27 @@ export class ConnectionsService extends Context.Service<
           readonly code: string | null;
           readonly error: string | null;
           readonly errorReason: string | null;
+          readonly issuer?: string | null;
+
           readonly state: string;
         }) {
-          const verified = yield* states.verify(input.state);
+          const signedState =
+            input.platform.toLowerCase() === "bluesky"
+              ? yield* Effect.tryPromise({
+                  try: () =>
+                    blueskySignedState(
+                      { temporaryStore, tokenCipher: cipher },
+                      input.state
+                    ),
+                  catch: () =>
+                    new ConflictError({
+                      resource: "connection",
+                      message: "Invalid Bluesky state",
+                    }),
+                })
+              : input.state;
+          const verified = yield* states.verify(signedState);
+
           let connection: ReturnType<typeof getConnection>;
           try {
             connection = getConnection(
@@ -894,6 +928,7 @@ export class ConnectionsService extends Context.Service<
               try {
                 response = await connection.auth.handleCallback({
                   tokenCipher: cipher,
+                  issuer: input.issuer,
                   code: input.code,
                   error: input.error,
                   errorReason: input.errorReason,
@@ -936,10 +971,13 @@ export class ConnectionsService extends Context.Service<
                     client: verified.client,
                   })
                 : clientResponse;
-              return withConnectionReturnTarget(
-                completedResponse,
-                verified.returnTarget
-              );
+              return {
+                verified,
+                response: withConnectionReturnTarget(
+                  completedResponse,
+                  verified.returnTarget
+                ),
+              };
             },
             catch: () =>
               new ConflictError({
@@ -1082,62 +1120,86 @@ export class ConnectionsService extends Context.Service<
           });
         }
       );
-      const listLinkedInTargets = Effect.fn(
-        "ConnectionsService.listLinkedInTargets"
-      )(function* (input: { state: string; selectionId: string }) {
-        const verified = yield* states.verify(input.state);
-        return yield* Effect.tryPromise({
-          try: () =>
-            listStoredLinkedInTargets({
-              cipher,
-              userId: verified.principal,
-              selectionId: input.selectionId,
-              temporaryStore,
-            }),
-          catch: () =>
-            new ConflictError({
-              message: "LinkedIn account selection expired",
-              resource: "connection",
-            }),
-        });
+      /** Shared second step for grants that can publish to several destinations. */
+      const destinationSelection = <Target>(options: {
+        readonly name: string;
+        readonly list: (input: {
+          readonly cipher: TokenCipher["Service"];
+          readonly userId: string;
+          readonly selectionId: string;
+          readonly temporaryStore: typeof temporaryStore;
+        }) => Promise<readonly Target[]>;
+        readonly connect: typeof connectLinkedInTarget;
+        readonly expired: string;
+        readonly failed: string;
+      }) => ({
+        list: Effect.fn(`ConnectionsService.list${options.name}`)(
+          function* (input: { state: string; selectionId: string }) {
+            const verified = yield* states.verify(input.state);
+            return yield* Effect.tryPromise({
+              try: () =>
+                options.list({
+                  cipher,
+                  userId: verified.principal,
+                  selectionId: input.selectionId,
+                  temporaryStore,
+                }),
+              catch: () =>
+                new ConflictError({
+                  message: options.expired,
+                  resource: "connection",
+                }),
+            });
+          }
+        ),
+        complete: Effect.fn(`ConnectionsService.complete${options.name}`)(
+          function* (input: DestinationSelectionInput) {
+            const verified = yield* states.verify(input.state);
+            const result = yield* Effect.tryPromise({
+              try: () =>
+                options.connect({
+                  cipher,
+                  userId: verified.principal,
+                  selectionId: input.selectionId,
+                  targetId: input.targetId,
+                  temporaryStore,
+                  upsert: (value) =>
+                    Effect.runPromise(
+                      upsertFromOAuth(
+                        verified.workspaceId as WorkspaceId,
+                        value,
+                        verified.principal
+                      )
+                    ),
+                }),
+              catch: () =>
+                new ConflictError({
+                  message: options.failed,
+                  resource: "connection",
+                }),
+            });
+            return {
+              ...result,
+              client: verified.client,
+              returnTarget: verified.returnTarget,
+            };
+          }
+        ),
       });
-      const completeLinkedIn = Effect.fn("ConnectionsService.completeLinkedIn")(
-        function* (input: {
-          state: string;
-          selectionId: string;
-          targetId: string;
-        }) {
-          const verified = yield* states.verify(input.state);
-          const result = yield* Effect.tryPromise({
-            try: () =>
-              connectLinkedInTarget({
-                cipher,
-                userId: verified.principal,
-                selectionId: input.selectionId,
-                targetId: input.targetId,
-                temporaryStore,
-                upsert: (value) =>
-                  Effect.runPromise(
-                    upsertFromOAuth(
-                      verified.workspaceId as WorkspaceId,
-                      value,
-                      verified.principal
-                    )
-                  ),
-              }),
-            catch: () =>
-              new ConflictError({
-                message: "LinkedIn account connection failed",
-                resource: "connection",
-              }),
-          });
-          return {
-            ...result,
-            client: verified.client,
-            returnTarget: verified.returnTarget,
-          };
-        }
-      );
+      const linkedIn = destinationSelection({
+        name: "LinkedIn",
+        list: listStoredLinkedInTargets,
+        connect: connectLinkedInTarget,
+        expired: "LinkedIn account selection expired",
+        failed: "LinkedIn account connection failed",
+      });
+      const googleBusiness = destinationSelection({
+        name: "GoogleBusiness",
+        list: listStoredGoogleBusinessLocations,
+        connect: connectGoogleBusinessLocation,
+        expired: "Business Profile location selection expired",
+        failed: "Business Profile location connection failed",
+      });
       return ConnectionsService.of({
         list,
         listMedia,
@@ -1149,9 +1211,13 @@ export class ConnectionsService extends Context.Service<
         confirmTransfer,
         confirmOAuthTransfer,
         completeFacebook,
-        listLinkedInTargets,
-        completeLinkedIn,
+        listLinkedInTargets: linkedIn.list,
+        completeLinkedIn: linkedIn.complete,
+        listGoogleBusinessLocations: googleBusiness.list,
+        completeGoogleBusiness: googleBusiness.complete,
       });
     })
   );
 }
+
+export { blueskyMetadata } from "@delulu/connections";

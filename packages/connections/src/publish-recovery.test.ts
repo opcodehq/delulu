@@ -42,7 +42,9 @@ it("allows a fresh attempt only on a reported temporary rejection", () => {
 });
 
 it("resumes YouTube uploads only for the corresponding publisher", () => {
-  const state = { youtubeUploadUrl: "https://upload.example/session" };
+  const state = {
+    youtubeUploadUrl: "https://www.googleapis.com/upload/session",
+  };
   expect(canResumePublish("YOUTUBE", state, "expired-lease")).toBe(true);
   expect(canResumePublish("YOUTUBE", state, "retryable-error")).toBe(true);
   expect(
@@ -64,5 +66,59 @@ it("only recovers bounded Page-specific Reel polls", () => {
     { ...state, facebookReelId: "../feed" },
   ]) {
     expect(canResumePublish("FACEBOOK", value, "expired-lease")).toBe(false);
+  }
+});
+
+it("only resumes confirmed Bluesky records between creates", () => {
+  const state = {
+    blueskyReceipts: [
+      { uri: "at://did:plc:alice/app.bsky.feed.post/key", cid: "cid" },
+    ],
+  };
+  for (const reason of ["retryable-error", "expired-lease"] as const) {
+    expect(canResumePublish("BLUESKY", state, reason)).toBe(true);
+    expect(
+      canResumePublish("BLUESKY", { ...state, blueskyCreating: true }, reason)
+    ).toBe(false);
+    expect(canResumePublish("BLUESKY", { blueskyReceipts: [{}] }, reason)).toBe(
+      false
+    );
+  }
+});
+
+it("recovers an existing YouTube receipt and rejects unusable sessions", () => {
+  expect(
+    canResumePublish("YOUTUBE", { youtubeVideoId: "existing" }, "expired-lease")
+  ).toBe(true);
+  expect(
+    canResumePublish(
+      "YOUTUBE",
+      { youtubeUploadUrl: "https://upload.example/session" },
+      "expired-lease"
+    )
+  ).toBe(false);
+});
+
+it("only resumes a Pinterest media check before the create boundary", () => {
+  const state = {
+    pinterestMediaId: "123",
+    pinterestConnectionId: "connection",
+    pinterestBoardId: "222",
+    pinterestPolls: 1,
+  };
+  for (const reason of ["retryable-error", "expired-lease"] as const) {
+    expect(canResumePublish("PINTEREST", state, reason)).toBe(true);
+    for (const invalid of [
+      { pinterestCreating: true },
+      { pinterestCreating: false },
+      { pinterestPolls: 30 },
+      { pinterestMediaId: "../" },
+      { pinterestConnectionId: "" },
+      { pinterestBoardId: "other" },
+    ]) {
+      expect(
+        canResumePublish("PINTEREST", { ...state, ...invalid }, reason)
+      ).toBe(false);
+    }
   }
 });

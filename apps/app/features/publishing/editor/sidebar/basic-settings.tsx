@@ -136,9 +136,10 @@ function ScheduleSection() {
 function ReadinessSection() {
   const selected = useSelectedSocialProviders();
   const post = usePost();
+  const settings = useStore((state) => state.providerSettings);
   const issues = useMemo(
-    () => getPublishIssues(selected, post),
-    [selected, post]
+    () => getPublishIssues(selected, post, settings),
+    [selected, post, settings]
   );
 
   if (issues.length === 0) {

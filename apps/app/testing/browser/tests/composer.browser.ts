@@ -41,6 +41,15 @@ test("composer explains what each channel needs before publishing", async ({
   await expect(page.getByRole("combobox", { name: "Visibility" })).toHaveText(
     "Public"
   );
+  const disclosure = page.getByRole("switch", {
+    name: "Altered or synthetic content",
+  });
+  await expect(disclosure).not.toBeChecked();
+  await disclosure.click();
+  await expect(disclosure).toBeChecked();
+  await page.keyboard.press("Escape");
+  await settings.getByRole("button", { name: "Swaraj Human options" }).click();
+  await expect(disclosure).toBeChecked();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("combobox", { name: "Visibility" })).toBeHidden();
   const sheet = page.getByRole("dialog", { name: "Post settings" });
@@ -163,4 +172,23 @@ test("Facebook Page link validates credentials and survives reopening", async ({
   await page.keyboard.press("Escape");
   await options.click();
   await expect(link).toHaveValue("https://example.test/product");
+});
+
+test("Instagram requires a single video for Reel controls", async ({
+  page,
+}) => {
+  await page.goto("/post?accounts");
+  await chip(page, "Swaraj").click();
+  const settings = await postSettings(page);
+  await settings.getByRole("button", { name: "Swaraj options" }).click();
+  const feed = page.getByRole("switch", { name: "Share Reel to feed" });
+  await expect(feed).toBeChecked();
+  await expect(feed).toBeDisabled();
+  const story = page.getByRole("switch", { name: "Publish as Story only" });
+  await story.click();
+  await expect(feed).not.toBeChecked();
+  await expect(story).toBeChecked();
+  await story.click();
+  await expect(feed).toBeChecked();
+  await expect(page.getByRole("switch", { name: "Trial Reel" })).toBeDisabled();
 });

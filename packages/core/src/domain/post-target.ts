@@ -2,6 +2,7 @@ import { Effect, Schema } from "effect";
 import { Model } from "effect/schema";
 import { ConnectionId, PostGroupId, PostId, PostTargetId } from "../kernel/ids";
 import { isDestinationLink } from "../publishing/destination-link";
+import { GoogleBusinessTargetValues } from "../publishing/google-business";
 import { PinterestTargetValues } from "../publishing/pinterest";
 import { parseTwitterPostId } from "../publishing/twitter";
 import {
@@ -47,6 +48,7 @@ export const PlatformSettings = Schema.Union([
     "FARCASTER",
     Schema.Struct({ channelId: Schema.optional(Schema.String) })
   ),
+  settings("GOOGLE_BUSINESS", GoogleBusinessTargetValues),
   settings(
     "INSTAGRAM",
     Schema.Struct({
@@ -109,6 +111,7 @@ export const PlatformSettings = Schema.Union([
       privacy: Schema.Literals(["PUBLIC", "PRIVATE", "UNLISTED"]),
       madeForKids: Schema.Boolean,
       ageRestriction: Schema.optional(Schema.Boolean),
+      containsSyntheticMedia: Schema.optional(Schema.Boolean),
     })
   ),
 ]);

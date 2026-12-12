@@ -2,6 +2,7 @@ import { SocialTypes } from "@delulu/core/publishing/post";
 import { describe, expect, it } from "vitest";
 import {
   getDynamicMediaLimits,
+  PLATFORM_CHARACTER_LIMITS,
   shouldDefaultUseVideoLayout,
   shouldUseMultiPostLayout,
 } from "@/features/publishing/platform-rules";
@@ -41,14 +42,14 @@ describe("TikTok composer media modes", () => {
   });
 });
 
-describe("Pinterest image Pin media", () => {
-  it("offers one image and does not advertise an unimplemented video path", () => {
+describe("Pinterest Pin media", () => {
+  it("offers one image or video and prevents adding a second attachment", () => {
     expect(getDynamicMediaLimits(SocialTypes.PINTEREST, [])).toMatchObject({
       maxImages: 1,
-      maxVideos: 0,
+      maxVideos: 1,
       canAddImages: true,
-      canAddVideos: false,
-      acceptedMimeTypes: ["image/*"],
+      canAddVideos: true,
+      acceptedMimeTypes: ["image/*", "video/*"],
     });
     expect(
       getDynamicMediaLimits(SocialTypes.PINTEREST, [{ mediaType: "IMAGE" }])
@@ -60,10 +61,34 @@ describe("Pinterest image Pin media", () => {
   });
 });
 
+describe("Google Business Profile photo media", () => {
+  it("offers one JPG or PNG photo and no video", () => {
+    expect(
+      getDynamicMediaLimits(SocialTypes.GOOGLE_BUSINESS, [])
+    ).toMatchObject({
+      maxImages: 1,
+      maxVideos: 0,
+      canAddImages: true,
+      canAddVideos: false,
+      acceptedMimeTypes: ["image/jpeg", "image/png"],
+    });
+    expect(
+      getDynamicMediaLimits(SocialTypes.GOOGLE_BUSINESS, [
+        { mediaType: "IMAGE" },
+      ])
+    ).toMatchObject({ canAddImages: false, remainingImages: 0 });
+    expect(PLATFORM_CHARACTER_LIMITS[SocialTypes.GOOGLE_BUSINESS]).toBe(1500);
+    expect(shouldUseMultiPostLayout(SocialTypes.GOOGLE_BUSINESS, [])).toBe(
+      false
+    );
+  });
+});
+
 describe("threaded composer layout", () => {
-  it("supports multiple ordered posts for X and Threads", () => {
+  it("supports multiple ordered posts for X, Threads and Bluesky", () => {
     expect(shouldUseMultiPostLayout(SocialTypes.TWITTER, [])).toBe(true);
     expect(shouldUseMultiPostLayout(SocialTypes.THREADS, [])).toBe(true);
+    expect(shouldUseMultiPostLayout(SocialTypes.BLUESKY, [])).toBe(true);
   });
 
   it("supports shared threaded content when every default target supports it", () => {
@@ -71,6 +96,7 @@ describe("threaded composer layout", () => {
       shouldUseMultiPostLayout(SocialTypes.DEFAULT, [
         SocialTypes.TWITTER,
         SocialTypes.THREADS,
+        SocialTypes.BLUESKY,
       ])
     ).toBe(true);
   });
@@ -83,5 +109,35 @@ describe("threaded composer layout", () => {
         SocialTypes.LINKEDIN,
       ])
     ).toBe(false);
+  });
+});
+
+describe.each([
+  SocialTypes.THREADS,
+  SocialTypes.INSTAGRAM,
+])("%s carousel media", (platform) => {
+  it("allows mixed media until the shared twenty-item cap", () => {
+    expect(
+      getDynamicMediaLimits(platform, [
+        { mediaType: "IMAGE" },
+        { mediaType: "VIDEO" },
+      ])
+    ).toMatchObject({
+      canMixTypes: true,
+      canAddImages: true,
+      canAddVideos: true,
+      remainingImages: 18,
+      remainingVideos: 18,
+    });
+    expect(
+      getDynamicMediaLimits(
+        platform,
+        Array.from({ length: 20 }, () => ({ mediaType: "VIDEO" as const }))
+      )
+    ).toMatchObject({
+      canAddImages: false,
+      canAddVideos: false,
+      remainingImages: 0,
+    });
   });
 });

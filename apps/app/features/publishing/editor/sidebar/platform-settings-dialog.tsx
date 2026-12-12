@@ -7,6 +7,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@delulu/design-system/components/ui/dialog";
+import { GoogleBusinessSettingsDisplay } from "@/features/publishing/editor/sidebar/google-business-settings";
 import { InstagramSettingsDisplay } from "@/features/publishing/editor/sidebar/instagram-settings";
 import { PinterestSettingsDisplay } from "@/features/publishing/editor/sidebar/pinterest-settings";
 import { TikTokSettingsDisplay } from "@/features/publishing/editor/sidebar/tiktok-settings";
@@ -34,6 +35,8 @@ export function PlatformSettingsDialog({
     post.alternativeContent.find(
       (item) => item.socialProvider.socialId === socialId
     )?.content ?? post.content;
+  const media = content[0]?.media;
+  const isReel = media?.length === 1 && media[0]?.mediaType === "VIDEO";
   const hasVideo = content.some((content) =>
     content.media?.some((media) => media.mediaType === "VIDEO")
   );
@@ -45,7 +48,7 @@ export function PlatformSettingsDialog({
         );
       case "INSTAGRAM":
         return (
-          <InstagramSettingsDisplay hasVideo={hasVideo} providerId={socialId} />
+          <InstagramSettingsDisplay isReel={isReel} providerId={socialId} />
         );
       case "FACEBOOK":
         return (
@@ -55,6 +58,8 @@ export function PlatformSettingsDialog({
         return <YouTubeSettingsDisplay providerId={socialId} />;
       case "PINTEREST":
         return <PinterestSettingsDisplay providerId={socialId} />;
+      case "GOOGLE_BUSINESS":
+        return <GoogleBusinessSettingsDisplay providerId={socialId} />;
       default:
         return (
           <div className="py-8 text-center text-muted-foreground text-sm">

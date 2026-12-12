@@ -47,9 +47,12 @@ export const runPublish = async (
         message: error.message,
         retryable: error.retryable,
         // Publishers without checkpoints may fail a later thread segment after
-        // earlier ones were created, so only a single segment proves nothing exists.
+        // earlier ones were created, so only a single segment proves nothing
+        // exists. Checkpointed publishers resume after confirmed segments.
         retrySafe:
-          isDefinitePublishFailure(error) && ctx.content.content.length <= 1,
+          isDefinitePublishFailure(error) &&
+          (ctx.content.content.length <= 1 ||
+            publisher.checkpointsSegments === true),
       }),
     }
   );
