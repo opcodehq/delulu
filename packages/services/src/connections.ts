@@ -1,4 +1,5 @@
 import {
+  blueskySignedState,
   type ConnectionClient,
   type ConnectionReturnTarget,
   ConnectionStore,
@@ -433,9 +434,11 @@ export class ConnectionsService extends Context.Service<
       readonly code: string | null;
       readonly error: string | null;
       readonly errorReason: string | null;
+      readonly issuer?: string | null;
+
       readonly state: string;
     }) => Effect.Effect<
-      Response,
+      { response: Response; verified: VerifiedConnectionState },
       ConflictError | NotFoundError | ProductQuotaError
     >;
     readonly confirmTransfer: (input: {
@@ -733,6 +736,7 @@ export class ConnectionsService extends Context.Service<
               connection.auth.getConnectUrl({
                 state,
                 includeInsights,
+                tokenCipher: cipher,
                 temporaryStore,
               })
             ),
@@ -865,9 +869,27 @@ export class ConnectionsService extends Context.Service<
           readonly code: string | null;
           readonly error: string | null;
           readonly errorReason: string | null;
+          readonly issuer?: string | null;
+
           readonly state: string;
         }) {
-          const verified = yield* states.verify(input.state);
+          const signedState =
+            input.platform.toLowerCase() === "bluesky"
+              ? yield* Effect.tryPromise({
+                  try: () =>
+                    blueskySignedState(
+                      { temporaryStore, tokenCipher: cipher },
+                      input.state
+                    ),
+                  catch: () =>
+                    new ConflictError({
+                      resource: "connection",
+                      message: "Invalid Bluesky state",
+                    }),
+                })
+              : input.state;
+          const verified = yield* states.verify(signedState);
+
           let connection: ReturnType<typeof getConnection>;
           try {
             connection = getConnection(
@@ -894,6 +916,7 @@ export class ConnectionsService extends Context.Service<
               try {
                 response = await connection.auth.handleCallback({
                   tokenCipher: cipher,
+                  issuer: input.issuer,
                   code: input.code,
                   error: input.error,
                   errorReason: input.errorReason,
@@ -936,10 +959,13 @@ export class ConnectionsService extends Context.Service<
                     client: verified.client,
                   })
                 : clientResponse;
-              return withConnectionReturnTarget(
-                completedResponse,
-                verified.returnTarget
-              );
+              return {
+                verified,
+                response: withConnectionReturnTarget(
+                  completedResponse,
+                  verified.returnTarget
+                ),
+              };
             },
             catch: () =>
               new ConflictError({
@@ -1155,3 +1181,5 @@ export class ConnectionsService extends Context.Service<
     })
   );
 }
+
+export { blueskyMetadata } from "@delulu/connections";

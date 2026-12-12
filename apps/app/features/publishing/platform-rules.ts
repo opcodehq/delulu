@@ -168,43 +168,25 @@ export function shouldDefaultUseVideoLayout(
   );
 }
 
-/**
- * Determines if Default should use multi-post layout (threads)
- * True if ONLY multi-post platforms (Twitter, Threads) are in default
- */
+const supportsThread = (platform: SocialType) =>
+  platform === SocialTypes.TWITTER ||
+  platform === SocialTypes.THREADS ||
+  platform === SocialTypes.BLUESKY;
 export function shouldDefaultUseMultiPostLayout(
   platformsInDefault: SocialType[]
 ): boolean {
-  if (platformsInDefault.length === 0) {
-    return false;
-  }
-
-  const multiPostPlatforms = [
-    SocialTypes.TWITTER,
-    SocialTypes.THREADS,
-  ] as const;
-
-  return platformsInDefault.every((platform) =>
-    (multiPostPlatforms as readonly SocialType[]).includes(platform)
+  return (
+    platformsInDefault.length > 0 && platformsInDefault.every(supportsThread)
   );
 }
 
-/**
- * Determines whether the active composer can safely create an ordered thread.
- * Platform-specific editors support threads directly. Shared content only does
- * when every destination still using it supports multiple ordered posts.
- */
 export function shouldUseMultiPostLayout(
   socialType: SocialType,
   platformsInDefault: SocialType[]
 ): boolean {
-  if (
-    socialType === SocialTypes.TWITTER ||
-    socialType === SocialTypes.THREADS
-  ) {
+  if (supportsThread(socialType)) {
     return true;
   }
-
   return (
     socialType === SocialTypes.DEFAULT &&
     shouldDefaultUseMultiPostLayout(platformsInDefault)

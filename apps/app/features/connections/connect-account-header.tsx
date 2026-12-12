@@ -17,8 +17,10 @@ import {
 } from "@delulu/design-system/lib/social-config";
 import { Icon } from "@delulu/design-system/providers/icon";
 import { Loading03Icon, Plus } from "@delulu/icons";
+import { toast } from "sonner";
 import { InlineUpgradePrompt } from "@/features/billing/upgrade-prompt";
 import { useUsageLimit } from "@/features/billing/use-usage-limits";
+import { publishingOAuthPlatforms } from "@/features/connections/publishing-platforms";
 import { useApiClient } from "@/shell/providers/api-client";
 import { useWorkspaceSelection } from "@/shell/providers/workspace";
 import {
@@ -28,21 +30,11 @@ import {
 } from "@/shell/state/resources";
 import { useFeatureFlag } from "@/shell/use-feature-flag";
 
-const ALL_SOCIAL_PLATFORMS: SupportedSocialPlatform[] = [
-  "TWITTER",
-  "LINKEDIN",
-  "TIKTOK",
-  "INSTAGRAM",
-  "THREADS",
-  "FACEBOOK",
-  // 'PINTEREST',
-  // 'FARCASTER',
-  "YOUTUBE",
-];
-
 function useSocialPlatforms() {
   const twitterEnabled = useFeatureFlag("twitter");
-  return ALL_SOCIAL_PLATFORMS.filter((p) => p !== "TWITTER" || twitterEnabled);
+  return publishingOAuthPlatforms.filter(
+    (p) => p !== "TWITTER" || twitterEnabled
+  );
 }
 
 function ConnectPlatformButton({
@@ -59,10 +51,18 @@ function ConnectPlatformButton({
   return (
     <Button
       className="justify-start gap-3"
-      disabled={!workspaceId || platform === "FARCASTER" || connect.isPending}
+      disabled={!workspaceId || connect.isPending}
       onClick={async () => {
-        const result = await connect.mutateAsync({ includeInsights: true });
-        window.location.assign(result.url);
+        try {
+          const result = await connect.mutateAsync({ includeInsights: true });
+          window.location.assign(result.url);
+        } catch {
+          toast.error(
+            "Could not start the " +
+              socialDisplayNames[platform] +
+              " connection. Check provider setup and try again."
+          );
+        }
       }}
       size="content"
       variant="outline"
