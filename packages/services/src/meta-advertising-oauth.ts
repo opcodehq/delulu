@@ -1,3 +1,4 @@
+import { MetaReceipt as receiptSchema } from "@delulu/contracts/meta-advertising";
 import { Effect, Equal, Redacted, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { randomTokenBase64Url, timingSafeEqual } from "./crypto";
@@ -16,7 +17,6 @@ import {
   type MetaAttempt,
   type MetaSession,
   pinnedApp,
-  receiptSchema,
   requirePhase,
   type Snapshot,
   safeStatus,
@@ -346,3 +346,8 @@ export const completeMetaAds = Effect.fnUntraced(function* (
     })
   );
 });
+
+export {
+  installMetaRevision,
+  retireMetaAttempts,
+} from "./meta-advertising-attempt-store";

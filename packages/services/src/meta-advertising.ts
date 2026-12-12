@@ -1,3 +1,4 @@
+import { MetaAccountId } from "@delulu/contracts/meta-advertising";
 import { Effect, Redacted, Schema } from "effect";
 import { readBoundedJson } from "./bounded-json";
 import { bytesToHex, hmacSha256 } from "./crypto";
@@ -5,9 +6,6 @@ import { bytesToHex, hmacSha256 } from "./crypto";
 const version = "v25.0";
 const graph = "https://graph.facebook.com/" + version;
 const digits = Schema.String.check(Schema.isPattern(/^[1-9][0-9]{0,24}$/));
-export const MetaAccountId = Schema.String.check(
-  Schema.isPattern(/^act_[1-9][0-9]{0,24}$/)
-);
 const opaque = Schema.String.check(Schema.isPattern(/^[!-~]{1,4096}$/));
 const accountFields =
   "id,account_id,name,account_status,currency,timezone_name";

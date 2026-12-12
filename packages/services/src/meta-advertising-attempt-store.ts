@@ -1,8 +1,12 @@
+import {
+  MetaReceipt as receiptSchema,
+  MetaAttemptId as uuid,
+} from "@delulu/contracts/meta-advertising";
 import { type AuthContext, TokenCipher } from "@delulu/core";
 import { Effect, Redacted, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { sha256Hex } from "./crypto";
-import { MetaAccountId, type MetaApp, metaError } from "./meta-advertising";
+import { type MetaApp, metaError } from "./meta-advertising";
 import { WorkspaceAccessService } from "./workspace-access";
 
 export interface MetaSession {
@@ -14,14 +18,6 @@ export interface MetaAttempt extends MetaSession {
   proof: string;
 }
 
-export const uuid = Schema.String.check(Schema.isUUID(4));
-export const receiptSchema = Schema.Struct({
-  completionId: uuid,
-  accountIds: Schema.Array(MetaAccountId).check(
-    Schema.isMinLength(1),
-    Schema.isMaxLength(25)
-  ),
-});
 type Phase =
   | "pending"
   | "issuing"
