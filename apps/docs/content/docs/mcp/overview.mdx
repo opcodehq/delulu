@@ -70,7 +70,7 @@ Optional variables:
 | `DELULU_WORKSPACE_ID` | Default workspace when the credential can access several. |
 | `PORT` | SSE port, default `3100`. |
 
-SSE mode exposes `/sse`, `/messages`, and `/health`:
+SSE mode listens on `127.0.0.1`. Configure the client to send `Authorization: Bearer <DELULU_API_KEY>` on both the initial `GET /sse` and subsequent POST requests. Use the exact `/messages?sessionId=...` endpoint announced by each stream. Reconnect to obtain a new session after a disconnect. Only `GET /health` is public. Each local server uses one workspace credential. Use hosted OAuth for multiple workspaces with separate credentials.
 
 ```bash
 DELULU_API_KEY=dsk_... pnpm --filter @delulu/mcp dev -- --sse
