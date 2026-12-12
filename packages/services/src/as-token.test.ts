@@ -49,16 +49,18 @@ describe("AsTokenService (ES256)", () => {
       const service = yield* AsTokenService;
       const issued = yield* service.issueAccessToken({
         sub: "user_abc",
+        familyId: "test-family",
         scopes: ["posts:read", "media:write"],
         resource: RESOURCE,
       });
-      const claims = yield* service.verifyAccessToken(issued.token);
+      const claims = yield* service.verifySignedToken(issued.token);
       return { issued, claims };
     });
     const { issued, claims } = await Effect.runPromise(
       program.pipe(Effect.provide(layer))
     );
     expect(issued.expiresInSeconds).toBe(15 * 60);
+    expect(claims.familyId).toBe("test-family");
     expect(claims.sub).toBe("user_abc");
     expect(claims.aud).toBe(RESOURCE);
     expect([...claims.scopes].sort()).toEqual(["media:write", "posts:read"]);
@@ -69,10 +71,11 @@ describe("AsTokenService (ES256)", () => {
       const service = yield* AsTokenService;
       const issued = yield* service.issueAccessToken({
         sub: "user_abc",
+        familyId: "test-family",
         scopes: ["posts:read"],
         resource: "",
       });
-      return yield* service.verifyAccessToken(issued.token);
+      return yield* service.verifySignedToken(issued.token);
     });
     const claims = await Effect.runPromise(program.pipe(Effect.provide(layer)));
     expect(claims.aud).toBe(RESOURCE);
@@ -83,18 +86,20 @@ describe("AsTokenService (ES256)", () => {
       const service = yield* AsTokenService;
       const bound = yield* service.issueAccessToken({
         sub: "user_abc",
+        familyId: "test-family",
         scopes: ["posts:read"],
         resource: RESOURCE,
         workspaceId: "workspace_abc123def456",
       });
       const unbound = yield* service.issueAccessToken({
         sub: "user_abc",
+        familyId: "test-family",
         scopes: ["posts:read"],
         resource: RESOURCE,
       });
       return {
-        bound: yield* service.verifyAccessToken(bound.token),
-        unbound: yield* service.verifyAccessToken(unbound.token),
+        bound: yield* service.verifySignedToken(bound.token),
+        unbound: yield* service.verifySignedToken(unbound.token),
       };
     });
     const { bound, unbound } = await Effect.runPromise(
@@ -109,10 +114,11 @@ describe("AsTokenService (ES256)", () => {
       const service = yield* AsTokenService;
       const issued = yield* service.issueAccessToken({
         sub: "user_abc",
+        familyId: "test-family",
         scopes: ["posts:read"],
         resource: "https://someone-elses-api.test",
       });
-      return yield* service.verifyAccessToken(issued.token).pipe(Effect.flip);
+      return yield* service.verifySignedToken(issued.token).pipe(Effect.flip);
     });
     const error = await Effect.runPromise(program.pipe(Effect.provide(layer)));
     expect(error._tag).toBe("UnauthorizedError");
@@ -123,11 +129,12 @@ describe("AsTokenService (ES256)", () => {
       const service = yield* AsTokenService;
       const issued = yield* service.issueAccessToken({
         sub: "user_abc",
+        familyId: "test-family",
         scopes: ["posts:read"],
         resource: RESOURCE,
       });
       const tampered = `${issued.token.slice(0, -4)}AAAA`;
-      return yield* service.verifyAccessToken(tampered).pipe(Effect.flip);
+      return yield* service.verifySignedToken(tampered).pipe(Effect.flip);
     });
     const error = await Effect.runPromise(program.pipe(Effect.provide(layer)));
     expect(error._tag).toBe("UnauthorizedError");

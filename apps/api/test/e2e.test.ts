@@ -1,5 +1,5 @@
 import { UnauthorizedError } from "@delulu/contracts";
-import type { WorkspaceId } from "@delulu/core";
+import { MemberId, makeId, WorkspaceId } from "@delulu/core";
 import { makePostgresTypes } from "@delulu/db/postgres-types";
 import {
   SORTED_TEST_PRODUCT_ID,
@@ -1219,6 +1219,17 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
       workspaceId,
     });
 
+    const revoked = await postForm("/oauth/revoke", {
+      token: tokenBody.access_token,
+    });
+    expect(revoked.status).toBe(200);
+    expect(
+      await (
+        await postForm("/oauth/introspect", { token: tokenBody.access_token })
+      ).json()
+    ).toEqual({ active: false });
+    expect((await get("/v1/me", tokenBody.access_token)).status).toBe(401);
+
     const replay = await postForm("/oauth/token", {
       grant_type: "urn:ietf:params:oauth:grant-type:device_code",
       device_code: device.device_code,
@@ -1230,7 +1241,7 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     });
   });
 
-  it("runs the full OAuth code→token→refresh flow and accepts the AS token", async () => {
+  it("invalidates API access and introspection for both generations after refresh reuse", async () => {
     const verifier = "e2e-verifier-abcdefghijklmnopqrstuvwxyz";
     const challenge = await deriveChallengeS256(verifier);
     const redirectUri = "http://127.0.0.1:5555/callback";
@@ -1246,7 +1257,7 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
         resource: ISSUER,
         state: "xyz",
       },
-      "dev-token"
+      `test-token:oauth_${crypto.randomUUID()}`
     );
     expect(finalizeRes.status).toBe(200);
     const { redirect_to } = (await finalizeRes.json()) as {
@@ -1269,10 +1280,8 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     };
     expect(tokens.access_token).toBeTruthy();
 
-    // The AS-issued token authenticates through the middleware's oauth path.
-    // (Uses a fresh window so the earlier 429 test does not bleed in.)
     const meRes = await get("/v1/me", tokens.access_token);
-    expect([200, 429]).toContain(meRes.status);
+    expect(meRes.status).toBe(200);
 
     const refreshRes = await postForm("/oauth/token", {
       grant_type: "refresh_token",
@@ -1280,6 +1289,20 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
       client_id: "delulu-cli",
     });
     expect(refreshRes.status).toBe(200);
+
+    const rotated = (await refreshRes.json()) as { access_token: string };
+    const introspect = async (token: string) => {
+      const response = await postForm("/oauth/introspect", { token });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      return response.json();
+    };
+    expect(await introspect(rotated.access_token)).toMatchObject({
+      active: true,
+      scopes: ["posts:read"],
+      aud: ISSUER,
+    });
+    expect((await get("/v1/me", rotated.access_token)).status).toBe(200);
 
     // Reusing the now-rotated refresh token is rejected.
     const reuseRes = await postForm("/oauth/token", {
@@ -1290,10 +1313,48 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     expect(reuseRes.status).toBe(400);
     const reuseBody = (await reuseRes.json()) as { error: string };
     expect(reuseBody.error).toBe("invalid_grant");
+    for (const token of [tokens.access_token, rotated.access_token]) {
+      expect(await introspect(token)).toEqual({ active: false });
+      expect((await get("/v1/me", token)).status).toBe(401);
+    }
   });
 });
 
 describe("account API request admission", () => {
+  it("limits workspace discovery to the credential binding", async () => {
+    const session = `test-token:bound_${crypto.randomUUID()}`;
+    const { user } = (await (await get("/v1/me", session)).json()) as {
+      user: { id: string };
+    };
+    const workspaceId = makeId(WorkspaceId);
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO subscriptions(id,billing_owner_user_id,plan,status,provider_subscription_id,current_period_start,current_period_end)
+VALUES(${crypto.randomUUID()},${user.id},'ECHO','active',${crypto.randomUUID()},now(),now()+interval '1 month')`;
+        yield* sql`INSERT INTO workspaces(id,name,billing_owner_user_id) VALUES(${workspaceId},'Other workspace',${user.id})`;
+        yield* sql`INSERT INTO workspace_members(id,workspace_id,user_id,role) VALUES(${makeId(MemberId)},${workspaceId},${user.id},'owner')`;
+      }).pipe(Effect.provide(TestPg))
+    );
+    expect(
+      await (await get("/v1/me/workspaces", session)).json()
+    ).toMatchObject({ total: 2 });
+    const created = await postJson(
+      `/v1/workspaces/${workspaceId}/api-keys`,
+      { name: "Bound workspace", role: "owner", scopes: ["accounts:read"] },
+      session
+    );
+    expect(created.status).toBe(200);
+    const { token } = (await created.json()) as { token: string };
+    expect(await (await get("/v1/me/workspaces", token)).json()).toMatchObject({
+      data: [{ workspaceId }],
+      total: 1,
+      limit: 1,
+    });
+    expect(await (await get("/v1/me", token)).json()).toMatchObject({
+      personalWorkspace: null,
+    });
+  });
   it("admits one actual concurrent API request at the remaining monthly boundary", async () => {
     const sessionToken = `test-token:api-budget-${crypto.randomUUID()}`;
     const me = (await (await get("/v1/me", sessionToken)).json()) as {

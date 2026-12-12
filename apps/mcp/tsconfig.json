@@ -1,5 +1,6 @@
 {
   "compilerOptions": {
+    "rewriteRelativeImportExtensions": true,
     "target": "ES2022",
     "module": "Preserve",
     "moduleResolution": "Bundler",

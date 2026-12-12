@@ -12,7 +12,6 @@ import {
 } from "@delulu/core";
 import {
   ApiKeyVerifier,
-  AsTokenService,
   AuthConfig,
   AuthorizationService,
   ClerkTokenVerifier,
@@ -20,6 +19,7 @@ import {
   EntitlementPolicy,
   IdentityService,
   MembershipService,
+  OAuthFlowService,
   QuotaGuard,
   RateLimiterService,
   type RateTier,
@@ -40,7 +40,7 @@ export const AuthenticationLive = Layer.effect(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const clerk = yield* ClerkTokenVerifier;
-    const asTokens = yield* AsTokenService;
+    const oauthFlow = yield* OAuthFlowService;
     const apiKeys = yield* ApiKeyVerifier;
     const identity = yield* IdentityService;
     const limiter = yield* RateLimiterService;
@@ -104,7 +104,7 @@ export const AuthenticationLive = Layer.effect(
         } else if (kind === "oauth") {
           // Our AS tokens carry OUR internal user id as `sub` (we are the
           // issuer), so resolve by id — not by Clerk external id.
-          const claims = yield* asTokens.verifyAccessToken(token);
+          const claims = yield* oauthFlow.verifyAccessToken(token);
           const resolved = yield* identity.resolveById(claims.sub);
           auth = {
             userId: resolved.user.id,
