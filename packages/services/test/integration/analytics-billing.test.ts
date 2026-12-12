@@ -496,7 +496,16 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
                     Effect.orDie
                   );
                 }
-                return [];
+                return ["missing", "confirmed"].map((id) => ({
+                  id,
+                  caption: null,
+                  mediaType: "IMAGE",
+                  permalink: null,
+                  publishedAt: "2026-01-01T00:00:00Z",
+                  impressions: 0,
+                  reach: null,
+                  engagements: id === "confirmed" ? 0 : null,
+                }));
               }),
           });
         })
@@ -529,6 +538,20 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
         );
       expect((yield* load()).current.totals.impressions).toBe(1);
       expect((yield* load()).current.totals.impressions).toBe(1);
+      expect(calls).toBe(2);
+      const postId = crypto.randomUUID();
+      const targetId = crypto.randomUUID();
+      yield* sql`INSERT INTO posts (id,workspace_id,status,content,created_by_member_id,source)
+        SELECT ${postId},${workspaceId},'published','{"groups":[{"id":"group","isDefault":true,"segments":[]}]}',id,'app'
+        FROM workspace_members WHERE workspace_id=${workspaceId} AND user_id=${owner.user.id}`;
+      yield* sql`INSERT INTO post_targets(id,post_id,connection_id,group_id,status,platform_post_id,posted_at)
+        VALUES (${targetId},${postId},${connectionId},'group','published','confirmed',now())`;
+      expect((yield* load()).topPosts).toMatchObject([
+        { id: "confirmed", engagements: 0, receipt: { postId, targetId } },
+        { id: "missing", engagements: null, receipt: null },
+      ]);
+      yield* sql`UPDATE posts SET deleted_at=now() WHERE id=${postId}`;
+      expect((yield* load()).topPosts[0]?.receipt).toBeNull();
       expect(calls).toBe(2);
       yield* sql`UPDATE connections SET disconnected_at=now() WHERE id=${connectionId}`;
       yield* denied();

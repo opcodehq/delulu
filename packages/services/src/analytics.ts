@@ -325,6 +325,27 @@ export class AnalyticsService extends Context.Service<
             until: since,
           });
           const recentMedia = yield* loadRecentMedia({ ...input, revision });
+          // Keep local delivery identity out of the provider cache. A post may
+          // be deleted, superseded or delivered while the same metrics are warm.
+          const mediaIds = recentMedia.value.map((item) => item.id);
+          const receipts = mediaIds.length
+            ? yield* sql<{
+                platformPostId: string;
+                postId: string;
+                targetId: string;
+              }>`SELECT t.platform_post_id, min(t.post_id) AS post_id, min(t.id) AS target_id
+            FROM post_targets t JOIN posts p ON p.id=t.post_id
+            WHERE p.workspace_id=${input.workspaceId} AND p.deleted_at IS NULL
+              AND t.connection_id=${input.connectionId} AND t.superseded_at IS NULL
+              AND t.status='published' AND t.platform_post_id IN ${sql.in(mediaIds)}
+            GROUP BY t.platform_post_id HAVING count(*)=1`.pipe(Effect.orDie)
+            : [];
+          const byMedia = new Map(
+            receipts.map(({ platformPostId, postId, targetId }) => [
+              platformPostId,
+              { postId, targetId },
+            ])
+          );
           if ((yield* currentRevision)[0]?.revision !== revision) {
             return yield* new NotFoundError({
               message: "Connection changed while loading insights",
@@ -338,7 +359,10 @@ export class AnalyticsService extends Context.Service<
               current.value.totals,
               previous.value.totals
             ),
-            topPosts: recentMedia.value,
+            topPosts: recentMedia.value.map((item) => ({
+              ...item,
+              receipt: byMedia.get(item.id) ?? null,
+            })),
             stale: current.stale || previous.stale || recentMedia.stale,
             cachedAt: [
               current.cachedAt,

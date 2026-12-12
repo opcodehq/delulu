@@ -83,7 +83,14 @@ export const LiveInsights = Schema.Struct({
   current: InsightPeriod,
   previous: InsightPeriod,
   percentageChange: InsightTotals,
-  topPosts: Schema.Array(InsightMedia),
+  topPosts: Schema.Array(
+    Schema.Struct({
+      ...InsightMedia.fields,
+      receipt: Schema.NullOr(
+        Schema.Struct({ postId: Schema.String, targetId: Schema.String })
+      ),
+    })
+  ),
   stale: Schema.Boolean,
   cachedAt: Schema.String,
 });
