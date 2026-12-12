@@ -24,6 +24,8 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@atproto/jwk-jose": "0.3.0",
+    "@atproto/oauth-client": "0.11.0",
     "@delulu/core": "workspace:*",
     "@opennextjs/cloudflare": "1.6.0",
     "@xdevplatform/xdk": "0.6.6",

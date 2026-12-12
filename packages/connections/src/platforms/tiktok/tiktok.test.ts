@@ -572,6 +572,37 @@ describe("TikTok outcome classification", () => {
     });
   });
 
+  it.each([
+    { tiktokStatus: "INITIATED", tiktokPublishId: "" },
+    { tiktokStatus: "UNKNOWN", tiktokPublishId: "existing" },
+    {
+      tiktokStatus: "PUBLISH_COMPLETE",
+      tiktokPublishId: "existing",
+      tiktokPublicPostId: 42,
+    },
+  ])("never creates another post from malformed progress %j", async (providerState) => {
+    const post = vi
+      .spyOn(axios, "post")
+      .mockRejectedValue(new Error("unexpected request"));
+    await expect(publishVideo({ providerState })).rejects.toMatchObject({
+      code: "AMBIGUOUS_PUBLISH",
+    });
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("recovers an acknowledged TikTok result without another request", async () => {
+    const post = vi.spyOn(axios, "post");
+    const result = await publishVideo({
+      providerState: {
+        tiktokStatus: "PUBLISH_COMPLETE",
+        tiktokPublishId: "existing",
+        tiktokPublicPostId: "123",
+      },
+    });
+    expect(result.platformPostId).toBe("123");
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it("checkpoints a FAILED publish so a retry starts a new one instead of re-polling", async () => {
     const persistProviderState = vi.fn().mockResolvedValue(undefined);
     vi.spyOn(axios, "post")

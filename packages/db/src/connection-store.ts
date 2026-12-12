@@ -26,7 +26,8 @@ export const makePostgresConnectionStore = Effect.gen(function* () {
             profile_id AS "profileId",
             username,
             expires_at AS "expiresAt",
-            metadata->>'linkedinTargetType' AS "linkedinTargetType"
+            metadata->>'linkedinTargetType' AS "linkedinTargetType",
+            metadata->>'googleBusinessAccount' AS "googleBusinessAccount"
           FROM active_connections
           WHERE id = ${id}`;
         const row = rows[0];
@@ -60,6 +61,10 @@ export const makePostgresConnectionStore = Effect.gen(function* () {
               : row.linkedinTargetType === "member"
                 ? "member"
                 : undefined,
+          googleBusinessAccount:
+            typeof row.googleBusinessAccount === "string"
+              ? row.googleBusinessAccount
+              : undefined,
         } satisfies SocialProviderTokens;
       }).pipe(
         Effect.mapError((error) =>

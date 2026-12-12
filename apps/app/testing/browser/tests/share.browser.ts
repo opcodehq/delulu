@@ -35,6 +35,14 @@ test("guests see every channel and can leave named feedback", async ({
   const send = page.getByRole("button", { name: "Send feedback" });
   await page.getByLabel("Your feedback").fill("Add the date?");
   await expect(send).toBeDisabled();
+  const emojiName = "😀".repeat(60);
+  await page.getByLabel("Your name").fill(emojiName);
+  await expect(page.getByLabel("Your name")).toHaveValue(emojiName);
+  await page.getByLabel("Your feedback").fill("😀".repeat(2000));
+  await expect(send).toBeEnabled();
+  await page.getByLabel("Your feedback").fill("😀".repeat(2001));
+  await expect(send).toBeDisabled();
+  await page.getByLabel("Your feedback").fill("Add the date?");
   await page.getByLabel("Your name").fill("Alex");
   await send.click();
   const feedback = page.getByRole("complementary", { name: "Feedback" });

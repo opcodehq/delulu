@@ -1,6 +1,7 @@
 const PROVIDER_NAMES: Readonly<Record<string, string>> = {
   bluesky: "Bluesky",
   facebook: "Facebook",
+  google_business: "Google Business Profile",
   instagram: "Instagram",
   linkedin: "LinkedIn",
   pinterest: "Pinterest",

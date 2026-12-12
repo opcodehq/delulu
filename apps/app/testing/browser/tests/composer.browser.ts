@@ -41,6 +41,15 @@ test("composer explains what each channel needs before publishing", async ({
   await expect(page.getByRole("combobox", { name: "Visibility" })).toHaveText(
     "Public"
   );
+  const disclosure = page.getByRole("switch", {
+    name: "Altered or synthetic content",
+  });
+  await expect(disclosure).not.toBeChecked();
+  await disclosure.click();
+  await expect(disclosure).toBeChecked();
+  await page.keyboard.press("Escape");
+  await settings.getByRole("button", { name: "Swaraj Human options" }).click();
+  await expect(disclosure).toBeChecked();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("combobox", { name: "Visibility" })).toBeHidden();
   const sheet = page.getByRole("dialog", { name: "Post settings" });
@@ -108,6 +117,22 @@ test("media uploads declare their exact size and forward the single-write capabi
     "aria-pressed",
     "true"
   );
+  // Watch the entire transition. The outgoing preview can disappear
+  // before Playwright checks the completed upload.
+  const peakControls = await page.evaluateHandle(() => {
+    let peak = 0;
+    const observer = new MutationObserver(() => {
+      peak = Math.max(
+        peak,
+        document.querySelectorAll('button[aria-label="Remove media"]').length
+      );
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      return peak;
+    };
+  });
   const png = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jp1sAAAAASUVORK5CYII=",
     "base64"
@@ -140,6 +165,50 @@ test("media uploads declare their exact size and forward the single-write capabi
   expect(writes[1]!.size).toBe(png.byteLength);
   expect(writes[2]!.payload).toEqual([{ mediaId: "media_123456789012" }]);
   await expect(
+    page.locator('img[alt="Preview"][src^="data:image/png"]')
+  ).toHaveCount(1);
+  expect(await peakControls.evaluate((read) => read())).toBe(1);
+  await expect(
     page.getByRole("button", { name: "Remove media", exact: true })
   ).toBeVisible();
+});
+
+test("Facebook Page link validates credentials and survives reopening", async ({
+  page,
+}) => {
+  await page.goto("/post?accounts&facebook");
+  await chip(page, "Example Page").click();
+  const settings = await postSettings(page);
+  const options = settings.getByRole("button", {
+    name: "Example Page options",
+  });
+  await options.click();
+  const link = page.getByLabel("Page link", { exact: true });
+  await link.fill("https://user:pass@example.test");
+  await expect(
+    page.getByText("Enter an HTTP or HTTPS link without credentials.")
+  ).toBeVisible();
+  await link.fill("https://example.test/product");
+  await page.keyboard.press("Escape");
+  await options.click();
+  await expect(link).toHaveValue("https://example.test/product");
+});
+
+test("Instagram requires a single video for Reel controls", async ({
+  page,
+}) => {
+  await page.goto("/post?accounts");
+  await chip(page, "Swaraj").click();
+  const settings = await postSettings(page);
+  await settings.getByRole("button", { name: "Swaraj options" }).click();
+  const feed = page.getByRole("switch", { name: "Share Reel to feed" });
+  await expect(feed).toBeChecked();
+  await expect(feed).toBeDisabled();
+  const story = page.getByRole("switch", { name: "Publish as Story only" });
+  await story.click();
+  await expect(feed).not.toBeChecked();
+  await expect(story).toBeChecked();
+  await story.click();
+  await expect(feed).toBeChecked();
+  await expect(page.getByRole("switch", { name: "Trial Reel" })).toBeDisabled();
 });

@@ -230,6 +230,14 @@ export function VideoContentLayout({
                   Remove
                 </Button>
               </div>
+              {PLATFORM_MEDIA_RULES[socialType].allowsMultipleVideos && (
+                <MediaUploader
+                  orderId={orderId}
+                  socialId={socialId}
+                  socialType={socialType}
+                  variant="actions"
+                />
+              )}
             </div>
           ) : (
             <MediaUploader

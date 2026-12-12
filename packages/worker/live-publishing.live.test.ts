@@ -11,6 +11,7 @@ import {
   PostTargetId,
   TokenCipher,
 } from "@delulu/core";
+import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
 import {
   SocialPublishInputSchema,
   type SocialPublishInputType,
@@ -30,7 +31,7 @@ import { z } from "zod";
 import { publishTarget } from "./publish-target";
 import { resolveMediaUrls } from "./resolve-media-urls";
 
-const REQUIRED_CASES = [
+const DEFAULT_CASES = [
   "instagram-reel",
   "instagram-carousel",
   "instagram-single-image",
@@ -47,6 +48,11 @@ const REQUIRED_CASES = [
   "tiktok-video",
   "tiktok-photo-carousel",
 ] as const;
+const AVAILABLE_CASES = [
+  ...DEFAULT_CASES,
+  "instagram-story",
+  "instagram-mixed-carousel",
+] as const;
 const PDF_URL = /\.pdf(?:$|[?#])/i;
 const PPT_URL = /\.pptx?(?:$|[?#])/i;
 const PNG_URL = /\.png(?:$|[?#])/i;
@@ -60,7 +66,7 @@ const PublishablePlatform = z.enum([
   "TIKTOK",
 ]);
 const LiveCase = z.object({
-  name: z.enum(REQUIRED_CASES),
+  name: z.enum(AVAILABLE_CASES),
   platform: PublishablePlatform,
   connectionId: z.string().min(1),
   content: SocialPublishInputSchema,
@@ -79,17 +85,18 @@ const requiredEnv = (name: string): string => {
   return value;
 };
 
-const selectedCaseNames = (): (typeof REQUIRED_CASES)[number][] => {
+const selectedCaseNames = (): (typeof AVAILABLE_CASES)[number][] => {
   const configured = process.env.DELULU_LIVE_CASES;
   if (!configured) {
-    return [...REQUIRED_CASES];
+    return [...DEFAULT_CASES];
   }
   const names = configured
     .split(",")
     .map((name) => name.trim())
     .filter(Boolean);
   const unknown = names.filter(
-    (name) => !REQUIRED_CASES.includes(name as (typeof REQUIRED_CASES)[number])
+    (name) =>
+      !AVAILABLE_CASES.includes(name as (typeof AVAILABLE_CASES)[number])
   );
   if (unknown.length > 0) {
     throw new Error(`Unknown live publishing cases: ${unknown.join(", ")}`);
@@ -97,7 +104,7 @@ const selectedCaseNames = (): (typeof REQUIRED_CASES)[number][] => {
   if (names.length === 0) {
     throw new Error("DELULU_LIVE_CASES must select at least one case");
   }
-  return [...new Set(names)] as (typeof REQUIRED_CASES)[number][];
+  return [...new Set(names)] as (typeof AVAILABLE_CASES)[number][];
 };
 
 const mediaTypes = (entry: LiveCase) =>
@@ -119,6 +126,19 @@ const assertCaseShape = (entry: LiveCase): void => {
 
   const valid = (() => {
     switch (entry.name) {
+      case "instagram-story": {
+        const settings = entry.content.providerSettings;
+        return (
+          settings?.type === "INSTAGRAM" &&
+          settings.settings.shareToStory &&
+          !instagramStoryIssue(settings.settings, entry.content.content) &&
+          (exact("VIDEO", 1) || exact("IMAGE", 1))
+        );
+      }
+      case "instagram-mixed-carousel":
+        return (
+          segments === 1 && types.includes("IMAGE") && types.includes("VIDEO")
+        );
       case "instagram-reel":
       case "twitter-video":
       case "linkedin-video":
@@ -251,7 +271,7 @@ describe("live publishing manifest contract", () => {
       new URL("./live-publishing.manifest.example.json", import.meta.url)
     );
     expect(manifest.cases.map((entry) => entry.name).sort()).toEqual(
-      [...REQUIRED_CASES].sort()
+      [...AVAILABLE_CASES].sort()
     );
     for (const entry of manifest.cases) {
       expect(() => assertCaseShape(entry)).not.toThrow();
@@ -270,11 +290,15 @@ describe("live publishing case selection", () => {
     }
   });
 
-  it("runs the complete matrix when no subset is configured", () => {
+  it("keeps Stories and mixed carousels opt-in", () => {
     Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
-    expect(selectedCaseNames()).toEqual(REQUIRED_CASES);
+    expect(selectedCaseNames()).toEqual(DEFAULT_CASES);
   });
 
+  it("selects Stories without adding a feed post", () => {
+    process.env.DELULU_LIVE_CASES = "instagram-story";
+    expect(selectedCaseNames()).toEqual(["instagram-story"]);
+  });
   it("deduplicates an explicit subset without adding unselected platforms", () => {
     process.env.DELULU_LIVE_CASES = "linkedin-pdf,tiktok-video,linkedin-pdf";
     expect(selectedCaseNames()).toEqual(["linkedin-pdf", "tiktok-video"]);

@@ -219,14 +219,43 @@ export class AutomationKvService extends Context.Service<
     initial: Readonly<Record<string, string>> = {}
   ) => {
     const values = new Map(Object.entries(initial));
+    const expires = new Map<string, number>();
+    let nextExpiry = Number.POSITIVE_INFINITY;
+    const sweep = () => {
+      const now = Date.now();
+      if (now < nextExpiry) {
+        return;
+      }
+      nextExpiry = Number.POSITIVE_INFINITY;
+      for (const [key, expiry] of expires) {
+        if (expiry <= now) {
+          values.delete(key);
+          expires.delete(key);
+        } else {
+          nextExpiry = Math.min(nextExpiry, expiry);
+        }
+      }
+    };
     return Layer.succeed(
       AutomationKvNamespace,
       AutomationKvNamespace.of({
-        get: async (key) => values.get(key) ?? null,
-        put: async (key, value) => {
+        get: async (key) => {
+          sweep();
+          return values.get(key) ?? null;
+        },
+        put: async (key, value, options) => {
+          sweep();
+          if (options?.expirationTtl !== undefined) {
+            const expiry = Date.now() + 1000 * options.expirationTtl;
+            expires.set(key, expiry);
+            nextExpiry = Math.min(expiry, nextExpiry);
+          } else {
+            expires.delete(key);
+          }
           values.set(key, value);
         },
         delete: async (key) => {
+          expires.delete(key);
           values.delete(key);
         },
       })

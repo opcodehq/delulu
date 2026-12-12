@@ -6,14 +6,16 @@ export const facebookSettings: PlatformSettings = {
   requiresConfiguration: false,
   fields: [
     {
+      key: "destinationLink",
+      label: "Page link",
+      type: "text",
+      description: "Optional link for a message without media.",
+    },
+    {
       key: "privacy",
       label: "Audience",
       type: "select",
-      options: [
-        { value: "PUBLIC", label: "Public" },
-        { value: "FRIENDS", label: "Friends" },
-        { value: "ONLY_ME", label: "Only me" },
-      ],
+      options: [{ value: "PUBLIC", label: "Public" }],
     },
   ],
 };
