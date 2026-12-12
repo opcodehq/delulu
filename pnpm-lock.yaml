@@ -1673,6 +1673,8 @@ importers:
         specifier: 15.3.3
         version: 15.3.3(@babel/core@7.29.7)(@opentelemetry/api@1.9.1)(@playwright/test@1.63.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
 
+  packages/sdk: {}
+
   packages/services:
     dependencies:
       '@delulu/analytics':

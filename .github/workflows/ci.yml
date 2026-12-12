@@ -96,6 +96,8 @@ jobs:
       - run: pnpm test
       - name: Check browser connection bundle boundary
         run: pnpm exec tsx --test scripts/check-browser-connections.test.ts
+      - name: Verify the public SDK package outside the workspace
+        run: pnpm --filter @delulu/sdk test:package
 
   browser:
     needs: setup
