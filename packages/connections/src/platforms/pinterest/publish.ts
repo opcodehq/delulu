@@ -1,5 +1,4 @@
 import { pinterestSettingsSchema } from "@delulu/core/publishing/pinterest";
-import type { SocialPublishInputType } from "@delulu/core/publishing/post";
 import axios from "axios";
 import { Effect, Schema } from "effect";
 import {
@@ -12,30 +11,46 @@ import {
   publishRejected,
 } from "../../errors";
 import { ConnectionStore } from "../../services/connection-store";
-import type { PlatformPublisher, PostResult } from "../../types";
+import type {
+  PlatformPublisher,
+  PostResult,
+  PublishContext,
+} from "../../types";
 import { API_BASE, PROVIDER, TITLE_LIMIT } from "./constants";
+import { pinterestRules } from "./rules";
+import { preparePinterestVideo } from "./video";
 
 const PinResponse = Schema.Struct({
   id: Schema.String.check(Schema.isPattern(/^\d+$/)),
 });
 
 const publishContent = (
-  content: SocialPublishInputType,
+  ctx: PublishContext,
   accessToken: string,
   profileId: string
 ): Effect.Effect<PostResult, ConnectionError> =>
   Effect.gen(function* () {
+    const { content } = ctx;
     const segment = content.content[0];
+    const media = segment?.media[0];
     if (
       !segment ||
       content.content.length !== 1 ||
       segment.media.length !== 1 ||
-      segment.media[0]?.mediaType !== "IMAGE" ||
-      !segment.media[0].url
+      !pinterestRules.validate(segment).valid ||
+      !media?.url
     ) {
-      return yield* invalidMedia(PROVIDER, "Publish exactly one image per Pin");
+      return yield* invalidMedia(
+        PROVIDER,
+        "Provide one image or video with a valid Pin description"
+      );
     }
-    const image = segment.media[0];
+    if (
+      media.mediaType !== "VIDEO" &&
+      Object.keys(ctx.providerState ?? {}).length
+    ) {
+      return yield* ambiguousPublish(PROVIDER);
+    }
     const setting = content.providerSettings;
     const parsed = pinterestSettingsSchema.safeParse(
       setting?.type === "PINTEREST" && setting.socialProviderId === profileId
@@ -65,6 +80,25 @@ const publishContent = (
         }),
       catch: (error) => fromUnknownHttp(PROVIDER, error),
     });
+    const mediaSource =
+      media.mediaType === "VIDEO"
+        ? {
+            source_type: "video_id",
+            media_id: yield* preparePinterestVideo(
+              ctx,
+              parsed.data.boardId,
+              media.url,
+              accessToken
+            ),
+            ...(media.thumbnailBucketUrl
+              ? { cover_image_url: media.thumbnailBucketUrl }
+              : {
+                  cover_image_key_frame_time: Math.floor(
+                    media.thumbnailTimestamp ?? 0
+                  ),
+                }),
+          }
+        : { source_type: "image_url", url: media.url };
     const response = yield* Effect.tryPromise({
       try: () =>
         axios
@@ -81,8 +115,8 @@ const publishContent = (
               title:
                 segment.title || segment.text.slice(0, TITLE_LIMIT) || "Pin",
               description: segment.text,
-              ...(image.altText ? { alt_text: image.altText } : {}),
-              media_source: { source_type: "image_url", url: image.url },
+              ...(media.altText ? { alt_text: media.altText } : {}),
+              media_source: mediaSource,
             },
             {
               headers: {
@@ -119,10 +153,6 @@ export const pinterestPublisher: PlatformPublisher = {
       if (!profile?.accessToken) {
         return yield* profileNotFound(PROVIDER);
       }
-      return yield* publishContent(
-        ctx.content,
-        profile.accessToken,
-        profile._id
-      );
+      return yield* publishContent(ctx, profile.accessToken, profile._id);
     }),
 };
