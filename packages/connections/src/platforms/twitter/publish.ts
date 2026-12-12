@@ -1,8 +1,7 @@
-import {
-  getValidMediaUrls,
-  type MediaType,
-  type SocialPublishInputType,
-  type TwitterSettings,
+import type {
+  MediaType,
+  SocialPublishInputType,
+  TwitterSettings,
 } from "@delulu/core/publishing/post";
 import {
   parseTwitterPostId,
@@ -33,6 +32,7 @@ import type {
   PublishContext,
 } from "../../types";
 import { PROVIDER } from "./constants";
+import { twitterMediaErrors } from "./rules";
 
 const PARAGRAPH_BREAK = /\r?\n/;
 const POLL_MAX_ATTEMPTS = 30;
@@ -66,16 +66,15 @@ type MediaCategory = "tweet_image" | "tweet_gif" | "tweet_video";
 
 // ── MIME helpers (ported verbatim) ────────────────────────────────────────────
 
+const URL_SUFFIX = /[?#]/;
 const getMimeType = (url: string): string => {
-  const ext = url.split(".").pop()?.split("?")[0]?.toLowerCase();
+  const ext = url.split(URL_SUFFIX, 1)[0].split(".").pop()?.toLowerCase();
   const mimeMap: Record<string, string> = {
     jpg: "image/jpeg",
     jpeg: "image/jpeg",
     png: "image/png",
     gif: "image/gif",
     webp: "image/webp",
-    bmp: "image/bmp",
-    tiff: "image/tiff",
     mp4: "video/mp4",
     mov: "video/quicktime",
     webm: "video/webm",
@@ -249,15 +248,38 @@ const waitForProcessing = (
   });
 
 const uploadMediaToTwitter = (
-  fileUrl: string,
-  client: Client
+  item: MediaType,
+  client: Client,
+  count: number
 ): Effect.Effect<string, ConnectionError> =>
   Effect.gen(function* () {
-    const { size } = yield* Effect.tryPromise({
+    const fileUrl = item.url;
+    if (!fileUrl) {
+      return yield* invalidMedia(PROVIDER, "Missing media URL");
+    }
+    const { size, mimeType: declared } = yield* Effect.tryPromise({
       try: () => inspectMedia(fileUrl),
       catch: (e) => fromUnknownHttp(PROVIDER, e),
     });
-    const mimeType = getMimeType(fileUrl);
+    const type = declared.split(";")[0].trim().toLowerCase();
+    const mimeType =
+      type === "application/octet-stream" ? getMimeType(fileUrl) : type;
+    if (mimeType === "image/gif" && count !== 1) {
+      return yield* invalidMedia(PROVIDER, "GIFs must be uploaded alone");
+    }
+    const video = item.mediaType === "VIDEO";
+    if (
+      !(
+        video
+          ? ["video/mp4", "video/webm", "video/quicktime"]
+          : ["image/jpeg", "image/png", "image/gif", "image/webp"]
+      ).includes(mimeType)
+    ) {
+      return yield* invalidMedia(
+        PROVIDER,
+        "Unsupported or mismatched X media type"
+      );
+    }
     const mediaCategory = getMediaCategory(mimeType);
     const isSmallImage =
       mimeType.startsWith("image/") &&
@@ -294,14 +316,30 @@ const uploadTweetMedia = (
     return Effect.succeed([]);
   }
 
-  const validMediaUrls = getValidMediaUrls(media.slice(0, 4)).filter(
-    (item) => item.url
-  );
-
-  return Effect.all(
-    validMediaUrls.map((item) =>
-      uploadMediaToTwitter(item.url as string, client)
-    ),
+  return Effect.forEach(
+    media,
+    (item) =>
+      Effect.gen(function* () {
+        const id = yield* uploadMediaToTwitter(item, client, media.length);
+        const text = item.altText?.trim();
+        if (text) {
+          const result = yield* Effect.tryPromise({
+            try: () =>
+              client.media.createMetadata({
+                id,
+                metadata: { altText: { text } },
+              }),
+            catch: (error) => fromUnknownHttp(PROVIDER, error),
+          });
+          if (result.data?.id !== id || result.errors?.length) {
+            return yield* mediaProcessingError(
+              PROVIDER,
+              "X did not confirm the media description"
+            );
+          }
+        }
+        return id;
+      }),
     { concurrency: 1 }
   );
 };
@@ -505,6 +543,16 @@ const publishContent = Effect.fn("publishTwitterContent")(function* (
   const errors = validateTwitterContent(settings, content.content);
   if (errors.length) {
     return yield* publishRejected(PROVIDER, errors.join("; "));
+  }
+  for (const segment of content.content) {
+    const { media } = segment;
+    const issues = twitterMediaErrors(media);
+    if (issues.length || media.some((item) => !item.url?.trim())) {
+      return yield* invalidMedia(
+        PROVIDER,
+        issues.join(". ") || "Missing media URL"
+      );
+    }
   }
   if (settings.format === "article") {
     return yield* publishTwitterArticle(

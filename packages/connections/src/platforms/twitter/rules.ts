@@ -1,4 +1,3 @@
-import { getValidMediaUrls } from "@delulu/core/publishing/post";
 import type {
   PlatformRules,
   ValidateInput,
@@ -28,20 +27,36 @@ export const twitterRules: PlatformRules = {
       errors.push(`Tweet exceeds X's ${CHAR_LIMIT} character limit`);
     }
 
-    const valid = getValidMediaUrls(input.media);
-    const videos = valid.filter((m) => m.mediaType === "VIDEO");
-    const images = valid.filter((m) => m.mediaType === "IMAGE");
-
-    if (videos.length > 1) {
-      errors.push("X supports only one video per tweet");
-    }
-    if (videos.length > 0 && images.length > 0) {
-      errors.push("X does not support mixing videos and images");
-    }
-    if (images.length > MAX_IMAGES) {
-      errors.push(`X supports at most ${MAX_IMAGES} images per tweet`);
-    }
-
+    errors.push(...twitterMediaErrors(input.media));
     return { valid: errors.length === 0, errors };
   },
 };
+
+export function twitterMediaErrors(media: ValidateInput["media"]) {
+  const errors: string[] = [];
+  const videos = media.filter((m) => m.mediaType === "VIDEO");
+  const images = media.filter((m) => m.mediaType === "IMAGE");
+
+  if (media.some((item) => item.mediaType === "DOCUMENT")) {
+    errors.push("X posts cannot contain documents");
+  }
+  if (
+    media.length > 1 &&
+    media.some((item) =>
+      item.url?.split("?")[0]?.toLowerCase().endsWith(".gif")
+    )
+  ) {
+    errors.push("An animated GIF must be the only attachment on an X post");
+  }
+  if (videos.length > 1) {
+    errors.push("X supports only one video per tweet");
+  }
+  if (videos.length > 0 && images.length > 0) {
+    errors.push("X does not support mixing videos and images");
+  }
+  if (images.length > MAX_IMAGES) {
+    errors.push(`X supports at most ${MAX_IMAGES} images per tweet`);
+  }
+
+  return errors;
+}
