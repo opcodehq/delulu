@@ -58,7 +58,7 @@ const TEMPLATE_GRADIENTS: Record<string, string> = {
 };
 
 interface InstagramSettingsProps {
-  hasVideo: boolean;
+  isReel: boolean;
   providerId: string;
 }
 
@@ -85,7 +85,7 @@ function getPrimaryDmStep(steps: AutomationStep[]): SendDmStep | null {
 }
 
 export function InstagramSettingsDisplay({
-  hasVideo,
+  isReel,
   providerId,
 }: InstagramSettingsProps) {
   const { setProviderSettings, getProviderSettings, setAutomationConfig } =
@@ -208,7 +208,15 @@ export function InstagramSettingsDisplay({
     <div className="space-y-4">
       <h3 className="font-semibold">Instagram Settings</h3>
 
-      {/* Trial Reels */}
+      <div className="flex min-h-11 items-center justify-between">
+        <Label htmlFor="share-to-feed">Share Reel to feed</Label>
+        <Switch
+          checked={settings.shareToFeed}
+          disabled={!isReel}
+          id="share-to-feed"
+          onCheckedChange={(shareToFeed) => updateSettings({ shareToFeed })}
+        />
+      </div>
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <div className="space-y-1">
@@ -219,7 +227,7 @@ export function InstagramSettingsDisplay({
           </div>
           <Switch
             checked={settings.trialReels}
-            disabled={!hasVideo}
+            disabled={!isReel}
             id="trial-reels"
             onCheckedChange={(checked) =>
               updateSettings({ trialReels: checked })
@@ -227,13 +235,13 @@ export function InstagramSettingsDisplay({
           />
         </div>
 
-        {!hasVideo && (
+        {!isReel && (
           <p className="text-muted-foreground text-xs italic">
-            Trial reels are only available for video content.
+            Attach a single video to use Reel settings.
           </p>
         )}
 
-        {settings.trialReels && hasVideo && (
+        {settings.trialReels && isReel && (
           <div className="space-y-2">
             <Label>Graduation Strategy</Label>
             <Select

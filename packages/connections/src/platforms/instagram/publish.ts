@@ -1,7 +1,6 @@
-import {
-  getValidMediaUrls,
-  type ProviderSetting,
-  type SocialPublishInputType,
+import type {
+  ProviderSetting,
+  SocialPublishInputType,
 } from "@delulu/core/publishing/post";
 import axios from "axios";
 import { Duration, Effect } from "effect";
@@ -13,13 +12,19 @@ import {
   mediaProcessingTimeout,
   profileNotFound,
 } from "../../errors";
+import {
+  type Container,
+  postContainer,
+  REQUEST_TIMEOUT,
+} from "../../meta-container";
 import { ConnectionStore } from "../../services/connection-store";
 import type {
   PlatformPublisher,
   PostResult,
   PublishContext,
 } from "../../types";
-import { CAPTION_LIMIT, PROVIDER, PUBLISH_GRAPH_VERSION } from "./constants";
+import { PROVIDER, PUBLISH_GRAPH_VERSION } from "./constants";
+import { type InstagramMedia, validateInstagram } from "./rules";
 
 const POLL_MAX_ATTEMPTS = 60; // 10 minutes at 10s intervals
 const POLL_INTERVAL_MS = 10_000;
@@ -29,29 +34,23 @@ interface IgProfile {
   profileId: string;
   accessToken: string;
 }
-interface IgContainer {
-  id: string;
-}
 interface IgContainerStatus {
-  status_code: "IN_PROGRESS" | "FINISHED" | "ERROR";
+  status_code: "IN_PROGRESS" | "FINISHED" | "ERROR" | "EXPIRED";
   status?: string;
 }
 
 const base = (profileId: string) =>
   `https://graph.instagram.com/${PUBLISH_GRAPH_VERSION}/${profileId}`;
 
-const post = <T>(url: string): Effect.Effect<T, ConnectionError> =>
-  Effect.tryPromise({
-    try: () => axios.post(url).then((r) => r.data as T),
-    catch: (e) => fromUnknownHttp(PROVIDER, e),
-  });
-
 const get = <T>(
   url: string,
   params: Record<string, string>
 ): Effect.Effect<T, ConnectionError> =>
   Effect.tryPromise({
-    try: () => axios.get(url, { params }).then((r) => r.data as T),
+    try: () =>
+      axios
+        .get(url, { params, timeout: REQUEST_TIMEOUT })
+        .then((r) => r.data as T),
     catch: (e) => fromUnknownHttp(PROVIDER, e),
   });
 
@@ -76,101 +75,86 @@ const getProfile = (
 
 // ── Containers ───────────────────────────────────────────────────────────────
 
-const createSingleContainer = (
-  media: {
-    url: string;
-    mediaType: "IMAGE" | "VIDEO";
-    thumbnailBucketUrl?: string;
-    thumbnailTimestamp?: number;
-  },
-  profile: IgProfile,
-  caption: string,
-  providerSettings?: ProviderSetting
-): Effect.Effect<IgContainer, ConnectionError> => {
-  if (caption.length > CAPTION_LIMIT) {
-    return Effect.fail(
-      invalidMedia(
-        PROVIDER,
-        `Caption exceeds Instagram's ${CAPTION_LIMIT} character limit`
-      )
-    );
+const createContainer = (profile: IgProfile, params: URLSearchParams) =>
+  postContainer(PROVIDER, `${base(profile.profileId)}/media?${params}`);
+
+function setMedia(
+  params: URLSearchParams,
+  media: InstagramMedia,
+  carousel: boolean
+) {
+  if (media.mediaType === "IMAGE") {
+    params.set("image_url", media.url);
+    if (media.altText) {
+      params.set("alt_text", media.altText);
+    }
+  } else {
+    params.set("media_type", carousel ? "VIDEO" : "REELS");
+    params.set("video_url", media.url);
   }
-
-  const params = buildSingleContainerParams(
-    media,
-    profile.accessToken,
-    caption,
-    providerSettings
-  );
-
-  return post<IgContainer>(
-    `${base(profile.profileId)}/media?${params.toString()}`
-  );
-};
+}
 
 export function buildSingleContainerParams(
-  media: {
-    url: string;
-    mediaType: "IMAGE" | "VIDEO";
-    thumbnailBucketUrl?: string;
-    thumbnailTimestamp?: number;
-  },
+  media: InstagramMedia,
   accessToken: string,
   caption: string,
   providerSettings?: ProviderSetting
 ): URLSearchParams {
   const params = new URLSearchParams({ access_token: accessToken, caption });
 
+  setMedia(params, media, false);
   if (media.mediaType === "VIDEO") {
-    params.append("media_type", "REELS");
-    params.append("video_url", media.url);
-    params.append("share_to_feed", "true");
+    const settings =
+      providerSettings?.type === "INSTAGRAM"
+        ? providerSettings.settings
+        : undefined;
+    params.set("share_to_feed", String(settings?.shareToFeed ?? true));
     if (media.thumbnailBucketUrl?.startsWith("http")) {
       params.append("cover_url", media.thumbnailBucketUrl);
-    } else if (media.thumbnailTimestamp && media.thumbnailTimestamp > 0) {
+    } else if (
+      media.thumbnailTimestamp !== undefined &&
+      media.thumbnailTimestamp >= 0
+    ) {
       params.append(
         "thumb_offset",
         Math.floor(media.thumbnailTimestamp * 1000).toString()
       );
     }
-    if (
-      providerSettings?.type === "INSTAGRAM" &&
-      providerSettings.settings?.trialReels
-    ) {
+    if (settings?.trialReels) {
       params.append(
         "trial_params",
         JSON.stringify({
-          graduation_strategy:
-            providerSettings.settings.graduationStrategy || "MANUAL",
+          graduation_strategy: settings.graduationStrategy || "MANUAL",
         })
       );
     }
-  } else {
-    params.append("image_url", media.url);
   }
 
   return params;
 }
 
 const createCarouselContainer = (
-  imageUrls: string[],
+  items: InstagramMedia[],
   profile: IgProfile,
   caption: string
-): Effect.Effect<IgContainer, ConnectionError> =>
+): Effect.Effect<Container, ConnectionError> =>
   Effect.gen(function* () {
-    // Create carousel items in parallel, then the parent container.
-    const childIds = yield* Effect.all(
-      imageUrls.map((url) => {
-        const itemParams = new URLSearchParams({
-          image_url: url,
-          is_carousel_item: "true",
-          access_token: profile.accessToken,
-        });
-        return post<IgContainer>(
-          `${base(profile.profileId)}/media?${itemParams.toString()}`
-        ).pipe(Effect.map((c) => c.id));
-      }),
-      { concurrency: "unbounded" }
+    const childIds = yield* Effect.forEach(
+      items,
+      (item) =>
+        Effect.gen(function* () {
+          const params = new URLSearchParams({
+            access_token: profile.accessToken,
+            is_carousel_item: "true",
+          });
+          setMedia(params, item, true);
+          const child = yield* createContainer(profile, params);
+          if (item.mediaType === "VIDEO") {
+            yield* waitForProcessing(child.id, profile.accessToken);
+          }
+          return child.id;
+        }),
+      { concurrency: 4 }
     );
 
     const carouselParams = new URLSearchParams({
@@ -179,9 +163,7 @@ const createCarouselContainer = (
       caption,
       access_token: profile.accessToken,
     });
-    return yield* post<IgContainer>(
-      `${base(profile.profileId)}/media?${carouselParams.toString()}`
-    );
+    return yield* createContainer(profile, carouselParams);
   });
 
 // ── Processing / publish ─────────────────────────────────────────────────────
@@ -202,7 +184,7 @@ const waitForProcessing = (
     if (status.status_code === "FINISHED") {
       return;
     }
-    if (status.status_code === "ERROR") {
+    if (status.status_code === "ERROR" || status.status_code === "EXPIRED") {
       return yield* Effect.fail(
         mediaProcessingError(PROVIDER, status.status ?? "unknown error")
       );
@@ -219,8 +201,10 @@ const publishContainer = (
     creation_id: containerId,
     access_token: profile.accessToken,
   });
-  return post<{ id: string }>(
-    `${base(profile.profileId)}/media_publish?${params.toString()}`
+  return postContainer(
+    PROVIDER,
+    `${base(profile.profileId)}/media_publish?${params.toString()}`,
+    true
   );
 };
 
@@ -231,7 +215,7 @@ const getPermalink = (
   get<{ permalink: string }>(
     `https://graph.instagram.com/${PUBLISH_GRAPH_VERSION}/${mediaId}`,
     { fields: "id,permalink", access_token: accessToken }
-  ).pipe(Effect.map((r) => r.permalink));
+  ).pipe(Effect.map((r) => r?.permalink ?? ""));
 
 // ── Orchestration ────────────────────────────────────────────────────────────
 
@@ -247,67 +231,34 @@ const publishContent = (
       );
     }
 
-    const valid = getValidMediaUrls(firstContent.media);
-    if (valid.length === 0) {
-      return yield* Effect.fail(
-        invalidMedia(PROVIDER, "Instagram requires at least one image or video")
-      );
+    const { items, errors } = validateInstagram(firstContent);
+    if (errors.length) {
+      return yield* Effect.fail(invalidMedia(PROVIDER, errors.join(". ")));
     }
-
-    const videos = valid.filter((m) => m.mediaType === "VIDEO" && m.url);
-    const images = valid.filter((m) => m.mediaType === "IMAGE" && m.url);
-
-    if (videos.length > 1) {
-      return yield* Effect.fail(
-        invalidMedia(PROVIDER, "Instagram supports only one video per post")
-      );
-    }
-    if (videos.length > 0 && images.length > 0) {
-      return yield* Effect.fail(
-        invalidMedia(
-          PROVIDER,
-          "Instagram does not support mixing videos and images"
+    const container = yield* items.length === 1
+      ? createContainer(
+          profile,
+          buildSingleContainerParams(
+            items[0],
+            profile.accessToken,
+            firstContent.text,
+            content.providerSettings
+          )
         )
-      );
-    }
-
-    let container: IgContainer;
-    if (videos.length === 1) {
-      const v = videos[0];
-      container = yield* createSingleContainer(
-        {
-          url: v.url as string,
-          mediaType: "VIDEO",
-          thumbnailBucketUrl: v.thumbnailBucketUrl,
-          thumbnailTimestamp: v.thumbnailTimestamp,
-        },
-        profile,
-        firstContent.text,
-        content.providerSettings
-      );
-    } else if (images.length === 1) {
-      container = yield* createSingleContainer(
-        { url: images[0].url as string, mediaType: "IMAGE" },
-        profile,
-        firstContent.text
-      );
-    } else {
-      container = yield* createCarouselContainer(
-        images.map((m) => m.url as string),
-        profile,
-        firstContent.text
-      );
-    }
+      : createCarouselContainer(items, profile, firstContent.text);
 
     yield* waitForProcessing(container.id, profile.accessToken);
     const published = yield* publishContainer(container.id, profile);
-    const permalink = yield* getPermalink(published.id, profile.accessToken);
+    const permalink = yield* getPermalink(
+      published.id,
+      profile.accessToken
+    ).pipe(Effect.option);
 
     return {
       platformPostId: published.id,
       postId: content.postId,
       platformId: profile.id,
-      platformPostUrl: permalink,
+      platformPostUrl: permalink._tag === "Some" ? permalink.value : "",
       postedAt: new Date(),
     } satisfies PostResult;
   });

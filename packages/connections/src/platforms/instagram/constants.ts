@@ -17,4 +17,4 @@ export const WEBHOOK_VERSION = "v24.0";
 
 export const PROVIDER = "Instagram";
 export const CAPTION_LIMIT = 2200;
-export const MAX_CAROUSEL_IMAGES = 10;
+export const MAX_CAROUSEL_ITEMS = 20;

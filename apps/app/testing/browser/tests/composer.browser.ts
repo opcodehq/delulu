@@ -143,3 +143,16 @@ test("media uploads declare their exact size and forward the single-write capabi
     page.getByRole("button", { name: "Remove media", exact: true })
   ).toBeVisible();
 });
+
+test("Instagram requires a single video for Reel controls", async ({
+  page,
+}) => {
+  await page.goto("/post?accounts");
+  await chip(page, "Swaraj").click();
+  const settings = await postSettings(page);
+  await settings.getByRole("button", { name: "Swaraj options" }).click();
+  const feed = page.getByRole("switch", { name: "Share Reel to feed" });
+  await expect(feed).toBeChecked();
+  await expect(feed).toBeDisabled();
+  await expect(page.getByRole("switch", { name: "Trial Reel" })).toBeDisabled();
+});

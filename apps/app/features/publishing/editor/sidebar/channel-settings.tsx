@@ -13,7 +13,7 @@ import {
 } from "@/features/publishing/store";
 
 const SETTINGS_SUMMARY: Partial<Record<string, string>> = {
-  INSTAGRAM: "Trial Reel, comment automation",
+  INSTAGRAM: "Feed sharing, Trial Reel, comment automation",
   TIKTOK: "Privacy, interactions, content disclosure",
   YOUTUBE: "Visibility, made for kids",
   PINTEREST: "Board, section, destination link",

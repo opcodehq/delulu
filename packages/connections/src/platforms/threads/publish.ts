@@ -7,13 +7,18 @@ import { Duration, Effect } from "effect";
 import {
   ambiguousPublish,
   type ConnectionError,
-  fromUnknownCreate,
   fromUnknownHttp,
   invalidMedia,
   mediaProcessingTimeout,
   profileNotFound,
   publishRejected,
 } from "../../errors";
+import {
+  type Container,
+  isSegmentId,
+  postContainer,
+  REQUEST_TIMEOUT,
+} from "../../meta-container";
 import { publishSegments } from "../../segment-checkpoints";
 import { ConnectionStore } from "../../services/connection-store";
 import type {
@@ -24,7 +29,6 @@ import type {
 import { GRAPH_VERSION, PROVIDER } from "./constants";
 import { threadsRules } from "./rules";
 
-const REQUEST_TIMEOUT = 30_000;
 const POLL_MAX_ATTEMPTS = 30;
 const POLL_INTERVAL_MS = 3000;
 const urlRegex =
@@ -35,41 +39,12 @@ interface ThreadsProfile {
   profileId: string;
   accessToken: string;
 }
-interface Container {
-  id: string;
-}
 
 const base = (profileId: string) =>
   `https://graph.threads.net/${GRAPH_VERSION}/${profileId}`;
 
-const isSegmentId = (id: unknown): id is string =>
-  typeof id === "string" && id.trim().length > 0;
-
-const post = (
-  url: string,
-  publishing = false
-): Effect.Effect<Container, ConnectionError> =>
-  Effect.tryPromise({
-    try: () =>
-      axios
-        .post<Container>(url, undefined, { timeout: REQUEST_TIMEOUT })
-        .then((r) => r.data),
-    catch: (e) =>
-      publishing
-        ? fromUnknownCreate(PROVIDER, e)
-        : fromUnknownHttp(PROVIDER, e),
-  }).pipe(
-    Effect.flatMap((result) => {
-      if (isSegmentId(result?.id)) {
-        return Effect.succeed(result);
-      }
-      return Effect.fail(
-        publishing
-          ? ambiguousPublish(PROVIDER)
-          : publishRejected(PROVIDER, "Missing container ID")
-      );
-    })
-  );
+const post = (url: string, publishing = false) =>
+  postContainer(PROVIDER, url, publishing);
 
 const getProfile = (
   socialProviderId: string
