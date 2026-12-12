@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { PgMigrator } from "@effect/sql-pg";
 import { Effect } from "effect";
-import { Migrator } from "effect/sql";
+import { Migrator, SqlClient } from "effect/sql";
 import { executeSqlScript } from "./sql-script";
 
 export const migrationsDirectory = resolve(
@@ -50,12 +50,44 @@ export const runMigrations = (options: {
 }) =>
   Effect.gen(function* () {
     const migrations = yield* options.loader ?? sqlMigrationLoader;
+    const names = new Map<number, string>();
+    for (const [id, name] of migrations) {
+      if (names.has(id)) {
+        return yield* new Migrator.MigrationError({
+          kind: "Duplicates",
+          message: "Found duplicate migration IDs",
+        });
+      }
+      names.set(id, name);
+    }
     const applied: Array<readonly [id: number, name: string]> = [];
     for (const [id] of migrations) {
       const step = yield* PgMigrator.run({
-        loader: Effect.succeed(
-          migrations.filter(([candidate]) => candidate <= id)
-        ),
+        // PgMigrator evaluates this loader after acquiring its journal lock.
+        loader: Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const rows = yield* sql<{ migration_id: number; name: string }>`
+            SELECT migration_id, name FROM ${sql(options.table)}`.withoutTransform.pipe(
+            Effect.mapError(
+              (cause) =>
+                new Migrator.MigrationError({
+                  kind: "Failed",
+                  cause,
+                  message: "Unable to validate applied migration names",
+                })
+            )
+          );
+          for (const row of rows) {
+            const expected = names.get(row.migration_id);
+            if (expected !== undefined && expected !== row.name) {
+              return yield* new Migrator.MigrationError({
+                kind: "BadState",
+                message: `Applied migration ${row.migration_id} is named "${row.name}"; loaded name is "${expected}"`,
+              });
+            }
+          }
+          return migrations.filter(([candidate]) => candidate <= id);
+        }),
         table: options.table,
       });
       applied.push(...step);
