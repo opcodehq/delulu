@@ -61,6 +61,16 @@ test("authors structured blocks, saves and explicitly selects a saved revision",
   await page
     .getByLabel("WordPress status", { exact: true })
     .selectOption("publish");
+  await page.getByText("WordPress post details", { exact: true }).click();
+  await page.getByLabel("Author ID", { exact: true }).fill("8");
+  await page.getByLabel("Featured media ID", { exact: true }).fill("91");
+  await page
+    .getByLabel("Category IDs, separated by commas", { exact: true })
+    .fill("4, 7");
+  await page
+    .getByLabel("Tag IDs, separated by commas", { exact: true })
+    .fill("9");
+  await page.getByLabel("Post slug", { exact: true }).fill("launch");
   await page
     .getByRole("button", { name: "Send selected revision", exact: true })
     .click();
@@ -104,7 +114,14 @@ test("authors structured blocks, saves and explicitly selects a saved revision",
       expectedVersion: 1,
       connectionId: "cms_north",
       operation: "create",
-      options: { status: "publish" },
+      options: {
+        status: "publish",
+        authorId: 8,
+        featuredMediaId: 91,
+        categories: [4, 7],
+        tags: [9],
+        slug: "launch",
+      },
     },
   });
   expect(

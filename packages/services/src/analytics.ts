@@ -193,7 +193,7 @@ export class AnalyticsService extends Context.Service<
       });
 
       const loadPeriod = Effect.fn("AnalyticsService.loadPeriod")(function* (
-        request: InsightPeriodRequest
+        request: InsightPeriodRequest & { readonly revision: string }
       ) {
         const key = insightPeriodCacheKey(request);
         const cachedRaw = yield* cache
@@ -228,7 +228,7 @@ export class AnalyticsService extends Context.Service<
             .pipe(Effect.ignore);
           return { ...next, stale: false };
         }
-        if (cached) {
+        if (cached && fetched.failure.retryable) {
           return { ...cached, stale: true };
         }
         return yield* fetched.failure;
@@ -236,6 +236,7 @@ export class AnalyticsService extends Context.Service<
 
       const loadRecentMedia = Effect.fn("AnalyticsService.loadRecentMedia")(
         function* (request: {
+          readonly revision: string;
           readonly workspaceId: string;
           readonly connectionId: string;
         }) {
@@ -264,7 +265,10 @@ export class AnalyticsService extends Context.Service<
           if (fetched._tag === "Success") {
             const next = {
               value: [...fetched.success]
-                .sort((left, right) => right.engagements - left.engagements)
+                .sort(
+                  (left, right) =>
+                    (right.engagements ?? -1) - (left.engagements ?? -1)
+                )
                 .slice(0, 10),
               cachedAt: DateTime.formatIso(now),
             };
@@ -273,7 +277,7 @@ export class AnalyticsService extends Context.Service<
               .pipe(Effect.ignore);
             return { ...next, stale: false };
           }
-          if (cached) {
+          if (cached && fetched.failure.retryable) {
             return { ...cached, stale: true };
           }
           return yield* fetched.failure;
@@ -286,11 +290,16 @@ export class AnalyticsService extends Context.Service<
           readonly connectionId: string;
           readonly windowDays: number;
         }) {
-          const owned = yield* sql<{ exists: boolean }>`SELECT EXISTS(
-          SELECT 1 FROM connections WHERE id = ${input.connectionId}
-            AND workspace_id = ${input.workspaceId}
-        ) AS exists`.pipe(Effect.orDie);
-          if (!owned[0]?.exists) {
+          // A disconnect, transfer or credential change invalidates all cached provider data.
+          const currentRevision = sql<{
+            revision: string;
+          }>`SELECT xmin::text AS revision FROM connections
+            WHERE id=${input.connectionId} AND workspace_id=${input.workspaceId}
+            AND disconnected_at IS NULL AND (expires_at IS NULL OR expires_at>now())`.pipe(
+            Effect.orDie
+          );
+          const revision = (yield* currentRevision)[0]?.revision;
+          if (!revision) {
             return yield* new NotFoundError({
               message: "Connection not found",
               resource: "connection",
@@ -303,13 +312,46 @@ export class AnalyticsService extends Context.Service<
           const previousSince = DateTime.formatIsoDateUtc(
             DateTime.subtract(sinceDate, { days: input.windowDays })
           );
-          const current = yield* loadPeriod({ ...input, since, until });
+          const current = yield* loadPeriod({
+            ...input,
+            revision,
+            since,
+            until,
+          });
           const previous = yield* loadPeriod({
             ...input,
+            revision,
             since: previousSince,
             until: since,
           });
-          const recentMedia = yield* loadRecentMedia(input);
+          const recentMedia = yield* loadRecentMedia({ ...input, revision });
+          // Keep local delivery identity out of the provider cache. A post may
+          // be deleted, superseded or delivered while the same metrics are warm.
+          const mediaIds = recentMedia.value.map((item) => item.id);
+          const receipts = mediaIds.length
+            ? yield* sql<{
+                platformPostId: string;
+                postId: string;
+                targetId: string;
+              }>`SELECT t.platform_post_id, min(t.post_id) AS post_id, min(t.id) AS target_id
+            FROM post_targets t JOIN posts p ON p.id=t.post_id
+            WHERE p.workspace_id=${input.workspaceId} AND p.deleted_at IS NULL
+              AND t.connection_id=${input.connectionId} AND t.superseded_at IS NULL
+              AND t.status='published' AND t.platform_post_id IN ${sql.in(mediaIds)}
+            GROUP BY t.platform_post_id HAVING count(*)=1`.pipe(Effect.orDie)
+            : [];
+          const byMedia = new Map(
+            receipts.map(({ platformPostId, postId, targetId }) => [
+              platformPostId,
+              { postId, targetId },
+            ])
+          );
+          if ((yield* currentRevision)[0]?.revision !== revision) {
+            return yield* new NotFoundError({
+              message: "Connection changed while loading insights",
+              resource: "connection",
+            });
+          }
           return {
             current: current.value,
             previous: previous.value,
@@ -317,7 +359,10 @@ export class AnalyticsService extends Context.Service<
               current.value.totals,
               previous.value.totals
             ),
-            topPosts: recentMedia.value,
+            topPosts: recentMedia.value.map((item) => ({
+              ...item,
+              receipt: byMedia.get(item.id) ?? null,
+            })),
             stale: current.stale || previous.stale || recentMedia.stale,
             cachedAt: [
               current.cachedAt,

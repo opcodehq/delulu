@@ -11,6 +11,7 @@ const xdk = vi.hoisted(() => ({
   configs: [] as Record<string, unknown>[],
   create: vi.fn(),
   upload: vi.fn(),
+  createMetadata: vi.fn(),
   initializeUpload: vi.fn(),
   appendUpload: vi.fn(),
   finalizeUpload: vi.fn(),
@@ -28,6 +29,7 @@ vi.mock("@xdevplatform/xdk", () => ({
     };
     readonly media = {
       upload: xdk.upload,
+      createMetadata: xdk.createMetadata,
       initializeUpload: xdk.initializeUpload,
       appendUpload: xdk.appendUpload,
       finalizeUpload: xdk.finalizeUpload,
@@ -49,6 +51,7 @@ afterEach(() => {
   xdk.articleCreateDraft.mockReset();
   xdk.articlePublish.mockReset();
   xdk.upload.mockReset();
+  xdk.createMetadata.mockReset();
   xdk.initializeUpload.mockReset();
   xdk.appendUpload.mockReset();
   xdk.finalizeUpload.mockReset();
@@ -282,6 +285,7 @@ describe("X publishing formats", () => {
 
   it("publishes a single post with multiple images", async () => {
     mockMedia("image");
+    xdk.createMetadata.mockResolvedValueOnce({ data: { id: "media-2" } });
     xdk.upload
       .mockResolvedValueOnce({ data: { id: "media-1" } })
       .mockResolvedValueOnce({ data: { id: "media-2" } });
@@ -302,7 +306,11 @@ describe("X publishing formats", () => {
                 tags: [],
                 media: [
                   { mediaType: "IMAGE", url: "https://media.test/1.jpg" },
-                  { mediaType: "IMAGE", url: "https://media.test/2.png" },
+                  {
+                    mediaType: "IMAGE",
+                    url: "https://media.test/2.png?signature=a.b",
+                    altText: "Green fern",
+                  },
                 ],
               },
             ],
@@ -312,6 +320,14 @@ describe("X publishing formats", () => {
     );
 
     expect(xdk.upload).toHaveBeenCalledTimes(2);
+    expect(xdk.createMetadata).toHaveBeenCalledOnce();
+    expect(xdk.createMetadata).toHaveBeenCalledWith({
+      id: "media-2",
+      metadata: { altText: { text: "Green fern" } },
+    });
+    expect(xdk.createMetadata.mock.invocationCallOrder[0]).toBeLessThan(
+      xdk.create.mock.invocationCallOrder[0]
+    );
     expect(xdk.create).toHaveBeenCalledWith({
       text: "Two images",
       media: { mediaIds: ["media-1", "media-2"] },
@@ -478,6 +494,69 @@ describe("X quotes and Articles", () => {
     Effect.runPromise(
       twitterPublisher.publish(ctx).pipe(Effect.provide(currentStore()))
     );
+  it("stops before posting if X returns another attachment ID for a description", async () => {
+    mockMedia("image");
+    xdk.upload.mockResolvedValue({ data: { id: "media-1" } });
+    xdk.createMetadata.mockResolvedValue({ data: { id: "other" } });
+    const input = content({ replyRestriction: "everyone" });
+    input.content[0].media.push({
+      mediaType: "IMAGE",
+      url: "https://media.test/a.jpg",
+      altText: "Description",
+    });
+    await expect(
+      publish({ content: input, socialProviderId: "connection_x" })
+    ).rejects.toMatchObject({ code: "MEDIA_PROCESSING_FAILED" });
+    expect(xdk.create).not.toHaveBeenCalled();
+  });
+
+  it("validates all thread attachments before sending the first post", async () => {
+    const input = content({ replyRestriction: "everyone" }, [
+      "first",
+      "second",
+    ]);
+    input.content[1].media = Array.from({ length: 5 }, () => ({
+      mediaType: "IMAGE" as const,
+      url: "https://media.test/a.jpg",
+    }));
+    await expect(
+      publish({ content: input, socialProviderId: "connection_x" })
+    ).rejects.toMatchObject({ code: "INVALID_MEDIA" });
+    expect(xdk.create).not.toHaveBeenCalled();
+    expect(xdk.upload).not.toHaveBeenCalled();
+  });
+
+  it("rejects a GIF combined with another attachment", async () => {
+    const input = content({ replyRestriction: "everyone" });
+    input.content[0].media.push(
+      { mediaType: "IMAGE", url: "https://media.test/a.gif?sig=x.y" },
+      { mediaType: "IMAGE", url: "https://media.test/b.png" }
+    );
+    await expect(
+      publish({ content: input, socialProviderId: "connection_x" })
+    ).rejects.toMatchObject({ code: "INVALID_MEDIA" });
+    expect(xdk.create).not.toHaveBeenCalled();
+  });
+  it("rejects an image URL returning a different media type", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response("data", {
+          headers: { "content-length": "4", "content-type": "video/mp4" },
+        })
+      )
+    );
+    const input = content({ replyRestriction: "everyone" });
+    input.content[0].media.push({
+      mediaType: "IMAGE",
+      url: "https://media.test/photo.jpg",
+    });
+    await expect(
+      publish({ content: input, socialProviderId: "connection_x" })
+    ).rejects.toMatchObject({ code: "INVALID_MEDIA" });
+    expect(xdk.upload).not.toHaveBeenCalled();
+    expect(xdk.create).not.toHaveBeenCalled();
+  });
   const article = {
     replyRestriction: "everyone" as const,
     format: "article" as const,

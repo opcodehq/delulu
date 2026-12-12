@@ -1,4 +1,5 @@
 import { UnauthorizedError } from "@delulu/contracts";
+import { MemberId, makeId, WorkspaceId } from "@delulu/core";
 import { makePostgresTypes } from "@delulu/db/postgres-types";
 import {
   SORTED_TEST_PRODUCT_ID,
@@ -7,15 +8,14 @@ import {
 import {
   ClerkAdminService,
   ClerkTokenVerifier,
-  ConnectionStateConfig,
-  ConnectionStateService,
+  ConnectionsService,
   deriveChallengeS256,
   RateLimiterService,
 } from "@delulu/services";
 import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Layer, Redacted } from "effect";
 import { SqlClient } from "effect/sql";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { buildWebHandler } from "../src/app";
 import { makeBaseLayer } from "../src/base-layer";
 
@@ -36,15 +36,7 @@ const TestPg = PgClient.layer({
   transformResultNames: EffectString.snakeToCamel,
   transformJson: true,
 });
-const ConnectionState = ConnectionStateService.layer.pipe(
-  Layer.provide(
-    Layer.succeed(
-      ConnectionStateConfig,
-      ConnectionStateConfig.of({ secret: "e2e-connection-state-secret" })
-    )
-  )
-);
-
+let base: ReturnType<typeof makeBaseLayer>;
 const toPem = (der: ArrayBuffer): string => {
   const bytes = new Uint8Array(der);
   let binary = "";
@@ -94,7 +86,7 @@ beforeAll(async () => {
       updateUserPublicMetadata: () => Effect.void,
     })
   );
-  const base = makeBaseLayer(
+  base = makeBaseLayer(
     {
       DATABASE_URL,
       JOBS: {
@@ -106,6 +98,7 @@ beforeAll(async () => {
       APP_BASE_URL: "http://localhost:3000",
       AS_SIGNING_KEY: toPem(pkcs8),
       AS_SIGNING_KID: "e2e-kid",
+      ENCRYPTION_SECRET: "e2e-encryption-secret",
       CONNECTION_STATE_SECRET: "e2e-connection-state-secret",
       META_APP_SECRET: "e2e-meta-secret",
       META_VERIFY_TOKEN: "e2e-meta-verify",
@@ -632,6 +625,7 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     };
     const sourceWorkspaceId = source.personalWorkspace?.id ?? "";
     const destinationWorkspaceId = destination.personalWorkspace?.id ?? "";
+    const profileId = crypto.randomUUID();
     const connectionId = `connection_${crypto.randomUUID()}`;
     expect(sourceWorkspaceId).toBeTruthy();
     expect(destinationWorkspaceId).toBeTruthy();
@@ -645,7 +639,7 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
             ${connectionId},
             ${sourceWorkspaceId},
             'INSTAGRAM',
-            ${`profile_${crypto.randomUUID()}`},
+            ${profileId},
             'opaque',
             'v1'
           )`;
@@ -653,14 +647,17 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     );
     const transferToken = await Effect.runPromise(
       Effect.gen(function* () {
-        const states = yield* ConnectionStateService;
-        return yield* states.mintTransfer({
-          connectionId,
-          sourceWorkspaceId,
-          destinationWorkspaceId,
-          principal: `u:${destination.user.id}`,
-        });
-      }).pipe(Effect.provide(ConnectionState))
+        const connections = yield* ConnectionsService;
+        const result = yield* connections.upsertFromOAuth(
+          destinationWorkspaceId as WorkspaceId,
+          { socialType: "INSTAGRAM", profileId, accessToken: "new-credential" },
+          `u:${destination.user.id}`
+        );
+        if (result.status !== "transfer_required" || !result.transferToken) {
+          throw new Error("Missing staged credentials");
+        }
+        return result.transferToken;
+      }).pipe(Effect.provide(base))
     );
 
     if (disconnected) {
@@ -836,6 +833,29 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     });
   });
 
+  it("requests Instagram automation access only when selected", async () => {
+    const token = `test-token:ig_${crypto.randomUUID()}`;
+    const memberships = await get("/v1/me/workspaces", token);
+    const { data } = (await memberships.json()) as {
+      data: { workspaceId: string }[];
+    };
+    const workspaceId = data[0].workspaceId;
+    const automationMint = await postJson(
+      `/v1/workspaces/${workspaceId}/connections/connect/instagram`,
+      { includeAutomations: true },
+      token
+    );
+    expect(automationMint.status).toBe(200);
+    const automationBody = (await automationMint.json()) as { url: string };
+    expect(
+      new URL(automationBody.url).searchParams.get("scope")?.split(",")
+    ).toEqual(
+      expect.arrayContaining([
+        "instagram_business_manage_comments",
+        "instagram_business_manage_messages",
+      ])
+    );
+  });
   it("serves the M2 workspace admin, API-key, media, and connection-mint contracts", async () => {
     const memberships = await get("/v1/me/workspaces", "dev-token");
     const membershipBody = (await memberships.json()) as {
@@ -857,6 +877,9 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     expect(mint.status).toBe(200);
     const mintBody = (await mint.json()) as { url: string };
     expect(mintBody.url).toContain("state=");
+    expect(new URL(mintBody.url).searchParams.get("scope")?.split(",")).toEqual(
+      ["instagram_business_basic", "instagram_business_content_publish"]
+    );
     expect(
       (
         await patchJson(
@@ -1032,6 +1055,30 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     expect(body.error.code).toBe("UnauthorizedError");
   });
 
+  it("serves public Bluesky metadata using only the configured API origin", async () => {
+    vi.stubEnv("BLUESKY_API_ORIGIN", "https://api.example.com");
+    try {
+      const result = await get("/oauth/bluesky-client.json");
+      expect(result.status).toBe(200);
+      expect(await result.json()).toMatchObject({
+        client_id: "https://api.example.com/oauth/bluesky-client.json",
+        redirect_uris: [
+          "https://api.example.com/v1/connections/callback/bluesky",
+        ],
+        dpop_bound_access_tokens: true,
+        token_endpoint_auth_method: "none",
+      });
+      const invalid = await get(
+        "/v1/connections/callback/bluesky?code=code&state=unknown&iss=https://bsky.social"
+      );
+      expect(invalid.headers.get("location")).toBe(
+        "http://localhost:3000/connection-result?error=invalid_state"
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("keeps social OAuth callbacks public but rejects unsigned state", async () => {
     const res = await get(
       "/v1/connections/callback/instagram?code=fake&state=unsigned"
@@ -1172,6 +1219,17 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
       workspaceId,
     });
 
+    const revoked = await postForm("/oauth/revoke", {
+      token: tokenBody.access_token,
+    });
+    expect(revoked.status).toBe(200);
+    expect(
+      await (
+        await postForm("/oauth/introspect", { token: tokenBody.access_token })
+      ).json()
+    ).toEqual({ active: false });
+    expect((await get("/v1/me", tokenBody.access_token)).status).toBe(401);
+
     const replay = await postForm("/oauth/token", {
       grant_type: "urn:ietf:params:oauth:grant-type:device_code",
       device_code: device.device_code,
@@ -1183,7 +1241,7 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     });
   });
 
-  it("runs the full OAuth code→token→refresh flow and accepts the AS token", async () => {
+  it("invalidates API access and introspection for both generations after refresh reuse", async () => {
     const verifier = "e2e-verifier-abcdefghijklmnopqrstuvwxyz";
     const challenge = await deriveChallengeS256(verifier);
     const redirectUri = "http://127.0.0.1:5555/callback";
@@ -1199,7 +1257,7 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
         resource: ISSUER,
         state: "xyz",
       },
-      "dev-token"
+      `test-token:oauth_${crypto.randomUUID()}`
     );
     expect(finalizeRes.status).toBe(200);
     const { redirect_to } = (await finalizeRes.json()) as {
@@ -1222,10 +1280,8 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     };
     expect(tokens.access_token).toBeTruthy();
 
-    // The AS-issued token authenticates through the middleware's oauth path.
-    // (Uses a fresh window so the earlier 429 test does not bleed in.)
     const meRes = await get("/v1/me", tokens.access_token);
-    expect([200, 429]).toContain(meRes.status);
+    expect(meRes.status).toBe(200);
 
     const refreshRes = await postForm("/oauth/token", {
       grant_type: "refresh_token",
@@ -1233,6 +1289,20 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
       client_id: "delulu-cli",
     });
     expect(refreshRes.status).toBe(200);
+
+    const rotated = (await refreshRes.json()) as { access_token: string };
+    const introspect = async (token: string) => {
+      const response = await postForm("/oauth/introspect", { token });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      return response.json();
+    };
+    expect(await introspect(rotated.access_token)).toMatchObject({
+      active: true,
+      scopes: ["posts:read"],
+      aud: ISSUER,
+    });
+    expect((await get("/v1/me", rotated.access_token)).status).toBe(200);
 
     // Reusing the now-rotated refresh token is rejected.
     const reuseRes = await postForm("/oauth/token", {
@@ -1243,10 +1313,48 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     expect(reuseRes.status).toBe(400);
     const reuseBody = (await reuseRes.json()) as { error: string };
     expect(reuseBody.error).toBe("invalid_grant");
+    for (const token of [tokens.access_token, rotated.access_token]) {
+      expect(await introspect(token)).toEqual({ active: false });
+      expect((await get("/v1/me", token)).status).toBe(401);
+    }
   });
 });
 
 describe("account API request admission", () => {
+  it("limits workspace discovery to the credential binding", async () => {
+    const session = `test-token:bound_${crypto.randomUUID()}`;
+    const { user } = (await (await get("/v1/me", session)).json()) as {
+      user: { id: string };
+    };
+    const workspaceId = makeId(WorkspaceId);
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO subscriptions(id,billing_owner_user_id,plan,status,provider_subscription_id,current_period_start,current_period_end)
+VALUES(${crypto.randomUUID()},${user.id},'ECHO','active',${crypto.randomUUID()},now(),now()+interval '1 month')`;
+        yield* sql`INSERT INTO workspaces(id,name,billing_owner_user_id) VALUES(${workspaceId},'Other workspace',${user.id})`;
+        yield* sql`INSERT INTO workspace_members(id,workspace_id,user_id,role) VALUES(${makeId(MemberId)},${workspaceId},${user.id},'owner')`;
+      }).pipe(Effect.provide(TestPg))
+    );
+    expect(
+      await (await get("/v1/me/workspaces", session)).json()
+    ).toMatchObject({ total: 2 });
+    const created = await postJson(
+      `/v1/workspaces/${workspaceId}/api-keys`,
+      { name: "Bound workspace", role: "owner", scopes: ["accounts:read"] },
+      session
+    );
+    expect(created.status).toBe(200);
+    const { token } = (await created.json()) as { token: string };
+    expect(await (await get("/v1/me/workspaces", token)).json()).toMatchObject({
+      data: [{ workspaceId }],
+      total: 1,
+      limit: 1,
+    });
+    expect(await (await get("/v1/me", token)).json()).toMatchObject({
+      personalWorkspace: null,
+    });
+  });
   it("admits one actual concurrent API request at the remaining monthly boundary", async () => {
     const sessionToken = `test-token:api-budget-${crypto.randomUUID()}`;
     const me = (await (await get("/v1/me", sessionToken)).json()) as {

@@ -519,6 +519,74 @@ export function PublicationOptionsFields({
           )}
         </select>
       </label>
+      {!("provider" in value) && (
+        <details className="space-y-3">
+          <summary className="cursor-pointer py-3 text-sm">
+            WordPress post details
+          </summary>
+          <p className="text-muted-foreground text-sm">
+            Use IDs from the selected WordPress site. Leave fields blank to keep
+            the site's defaults or existing values.
+          </p>
+          <label className="block space-y-1" htmlFor={prefix + "-wp-slug"}>
+            <span className="text-sm">Post slug</span>
+            <Input
+              id={prefix + "-wp-slug"}
+              maxLength={200}
+              onChange={(event) => update({ slug: event.target.value })}
+              value={value.slug ?? ""}
+            />
+          </label>
+          {(["authorId", "featuredMediaId"] as const).map((field) => (
+            <label
+              className="block space-y-1"
+              htmlFor={prefix + field}
+              key={field}
+            >
+              <span className="text-sm">
+                {field === "authorId" ? "Author ID" : "Featured media ID"}
+              </span>
+              <Input
+                defaultValue={value[field]}
+                id={prefix + field}
+                inputMode="numeric"
+                onChange={(event) =>
+                  update({
+                    [field]: event.target.value
+                      ? Number(event.target.value)
+                      : undefined,
+                  })
+                }
+                pattern="[1-9][0-9]{0,14}"
+              />
+            </label>
+          ))}
+          {(["categories", "tags"] as const).map((field) => (
+            <label
+              className="block space-y-1"
+              htmlFor={prefix + field}
+              key={field}
+            >
+              <span className="text-sm">
+                {field === "categories" ? "Category IDs" : "Tag IDs"}, separated
+                by commas
+              </span>
+              <Input
+                defaultValue={value[field]?.join(", ")}
+                id={prefix + field}
+                onChange={(event) =>
+                  update({
+                    [field]: event.target.value
+                      ? event.target.value.split(",").map(Number)
+                      : undefined,
+                  })
+                }
+                pattern="[1-9][0-9]{0,14}(, *[1-9][0-9]{0,14})*"
+              />
+            </label>
+          ))}
+        </details>
+      )}
       {tagged && (
         <label className="block space-y-1" htmlFor={`${prefix}-slug`}>
           <span className="text-sm">

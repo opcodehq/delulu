@@ -1,10 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { DeluluApiClient } from "../api-client.js";
-
-type ClientSource = DeluluApiClient | ((extra: unknown) => DeluluApiClient);
-const resolveClient = (client: ClientSource, extra: unknown) =>
-  typeof client === "function" ? client(extra) : client;
+import { type ClientSource, resolveClient } from "../tool-client.ts";
 
 export function registerMediaTools(server: McpServer, client: ClientSource) {
   server.tool(
@@ -18,7 +14,11 @@ export function registerMediaTools(server: McpServer, client: ClientSource) {
       idempotencyKey: z.string().optional(),
     },
     async (params, extra) => {
-      const result = await resolveClient(client, extra).importMedia(params);
+      const result = await resolveClient(
+        client,
+        extra,
+        "media:write"
+      ).importMedia(params);
       return {
         content: [
           { type: "text" as const, text: JSON.stringify(result, null, 2) },

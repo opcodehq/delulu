@@ -3,7 +3,7 @@ import { makePostgresTypes } from "@delulu/db/postgres-types";
 import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Layer, Redacted } from "effect";
 import { SqlClient } from "effect/sql";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   AutomationKvNamespace,
   AutomationKvService,
@@ -335,4 +335,178 @@ describe("connection transfer lifecycle", () => {
       }).pipe(Effect.provide(makeLayer()))
     );
   });
+});
+
+it("encrypts a verified Farcaster credential, reconnects in place and refuses cross-workspace replacement", async () => {
+  const signerUuid = crypto.randomUUID();
+  const fid = crypto.getRandomValues(new Uint32Array(1))[0]! || 1;
+  const credential = { apiKey: "secret-first", signerUuid };
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async () =>
+      Response.json({ signer_uuid: signerUuid, status: "approved", fid })
+    );
+  try {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const connections = yield* ConnectionsService;
+        const identity = yield* IdentityService;
+        const sql = yield* SqlClient.SqlClient;
+        const owner = (yield* identity.resolve({ sub: crypto.randomUUID() }))
+          .personalWorkspace!.id;
+        const other = (yield* identity.resolve({ sub: crypto.randomUUID() }))
+          .personalWorkspace!.id;
+        expect(yield* connections.connectFarcaster(owner, credential)).toEqual({
+          fid: String(fid),
+        });
+        yield* connections.connectFarcaster(owner, {
+          ...credential,
+          apiKey: "secret-second",
+        });
+        const read = sql`SELECT id,access_token FROM connections WHERE platform='FARCASTER' AND profile_id=${String(fid)}`;
+        const rows = yield* read;
+        expect(rows).toHaveLength(1);
+        expect(JSON.stringify(rows)).not.toContain("secret");
+        expect(JSON.stringify(rows)).not.toContain(signerUuid);
+        const result = yield* connections
+          .connectFarcaster(other, credential)
+          .pipe(Effect.result);
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "ConflictError" },
+        });
+        expect(yield* read).toEqual(rows);
+        const visible = yield* connections.list(owner, 10, 0);
+        expect(JSON.stringify(visible)).not.toContain(signerUuid);
+        expect(JSON.stringify(visible)).not.toContain("secret");
+      }).pipe(Effect.provide(makeLayer()))
+    );
+  } finally {
+    request.mockRestore();
+  }
+});
+
+it.each([
+  false,
+  true,
+])("matches a CLI reconnect and applies Instagram automation consent only after transfer (%s)", async (includeAutomations) => {
+  const request = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+    throw new Error("Unexpected request");
+  });
+  try {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const account = yield* seed;
+        const connections = yield* ConnectionsService;
+        const identity = yield* IdentityService;
+        const receiver = yield* identity.resolve({ sub: crypto.randomUUID() });
+        const destination = receiver.personalWorkspace!.id;
+        const auth = {
+          userId: receiver.user.id,
+          credential: "session" as const,
+          scopes: "full" as const,
+        };
+        const connect = (token: string) =>
+          Effect.gen(function* () {
+            request
+              .mockResolvedValueOnce(Response.json({ access_token: "short" }))
+              .mockResolvedValueOnce(
+                Response.json({ access_token: token, expires_in: 600 })
+              )
+              .mockResolvedValueOnce(
+                Response.json({
+                  user_id: account.profileId,
+                  username: "account",
+                })
+              );
+            if (token === "reconnected-token" && includeAutomations) {
+              request.mockResolvedValueOnce(Response.json({ success: true }));
+            }
+            const grant = yield* connections.mint(
+              destination,
+              "INSTAGRAM",
+              auth,
+              true,
+              "cli",
+              undefined,
+              includeAutomations
+            );
+            const state = new URL(grant.url).searchParams.get("state")!;
+            const { response: callback } = yield* connections.handleCallback({
+              platform: "instagram",
+              state,
+              code: "fixture",
+              error: null,
+              errorReason: null,
+            });
+            return { grant, callback };
+          });
+        const first = yield* connect("destination-token");
+        const transferToken = new URL(
+          first.callback.headers.get("location")!,
+          "https://app.example"
+        ).searchParams.get("transferToken");
+        expect(transferToken).toBeTruthy();
+        expect(request).toHaveBeenCalledTimes(3);
+        expect((yield* connections.list(destination, 10, 0)).total).toBe(0);
+        if (includeAutomations) {
+          request.mockResolvedValueOnce(Response.json({ success: true }));
+        }
+        const confirm = () =>
+          connections.confirmOAuthTransfer({
+            connectionId: account.connectionId,
+            destinationWorkspaceId: destination,
+            auth,
+            transferToken: transferToken!,
+          });
+        yield* confirm();
+        yield* confirm();
+        expect(request).toHaveBeenCalledTimes(includeAutomations ? 4 : 3);
+        if (includeAutomations) {
+          expect(String(request.mock.calls[3]![0])).toContain(
+            "/subscribed_apps"
+          );
+          expect(String(request.mock.calls[3]![0])).toContain(
+            "destination-token"
+          );
+        }
+        const current = () =>
+          connections
+            .list(destination, 10, 0)
+            .pipe(Effect.map((page) => page.data[0]!));
+        expect(first.grant.authorizationId).toBeTruthy();
+        expect((yield* current()).authorizationId).toBe(
+          first.grant.authorizationId
+        );
+        request.mockClear();
+        const second = yield* connect("reconnected-token");
+        expect(
+          (yield* connections.list(
+            destination,
+            1,
+            0,
+            first.grant.authorizationId
+          )).total
+        ).toBe(0);
+        expect(
+          (yield* connections.list(
+            destination,
+            1,
+            0,
+            second.grant.authorizationId
+          )).data[0]?.id
+        ).toBe(account.connectionId);
+        expect(second.grant.authorizationId).not.toBe(
+          first.grant.authorizationId
+        );
+        expect(yield* current()).toMatchObject({
+          id: account.connectionId,
+          authorizationId: second.grant.authorizationId,
+        });
+        expect(request).toHaveBeenCalledTimes(includeAutomations ? 4 : 3);
+      }).pipe(Effect.provide(makeLayer()))
+    );
+  } finally {
+    request.mockRestore();
+  }
 });

@@ -1,4 +1,8 @@
 import {
+  isLinkedInPage,
+  linkedInAudienceIssue,
+} from "@delulu/core/publishing/linkedin";
+import {
   getValidMediaUrls,
   type SocialPublishInputType,
 } from "@delulu/core/publishing/post";
@@ -587,15 +591,10 @@ const publishContent = (
         "Missing or invalid LinkedIn visibility"
       );
     }
-    const isOrg = profile.targetType === "organization";
-    if (
-      visibility === "CONNECTIONS" &&
-      (isOrg || profile.profileId.startsWith("urn:li:organization:"))
-    ) {
-      return yield* publishRejected(
-        PROVIDER,
-        "Connections-only posts require a LinkedIn member"
-      );
+    const isOrg = isLinkedInPage(profile.profileId, profile.targetType);
+    const issue = linkedInAudienceIssue(visibility, isOrg);
+    if (issue) {
+      return yield* publishRejected(PROVIDER, issue);
     }
     if (
       content.content.length !== 1 ||
@@ -638,7 +637,7 @@ const publishContent = (
         {
           assetUrn,
           type: "VIDEO",
-          title: video.altText || "Video",
+          title: firstContent.title?.trim() || video.altText?.trim() || "Video",
         },
       ];
     } else if (documentMedia.length > 0) {
@@ -655,7 +654,8 @@ const publishContent = (
         {
           assetUrn,
           type: "DOCUMENT",
-          title: doc.altText || "Document",
+          title:
+            firstContent.title?.trim() || doc.altText?.trim() || "Document",
         },
       ];
     } else if (imageMedia.length > 0) {

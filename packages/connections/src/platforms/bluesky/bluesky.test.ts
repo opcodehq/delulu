@@ -1,0 +1,282 @@
+import axios from "axios";
+import { Effect, Layer } from "effect";
+import { afterEach, expect, it, vi } from "vitest";
+import { ConnectionStore } from "../../services/connection-store";
+import type { PublishContext } from "../../types";
+import { blueskyPublisher } from "./publish";
+import { blueskyRules } from "./rules";
+
+const createRecord =
+  vi.fn<(url: string, body: unknown) => Promise<{ data: unknown }>>();
+vi.mock("./transport", () => ({
+  openSession: () =>
+    Effect.succeed({
+      async fetchHandler(url: string, init: RequestInit) {
+        if (url.endsWith(".uploadBlob")) {
+          return fetch(url, init);
+        }
+        const { data } = await createRecord(url, JSON.parse(String(init.body)));
+        return Response.json(data);
+      },
+    }),
+}));
+
+const did = "did:plc:abcdefghijklmnopqrstuvwx";
+const ref = (n: number) => ({
+  uri: `at://${did}/app.bsky.feed.post/key${n}`,
+  cid: `cid${n}`,
+});
+const store = Layer.succeed(
+  ConnectionStore,
+  ConnectionStore.of({
+    getSocialProviderWithDecryptedTokens: () =>
+      Effect.succeed({
+        _id: "bsky",
+        profileId: did,
+        socialType: "BLUESKY",
+        username: "writer.bsky.social",
+        accessToken: "access",
+        refreshToken: "refresh",
+      }),
+    updateSocialProvider: () => Effect.void,
+  })
+);
+const context = (...texts: string[]): PublishContext => ({
+  socialProviderId: "bsky",
+  content: {
+    socialProviderId: "bsky",
+    postId: "post",
+    content: texts.map((text, order) => ({
+      order,
+      name: "Post",
+      text,
+      tags: [],
+      media: [],
+    })),
+  },
+  persistProviderState: vi.fn().mockResolvedValue(undefined),
+});
+const run = (ctx: PublishContext) =>
+  Effect.runPromise(blueskyPublisher.publish(ctx).pipe(Effect.provide(store)));
+afterEach(() => {
+  createRecord.mockReset();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+it("keeps the first root and the immediately preceding parent after a restart", async () => {
+  const ctx = context("one", "two", "three");
+  ctx.providerState = { blueskyReceipts: [ref(1), ref(2)] };
+  const create = createRecord.mockResolvedValue({ data: ref(3) });
+  expect(await run(ctx)).toMatchObject({
+    platformPostId: ref(1).uri,
+    platformPostUrl: `https://bsky.app/profile/${did}/post/key1`,
+  });
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(create.mock.calls[0][1]).toMatchObject({
+    record: { text: "three", reply: { root: ref(1), parent: ref(2) } },
+  });
+  expect(ctx.persistProviderState).toHaveBeenLastCalledWith({
+    blueskyReceipts: [ref(1), ref(2), ref(3)],
+  });
+});
+it("never repeats a create after a lost response", async () => {
+  const ctx = context("one", "two");
+  ctx.persistProviderState = async (state) => {
+    ctx.providerState = state;
+  };
+  const create = createRecord
+    .mockResolvedValueOnce({ data: ref(1) })
+    .mockRejectedValue(new Error("offline"));
+  await expect(run(ctx)).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+  expect(ctx.providerState).toMatchObject({
+    blueskyCreating: true,
+    blueskyReceipts: [ref(1)],
+  });
+  await expect(run(ctx)).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+  expect(create).toHaveBeenCalledTimes(2);
+});
+it("resolves mentions once and counts UTF-8 offsets without overlapping emails or links", async () => {
+  const ctx = context(
+    "🌱 @alice.example @alice.example help@example.org https://example.com/@alice.example."
+  );
+  const resolve = vi.spyOn(axios, "get").mockResolvedValue({ data: { did } });
+  const post = createRecord.mockResolvedValue({ data: ref(1) });
+  await run(ctx);
+  expect(resolve).toHaveBeenCalledTimes(1);
+  const record = (post.mock.calls[0][1] as { record: { facets: unknown[] } })
+    .record;
+  expect(record.facets).toHaveLength(3);
+  expect(record.facets[0]).toMatchObject({
+    index: { byteStart: 5, byteEnd: 19 },
+    features: [{ did }],
+  });
+  expect(record.facets[2]).toMatchObject({
+    features: [{ uri: "https://example.com/@alice.example" }],
+  });
+});
+it("does not emit a mention when a handle cannot be resolved", async () => {
+  vi.spyOn(axios, "get").mockRejectedValue({ response: { status: 400 } });
+  const post = createRecord.mockResolvedValue({ data: ref(1) });
+  await run(context("Hello @unknown.example"));
+  expect(post.mock.calls[0][1]).not.toHaveProperty("record.facets");
+});
+it.each([
+  "IMAGE",
+  "VIDEO",
+] as const)("uploads %s with its own alt text", async (mediaType) => {
+  const ctx = context("Caption");
+  const mimeType = mediaType === "VIDEO" ? "video/mp4" : "image/png";
+  ctx.content.content[0].media = [
+    { mediaType, url: "https://media.test/file", altText: "Green fern" },
+  ];
+  const blob = { $type: "blob", ref: { $link: "cid" }, mimeType, size: 4 };
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(
+      new Response("data", {
+        headers: { "content-type": mimeType, "content-length": "4" },
+      })
+    )
+    .mockResolvedValueOnce(Response.json({ blob }));
+  vi.stubGlobal("fetch", fetcher);
+  const post = createRecord.mockResolvedValue({ data: ref(1) });
+  await run(ctx);
+  expect(post.mock.calls.at(-1)?.[1]).toHaveProperty(
+    "record.embed",
+    mediaType === "VIDEO"
+      ? { $type: "app.bsky.embed.video", video: blob, alt: "Green fern" }
+      : {
+          $type: "app.bsky.embed.images",
+          images: [{ image: blob, alt: "Green fern" }],
+        }
+  );
+});
+it("preflights all segments before publishing the root", async () => {
+  const create = createRecord.mockResolvedValue({ data: ref(1) });
+  await expect(run(context("root", "a".repeat(301)))).rejects.toMatchObject({
+    code: "INVALID_MEDIA",
+  });
+  expect(create).not.toHaveBeenCalled();
+  expect(
+    blueskyRules.validate({ text: "🌱".repeat(300), media: [] }).valid
+  ).toBe(true);
+});
+it.each([
+  { cid: "cid", uri: "at://did:plc:other/app.bsky.feed.post/1" },
+  { uri: ref(1).uri },
+  {},
+])("requires a bound record receipt %j", async (data) => {
+  createRecord.mockResolvedValue({ data });
+  await expect(run(context("one"))).rejects.toMatchObject({
+    code: "AMBIGUOUS_PUBLISH",
+  });
+});
+
+it("keeps unsupported reply restrictions from silently publishing an unrestricted post", async () => {
+  const ctx = context("Message");
+  ctx.content.providerSettings = {
+    type: "BLUESKY",
+    socialProviderId: "bsky",
+    settings: { replyDisabled: true },
+  };
+  const post = createRecord.mockRejectedValue(new Error("unexpected"));
+  await expect(run(ctx)).rejects.toMatchObject({ code: "PUBLISH_REJECTED" });
+  expect(post).not.toHaveBeenCalled();
+});
+it.each([
+  "image/png",
+  "video/quicktime",
+  "video/mp4",
+])("rejects incompatible or oversized video %s before uploading", async (type) => {
+  const ctx = context("Message");
+  ctx.content.content[0].media = [
+    { mediaType: "VIDEO", url: "https://media.test/file" },
+  ];
+  const fetcher = vi.fn().mockResolvedValueOnce(
+    new Response("data", {
+      headers: {
+        "content-type": type,
+        "content-length": type === "video/mp4" ? "300000001" : "4",
+      },
+    })
+  );
+  vi.stubGlobal("fetch", fetcher);
+  await expect(run(ctx)).rejects.toMatchObject({ code: "INVALID_MEDIA" });
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+it("retains confirmed segments when the next media request fails", async () => {
+  const ctx = context("one", "two");
+  ctx.content.content[1].media = [
+    { mediaType: "IMAGE", url: "https://media.test/file" },
+  ];
+  ctx.persistProviderState = async (state) => {
+    ctx.providerState = state;
+  };
+  const post = createRecord
+    .mockResolvedValueOnce({ data: ref(1) })
+    .mockResolvedValueOnce({ data: ref(2) });
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(
+        new Response("data", {
+          headers: { "content-type": "image/jpeg", "content-length": "4" },
+        })
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          blob: {
+            $type: "blob",
+            ref: { $link: "cid" },
+            size: 4,
+            mimeType: "image/jpeg",
+          },
+        })
+      )
+  );
+  await expect(run(ctx)).rejects.toMatchObject({ retryable: true });
+  expect(ctx.providerState).toEqual({ blueskyReceipts: [ref(1)] });
+  await run(ctx);
+  expect(post).toHaveBeenCalledTimes(2);
+  expect(post.mock.calls[1][1]).toMatchObject({
+    record: { text: "two", reply: { parent: ref(1), root: ref(1) } },
+  });
+});
+
+it("reopens media once for a DPoP challenge without repeating the post", async () => {
+  const ctx = context("photo");
+  ctx.content.content[0].media = [
+    { mediaType: "IMAGE", url: "https://media.test/file" },
+  ];
+  const source = () =>
+    new Response("data", {
+      headers: { "content-type": "image/png", "content-length": "4" },
+    });
+  const challenge = new Response(null, {
+    status: 401,
+    headers: {
+      "dpop-nonce": "new",
+      "www-authenticate": 'DPoP error="use_dpop_nonce"',
+    },
+  });
+  const blob = {
+    $type: "blob",
+    ref: { $link: "cid" },
+    mimeType: "image/png",
+    size: 4,
+  };
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(source())
+    .mockResolvedValueOnce(challenge)
+    .mockResolvedValueOnce(source())
+    .mockResolvedValueOnce(Response.json({ blob }));
+  vi.stubGlobal("fetch", fetcher);
+  createRecord.mockResolvedValueOnce({ data: ref(1) });
+  await run(ctx);
+  expect(fetcher).toHaveBeenCalledTimes(4);
+  expect(fetcher.mock.calls[1][1].body).not.toBe(fetcher.mock.calls[3][1].body);
+  expect(createRecord).toHaveBeenCalledOnce();
+});

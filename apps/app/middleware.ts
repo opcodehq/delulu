@@ -39,7 +39,10 @@ const agentConnectionRoute = createRouteMatcher([
 /** OAuth consent must stay reachable for signed-in users pre-onboarding. */
 const oauthConsentRoute = createRouteMatcher(["/oauth/consent(.*)"]);
 const connectionResultRoute = createRouteMatcher(["/connection-result(.*)"]);
-const linkedInSelectionRoute = createRouteMatcher(["/linkedin-account-select"]);
+const destinationSelectionRoute = createRouteMatcher([
+  "/linkedin-account-select",
+  "/google-business-location-select",
+]);
 const maintenanceRoute = createRouteMatcher(["/maintenance(.*)"]);
 const maintenanceBypassRoutes = createRouteMatcher([
   "/api(.*)",
@@ -106,7 +109,7 @@ const middleware: (
       oauthConsentRoute(req) ||
       agentConnectionRoute(req) ||
       connectionResultRoute(req) ||
-      linkedInSelectionRoute(req))
+      destinationSelectionRoute(req))
   ) {
     return withGeoCookie(NextResponse.next());
   }

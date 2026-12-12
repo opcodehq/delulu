@@ -642,6 +642,7 @@ describe("LinkedIn current API contract", () => {
                 order: 0,
                 name: "Document",
                 text: "Document post",
+                title: "  Quarterly results  ",
                 tags: [],
                 media: [
                   {
@@ -661,10 +662,15 @@ describe("LinkedIn current API contract", () => {
       "https://api.linkedin.com/rest/documents/urn%3Ali%3Adocument%3Adoc_1"
     );
     expect(post.mock.calls[1]?.[0]).toBe("https://api.linkedin.com/rest/posts");
+    expect(post.mock.calls[1]?.[1]).toMatchObject({
+      content: {
+        media: { title: "Quarterly results", id: "urn:li:document:doc_1" },
+      },
+    });
   });
 
   it.each([
-    1, 2,
+    1, 2, 20, 21,
   ])("keeps the audience and descriptions on a %i-image post", async (count) => {
     const Store = Layer.succeed(ConnectionStore, {
       getSocialProviderWithDecryptedTokens: () =>
@@ -701,47 +707,45 @@ describe("LinkedIn current API contract", () => {
       headers: { "x-restli-id": "urn:li:share:image_post" },
       data: {},
     });
-    await Effect.runPromise(
-      linkedinPublisher
-        .publish({
-          socialProviderId: "connection_linkedin",
-          content: {
-            postId: "post_image",
-            providerSettings: {
-              type: "LINKEDIN",
-              socialProviderId: "connection_linkedin",
-              settings: { visibility: "CONNECTIONS" },
-            },
+    const publish = linkedinPublisher
+      .publish({
+        socialProviderId: "connection_linkedin",
+        content: {
+          postId: "post_image",
+          providerSettings: {
+            type: "LINKEDIN",
             socialProviderId: "connection_linkedin",
-            content: [
-              {
-                order: 0,
-                name: "Image",
-                text: "Image post",
-                tags: [],
-                media: [
-                  {
-                    mediaType: "IMAGE",
-                    url: "https://media.example.test/image.jpg",
-                    altText: "Product image",
-                  },
-                  ...(count === 2
-                    ? [
-                        {
-                          mediaType: "IMAGE" as const,
-                          url: "https://media.example.test/second.jpg",
-                        },
-                      ]
-                    : []),
-                ],
-              },
-            ],
+            settings: { visibility: "CONNECTIONS" },
           },
-        })
-        .pipe(Effect.provide(Store))
-    );
+          socialProviderId: "connection_linkedin",
+          content: [
+            {
+              order: 0,
+              name: "Image",
+              text: "Image post",
+              tags: [],
+              media: Array.from({ length: count }, (_, i) => ({
+                mediaType: "IMAGE" as const,
+                url: `https://media.example.test/${i}.jpg`,
+                altText: i === 1 ? undefined : `Photo ${i + 1}`,
+              })),
+            },
+          ],
+        },
+      })
+      .pipe(Effect.provide(Store));
 
-    const first = { id: "urn:li:image:image_1", altText: "Product image" };
+    if (count > 20) {
+      await expect(Effect.runPromise(publish)).rejects.toThrow("at most 20");
+      expect(post).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+      return;
+    }
+    await Effect.runPromise(publish);
+    const images = Array.from({ length: count }, (_, i) => ({
+      id: `urn:li:image:image_${i + 1}`,
+      ...(i === 1 ? {} : { altText: `Photo ${i + 1}` }),
+    }));
     const payload = post.mock.calls[count][1];
     expect(payload).toMatchObject({
       visibility: "CONNECTIONS",
@@ -749,9 +753,7 @@ describe("LinkedIn current API contract", () => {
     });
     expect(payload).toHaveProperty(
       "content",
-      count === 1
-        ? { media: first }
-        : { multiImage: { images: [first, { id: "urn:li:image:image_2" }] } }
+      count === 1 ? { media: images[0] } : { multiImage: { images } }
     );
   });
 

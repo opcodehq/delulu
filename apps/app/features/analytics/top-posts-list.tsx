@@ -9,9 +9,9 @@ import {
 import { Icon } from "@delulu/design-system/providers/icon";
 import {
   Comment01Icon,
-  FavouriteIcon,
   Image01Icon,
   Time01Icon,
+  UserMultipleIcon,
   ViewIcon,
 } from "@delulu/icons";
 import type { InsightPost } from "@/features/analytics/analytics-content";
@@ -21,9 +21,9 @@ interface TopPostsListProps {
   isLoading: boolean;
 }
 
-function formatNumber(n: number | undefined): string {
-  if (n === undefined) {
-    return "-";
+function formatNumber(n: number | null | undefined): string {
+  if (n === undefined || n === null) {
+    return "—";
   }
   if (n >= 1_000_000) {
     return `${(n / 1_000_000).toFixed(1)}M`;
@@ -62,7 +62,9 @@ export function TopPostsList({ posts, isLoading }: TopPostsListProps) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-lg">Top Performing Posts</CardTitle>
+        <CardTitle className="text-lg">
+          Top recent posts by lifetime interactions
+        </CardTitle>
       </CardHeader>
       <CardContent>
         {isLoading ? (
@@ -126,14 +128,17 @@ export function TopPostsList({ posts, isLoading }: TopPostsListProps) {
                   <div className="flex flex-shrink-0 items-center gap-3 text-muted-foreground text-xs">
                     <span className="flex items-center gap-1">
                       <Icon icon={ViewIcon} size={12} />
+                      <span className="sr-only">Views </span>
                       {formatNumber(post.impressions)}
                     </span>
                     <span className="flex items-center gap-1">
-                      <Icon icon={FavouriteIcon} size={12} />
+                      <Icon icon={UserMultipleIcon} size={12} />
+                      <span className="sr-only">Accounts reached </span>
                       {formatNumber(post.reach)}
                     </span>
                     <span className="flex items-center gap-1">
                       <Icon icon={Comment01Icon} size={12} />
+                      <span className="sr-only">Interactions </span>
                       {formatNumber(post.engagements)}
                     </span>
                   </div>

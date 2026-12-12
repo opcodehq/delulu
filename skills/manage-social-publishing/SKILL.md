@@ -90,6 +90,7 @@ Prefer the CLI's atomic flow:
 delulu post "Caption" --to linkedin:connection_123 --media video.mp4 --draft
 delulu post "Caption" --to linkedin:connection_123 --at "2026-07-18T10:00:00Z"
 delulu post "Caption" --to linkedin:connection_123 --to x:connection_456 --now
+delulu post --to instagram:connection_789 --media story.jpg --story --draft
 delulu post "Caption" --to instagram:connection_789 --media video.mp4 --trial-reel --now
 delulu post "Take" --to x:connection_456 --quote https://x.com/user/status/123 --replies following --draft
 delulu post --file article.md --to x:connection_456 --article "Title" --media cover.png --draft
@@ -103,6 +104,7 @@ delulu post --file article.md --to x:connection_456 --article "Title" --media co
 - Use an absolute schedule timestamp. Confirm the timezone when it is not clear
   from the request or established context, and restate the resolved local time
   and timezone in the result.
+- For a Story, use `--story` with an Instagram business account and one image or video. Omit caption, alt text and Reel options. This publishes only to Stories.
 - For an Instagram Trial Reel, provide exactly one video and add `--trial-reel`.
   Manual graduation is the default; add
   `--graduation-strategy performance` only when the user wants Instagram to

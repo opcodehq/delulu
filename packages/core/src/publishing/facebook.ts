@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isDestinationLink } from "./destination-link";
 
 /**
  * Facebook Page Picture Data Schema
@@ -98,3 +99,39 @@ export type FacebookPagesWithToken = z.infer<
   typeof FacebookPagesWithTokenSchema
 >;
 export type FacebookPagesPublic = z.infer<typeof FacebookPagesPublicSchema>;
+
+// Older drafts may contain profile-only audiences. Never widen those on a Page.
+export function facebookPageAudienceIssue(
+  privacy: string,
+  write?: {
+    readonly intent?: "draft" | "schedule" | "publish_now";
+    readonly scheduledAt?: string | null;
+  }
+) {
+  const draft =
+    write &&
+    (write.intent === "draft" ||
+      (write.intent === undefined && write.scheduledAt == null));
+  if (
+    privacy === "PUBLIC" ||
+    (draft && (privacy === "FRIENDS" || privacy === "ONLY_ME"))
+  ) {
+    return;
+  }
+  return "Facebook Page publishing supports public posts only. Select Public explicitly or remove the Page.";
+}
+
+export function facebookLinkIssue(
+  link: string | undefined,
+  segments: readonly { readonly media: readonly unknown[] }[]
+) {
+  if (!link) {
+    return;
+  }
+  if (!isDestinationLink(link)) {
+    return "Enter an HTTP or HTTPS link without credentials.";
+  }
+  if (segments.length !== 1 || segments[0]?.media.length) {
+    return "Facebook Page links require a single message without media.";
+  }
+}

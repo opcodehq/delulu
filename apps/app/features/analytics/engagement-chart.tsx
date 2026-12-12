@@ -39,6 +39,7 @@ const chartConfig = {
     label: "Reach",
     color: "hsl(262, 83%, 58%)",
   },
+  followersGained: { label: "New followers", color: "hsl(213, 90%, 50%)" },
   profileViews: {
     label: "Profile Views",
     color: "hsl(24, 95%, 53%)",
@@ -48,54 +49,49 @@ const chartConfig = {
 function formatDate(timestamp: string, short = false): string {
   const date = new Date(timestamp);
   if (short) {
-    return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+    return date.toLocaleDateString("en-US", {
+      timeZone: "UTC",
+      month: "short",
+      day: "numeric",
+    });
   }
   return date.toLocaleDateString("en-US", {
+    timeZone: "UTC",
     month: "short",
     day: "numeric",
     year: "numeric",
   });
 }
 
-function aggregateWeekly(daily: readonly InsightPoint[]): Array<{
-  date: string;
-  impressions: number;
-  reach: number;
-  profileViews: number;
-}> {
-  if (daily.length === 0) {
-    return [];
+type ChartPoint = Pick<
+  InsightPoint,
+  "date" | "impressions" | "reach" | "profileViews" | "followersGained"
+>;
+
+export function aggregateWeekly(daily: readonly InsightPoint[]): ChartPoint[] {
+  const weeks: ChartPoint[] = [];
+  for (let start = 0; start < daily.length; start += 7) {
+    const days = daily.slice(start, start + 7);
+    const combine = (field: keyof typeof chartConfig) => {
+      let total = 0;
+      for (const day of days) {
+        const value = day[field];
+        if (value === null) {
+          return null;
+        }
+        total += value;
+      }
+      // Unique accounts cannot be added across days. Show average daily reach.
+      return field === "reach" ? Math.round(total / days.length) : total;
+    };
+    weeks.push({
+      date: days[0]!.date,
+      impressions: combine("impressions"),
+      reach: combine("reach"),
+      followersGained: combine("followersGained"),
+      profileViews: combine("profileViews"),
+    });
   }
-
-  const weeks: Array<{
-    date: string;
-    impressions: number;
-    reach: number;
-    profileViews: number;
-  }> = [];
-
-  let weekStart = daily[0].date;
-  let weekData = { date: weekStart, impressions: 0, reach: 0, profileViews: 0 };
-  let dayCount = 0;
-
-  for (const day of daily) {
-    if (dayCount >= 7) {
-      weeks.push(weekData);
-      weekStart = day.date;
-      weekData = { date: weekStart, impressions: 0, reach: 0, profileViews: 0 };
-      dayCount = 0;
-    }
-    weekData.impressions += day.impressions ?? 0;
-    weekData.reach += day.reach ?? 0;
-    weekData.profileViews += day.profileViews ?? 0;
-    dayCount++;
-  }
-
-  // Push remaining partial week
-  if (dayCount > 0) {
-    weeks.push(weekData);
-  }
-
   return weeks;
 }
 
@@ -105,18 +101,22 @@ export function EngagementChart({ insights, isLoading }: EngagementChartProps) {
 
   const dailyData = insights.map((d) => ({
     date: d.date,
-    impressions: d.impressions ?? 0,
-    reach: d.reach ?? 0,
-    profileViews: d.profileViews ?? 0,
+    impressions: d.impressions,
+    reach: d.reach,
+    followersGained: d.followersGained,
+    profileViews: d.profileViews,
   }));
 
   const chartData =
     granularity === "weekly" ? aggregateWeekly(insights) : dailyData;
 
+  const series = (
+    Object.keys(chartConfig) as (keyof typeof chartConfig)[]
+  ).filter((key) => dailyData.some((point) => point[key] !== null));
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
-        <CardTitle className="text-lg">Engagement Over Time</CardTitle>
+        <CardTitle className="text-lg">Account activity</CardTitle>
         <Tabs
           onValueChange={(v) => setGranularity(v as "daily" | "weekly")}
           value={granularity}
@@ -132,7 +132,7 @@ export function EngagementChart({ insights, isLoading }: EngagementChartProps) {
         </Tabs>
       </CardHeader>
       <CardContent>
-        {isLoading || chartData.length === 0 ? (
+        {isLoading || series.length === 0 ? (
           <div className="flex h-64 items-center justify-center">
             <p className="text-muted-foreground text-sm">
               {isLoading ? "Loading chart data..." : "No data available yet"}
@@ -140,9 +140,15 @@ export function EngagementChart({ insights, isLoading }: EngagementChartProps) {
           </div>
         ) : (
           <>
+            {granularity === "weekly" && (
+              <p className="text-muted-foreground text-sm">
+                Weekly reach is the average daily reach. Gaps indicate missing
+                observations.
+              </p>
+            )}
             <ChartContainer className="h-56 w-full" config={chartConfig}>
               <AreaChart accessibilityLayer data={chartData}>
-                {Object.keys(chartConfig).map((key) => (
+                {series.map((key) => (
                   <ChartDitherPattern
                     color={`var(--color-${key})`}
                     id={`${pattern}-${key}`}
@@ -175,46 +181,39 @@ export function EngagementChart({ insights, isLoading }: EngagementChartProps) {
                     />
                   }
                 />
-                <Area
-                  activeDot={{ r: 4 }}
-                  dataKey="impressions"
-                  dot={false}
-                  fill={`url(#${pattern}-impressions)`}
-                  isAnimationActive={false}
-                  stroke="var(--color-impressions)"
-                  strokeWidth={2}
-                  type="monotone"
-                />
-                <Area
-                  activeDot={{ r: 4 }}
-                  dataKey="reach"
-                  dot={false}
-                  fill={`url(#${pattern}-reach)`}
-                  isAnimationActive={false}
-                  stroke="var(--color-reach)"
-                  strokeWidth={2}
-                  type="monotone"
-                />
-                <Area
-                  activeDot={{ r: 4 }}
-                  dataKey="profileViews"
-                  dot={false}
-                  fill={`url(#${pattern}-profileViews)`}
-                  isAnimationActive={false}
-                  stroke="var(--color-profileViews)"
-                  strokeWidth={2}
-                  type="monotone"
-                />
+                {series.map((key) => (
+                  <Area
+                    activeDot={{ r: 4 }}
+                    dataKey={key}
+                    dot={false}
+                    fill={`url(#${pattern}-${key})`}
+                    isAnimationActive={false}
+                    key={key}
+                    stroke={`var(--color-${key})`}
+                    strokeWidth={2}
+                    type="monotone"
+                  />
+                ))}
               </AreaChart>
             </ChartContainer>
             <ChartDataTable
               columns={[
                 { key: "date", label: "Date" },
-                { key: "impressions", label: "Views" },
-                { key: "reach", label: "Reach" },
-                { key: "profileViews", label: "Profile views" },
+                ...series.map((key) => ({
+                  key,
+                  label:
+                    key === "reach" && granularity === "weekly"
+                      ? "Average daily reach"
+                      : chartConfig[key].label,
+                })),
               ]}
-              data={chartData}
+              data={chartData.map((point) => ({
+                date: point.date,
+                followersGained: point.followersGained ?? "—",
+                impressions: point.impressions ?? "—",
+                reach: point.reach ?? "—",
+                profileViews: point.profileViews ?? "—",
+              }))}
               label="engagement"
             />
           </>

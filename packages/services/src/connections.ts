@@ -1,4 +1,5 @@
 import {
+  blueskySignedState,
   type ConnectionClient,
   type ConnectionReturnTarget,
   ConnectionStore,
@@ -6,17 +7,22 @@ import {
   type ConnectionUpsertResult,
   callbackRedirect,
   connectFacebookPage,
+  connectGoogleBusinessLocation,
   connectLinkedInTarget,
   ensureFreshToken,
+  type GoogleBusinessLocation,
   getConnection,
   isConnectionError,
   type LinkedInTarget,
+  listStoredGoogleBusinessLocations,
   listStoredLinkedInTargets,
   networkError,
   type PlatformMediaPage,
   type PublishableSocialType,
+  type SignerCredentials,
   type SocialProviderTokens,
   type TikTokCreatorInfo,
+  verifyFarcasterSigner,
   withConnectionClient,
   withConnectionReturnTarget,
   withConnectionSuccess,
@@ -38,7 +44,9 @@ import { makePostgresConnectionStore } from "@delulu/db";
 import { Context, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { AutomationKvNamespace } from "./automation-kv";
+import { sha256Hex } from "./crypto";
 import { LifecycleService } from "./lifecycle";
+import { pendingTransfers } from "./pending-connection-transfer";
 import { type ProductQuotaError, QuotaGuard } from "./quota";
 import { resolveBillingAccount } from "./workspace-billing";
 
@@ -59,6 +67,7 @@ export interface VerifiedConnectionState {
   readonly issuedAt: number;
   readonly client?: ConnectionClient;
   readonly returnTarget?: ConnectionReturnTarget;
+  readonly includeAutomations?: boolean;
 }
 
 export interface VerifiedConnectionTransfer {
@@ -95,6 +104,7 @@ const decodeText = (value: string): string => {
 };
 const ConnectionStatePayload = Schema.Struct({
   version: Schema.Literal(2),
+  includeAutomations: Schema.optional(Schema.Boolean),
   workspaceId: Schema.String,
   principal: Schema.String,
   nonce: Schema.String,
@@ -147,7 +157,8 @@ export class ConnectionStateService extends Context.Service<
       workspaceId: string,
       auth: AuthContext,
       client?: ConnectionClient,
-      returnTarget?: ConnectionReturnTarget
+      returnTarget?: ConnectionReturnTarget,
+      includeAutomations?: boolean
     ) => Effect.Effect<string, ConflictError>;
     readonly verify: (
       state: string
@@ -168,7 +179,8 @@ export class ConnectionStateService extends Context.Service<
         workspaceId: string,
         auth: AuthContext,
         client?: ConnectionClient,
-        returnTarget?: ConnectionReturnTarget
+        returnTarget?: ConnectionReturnTarget,
+        includeAutomations?: boolean
       ) =>
         Effect.tryPromise({
           try: async () => {
@@ -185,6 +197,7 @@ export class ConnectionStateService extends Context.Service<
                 principal,
                 nonce,
                 issuedAt,
+                ...(includeAutomations ? { includeAutomations: true } : {}),
                 ...(client ? { client } : {}),
                 ...(returnTarget ? { returnTarget } : {}),
               })
@@ -225,6 +238,7 @@ export class ConnectionStateService extends Context.Service<
                 issuedAt: payload.issuedAt,
                 client: payload.client,
                 returnTarget: payload.returnTarget,
+                includeAutomations: payload.includeAutomations,
               };
             }
             if (!(parts.length === 5 || parts.length === 6)) {
@@ -368,11 +382,27 @@ const toOutput = (row: Record<string, unknown>): ConnectionOutput => {
         ? null
         : String(row.profileImage),
     expiresAt,
+    ...(typeof row.authorizationId === "string"
+      ? { authorizationId: row.authorizationId }
+      : {}),
     accountType:
       row.accountType === "member" || row.accountType === "organization"
         ? row.accountType
         : null,
   };
+};
+
+interface DestinationSelectionInput {
+  readonly state: string;
+  readonly selectionId: string;
+  readonly targetId: string;
+}
+
+type DestinationSelectionResult = ConnectionUpsertResult & {
+  readonly name: string;
+  readonly profileId: string;
+  readonly client?: ConnectionClient;
+  readonly returnTarget?: ConnectionReturnTarget;
 };
 
 export class ConnectionsService extends Context.Service<
@@ -381,7 +411,8 @@ export class ConnectionsService extends Context.Service<
     readonly list: (
       workspaceId: WorkspaceId,
       limit: number,
-      offset: number
+      offset: number,
+      authorizationId?: string
     ) => Effect.Effect<{
       data: readonly ConnectionOutput[];
       total: number;
@@ -415,10 +446,18 @@ export class ConnectionsService extends Context.Service<
       auth: AuthContext,
       includeInsights?: boolean,
       client?: ConnectionClient,
-      returnTarget?: ConnectionReturnTarget
+      returnTarget?: ConnectionReturnTarget,
+      includeAutomations?: boolean
     ) => Effect.Effect<
-      { url: string; expiresIn: number },
+      { url: string; expiresIn: number; authorizationId?: string },
       ConflictError | NotFoundError
+    >;
+    readonly connectFarcaster: (
+      workspaceId: WorkspaceId,
+      credentials: SignerCredentials
+    ) => Effect.Effect<
+      { fid: string },
+      ConflictError | ProductQuotaError | ProviderUnavailableError
     >;
     readonly upsertFromOAuth: (
       workspaceId: WorkspaceId,
@@ -433,9 +472,11 @@ export class ConnectionsService extends Context.Service<
       readonly code: string | null;
       readonly error: string | null;
       readonly errorReason: string | null;
+      readonly issuer?: string | null;
+
       readonly state: string;
     }) => Effect.Effect<
-      Response,
+      { response: Response; verified: VerifiedConnectionState },
       ConflictError | NotFoundError | ProductQuotaError
     >;
     readonly confirmTransfer: (input: {
@@ -474,20 +515,16 @@ export class ConnectionsService extends Context.Service<
       readonly state: string;
       readonly selectionId: string;
     }) => Effect.Effect<readonly LinkedInTarget[], ConflictError>;
-    readonly completeLinkedIn: (input: {
+    readonly completeLinkedIn: (
+      input: DestinationSelectionInput
+    ) => Effect.Effect<DestinationSelectionResult, ConflictError>;
+    readonly listGoogleBusinessLocations: (input: {
       readonly state: string;
       readonly selectionId: string;
-      readonly targetId: string;
-    }) => Effect.Effect<
-      (ConnectionUpsertResult & {
-        readonly name: string;
-        readonly profileId: string;
-      }) & {
-        readonly client?: ConnectionClient;
-        readonly returnTarget?: ConnectionReturnTarget;
-      },
-      ConflictError
-    >;
+    }) => Effect.Effect<readonly GoogleBusinessLocation[], ConflictError>;
+    readonly completeGoogleBusiness: (
+      input: DestinationSelectionInput
+    ) => Effect.Effect<DestinationSelectionResult, ConflictError>;
   }
 >()("@delulu/services/ConnectionsService") {
   static readonly layer = Layer.effect(
@@ -506,21 +543,27 @@ export class ConnectionsService extends Context.Service<
       const list = Effect.fn("ConnectionsService.list")(function* (
         workspaceId: WorkspaceId,
         limit: number,
-        offset: number
+        offset: number,
+        attempt?: string
       ) {
+        const where =
+          attempt === undefined
+            ? sql`workspace_id = ${workspaceId}`
+            : sql`workspace_id = ${workspaceId} AND metadata->>'authorizationId' = ${attempt}`;
         const rows = yield* sql<
           Record<string, unknown>
         >`SELECT id, platform, profile_id, username, display_name,
             metadata->>'profileImage' AS profile_image, expires_at,
             metadata->>'linkedinTargetType' AS account_type,
+            metadata->>'authorizationId' AS authorization_id,
             (refresh_token IS NOT NULL) AS has_refresh,
             metadata->>'refreshTokenExpiresIn' AS refresh_expires_at
-          FROM active_connections WHERE workspace_id = ${workspaceId} ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`.pipe(
+          FROM active_connections WHERE ${where} ORDER BY created_at DESC, id LIMIT ${limit} OFFSET ${offset}`.pipe(
           Effect.orDie
         );
         const totals = yield* sql<{
           count: string;
-        }>`SELECT count(*)::text AS count FROM active_connections WHERE workspace_id = ${workspaceId}`.pipe(
+        }>`SELECT count(*)::text AS count FROM active_connections WHERE ${where}`.pipe(
           Effect.orDie
         );
         return {
@@ -702,13 +745,23 @@ export class ConnectionsService extends Context.Service<
           )
         )) as TikTokCreatorInfo;
       });
+      // Match the signed CLI attempt without returning the state or its signature in account listings.
+      const authorizationId = (
+        platform: string,
+        client: ConnectionClient | undefined,
+        state: string
+      ) =>
+        platform === "INSTAGRAM" && client === "cli"
+          ? Effect.promise(() => sha256Hex(state))
+          : Effect.succeed(undefined);
       const mint = Effect.fn("ConnectionsService.mint")(function* (
         workspaceId: WorkspaceId,
         platform: string,
         auth: AuthContext,
         includeInsights?: boolean,
         client?: ConnectionClient,
-        returnTarget?: ConnectionReturnTarget
+        returnTarget?: ConnectionReturnTarget,
+        includeAutomations?: boolean
       ) {
         let connection: ReturnType<typeof getConnection>;
         try {
@@ -721,11 +774,14 @@ export class ConnectionsService extends Context.Service<
             resource: "platform",
           });
         }
+        const automations =
+          platform.toUpperCase() === "INSTAGRAM" && includeAutomations === true;
         const state = yield* states.mint(
           workspaceId,
           auth,
           client,
-          returnTarget
+          returnTarget,
+          automations
         );
         const url = yield* Effect.tryPromise({
           try: () =>
@@ -733,6 +789,8 @@ export class ConnectionsService extends Context.Service<
               connection.auth.getConnectUrl({
                 state,
                 includeInsights,
+                includeAutomations: automations,
+                tokenCipher: cipher,
                 temporaryStore,
               })
             ),
@@ -742,16 +800,20 @@ export class ConnectionsService extends Context.Service<
               resource: "connection",
             }),
         });
+        const attempt = yield* authorizationId(connection.id, client, state);
         return {
           url,
+          ...(attempt ? { authorizationId: attempt } : {}),
           expiresIn: 600,
         };
       });
+      const pending = pendingTransfers(temporaryStore, cipher);
       const upsertFromOAuth = Effect.fn("ConnectionsService.upsertFromOAuth")(
         function* (
           workspaceId: WorkspaceId,
           input: ConnectionUpsertInput,
-          principal?: string
+          principal?: string,
+          subscribeInstagram = false
         ) {
           const access = yield* cipher.encrypt(input.accessToken).pipe(
             Effect.mapError(
@@ -790,14 +852,43 @@ export class ConnectionsService extends Context.Service<
                   id: string;
                   workspaceId: string;
                   disconnectedAt: Date | null;
-                }>`SELECT id, workspace_id, disconnected_at FROM connections WHERE platform = ${input.socialType} AND profile_id = ${input.profileId} FOR UPDATE`;
+                  revision: string;
+                }>`SELECT id, workspace_id, disconnected_at,xmin::text AS revision FROM connections WHERE platform = ${input.socialType} AND profile_id = ${input.profileId} FOR UPDATE`;
                 const row = existing[0];
                 if (row) {
                   const sourceWorkspaceId = String(row.workspaceId);
-                  if (
-                    sourceWorkspaceId === workspaceId &&
-                    row.disconnectedAt !== null
-                  ) {
+                  if (sourceWorkspaceId !== workspaceId) {
+                    const transferToken = principal
+                      ? yield* states.mintTransfer({
+                          connectionId: String(row.id),
+                          sourceWorkspaceId,
+                          destinationWorkspaceId: workspaceId,
+                          principal,
+                        })
+                      : undefined;
+                    if (transferToken) {
+                      const { nonce } =
+                        yield* states.verifyTransfer(transferToken);
+                      yield* pending.stage({
+                        nonce,
+                        revision: row.revision,
+                        access: access.ciphertext,
+                        refresh: refresh?.ciphertext ?? null,
+                        expiresIn: input.expiresIn ?? null,
+                        username: input.username ?? null,
+                        displayName: input.fullName ?? null,
+                        metadata: JSON.stringify(metadata),
+                        subscribeInstagram,
+                      });
+                    }
+                    return {
+                      status: "transfer_required",
+                      connectionId: String(row.id),
+                      sourceWorkspaceId,
+                      ...(transferToken ? { transferToken } : {}),
+                    } as const;
+                  }
+                  if (row.disconnectedAt !== null) {
                     yield* quota.charge({
                       workspaceId,
                       resource: "socialAccounts",
@@ -808,24 +899,8 @@ export class ConnectionsService extends Context.Service<
             refresh_token = ${refresh?.ciphertext ?? null}, expires_at = ${input.expiresIn ? new Date(input.expiresIn) : null},
             username = ${input.username ?? null}, display_name = ${input.fullName ?? null},
             metadata = ${JSON.stringify(metadata)}::jsonb,
-            disconnected_at = CASE WHEN workspace_id = ${workspaceId} THEN NULL ELSE disconnected_at END
+            disconnected_at = NULL
             WHERE id = ${String(row.id)}`.pipe(Effect.orDie);
-                  if (sourceWorkspaceId !== workspaceId) {
-                    const transferToken = principal
-                      ? yield* states.mintTransfer({
-                          connectionId: String(row.id),
-                          sourceWorkspaceId,
-                          destinationWorkspaceId: workspaceId,
-                          principal,
-                        })
-                      : undefined;
-                    return {
-                      status: "transfer_required",
-                      connectionId: String(row.id),
-                      sourceWorkspaceId,
-                      ...(transferToken ? { transferToken } : {}),
-                    } as const;
-                  }
                   yield* quota.refreshConnections(workspaceId);
                   yield* lifecycle.syncWorkspace({ workspaceId });
                   return { status: "updated" } as const;
@@ -859,15 +934,68 @@ export class ConnectionsService extends Context.Service<
             .pipe(Effect.catchTag("SqlError", Effect.die));
         }
       );
+      const connectFarcaster = Effect.fn("ConnectionsService.connectFarcaster")(
+        function* (workspaceId: WorkspaceId, credentials: SignerCredentials) {
+          const fid = yield* Effect.tryPromise({
+            try: () => verifyFarcasterSigner(credentials),
+            catch: () =>
+              new ProviderUnavailableError({
+                provider: "Farcaster",
+                message: "Could not verify the Farcaster signer",
+                retryable: true,
+              }),
+          });
+          if (!fid) {
+            return yield* new ConflictError({
+              message: "An approved Farcaster signer is required",
+              resource: "connection",
+            });
+          }
+          const result = yield* upsertFromOAuth(workspaceId, {
+            socialType: "FARCASTER",
+            profileId: fid,
+            fullName: "Farcaster #" + fid,
+            accessToken: JSON.stringify({
+              apiKey: credentials.apiKey,
+              signerUuid: credentials.signerUuid,
+            }),
+          });
+          if (result.status === "transfer_required") {
+            return yield* new ConflictError({
+              message: "This Farcaster account belongs to another workspace",
+              resource: "connection",
+            });
+          }
+          return { fid };
+        }
+      );
       const handleCallback = Effect.fn("ConnectionsService.handleCallback")(
         function* (input: {
           readonly platform: string;
           readonly code: string | null;
           readonly error: string | null;
           readonly errorReason: string | null;
+          readonly issuer?: string | null;
+
           readonly state: string;
         }) {
-          const verified = yield* states.verify(input.state);
+          const signedState =
+            input.platform.toLowerCase() === "bluesky"
+              ? yield* Effect.tryPromise({
+                  try: () =>
+                    blueskySignedState(
+                      { temporaryStore, tokenCipher: cipher },
+                      input.state
+                    ),
+                  catch: () =>
+                    new ConflictError({
+                      resource: "connection",
+                      message: "Invalid Bluesky state",
+                    }),
+                })
+              : input.state;
+          const verified = yield* states.verify(signedState);
+
           let connection: ReturnType<typeof getConnection>;
           try {
             connection = getConnection(
@@ -881,6 +1009,11 @@ export class ConnectionsService extends Context.Service<
               resource: "platform",
             });
           }
+          const attempt = yield* authorizationId(
+            connection.id,
+            verified.client,
+            input.state
+          );
           return yield* Effect.tryPromise({
             try: async () => {
               let connected:
@@ -894,18 +1027,30 @@ export class ConnectionsService extends Context.Service<
               try {
                 response = await connection.auth.handleCallback({
                   tokenCipher: cipher,
+                  issuer: input.issuer,
                   code: input.code,
                   error: input.error,
                   errorReason: input.errorReason,
                   state: input.state,
                   userId: verified.principal,
+                  includeAutomations: verified.includeAutomations,
                   temporaryStore,
                   upsert: async (value) => {
                     const status = await Effect.runPromise(
                       upsertFromOAuth(
                         verified.workspaceId as WorkspaceId,
-                        value,
-                        verified.principal
+                        attempt
+                          ? {
+                              ...value,
+                              metadata: {
+                                ...value.metadata,
+                                authorizationId: attempt,
+                              },
+                            }
+                          : value,
+                        verified.principal,
+                        value.socialType === "INSTAGRAM" &&
+                          verified.includeAutomations === true
                       )
                     );
                     if (status.status !== "transfer_required") {
@@ -936,10 +1081,13 @@ export class ConnectionsService extends Context.Service<
                     client: verified.client,
                   })
                 : clientResponse;
-              return withConnectionReturnTarget(
-                completedResponse,
-                verified.returnTarget
-              );
+              return {
+                verified,
+                response: withConnectionReturnTarget(
+                  completedResponse,
+                  verified.returnTarget
+                ),
+              };
             },
             catch: () =>
               new ConflictError({
@@ -951,6 +1099,7 @@ export class ConnectionsService extends Context.Service<
       );
       const confirmTransfer = Effect.fn("ConnectionsService.confirmTransfer")(
         function* (input: {
+          readonly nonce?: string;
           readonly connectionId: string;
           readonly sourceWorkspaceId: WorkspaceId;
           readonly destinationWorkspaceId: WorkspaceId;
@@ -961,7 +1110,7 @@ export class ConnectionsService extends Context.Service<
           const destination = yield* resolveBillingAccount({
             workspaceId: input.destinationWorkspaceId,
           }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
-          return yield* sql
+          const subscription = yield* sql
             .withTransaction(
               Effect.gen(function* () {
                 const workspaces = [
@@ -983,7 +1132,10 @@ export class ConnectionsService extends Context.Service<
                   workspaceId: string;
                   disconnectedAt: Date | null;
                   accessToken: string;
-                }>`SELECT id,workspace_id,disconnected_at,access_token FROM connections WHERE id=${input.connectionId} FOR UPDATE`;
+                  revision: string;
+                  platform: string;
+                  profileId: string;
+                }>`SELECT id,workspace_id,disconnected_at,access_token,platform,profile_id,xmin::text AS revision FROM connections WHERE id=${input.connectionId} FOR UPDATE`;
                 const row = rows[0];
                 if (
                   row?.workspaceId === input.destinationWorkspaceId &&
@@ -997,7 +1149,11 @@ export class ConnectionsService extends Context.Service<
                     resource: "connection",
                   });
                 }
-                if (!row.accessToken) {
+                // Row changes since authorization invalidate this pending grant, including disconnects.
+                const grant = input.nonce
+                  ? yield* pending.read(input.nonce, row.revision)
+                  : undefined;
+                if (!(grant || row.accessToken)) {
                   return yield* new ConflictError({
                     message:
                       "Connection credentials were cleared. Restart authorization to transfer this account.",
@@ -1014,12 +1170,50 @@ export class ConnectionsService extends Context.Service<
                     idempotencyKey: `connection-transfer:${row.id}:${crypto.randomUUID()}`,
                   });
                 }
-                yield* sql`UPDATE connections SET workspace_id=${input.destinationWorkspaceId},disconnected_at=NULL WHERE id=${row.id}`;
+                if (grant) {
+                  yield* sql`UPDATE connections SET workspace_id=${input.destinationWorkspaceId},disconnected_at=NULL,
+                    access_token=${grant.access},refresh_token=${grant.refresh},cipher_version='v1',
+                    expires_at=${grant.expiresIn ? new Date(grant.expiresIn) : null},
+                    username=${grant.username}, display_name=${grant.displayName},metadata=${grant.metadata}::jsonb
+                    WHERE id=${row.id}`;
+                } else {
+                  yield* sql`UPDATE connections SET workspace_id=${input.destinationWorkspaceId},disconnected_at=NULL WHERE id=${row.id}`;
+                }
                 yield* quota.refreshConnections(input.sourceWorkspaceId);
                 yield* quota.refreshConnections(input.destinationWorkspaceId);
+                if (grant?.subscribeInstagram && row.platform === "INSTAGRAM") {
+                  const accessToken = yield* cipher
+                    .decrypt({ ciphertext: grant.access, cipherVersion: "v1" })
+                    .pipe(
+                      Effect.mapError(
+                        () =>
+                          new ConflictError({
+                            message:
+                              "Unable to decrypt the pending Instagram grant",
+                            resource: "connection",
+                          })
+                      )
+                    );
+                  return { profileId: row.profileId, accessToken };
+                }
               })
             )
             .pipe(Effect.catchTag("SqlError", Effect.die));
+          // No provider request while ownership is pending or database locks are held.
+          if (subscription) {
+            const webhooks = getConnection("INSTAGRAM").webhooks;
+            if (webhooks) {
+              yield* webhooks
+                .subscribe(subscription)
+                .pipe(
+                  Effect.catch(() =>
+                    Effect.logWarning(
+                      "Instagram subscription failed after transfer"
+                    )
+                  )
+                );
+            }
+          }
         }
       );
       const confirmOAuthTransfer = Effect.fn(
@@ -1044,10 +1238,12 @@ export class ConnectionsService extends Context.Service<
           });
         }
         yield* confirmTransfer({
+          nonce: verified.nonce,
           connectionId: input.connectionId,
           sourceWorkspaceId: verified.sourceWorkspaceId as WorkspaceId,
           destinationWorkspaceId: input.destinationWorkspaceId,
         });
+        yield* pending.discard(verified.nonce);
       });
       const completeFacebook = Effect.fn("ConnectionsService.completeFacebook")(
         function* (input: {
@@ -1082,76 +1278,105 @@ export class ConnectionsService extends Context.Service<
           });
         }
       );
-      const listLinkedInTargets = Effect.fn(
-        "ConnectionsService.listLinkedInTargets"
-      )(function* (input: { state: string; selectionId: string }) {
-        const verified = yield* states.verify(input.state);
-        return yield* Effect.tryPromise({
-          try: () =>
-            listStoredLinkedInTargets({
-              cipher,
-              userId: verified.principal,
-              selectionId: input.selectionId,
-              temporaryStore,
-            }),
-          catch: () =>
-            new ConflictError({
-              message: "LinkedIn account selection expired",
-              resource: "connection",
-            }),
-        });
+      /** Shared second step for grants that can publish to several destinations. */
+      const destinationSelection = <Target>(options: {
+        readonly name: string;
+        readonly list: (input: {
+          readonly cipher: TokenCipher["Service"];
+          readonly userId: string;
+          readonly selectionId: string;
+          readonly temporaryStore: typeof temporaryStore;
+        }) => Promise<readonly Target[]>;
+        readonly connect: typeof connectLinkedInTarget;
+        readonly expired: string;
+        readonly failed: string;
+      }) => ({
+        list: Effect.fn(`ConnectionsService.list${options.name}`)(
+          function* (input: { state: string; selectionId: string }) {
+            const verified = yield* states.verify(input.state);
+            return yield* Effect.tryPromise({
+              try: () =>
+                options.list({
+                  cipher,
+                  userId: verified.principal,
+                  selectionId: input.selectionId,
+                  temporaryStore,
+                }),
+              catch: () =>
+                new ConflictError({
+                  message: options.expired,
+                  resource: "connection",
+                }),
+            });
+          }
+        ),
+        complete: Effect.fn(`ConnectionsService.complete${options.name}`)(
+          function* (input: DestinationSelectionInput) {
+            const verified = yield* states.verify(input.state);
+            const result = yield* Effect.tryPromise({
+              try: () =>
+                options.connect({
+                  cipher,
+                  userId: verified.principal,
+                  selectionId: input.selectionId,
+                  targetId: input.targetId,
+                  temporaryStore,
+                  upsert: (value) =>
+                    Effect.runPromise(
+                      upsertFromOAuth(
+                        verified.workspaceId as WorkspaceId,
+                        value,
+                        verified.principal
+                      )
+                    ),
+                }),
+              catch: () =>
+                new ConflictError({
+                  message: options.failed,
+                  resource: "connection",
+                }),
+            });
+            return {
+              ...result,
+              client: verified.client,
+              returnTarget: verified.returnTarget,
+            };
+          }
+        ),
       });
-      const completeLinkedIn = Effect.fn("ConnectionsService.completeLinkedIn")(
-        function* (input: {
-          state: string;
-          selectionId: string;
-          targetId: string;
-        }) {
-          const verified = yield* states.verify(input.state);
-          const result = yield* Effect.tryPromise({
-            try: () =>
-              connectLinkedInTarget({
-                cipher,
-                userId: verified.principal,
-                selectionId: input.selectionId,
-                targetId: input.targetId,
-                temporaryStore,
-                upsert: (value) =>
-                  Effect.runPromise(
-                    upsertFromOAuth(
-                      verified.workspaceId as WorkspaceId,
-                      value,
-                      verified.principal
-                    )
-                  ),
-              }),
-            catch: () =>
-              new ConflictError({
-                message: "LinkedIn account connection failed",
-                resource: "connection",
-              }),
-          });
-          return {
-            ...result,
-            client: verified.client,
-            returnTarget: verified.returnTarget,
-          };
-        }
-      );
+      const linkedIn = destinationSelection({
+        name: "LinkedIn",
+        list: listStoredLinkedInTargets,
+        connect: connectLinkedInTarget,
+        expired: "LinkedIn account selection expired",
+        failed: "LinkedIn account connection failed",
+      });
+      const googleBusiness = destinationSelection({
+        name: "GoogleBusiness",
+        list: listStoredGoogleBusinessLocations,
+        connect: connectGoogleBusinessLocation,
+        expired: "Business Profile location selection expired",
+        failed: "Business Profile location connection failed",
+      });
       return ConnectionsService.of({
         list,
         listMedia,
         getTikTokCreatorInfo,
         remove,
         mint,
+        connectFarcaster,
         upsertFromOAuth,
         handleCallback,
         confirmTransfer,
         confirmOAuthTransfer,
         completeFacebook,
-        listLinkedInTargets,
-        completeLinkedIn,
+        listLinkedInTargets: linkedIn.list,
+        completeLinkedIn: linkedIn.complete,
+        listGoogleBusinessLocations: googleBusiness.list,
+        completeGoogleBusiness: googleBusiness.complete,
       });
     })
   );
 }
+
+export { blueskyMetadata } from "@delulu/connections";

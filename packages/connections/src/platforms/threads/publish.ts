@@ -1,18 +1,25 @@
 import {
   getValidMediaUrls,
   type MediaType,
-  type SocialPublishInputType,
 } from "@delulu/core/publishing/post";
 import axios from "axios";
 import { Duration, Effect } from "effect";
 import {
+  ambiguousPublish,
   type ConnectionError,
   fromUnknownHttp,
   invalidMedia,
-  mediaProcessingError,
   mediaProcessingTimeout,
   profileNotFound,
+  publishRejected,
 } from "../../errors";
+import {
+  type Container,
+  isSegmentId,
+  postContainer,
+  REQUEST_TIMEOUT,
+} from "../../meta-container";
+import { publishSegments } from "../../segment-checkpoints";
 import { ConnectionStore } from "../../services/connection-store";
 import type {
   PlatformPublisher,
@@ -20,6 +27,7 @@ import type {
   PublishContext,
 } from "../../types";
 import { GRAPH_VERSION, PROVIDER } from "./constants";
+import { threadsRules } from "./rules";
 
 const POLL_MAX_ATTEMPTS = 30;
 const POLL_INTERVAL_MS = 3000;
@@ -31,18 +39,12 @@ interface ThreadsProfile {
   profileId: string;
   accessToken: string;
 }
-interface Container {
-  id: string;
-}
 
 const base = (profileId: string) =>
   `https://graph.threads.net/${GRAPH_VERSION}/${profileId}`;
 
-const post = <T>(url: string): Effect.Effect<T, ConnectionError> =>
-  Effect.tryPromise({
-    try: () => axios.post(url).then((r) => r.data as T),
-    catch: (e) => fromUnknownHttp(PROVIDER, e),
-  });
+const post = (url: string, publishing = false) =>
+  postContainer(PROVIDER, url, publishing);
 
 const getProfile = (
   socialProviderId: string
@@ -69,13 +71,16 @@ const createMediaContainer = (
 ): Effect.Effect<Container, ConnectionError> => {
   const params = new URLSearchParams({
     access_token: profile.accessToken,
-    text,
+    ...(options.isCarouselItem ? {} : { text }),
   });
 
   if (media?.url) {
     const mediaType = media.mediaType === "VIDEO" ? "VIDEO" : "IMAGE";
     params.append("media_type", mediaType);
     params.append(mediaType === "VIDEO" ? "video_url" : "image_url", media.url);
+    if (media.altText) {
+      params.append("alt_text", media.altText);
+    }
     if (options.isCarouselItem) {
       params.append("is_carousel_item", "true");
     }
@@ -90,25 +95,23 @@ const createMediaContainer = (
     params.append("reply_to_id", options.replyToId);
   }
 
-  return post<Container>(
-    `${base(profile.profileId)}/threads?${params.toString()}`
-  );
+  return post(`${base(profile.profileId)}/threads?${params.toString()}`);
 };
 
 const createCarouselContainer = (
   childrenIds: string[],
   profile: ThreadsProfile,
-  text: string
+  text: string,
+  replyToId?: string
 ): Effect.Effect<Container, ConnectionError> => {
   const params = new URLSearchParams({
     access_token: profile.accessToken,
     media_type: "CAROUSEL",
     children: childrenIds.join(","),
+    ...(replyToId ? { reply_to_id: replyToId } : {}),
     text,
   });
-  return post<Container>(
-    `${base(profile.profileId)}/threads?${params.toString()}`
-  );
+  return post(`${base(profile.profileId)}/threads?${params.toString()}`);
 };
 
 const waitForProcessing = (
@@ -120,34 +123,31 @@ const waitForProcessing = (
     if (attempt >= POLL_MAX_ATTEMPTS) {
       return yield* Effect.fail(mediaProcessingTimeout(PROVIDER));
     }
-    // A 500 here means "still processing" — retry rather than fail.
+    // Retry transient container reads without swallowing authorization failures.
     const statusData = yield* Effect.tryPromise({
       try: () =>
         axios
           .get(`https://graph.threads.net/${GRAPH_VERSION}/${containerId}`, {
-            params: { access_token: accessToken },
+            timeout: REQUEST_TIMEOUT,
+            params: {
+              access_token: accessToken,
+              fields: "status,error_message",
+            },
           })
           .then((r) => r.data as { status?: string; error_message?: string }),
-      catch: (e) => {
-        if (axios.isAxiosError(e) && e.response?.status === 500) {
-          return mediaProcessingError(PROVIDER, "still processing");
-        }
-        return fromUnknownHttp(PROVIDER, e);
-      },
-    }).pipe(Effect.option);
-
-    if (statusData._tag === "None") {
-      yield* Effect.sleep(Duration.millis(POLL_INTERVAL_MS));
-      return yield* waitForProcessing(containerId, accessToken, attempt + 1);
+      catch: (e) => fromUnknownHttp(PROVIDER, e),
+    }).pipe(Effect.result);
+    if (statusData._tag === "Failure" && !statusData.failure.retryable) {
+      return yield* statusData.failure;
     }
-
-    const status = statusData.value.status;
+    const data = statusData._tag === "Success" ? statusData.success : undefined;
+    const status = data?.status;
     if (status === "FINISHED") {
       return;
     }
     if (status === "ERROR" || status === "EXPIRED") {
       return yield* Effect.fail(
-        mediaProcessingError(PROVIDER, statusData.value.error_message ?? status)
+        publishRejected(PROVIDER, data?.error_message ?? status)
       );
     }
     yield* Effect.sleep(Duration.millis(POLL_INTERVAL_MS));
@@ -162,8 +162,9 @@ const publishContainer = (
     creation_id: creationId,
     access_token: profile.accessToken,
   });
-  return post<{ id: string }>(
-    `${base(profile.profileId)}/threads_publish?${params.toString()}`
+  return post(
+    `${base(profile.profileId)}/threads_publish?${params.toString()}`,
+    true
   );
 };
 
@@ -175,8 +176,9 @@ const getPostDetails = (
     try: () =>
       axios
         .get(`https://graph.threads.net/${GRAPH_VERSION}/${mediaId}`, {
+          timeout: REQUEST_TIMEOUT,
           params: {
-            fields: "id,permalink,link_attachment_url",
+            fields: "id,permalink",
             access_token: accessToken,
           },
         })
@@ -190,41 +192,59 @@ const processPost = (
   replyToId?: string
 ): Effect.Effect<string, ConnectionError> =>
   Effect.gen(function* () {
+    const validation = threadsRules.validate({
+      text: post_.text,
+      media: post_.media,
+    });
+    if (!validation.valid) {
+      return yield* invalidMedia(PROVIDER, validation.errors.join(". "));
+    }
     const validMedia = getValidMediaUrls(post_.media) as MediaType[];
 
+    let container: Container;
     if (validMedia.length > 1) {
       const items = yield* Effect.all(
-        validMedia.map((m) =>
-          createMediaContainer(m, profile, post_.text, { isCarouselItem: true })
+        validMedia.map((media) =>
+          Effect.gen(function* () {
+            const item = yield* createMediaContainer(
+              media,
+              profile,
+              post_.text,
+              { isCarouselItem: true }
+            );
+            if (media.mediaType === "VIDEO") {
+              yield* waitForProcessing(item.id, profile.accessToken);
+            }
+            return item.id;
+          })
         ),
-        { concurrency: "unbounded" }
+        { concurrency: 4 }
       );
-      const carousel = yield* createCarouselContainer(
-        items.map((c) => c.id),
+      container = yield* createCarouselContainer(
+        items,
         profile,
-        post_.text
+        post_.text,
+        replyToId
       );
-      yield* waitForProcessing(carousel.id, profile.accessToken);
-      const published = yield* publishContainer(carousel.id, profile);
-      return published.id;
+    } else {
+      container = yield* createMediaContainer(
+        validMedia[0] ?? null,
+        profile,
+        post_.text,
+        { replyToId }
+      );
     }
-
-    const container = yield* createMediaContainer(
-      validMedia[0] ?? null,
-      profile,
-      post_.text,
-      { replyToId }
-    );
     yield* waitForProcessing(container.id, profile.accessToken);
     const published = yield* publishContainer(container.id, profile);
     return published.id;
   });
 
 const publishContent = (
-  content: SocialPublishInputType,
+  ctx: PublishContext,
   profile: ThreadsProfile
 ): Effect.Effect<PostResult, ConnectionError> =>
   Effect.gen(function* () {
+    const { content, persistProviderState } = ctx;
     const posts = [...content.content].sort((a, b) => a.order - b.order);
     if (posts.length === 0) {
       return yield* Effect.fail(
@@ -232,32 +252,41 @@ const publishContent = (
       );
     }
 
-    // Post sequentially so each item replies to the previous (thread order).
-    let firstPostId: string | undefined;
-    let lastPostId: string | undefined;
-    for (const p of posts) {
-      const id = yield* processPost(p, profile, lastPostId);
-      firstPostId ??= id;
-      lastPostId = id;
+    const ids = yield* publishSegments({
+      provider: PROVIDER,
+      segments: posts,
+      stored: ctx.providerState?.publishedSegmentIds,
+      isReceipt: isSegmentId,
+      persist: persistProviderState
+        ? (publishedSegmentIds) => persistProviderState({ publishedSegmentIds })
+        : undefined,
+      publish: (segment, previous) =>
+        processPost(segment, profile, previous.at(-1)),
+    });
+    const firstPostId = ids[0];
+    if (!firstPostId) {
+      return yield* ambiguousPublish(PROVIDER);
     }
-
+    // A permalink lookup cannot invalidate an acknowledged publication.
     const details = yield* getPostDetails(
-      firstPostId as string,
+      firstPostId,
       profile.accessToken
-    );
+    ).pipe(Effect.option);
     return {
-      platformPostId: firstPostId as string,
+      platformPostId: firstPostId,
       postId: content.postId,
       platformId: profile.id,
-      platformPostUrl: details.permalink,
+      platformPostUrl:
+        details._tag === "Some" ? (details.value?.permalink ?? "") : "",
       postedAt: new Date(),
     } satisfies PostResult;
   });
 
 export const threadsPublisher: PlatformPublisher = {
   id: "THREADS",
+  checkpointsSegments: true,
   publish: (ctx: PublishContext) =>
     getProfile(ctx.socialProviderId).pipe(
-      Effect.flatMap((profile) => publishContent(ctx.content, profile))
+      Effect.flatMap((profile) => publishContent(ctx, profile))
     ),
 };

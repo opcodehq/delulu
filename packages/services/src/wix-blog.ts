@@ -59,17 +59,19 @@ const PageUrl = Schema.Struct({
   base: Schema.optional(Schema.String),
   path: Schema.optional(Schema.String),
 });
+const guidPattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PostId = Schema.String.check(Schema.isPattern(guidPattern));
 const DraftPost = Schema.Struct({
-  id: Schema.String,
+  id: PostId,
   title: Schema.optional(Schema.String),
   status: Schema.optional(Schema.String),
   url: Schema.optional(PageUrl),
   richContent: Schema.optional(Schema.Unknown),
 });
 const DraftResponse = Schema.Struct({ draftPost: DraftPost });
-const PublishResponse = Schema.Struct({ postId: Schema.String });
-const guidPattern =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PublishResponse = Schema.Struct({ postId: PostId });
+
 const schemePattern = /^https?:\/\//;
 const paddingPattern = /=+$/;
 const trailingSlashes = /\/+$/;
