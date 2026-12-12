@@ -83,9 +83,9 @@ The work below is on review branches. None of these results confirms live provid
 | Change | Evidence | Remaining work |
 | --- | --- | --- |
 | 270, 281, 283 | 270 closed as superseded. 283 at `f7cad382` incorporates the original 281. Include the subsequent X media changes before release. Segment retries and mixed carousel ordering exercised locally. | Confirm the final merge base and live account eligibility. |
-| 289, 290 | SDK at `a7df33c1` passed external package installation. Migration guard at `5228d7a6` passed 14 local tests. | Regenerate the SDK after the integration contracts land. Guard tests do not resolve the divergent 0045 histories. |
+| 289, 290 | SDK at `a7df33c1` passed external package installation. Migration guard at `6bde3989` passed 15 integration and 15 unit tests. It rejects missing known steps below the journal head. | Regenerate the SDK after the integration contracts land. Guard tests do not resolve the divergent 0045 histories. |
 | 284, 285 | Telegram and support-email changes tested together on disposable PostgreSQL. Browser coverage includes explicit clearing of a saved address at `ade5e830`. | Obtain journal and schema evidence before merging. The original workspace snapshot remains unavailable. |
-| 291, 293, 280 | Local SSE isolation at `0bedbeaf`, TikTok worker recovery at `c5cfcce7`, Google Business processing and receipt recovery at `0ca0d8f8`. After integrating 305 and the Pinterest changes from 293, 280 passed 218 provider, 32 worker and eight composer checks at `0e15bce2`. | Check live grants and recovery using authorized accounts. |
+| 291, 293, 280 | Local SSE isolation and tool cancellation at `1916c464`, TikTok worker recovery at `c5cfcce7`, Google Business processing and receipt recovery at `0ca0d8f8`. After integrating 305 and the Pinterest changes from 293, 280 passed 218 provider, 32 worker and eight composer checks at `0e15bce2`. | Check live grants and recovery using authorized accounts. |
 | 294, 295, 296, 297 | Time zone assertions at `df869cb4`, Instagram mixed media at `7e056e97`, Story delivery at `c1414655`, Facebook audience and receipt safety at `38cdb9ef`. | Preserve both service validators and their tests during integration. Confirm live account eligibility. Facebook Page Stories remain open. |
 | 298, 299 | Repeatable checkout fixture at `cadeae16`. Signed Instagram automation opt-in at `4ebb108f` with dashboard, CLI, MCP and SDK coverage. | Existing automation users must request `includeAutomations` on reconnect. Verify granted scopes with a test account. |
 | 300, 301 | Hosted MCP and workspace visibility at `97619c6b` passed two hosted handler tests, six local MCP tests, a production Next build and compiled stdio discovery of 16 tools. OAuth family revocation at `be2af065` passed API and service checks. | Older access tokens without a family ID require one refresh. Verify hosted transport and revocation together on an authorized deployment. |
@@ -143,22 +143,22 @@ Through 320 the combined checkout passed 312 provider tests, 219 app tests, 202 
 
 ### Feature branch merges · 2026-12-12
 
-The following child PRs merged into their parent branches. The parent branches still require release review. In the earlier integration order, treat each merged child as part of its parent.
+Sixteen child PRs merged into their parent branches. The parent branches still require release review. In the earlier integration order, treat each merged child as part of its parent.
 
 | Parent | Merged changes |
 | --- | --- |
 | 281 | 312 X media |
+| 283 | 295 Instagram mixed carousels, including 296 Stories |
 | 289 | 299 explicit Instagram automation consent |
 | 291 | 300 hosted MCP session binding |
-| 293 | 308 Pinterest video recovery |
-| 295 | 296 Instagram Stories |
-| 302 | 306 Facebook Page links |
-| 303 | 304 YouTube metadata |
+| 293 | 303 YouTube recovery, 304 metadata, 308 Pinterest video, 309 Bluesky recovery, 310 Bluesky OAuth and 319 account choices |
+| 297 | 302 Facebook Reel recovery, including 306 Page links |
 | 305 | 307 Pinterest authorization |
-| 309 | 310 Bluesky OAuth, including 319 account choices |
 | 311 | 318 Farcaster |
 | 316 | 317 CMS receipt validation |
 
 Queued CI checks on several branches failed before test execution when GitHub could no longer restore the install saved by setup. Commit `8b54d1e0` restores the same commit-specific cache and runs a frozen install on a miss. Keep every validation job enabled. Confirm the complete check suite on the accepted heads.
 
 Instagram reporting uses completed UTC days. The existing impressions field carries views. Missing metrics and percentage changes without a nonzero baseline are nullable. A 90-day request omits the previous comparison outside the reporting horizon. Weekly reach is the average of daily values. Multi-window unique reach stays unavailable. Recent posts use lifetime interactions, independently of the date selector. Local receipt links require one unambiguous published target on the same connection and workspace. Resolve links again on cached reads. Regenerate the SDK before release. The combined package passed 32 tests and external installation with 94 operations. Provider comparison, exports and completion events remain open.
+
+The upload transition at `76084a9b` retains a single preview when the server assigns the media ID. Both browser projects reproduced two controls before the fix and one afterward. When 284 joins 311, preserve the region-scoped assertion and the upload transition check together. The combined checkout passed 314 provider, 34 worker, 16 browser, 203 service, 66 API and 15 database integration or fixture tests, plus nine local MCP and two hosted MCP tests. The MCP cancellation tests use the same request ID on simultaneous clients. Closing one stream or cancelling its tool stops only its downstream call.
