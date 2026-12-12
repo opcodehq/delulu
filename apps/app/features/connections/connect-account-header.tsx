@@ -27,6 +27,7 @@ import {
   useResourceAtom,
 } from "@/shell/state/resources";
 import { useFeatureFlag } from "@/shell/use-feature-flag";
+import { FarcasterConnect } from "./farcaster-connect";
 
 const ALL_SOCIAL_PLATFORMS: SupportedSocialPlatform[] = [
   "TWITTER",
@@ -36,8 +37,8 @@ const ALL_SOCIAL_PLATFORMS: SupportedSocialPlatform[] = [
   "THREADS",
   "FACEBOOK",
   // 'PINTEREST',
-  // 'FARCASTER',
   "SNAPCHAT",
+  "FARCASTER",
   "YOUTUBE",
 ];
 
@@ -65,7 +66,7 @@ function ConnectPlatformButton({
   return (
     <Button
       className="justify-start gap-3"
-      disabled={!workspaceId || platform === "FARCASTER" || connect.isPending}
+      disabled={!workspaceId || connect.isPending}
       onClick={async () => {
         const result = await connect.mutateAsync({ includeInsights: true });
         window.location.assign(result.url);
@@ -145,9 +146,13 @@ function ConnectAccountDialogContent() {
           {isAtLimit ? (
             <InlineUpgradePrompt feature="socialAccounts" />
           ) : (
-            platforms.map((platform) => (
-              <ConnectPlatformButton key={platform} platform={platform} />
-            ))
+            platforms.map((platform) =>
+              platform === "FARCASTER" ? (
+                <FarcasterConnect key={platform} />
+              ) : (
+                <ConnectPlatformButton key={platform} platform={platform} />
+              )
+            )
           )}
         </div>
       </DialogContent>

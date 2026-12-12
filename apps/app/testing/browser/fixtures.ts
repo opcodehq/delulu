@@ -837,6 +837,23 @@ export function installFixtures() {
       (url.searchParams.get("status") ?? "draft").split(",").includes("draft")
     ) {
       body = list([samplePost(workspaceId)]);
+    } else if (
+      method === "POST" &&
+      url.pathname === "/v1/workspaces/workspace_a/connections/farcaster"
+    ) {
+      const payload = jsonBody(init?.body);
+      if (
+        payload.apiKey === "fixture-key" &&
+        payload.signerUuid === "19d0c5fd-9b33-4a48-a0e2-bc7b0555baec"
+      ) {
+        sessionStorage.setItem("fixtureFarcaster", "42");
+        body = { fid: "42" };
+      } else {
+        status = 409;
+        body = errorBody("ConflictError", "An approved signer is required", {
+          resource: "connection",
+        });
+      }
     } else if (method !== "GET") {
       unhandled.push(`${method} ${url.pathname}`);
       status = 501;
@@ -954,6 +971,21 @@ export function installFixtures() {
               ],
         nextCursor: null,
       };
+    } else if (
+      sessionStorage.getItem("fixtureFarcaster") === "42" &&
+      url.pathname.endsWith("/connections")
+    ) {
+      body = list([
+        ...fixtureConnections,
+        {
+          ...fixtureConnections[0],
+          platform: "FARCASTER",
+          id: "connection_farcaster",
+          profileId: "42",
+          displayName: "Farcaster #42",
+          username: null,
+        },
+      ]);
     } else if (config.connections && url.pathname.endsWith("/connections")) {
       body = list(
         config.pinterestPost || config.snapchatPost
