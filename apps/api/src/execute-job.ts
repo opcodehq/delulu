@@ -6,6 +6,7 @@ import {
   CancellationService,
   ClerkAdminService,
   type DurableJob,
+  deliverAnalyticsCompletion,
   deliverPostCompletion,
   JobService,
   LifecycleService,
@@ -36,6 +37,12 @@ export const executeJob = (
     const sql = yield* SqlClient.SqlClient;
     const clerk = yield* ClerkAdminService;
     switch (job.payload._tag) {
+      case "DeliverAnalyticsCompletion":
+        return yield* deliverAnalyticsCompletion(
+          job.id,
+          job.workspaceId,
+          job.payload
+        );
       case "DeliverPostCompletion":
         return yield* deliverPostCompletion(
           job.id,

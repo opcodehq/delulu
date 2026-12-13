@@ -20,6 +20,10 @@ import type {
   SocialPublishInputType,
   SocialType,
 } from "@delulu/core/publishing/post";
+import {
+  videoCoverIssue,
+  videoCoverUrl,
+} from "@delulu/core/publishing/video-cover";
 import { makePostgresConnectionStore } from "@delulu/db";
 import { getPlanLimits } from "@delulu/payments";
 import {
@@ -310,7 +314,7 @@ const targetMedia = (row: Record<string, unknown>) => {
     )
   );
   const mediaIds = [...primaryMediaIds, ...thumbnailMediaIds];
-  return { group, mediaIds, thumbnailMediaIds };
+  return { group, mediaIds };
 };
 
 // Lock in the same order as publication. A receipt committed while the
@@ -414,7 +418,7 @@ const processProgram = (
     if (row.status === "failed" && savedOutcome?.status !== "PUBLISHED") {
       return;
     }
-    const { group, mediaIds, thumbnailMediaIds } = targetMedia(row);
+    const { group, mediaIds } = targetMedia(row);
     if (savedOutcome?.status === "PUBLISHED") {
       yield* finalizeOutcome(row, savedOutcome, mediaIds, Number(row.attempts));
       return;
@@ -445,14 +449,14 @@ const processProgram = (
       yield* failBeforePublish(`Media ${missingMediaId} is not ready`);
       return;
     }
-    const invalidThumbnailId = thumbnailMediaIds.find(
-      (id) => String(byMedia.get(id)?.mediaType).toUpperCase() !== "IMAGE"
-    );
-    if (invalidThumbnailId) {
-      yield* failBeforePublish(
-        `Thumbnail ${invalidThumbnailId} must be an image`
-      );
-      return;
+    for (const segment of group.segments) {
+      for (const reference of segment.media) {
+        const issue = videoCoverIssue(reference, byMedia);
+        if (issue) {
+          yield* failBeforePublish(issue);
+          return;
+        }
+      }
     }
     const settings = providerSettings(String(row.connectionId), row.settings);
     if (settings?.type === "FACEBOOK" && settings.settings.shareToStory) {
@@ -491,11 +495,11 @@ const processProgram = (
             altText:
               reference.altText ??
               (media.altText === null ? undefined : String(media.altText)),
-            thumbnailBucketUrl:
-              (thumbnail ? String(thumbnail.url) : undefined) ??
-              (Array.isArray(media.thumbnails)
-                ? String(media.thumbnails[0] ?? "") || undefined
-                : undefined),
+            thumbnailBucketUrl: videoCoverUrl(
+              thumbnail ? String(thumbnail.url) : undefined,
+              reference.thumbnailTimestamp,
+              media.thumbnails
+            ),
             thumbnailBucketKey: thumbnail
               ? String(thumbnail.bucketKey)
               : undefined,

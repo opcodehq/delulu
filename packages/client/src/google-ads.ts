@@ -6,6 +6,7 @@ import {
   type GoogleAdsReport,
   GoogleAdsRoute,
   type GoogleAdsStatus,
+  type GoogleAuditPage,
   type GoogleCampaignState,
   GoogleConsentApi,
   GoogleSearchAdGroup,
@@ -25,6 +26,7 @@ import {
 import { type ApiClientConfig, authenticationClient } from "./client.js";
 import { runEffect } from "./effect.js";
 
+export type SpendAudit = typeof GoogleAuditPage.Type;
 export type SpendReview = typeof GoogleSpendReview.Type;
 export type SearchHistory = typeof GoogleSearchHistory.Type;
 export type SearchState = typeof GoogleCampaignState.Type;

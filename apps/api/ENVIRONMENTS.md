@@ -67,7 +67,8 @@ admin-only (`googleBusiness` feature flag) until that approval is in place.
 
 ## Workspace completion webhooks
 
-Leave `DELULU_WEBHOOK_WORKSPACES` empty to disable outbound events. See
+Leave both `DELULU_WEBHOOK_WORKSPACES` (posts) and
+`DELULU_ANALYTICS_WEBHOOK_WORKSPACES` (insights) empty to disable completion events. See
 [operator enrollment and verification](../../docs/workspace-webhooks.md)
 before configuring the workspace allowlist and `DELULU_WEBHOOK_SVIX_TOKEN`.
 

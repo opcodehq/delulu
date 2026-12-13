@@ -66,7 +66,7 @@ delulu workspace use <selector>
 
 ## `delulu accounts`
 
-List up to 100 connected social accounts.
+List all connected social accounts in the workspace. The CLI reads successive pages and checks every account when resolving a platform or username. Use a canonical selector when several accounts match.
 
 ```bash
 delulu accounts [--full]
@@ -158,6 +158,7 @@ delulu post [caption] \
   --to <account> [--to <account> ...] \
   [--file <path>] \
   [--media <source> ...] \
+  [--cover-frame <seconds>] [--cover-image <source>] \
   [--alt <text>] \
   [--draft | --now | --at <timestamp>] \
   [--privacy <status>] \
@@ -167,6 +168,11 @@ delulu post [caption] \
 ```
 
 Content accepts exactly one source: positional caption, `--file`, or stdin. At least one target is required. Intent defaults to draft. Publish wait defaults to 360 seconds.
+
+For a single video, use `--cover-frame` for TikTok, Instagram Reels or Pinterest.
+Use `--cover-image` with a file, HTTPS URL or workspace media ID for YouTube,
+Instagram Reels or Pinterest. You can supply both when sharing to TikTok
+and a destination that accepts an image. Stories do not accept covers.
 
 `--trial-reel` requires exactly one video and at least one Instagram target. It applies
 Trial Reel settings only to Instagram targets when the post also targets other
@@ -201,12 +207,19 @@ delulu edit <post-id> [caption] \
   [--to <account> ...] \
   [--media <source> ...] \
   [--alt <text>] \
+  [--cover-frame <seconds>] [--cover-image <source>] \
+  [--clear-cover] \
   [--privacy <status>] \
   [--at <timestamp> | --draft] \
   [--new]
 ```
 
 Supplied targets or media replace the existing values. Complex multi-segment posts must be edited in the web editor.
+
+To change the cover of an existing video, omit `--media` and use the cover
+options from `delulu post`. A new selection replaces the entire previous
+selection. Use `--clear-cover` alone to remove both settings. Use `--new`
+to repeat an earlier edit after an intervening change.
 
 ## `delulu publish`
 

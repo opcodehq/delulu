@@ -600,6 +600,57 @@ test("separates approval from activation, recovers an uncertain activation and p
     expiresAt: "2096-03-30T00:15:00Z",
     usedAt: null,
   };
+  const previous = "11111111-1111-4111-8111-111111111111";
+  let wrongCampaign = true;
+  await page.route(base + "spend/audit", (request) => {
+    const { kind, after, ...scope } = request.request().postDataJSON();
+    expect(scope).toEqual(key);
+    if (kind === "changes") {
+      expect(after).toBeUndefined();
+      return request.fulfill({
+        json: {
+          ...terms,
+          kind,
+          entries: [
+            {
+              changeId: previous,
+              approvalId: previous,
+              desiredStatus: "ENABLED",
+              requestedBy: "operator",
+              requestedAt: confirmedAt,
+              confirmedAt: null,
+              confirmedBy: null,
+            },
+          ],
+          nextCursor: null,
+        },
+      });
+    }
+    expect(kind).toBe("approvals");
+    if (after) {
+      expect(after).toBe(previous);
+      return request.fulfill({
+        json: { ...terms, kind, entries: [], nextCursor: null },
+      });
+    }
+    return request.fulfill({
+      json: {
+        ...terms,
+        kind,
+        entries: [
+          {
+            ...decision,
+            campaignId: wrongCampaign ? "44" : terms.campaignId,
+            approvalId: previous,
+            status: "revoked",
+            revokedAt: confirmedAt,
+            revokedBy: "operator",
+          },
+        ],
+        nextCursor: previous,
+      },
+    });
+  });
   await page.route(base + "spend/approve", (request) => {
     const body = request.request().postDataJSON();
     expect(body.approvalId).not.toBe(approvalId);
@@ -665,6 +716,25 @@ test("separates approval from activation, recovers an uncertain activation and p
   await button("Review saved accounts").click();
   await page.getByText("Preview a Search campaign").click();
   await button("View submitted campaigns").click();
+  await button("Approval history").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("alert")).toContainText(
+    "Couldn’t verify this campaign’s history"
+  );
+  await expect(page.getByText("Revoked by operator")).toHaveCount(0);
+  wrongCampaign = false;
+  await button("Approval history").click();
+  await expect(page.getByText("USD 120.000001 · revoked")).toBeVisible();
+  await expect(page.getByText("Revoked by operator")).toBeVisible();
+  await button("Older records").click();
+  await expect(page.getByText("No records for this campaign.")).toBeVisible();
+  await button("Activation and pause history").click();
+  await expect(
+    page.getByText("Activation requested by operator")
+  ).toBeVisible();
+  await expect(page.getByText("No confirmation recorded")).toBeVisible();
+  await button("Hide history").click();
+  await expect(page.getByText("No confirmation recorded")).toHaveCount(0);
   await button("Review spend").click();
   await expect(page.getByRole("alert")).toContainText(
     "Couldn’t verify this decision"

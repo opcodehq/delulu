@@ -1,4 +1,5 @@
 import type { MediaType } from "@delulu/core/publishing/post";
+import { videoCoverUrl } from "@delulu/core/publishing/video-cover";
 
 export interface EditorMediaReference {
   readonly id: string;
@@ -41,7 +42,11 @@ export const hydrateEditorMedia = (
       mediaType: media.mediaType.toUpperCase() as MediaType["mediaType"],
       altText: reference.altText ?? media.altText ?? undefined,
       thumbnailMediaId: reference.thumbnailMediaId,
-      thumbnailBucketUrl: thumbnail?.url ?? media.thumbnails[0],
+      thumbnailBucketUrl: videoCoverUrl(
+        thumbnail?.url,
+        reference.thumbnailTimestamp,
+        media.thumbnails
+      ),
       thumbnailBucketKey: thumbnail?.bucketKey,
       thumbnailTimestamp: reference.thumbnailTimestamp,
     };

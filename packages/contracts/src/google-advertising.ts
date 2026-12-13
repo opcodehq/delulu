@@ -298,6 +298,46 @@ export const GoogleSpendApproval = Schema.Struct({
   revokedAt: Schema.NullOr(Schema.NonEmptyString),
   revokedBy: Schema.NullOr(Schema.NonEmptyString),
 });
+export const GoogleAuditRequest = Schema.Struct({
+  ...GoogleCampaignKey.fields,
+  kind: Schema.Literals(["approvals", "changes"]),
+  after: Schema.optional(uuid),
+  limit: Schema.optional(
+    Schema.Int.check(
+      Schema.isGreaterThanOrEqualTo(1),
+      Schema.isLessThanOrEqualTo(25)
+    )
+  ),
+});
+const auditedCampaign = {
+  ...GoogleCampaignKey.fields,
+  campaignId: id,
+  budgetId: id,
+};
+export const GoogleAuditPage = Schema.Union([
+  Schema.Struct({
+    ...auditedCampaign,
+    kind: Schema.Literal("approvals"),
+    entries: Schema.Array(GoogleSpendApproval).check(Schema.isMaxLength(25)),
+    nextCursor: Schema.NullOr(uuid),
+  }),
+  Schema.Struct({
+    ...auditedCampaign,
+    kind: Schema.Literal("changes"),
+    entries: Schema.Array(
+      Schema.Struct({
+        changeId: uuid,
+        approvalId: Schema.NullOr(uuid),
+        desiredStatus: Schema.Literals(["PAUSED", "ENABLED"]),
+        requestedBy: Schema.NonEmptyString,
+        requestedAt: Schema.NonEmptyString,
+        confirmedBy: Schema.NullOr(Schema.NonEmptyString),
+        confirmedAt: Schema.NullOr(Schema.NonEmptyString),
+      })
+    ).check(Schema.isMaxLength(25)),
+    nextCursor: Schema.NullOr(uuid),
+  }),
+]);
 export const GoogleSpendReview = Schema.Struct({
   ...GoogleCampaignKey.fields,
   campaignId: id,
@@ -339,6 +379,11 @@ const group = HttpApiGroup.make("googleAds")
       "/campaigns/search/change/reconcile",
       { ...common, payload: GoogleSearchChange, success: GoogleCampaignState }
     ),
+    HttpApiEndpoint.post("auditGoogleSpend", "/campaigns/search/spend/audit", {
+      ...common,
+      payload: GoogleAuditRequest,
+      success: GoogleAuditPage,
+    }),
     HttpApiEndpoint.post(
       "reviewGoogleSpend",
       "/campaigns/search/spend/review",

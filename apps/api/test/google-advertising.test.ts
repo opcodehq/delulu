@@ -7,7 +7,15 @@ import { HttpRouter, HttpServer } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import { SqlClient } from "effect/sql";
 
-import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { GoogleConsentHandlers } from "../src/google-advertising-handlers";
 
 import {
@@ -18,7 +26,8 @@ import {
 } from "./advertising-fixture";
 
 const { pg, create, drop } = googleAdsTestDatabase();
-const base = advertisingBase(pg);
+const identities = { ...subjects };
+const base = advertisingBase(pg, identities);
 const { handler, dispose } = HttpRouter.toWebHandler(
   HttpApiBuilder.layer(GoogleConsentApi).pipe(
     Layer.provide(GoogleConsentHandlers),
@@ -28,11 +37,15 @@ const { handler, dispose } = HttpRouter.toWebHandler(
 );
 let workspaceId: string;
 beforeAll(async () => {
+  await Effect.runPromise(create.pipe(Effect.provide(pg)));
+});
+beforeEach(async () => {
+  // Each workflow gets its own grant history and session rate limit.
+  identities.owner = "google_owner_" + crypto.randomUUID();
   workspaceId = await Effect.runPromise(
     Effect.gen(function* () {
-      yield* create;
       const user = yield* (yield* IdentityService).resolve({
-        sub: subjects.owner,
+        sub: identities.owner,
       });
       const id = user.personalWorkspace!.id;
       yield* installGoogleAdsApp(id, {
@@ -703,6 +716,34 @@ it.each([
   }
   if (outcome === "accepted") {
     const spend = base + "spend/";
+    const audit = spend + "audit";
+    const approvals = { ...key, kind: "approvals" };
+    const changes = { ...key, kind: "changes" };
+    const startReads = send.mock.calls.length;
+    expect(await ok(audit, approvals)).toEqual({
+      ...key,
+      campaignId,
+      budgetId: "99",
+      kind: "approvals",
+      entries: [],
+      nextCursor: null,
+    });
+    expect(await ok(audit, changes)).toEqual({
+      ...key,
+      campaignId,
+      budgetId: "99",
+      kind: "changes",
+      entries: [],
+      nextCursor: null,
+    });
+    expect((await call(audit, changes, "stranger")).status).toBe(403);
+    expect(
+      (await call(audit, { ...approvals, grantId: crypto.randomUUID() })).status
+    ).toBe(403);
+    expect(
+      (await call(audit, { ...changes, after: crypto.randomUUID() })).status
+    ).toBe(422);
+    expect(send).toHaveBeenCalledTimes(startReads);
     const approvalId = crypto.randomUUID();
     const terms = {
       ...key,
@@ -948,6 +989,18 @@ it.each([
       resume.resolve();
     }
     const lost = await sending;
+    expect(await ok(audit, changes)).toMatchObject({
+      entries: [
+        {
+          changeId: winning.approvalId,
+          approvalId: winning.approvalId,
+          desiredStatus: "ENABLED",
+          requestedBy: approved.approvedBy,
+          confirmedAt: null,
+          confirmedBy: null,
+        },
+      ],
+    });
     expect(lost).toMatchObject({
       phase: "activation_uncertain",
       changeId: winning.approvalId,
@@ -1008,6 +1061,50 @@ it.each([
     expect(
       await ok(base + "pause", { ...stop, changeId: crypto.randomUUID() })
     ).toMatchObject({ phase: "paused" });
+    const auditReads = send.mock.calls.length;
+    const decisionPage = await ok(audit, { ...approvals, limit: 2 });
+    expect(decisionPage).toMatchObject({
+      entries: [
+        { approvalId: renewed.approvalId, status: "used" },
+        { approvalId: winning.approvalId, status: "used" },
+      ],
+      nextCursor: winning.approvalId,
+    });
+    expect(
+      await ok(audit, { ...approvals, after: decisionPage.nextCursor })
+    ).toMatchObject({
+      entries: [
+        expired,
+        { approvalId, status: "revoked", revokedBy: approved.approvedBy },
+      ],
+      nextCursor: null,
+    });
+    const changePage = await ok(audit, { ...changes, limit: 2 });
+    expect(changePage).toMatchObject({
+      entries: [
+        { desiredStatus: "PAUSED", approvalId: null },
+        { desiredStatus: "ENABLED", approvalId: renewed.approvalId },
+      ],
+      nextCursor: renewed.approvalId,
+    });
+    expect(
+      await ok(audit, { ...changes, after: changePage.nextCursor })
+    ).toMatchObject({
+      entries: [
+        {
+          changeId: stop.changeId,
+          desiredStatus: "PAUSED",
+          confirmedBy: approved.approvedBy,
+        },
+        {
+          changeId: winning.approvalId,
+          desiredStatus: "ENABLED",
+          confirmedAt: expect.any(String),
+        },
+      ],
+      nextCursor: null,
+    });
+    expect(send).toHaveBeenCalledTimes(auditReads);
     expect(mutations).toEqual(
       ["ENABLED", "PAUSED", "ENABLED", "PAUSED"].map((status) => ({
         partialFailure: false,
@@ -1029,4 +1126,7 @@ it.each([
   expect(JSON.stringify(send.mock.calls.slice(15))).not.toContain("Summer");
   await ok("disconnect", { customerId: "22", grantId });
   expect((await call(base + "status", key)).status).toBe(403);
+  expect(
+    (await call(base + "spend/audit", { ...key, kind: "changes" })).status
+  ).toBe(403);
 });

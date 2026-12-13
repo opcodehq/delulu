@@ -4,6 +4,11 @@ import { basename, extname } from "node:path";
 import type { ApiClient } from "@delulu/client";
 import { runEffect } from "@delulu/client";
 
+import {
+  type PreparedOperation,
+  prepareLocalUpload,
+} from "./operation-journal.js";
+
 const mimeForPath = (path: string) => {
   const extension = extname(path).toLowerCase();
   const values: Record<string, string> = {
@@ -42,7 +47,7 @@ export const uploadLocalMedia = async (input: {
           filename: basename(input.path),
           contentType,
           sizeBytes: file.size,
-          altText: input.altText,
+          ...(input.altText === undefined ? {} : { altText: input.altText }),
         },
       ],
     })
@@ -67,4 +72,46 @@ export const uploadLocalMedia = async (input: {
     })
   );
   return completed[0];
+};
+
+export const addMedia = async (input: {
+  readonly client: ApiClient;
+  readonly workspaceId: string;
+  readonly source: string;
+  readonly altText?: string;
+  readonly operation: PreparedOperation;
+  readonly slot?: `media:${number}` | "cover";
+}) => {
+  if (input.source.startsWith("media_")) {
+    return input.source;
+  }
+  const slot = input.slot ?? "upload";
+  if (input.source.startsWith("https://")) {
+    const imported = await runEffect(
+      input.client.media.import({
+        params: { workspaceId: input.workspaceId },
+        payload: {
+          url: input.source,
+          ...(input.altText === undefined ? {} : { altText: input.altText }),
+          idempotencyKey: input.slot
+            ? input.operation.idempotencyKey + ":" + slot
+            : input.operation.idempotencyKey,
+        },
+      })
+    );
+    return imported.id;
+  }
+  return prepareLocalUpload(
+    input.operation,
+    slot,
+    async () =>
+      (
+        await uploadLocalMedia({
+          client: input.client,
+          workspaceId: input.workspaceId,
+          path: input.source,
+          altText: input.altText,
+        })
+      ).id
+  );
 };

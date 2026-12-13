@@ -3,6 +3,7 @@ import { makePostgresTypes } from "@delulu/db/postgres-types";
 import {
   AnalyticsService,
   IdentityService,
+  JobService,
   makeAnalyticsCacheLayer,
 } from "@delulu/services";
 import { PgClient } from "@effect/sql-pg";
@@ -37,6 +38,10 @@ const layer = Layer.merge(
   IdentityService.layer,
   AnalyticsService.layer.pipe(
     Layer.provide([
+      Layer.succeed(JobService, {
+        enqueue: () => Effect.die("Unexpected analytics webhook"),
+        cancel: () => Effect.void,
+      }),
       makeAnalyticsCacheLayer({
         get: async (key) => cache.get(key) ?? null,
         put: async (key, value) => {

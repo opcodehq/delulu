@@ -8,13 +8,17 @@ export function registerAccountTools(server: McpServer, client: ClientSource) {
   server.tool(
     "list_accounts",
     "List connected social media accounts",
-    { workspaceId: z.string().optional().describe("Workspace ID") },
+    {
+      workspaceId: z.string().optional().describe("Workspace ID"),
+      limit: z.number().int().min(1).max(100).optional(),
+      offset: z.number().int().nonnegative().optional(),
+    },
     async (params, extra) => {
       const result = await resolveClient(
         client,
         extra,
         "accounts:read"
-      ).listAccounts(params.workspaceId);
+      ).listAccounts(params.workspaceId, params.limit, params.offset);
       return {
         content: [
           { type: "text" as const, text: JSON.stringify(result, null, 2) },

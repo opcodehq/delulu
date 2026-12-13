@@ -36,8 +36,6 @@ interface VideoContentLayoutProps {
   onTextChange: (text: string) => void;
   onTitleChange?: (title: string) => void;
   onThumbnailUpdate: (thumbnail: {
-    // For video frame selection: only thumbnailTimestamp (platforms extract the frame)
-    // For custom image upload: thumbnailBucketUrl + thumbnailBucketKey
     thumbnailBucketUrl?: string;
     thumbnailBucketKey?: string;
     thumbnailMediaId?: string;
@@ -149,9 +147,6 @@ export function VideoContentLayout({
     : 0;
 
   const videoUrl = useMediaUrl(videoMedia?.bucketKey, videoMedia?.url);
-  const hasCustomThumbnailImage = !!(
-    videoMedia?.thumbnailBucketUrl || videoMedia?.thumbnailBucketKey
-  );
   const thumbnailUrl = useMediaUrl(
     videoMedia?.thumbnailBucketKey,
     videoMedia?.thumbnailBucketUrl
@@ -160,6 +155,17 @@ export function VideoContentLayout({
   const videoAspectClass = config.isVertical ? "aspect-[9/16]" : "aspect-video";
   const platforms =
     platformsInDefault.length > 0 ? platformsInDefault : [socialType];
+  const hasTikTok = platforms.includes(SocialTypes.TIKTOK);
+  const coverMode = hasTikTok
+    ? platforms.every((platform) => platform === SocialTypes.TIKTOK)
+      ? "frame"
+      : "mixed"
+    : "image";
+  const hasCustomThumbnailImage =
+    coverMode !== "frame" &&
+    !!(videoMedia?.thumbnailBucketUrl || videoMedia?.thumbnailBucketKey);
+  const hasCover =
+    hasCustomThumbnailImage || videoMedia?.thumbnailTimestamp !== undefined;
   const requirements = platforms.flatMap((platform) => {
     const text = getPlatformConfig(platform).requirements;
     return text ? [{ platform, text }] : [];
@@ -175,11 +181,7 @@ export function VideoContentLayout({
           {videoUrl ? (
             <div className="mx-auto w-full max-w-[240px] space-y-2">
               <button
-                aria-label={
-                  hasCustomThumbnailImage
-                    ? "Change thumbnail"
-                    : "Select thumbnail"
-                }
+                aria-label={hasCover ? "Change thumbnail" : "Select thumbnail"}
                 className={cn(
                   "group relative block w-full overflow-hidden rounded-xl bg-black outline-none ring-1 ring-border transition-shadow hover:ring-foreground/30 focus-visible:ring-2 focus-visible:ring-ring",
                   videoAspectClass
@@ -196,7 +198,14 @@ export function VideoContentLayout({
                 ) : (
                   <video
                     className="h-full w-full object-cover"
+                    key={videoMedia?.thumbnailTimestamp}
                     muted
+                    onLoadedMetadata={(event) => {
+                      if (videoMedia?.thumbnailTimestamp !== undefined) {
+                        event.currentTarget.currentTime =
+                          videoMedia.thumbnailTimestamp;
+                      }
+                    }}
                     playsInline
                     src={videoUrl}
                   >
@@ -205,11 +214,16 @@ export function VideoContentLayout({
                 )}
                 <span className="absolute inset-x-2 bottom-2 flex items-center justify-center gap-1.5 rounded-md bg-black/60 px-2 py-1.5 font-medium text-white text-xs backdrop-blur-sm transition-opacity group-hover:opacity-100 sm:opacity-0">
                   <Icon icon={Image01Icon} size={14} />
-                  {hasCustomThumbnailImage
-                    ? "Change thumbnail"
-                    : "Pick thumbnail"}
+                  {hasCover ? "Change thumbnail" : "Pick thumbnail"}
                 </span>
               </button>
+              {hasTikTok && (
+                <p className="text-muted-foreground text-sm">
+                  {videoMedia?.thumbnailTimestamp === undefined
+                    ? "TikTok uses the first frame."
+                    : `TikTok cover · ${Math.floor(videoMedia.thumbnailTimestamp * 1000)} ms`}
+                </p>
+              )}
               <div className="grid grid-cols-2 gap-2">
                 <Button
                   className="[@media(pointer:coarse)]:h-11"
@@ -342,6 +356,7 @@ export function VideoContentLayout({
 
       {videoUrl && (
         <VideoThumbnailSelector
+          coverMode={coverMode}
           currentThumbnail={{
             url: videoMedia?.thumbnailBucketUrl,
             bucketKey: videoMedia?.thumbnailBucketKey,

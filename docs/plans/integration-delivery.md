@@ -341,6 +341,12 @@ The proposed approval window is 15 minutes. Reusing an ID returns its recorded d
 
 The private HTTP fixture checks mismatched budgets and currency, changed provider data, access denial, concurrent submissions, expiration and replay after revocation. The tests use disposable PostgreSQL and simulated Google responses. The schema remains outside the migration registry and these endpoints remain outside the production router.
 
+### Google Search spend history · private verification
+
+Under a submitted campaign, choose **Approval history** or **Activation and pause history**. Each shows records for the selected customer, grant, revision, campaign and budget. The private `campaigns/search/spend/audit` request takes the campaign key, a `kind` of `approvals` or `changes`, an optional limit of 1–25 and the previous page’s `nextCursor` as `after`. Pages start with the newest request. Use the first page again to refresh.
+
+Approval records include the exact amount, currency, operator, deadline and any revocation or consumption. Change records link each activation to its approval and show who requested and confirmed it. A missing confirmation leaves the provider outcome unknown. These reads use local records and require the current grant and workspace access. They issue no Google requests. Use **Check status at Google** for an uncertain change.
+
 ### Google Search activation and pause · private verification
 
 In the Google Ads fixture, open submitted campaigns and choose **Review spend** for a paused campaign. **Approve total spend** and **Activate campaign** are separate actions. Only the operator who approved the exact terms can activate. The private API rechecks account access, targeting, schedule and budget, then consumes the approval and records the change in one database transaction before sending a [status-only update](https://developers.google.com/google-ads/api/rest/common/mutate). The [provider status](https://developers.google.com/google-ads/api/reference/rpc/v26/CampaignStatusEnum.CampaignStatus) is read back before confirmation. Activation alone cannot establish policy eligibility or delivery.
@@ -360,3 +366,11 @@ The server orders keywords before hashing the draft. The saved revision binds th
 Recovery, approval and activation verify the [group](https://developers.google.com/google-ads/api/fields/v26/ad_group), [criteria](https://developers.google.com/google-ads/api/fields/v26/ad_group_criterion) and [ad](https://developers.google.com/google-ads/api/fields/v26/ad_group_ad) under the saved campaign. Checks reject extra or missing children, unexpected pagination, bid changes, changed copy, URL overrides and changed targeting. Operators can still request a pause after drift. The verification fixtures use mock provider responses. Test-account acceptance must confirm live query compatibility, returned field defaults, provider normalization of copy and URLs, and policy review before enabling production writes.
 
 Local checks passed 720 unit tests, 345 integration tests and 258 browser cases with eight existing skips. All 16 Google Ads browser cases passed. The Next production build passed using self-host example values with local workerd loopback warnings. Contract, client, service, app and API type checks passed alongside Biome, SDK generation and the connection boundary check.
+
+### Video covers and interrupted CLI submissions · local verification
+
+The CLI and MCP can set, replace and clear a video cover. The compiled CLI fixture exercised a TikTok frame paired with a YouTube thumbnail, validated same-workspace media and checked that selecting frame zero removed the previous image. Caption-only edits retain the selection.
+
+An interrupted response after a post write exposed two sources of retry conflicts. The CLI now derives the default group ID from the workspace and submission key and records completed local upload IDs in the existing operation journal. The fixture truncated the first response after receiving the request and verified an identical second request with no further uploads. A separate concurrency check verifies that competing uploads for the same attachment converge on one ID. Concurrent attempts can still transfer bytes twice before the first ID is recorded. Recovery of local uploads depends on retaining the journal entry.
+
+The disposable PostgreSQL post revision suite passed 21 tests, including concurrent identical submissions with one enqueue. Hosting, provider acceptance and migration history remain separate release checks.

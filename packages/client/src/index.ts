@@ -1,3 +1,5 @@
+export { videoCoverIssue } from "@delulu/core/publishing/video-cover";
+export * from "./account-pages.js";
 export type { AdvertisingBrowserContext } from "./advertising-session.js";
 export * from "./article-commands.js";
 export * from "./automation-write.js";

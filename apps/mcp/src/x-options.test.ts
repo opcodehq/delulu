@@ -36,6 +36,11 @@ const fakeApi = (targets: readonly unknown[] = [], draft: object = {}) => {
       list: () =>
         Effect.succeed({
           data: [x, linkedin, facebook, bluesky, youtube, pinterest, snapchat],
+          get total() {
+            return this.data.length;
+          },
+          offset: 0,
+          limit: 100,
         }),
     },
     posts: {
@@ -82,6 +87,46 @@ const connectTools = async (client: DeluluApiClient) => {
   ]);
   return mcp;
 };
+
+it("sends the same keyed post on reconnect and keeps different workspaces independent", async () => {
+  const { client, create } = fakeApi();
+  const args = {
+    idempotencyKey: "post-run-1",
+    socialProviderIds: [x.id],
+    content: [{ order: 0, name: "Post", text: "Original" }],
+    intent: "publish_now",
+  };
+  for (const workspace of [
+    workspaceId,
+    workspaceId,
+    "workspace_bbbbbbbbbbbb",
+  ]) {
+    const tools = await connectTools(client);
+    try {
+      expect(
+        (
+          await tools.callTool({
+            name: "create_post",
+            arguments: { ...args, workspaceId: workspace },
+          })
+        ).isError
+      ).toBeFalsy();
+    } finally {
+      await tools.close();
+    }
+  }
+  const requests = create.mock.calls.map(
+    ([request]) =>
+      request as {
+        payload: { externalSubmissionId: string; groups: { id: string }[] };
+      }
+  );
+  expect(requests[0]?.payload.externalSubmissionId).toBe(args.idempotencyKey);
+  expect(requests[1]).toEqual(requests[0]);
+  expect(requests[2]?.payload.groups[0]?.id).not.toBe(
+    requests[0]?.payload.groups[0]?.id
+  );
+});
 
 describe("MCP X options", () => {
   it("create_post quotes from X targets only", async () => {
@@ -256,6 +301,77 @@ it("MCP writes Bluesky languages and rejects duplicate tags", async () => {
     });
     expect(invalid.isError).toBe(true);
     expect(create).toHaveBeenCalledTimes(1);
+  } finally {
+    await mcp.close();
+  }
+});
+
+it("updates, preserves and removes a video cover through the scoped post tool", async () => {
+  const video = "media_aaaaaaaaaaaa";
+  const image = "media_bbbbbbbbbbbb";
+  const { client, update } = fakeApi(
+    [
+      {
+        connectionId: youtube.id,
+        groupId: "default",
+        scheduledAt: null,
+        settings: {
+          platform: "YOUTUBE",
+          values: { privacy: "PRIVATE", madeForKids: true },
+        },
+      },
+    ],
+    {
+      groups: [
+        {
+          id: "default",
+          isDefault: true,
+          segments: [
+            {
+              text: "Film",
+              media: [{ id: video, thumbnailMediaId: image, altText: "Sun" }],
+            },
+          ],
+        },
+      ],
+    }
+  );
+  const mcp = await connectTools(client);
+  try {
+    const edit = (fields: object) =>
+      mcp.callTool({
+        name: "update_post",
+        arguments: {
+          workspaceId,
+          id: "post_aaaaaaaaaaaa",
+          content: [
+            {
+              name: "Video",
+              order: 0,
+              text: "Film",
+              media: [{ id: video, ...fields }],
+            },
+          ],
+        },
+      });
+    for (const [fields, expected] of [
+      [{}, { thumbnailMediaId: image }],
+      [{ thumbnailTimestamp: 0 }, { thumbnailTimestamp: 0 }],
+      [{ clearCover: true }, {}],
+    ] as const) {
+      expect((await edit(fields)).isError).toBeFalsy();
+      const { payload } = update.mock.calls.at(-1)![0] as {
+        payload: { groups: { segments: { media: unknown[] }[] }[] };
+      };
+      expect(payload.groups[0]!.segments[0]!.media).toEqual([
+        { id: video, altText: "Sun", ...expected },
+      ]);
+    }
+    expect(
+      (await edit({ clearCover: true, thumbnailTimestamp: 0 })).isError
+    ).toBe(true);
+    expect((await edit({ thumbnailTimestamp: -1 })).isError).toBe(true);
+    expect(update).toHaveBeenCalledTimes(3);
   } finally {
     await mcp.close();
   }

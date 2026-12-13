@@ -11,16 +11,20 @@ export const subjects = {
   owner: `ads_owner_${crypto.randomUUID()}`,
   stranger: `ads_stranger_${crypto.randomUUID()}`,
 };
-const clerk = Layer.succeed(
-  ClerkTokenVerifier,
-  ClerkTokenVerifier.of({
-    verify: (token) =>
-      token === "owner" || token === "stranger"
-        ? Effect.succeed({ sub: subjects[token] })
-        : Effect.fail(new UnauthorizedError({ message: "Invalid session" })),
-  })
-);
-export const advertisingBase = (pg: ReturnType<typeof makePgLayer>) =>
+const testClerk = (identities: typeof subjects) =>
+  Layer.succeed(
+    ClerkTokenVerifier,
+    ClerkTokenVerifier.of({
+      verify: (token) =>
+        token === "owner" || token === "stranger"
+          ? Effect.succeed({ sub: identities[token] })
+          : Effect.fail(new UnauthorizedError({ message: "Invalid session" })),
+    })
+  );
+export const advertisingBase = (
+  pg: ReturnType<typeof makePgLayer>,
+  identities = subjects
+) =>
   makeBaseLayer(
     {
       DATABASE_URL:
@@ -34,7 +38,7 @@ export const advertisingBase = (pg: ReturnType<typeof makePgLayer>) =>
         .toString(),
     } as unknown as Env,
     {
-      clerk,
+      clerk: testClerk(identities),
       pg,
       rateLimiter: RateLimiterService.inMemoryLayer({ sessionPerMinute: 200 }),
     }

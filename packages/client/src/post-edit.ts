@@ -12,6 +12,7 @@ import {
   type BlueskyPostReference,
   makePostGraphWrite,
   type SimplePostConnection,
+  type SimplePostMedia,
   type SimplePostSegment,
   type TwitterPostOptions,
   youtubeVisibility,
@@ -156,9 +157,13 @@ type Draft = Pick<
   typeof PostView.Type,
   "draftTargets" | "targets" | "groups" | "draftVersion"
 >;
+type MediaEdit = SimplePostMedia & { readonly clearCover?: boolean };
+export type PostSegmentEdit = Omit<SimplePostSegment, "media"> & {
+  readonly media?: readonly MediaEdit[];
+};
 interface Edit extends PublishingOptions {
   connections: readonly SimplePostConnection[];
-  content?: readonly SimplePostSegment[];
+  content?: readonly PostSegmentEdit[];
   scheduledAt?: string | null;
 }
 
@@ -230,10 +235,26 @@ export function makePostEdit(
         ...previous,
         ...segment,
         media:
-          segment.media?.map((item) => ({
-            ...previous.media.find((m) => m.id === item.id),
-            ...item,
-          })) ?? previous.media,
+          segment.media?.map(({ clearCover, ...item }) => {
+            const prior = previous.media.find((m) => m.id === item.id);
+            const replacesCover =
+              item.thumbnailMediaId !== undefined ||
+              item.thumbnailTimestamp !== undefined;
+            if (clearCover && replacesCover) {
+              throw new Error(
+                "Choose a new video cover or remove the saved cover"
+              );
+            }
+            if (hasStory && replacesCover) {
+              throw new Error("Stories cannot have a custom video cover");
+            }
+            if (clearCover || replacesCover) {
+              return prior?.altText === undefined
+                ? item
+                : { altText: prior.altText, ...item };
+            }
+            return { ...prior, ...item };
+          }) ?? previous.media,
       };
     }) ?? original.segments;
   const connections = edit.connections.map(

@@ -4,6 +4,7 @@ import {
   acceptGoogleAdsCode,
   activateGoogleSearch,
   approveGoogleSpend,
+  auditGoogleSpend,
   cancelGoogleAds,
   completeGoogleAds,
   createPausedSearch,
@@ -43,6 +44,14 @@ export const GoogleConsentHandlers = HttpApiBuilder.group(
             yield* session(params),
             payload
           ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "auditGoogleSpend",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* auditGoogleSpend(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
         })
       )
       .handle(

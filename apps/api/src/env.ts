@@ -91,6 +91,7 @@ export interface AgentRuntimeGatewayBinding {
  */
 export interface Env {
   readonly JOBS?: JobNamespace;
+  readonly DELULU_ANALYTICS_WEBHOOK_WORKSPACES?: string;
   readonly DELULU_WEBHOOK_WORKSPACES?: string;
   readonly DELULU_WEBHOOK_SVIX_TOKEN?: string;
   readonly SCHEDULER_URL?: string;

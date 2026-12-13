@@ -5,6 +5,7 @@ import {
   applyTwitterPostOptions,
   makeComposerPostWrite,
   makeSimplePostWrite,
+  submissionGroupId,
 } from "./post-write.js";
 
 describe("makeSimplePostWrite", () => {
@@ -259,4 +260,12 @@ it.each([
   expect(() =>
     makeSimplePostWrite({ ...input, scheduledAt: "2027-01-01T00:00:00.000Z" })
   ).toThrow("public");
+});
+
+it("retains the CLI group ID across runtimes and separates workspaces and keys", async () => {
+  const id = await submissionGroupId("workspace_a", "operation");
+  expect(id).toBe("post_group_uh5paqfXCUSq");
+  expect(Schema.is(PostGroupId)(id)).toBe(true);
+  expect(await submissionGroupId("workspace_a", "other")).not.toBe(id);
+  expect(await submissionGroupId("workspace_b", "operation")).not.toBe(id);
 });

@@ -2,6 +2,7 @@ import { connectionRegistry } from "@delulu/connections";
 import { threadIssue } from "@delulu/connections/catalog";
 import {
   ConflictError,
+  type MediaRefInput,
   NotFoundError,
   PostGroupInput,
   PostTargetInput,
@@ -42,6 +43,10 @@ import { PinterestTargetValues } from "@delulu/core/publishing/pinterest";
 import { spotlightLimits } from "@delulu/core/publishing/snapchat";
 import { threadsPreviewIssue } from "@delulu/core/publishing/threads";
 import { validateTwitterContent } from "@delulu/core/publishing/twitter";
+import {
+  hasVideoCover,
+  videoCoverIssue,
+} from "@delulu/core/publishing/video-cover";
 import { youtubeContentIssue } from "@delulu/core/publishing/youtube";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
@@ -509,28 +514,62 @@ export class PostService extends Context.Service<
         const isSubmitting = (scheduledAt: string | null) =>
           value.intent !== "draft" &&
           (value.intent !== undefined || scheduledAt !== null);
-        const storyIds = new Set<string>();
+        const mediaToCheck = new Set<string>();
+        const submittedGroups = new Set<string>();
         for (const target of value.targets) {
+          if (!(isSubmitting(target.scheduledAt) || value.submitForReview)) {
+            continue;
+          }
+          submittedGroups.add(target.groupId);
           if (
             target.settings.platform === "FACEBOOK" &&
-            target.settings.values.shareToStory &&
-            isSubmitting(target.scheduledAt)
+            target.settings.values.shareToStory
           ) {
             const media = segmentsByGroup.get(target.groupId)?.[0]?.media[0];
             if (media) {
-              storyIds.add(media.id);
+              mediaToCheck.add(media.id);
             }
           }
         }
-        const storyRows = storyIds.size
+        const covers: {
+          path: string;
+          reference: typeof MediaRefInput.Type;
+        }[] = [];
+        value.groups.forEach((group, g) => {
+          if (!submittedGroups.has(group.id)) {
+            return;
+          }
+          group.segments.forEach((segment, s) => {
+            segment.media.forEach((reference, m) => {
+              if (!hasVideoCover(reference)) {
+                return;
+              }
+              mediaToCheck.add(reference.id);
+              if (reference.thumbnailMediaId) {
+                mediaToCheck.add(reference.thumbnailMediaId);
+              }
+              covers.push({
+                reference,
+                path: `groups[${g}].segments[${s}].media[${m}]`,
+              });
+            });
+          });
+        });
+        const mediaRows = mediaToCheck.size
           ? yield* sql<
               FacebookStoryMedia & { id: string }
             >`SELECT id,media_type,mime_type,size_bytes,width,height,duration_seconds,alt_text
-          FROM media WHERE workspace_id=${workspaceId} AND id IN ${sql.in([...storyIds])} AND status='ready' AND deleted_at IS NULL`.pipe(
+          FROM media WHERE workspace_id=${workspaceId} AND id IN ${sql.in([...mediaToCheck])} AND status='ready' AND deleted_at IS NULL`.pipe(
               Effect.orDie
             )
           : [];
-        const storyMedia = new Map(storyRows.map((item) => [item.id, item]));
+        const mediaById = new Map(mediaRows.map((item) => [item.id, item]));
+        for (const { reference, path } of covers) {
+          const message = videoCoverIssue(reference, mediaById);
+          if (message) {
+            issues.push({ path, message });
+          }
+        }
         value.targets.forEach((target, index) => {
           const segments = segmentsByGroup.get(target.groupId) ?? [];
           const submitting = isSubmitting(target.scheduledAt);
@@ -616,7 +655,7 @@ export class PostService extends Context.Service<
               const issue = values.shareToStory
                 ? (facebookStoryIssue(values, segments) ??
                   facebookStoryMediaIssue(
-                    storyMedia.get(segments[0].media[0].id)
+                    mediaById.get(segments[0].media[0].id)
                   ))
                 : facebookLinkIssue(values.destinationLink, segments);
               if (issue) {
