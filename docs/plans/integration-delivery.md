@@ -786,6 +786,12 @@ New Bluesky checkpoints include the post, connection, author DID and segment cou
 
 A competing-worker regression reproduced a deadlock between the workspace stats trigger and the worker’s billing lock. Lease acquisition now skips locked posts and targets and requests a fresh read after one second. It does not increment the target attempt counter while waiting. The local worker suite covers both lock conflicts, concurrent recovery, changed identity and conflicting outcomes. Evidence is in `.context/bs-deadlock-red.log` and `.context/bs-ownership-*`. No deployed database or live Bluesky account was used.
 
+### Video uploads and creator authorization · 2026-12-14
+
+The worker reads the same active connection, profile, workspace, selected revision and attempt used for submission checkpoints before TikTok initialization, YouTube session creation, each video chunk and thumbnail upload. These reads do not rewrite progress or renew a lease. TikTok checks the selected creator again under the token refresh lock. A request already made cannot be recalled.
+
+A lost YouTube response still triggers a probe of the original upload. A conflicting worker result cannot override the saved video ID, channel or job. A thumbnail disconnect leaves the confirmed video intact. Local evidence in .context/video-grant-red.log, .context/video-receipt-red.log and .context/video-final-* uses mocked providers and disposable PostgreSQL. Live grants and provider visibility remain unverified.
+
 ### Instagram and Facebook publishing authorization · 2026-12-14
 
 The worker checks the selected revision, attempt, active connection and profile immediately before Instagram publication, Facebook feed creation, Story submission and Reel finalization. A disconnect during upload or processing stops the public write. A request already sent can still produce a receipt. An interrupted Facebook feed request without a confirmed ID requires reconciliation.

@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { ambiguousPublish } from "./errors";
+import { ambiguousPublish, profileNotFound } from "./errors";
 import type { PublishContext } from "./types";
 
 /** Only an impending public write requires a live profile. Keep confirmed receipts after disconnect. */
@@ -19,4 +19,15 @@ export function savePublishProgress(
         : persist(progress, { beforePublishTo }),
     catch: () => ambiguousPublish(provider),
   });
+}
+
+/** Use for writes that do not advance a checkpoint, such as individual upload chunks. */
+export async function checkPublishAccess(
+  ctx: PublishContext,
+  provider: string,
+  profileId: string
+) {
+  if (ctx.isPublishActive && !(await ctx.isPublishActive(profileId))) {
+    throw profileNotFound(provider);
+  }
 }

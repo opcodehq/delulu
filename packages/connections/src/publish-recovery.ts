@@ -187,6 +187,23 @@ export function confirmedPublication(
     }
   } else if (
     execution &&
+    (platform === "YOUTUBE" ||
+      (state &&
+        ("youtubeBinding" in state ||
+          "youtubeVideoId" in state ||
+          "youtubeUploadUrl" in state)))
+  ) {
+    if (
+      platform !== "YOUTUBE" ||
+      !target ||
+      execution.postId !== target.postId ||
+      execution.platformId !== target.connectionId ||
+      execution.platformPostId !== state?.youtubeVideoId
+    ) {
+      return;
+    }
+  } else if (
+    execution &&
     (platform === "FACEBOOK" || platform === "INSTAGRAM" || metaState)
   ) {
     if (
@@ -345,8 +362,12 @@ export function confirmedPublication(
     ) {
       return;
     }
+    const { executionOutcome, ...progress } = state;
+    if (executionOutcome !== undefined && !execution) {
+      return;
+    }
     return confirmedYouTubePublication(
-      state,
+      progress,
       {
         channelId: target.profileId,
         postId: target.postId,

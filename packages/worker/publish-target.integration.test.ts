@@ -1753,10 +1753,19 @@ async function interruptAcceptedPublish(
   };
 }
 
+const deliveryState = (targetId: string) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return (yield* sql`SELECT status,platform_post_id,provider_state FROM post_targets WHERE id=${targetId}`)[0];
+    }).pipe(Effect.provide(Pg))
+  );
+
 it.each([
-  "SELF_ONLY",
-  "PUBLIC_TO_EVERYONE",
-])("restores the original TikTok %s receipt after worker interruption", async (privacy) => {
+  ["SELF_ONLY", false],
+  ["PUBLIC_TO_EVERYONE", false],
+  ["PUBLIC_TO_EVERYONE", true],
+] as const)("checks TikTok %s receipt recovery and creator access (disconnect=%s)", async (privacy, disconnected) => {
   const seeded = await seed("TikTok clip", { thumbnailTimestamp: 0 });
   const profileId = crypto.randomUUID();
   const token = await Effect.runPromise(
@@ -1779,16 +1788,19 @@ it.each([
       yield* sql`UPDATE post_targets SET settings=${JSON.stringify(settings)}::jsonb WHERE id=${seeded.targetId}`;
     }).pipe(Effect.provide(Pg))
   );
-  const creator = vi.fn().mockResolvedValueOnce(
-    Response.json({
+  const creator = vi.fn().mockImplementationOnce(async () => {
+    if (disconnected) {
+      await disconnectDuringUpload(seeded.connectionId);
+    }
+    return Response.json({
       data: {
         creator_username: "creator",
         privacy_level_options: [privacy],
         max_video_post_duration_sec: 600,
       },
       error: { code: "ok" },
-    })
-  );
+    });
+  });
   vi.stubGlobal("fetch", creator);
   const publicPostId =
     privacy === "SELF_ONLY" ? undefined : "7361234567890123456";
@@ -1808,6 +1820,17 @@ it.each([
       },
     });
   try {
+    if (disconnected) {
+      await execute(seeded, runPublish);
+      await execute(seeded, runPublish);
+      expect(creator).toHaveBeenCalledOnce();
+      expect(post).not.toHaveBeenCalled();
+      expect(await deliveryState(seeded.targetId)).toMatchObject({
+        status: "failed",
+        platformPostId: null,
+      });
+      return;
+    }
     const result = await interruptAcceptedPublish(seeded);
     const platformPostId = publicPostId ?? "operation";
     expect(result).toMatchObject({
@@ -2687,6 +2710,8 @@ it.each([
 
 it.each([
   { scenario: "finished", published: true },
+  { scenario: "matching result", published: true },
+  { scenario: "conflicting result", published: false },
   { scenario: "exhausted", published: true },
   { scenario: "missing media", published: true },
   { scenario: "pending thumbnail", published: true, resume: true },
@@ -2719,6 +2744,22 @@ it.each([
       ? { youtubeUploadUrl: "https://www.googleapis.com/upload/session" }
       : { youtubeVideoId: "video_123" }),
     ...(scenario === "finished" ? { youtubeThumbnailComplete: true } : {}),
+    ...(scenario.endsWith(" result")
+      ? {
+          youtubeThumbnailComplete: true,
+          executionOutcome: {
+            status: "PUBLISHED",
+            result: {
+              postId: seeded.postId,
+              platformId: seeded.connectionId,
+              platformPostId:
+                scenario === "matching result" ? "video_123" : "another",
+              platformPostUrl: "https://example.test/invalid",
+              postedAt: new Date(),
+            },
+          },
+        }
+      : {}),
   };
   await Effect.runPromise(
     Effect.gen(function* () {
@@ -2757,7 +2798,12 @@ it.each([
     };
   });
   const before = followups.length;
-  if (scenario === "finished" || scenario === "missing media" || resume) {
+  if (
+    scenario === "finished" ||
+    scenario.endsWith(" result") ||
+    scenario === "missing media" ||
+    resume
+  ) {
     await execute(seeded, runner, true);
   } else {
     await Effect.runPromise(
@@ -2787,7 +2833,12 @@ it.each([
   expect(followups.slice(before)).toHaveLength(1);
 });
 
-it("recovers a lost YouTube upload response with one channel, category and video", async () => {
+it.each([
+  "lost response",
+  "before session",
+  "before chunk",
+  "before thumbnail",
+])("keeps YouTube delivery on the selected channel (%s)", async (scenario) => {
   const seeded = await seed("YouTube description", true);
   const channelId = crypto.randomUUID();
   const cipher = makeTokenCipher("integration-key");
@@ -2820,6 +2871,12 @@ it("recovers a lost YouTube upload response with one channel, category and video
     });
   const token = () => Response.json({ access_token: "fresh" });
   const channel = () => Response.json({ items: [{ id: channelId }] });
+  const readSource = async (stage: string, bytes: string) => {
+    if (stage === scenario) {
+      await disconnectDuringUpload(seeded.connectionId);
+    }
+    return media(bytes);
+  };
   const requests = vi
     .spyOn(globalThis, "fetch")
     .mockResolvedValueOnce(token())
@@ -2831,21 +2888,47 @@ it("recovers a lost YouTube upload response with one channel, category and video
         ],
       })
     )
-    .mockResolvedValueOnce(media("v"))
+    .mockImplementationOnce(() => readSource("before session", "v"))
     .mockResolvedValueOnce(
       new Response(null, { headers: { location: session } })
     )
     .mockResolvedValueOnce(new Response(null, { status: 308 }))
-    .mockResolvedValueOnce(media("video"))
-    .mockRejectedValueOnce(new Error("lost final response"))
-    .mockResolvedValueOnce(token())
-    .mockResolvedValueOnce(channel())
-    .mockResolvedValueOnce(
-      Response.json({ id: "confirmed", snippet: { channelId } })
-    )
-    .mockResolvedValueOnce(new Response(null, { status: 403 }))
-    .mockRejectedValue(new Error("unexpected request"));
+    .mockImplementationOnce(() => readSource("before chunk", "video"))
+    .mockImplementationOnce(async () => {
+      if (scenario === "lost response") {
+        throw new Error("lost final response");
+      }
+      return Response.json({ id: "confirmed", snippet: { channelId } });
+    });
+  if (scenario === "before thumbnail") {
+    requests
+      .mockResolvedValueOnce(media("t"))
+      .mockImplementationOnce(() => readSource("before thumbnail", "thumb"))
+      .mockRejectedValue(new Error("Unexpected thumbnail write"));
+  } else {
+    requests
+      .mockResolvedValueOnce(token())
+      .mockResolvedValueOnce(channel())
+      .mockResolvedValueOnce(
+        Response.json({ id: "confirmed", snippet: { channelId } })
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockRejectedValue(new Error("unexpected request"));
+  }
   try {
+    if (scenario !== "lost response") {
+      await execute(seeded, runPublish);
+      await execute(seeded, runPublish);
+      const confirmed = scenario === "before thumbnail";
+      expect(requests).toHaveBeenCalledTimes(
+        confirmed ? 10 : scenario === "before session" ? 4 : 7
+      );
+      expect(await deliveryState(seeded.targetId)).toMatchObject({
+        status: confirmed ? "published" : "failed",
+        platformPostId: confirmed ? "confirmed" : null,
+      });
+      return;
+    }
     await expect(execute(seeded, runPublish)).rejects.toThrow(
       "Retryable publish failure"
     );

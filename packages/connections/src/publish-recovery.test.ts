@@ -1116,3 +1116,83 @@ it.each([
     expect(read(pending, { platformPostId: "456" })).toBeUndefined();
   }
 });
+
+it("requires the YouTube worker result to match the video, channel and job before recovery", () => {
+  const owner = {
+    postId: "post",
+    profileId: "channel",
+    connectionId: "connection",
+    username: "creator",
+  };
+  const youtubeBinding = {
+    channelId: owner.profileId,
+    connectionId: owner.connectionId,
+    postId: owner.postId,
+  };
+  const receipt = {
+    youtubeVideoId: "original",
+    youtubeBinding,
+    youtubeThumbnailComplete: true,
+  };
+  const result = {
+    postId: "post",
+    platformId: "connection",
+    platformPostId: "original",
+    platformPostUrl: "https://example.test/other",
+    postedAt: new Date(),
+  };
+  const recover = (state: object, change: Partial<typeof result> = {}) => {
+    const execution = { ...result, ...change };
+    const saved = {
+      ...state,
+      executionOutcome: { status: "PUBLISHED", result: execution },
+    };
+    return confirmedPublication(
+      "YOUTUBE",
+      { platform: "YOUTUBE", values: {} },
+      saved,
+      1,
+      owner,
+      execution
+    );
+  };
+  for (const change of [
+    { postId: "other" },
+    { platformId: "other" },
+    { platformPostId: "replacement" },
+  ]) {
+    expect(recover(receipt, change)).toBeUndefined();
+  }
+  for (const state of [
+    { ...receipt, youtubeBinding: { ...youtubeBinding, channelId: "other" } },
+    { ...receipt, unknown: true },
+    {
+      youtubeBinding,
+      youtubeUploadUrl: "https://www.googleapis.com/upload/session",
+    },
+    { ...receipt, youtubeThumbnailComplete: "true" },
+  ]) {
+    expect(recover(state)).toBeUndefined();
+  }
+  expect(
+    canResumePublish(
+      "YOUTUBE",
+      { ...receipt, executionOutcome: { status: "PUBLISHED", result } },
+      "expired-lease"
+    )
+  ).toBe(false);
+  expect(
+    canResumePublish(
+      "YOUTUBE",
+      {
+        youtubeUploadUrl: "https://www.googleapis.com/upload/session",
+        executionOutcome: { status: "PUBLISHED", result },
+      },
+      "expired-lease"
+    )
+  ).toBe(false);
+  expect(recover(receipt)).toEqual({
+    platformPostId: "original",
+    platformPostUrl: "https://www.youtube.com/watch?v=original",
+  });
+});
