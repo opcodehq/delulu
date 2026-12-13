@@ -786,6 +786,12 @@ New Bluesky checkpoints include the post, connection, author DID and segment cou
 
 A competing-worker regression reproduced a deadlock between the workspace stats trigger and the worker’s billing lock. Lease acquisition now skips locked posts and targets and requests a fresh read after one second. It does not increment the target attempt counter while waiting. The local worker suite covers both lock conflicts, concurrent recovery, changed identity and conflicting outcomes. Evidence is in `.context/bs-deadlock-red.log` and `.context/bs-ownership-*`. No deployed database or live Bluesky account was used.
 
+### Threads and X authorization during delivery · 2026-12-14
+
+The worker now checks the active connection, workspace, profile, selected revision and attempt when recording the intent to publish each Threads or X segment, including single posts and the public step of X Articles. Receipts can still be saved after disconnect. A disconnect cannot recall a request already sent. X also checks that a token refresh still belongs to the selected profile.
+
+Local regressions reproduced a Threads disconnect or profile change during processing and a disconnect after an accepted root. The worker now leaves the root receipt intact and stops before sending the reply. The X refresh regression stopped a replacement account’s credential from reaching the client. Evidence is in .context/threads-grant-*, .context/x-token-*, .context/thread-final-* and .context/threads-guard-*. Provider calls were mocked. Live acceptance remains open.
+
 ### Google Business Profile processing and refresh · 2026-12-14
 
 The publisher stops if the connection, provider, managing account or location changes under the token refresh lock. A new post with a missing or malformed photo URL fails before submission. Processing checkpoints bind the post, connection and topic to the account and location in the provider resource name. Earlier checkpoints still permit a read of the exact saved resource. Remove that compatibility path once older processing jobs have drained.

@@ -370,26 +370,43 @@ describe("Threads publishing", () => {
   });
 
   it("never treats an unacknowledged publish as a safe rejection", async () => {
-    vi.spyOn(axios, "post")
+    const post = vi
+      .spyOn(axios, "post")
       .mockResolvedValueOnce({ data: { id: "container" } })
       .mockResolvedValueOnce({ data: {} });
     vi.spyOn(axios, "get").mockResolvedValue({ data: { status: "FINISHED" } });
-    const persistProviderState = vi.fn();
-    const outcome = await runPublish(
-      "THREADS",
-      {
-        socialProviderId: "connection_threads",
-        content: content([{ text: "Hello", media: [] }]),
-        persistProviderState,
+    const persistProviderState = vi.fn().mockResolvedValue(undefined);
+    const run = (providerState?: Record<string, unknown>) =>
+      runPublish(
+        "THREADS",
+        {
+          socialProviderId: "connection_threads",
+          content: content([{ text: "Hello", media: [] }]),
+          persistProviderState,
+          providerState,
+        },
+        Store
+      );
+    const unknown = { status: "FAILED", retrySafe: false, retryable: false };
+    expect(await run()).toMatchObject(unknown);
+    const marker = persistProviderState.mock.calls[0]?.[0];
+    expect(marker).toEqual({
+      threadTarget: {
+        platform: "THREADS",
+        profileId: "threads-profile",
+        postId: "post_threads",
+        connectionId: "connection_threads",
+        segmentCount: 1,
       },
-      Store
-    );
-    expect(outcome).toMatchObject({
-      status: "FAILED",
-      retrySafe: false,
-      retryable: false,
+      creatingSegment: true,
+      publishedSegmentIds: [],
     });
-    expect(persistProviderState).not.toHaveBeenCalled();
+    expect(persistProviderState.mock.calls[0]?.[1]).toEqual({
+      beforePublishTo: "threads-profile",
+    });
+    expect(await run(marker)).toMatchObject(unknown);
+    expect(persistProviderState).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledTimes(2);
   });
 
   it("accepts mixed image and video carousels", () => {

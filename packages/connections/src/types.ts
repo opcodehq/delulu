@@ -231,7 +231,11 @@ export interface PublishContext {
   /** Provider-owned resumable state persisted with the post target. */
   providerState?: Record<string, unknown>;
   /** Durably replace provider state after each externally visible step. */
-  persistProviderState?: (state: Record<string, unknown>) => Promise<void>;
+  persistProviderState?: (
+    state: Record<string, unknown>,
+    /** Require the selected, active profile when recording intent before a write. Omit for receipts. */
+    guard?: { beforePublishTo: string }
+  ) => Promise<void>;
 }
 
 // ── The connection objects ─────────────────────────────────────────────────

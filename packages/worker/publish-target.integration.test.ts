@@ -2525,8 +2525,14 @@ it.each([
   }
 });
 
-it("publishes a stored Threads audience and first-post options through the durable worker", async () => {
-  const seeded = await seed(["First", "Next"]);
+it.each([
+  "connected",
+  "disconnect",
+  "profile change",
+  "reply disconnect",
+] as const)("publishes only authorized Threads segments with stored audience and first-post options (%s)", async (scenario) => {
+  const single = scenario === "disconnect" || scenario === "profile change";
+  const seeded = await seed(single ? "First" : ["First", "Next"]);
   const access = await Effect.runPromise(
     makeTokenCipher("integration-key").encrypt("test-threads-token")
   );
@@ -2552,10 +2558,25 @@ it("publishes a stored Threads audience and first-post options through the durab
     .mockResolvedValueOnce({ data: { id: "container2" } })
     .mockResolvedValueOnce({ data: { id: "102" } })
     .mockRejectedValue(new Error("unexpected post"));
+  const finish = async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        if (scenario === "profile change") {
+          yield* sql`UPDATE connections SET profile_id=${crypto.randomUUID()} WHERE id=${seeded.connectionId}`;
+        } else if (scenario !== "connected") {
+          yield* sql`UPDATE connections SET disconnected_at=now() WHERE id=${seeded.connectionId}`;
+        }
+      }).pipe(Effect.provide(Pg))
+    );
+    return { data: { status: "FINISHED" } };
+  };
   const get = vi
     .spyOn(axios, "get")
-    .mockResolvedValueOnce({ data: { status: "FINISHED" } })
-    .mockResolvedValueOnce({ data: { status: "FINISHED" } })
+    .mockImplementationOnce(
+      single ? finish : async () => ({ data: { status: "FINISHED" } })
+    )
+    .mockImplementationOnce(finish)
     .mockResolvedValueOnce({
       data: { permalink: "https://www.threads.com/@example/post/first" },
     })
@@ -2563,6 +2584,25 @@ it("publishes a stored Threads audience and first-post options through the durab
   try {
     await execute(seeded, runPublish);
     await execute(seeded, runPublish);
+    if (scenario !== "connected") {
+      expect(post).toHaveBeenCalledTimes(single ? 1 : 3);
+      const [target] = await Effect.runPromise(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          return yield* sql`SELECT status,provider_state,platform_post_id FROM post_targets WHERE id=${seeded.targetId}`;
+        }).pipe(Effect.provide(Pg))
+      );
+      expect(target).toMatchObject({ status: "failed", platformPostId: null });
+      if (single) {
+        expect(target?.providerState).toEqual({});
+      } else {
+        expect(target?.providerState).toMatchObject({
+          publishedSegmentIds: ["101"],
+        });
+        expect(target?.providerState).not.toHaveProperty("creatingSegment");
+      }
+      return;
+    }
     expect(post).toHaveBeenCalledTimes(4);
     const root = new URL(String(post.mock.calls[0]?.[0])).searchParams;
     const next = new URL(String(post.mock.calls[2]?.[0])).searchParams;

@@ -768,12 +768,26 @@ const processProgram = (
           content: publishInput,
           socialProviderId: String(row.connectionId),
           providerState,
-          persistProviderState: async (state) => {
+          persistProviderState: async (state, guard) => {
+            // Check authorization in the same statement as the submission marker.
+            // A later disconnect must never discard an accepted provider receipt.
+            const authorized = guard
+              ? sql`AND revision_id = ${row.revisionId} AND superseded_at IS NULL
+              AND connection_id = ${row.connectionId} AND post_id = ${row.postId}
+              AND EXISTS (
+                SELECT 1 FROM posts p JOIN active_connections c ON c.workspace_id = p.workspace_id
+                WHERE p.id = post_targets.post_id AND p.workspace_id = ${row.workspaceId}
+                  AND p.selected_revision_id = post_targets.revision_id AND p.deleted_at IS NULL
+                  AND p.status = 'publishing' AND c.id = post_targets.connection_id
+                  AND c.platform = ${row.platform} AND c.profile_id = ${row.profileId}
+                  AND c.profile_id = ${guard.beforePublishTo}
+              )`
+              : sql``;
             const updated = await Effect.runPromise(
               sql<{ id: string }>`UPDATE post_targets
                 SET provider_state = ${JSON.stringify(state)}::jsonb
                 WHERE id = ${targetId} AND status = 'publishing' AND attempts = ${acquired}
-                RETURNING id`
+                ${authorized} RETURNING id`
             );
             if (updated.length !== 1) {
               throw new Error("Publish progress lease is no longer active");
