@@ -86,6 +86,21 @@ and a local-only `ENCRYPTION_SECRET`. See `apps/api/ENVIRONMENTS.md` for API con
 If Docker/Postgres is unavailable, report that limitation; fixture tests are not
 a replacement for this layer.
 
+### Media in both installed SDK scenarios
+
+Both `--api` runs exercise the local signing, quota, media, review, publishing
+and reporting paths. A loopback storage fixture translates only the signed
+origin and checks the path, query, conditional headers and PNG bytes. It
+rejects API credentials on the PUT. The API must seal the same bytes and
+retire the staging object. The fixture simulates storage and does not prove
+live signature acceptance or browser CORS.
+
+One upload receives truncated JSON after completion commits. The consumer
+must recover the ready record by its saved ID with a single PUT. A separate
+upload goes through review and scheduling. The reviewer checks the image ID
+on the selected revision and receives 403 when requesting a new upload.
+The worker must receive the expected media URL and alt text.
+
 ### JavaScript SDK
 
 Run `pnpm --filter @delulu/sdk test:package` for the offline package check.
@@ -106,7 +121,8 @@ against the public OpenAPI document and tests a temporary wheel installation
 outside the checkout. With the disposable database configured and migrated,
 add `--api` to run the full HTTP API integration suite. CI uses this mode to
 check that a workspace key with only accounts read access can list connections
-and gets a 403 for posts through the installed client.
+and gets a 403 for posts through the installed client. It also runs the reviewed
+Threads scenario with the wheel and separate author, reviewer and reader keys.
 
 ## Evidence and performance
 

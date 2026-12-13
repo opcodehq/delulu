@@ -1570,6 +1570,7 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
         return ((await created.json()) as { token: string }).token;
       };
       const author = await issue("owner", [
+        "media:write",
         "accounts:read",
         "posts:write",
         "posts:read",
@@ -1587,9 +1588,13 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
         language,
         installed
       );
+      const recovered = JSON.parse(await client(author, "recover"));
+      expect(recovered.status).toBe("ready");
       const submission = await client(author, "submit");
-      const { postId, targetId, scheduledAt, connectionId } =
+      const { postId, targetId, scheduledAt, connectionId, mediaId } =
         JSON.parse(submission);
+      expect(mediaId).toEqual(expect.any(String));
+      expect(mediaId).not.toBe(recovered.mediaId);
       const deliveries = () =>
         preparedJobs.filter(({ key }) => key === "publish-target:" + targetId);
       expect(deliveries()).toHaveLength(0);
@@ -1614,6 +1619,18 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
           expect(context.socialProviderId).toBe(connectionId);
           expect(context.content.postId).toBe(postId);
           expect(context.content.content[0]?.text).toBe("Release notes");
+          expect(context.content.content[0]?.media).toMatchObject([
+            {
+              mediaType: "IMAGE",
+              altText: "Release icon",
+              url:
+                "https://media.delulu.social/" +
+                workspaceId +
+                "/" +
+                mediaId +
+                ".png",
+            },
+          ]);
           return {
             status: "PUBLISHED",
             result: {

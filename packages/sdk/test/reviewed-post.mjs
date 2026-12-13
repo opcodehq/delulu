@@ -2,7 +2,12 @@
 // The integration harness creates a fresh workspace and injects a synthetic provider response.
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { createClient, DeluluApiError } from "@delulu/sdk";
+import {
+	createClient,
+	DeluluApiError,
+	DeluluProtocolError,
+	uploadMedia,
+} from "@delulu/sdk";
 
 import { deliveryReport } from "./delivery-report.mjs";
 
@@ -13,11 +18,46 @@ const params = { workspaceId };
 const status = (expected) => (error) =>
 	error instanceof DeluluApiError && error.status === expected;
 
+async function upload(interrupted) {
+	let reserved;
+	const upload = uploadMedia(client, {
+		workspaceId,
+		storageOrigin: baseUrl,
+		filename: "release.png",
+		altText: "Release icon",
+		file: new Blob([Buffer.from(process.env.PNG, "base64")], {
+			type: "image/png",
+		}),
+		onReserved: (id) => {
+			reserved = id;
+		},
+	});
+	if (interrupted) {
+		await assert.rejects(
+			upload,
+			(error) =>
+				error instanceof DeluluProtocolError &&
+				error.reason === "invalid_json" &&
+				error.mayHaveSucceeded,
+		);
+		assert.ok(reserved);
+		const media = await client.request("media.get", {
+			params: { workspaceId, id: reserved },
+		});
+		assert.equal(media.id, reserved);
+		return { mediaId: media.id, status: media.status };
+	}
+	const image = await upload;
+	assert.equal(image.id, reserved);
+	return image;
+}
+
 async function submit() {
 	const accounts = await client.request("connections.list", { params });
 	assert.equal(accounts.total, 1);
 	const [account] = accounts.data;
 	assert.equal(account.platform, "THREADS");
+	const image = await upload(false);
 	const groupId = "post_group_" + randomBytes(9).toString("base64url");
 	const scheduledAt = new Date(Date.now() + 3600000).toISOString();
 	const body = {
@@ -28,7 +68,7 @@ async function submit() {
 			{
 				id: groupId,
 				isDefault: true,
-				segments: [{ text: "Release notes", media: [] }],
+				segments: [{ text: "Release notes", media: [{ id: image.id }] }],
 			},
 		],
 		targets: [
@@ -62,6 +102,7 @@ async function submit() {
 		status(403),
 	);
 	return {
+		mediaId: image.id,
 		postId: post.id,
 		revisionId: post.selectedRevisionId,
 		scheduledAt,
@@ -70,13 +111,26 @@ async function submit() {
 	};
 }
 
-async function approve({ postId, revisionId, scheduledAt, targetId }) {
+async function approve({ mediaId, postId, revisionId, scheduledAt, targetId }) {
 	const reviewParams = { workspaceId, postId };
 	const review = await client.request("reviews.getForPost", {
 		params: reviewParams,
 	});
 	assert.equal(review.status, "pending");
 	assert.equal(review.revisionId, revisionId);
+	const preview = await client.request("posts.get", {
+		params: { workspaceId, id: postId },
+	});
+	assert.equal(preview.selectedGroups[0].segments[0].media[0].id, mediaId);
+	await assert.rejects(
+		client.request("media.uploads", {
+			params,
+			body: [
+				{ filename: "denied.png", contentType: "image/png", sizeBytes: 1 },
+			],
+		}),
+		status(403),
+	);
 	const resolve = (expectedRevisionId) =>
 		client.request("reviews.act", {
 			params: reviewParams,
@@ -149,7 +203,7 @@ async function receipt({ postId, revisionId, targetId, connectionId }) {
 	return { postId, status: post.status, remoteId: media.id };
 }
 
-const actions = { submit, approve, receipt };
+const actions = { recover: () => upload(true), submit, approve, receipt };
 const result = await actions[process.argv[2]](
 	process.env.SUBMISSION && JSON.parse(process.env.SUBMISSION),
 );
