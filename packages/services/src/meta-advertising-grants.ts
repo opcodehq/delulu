@@ -44,7 +44,7 @@ export const listLinkedMetaAccounts = Effect.fn("MetaAds.linked")(function* (
         access: "expired" | "retired" | "connected";
       }>`SELECT a.account_id AS id,a.grant_id,a.name,a.currency,a.time_zone,a.account_status AS status,g.expires_at,
  CASE WHEN r.revoked_at IS NOT NULL THEN 'retired'
-      WHEN g.expires_at<=statement_timestamp() THEN 'expired' ELSE 'connected' END AS access
+      WHEN g.encrypted_token IS NULL OR g.expires_at<=statement_timestamp() THEN 'expired' ELSE 'connected' END AS access
  FROM meta_ad_accounts a
  JOIN meta_ad_grants g ON g.workspace_id=a.workspace_id AND g.id=a.grant_id
  JOIN meta_ad_app_revisions r ON r.workspace_id=g.workspace_id AND r.id=g.revision_id

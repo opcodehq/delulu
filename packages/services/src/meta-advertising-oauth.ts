@@ -353,6 +353,7 @@ export const completeMetaAds = Effect.fnUntraced(function* (
 export {
   installMetaRevision,
   retireMetaAttempts,
+  retireMetaCredentials,
 } from "./meta-advertising-attempt-store";
 
 export {

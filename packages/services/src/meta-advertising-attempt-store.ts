@@ -144,6 +144,8 @@ export const installMetaRevision = Effect.fnUntraced(function* (
         return yield* metaError("denied");
       }
       yield* sql`UPDATE meta_ad_app_revisions SET revoked_at=clock_timestamp() WHERE workspace_id=${workspaceId} AND revoked_at IS NULL`;
+      yield* sql`UPDATE meta_ad_grants SET encrypted_token=NULL
+        WHERE workspace_id=${workspaceId} AND encrypted_token IS NOT NULL`;
       yield* sql`UPDATE meta_ad_attempts SET phase='cancelled',encrypted_token=NULL,token_deadline=NULL
         WHERE workspace_id=${workspaceId} AND phase IN ('pending','issuing','received','selecting')`;
       yield* sql`INSERT INTO meta_ad_app_revisions (id, workspace_id,app_id,redirect_uri,encrypted_secret)
@@ -264,3 +266,20 @@ export const retireMetaAttempts = Effect.fnUntraced(function* () {
       FROM due WHERE a.id=due.id RETURNING a.id`;
   return rows.length;
 });
+
+// The private maintenance entry point deletes token material in bounded batches.
+// Keep the account row so an operator can still identify and reconnect it.
+export const retireMetaCredentials = Effect.fn("MetaAds.retireCredentials")(
+  function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const attempts = yield* retireMetaAttempts();
+    const expired = yield* sql`WITH due AS (
+   SELECT id FROM meta_ad_grants
+   WHERE encrypted_token IS NOT NULL AND expires_at<=statement_timestamp()
+   ORDER BY expires_at,id LIMIT 100 FOR UPDATE SKIP LOCKED
+ )
+ UPDATE meta_ad_grants g SET encrypted_token=NULL
+ FROM due WHERE g.id=due.id RETURNING g.id`;
+    return { attempts, grants: expired.length };
+  }
+);

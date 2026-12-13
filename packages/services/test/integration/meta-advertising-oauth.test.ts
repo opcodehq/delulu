@@ -19,6 +19,7 @@ import { MembershipService } from "../../src/membership";
 import {
   installMetaRevision,
   retireMetaAttempts,
+  retireMetaCredentials,
   seal,
   unseal,
 } from "../../src/meta-advertising-attempt-store";
@@ -721,6 +722,26 @@ it("paginates linked accounts and drops only the last grant reference on disconn
       expect(
         yield* sql`SELECT id FROM meta_ad_grants WHERE id=${grantId}`
       ).toHaveLength(0);
+    })
+  );
+});
+
+it("scrubs expired grant tokens in bounded batches and clears active tokens on app rotation", async () => {
+  const { input, revision } = await run(fixture);
+  await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO meta_ad_grants(id,workspace_id,revision_id,subject,encrypted_token,expires_at)
+ SELECT gen_random_uuid(),${input.workspaceId},${revision},'synthetic','encrypted-fixture',
+ CASE WHEN n<=101 THEN now()-interval '1 minute' ELSE now()+interval '1 hour' END FROM generate_series(1,102) n`;
+      const counts = () =>
+        sql`SELECT count(*)::int AS grants,count(encrypted_token)::int AS tokens FROM meta_ad_grants WHERE workspace_id=${input.workspaceId}`;
+      expect((yield* retireMetaCredentials()).grants).toBe(100);
+      expect((yield* retireMetaCredentials()).grants).toBe(1);
+      expect((yield* retireMetaCredentials()).grants).toBe(0);
+      expect(yield* counts()).toEqual([{ grants: 102, tokens: 1 }]);
+      yield* installMetaRevision(input.workspaceId, { ...app, appId: "444" });
+      expect(yield* counts()).toEqual([{ grants: 102, tokens: 0 }]);
     })
   );
 });

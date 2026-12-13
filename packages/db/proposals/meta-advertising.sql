@@ -42,11 +42,13 @@ CREATE TABLE meta_ad_grants (
   workspace_id text NOT NULL,
   revision_id uuid NOT NULL,
   subject text NOT NULL,
-  encrypted_token text NOT NULL,
+  -- A retired or expired grant retains account identity without a credential.
+  encrypted_token text,
   expires_at timestamptz NOT NULL,
   FOREIGN KEY (workspace_id,revision_id) REFERENCES meta_ad_app_revisions(workspace_id,id) ON DELETE CASCADE,
   UNIQUE(workspace_id,id)
 );
+CREATE INDEX meta_ad_grant_expiry ON meta_ad_grants(expires_at,id) WHERE encrypted_token IS NOT NULL;
 CREATE TABLE meta_ad_accounts (
   workspace_id text NOT NULL,
   account_id text NOT NULL CHECK (account_id ~ '^act_[1-9][0-9]{0,24}$'),
