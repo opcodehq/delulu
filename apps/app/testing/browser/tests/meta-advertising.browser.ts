@@ -352,6 +352,37 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
         },
       });
     }
+    if (request.url().endsWith("/campaigns")) {
+      const payload = request.postDataJSON();
+      expect(payload).toEqual({
+        accountId: account.id,
+        grantId,
+        ...(payload.cursor ? { cursor: "campaigns-2" } : {}),
+      });
+      return route.fulfill({
+        json: {
+          accountId: account.id,
+          currency: "USD",
+          fetchedAt: "2026-03-01T00:00:00Z",
+          nextCursor: payload.cursor ? null : "campaigns-2",
+          campaigns: payload.cursor
+            ? []
+            : [
+                {
+                  id: "22",
+                  name: "Summer sale",
+                  objective: "OUTCOME_SALES",
+                  status: "ACTIVE",
+                  effectiveStatus: "WITH_ISSUES",
+                  dailyBudgetMinor: "0",
+                  lifetimeBudgetMinor: null,
+                  buyingType: "AUCTION",
+                  bidStrategy: "LOWEST_COST_WITHOUT_CAP",
+                },
+              ],
+        },
+      });
+    }
     if (request.url().endsWith("/ad-sets")) {
       const payload = request.postDataJSON();
       expect(payload).toEqual({
@@ -454,7 +485,7 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
   await expect(run).toBeDisabled();
   await report.getByLabel("Start date").fill("2026-02-01");
   await report.getByRole("combobox", { name: "Report level" }).click();
-  await page.getByRole("option", { name: "Campaign" }).click();
+  await page.getByRole("option", { name: "Campaign", exact: true }).click();
   await run.click();
   await expect(report.getByText("USD 123456789012345678.90")).toBeVisible();
   await expect(report.getByText("0", { exact: true })).toBeVisible();
@@ -471,6 +502,24 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
   await report.getByRole("button", { name: "Load creatives" }).click();
   await expect(report.getByText("Studio opening · 99")).toBeVisible();
   await expect(report.getByText("VIDEO · ACTIVE")).toBeVisible();
+  await report.getByRole("combobox", { name: "Report level" }).click();
+  await page.getByRole("option", { name: "Campaign settings" }).click();
+  await expect(report.getByLabel("Start date")).toHaveCount(0);
+  await report.getByRole("button", { name: "Load campaigns" }).click();
+  for (const value of [
+    "Summer sale · 22",
+    "OUTCOME_SALES",
+    "WITH_ISSUES",
+    "0",
+    "Unavailable",
+    "AUCTION",
+    "LOWEST_COST_WITHOUT_CAP",
+  ]) {
+    await expect(report.getByText(value, { exact: true })).toBeVisible();
+  }
+  await report.getByRole("button", { name: "Next results" }).click();
+  await expect(report.getByText("Meta returned no campaigns.")).toBeVisible();
+  await expect(report.getByText("Summer sale · 22")).toHaveCount(0);
   await report.getByRole("combobox", { name: "Report level" }).click();
   await page.getByRole("option", { name: "Ad set settings" }).click();
   await expect(report.getByLabel("Start date")).toHaveCount(0);

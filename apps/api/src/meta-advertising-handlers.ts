@@ -15,6 +15,7 @@ import {
   metaAdsReport,
   metaAdsStatus,
   metaCampaignHistory,
+  metaCampaignInventory,
   metaCampaignStatus,
   previewMetaCampaign,
   reconcileMetaCampaign,
@@ -117,6 +118,15 @@ export const MetaConsentHandlers = HttpApiBuilder.group(
           return yield* metaAdInventory(yield* session(params), payload).pipe(
             Effect.mapError(failure)
           );
+        })
+      )
+      .handle(
+        "campaigns",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* metaCampaignInventory(
+            yield* session(params),
+            payload
+          ).pipe(Effect.mapError(failure));
         })
       )
       .handle(

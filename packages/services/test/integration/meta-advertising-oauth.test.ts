@@ -31,6 +31,7 @@ import {
   metaAdSets,
   metaAdsReport,
   metaAdsStatus,
+  metaCampaignInventory,
   resumeMetaAds,
   startMetaAds,
 } from "../../src/meta-advertising-oauth";
@@ -1075,6 +1076,59 @@ it("keeps ad and creative ownership together while allowing creative reuse", asy
     supply(data);
     expect(
       await run(metaAdInventory(input, selection).pipe(Effect.flip))
+    ).toMatchObject({ reason: "invalid" });
+  }
+});
+
+it("isolates Meta campaign inventory from dated reports and ad set pages", async () => {
+  const { input, query, send } = await linkedReport();
+  const selection = { accountId: query.accountId, grantId: query.grantId };
+  const item = {
+    id: "33",
+    account_id: "1",
+    status: "ACTIVE",
+    effective_status: "PAUSED",
+    bid_strategy: "LOWEST_COST_WITHOUT_CAP",
+  };
+  const supply = (data: unknown[], paging?: object) =>
+    send
+      .mockResolvedValueOnce(Response.json(account("1")))
+      .mockResolvedValueOnce(Response.json({ data, paging }));
+  supply([item], { next: "untrusted", cursors: { after: "opaque" } });
+  const first = await run(metaCampaignInventory(input, selection));
+  expect(first.campaigns).toMatchObject([
+    {
+      id: "33",
+      name: null,
+      objective: null,
+      bidStrategy: item.bid_strategy,
+      dailyBudgetMinor: null,
+      lifetimeBudgetMinor: null,
+    },
+  ]);
+  expect(first.nextCursor).toBeTruthy();
+  const next = { ...selection, cursor: first.nextCursor! };
+  expect(await run(metaAdSets(input, next).pipe(Effect.flip))).toMatchObject({
+    reason: "invalid",
+  });
+  expect(
+    await run(metaAdsReport(input, { ...query, ...next }).pipe(Effect.flip))
+  ).toMatchObject({ reason: "invalid" });
+  expect(send).toHaveBeenCalledTimes(2);
+  supply([]);
+  expect(await run(metaCampaignInventory(input, next))).toMatchObject({
+    campaigns: [],
+    nextCursor: null,
+  });
+  const url = new URL(String(send.mock.calls[3]![0]));
+  expect(url.pathname).toBe("/v25.0/act_1/campaigns");
+  expect(url.searchParams.get("after")).toBe("opaque");
+  expect(url.searchParams.get("limit")).toBe("25");
+  expect(url.searchParams.get("fields")).toContain("bid_strategy");
+  for (const data of [[item, item], [{ ...item, account_id: "2" }]]) {
+    supply(data);
+    expect(
+      await run(metaCampaignInventory(input, selection).pipe(Effect.flip))
     ).toMatchObject({ reason: "invalid" });
   }
 });

@@ -71,17 +71,32 @@ const campaignReadback = Schema.Struct({
   special_ad_category_country: Schema.optional(Schema.Array(Schema.String)),
 });
 const optionalText = Schema.optional(Schema.NullOr(Schema.String));
+const deliverySettings = {
+  id: digits,
+  name: optionalText,
+  status: Schema.NonEmptyString,
+  effective_status: Schema.NonEmptyString,
+  daily_budget: Schema.optional(Schema.NullOr(AdvertisingCount)),
+  lifetime_budget: Schema.optional(Schema.NullOr(AdvertisingCount)),
+};
+const campaignPage = Schema.Struct({
+  data: Schema.Array(
+    Schema.Struct({
+      account_id: digits,
+      ...deliverySettings,
+      objective: optionalText,
+      buying_type: optionalText,
+      bid_strategy: optionalText,
+    })
+  ).check(Schema.isMaxLength(25)),
+  paging,
+});
 const adSetPage = Schema.Struct({
   data: Schema.Array(
     Schema.Struct({
       account_id: digits,
       campaign_id: digits,
-      id: digits,
-      name: optionalText,
-      status: Schema.NonEmptyString,
-      effective_status: Schema.NonEmptyString,
-      daily_budget: Schema.optional(Schema.NullOr(AdvertisingCount)),
-      lifetime_budget: Schema.optional(Schema.NullOr(AdvertisingCount)),
+      ...deliverySettings,
       optimization_goal: optionalText,
       billing_event: optionalText,
       targeting: Schema.optional(
@@ -330,7 +345,7 @@ export const metaAccounts = Effect.fnUntraced(function* (
     );
   };
   const inventory = <S extends Schema.Decoder<unknown, never>>(
-    edge: "ads" | "adsets" | "adcreatives",
+    edge: "campaigns" | "ads" | "adsets" | "adcreatives",
     fields: string,
     schema: S
   ) =>
@@ -442,6 +457,11 @@ export const metaAccounts = Effect.fnUntraced(function* (
       }
       return { accounts, next };
     }),
+    campaigns: inventory(
+      "campaigns",
+      "account_id,id,name,status,effective_status,daily_budget,lifetime_budget,objective,buying_type,bid_strategy",
+      campaignPage
+    ),
     adSets: inventory(
       "adsets",
       "account_id,campaign_id,id,name,status,effective_status,daily_budget,lifetime_budget,optimization_goal,billing_event,targeting",

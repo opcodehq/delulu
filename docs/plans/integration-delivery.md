@@ -589,3 +589,11 @@ Local verification passed 1,211 unit tests, 384 PostgreSQL integration tests, 38
 Instagram comparisons that cross the 90-day history boundary now retain available daily reach and follower observations. Full-period totals stay unavailable with `outside_history`. The reader skips totals requests for clipped periods and makes no requests for expired periods. Instagram and Threads reject conflicting post timestamps or formats across pages before requesting post metrics. Meta metric responses reject negative, fractional and unsafe counts.
 
 Six regressions failed before the fix. The API and services passed 498 unit tests, 384 isolated PostgreSQL tests, both type checks, changed-file lint and the Workers boundary check. See `.context/meta-*` for local evidence. Provider comparison still requires an authorized account.
+
+### Meta campaign settings · private verification
+
+Choose **Campaign settings** and **Load campaigns** for a linked Meta account. The private `POST /v1/workspaces/:workspaceId/advertising/meta/campaigns` endpoint accepts the account ID, grant ID and an optional cursor, without dates. It returns up to 25 [campaigns](https://github.com/facebook/facebook-python-business-sdk/blob/main/facebook_business/adobjects/campaign.py) from the selected account per page, including campaigns created outside Delulu. Compare configured and effective status, objective, buying type, bid strategy and budgets in account currency minor units. Missing budgets stay unavailable. Check **Ad set settings** for budgets assigned at that level.
+
+Use the dated **Campaign** report for spend. Current settings cannot establish historical budgets or authorize delivery. Compare settings and pagination with Ads Manager using an authorized account before enabling this private route in production.
+
+The first HTTP regression returned 404. Verification with simulated provider data passed 788 unit tests, 385 disposable PostgreSQL integration tests, 38 desktop and mobile advertising checks, five type checks, lint, the Workers boundary and the example Next build with local workerd loopback warnings. Tests cover grant loss, workspace isolation, foreign and duplicate campaigns, cross-resource cursors, missing values and exact large budgets. Evidence is in `.context/campaigns-*.log`.

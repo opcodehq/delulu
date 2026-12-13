@@ -214,6 +214,26 @@ const inventoryPage = {
   fetchedAt: Schema.NonEmptyString,
   nextCursor: Schema.NullOr(cursor),
 };
+const deliverySettings = {
+  name: Schema.NullOr(Schema.String),
+  status: Schema.NonEmptyString,
+  effectiveStatus: Schema.NonEmptyString,
+  dailyBudgetMinor: Schema.NullOr(AdvertisingCount),
+  lifetimeBudgetMinor: Schema.NullOr(AdvertisingCount),
+};
+export const MetaCampaignPage = Schema.Struct({
+  ...inventoryPage,
+  currency: MetaCampaignDraft.fields.currency,
+  campaigns: Schema.Array(
+    Schema.Struct({
+      id: Schema.NonEmptyString,
+      ...deliverySettings,
+      objective: Schema.NullOr(Schema.String),
+      buyingType: Schema.NullOr(Schema.String),
+      bidStrategy: Schema.NullOr(Schema.String),
+    })
+  ).check(Schema.isMaxLength(25)),
+});
 export const MetaAdSetPage = Schema.Struct({
   ...inventoryPage,
   currency: MetaCampaignDraft.fields.currency,
@@ -221,11 +241,7 @@ export const MetaAdSetPage = Schema.Struct({
     Schema.Struct({
       id: Schema.NonEmptyString,
       campaignId: Schema.NonEmptyString,
-      name: Schema.NullOr(Schema.String),
-      status: Schema.NonEmptyString,
-      effectiveStatus: Schema.NonEmptyString,
-      dailyBudgetMinor: Schema.NullOr(AdvertisingCount),
-      lifetimeBudgetMinor: Schema.NullOr(AdvertisingCount),
+      ...deliverySettings,
       optimizationGoal: Schema.NullOr(Schema.String),
       billingEvent: Schema.NullOr(Schema.String),
       countries: Schema.NullOr(Schema.Array(Schema.NonEmptyString)),
@@ -366,6 +382,11 @@ export const MetaAdsGroup = HttpApiGroup.make("metaAds")
       ...common,
       payload: MetaInventoryRequest,
       success: MetaAdPage,
+    }),
+    HttpApiEndpoint.post("campaigns", "/campaigns", {
+      ...common,
+      payload: MetaInventoryRequest,
+      success: MetaCampaignPage,
     }),
     HttpApiEndpoint.post("adSets", "/ad-sets", {
       ...common,

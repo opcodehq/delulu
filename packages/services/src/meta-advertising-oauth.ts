@@ -383,4 +383,5 @@ export {
   metaAdInventory,
   metaAdSets,
   metaAdsReport,
+  metaCampaignInventory,
 } from "./meta-advertising-reports";

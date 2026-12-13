@@ -13,7 +13,7 @@ import {
 } from "./meta-advertising-attempt-store";
 import { openMetaGrant } from "./meta-advertising-grants";
 
-type InventoryKind = "ads" | "adsets" | "creatives";
+type InventoryKind = "campaigns" | "ads" | "adsets" | "creatives";
 type Query = typeof MetaReportRequest.Type | typeof MetaInventoryRequest.Type;
 type Row = (typeof MetaReportPage.Type)["rows"][number];
 
@@ -60,11 +60,13 @@ const inventory = Effect.fnUntraced(function* (
     kind
   );
   const result =
-    kind === "ads"
-      ? { kind, ...(yield* reader.ads(query.accountId, after)) }
-      : kind === "creatives"
-        ? { kind, ...(yield* reader.creatives(query.accountId, after)) }
-        : { kind, ...(yield* reader.adSets(query.accountId, after)) };
+    kind === "campaigns"
+      ? { kind, ...(yield* reader.campaigns(query.accountId, after)) }
+      : kind === "ads"
+        ? { kind, ...(yield* reader.ads(query.accountId, after)) }
+        : kind === "creatives"
+          ? { kind, ...(yield* reader.creatives(query.accountId, after)) }
+          : { kind, ...(yield* reader.adSets(query.accountId, after)) };
   const next = yield* nextMetaPage(result.paging, after);
   const seen = new Set<string>();
   for (const item of result.data) {
@@ -136,6 +138,34 @@ export const metaAdCreatives = Effect.fn("MetaAds.creatives")(function* (
   };
 });
 
+export const metaCampaignInventory = Effect.fn("MetaAds.campaigns")(function* (
+  input: MetaSession,
+  query: typeof MetaInventoryRequest.Type
+) {
+  const { result, page, currency } = yield* inventory(
+    input,
+    query,
+    "campaigns"
+  );
+  if (result.kind !== "campaigns") {
+    return yield* metaError("invalid");
+  }
+  return {
+    ...page,
+    currency,
+    campaigns: result.data.map((item) => ({
+      id: item.id,
+      name: item.name ?? null,
+      status: item.status,
+      effectiveStatus: item.effective_status,
+      dailyBudgetMinor: item.daily_budget ?? null,
+      lifetimeBudgetMinor: item.lifetime_budget ?? null,
+      objective: item.objective ?? null,
+      buyingType: item.buying_type ?? null,
+      bidStrategy: item.bid_strategy ?? null,
+    })),
+  };
+});
 export const metaAdSets = Effect.fn("MetaAds.adSets")(function* (
   input: MetaSession,
   query: typeof MetaInventoryRequest.Type

@@ -5,6 +5,7 @@ import {
   type MetaAdInventory,
   type MetaAdReport,
   type MetaAdSetInventory,
+  type MetaCampaignInventory,
   type MetaCreativeLibrary,
   runEffect,
 } from "@delulu/client";
@@ -24,6 +25,7 @@ import type { AdConnection, SavedAccount } from "./linked-accounts";
 const labels = {
   account: "Account",
   campaign: "Campaign",
+  campaigns: "Campaign settings",
   adset: "Ad set",
   adSets: "Ad set settings",
   adGroup: "Ad group",
@@ -47,6 +49,11 @@ function lastWeek(timeZone: string) {
 }
 
 const inventoryLabels = {
+  campaigns: {
+    button: "Load campaigns",
+    description:
+      "Current campaign objectives, delivery status and budgets. Individual ad sets may have their own budgets.",
+  },
   ads: {
     button: "Load ads",
     description:
@@ -110,30 +117,50 @@ function AdSettings({ inventory }: { inventory: MetaAdInventory }) {
   );
 }
 
-function AdSetSettings({ inventory }: { inventory: MetaAdSetInventory }) {
+function DeliverySettings({
+  inventory,
+}: {
+  inventory: MetaAdSetInventory | MetaCampaignInventory;
+}) {
+  const items =
+    "campaigns" in inventory ? inventory.campaigns : inventory.adSets;
+  const label = "campaigns" in inventory ? "Campaign" : "Ad set";
   return (
     <>
       <p className="text-muted-foreground text-sm">
         Budgets in {inventory.currency} minor units · Retrieved{" "}
         {new Date(inventory.fetchedAt).toLocaleString()}
       </p>
-      {!inventory.adSets.length && <p>Meta returned no ad sets.</p>}
-      {inventory.adSets.map((item) => (
+      {!items.length && <p>Meta returned no {label.toLowerCase()}s.</p>}
+      {items.map((item) => (
         <article className="space-y-2 border-t pt-3" key={item.id}>
           <h3 className="break-words font-medium">
-            {item.name || "Ad set"} · {item.id}
+            {item.name || label} · {item.id}
           </h3>
-          <p className="text-sm">Campaign {item.campaignId}</p>
+          {"campaignId" in item && (
+            <p className="text-sm">Campaign {item.campaignId}</p>
+          )}
           <dl className="grid grid-cols-2 gap-3 text-sm">
             {[
               ["Configured status", item.status],
               ["Effective status", item.effectiveStatus],
               ["Daily budget", item.dailyBudgetMinor],
               ["Lifetime budget", item.lifetimeBudgetMinor],
-              ["Optimization goal", item.optimizationGoal],
-              ["Billing event", item.billingEvent],
-              ["Included countries", item.countries?.join(", ")],
-              ["Publisher platforms", item.publisherPlatforms?.join(", ")],
+              ...("objective" in item
+                ? [
+                    ["Objective", item.objective],
+                    ["Buying type", item.buyingType],
+                    ["Bid strategy", item.bidStrategy],
+                  ]
+                : [
+                    ["Optimization goal", item.optimizationGoal],
+                    ["Billing event", item.billingEvent],
+                    ["Included countries", item.countries?.join(", ")],
+                    [
+                      "Publisher platforms",
+                      item.publisherPlatforms?.join(", "),
+                    ],
+                  ]),
             ].map(([label, value]) => (
               <div key={label}>
                 <dt>{label}</dt>
@@ -162,6 +189,7 @@ export function AdvertisingReport({
   const [level, setLevel] = useState<keyof typeof labels>("account");
   const [result, setResult] = useState<
     | MetaAdInventory
+    | MetaCampaignInventory
     | MetaAdSetInventory
     | MetaAdReport
     | MetaCreativeLibrary
@@ -170,7 +198,10 @@ export function AdvertisingReport({
   >();
   const [offset, setOffset] = useState(0);
   const page = result && "rows" in result ? result : undefined;
-  const sets = result && "adSets" in result ? result : undefined;
+  const settings =
+    result && ("adSets" in result || "campaigns" in result)
+      ? result
+      : undefined;
   const library =
     result && ("creatives" in result || "assets" in result)
       ? result
@@ -182,11 +213,16 @@ export function AdvertisingReport({
   const total = page?.rows.length ?? creatives?.length ?? 0;
   const pageSize = 25;
   const excluded =
-    connection.provider === "Meta" ? ["adGroup"] : ["adset", "adSets", "ads"];
+    connection.provider === "Meta"
+      ? ["adGroup"]
+      : ["adset", "adSets", "ads", "campaigns"];
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const inventoryLabel =
-    level === "ads" || level === "adSets" || level === "creatives"
+    level === "campaigns" ||
+    level === "ads" ||
+    level === "adSets" ||
+    level === "creatives"
       ? inventoryLabels[level]
       : undefined;
   const valid =
@@ -213,18 +249,20 @@ export function AdvertisingReport({
         const payload = { ...selection, accountId: account.id };
         const request = { params, payload };
         const data =
-          level === "ads"
-            ? await runEffect(connection.client.ads(request))
-            : level === "adSets"
-              ? await runEffect(connection.client.adSets(request))
-              : level === "creatives"
-                ? await runEffect(connection.client.creatives(request))
-                : await runEffect(
-                    connection.client.report({
-                      params,
-                      payload: { ...payload, level, ...range },
-                    })
-                  );
+          level === "campaigns"
+            ? await runEffect(connection.client.campaigns(request))
+            : level === "ads"
+              ? await runEffect(connection.client.ads(request))
+              : level === "adSets"
+                ? await runEffect(connection.client.adSets(request))
+                : level === "creatives"
+                  ? await runEffect(connection.client.creatives(request))
+                  : await runEffect(
+                      connection.client.report({
+                        params,
+                        payload: { ...payload, level, ...range },
+                      })
+                    );
         if (
           data.accountId !== account.id ||
           ("currency" in data && data.currency !== account.currency)
@@ -235,6 +273,7 @@ export function AdvertisingReport({
         setResult(data);
       } else if (
         connection.provider === "Google Ads" &&
+        level !== "campaigns" &&
         level !== "adset" &&
         level !== "ads" &&
         level !== "adSets"
@@ -333,7 +372,7 @@ export function AdvertisingReport({
         </p>
       )}
       {result && "ads" in result && <AdSettings inventory={result} />}
-      {sets && <AdSetSettings inventory={sets} />}
+      {settings && <DeliverySettings inventory={settings} />}
       {page && (
         <>
           <p className="text-muted-foreground text-sm">
