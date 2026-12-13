@@ -14,6 +14,10 @@ import {
 } from "./advertising";
 import { Authentication } from "./middleware";
 
+export const MetaAccessMode = Schema.Literals(["report", "manage"]);
+export type MetaMode = typeof MetaAccessMode.Type;
+export const metaAdsScope = (mode: MetaMode) =>
+  mode === "manage" ? "ads_read,ads_management" : "ads_read";
 export const MetaAccountId = Schema.String.check(
   Schema.isPattern(/^act_[1-9][0-9]{0,24}$/)
 );
@@ -32,6 +36,7 @@ export const MetaCallback = AdvertisingCallback;
 const attempt = MetaProof.fields;
 export const MetaStatus = Schema.Union([
   Schema.Struct({
+    management: Schema.optional(Schema.Literal(true)),
     phase: Schema.Literals([
       "pending",
       "issuing",
@@ -58,6 +63,63 @@ const MetaAccount = Schema.Struct({
 export const MetaDisconnect = Schema.Struct({
   accountId: MetaAccountId,
   grantId: MetaAttemptId,
+});
+const unsafeName = /[\p{Cc}\p{Cf}]/u;
+export const MetaCampaignDraft = Schema.Struct({
+  ...MetaDisconnect.fields,
+  name: Schema.NonEmptyString.check(
+    Schema.isMaxLength(128),
+    Schema.makeFilter(
+      (value) => value.trim() === value && !unsafeName.test(value)
+    )
+  ),
+  currency: Schema.String.check(Schema.isPattern(/^[A-Z]{3}$/)),
+  lifetimeBudgetMinor: Schema.String.check(
+    Schema.isPattern(/^[1-9][0-9]{0,18}$/),
+    Schema.makeFilter(
+      (value) => value.length < 19 || value <= "9223372036854775807"
+    )
+  ),
+  objective: Schema.Literals([
+    "OUTCOME_TRAFFIC",
+    "OUTCOME_AWARENESS",
+    "OUTCOME_ENGAGEMENT",
+    "OUTCOME_LEADS",
+    "OUTCOME_SALES",
+    "OUTCOME_APP_PROMOTION",
+  ]),
+  categories: Schema.Array(
+    Schema.Literals([
+      "NONE",
+      "EMPLOYMENT",
+      "HOUSING",
+      "CREDIT",
+      "ISSUES_ELECTIONS_POLITICS",
+      "ONLINE_GAMBLING_AND_GAMING",
+      "FINANCIAL_PRODUCTS_SERVICES",
+    ])
+  ).check(Schema.isMinLength(1), Schema.isMaxLength(6)),
+  categoryCountries: Schema.Array(
+    Schema.String.check(Schema.isPattern(/^[A-Z]{2}$/))
+  ).check(Schema.isMaxLength(100)),
+}).check(
+  Schema.makeFilter(
+    ({ categories, categoryCountries }) =>
+      new Set(categories).size === categories.length &&
+      new Set(categoryCountries).size === categoryCountries.length &&
+      (categories.includes("NONE")
+        ? categories.length === 1 && !categoryCountries.length
+        : categoryCountries.length > 0)
+  )
+);
+export const MetaCampaignPreview = Schema.Struct({
+  draft: MetaCampaignDraft,
+  revision: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+  status: Schema.Literal("PAUSED"),
+  validationOnly: Schema.Literal(true),
+  buyingType: Schema.Literal("AUCTION"),
+  bidStrategy: Schema.Literal("LOWEST_COST_WITHOUT_CAP"),
+  timeZone: Schema.NonEmptyString,
 });
 export const MetaCreativeRequest = Schema.Struct({
   ...MetaDisconnect.fields,
@@ -113,6 +175,7 @@ export const MetaLinkedPage = Schema.Struct({
   accounts: Schema.Array(
     Schema.Struct({
       ...MetaAccount.fields,
+      mode: MetaAccessMode,
       grantId: MetaAttemptId,
       expiresAt: Schema.NonEmptyString,
       access: Schema.Literals(["connected", "retired", "expired"]),
@@ -131,6 +194,11 @@ export const MetaCompletion = Schema.Struct({
 // The browser forwards the callback once. Codes and proofs never enter API URLs.
 export const MetaAdsGroup = HttpApiGroup.make("metaAds")
   .add(
+    HttpApiEndpoint.post("previewMetaCampaign", "/campaigns/preview", {
+      ...common,
+      payload: MetaCampaignDraft,
+      success: MetaCampaignPreview,
+    }),
     HttpApiEndpoint.post("creatives", "/creatives", {
       ...common,
       payload: MetaCreativeRequest,
@@ -153,7 +221,7 @@ export const MetaAdsGroup = HttpApiGroup.make("metaAds")
     }),
     HttpApiEndpoint.post("start", "/start", {
       ...common,
-      payload: Schema.Struct({}),
+      payload: Schema.Struct({ mode: Schema.optional(MetaAccessMode) }),
       success: MetaStart,
     }),
     HttpApiEndpoint.post("status", "/status", {

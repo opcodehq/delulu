@@ -705,8 +705,8 @@ it("scrubs expired grant tokens in bounded batches and clears active tokens on a
   await run(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* sql`INSERT INTO meta_ad_grants(id,workspace_id,revision_id,subject,encrypted_token,expires_at)
- SELECT gen_random_uuid(),${input.workspaceId},${revision},'synthetic','encrypted-fixture',
+      yield* sql`INSERT INTO meta_ad_grants(id,workspace_id,revision_id,mode,subject,encrypted_token,expires_at)
+ SELECT gen_random_uuid(),${input.workspaceId},${revision},'report','synthetic','encrypted-fixture',
  CASE WHEN n<=101 THEN now()-interval '1 minute' ELSE now()+interval '1 hour' END FROM generate_series(1,102) n`;
       const counts = () =>
         sql`SELECT count(*)::int AS grants,count(encrypted_token)::int AS tokens FROM meta_ad_grants WHERE workspace_id=${input.workspaceId}`;

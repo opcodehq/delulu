@@ -212,7 +212,7 @@ Combined fixture verification passed 329 provider tests, 186 service unit and 19
 
 ## Meta advertising consent · private verification
 
-The [service](../../packages/services/src/meta-advertising-oauth.ts) implements a separate read-only advertising grant. Each attempt binds the workspace, session user, browser proof and app revision. A lost exchange response requires a fresh attempt after uncertainty. Once the encrypted response is stored, resume verifies it without repeating the exchange. Loss of browser proof requires new consent. Never recover from the principal alone.
+The [service](../../packages/services/src/meta-advertising-oauth.ts) defaults to reporting access. Requesting campaign management explicitly adds `ads_management` to `ads_read`. Each attempt binds the access mode, workspace, session user, browser proof and app revision. A lost exchange response requires a fresh attempt after uncertainty. Once the encrypted response is stored, resume verifies it without repeating the exchange. Loss of browser proof requires new consent. Never recover from the principal alone.
 
 The [candidate SQL](../../packages/db/proposals/meta-advertising.sql) runs only in a disposable test schema. Before promotion, recover both migration journals and any earlier advertising tables, reconcile identifiers and data, and test upgrades from both histories. Keep the private modules outside the service entry point until that work is complete.
 
@@ -222,6 +222,12 @@ The [candidate SQL](../../packages/db/proposals/meta-advertising.sql) runs only 
 - Owners and admins can review saved accounts in pages of 25, including expired authorizations and retired app revisions. These reflect the last recorded provider state. A disconnect must match both the account and its grant. It removes local access and deletes the encrypted credential when its last account is removed. It leaves Meta permissions and running campaigns untouched. A consent receipt records the original selection and cannot restore a disconnected account.
 - After schema promotion, connect the authenticated dashboard and API routes, register the exact browser return URI, and check that callback parameters are excluded from ingress logs, analytics and referrers before enabling live consent. Keep the callback outside generated public clients. Classify each operation against its session requirement before updating SDK and MCP surfaces.
 - Provision app revisions through an operator-only path. After schema promotion enable `META_ADS_CLEANUP=true` for `retireMetaCredentials` to clear up to 100 abandoned attempts and 100 expired grant tokens per run. Rotating an app revision clears its grant tokens immediately. Keep account history visible and require an active revision, an unexpired grant and a bound token before fetching reports. Confirm the app registration and granted scopes with an authorized test account. These controls remain private. Campaign writes and spend are disabled.
+
+### Meta campaign preview · private verification
+
+Only active management connections expose [Preview campaign](../../apps/app/features/advertising/meta-campaign-form.tsx). Enter a name, objective and lifetime budget in account currency minor units. Choose None alone or select applicable special categories and list two-letter country codes. Editing the form clears the result.
+
+The [preview service](../../packages/services/src/meta-advertising-campaign.ts) verifies the subject, permissions, active account, ADVERTISE task, currency and time zone, then checks the grant again after validation. The server fixes the status to paused and requests [validation only](https://developers.facebook.com/docs/marketing-api/reference/ad-account/campaigns/). Only an explicit success response without extra fields is accepted. Verify the actual provider response with a separately authorized account before promotion. Campaign creation, ad sets and spend remain disabled.
 
 ### Meta Ads reporting · private verification
 

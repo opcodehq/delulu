@@ -15,13 +15,17 @@ const account = {
   status: 1,
 };
 const apiPath = "/v1/workspaces/workspace_a/advertising/meta/";
-async function setup(page: Page, response = "code=one-use") {
+async function setup(
+  page: Page,
+  response = "code=one-use",
+  mode: "report" | "manage" | "unexpected" = "report"
+) {
   const calls: string[] = [];
   const commands: unknown[] = [];
   const dialog = new URL("https://www.facebook.com/v25.0/dialog/oauth");
   dialog.search = new URLSearchParams({
     state,
-    scope: "ads_read",
+    scope: mode === "report" ? "ads_read" : "ads_read,ads_management",
     redirect_uri: callback,
     response_type: "code",
     client_id: "123",
@@ -44,6 +48,7 @@ async function setup(page: Page, response = "code=one-use") {
     }
     switch (operation) {
       case "start":
+        expect(body).toEqual(mode === "manage" ? { mode: "manage" } : {});
         return route.fulfill({
           json: {
             attemptId,
@@ -60,7 +65,12 @@ async function setup(page: Page, response = "code=one-use") {
           json: { phase: commands.length ? "selecting" : "received" },
         });
       case "resume":
-        return route.fulfill({ json: { phase: "selecting" } });
+        return route.fulfill({
+          json: {
+            phase: "selecting",
+            ...(mode === "manage" ? { management: true } : {}),
+          },
+        });
       case "accounts":
         return route.fulfill({
           json:
@@ -183,6 +193,7 @@ test("review, cancel and disconnect only the selected advertising grant", async 
     ...account,
     grantId,
     access: "connected",
+    mode: "report",
     expiresAt: "2027-01-01T00:00:00Z",
   };
   const removed: unknown[] = [];
@@ -250,6 +261,7 @@ test("a lost disconnect response requires a fresh account list without repeating
                 ...account,
                 grantId: "28a94236-04b1-4109-89bf-ab7bd9656d3f",
                 access: "retired",
+                mode: "report",
                 expiresAt: "2027-01-01T00:00:00Z",
               },
             ],
@@ -278,6 +290,7 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
     ...account,
     grantId,
     access: "connected",
+    mode: "report",
     expiresAt: "2027-01-01T00:00:00Z",
     timeZone: "Asia/Kolkata",
   };
@@ -348,6 +361,9 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
   await page.goto("/__meta");
   await page.getByRole("button", { name: "Review saved accounts" }).click();
   await page.getByRole("button", { name: "View report" }).click();
+  await expect(
+    page.getByRole("button", { name: "Preview campaign" })
+  ).toHaveCount(0);
   const report = page.getByRole("region", {
     name: "Reporting for North Studio",
   });
@@ -378,4 +394,99 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
   await expect(report.getByText("Studio opening · 99")).toBeVisible();
   await expect(report.getByText("VIDEO · ACTIVE")).toBeVisible();
   await expect(report.getByText("Spend", { exact: true })).toHaveCount(0);
+});
+
+test("keeps management explicit across callback recovery", async ({ page }) => {
+  const { calls } = await setup(page, "code=one-use", "manage");
+  await page.goto("/__meta");
+  const optIn = page.getByRole("checkbox", {
+    name: "Request campaign management access",
+  });
+  await expect(optIn).not.toBeChecked();
+  await optIn.check();
+  await page.getByRole("button", { name: "Continue with Meta" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await page.reload();
+  await expect(
+    page.getByText("Only active accounts where you can advertise")
+  ).toBeVisible();
+  await expect(optIn).toHaveCount(0);
+  expect(calls).toEqual(["start", "callback", "status", "resume", "accounts"]);
+});
+test("refuses unexpected management permission in a reporting redirect", async ({
+  page,
+}) => {
+  const { calls } = await setup(page, "code=one-use", "unexpected");
+  await page.goto("/__meta");
+  await page.getByRole("button", { name: "Continue with Meta" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(calls).toEqual(["start"]);
+  expect(
+    await page.evaluate(() => JSON.stringify(sessionStorage))
+  ).not.toContain(proof);
+});
+
+test("management validates only the current draft for the selected account", async ({
+  page,
+}) => {
+  const grantId = "28a94236-04b1-4109-89bf-ab7bd9656d3f";
+  const requests: unknown[] = [];
+  await page.route(fixtureOrigin + apiPath + "linked", (route) =>
+    route.fulfill({
+      json: {
+        accounts: [
+          {
+            ...account,
+            grantId,
+            access: "connected",
+            mode: "manage",
+            expiresAt: "2027-01-01T00:00:00Z",
+          },
+        ],
+        nextCursor: null,
+      },
+    })
+  );
+  await page.route(fixtureOrigin + apiPath + "campaigns/preview", (route) => {
+    const draft = route.request().postDataJSON();
+    requests.push(draft);
+    return route.fulfill({
+      json: {
+        draft: requests.length === 1 ? { ...draft, name: "Other" } : draft,
+        revision: "a".repeat(64),
+        status: "PAUSED",
+        validationOnly: true,
+        buyingType: "AUCTION",
+        bidStrategy: "LOWEST_COST_WITHOUT_CAP",
+        timeZone: "UTC",
+      },
+    });
+  });
+  await page.goto("/__meta");
+  await page.getByRole("button", { name: "Review saved accounts" }).click();
+  await page.getByRole("button", { name: "Preview campaign" }).click();
+  await page.getByLabel("Campaign name").fill("Open studio");
+  await page.getByLabel("Lifetime budget").fill("9007199254740993");
+  await page.getByLabel("Housing").check();
+  const validate = page.getByRole("button", { name: "Validate with Meta" });
+  await validate.click();
+  await expect(page.getByText("unique two-letter country codes")).toBeVisible();
+  expect(requests).toEqual([]);
+  await page.getByLabel("Countries for special").fill("us, ca");
+  await validate.click();
+  await expect(page.getByText("preview differs")).toBeVisible();
+  await validate.click();
+  await expect(page.getByText("No campaign was created")).toBeVisible();
+  expect(requests[1]).toEqual({
+    grantId,
+    accountId: account.id,
+    currency: "USD",
+    name: "Open studio",
+    objective: "OUTCOME_TRAFFIC",
+    lifetimeBudgetMinor: "9007199254740993",
+    categories: ["HOUSING"],
+    categoryCountries: ["CA", "US"],
+  });
+  await page.getByLabel("Campaign name").fill("New draft");
+  await expect(page.getByText("No campaign was created")).toHaveCount(0);
 });

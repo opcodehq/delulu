@@ -3,77 +3,29 @@ import {
   type MetaReportPage,
   MetaReportRequest,
 } from "@delulu/contracts/meta-advertising";
-import { Effect, Redacted, Schema } from "effect";
-import { SqlClient } from "effect/sql";
+import { Effect, Schema } from "effect";
 import { digest } from "./advertising-session";
-import { metaAccounts, metaError, nextMetaPage } from "./meta-advertising";
+import { metaError, nextMetaPage } from "./meta-advertising";
 import {
-  authorizeMeta,
   type MetaSession,
-  pinnedApp,
   readMetaCursor,
   seal,
-  unseal,
 } from "./meta-advertising-attempt-store";
+import { openMetaGrant } from "./meta-advertising-grants";
 
 type Query = typeof MetaReportRequest.Type | typeof MetaCreativeRequest.Type;
 type Row = (typeof MetaReportPage.Type)["rows"][number];
-
-const loadGrant = Effect.fnUntraced(function* (
-  input: MetaSession,
-  query: Query
-) {
-  const sql = yield* SqlClient.SqlClient;
-  const { workspaceId } = input;
-  return yield* sql.withTransaction(
-    Effect.gen(function* () {
-      yield* authorizeMeta(input, true);
-      const [row] = yield* sql<{
-        revisionId: string;
-        appId: string;
-        redirectUri: string;
-        encryptedSecret: string;
-        encryptedToken: string;
-        subject: string;
-        expiresAt: Date;
-        currency: string;
-        timeZone: string;
-      }>`SELECT g.revision_id,r.app_id,r.redirect_uri,r.encrypted_secret,
- g.encrypted_token,g.subject,g.expires_at,a.currency,a.time_zone
- FROM meta_ad_accounts a
- JOIN meta_ad_grants g ON g.workspace_id=a.workspace_id AND g.id=a.grant_id
- JOIN meta_ad_app_revisions r ON r.workspace_id=g.workspace_id AND r.id=g.revision_id
- WHERE a.workspace_id=${workspaceId} AND a.account_id=${query.accountId} AND g.id=${query.grantId}
- AND r.revoked_at IS NULL AND g.encrypted_token IS NOT NULL AND g.expires_at>clock_timestamp()
- FOR SHARE OF a,g,r`;
-      if (!row) {
-        return yield* metaError("denied");
-      }
-      return row;
-    })
-  );
-});
 
 const openReport = Effect.fnUntraced(function* (
   input: MetaSession,
   query: Query
 ) {
   const { accountId, grantId } = query;
-  const grant = yield* loadGrant(input, query);
-  const { currency, timeZone } = grant;
-  const value = yield* unseal(grant.encryptedToken);
-  const bound = Schema.Struct({
-    provider: Schema.Literal("meta"),
-    workspaceId: Schema.Literal(input.workspaceId),
-    revisionId: Schema.Literal(grant.revisionId),
-    grantId: Schema.Literal(grantId),
-    subject: Schema.Literal(grant.subject),
-    expiresAt: Schema.Literal(grant.expiresAt.getTime()),
-    token: Schema.NonEmptyString,
-  });
-  if (!Schema.is(bound)(value)) {
-    return yield* metaError("denied");
-  }
+  const { grant, reader, verify, recheck } = yield* openMetaGrant(
+    input,
+    query,
+    "report"
+  );
   const key = yield* digest(
     JSON.stringify([
       "meta-insights",
@@ -88,29 +40,7 @@ const openReport = Effect.fnUntraced(function* (
     ])
   );
   const after = yield* readMetaCursor(key, query.cursor);
-  const reader = yield* metaAccounts(
-    yield* pinnedApp(input.workspaceId, grant),
-    Redacted.make(value.token)
-  );
-  // Never hold SQL locks across provider calls or send a report after a disconnect.
-  const recheck = Effect.fnUntraced(function* () {
-    const current = yield* loadGrant(input, query);
-    if (
-      current.encryptedToken !== grant.encryptedToken ||
-      current.revisionId !== grant.revisionId ||
-      current.subject !== grant.subject ||
-      current.expiresAt.getTime() !== grant.expiresAt.getTime() ||
-      current.currency !== currency ||
-      current.timeZone !== timeZone
-    ) {
-      return yield* metaError("denied");
-    }
-  });
-  const account = yield* reader.verify(accountId);
-  if (account.currency !== currency || account.timeZone !== timeZone) {
-    return yield* metaError("conflict");
-  }
-  yield* recheck();
+  const account = yield* verify();
   return { reader, account, after, key, recheck };
 });
 

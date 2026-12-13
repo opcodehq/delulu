@@ -1,4 +1,5 @@
 import {
+  type MetaMode,
   MetaReceipt as receiptSchema,
   MetaAttemptId as uuid,
 } from "@delulu/contracts/meta-advertising";
@@ -34,6 +35,7 @@ interface Revision {
   encryptedSecret: string;
 }
 export interface Snapshot extends Revision {
+  mode: MetaMode;
   id: string;
   workspaceId: string;
   userId: string;
@@ -54,6 +56,7 @@ export const binding = (row: Snapshot) => [
   row.userId,
   row.id,
   row.revisionId,
+  row.mode,
 ];
 export const {
   seal,
@@ -144,7 +147,7 @@ export const loadAttempt = Effect.fnUntraced(function* (
   const proof = yield* digest(input.proof);
   yield* authorizeMeta(input, lock);
   const rows =
-    yield* sql<Snapshot>`SELECT a.id,a.workspace_id,a.user_id,a.revision_id,a.expires_at,a.state_hash,
+    yield* sql<Snapshot>`SELECT a.id,a.workspace_id,a.user_id,a.revision_id,a.mode,a.expires_at,a.state_hash,
     a.encrypted_token,a.token_deadline,a.completion_id,a.receipt,
     r.app_id,r.redirect_uri,r.encrypted_secret,r.revoked_at IS NOT NULL AS revoked,
     CASE WHEN a.phase IN ('completed','cancelled','expired','uncertain') THEN a.phase
@@ -178,7 +181,8 @@ export const requirePhase = Effect.fnUntraced(function* (
   if (
     row.phase !== phase ||
     (original &&
-      (row.revisionId !== original.revisionId ||
+      (row.mode !== original.mode ||
+        row.revisionId !== original.revisionId ||
         row.encryptedSecret !== original.encryptedSecret ||
         row.encryptedToken !== original.encryptedToken ||
         row.appId !== original.appId ||
@@ -201,7 +205,10 @@ export const safeStatus = Effect.fnUntraced(function* (row: Snapshot) {
     }
     return { phase: "completed", receipt } as const;
   }
-  return { phase: row.revoked ? "cancelled" : row.phase } as const;
+  return {
+    ...(row.mode === "manage" ? { management: true as const } : {}),
+    phase: row.revoked ? "cancelled" : row.phase,
+  } as const;
 });
 
 // A sweep also removes abandoned encrypted credentials when the browser never returns.

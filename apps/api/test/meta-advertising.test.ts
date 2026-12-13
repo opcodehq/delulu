@@ -175,6 +175,7 @@ it("resumes interrupted inspection and recovers an exact completed receipt witho
         grantId: expect.any(String),
         expiresAt: expect.any(String),
         access: "connected",
+        mode: "report",
       },
     ],
     nextCursor: null,
@@ -307,4 +308,217 @@ it("retires abandoned Meta credentials only on enabled and due maintenance runs"
   expect(check.first).toEqual([{ phase: "expired" }]);
   expect(check.lease?.lastCompletedAt).toBeInstanceOf(Date);
   expect(check.again).toEqual(check.lease);
+});
+
+it("requires explicit management consent and rechecks account tasks and scope at completion", async () => {
+  const send = vi
+    .spyOn(globalThis, "fetch")
+    .mockRejectedValue(new Error("Unexpected Meta call"));
+  const queue = (...items: unknown[]) => {
+    for (const item of items) {
+      send.mockResolvedValueOnce(Response.json(item));
+    }
+  };
+  const deadline = Math.floor(Date.now() / 1000) + 600;
+  const inspect = (scopes: string[]) => ({
+    data: {
+      app_id: "123",
+      user_id: "7",
+      is_valid: true,
+      type: "USER",
+      scopes,
+      expires_at: deadline,
+      data_access_expires_at: deadline,
+    },
+  });
+  const report = inspect(["ads_read"]);
+  const both = inspect(["ads_read", "ads_management"]);
+  const writable = { ...account, user_tasks: ["ADVERTISE", "ANALYZE"] };
+  const viewer = { ...account, user_tasks: ["ANALYZE"] };
+  const issued = { access_token: "private-token" };
+  expect((await call("start", { mode: "admin" })).status).toBe(400);
+  expect((await call("start", { mode: "manage" }, "stranger")).status).toBe(
+    403
+  );
+  const response = await call("start", { mode: "manage" });
+  expect(response.status).toBe(200);
+  const { url, attemptId, proof } = (await response.json()) as {
+    url: string;
+    attemptId: string;
+    proof: string;
+  };
+  const target = new URL(url);
+  expect(target.searchParams.get("scope")).toBe("ads_read,ads_management");
+  const attempt = { attemptId, proof };
+  queue(issued, report);
+  expect(
+    (
+      await call("callback", {
+        ...attempt,
+        state: target.searchParams.get("state"),
+        code: "private",
+      })
+    ).status
+  ).toBe(403);
+  queue(both, {
+    data: [
+      writable,
+      { ...viewer, id: "act_55", account_id: "55" },
+      { ...writable, id: "act_56", account_id: "56", account_status: 2 },
+    ],
+  });
+  const selecting = { phase: "selecting", management: true };
+  expect(await (await call("resume", attempt)).json()).toEqual(selecting);
+  expect(await (await call("status", attempt)).json()).toEqual(selecting);
+  expect(await (await call("accounts", attempt)).json()).toMatchObject({
+    accounts: [{ id: account.id }],
+  });
+  expect(
+    new URL(String(send.mock.calls.at(-1)?.[0])).searchParams.get("fields")
+  ).toContain("user_tasks");
+  const command = {
+    ...attempt,
+    accountIds: [account.id],
+    completionId: crypto.randomUUID(),
+  };
+  for (const invalid of [viewer, account, { ...writable, account_status: 2 }]) {
+    queue(invalid);
+    expect((await call("complete", command)).status).toBe(403);
+  }
+  queue(writable, report);
+  expect((await call("complete", command)).status).toBe(403);
+  expect(await (await call("linked", {})).json()).toEqual({
+    accounts: [],
+    nextCursor: null,
+  });
+  queue(writable, both);
+  expect((await call("complete", command)).status).toBe(200);
+  const linked = (await (await call("linked", {})).json()) as {
+    accounts: { id: string; mode: string; grantId: string }[];
+  };
+  expect(linked.accounts).toMatchObject([{ id: account.id, mode: "manage" }]);
+  const previous = linked.accounts[0]!.grantId;
+  const preview = "campaigns/preview";
+  const draft = {
+    accountId: account.id,
+    grantId: previous,
+    name: "Summer hiring",
+    currency: "USD",
+    lifetimeBudgetMinor: "9007199254740993",
+    objective: "OUTCOME_TRAFFIC",
+    categories: ["EMPLOYMENT"],
+    categoryCountries: ["US", "CA"],
+  };
+  const before = send.mock.calls.length;
+  for (const patch of [
+    { execution_options: [] },
+    { status: "ACTIVE" },
+    { categories: [] },
+    { categories: ["EMPLOYMENT", "NONE"] },
+    { categoryCountries: [] },
+    { lifetimeBudgetMinor: "1.5" },
+    { lifetimeBudgetMinor: "9223372036854775808" },
+    { categories: ["NONE"] },
+    { categoryCountries: ["US", "US"] },
+  ]) {
+    expect((await call(preview, { ...draft, ...patch })).status).toBe(400);
+  }
+  expect((await call(preview, draft, "stranger")).status).toBe(403);
+  expect((await call(preview, { ...draft, currency: "EUR" })).status).toBe(422);
+  expect(send).toHaveBeenCalledTimes(before);
+  queue(report);
+  expect((await call(preview, draft)).status).toBe(403);
+  queue(both, viewer);
+  expect((await call(preview, draft)).status).toBe(403);
+  queue(both, writable, { success: true, id: "unexpected-write" });
+  expect((await call(preview, draft)).status).toBe(422);
+  queue(both, writable, { success: true });
+  const validated = await call(preview, draft);
+  expect(validated.status).toBe(200);
+  expect(validated.headers.get("cache-control")).toBe("no-store");
+  const result = (await validated.json()) as { revision: string };
+  expect(result).toMatchObject({
+    draft: { ...draft, categoryCountries: ["CA", "US"] },
+    validationOnly: true,
+    status: "PAUSED",
+    buyingType: "AUCTION",
+    bidStrategy: "LOWEST_COST_WITHOUT_CAP",
+    timeZone: "UTC",
+  });
+  expect(result.revision).toHaveLength(64);
+  const [endpoint, init] = send.mock.calls.at(-1)!;
+  expect(String(endpoint)).toBe(
+    "https://graph.facebook.com/v25.0/act_42/campaigns"
+  );
+  expect(init).toMatchObject({
+    method: "POST",
+    redirect: "error",
+    headers: { authorization: "Bearer private-token" },
+  });
+  expect(Object.fromEntries(new URLSearchParams(String(init?.body)))).toEqual({
+    name: draft.name,
+    objective: draft.objective,
+    lifetime_budget: draft.lifetimeBudgetMinor,
+    buying_type: "AUCTION",
+    bid_strategy: "LOWEST_COST_WITHOUT_CAP",
+    status: "PAUSED",
+    special_ad_categories: '["EMPLOYMENT"]',
+    special_ad_category_country: '["CA","US"]',
+    appsecret_proof: expect.any(String),
+    execution_options: '["validate_only"]',
+  });
+  queue(both, writable, { success: true }, both, writable, { success: true });
+  expect(
+    await (
+      await call(preview, { ...draft, categoryCountries: ["CA", "US"] })
+    ).json()
+  ).toEqual(result);
+  expect(
+    await (
+      await call(preview, { ...draft, lifetimeBudgetMinor: "9007199254740992" })
+    ).json()
+  ).not.toEqual(result);
+  const reconnect = await start();
+  queue(issued, both, account, both);
+  expect(
+    (
+      await call("callback", {
+        ...reconnect.attempt,
+        state: reconnect.state,
+        code: "second",
+      })
+    ).status
+  ).toBe(200);
+  expect(
+    (
+      await call("complete", {
+        ...reconnect.attempt,
+        accountIds: [account.id],
+        completionId: crypto.randomUUID(),
+      })
+    ).status
+  ).toBe(200);
+  const fresh = (await (await call("linked", {})).json()) as typeof linked;
+  expect(fresh.accounts).toMatchObject([{ mode: "report", id: account.id }]);
+  expect(fresh.accounts[0]?.grantId).not.toBe(previous);
+  const count = send.mock.calls.length;
+  expect((await call(preview, draft)).status).toBe(403);
+  expect(
+    (await call(preview, { ...draft, grantId: fresh.accounts[0]!.grantId }))
+      .status
+  ).toBe(403);
+  expect(send).toHaveBeenCalledTimes(count);
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE meta_ad_grants SET mode='manage' WHERE workspace_id=${workspaceId} AND id=${fresh.accounts[0]!.grantId}`;
+    }).pipe(Effect.provide(pg))
+  );
+  const selection = {
+    accountId: account.id,
+    grantId: fresh.accounts[0]!.grantId,
+  };
+  expect((await call("creatives", selection)).status).toBe(403);
+  expect(send).toHaveBeenCalledTimes(count);
+  expect((await call("disconnect", selection)).status).toBe(200);
 });

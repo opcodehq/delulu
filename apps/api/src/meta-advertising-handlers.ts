@@ -9,6 +9,7 @@ import {
   metaAdCreatives,
   metaAdsReport,
   metaAdsStatus,
+  previewMetaCampaign,
   resumeMetaAds,
   startMetaAds,
 } from "@delulu/services/private-meta-advertising";
@@ -23,6 +24,15 @@ export const MetaConsentHandlers = HttpApiBuilder.group(
   "metaAds",
   (handlers) =>
     handlers
+      .handle(
+        "previewMetaCampaign",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* previewMetaCampaign(
+            yield* session(params),
+            payload
+          ).pipe(Effect.mapError(failure));
+        })
+      )
       .handle(
         "creatives",
         Effect.fnUntraced(function* ({ params, payload }) {
@@ -59,8 +69,8 @@ export const MetaConsentHandlers = HttpApiBuilder.group(
       )
       .handle(
         "start",
-        Effect.fnUntraced(function* ({ params }) {
-          return yield* startMetaAds(yield* session(params)).pipe(
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* startMetaAds(yield* session(params), payload.mode).pipe(
             Effect.mapError(failure)
           );
         })

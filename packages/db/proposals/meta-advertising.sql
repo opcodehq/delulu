@@ -17,6 +17,7 @@ CREATE TABLE meta_ad_attempts (
   workspace_id text NOT NULL,
   user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   revision_id uuid NOT NULL,
+  mode text NOT NULL CHECK (mode IN ('report','manage')),
   state_hash text NOT NULL UNIQUE,
   proof_hash text NOT NULL,
   phase text NOT NULL DEFAULT 'pending',
@@ -41,6 +42,7 @@ CREATE TABLE meta_ad_grants (
   id uuid PRIMARY KEY,
   workspace_id text NOT NULL,
   revision_id uuid NOT NULL,
+  mode text NOT NULL CHECK (mode IN ('report','manage')),
   subject text NOT NULL,
   -- A retired or expired grant retains account identity without a credential.
   encrypted_token text,

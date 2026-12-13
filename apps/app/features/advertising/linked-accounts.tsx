@@ -10,6 +10,7 @@ import { useState } from "react";
 
 import { AdvertisingReport } from "./advertising-report";
 import { GoogleSearchForm } from "./google-search-form";
+import { MetaCampaignForm } from "./meta-campaign-form";
 
 export type AdConnection =
   | { provider: "Meta"; client: ReturnType<typeof createMetaConsentClient> }
@@ -25,6 +26,7 @@ export interface SavedAccount {
   timeZone: string;
   access: "connected" | "retired" | "expired";
   expiresAt: string | null;
+  mode?: "report" | "manage";
   route?: string;
   loginCustomerId?: string | null;
   testAccount?: boolean;
@@ -128,7 +130,11 @@ export function LinkedAccounts({
                 {item.name} · {item.id}
               </p>
               <p className="text-muted-foreground text-sm">
-                {item.route && item.route + " · "}
+                {connection.provider === "Meta"
+                  ? item.mode === "manage"
+                    ? "Campaign management · "
+                    : "Reporting only · "
+                  : item.route && item.route + " · "}
                 {item.currency} · {item.timeZone} ·{" "}
                 {item.access === "connected"
                   ? item.expiresAt
@@ -154,6 +160,14 @@ export function LinkedAccounts({
                   </Button>
                   {connection.provider === "Google Ads" && (
                     <GoogleSearchForm
+                      account={item}
+                      client={connection.client}
+                      key={item.grantId}
+                      workspaceId={workspaceId}
+                    />
+                  )}
+                  {connection.provider === "Meta" && item.mode === "manage" && (
+                    <MetaCampaignForm
                       account={item}
                       client={connection.client}
                       key={item.grantId}

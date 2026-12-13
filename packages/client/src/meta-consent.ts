@@ -1,11 +1,14 @@
 import {
+  MetaCampaignDraft,
   MetaConsentApi,
   type MetaCreativePage,
   type MetaLinkedPage,
+  type MetaMode,
   type MetaPage,
   MetaReceipt,
   type MetaReportPage,
   type MetaStatus,
+  metaAdsScope,
 } from "@delulu/contracts/meta-advertising";
 import { Effect, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
@@ -18,6 +21,8 @@ import { type ApiClientConfig, authenticationClient } from "./client.js";
 import { runEffect } from "./effect.js";
 
 const dialog = /^\/v[0-9]+\.[0-9]+\/dialog\/oauth$/;
+export const decodeMetaCampaignDraft =
+  Schema.decodeUnknownSync(MetaCampaignDraft);
 export type MetaSelection = typeof MetaReceipt.Type;
 export type MetaAccountsPage = typeof MetaPage.Type;
 export type LinkedMetaPage = typeof MetaLinkedPage.Type;
@@ -85,17 +90,20 @@ export function metaConsent(
     );
   }
   return {
-    async start(redirectUri: string) {
+    async start(redirectUri: string, mode: MetaMode = "report") {
       if (load()) {
         throw new Error("Cancel the current attempt first.");
       }
       const { attemptId, proof, url } = await runEffect(
-        client.start({ params, payload: {} })
+        client.start({ params, payload: mode === "manage" ? { mode } : {} })
       );
       const target = new URL(url);
       const state = target.searchParams.get("state");
       if (
         target.origin !== "https://www.facebook.com" ||
+        target.hash ||
+        target.searchParams.size !== 5 ||
+        !target.searchParams.get("client_id") ||
         target.username ||
         target.password ||
         !dialog.test(target.pathname) ||
@@ -104,7 +112,7 @@ export function metaConsent(
         ) ||
         target.searchParams.get("response_type") !== "code" ||
         target.searchParams.get("redirect_uri") !== redirectUri ||
-        target.searchParams.get("scope") !== "ads_read" ||
+        target.searchParams.get("scope") !== metaAdsScope(mode) ||
         !state ||
         load()
       ) {

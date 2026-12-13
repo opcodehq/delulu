@@ -42,6 +42,7 @@ function ConnectionForm({
   sessionId,
   redirectUri,
 }: Props) {
+  const [manage, setManage] = useState(false);
   const [status, setStatus] = useState<MetaAuthorization | null>(null);
   const [accounts, setAccounts] = useState<MetaAccountsPage["accounts"]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -82,6 +83,7 @@ function ConnectionForm({
       run(async (connection) => {
         const result = await connection.recover(query);
         setStatus(result);
+        setManage(false);
         setAccounts([]);
         setCursor(null);
         const selection = connection.selection();
@@ -120,10 +122,22 @@ function ConnectionForm({
           Connect Meta ad accounts
         </h1>
         <p className="text-muted-foreground text-sm">
-          Read-only access lets you view reporting data. This connection cannot
-          change campaigns or spend money.
+          Reporting is read-only by default. Campaign management requests
+          additional permission to change ads. Connecting alone does not
+          authorize spend.
         </p>
       </header>
+      {!active && (
+        <label className="flex min-h-11 items-center gap-2">
+          <input
+            checked={manage}
+            disabled={busy}
+            onChange={(event) => setManage(event.target.checked)}
+            type="checkbox"
+          />
+          Request campaign management access
+        </label>
+      )}
       {status && <output className="block">{messages[status.phase]}</output>}
       {error && (
         <p role="alert">
@@ -133,6 +147,11 @@ function ConnectionForm({
       )}
       {status?.phase === "selecting" && (
         <>
+          <p>
+            {status.management
+              ? "Campaign management · Only active accounts where you can advertise are listed."
+              : "Reporting only · This connection cannot change campaigns."}
+          </p>
           {locked ? (
             <p>Confirm the same selection again to recover the saved result.</p>
           ) : (
@@ -243,7 +262,12 @@ function ConnectionForm({
             disabled={busy}
             onClick={() =>
               run(async (connection) =>
-                window.location.assign(await connection.start(redirectUri))
+                window.location.assign(
+                  await connection.start(
+                    redirectUri,
+                    manage ? "manage" : "report"
+                  )
+                )
               )
             }
           >
