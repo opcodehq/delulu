@@ -222,3 +222,97 @@ it("requires receipt evidence matching the exact destination and format", () => 
     )
   ).toBeUndefined();
 });
+
+const target = {
+  postId: "post_a",
+  connectionId: "connection_a",
+  profileId: "profile_a",
+  username: "user",
+};
+const pin = {
+  stage: "pinterest_published",
+  postId: target.postId,
+  connectionId: target.connectionId,
+  boardId: "222",
+  boardSectionId: "333",
+  pinId: "444",
+};
+const selectedPin = {
+  platform: "PINTEREST",
+  values: { boardId: "222", boardSectionId: "333" },
+};
+it("binds a complete Pin receipt to its exact board, section, post and connection", () => {
+  const recover = (state: Record<string, unknown>) =>
+    confirmedPublication("PINTEREST", selectedPin, state, 1, target);
+  expect(recover(pin)).toEqual({
+    platformPostId: "444",
+    platformPostUrl: "https://www.pinterest.com/pin/444/",
+  });
+  for (const change of [
+    { pinId: "../" },
+    { pinId: "0" },
+    { postId: "other" },
+    { connectionId: "other" },
+    { boardSectionId: null },
+    { boardSectionId: "334" },
+    { boardId: "221" },
+    { pinterestCreating: true },
+    { stage: "processing" },
+  ]) {
+    expect(recover({ ...pin, ...change })).toBeUndefined();
+  }
+  expect(
+    confirmedPublication("PINTEREST", selectedPin, pin, 2, target)
+  ).toBeUndefined();
+  expect(
+    confirmedPublication(
+      "PINTEREST",
+      { platform: "PINTEREST", values: { boardId: "222" } },
+      { ...pin, boardSectionId: null },
+      1,
+      target
+    )?.platformPostId
+  ).toBe("444");
+  const mixed = {
+    ...pin,
+    pinterestBoardId: "222",
+    pinterestConnectionId: "connection_a",
+    pinterestPolls: 1,
+    pinterestMediaId: "123",
+  };
+  expect(canResumePublish("PINTEREST", mixed, "expired-lease")).toBe(false);
+  expect(recover(mixed)).toBeUndefined();
+});
+
+it("uses the Instagram ID when permalink recovery has ended for the same profile", () => {
+  const settings = { platform: "INSTAGRAM", values: {} };
+  const state = {
+    stage: "instagram_published",
+    mediaId: "ig_123",
+    postId: target.postId,
+    connectionId: target.connectionId,
+    profileId: target.profileId,
+  };
+  const recover = (change: Record<string, unknown>) =>
+    confirmedPublication("INSTAGRAM", settings, { ...state, ...change }, 1, {
+      ...target,
+      terminal: true,
+    });
+  expect(recover({})).toEqual({
+    platformPostId: "ig_123",
+    platformPostUrl: "",
+  });
+  expect(
+    confirmedPublication("INSTAGRAM", settings, state, 1, target)
+  ).toBeUndefined();
+  for (const change of [
+    { profileId: "other" },
+    { connectionId: "other" },
+    { postId: "other" },
+    { stage: "instagram_publishing" },
+    { mediaId: "" },
+    { mediaId: "../path" },
+  ]) {
+    expect(recover(change)).toBeUndefined();
+  }
+});

@@ -429,3 +429,9 @@ Enrollment remains operator-managed. Verify live delivery and replay with an aut
 Through `89d6ff48`, the [CLI](../../apps/docs/content/docs/cli/commands.mdx) and [MCP](../../apps/docs/content/docs/mcp/tools.mdx) share contract validation for paged events, attempts and confirmed replay. Default CLI login requests no webhook scopes. An isolated local issuer captured both optional scope sets and denied the challenge before opening a browser. Hosted MCP checks rejected a changed workspace, revoked token, missing confirmation and insufficient scopes. The built stdio executable advertised all three operations and retrieved a cursor from a loopback API with one authenticated request.
 
 Local checks passed 45 shared client, 98 CLI, 19 MCP, 243 app and 108 API integration tests, four type checks, the Workers boundary check and the app, MCP and 58-page docs builds. The channel branches share the same command input helper. Merge rehearsals against all five dependent branches passed. Hosted OAuth, live endpoint delivery and production deployment remain unverified.
+
+### Pinterest and Instagram recovery · 2026-12-13
+
+A worker interruption after saving provider progress but before committing its execution outcome reproduced two incorrect failures at exhaustion. Pinterest now saves a confirmed Pin ID with the post, connection, board and section for both image and video creates. A matching receipt restores the permalink. Instagram still attempts its permalink lookup during normal recovery. At exhaustion a confirmed media ID bound to the post, connection and profile can finish the target without a permalink. An unknown create still requires reconciliation.
+
+Verification passed 419 provider tests, five worker unit tests with one skip and 74 disposable PostgreSQL worker cases. The interrupted jobs each emitted one completion and did not repeat the provider create. Both package type checks and the Workers boundary check passed. Provider calls used fixtures.

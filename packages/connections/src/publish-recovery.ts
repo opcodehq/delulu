@@ -9,7 +9,10 @@ import {
 } from "./platforms/facebook/checkpoint";
 import { isPendingPost } from "./platforms/google-business/checkpoint";
 import { instagramCheckpoint } from "./platforms/instagram/checkpoint";
-import { pinterestCheckpoint } from "./platforms/pinterest/checkpoint";
+import {
+  confirmedPin,
+  pinterestCheckpoint,
+} from "./platforms/pinterest/checkpoint";
 import {
   tikTokCheckpoint,
   tikTokPublication,
@@ -90,6 +93,28 @@ export function confirmedPublication(
     typeof settings.values !== "object" ||
     Array.isArray(settings.values)
   ) {
+    return;
+  }
+  if (platform === "PINTEREST") {
+    return segmentCount === 1
+      ? confirmedPin(state, settings.values, target)
+      : undefined;
+  }
+  if (platform === "INSTAGRAM") {
+    // Keep the optional permalink lookup on ordinary resume. Once retries
+    // end the bound media ID is enough to confirm the original publication.
+    if (segmentCount !== 1 || !target?.terminal) {
+      return;
+    }
+    const saved = instagramCheckpoint(state);
+    if (
+      saved?.stage === "instagram_published" &&
+      saved.profileId === target.profileId &&
+      saved.connectionId === target.connectionId &&
+      saved.postId === target.postId
+    ) {
+      return { platformPostId: saved.mediaId, platformPostUrl: "" };
+    }
     return;
   }
   if (platform === "YOUTUBE") {

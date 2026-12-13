@@ -48,4 +48,6 @@ For MCP `create_post` and `update_post`, pass the values object as `pinterest`. 
 
 Discovery uses Pinterest’s [board list](https://developers.pinterest.com/docs/api/v5/boards-list/) and [section list](https://developers.pinterest.com/docs/api/v5/board_sections-list/). Delulu filters ad-only boards and checks the board identity again at delivery. Access can change after selection. A conflicting board or section on a create receipt requires reconciliation before another attempt. Check the Pinterest account before retrying an uncertain creation.
 
+After Pinterest returns a valid Pin ID, Delulu records it against the selected post, connection, board and section. A restarted worker can restore the permalink from that receipt without uploading again. An upload ID alone never proves the Pin was created. If the worker lost the create response before saving either receipt, check the board before making a new Pin.
+
 Local fixtures exercise these paths. Live OAuth, collaborator permissions, media processing and actual Pin rendering still need authorized verification.

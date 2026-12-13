@@ -1834,3 +1834,78 @@ it("hands the pinned Bluesky reply and external root to the worker once", async 
   await execute(seeded, publish);
   expect(deliveries).toBe(1);
 });
+
+it.each([
+  "PINTEREST",
+  "INSTAGRAM",
+] as const)("retains a confirmed %s receipt when execution stops before the worker outcome", async (platform) => {
+  const pinterest = platform === "PINTEREST";
+  const seeded = await seed("Confirmed", !pinterest, pinterest);
+  const profileId = crypto.randomUUID();
+  const token = await Effect.runPromise(
+    makeTokenCipher("integration-key").encrypt("access")
+  );
+  const platformPostId = pinterest ? "444" : "ig_123";
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE connections SET platform=${platform},profile_id=${profileId},access_token=${token.ciphertext} WHERE id=${seeded.connectionId}`;
+      if (!pinterest) {
+        yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
+        yield* sql`INSERT INTO post_targets(id,post_id,connection_id,group_id,settings,status)
+VALUES(${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.groupId},'{"platform":"INSTAGRAM","values":{}}'::jsonb,'pending')`;
+      }
+    }).pipe(Effect.provide(Pg))
+  );
+  const get = vi.spyOn(axios, "get").mockResolvedValue({ data: { id: "222" } });
+  const post = vi.spyOn(axios, "post").mockResolvedValue({
+    data: { id: platformPostId, board_id: "222", board_section_id: "333" },
+  });
+  const before = followups.length;
+  const runner = vi.fn<typeof runPublish>(async (type, context, store) => {
+    if (pinterest) {
+      const outcome = await runPublish(type, context, store);
+      expect(outcome.status).toBe("PUBLISHED");
+    } else {
+      await context.persistProviderState?.({
+        stage: "instagram_published",
+        postId: seeded.postId,
+        connectionId: seeded.connectionId,
+        profileId,
+        mediaId: platformPostId,
+      });
+    }
+    throw new Error("Interrupted after receipt");
+  });
+  try {
+    await expect(execute(seeded, runner, true)).rejects.toThrow(
+      "Interrupted after receipt"
+    );
+    await Effect.runPromise(
+      exhaustPublishTarget(
+        seeded.workspaceId,
+        seeded.targetId,
+        "Attempts exhausted"
+      ).pipe(Effect.provide(workerLayer(seeded.workspaceId, true)))
+    );
+    await execute(seeded, runner, true);
+    const [row] = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql`SELECT status,attempts,platform_post_id,platform_post_url FROM post_targets WHERE id=${seeded.targetId}`;
+      }).pipe(Effect.provide(Pg))
+    );
+    expect(row).toMatchObject({
+      status: "published",
+      attempts: 1,
+      platformPostId,
+      platformPostUrl: pinterest ? "https://www.pinterest.com/pin/444/" : "",
+    });
+    expect(runner).toHaveBeenCalledOnce();
+    expect(post).toHaveBeenCalledTimes(pinterest ? 1 : 0);
+    expect(followups.slice(before)).toHaveLength(1);
+  } finally {
+    get.mockRestore();
+    post.mockRestore();
+  }
+});

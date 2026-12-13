@@ -285,7 +285,16 @@ it("prefers an authored cover and records a confirmed video Pin", async () => {
   const post = vi
     .spyOn(axios, "post")
     .mockResolvedValue({ data: { id: "555" } });
-  const result = await videoRun(progress, vi.fn(), value);
+  const persist = vi.fn().mockResolvedValue(undefined);
+  const result = await videoRun(progress, persist, value);
+  expect(persist).toHaveBeenLastCalledWith({
+    stage: "pinterest_published",
+    pinId: "555",
+    postId: value.postId,
+    connectionId: "connection_pinterest",
+    boardId: "222",
+    boardSectionId: "333",
+  });
   expect(result.platformPostId).toBe("555");
   expect(post.mock.calls[0]?.[1]).toHaveProperty("media_source", {
     source_type: "video_id",
@@ -476,4 +485,26 @@ it("rejects an ad-only board even when its ID was entered manually", async () =>
     .mockResolvedValue({ data: { id: "555" } });
   await expect(publish()).rejects.toMatchObject({ code: "PUBLISH_REJECTED" });
   expect(post).not.toHaveBeenCalled();
+});
+
+it("keeps the confirmed Pin identity available for the worker when checkpoint storage fails", async () => {
+  vi.spyOn(axios, "get").mockResolvedValue({ data: { id: "222" } });
+  const post = vi
+    .spyOn(axios, "post")
+    .mockResolvedValue({ data: { id: "444" } });
+  const save = vi
+    .fn()
+    .mockRejectedValue(new Error("Lost checkpoint acknowledgement"));
+  const result = await videoRun({}, save, content());
+  expect(result.platformPostId).toBe("444");
+  expect(post).toHaveBeenCalledOnce();
+  expect(save).toHaveBeenCalledOnce();
+  expect(save).toHaveBeenCalledWith({
+    stage: "pinterest_published",
+    pinId: "444",
+    postId: "post-pin",
+    connectionId: "connection_pinterest",
+    boardId: "222",
+    boardSectionId: "333",
+  });
 });
