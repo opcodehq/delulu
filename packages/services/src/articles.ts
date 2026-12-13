@@ -1897,35 +1897,59 @@ export class ArticleService extends Context.Service<
             if (typeof mapped === "string") {
               return yield* invalid(mapped, "fields");
             }
-            const previous = decodeSettings(WebflowSettings, row.settings);
-            if (previous && previous.collectionId !== mapped.collectionId) {
-              // Item identities belong to a collection; moving would make
-              // explicit updates address the wrong collection.
-              const existing = yield* sql<{
-                id: string;
-              }>`SELECT id FROM article_publications WHERE workspace_id = ${workspaceId} AND connection_id = ${id} AND (remote_id IS NOT NULL OR status IN ('queued','running','unknown')) LIMIT 1`.pipe(
-                Effect.orDie
-              );
-              if (existing[0]) {
-                return yield* conflict(
-                  "Articles were already sent to this collection. Connect the site again in a new workspace destination to use another collection."
-                );
-              }
-            }
             settings = mapped;
           }
         }
-        const rows =
-          yield* sql<ConnectionRow>`UPDATE cms_connections SET settings = ${JSON.stringify(settings)}::jsonb WHERE id = ${id} AND workspace_id = ${workspaceId} AND disconnected_at IS NULL RETURNING *`.pipe(
-            Effect.orDie
-          );
-        if (!rows[0]) {
-          return yield* new NotFoundError({
-            resource: "cms_connection",
-            message: "CMS connection not found",
-          });
-        }
-        return publicConnection(rows[0]);
+        // Validate against the provider outside the lock. The same account
+        // lock used by publish and retry serializes selection with enqueue.
+        return yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              yield* quota.lock(workspaceId);
+              const current = yield* connection(workspaceId, id);
+              if (stableJson(current.settings) === stableJson(settings)) {
+                return publicConnection(current);
+              }
+              if (
+                stableJson(current.settings) !== stableJson(row.settings) ||
+                current.connectedAt.getTime() !== row.connectedAt.getTime()
+              ) {
+                return yield* conflict(
+                  "The CMS connection changed during setup. Refresh the destination before trying again."
+                );
+              }
+              const previous =
+                value.provider === "webflow"
+                  ? decodeSettings(WebflowSettings, current.settings)
+                  : undefined;
+              const movingCollection =
+                value.provider === "webflow" &&
+                !!previous &&
+                previous.collectionId !== value.collectionId;
+              const [existing] = yield* sql<{ id: string }>`
+            SELECT id FROM article_publications WHERE workspace_id=${workspaceId} AND connection_id=${id}
+              AND (status IN ('queued','running','unknown') OR (${movingCollection} AND remote_id IS NOT NULL))
+            LIMIT 1`;
+              if (existing) {
+                return yield* conflict(
+                  movingCollection
+                    ? "This collection has existing or pending publications. Use a separate destination for a different collection."
+                    : "Cancel or resolve pending publications before changing this destination."
+                );
+              }
+              const [updated] = yield* sql<ConnectionRow>`
+            UPDATE cms_connections SET settings=${JSON.stringify(settings)}::jsonb
+            WHERE id=${id} AND workspace_id=${workspaceId} AND disconnected_at IS NULL RETURNING *`;
+              if (!updated) {
+                return yield* new NotFoundError({
+                  resource: "cms_connection",
+                  message: "CMS connection not found",
+                });
+              }
+              return publicConnection(updated);
+            })
+          )
+          .pipe(Effect.catchTag("SqlError", Effect.die));
       });
       const executePublication = Effect.fn("ArticleService.executePublication")(
         function* (workspaceId: string, publicationId: string) {

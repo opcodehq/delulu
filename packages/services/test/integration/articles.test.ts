@@ -1554,6 +1554,16 @@ describe("Shopify, Wix and Webflow article destinations", () => {
           article.id,
           command(connection!.id, { options })
         );
+        const selectAuthor = (authorName: string) =>
+          articles.configureDestination(f.auth, f.workspaceId, connection!.id, {
+            provider: "shopify",
+            blogId: "gid://shopify/Blog/7",
+            authorName,
+          });
+        expect((yield* selectAuthor("Editorial")).ready).toBe(true);
+        expect((yield* selectAuthor("Other").pipe(Effect.flip))._tag).toBe(
+          "ConflictError"
+        );
         yield* articles.executePublication(f.workspaceId, publication.id);
         const done = (yield* articles.get(f.auth, f.workspaceId, article.id))
           .publications[0]!;
@@ -2103,6 +2113,15 @@ describe("Shopify, Wix and Webflow article destinations", () => {
             options: { provider: "webflow", status: "draft" },
           })
         );
+        expect(
+          (yield* articles
+            .configureDestination(f.auth, f.workspaceId, connection!.id, {
+              provider: "webflow",
+              collectionId: "c0000000000000000000000a",
+              bodyField: "body",
+            })
+            .pipe(Effect.flip))._tag
+        ).toBe("ConflictError");
         yield* articles.executePublication(f.workspaceId, publication.id);
         expect(
           (yield* articles.get(f.auth, f.workspaceId, article.id))

@@ -56,6 +56,62 @@ export function registerArticleTools(server: McpServer, client: ClientSource) {
       return result(await api.sites());
     }
   );
+  const connectionId = z
+    .string()
+    .min(1)
+    .describe("Connection ID from list_cms_connections");
+  const setup = (extra: { signal: AbortSignal }, workspace?: string) =>
+    resolveClient(client, extra, "accounts:write").articles(workspace);
+  server.registerTool(
+    "list_cms_destination_choices",
+    {
+      description:
+        "List Shopify blogs, Wix members or Webflow collections. Pass a Webflow collectionId to inspect fields. Requires accounts:write.",
+      inputSchema: z.strictObject({
+        workspaceId,
+        connectionId,
+        collectionId: z.string().min(1).optional(),
+      }),
+    },
+    async (params, extra) => {
+      const api = await setup(extra, params.workspaceId);
+      return result(
+        await api.destinationChoices(params.connectionId, params.collectionId)
+      );
+    }
+  );
+  server.registerTool(
+    "configure_cms_destination",
+    {
+      description:
+        "Save a destination from list_cms_destination_choices with explicit user authorization. This changes the connection for future articles. Requires accounts:write.",
+      inputSchema: z.strictObject({
+        workspaceId,
+        connectionId,
+        destination: z.discriminatedUnion("provider", [
+          z.strictObject({
+            provider: z.literal("shopify"),
+            blogId: z.string(),
+            authorName: z.string(),
+          }),
+          z.strictObject({ provider: z.literal("wix"), memberId: z.string() }),
+          z.strictObject({
+            provider: z.literal("webflow"),
+            collectionId: z.string(),
+            bodyField: z.string(),
+            summaryField: z.string().optional(),
+            imageField: z.string().optional(),
+          }),
+        ]),
+      }),
+    },
+    async (params, extra) => {
+      const api = await setup(extra, params.workspaceId);
+      return result(
+        await api.configureDestination(params.connectionId, params.destination)
+      );
+    }
+  );
   server.tool(
     "list_articles",
     "List up to 100 CMS drafts and publication receipts. Continue with nextCursor until null.",

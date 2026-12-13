@@ -30,6 +30,34 @@ export function registerArticleCommands(
     .description("List CMS destinations and readiness")
     .action(() => execute("CMS sites", (api) => api.sites()));
   group
+    .command("choices <connection-id>")
+    .description(
+      "List Shopify blogs, Wix authors or Webflow collections for a connected site"
+    )
+    .option(
+      "--collection-id <id>",
+      "Include field mappings for this Webflow collection"
+    )
+    .action((id: string, opts) =>
+      execute("CMS destination choices", (api) =>
+        api.destinationChoices(id, opts.collectionId)
+      )
+    );
+  group
+    .command("configure <connection-id>")
+    .description(
+      "Select a Shopify blog and author, Wix member or Webflow field mapping"
+    )
+    .requiredOption("--file <path>", file)
+    .action((id: string, opts) =>
+      execute("CMS destination configured", async (api) =>
+        api.configureDestination(
+          id,
+          await readJsonObject(opts.file, "CMS destination")
+        )
+      )
+    );
+  group
     .command("list")
     .description("List draft revisions and receipts")
     .option("--cursor <cursor>", "Continue with nextCursor")

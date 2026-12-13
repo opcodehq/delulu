@@ -2,6 +2,7 @@ import {
   ArticleCreate,
   ArticlePublicationCommand,
   ArticleSave,
+  CmsDestinationInput,
 } from "@delulu/core/domain/article";
 import type { ApiClient } from "./client.js";
 import { decode, identifier } from "./command-input.js";
@@ -20,6 +21,23 @@ export function articleCommands(
   });
   return {
     sites: () => run(client.cmsConnections.list({ params: workspace })),
+    destinationChoices: (connectionId: string, collectionId?: string) =>
+      run(
+        client.cmsConnections.destinationChoices({
+          params: { ...workspace, id: identifier(connectionId) },
+          query:
+            collectionId === undefined
+              ? {}
+              : { collectionId: identifier(collectionId) },
+        })
+      ),
+    configureDestination: (connectionId: string, input: unknown) =>
+      run(
+        client.cmsConnections.configureDestination({
+          params: { ...workspace, id: identifier(connectionId) },
+          payload: decode(CmsDestinationInput, input, "CMS destination"),
+        })
+      ),
     list: (cursor?: string) =>
       run(
         client.articles.list({
