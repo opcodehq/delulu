@@ -739,7 +739,16 @@ export class PostService extends Context.Service<
         const postId = input.postId ?? makeId(PostId);
         const fingerprint = yield* requestFingerprint({
           ...input.value,
-          intent: input.value.intent ?? "draft",
+          // Legacy hashes collapsed dated drafts and implicit schedules. Neither
+          // can safely replay an ambiguous legacy key, even after later edits.
+          intent:
+            (input.value.intent === undefined ||
+              input.value.intent === "draft") &&
+            input.value.targets.some((target) => target.scheduledAt !== null)
+              ? input.value.intent === "draft"
+                ? "dated_draft"
+                : "implicit_schedule"
+              : (input.value.intent ?? "draft"),
           source: input.value.source ?? "api",
           submitForReview: input.value.submitForReview ?? false,
           replaceSelectedRevision: input.value.replaceSelectedRevision ?? false,
@@ -779,7 +788,7 @@ export class PostService extends Context.Service<
                     return yield* new ConflictError({
                       resource: "post",
                       message:
-                        "This submission ID was already used with a different or legacy request. Use a new submission ID.",
+                        "This submission ID was already used with a different or legacy request. Check the existing post before using a new submission ID.",
                     });
                   }
                   return duplicates[0].id;

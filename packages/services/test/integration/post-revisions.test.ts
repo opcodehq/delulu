@@ -22,6 +22,7 @@ import { type JobIntent, JobTransport } from "../../src/job-transport";
 import { JobService } from "../../src/jobs";
 import { MembershipService } from "../../src/membership";
 import { PostService } from "../../src/posts";
+import { requestFingerprint } from "../../src/request-fingerprint";
 import { ReviewService } from "../../src/reviews";
 import { communityProductQuota } from "./product-policy";
 
@@ -408,6 +409,54 @@ describe("immutable social revisions", () => {
           },
         });
         expect(otherPost.id).not.toBe(created[0]!.id);
+      }).pipe(Effect.provide(App))
+    );
+  });
+
+  it.each([
+    true,
+    false,
+  ])("keeps implicit dated submissions distinct from drafts on replay (draft first %s)", async (draftFirst) => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const value = {
+          ...setup.value,
+          externalSubmissionId: crypto.randomUUID(),
+          intent: draftFirst ? ("draft" as const) : undefined,
+        };
+        const original = yield* posts.create({ ...setup, value });
+        expect(original.status).toBe(draftFirst ? "draft" : "scheduled");
+        const replay = yield* posts.create({ ...setup, value });
+        expect(replay.id).toBe(original.id);
+        const changedIntent = yield* posts
+          .create({
+            ...setup,
+            value: { ...value, intent: draftFirst ? undefined : "draft" },
+          })
+          .pipe(Effect.result);
+        expect(changedIntent).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "ConflictError", resource: "post" },
+        });
+
+        const sql = yield* SqlClient.SqlClient;
+        const legacy = yield* requestFingerprint({
+          ...value,
+          intent: "draft",
+          source: "api",
+          submitForReview: false,
+          replaceSelectedRevision: false,
+        });
+        yield* sql`UPDATE posts SET creation_fingerprint = ${legacy} WHERE id = ${original.id}`;
+        const ambiguous = yield* posts
+          .create({ ...setup, value })
+          .pipe(Effect.result);
+        expect(ambiguous).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "ConflictError", resource: "post" },
+        });
       }).pipe(Effect.provide(App))
     );
   });

@@ -59,6 +59,11 @@ Save the returned post ID and `selectedRevisionId`. If the response is lost,
 repeat the same body with the same `externalSubmissionId`, group IDs and
 timestamps. Changing the request under that key returns a conflict.
 
+Older submission keys can also return a conflict when a dated request used
+`intent: "draft"` or omitted the intent. Those keys cannot distinguish a saved
+draft from a scheduled post. Check the existing post and delivery status before
+using a new key to avoid scheduling it twice.
+
 The reviewer should inspect the selected content and send the revision they
 reviewed as `expectedRevisionId` to `reviews.act`. If the selected revision
 has changed, reload it before making a new decision. Replacing an active
