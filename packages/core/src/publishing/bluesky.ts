@@ -1,3 +1,6 @@
+// Intl alone also accepts free text such as "english" as a primary subtag.
+const languageCode = /^[a-z]{2,3}(?:-|$)/i;
+
 /** A target applies the same language tags to every segment of its thread. */
 export function blueskyLanguageIssue(languages: readonly string[] | undefined) {
   if (languages === undefined) {
@@ -12,7 +15,9 @@ export function blueskyLanguageIssue(languages: readonly string[] | undefined) {
   }
   try {
     if (
-      languages.every((tag) => typeof tag === "string" && tag.length <= 64) &&
+      languages.every(
+        (tag) => typeof tag === "string" && languageCode.test(tag)
+      ) &&
       Intl.getCanonicalLocales([...languages]).length === languages.length
     ) {
       return;

@@ -9,6 +9,7 @@ it.each([
   { languages: ["hi", "en", "pt-BR"], valid: true },
   { languages: ["de", "fr", "it", "es"], valid: false },
   { languages: ["iw", "he"], valid: false },
+  { languages: ["english"], valid: false },
   { languages: ["en_US"], valid: false },
   { languages: [], valid: false },
   { languages: [null], valid: false },
