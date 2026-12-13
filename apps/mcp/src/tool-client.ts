@@ -7,6 +7,8 @@ export type ToolScope =
   | "posts:write"
   | "media:write"
   | "stats:read"
+  | "webhooks:read"
+  | "webhooks:write"
   | null;
 interface ToolContext {
   readonly signal: AbortSignal;

@@ -20,6 +20,7 @@ import {
   storySettings,
   submissionGroupId,
   type TwitterPostOptions,
+  webhookCommands,
   type YouTubePostOptions,
 } from "@delulu/client";
 
@@ -98,6 +99,15 @@ export class DeluluApiClient {
       this.run(this.client.me.setup({ params: { workspaceId: resolved } })),
     ]);
     return { instance, setup };
+  }
+
+  async webhooks(eventType: string, workspaceId?: string) {
+    return webhookCommands(
+      this.client,
+      this.run,
+      await this.resolveWorkspaceId(workspaceId),
+      eventType
+    );
   }
 
   async articles(workspaceId?: string) {

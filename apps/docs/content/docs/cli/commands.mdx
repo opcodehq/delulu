@@ -34,13 +34,14 @@ delulu
 Authorize with device login.
 
 ```bash
-delulu login [--client-id <id>] [--issuer <url>] [--loopback]
+delulu login [--client-id <id>] [--issuer <url>] [--loopback] [--webhooks-only read|replay]
 ```
 
 | Option | Effect |
 | --- | --- |
 | `--client-id <id>` | Override the OAuth public client ID. Default: `delulu-cli`. |
 | `--issuer <url>` | Override the authorization issuer. |
+| `--webhooks-only <access>` | Request just `webhooks:read` with `read`, or both `webhooks:read` and `webhooks:write` with `replay`. A successful login replaces the saved CLI credentials. |
 | `--loopback` | Use authorization code with PKCE and `127.0.0.1:32123` instead of device login. |
 
 ## `delulu logout`
@@ -114,6 +115,29 @@ delulu subscribe \
 ```
 
 Currency defaults to `USD`.
+
+## `delulu webhooks`
+
+For an enrolled workspace, sign in with `delulu login --webhooks-only read`.
+Default login omits webhook scopes. Use the event ID from the first command
+to inspect its attempts. Both commands support `--cursor` with the returned
+`nextCursor`. Use `analytics.completed` for refresh notifications.
+
+```bash
+delulu --json --workspace WORKSPACE_ID webhooks events post.completed
+delulu --json --workspace WORKSPACE_ID webhooks attempts post.completed EVENT_ID
+```
+
+To replay, an admin or owner can sign in with `delulu login --webhooks-only replay`.
+Check the full history for later successes at the same endpoint. Fix the receiver
+before confirming a failed attempt with its original ID.
+
+```bash
+delulu --workspace WORKSPACE_ID webhooks replay post.completed EVENT_ID ATTEMPT_ID --yes
+```
+
+Check `attempts` again after acceptance or an interrupted response.
+Receivers should [deduplicate by event ID](/getting-started/webhooks/).
 
 ## `delulu insights`
 

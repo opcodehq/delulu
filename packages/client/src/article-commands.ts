@@ -5,15 +5,9 @@ import {
 } from "@delulu/core/domain/article";
 import { Schema } from "effect";
 import type { ApiClient } from "./client.js";
+import { identifier } from "./command-id.js";
 import type { EffectRunner } from "./effect.js";
 
-const pathId = /^[a-zA-Z0-9_-]+$/;
-function identifier(value: string) {
-  if (!pathId.test(value)) {
-    throw new Error("Invalid resource ID");
-  }
-  return value;
-}
 function decode<S extends Schema.Decoder<unknown, never>>(
   schema: S,
   input: unknown,

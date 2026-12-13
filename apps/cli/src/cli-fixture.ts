@@ -8,19 +8,31 @@ import { promisify } from "node:util";
 
 export type CliRunner = (...args: string[]) => Promise<{ stdout: string }>;
 
-export async function withCliApi(
+export function withCliApi(
   handler: RequestListener,
   check: (run: CliRunner, home: string, baseUrl: string) => Promise<void>,
   stdin: (args: string[]) => string = () => ""
 ) {
-  const server = createServer((req, res) => {
-    // Local port probes must never receive fixture data or count as CLI calls.
-    if (req.headers.authorization !== "Bearer fixture") {
-      res.writeHead(401).end();
-      return;
-    }
-    handler(req, res);
-  });
+  return withCliServer(
+    (req, res) => {
+      // Local port probes must never receive fixture data or count as CLI calls.
+      if (req.headers.authorization !== "Bearer fixture") {
+        res.writeHead(401).end();
+        return;
+      }
+      handler(req, res);
+    },
+    check,
+    stdin
+  );
+}
+
+export async function withCliServer(
+  handler: RequestListener,
+  check: (run: CliRunner, home: string, baseUrl: string) => Promise<void>,
+  stdin: (args: string[]) => string = () => ""
+) {
+  const server = createServer(handler);
   const home = await mkdtemp(join(tmpdir(), "delulu-cli-"));
   try {
     const dir = join(home, ".config", "delulu");

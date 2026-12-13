@@ -14,7 +14,7 @@ import {
   runEffect,
   submissionGroupId,
 } from "@delulu/client";
-import { Command, CommanderError } from "commander";
+import { Command, CommanderError, Option } from "commander";
 import { boundWorkspaceId } from "./api.js";
 import { registerArticleCommands } from "./articles.js";
 import {
@@ -78,6 +78,7 @@ import {
   validateCoverTargets,
   videoCoverOptions,
 } from "./video-cover.js";
+import { registerWebhookCommands } from "./webhooks.js";
 import { withVideoOptions, youtubeOptions } from "./youtube.js";
 
 const program = new Command();
@@ -225,6 +226,12 @@ program
   .description("Authorize this CLI with device login")
   .option("--client-id <id>", "OAuth client id")
   .option("--issuer <url>", "OAuth issuer")
+  .addOption(
+    new Option(
+      "--webhooks-only <access>",
+      "Request only webhook access"
+    ).choices(["read", "replay"])
+  )
   .option("--loopback", "Use loopback PKCE")
   .action((command) =>
     run(async (context) => {
@@ -232,6 +239,12 @@ program
         clientId: command.clientId,
         issuer: command.issuer,
         loopback: command.loopback,
+        scopes:
+          command.webhooksOnly === "replay"
+            ? "webhooks:read webhooks:write"
+            : command.webhooksOnly === "read"
+              ? "webhooks:read"
+              : undefined,
         onChallenge: context.progress,
       });
       return {
@@ -338,6 +351,7 @@ program
   );
 
 registerArticleCommands(program, run);
+registerWebhookCommands(program, run);
 
 program
   .command("pinterest-destinations <connection-id>")
