@@ -1,11 +1,8 @@
-import { DEFAULT_TIKTOK_SETTINGS } from "@delulu/core/publishing/constants/settings";
 import type {
   FullPostType,
   ProviderSetting,
   SocialProviderType,
-  TikTokSettings,
 } from "@delulu/core/publishing/post";
-import { promotionContentTypes } from "@delulu/core/publishing/post";
 import { useAtomValue } from "@effect/atom-react";
 import { Exit, Predicate, Schema } from "effect";
 import { Atom } from "effect/reactivity";
@@ -56,8 +53,6 @@ interface PostState {
   post: FullPostType;
   selectedSocialProviders: SocialProviderType[];
   shouldReset: boolean;
-  // TikTok specific settings - @deprecated use providerSettings
-  tiktokSettings: TikTokSettings | null;
   // Provider-specific settings (socialProviderId -> settings)
   providerSettings: Record<string, ProviderSetting>;
   // Media upload state
@@ -75,7 +70,6 @@ interface PostActions {
     post: FullPostType | ((currentPost: FullPostType) => FullPostType)
   ) => void;
   setSelectedSocialProviders: (providers: SocialProviderType[]) => void;
-  setTikTokSettings: (settings: Partial<TikTokSettings>) => void; // @deprecated
   setProviderSettings: (providerId: string, setting: ProviderSetting) => void;
   getProviderSettings: (providerId: string) => ProviderSetting | undefined;
   setIsMediaUploading: (isUploading: boolean) => void;
@@ -143,8 +137,6 @@ const initialState: PostState = {
     orgId: "",
   },
   selectedSocialProviders: [],
-  // TikTok specific settings defaults - @deprecated
-  tiktokSettings: null,
   // Provider-specific settings
   providerSettings: {},
   // Media upload state defaults
@@ -235,21 +227,6 @@ const actions: PostActions = {
     })),
   setSelectedSocialProviders: (selectedSocialProviders) =>
     setState({ selectedSocialProviders }),
-  setTikTokSettings: (settings) =>
-    setState((state) => {
-      const newSettings = {
-        ...(state.tiktokSettings ?? DEFAULT_TIKTOK_SETTINGS),
-        ...settings,
-      };
-      if (
-        (newSettings.promotionContent === promotionContentTypes.PAID ||
-          newSettings.promotionContent === promotionContentTypes.BOTH) &&
-        newSettings.privacy === "SELF_ONLY"
-      ) {
-        newSettings.privacy = DEFAULT_TIKTOK_SETTINGS.privacy;
-      }
-      return { tiktokSettings: newSettings };
-    }),
   setProviderSettings: (providerId, setting) =>
     setState((state) => ({
       providerSettings: { ...state.providerSettings, [providerId]: setting },

@@ -1,3 +1,13 @@
+import {
+  type TikTokSettings,
+  tikTokSettingsSchema,
+} from "@delulu/core/publishing/post";
+
+export {
+  promotionContentValues,
+  tikTokPrivacyValues,
+} from "@delulu/core/publishing/post";
+
 import { PostWrite } from "@delulu/contracts";
 import { MediaId, makeId, PostGroupId } from "@delulu/core";
 import {
@@ -195,6 +205,57 @@ export function youtubeVisibility(value = "PUBLIC") {
   return value;
 }
 
+export type TikTokPostOptions = Partial<TikTokSettings>;
+
+function tikTokSettings(
+  input: Omit<TikTokPostOptions, "privacy"> & { privacy?: string }
+) {
+  const parsed = tikTokSettingsSchema.safeParse(input);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    throw new Error(
+      issue?.path[0] === "privacy"
+        ? "Choose a valid TikTok privacy level for this creator"
+        : (issue?.message ?? "Invalid TikTok settings")
+    );
+  }
+  return { platform: "TIKTOK", values: parsed.data } as const;
+}
+
+export function applyTikTokOptions(
+  connections: readonly SimplePostConnection[],
+  options?: TikTokPostOptions,
+  privacy?: string
+): SimplePostConnection[] {
+  const selected = (c: SimplePostConnection) =>
+    c.platform.toUpperCase() === "TIKTOK";
+  if (options && !connections.some(selected)) {
+    throw new Error("TikTok settings require a TikTok account");
+  }
+  return connections.map((connection) => {
+    if (!selected(connection)) {
+      return connection;
+    }
+    const saved =
+      connection.settings?.platform === "TIKTOK"
+        ? connection.settings.values
+        : undefined;
+    if (
+      options?.privacy &&
+      privacy !== undefined &&
+      privacy !== options.privacy
+    ) {
+      throw new Error("Conflicting TikTok privacy choices");
+    }
+    const settings = tikTokSettings({
+      ...saved,
+      ...options,
+      privacy: options?.privacy ?? privacy ?? saved?.privacy,
+    });
+    return { ...connection, settings };
+  });
+}
+
 const settingsFor = (
   platform: string,
   input: Pick<ComposerPostInput, "intent" | "scheduledAt" | "privacy">
@@ -243,21 +304,7 @@ const settingsFor = (
         values: { replyControl: "everyone" },
       } as const;
     case "TIKTOK":
-      return {
-        platform: "TIKTOK",
-        values: {
-          privacy:
-            privacy === "MUTUAL_FOLLOW_FRIENDS" ||
-            privacy === "FOLLOWER_OF_CREATOR" ||
-            privacy === "SELF_ONLY"
-              ? privacy
-              : "PUBLIC_TO_EVERYONE",
-          allowComments: true,
-          allowDuet: true,
-          allowStitch: true,
-          promotionContent: "NONE",
-        },
-      } as const;
+      return tikTokSettings({ privacy });
     case "TWITTER":
       return {
         platform: "TWITTER",

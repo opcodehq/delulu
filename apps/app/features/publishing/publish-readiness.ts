@@ -81,6 +81,9 @@ export function getPublishIssues(
     }
 
     const target = settings[socialId];
+    if (socialType === "TIKTOK" && target?.type !== "TIKTOK") {
+      push("privacy", "Choose TikTok privacy in channel options");
+    }
     if (socialType === "THREADS" && target?.type === "THREADS") {
       const topic = threadsTopicIssue(target.settings.topicTag);
       const preview = threadsPreviewIssue(

@@ -106,3 +106,44 @@ it("replaces the previous image when a frame is explicitly selected", () => {
     { id: media[0]!.id, altText: "Waves", thumbnailTimestamp: 0 },
   ]);
 });
+
+it("preserves TikTok consent and disclosures across edits and guards new targets", () => {
+  const values = {
+    privacy: "SELF_ONLY",
+    allowDuet: false,
+    allowStitch: true,
+    allowComments: true,
+    isAigc: true,
+    promotionContent: "SELF",
+  } as const;
+  const target = {
+    ...current.draftTargets[0],
+    settings: { platform: "TIKTOK", values },
+  } as const;
+  const draft = { ...current, draftTargets: [target] };
+  const accounts = [{ id: "channel", platform: "TIKTOK" }];
+  const edit = makePostEdit(draft, {
+    connections: accounts,
+    tiktok: { allowStitch: false },
+  });
+  expect(edit.targets).toEqual([
+    {
+      ...target,
+      settings: {
+        platform: "TIKTOK",
+        values: { ...values, allowStitch: false },
+      },
+    },
+  ]);
+  expect(() =>
+    makePostEdit(draft, {
+      connections: accounts,
+      tiktok: { promotionContent: "PAID" },
+    })
+  ).toThrow("Paid partnerships");
+  expect(() =>
+    makePostEdit(draft, {
+      connections: [...accounts, { id: "other", platform: "TIKTOK" }],
+    })
+  ).toThrow("TikTok privacy");
+});

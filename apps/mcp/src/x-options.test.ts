@@ -14,6 +14,7 @@ const linkedin = { id: "connection_linkedin001", platform: "LINKEDIN" };
 const bluesky = { id: "connection_bluesky0001", platform: "BLUESKY" };
 const facebook = { id: "connection_facebook0001", platform: "FACEBOOK" };
 const pinterest = { id: "connection_pinterest001", platform: "PINTEREST" };
+const tiktok = { id: "connection_tiktok00001", platform: "TIKTOK" };
 const youtube = { id: "connection_youtube0001", platform: "YOUTUBE" };
 const skyPost = {
   uri: "at://did:plc:u5cwb2mwiv2bfq53cjufe6yn/app.bsky.feed.post/example",
@@ -35,7 +36,16 @@ const fakeApi = (targets: readonly unknown[] = [], draft: object = {}) => {
       blueskyPost,
       list: () =>
         Effect.succeed({
-          data: [threads, x, linkedin, facebook, bluesky, youtube, pinterest],
+          data: [
+            threads,
+            x,
+            linkedin,
+            facebook,
+            bluesky,
+            youtube,
+            pinterest,
+            tiktok,
+          ],
           get total() {
             return this.data.length;
           },
@@ -991,5 +1001,69 @@ it("binds Pinterest options to one account and never reuses a section across boa
     expect(create).toHaveBeenCalledOnce();
   } finally {
     await tools.close();
+  }
+});
+
+it("requires explicit TikTok audience and opt-ins before writing", async () => {
+  const { client, create } = fakeApi();
+  const mcp = await connectTools(client);
+  const args = {
+    workspaceId,
+    socialProviderIds: [tiktok.id],
+    content: [
+      {
+        order: 0,
+        name: "Video",
+        text: "Film",
+        media: [{ id: "media_aaaaaaaaaaaa" }],
+      },
+    ],
+  };
+  try {
+    for (const options of [
+      {},
+      { tiktok: { privacy: "SELF_ONLY", promotionContent: "PAID" } },
+      { tiktok: { privacy: "PUBLIC" } },
+      { socialProviderIds: [x.id], tiktok: { allowDuet: true } },
+    ]) {
+      expect(
+        (
+          await mcp.callTool({
+            name: "create_post",
+            arguments: { ...args, ...options },
+          })
+        ).isError
+      ).toBe(true);
+    }
+    expect(create).not.toHaveBeenCalled();
+    const choices = {
+      privacy: "MUTUAL_FOLLOW_FRIENDS",
+      allowStitch: true,
+      isAigc: true,
+      promotionContent: "BOTH",
+    };
+    expect(
+      (
+        await mcp.callTool({
+          name: "create_post",
+          arguments: { ...args, tiktok: choices },
+        })
+      ).isError
+    ).toBeFalsy();
+    expect(create.mock.calls[0]?.[0]).toMatchObject({
+      payload: {
+        targets: [
+          {
+            connectionId: tiktok.id,
+            settings: {
+              platform: "TIKTOK",
+              values: { ...choices, allowDuet: false, allowComments: false },
+            },
+          },
+        ],
+      },
+    });
+  } finally {
+    await mcp.close();
   }
 });

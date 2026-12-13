@@ -7,7 +7,12 @@ import {
   type TransformResult,
 } from "../../src/transform/pipeline";
 import { buildSnapshotZip } from "../fixtures/builder";
-import { legacyTables, linkedInSnapshot, T } from "../fixtures/legacy-data";
+import {
+  legacyTables,
+  linkedInSnapshot,
+  T,
+  tikTokSnapshot,
+} from "../fixtures/legacy-data";
 
 const PUBLISH_JOB_KEY = /^publish-target:post_target_/;
 const POST_ID = /^post_/;
@@ -300,5 +305,46 @@ describe("runTransform fatal invariants", () => {
       Buffer.from(buildSnapshotZip(broken))
     );
     await expect(runTransform(snapshot)).rejects.toThrow(COLLISION);
+  });
+});
+
+describe("TikTok import consent", () => {
+  const values = {
+    privacy: "SELF_ONLY",
+    allowComments: true,
+    allowDuet: false,
+    allowStitch: false,
+    promotionContent: "NONE",
+  };
+  const migrate = async (settings?: unknown, legacy?: unknown) =>
+    runTransform(
+      await parseSnapshotBuffer(
+        Buffer.from(buildSnapshotZip(tikTokSnapshot(settings, legacy)))
+      )
+    );
+  it.each([
+    [undefined, undefined],
+    [{ ...values, privacy: "BAD" }, values],
+    [{ ...values, promotionContent: "PAID" }, undefined],
+    [undefined, { ...values, promotionContent: "PAID" }],
+  ])("rejects ambiguous audience or disclosure before creating a public job (%#)", async (settings, legacy) => {
+    await expect(migrate(settings, legacy)).rejects.toThrow("TikTok");
+  });
+  it("preserves creator settings over older defaults", async () => {
+    const settings = {
+      ...values,
+      privacy: "FOLLOWER_OF_CREATOR",
+      isAigc: true,
+      allowStitch: true,
+    };
+    const result = await migrate(settings, values);
+    const post = postByLegacy(result, "post_alice_scheduled");
+    const target = result.ctx.load.postTargets.find(
+      (row) => row.postId === post?.id
+    );
+    expect(JSON.parse(target!.settings)).toEqual({
+      platform: "TIKTOK",
+      values: settings,
+    });
   });
 });

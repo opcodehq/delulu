@@ -216,7 +216,25 @@ const revisionPost = (
         ],
       },
     ],
-    targets: [target],
+    targets: [
+      window.fixtureConfig?.tiktokCreator
+        ? {
+            ...target,
+            connectionId: "connection_tiktok",
+            settings: {
+              platform: "TIKTOK",
+              values: {
+                privacy: "MUTUAL_FOLLOW_FRIENDS",
+                allowComments: true,
+                allowDuet: false,
+                allowStitch: true,
+                isAigc: true,
+                promotionContent: "BOTH",
+              },
+            },
+          }
+        : target,
+    ],
     draftTargets: [
       {
         connectionId: target.connectionId,
@@ -413,6 +431,7 @@ export interface FixtureConfig
   /** Simulate another administrator committing before the first brand save. */
   agencyConflict?: boolean;
   agencyWrites?: { method: string; body: unknown }[];
+  tiktokCreator?: "private" | "public";
   connections?: boolean;
   reportingAccounts?: boolean;
   pagedAccounts?: boolean;
@@ -1348,6 +1367,32 @@ export function installFixtures() {
       } else {
         throw new Error("Unexpected YouTube category country");
       }
+    } else if (
+      config.tiktokCreator &&
+      url.pathname ===
+        "/v1/workspaces/workspace_a/connections/connection_tiktok/tiktok-creator-info"
+    ) {
+      body = {
+        creator_username: "film",
+        creator_nickname: "Studio Films",
+        privacy_level_options:
+          config.tiktokCreator === "public"
+            ? ["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS"]
+            : ["SELF_ONLY", "MUTUAL_FOLLOW_FRIENDS"],
+        comment_disabled: false,
+        duet_disabled: true,
+        stitch_disabled: false,
+        max_video_post_duration_sec: 60,
+      };
+    } else if (
+      config.tiktokCreator &&
+      url.pathname === "/v1/workspaces/workspace_a/connections"
+    ) {
+      body = list(
+        fixtureConnections
+          .filter((c) => c.platform === "TIKTOK")
+          .map((c) => ({ ...c, displayName: "Studio Films" }))
+      );
     } else if (config.connections && url.pathname.endsWith("/connections")) {
       body = list(
         config.threadsPost

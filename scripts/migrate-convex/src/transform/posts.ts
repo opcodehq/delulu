@@ -93,6 +93,18 @@ const platformSettingsValue = (
   const entry = post.providerSettings?.find(
     (s) => s.socialProviderId === providerLegacyId
   );
+  if (platform.toUpperCase() === "TIKTOK") {
+    if (entry !== undefined) {
+      if (entry.type.toUpperCase() !== "TIKTOK") {
+        throw new TransformFatal("Mismatched TikTok provider settings");
+      }
+      return tiktokSettingsFrom(entry.settings);
+    }
+    if (post.tiktokSettings !== undefined) {
+      ctx.counters.bump(COUNTER.targetsSettingsTikTokFallback);
+      return tiktokSettingsFrom(post.tiktokSettings);
+    }
+  }
   if (
     entry !== undefined &&
     entry.settings !== null &&
@@ -112,15 +124,7 @@ const platformSettingsValue = (
         providerLegacyId
     );
   }
-  // 2. TikTok fallback to deprecated tiktokSettings.
-  if (
-    platform.toUpperCase() === "TIKTOK" &&
-    post.tiktokSettings !== undefined
-  ) {
-    ctx.counters.bump(COUNTER.targetsSettingsTikTokFallback);
-    return tiktokSettingsFrom(post.tiktokSettings);
-  }
-  // 3. Synthesized defaults — never `{}`.
+  // Synthesized defaults — never `{}`.
   try {
     ctx.counters.bump(COUNTER.targetsSettingsSynthesizedDefault);
     return settingsFor(platform, post.privacyStatus);

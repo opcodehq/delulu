@@ -185,10 +185,9 @@ test("LinkedIn review shows the approved article destination", async ({
 });
 
 async function saveDraft(page: Page) {
-  await page
-    .getByRole("dialog", { name: "Swaraj Bachu Settings" })
-    .getByRole("button", { name: "Close", exact: true })
-    .click();
+  const settings = page.getByRole("dialog", { name: "Swaraj Bachu Settings" });
+  await settings.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(settings).toHaveCount(0);
   const sheet = page.getByRole("dialog", {
     name: "Post settings",
     exact: true,

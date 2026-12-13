@@ -11,6 +11,7 @@ import {
   tiktokPublisher,
 } from "./publish";
 import { tiktokRules } from "./rules";
+import { tiktokSettings } from "./settings";
 
 const media = (mediaType: "IMAGE" | "VIDEO", name: string) => ({
   mediaType,
@@ -896,5 +897,15 @@ describe("TikTok outcome classification", () => {
       )
     ).rejects.toMatchObject({ code: "PUBLISH_REJECTED" });
     expect(post).not.toHaveBeenCalled();
+  });
+});
+
+it("requires a creator-selected audience and keeps every interaction opt-in", () => {
+  expect(tiktokSettings.requiresConfiguration).toBe(true);
+  expect(tiktokSettings.defaults).toEqual({
+    allowComments: false,
+    allowDuet: false,
+    allowStitch: false,
+    promotionContent: "NONE",
   });
 });

@@ -14,6 +14,7 @@ import {
 } from "@delulu/core/publishing/youtube";
 import {
   applyBlueskyOptions,
+  applyTikTokOptions,
   applyTwitterPostOptions,
   type BlueskyCard,
   type BlueskyPostReference,
@@ -22,6 +23,7 @@ import {
   type SimplePostConnection,
   type SimplePostMedia,
   type SimplePostSegment,
+  type TikTokPostOptions,
   type TwitterPostOptions,
   youtubeVisibility,
 } from "./post-write.js";
@@ -265,6 +267,7 @@ export function applyLinkedInOptions(
 }
 
 interface PublishingOptions {
+  tiktok?: TikTokPostOptions;
   linkedin?: LinkedInPostOptions;
   privacy?: string;
   pinterest?: PinterestPostOptions;
@@ -291,7 +294,8 @@ export function applyPublishingOptions(
     options.privacy
   );
   const threads = applyThreadsOptions(linkedin, options.threads);
-  return applyYouTubeOptions(threads, options.youtube, options.privacy);
+  const tiktok = applyTikTokOptions(threads, options.tiktok, options.privacy);
+  return applyYouTubeOptions(tiktok, options.youtube, options.privacy);
 }
 
 /** Settings-only edits retain the original groups, per-target schedule and draft version. */
@@ -365,21 +369,6 @@ export function makePostEdit(
       }
       const privacy = edit.privacy;
       if (privacy !== undefined && settings) {
-        if (settings.platform === "TIKTOK") {
-          if (
-            privacy !== "PUBLIC_TO_EVERYONE" &&
-            privacy !== "MUTUAL_FOLLOW_FRIENDS" &&
-            privacy !== "FOLLOWER_OF_CREATOR" &&
-            privacy !== "SELF_ONLY"
-          ) {
-            throw new Error("Invalid TikTok privacy");
-          }
-          return {
-            id,
-            platform,
-            settings: { ...settings, values: { ...settings.values, privacy } },
-          };
-        }
         if (settings.platform === "FACEBOOK" && privacy !== "PUBLIC") {
           throw new Error("Facebook Pages require public visibility");
         }

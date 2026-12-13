@@ -139,6 +139,14 @@ delulu --workspace WORKSPACE_ID webhooks replay post.completed EVENT_ID ATTEMPT_
 Check `attempts` again after acceptance or an interrupted response.
 Receivers should [deduplicate by event ID](/getting-started/webhooks/).
 
+## `delulu tiktok-creator`
+
+Read the available audiences, interaction restrictions and maximum video duration for one connected account with `accounts:read`.
+
+```bash
+delulu tiktok-creator connection_abc123
+```
+
 ## `delulu insights`
 
 Read [connection insights](/api-reference/#connection-insights) with `stats:read`. Use a Facebook Page, Google Business Profile, Instagram, LinkedIn, Pinterest, Threads, TikTok, X or YouTube connection ID from `delulu accounts`. Set `--days` to 1 through 90 completed days. The default is 30.
@@ -261,6 +269,17 @@ Supply the text and media in the JSON document. For Threads accounts,
 Use `--threads-topic <topic>` and `--threads-preview <url>` on the first
 segment. On edits, omit settings to keep them, or use
 `--clear-threads-topic` and `--clear-threads-preview` to remove them.
+
+For each new TikTok target, ask the creator to [choose an available audience](/guides/publishing/#choose-tiktok-settings).
+Use `--tiktok-privacy` to keep this choice separate from other platforms.
+
+```bash
+delulu post "Studio tour" --to connection_abc123 --media media_abc123 --draft --tiktok-privacy SELF_ONLY --tiktok-comments true
+```
+
+On `post` and `edit`, `--tiktok-comments`, `--tiktok-duet`, `--tiktok-stitch` and
+`--tiktok-aigc` accept `true` or `false`. Use `--tiktok-promotion` with `NONE`,
+`SELF`, `PAID` or `BOTH`. Omit a flag on edit to keep its saved value.
 
 For a single video, use `--cover-frame` for TikTok, Instagram Reels or Pinterest.
 Use `--cover-image` with a file, HTTPS URL or workspace media ID for LinkedIn, YouTube,

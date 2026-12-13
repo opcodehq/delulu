@@ -302,7 +302,7 @@ export type TiktokPrivacyLevels =
   (typeof tikTokPrivacyLevels)[keyof typeof tikTokPrivacyLevels];
 
 // Extract values as readonly tuple for Zod enum
-const tikTokPrivacyValues = [
+export const tikTokPrivacyValues = [
   tikTokPrivacyLevels.SELF_ONLY,
   tikTokPrivacyLevels.MUTUAL_FOLLOW_FRIENDS,
   tikTokPrivacyLevels.PUBLIC_TO_EVERYONE,
@@ -320,7 +320,7 @@ export type PromotionContentType =
   (typeof promotionContentTypes)[keyof typeof promotionContentTypes];
 
 // Extract values as readonly tuple for Zod enum
-const promotionContentValues = [
+export const promotionContentValues = [
   promotionContentTypes.NONE,
   promotionContentTypes.SELF,
   promotionContentTypes.PAID,
@@ -331,9 +331,9 @@ const promotionContentValues = [
 export const tikTokSettingsSchema = z
   .object({
     privacy: z.enum(tikTokPrivacyValues),
-    allowComments: z.boolean().default(true),
-    allowDuet: z.boolean().default(true),
-    allowStitch: z.boolean().default(true),
+    allowComments: z.boolean().default(false),
+    allowDuet: z.boolean().default(false),
+    allowStitch: z.boolean().default(false),
     promotionContent: z.enum(promotionContentValues).default("NONE"),
     /** Label the post as AI-generated content (`is_aigc`). */
     isAigc: z.boolean().optional(),

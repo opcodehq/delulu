@@ -21,6 +21,7 @@ import {
   storySettings,
   submissionGroupId,
   type ThreadsPostOptions,
+  type TikTokPostOptions,
   type TwitterPostOptions,
   webhookCommands,
   type YouTubePostOptions,
@@ -31,7 +32,9 @@ export {
   linkedInAudiences,
   linkedInPollDurations,
   linkedInPollLimits,
+  promotionContentValues,
   threadsReplyChoices,
+  tikTokPrivacyValues,
   twitterReplyChoices,
   xPollLimits,
 } from "@delulu/client";
@@ -185,6 +188,7 @@ export class DeluluApiClient {
         data.content[0].media[0]?.thumbnailTimestamp !== undefined ||
         data.content[0].media[0]?.thumbnailMediaId !== undefined ||
         data.linkedin ||
+        data.tiktok ||
         data.youtube ||
         data.privacyStatus ||
         data.pinterest ||
@@ -282,6 +286,7 @@ export class DeluluApiClient {
       privacy: data.privacyStatus,
       pinterest: data.pinterest,
       linkedin: data.linkedin,
+      tiktok: data.tiktok,
       youtube: data.youtube,
       blueskyLanguages: data.blueskyLanguages,
       threads: data.threads,
@@ -340,6 +345,14 @@ export class DeluluApiClient {
       this.client.connections.pinterestDestinations({
         params: { workspaceId: resolved, id },
         query,
+      })
+    );
+  }
+  async tiktokCreatorInfo(id: string, workspaceId?: string) {
+    const resolved = await this.resolveWorkspaceId(workspaceId);
+    return this.run(
+      this.client.connections.tiktokCreatorInfo({
+        params: { workspaceId: resolved, id },
       })
     );
   }
@@ -539,6 +552,7 @@ interface McpPostInput {
   readonly content: readonly SimplePostSegment[];
   readonly pinterest?: PinterestPostOptions;
   readonly linkedin?: LinkedInPostOptions;
+  readonly tiktok?: TikTokPostOptions;
   readonly youtube?: YouTubePostOptions;
   readonly socialProviderIds: readonly string[];
   readonly status: "SAVED" | "SCHEDULED";

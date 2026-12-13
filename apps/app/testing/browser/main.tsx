@@ -21,6 +21,7 @@ import { CancellationFlow } from "@/features/billing/cancellation-flow";
 import ConnectedAccounts from "@/features/connections/connected-accounts";
 import { DashboardClient } from "@/features/dashboard/dashboard-client";
 import { OrganizationSettings } from "@/features/organization/organization-settings";
+import { BulkUploadPage } from "@/features/publishing/bulk-upload/bulk-upload-page";
 import { CalendarClient } from "@/features/publishing/calendar/calendar-client";
 import { PostCreator } from "@/features/publishing/editor/post-creator";
 import PostsClient from "@/features/publishing/posts/posts-client";
@@ -114,6 +115,8 @@ function App() {
               <ChartPreview />
             ) : route === "/socials" ? (
               <ConnectedAccounts />
+            ) : route === "/bulk-upload" ? (
+              <BulkUploadPage />
             ) : route === "/post" || route.startsWith("/post/") ? (
               <StoreProvider>
                 <PostCreator

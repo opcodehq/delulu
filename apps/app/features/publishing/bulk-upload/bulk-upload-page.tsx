@@ -3,6 +3,7 @@
 import { BULK_UPLOAD_SCHEDULED } from "@delulu/analytics/events";
 import { useAnalytics } from "@delulu/analytics/posthog/client";
 import type { LinkedInAudience } from "@delulu/core/publishing/linkedin";
+import type { TikTokSettings } from "@delulu/core/publishing/post";
 import {
   Alert,
   AlertDescription,
@@ -16,7 +17,7 @@ import {
 } from "@delulu/design-system/components/ui/card";
 import { Icon } from "@delulu/design-system/providers/icon";
 import { AlertCircleIcon, Loading03Icon } from "@delulu/icons";
-import { useCallback, useEffect, useReducer } from "react";
+import { useCallback, useEffect, useReducer, useState } from "react";
 import { PiPaperPlaneTiltFill } from "react-icons/pi";
 import { toast } from "sonner";
 import { InlineUpgradePrompt } from "@/features/billing/upgrade-prompt";
@@ -34,6 +35,7 @@ import {
 } from "@/features/publishing/bulk-upload/bulk-upload-reducer";
 import { BulkVideoList } from "@/features/publishing/bulk-upload/bulk-video-list";
 import { ScheduleConfig } from "@/features/publishing/bulk-upload/schedule-config";
+import { TikTokControls } from "@/features/publishing/editor/sidebar/tiktok-settings";
 import {
   PLATFORM_VIDEO_RULES,
   validateVideo,
@@ -87,17 +89,7 @@ type PlatformSettingsValue =
     }
   | {
       readonly platform: "TIKTOK";
-      readonly values: {
-        readonly privacy:
-          | "PUBLIC_TO_EVERYONE"
-          | "MUTUAL_FOLLOW_FRIENDS"
-          | "FOLLOWER_OF_CREATOR"
-          | "SELF_ONLY";
-        readonly allowComments: boolean;
-        readonly allowDuet: boolean;
-        readonly allowStitch: boolean;
-        readonly promotionContent: "NONE" | "SELF" | "PAID" | "BOTH";
-      };
+      readonly values: TikTokSettings;
     }
   | {
       readonly platform: "TWITTER";
@@ -114,8 +106,9 @@ type PlatformSettingsValue =
       };
     };
 
-function defaultPlatformSettings(
-  platform: SelectedProvider["socialType"]
+function platformSettings(
+  platform: SelectedProvider["socialType"],
+  tiktok?: TikTokSettings
 ): PlatformSettingsValue {
   switch (platform) {
     case "BLUESKY":
@@ -144,16 +137,10 @@ function defaultPlatformSettings(
         values: { replyControl: "everyone" as const },
       } as const;
     case "TIKTOK":
-      return {
-        platform,
-        values: {
-          privacy: "PUBLIC_TO_EVERYONE" as const,
-          allowComments: true,
-          allowDuet: true,
-          allowStitch: true,
-          promotionContent: "NONE" as const,
-        },
-      } as const;
+      if (!tiktok) {
+        throw new Error("Choose TikTok settings for each creator");
+      }
+      return { platform, values: tiktok };
     case "TWITTER":
       return {
         platform,
@@ -169,7 +156,42 @@ function defaultPlatformSettings(
   }
 }
 
+function BulkTikTok({
+  providerId,
+  onReady,
+}: {
+  providerId: string;
+  onReady: (id: string, settings: TikTokSettings | undefined) => void;
+}) {
+  const [settings, setSettings] = useState<TikTokSettings>();
+  return (
+    <TikTokControls
+      hasVideo
+      onChange={setSettings}
+      onReady={onReady}
+      providerId={providerId}
+      tiktokSettings={settings}
+    />
+  );
+}
+
 export function BulkUploadPage() {
+  const { workspaceId } = useWorkspaceSelection();
+  return <BulkUploadForm key={workspaceId} />;
+}
+
+function BulkUploadForm() {
+  const [tiktok, setTikTok] = useState<
+    Record<string, TikTokSettings | undefined>
+  >({});
+  const handleReady = useCallback(
+    (id: string, settings: TikTokSettings | undefined) => {
+      setTikTok((previous) =>
+        previous[id] === settings ? previous : { ...previous, [id]: settings }
+      );
+    },
+    []
+  );
   const [state, dispatch] = useReducer(bulkUploadReducer, initialState);
   const { uploadAndSaveMedia } = useMediaStorage();
   const { workspaceId } = useWorkspaceSelection();
@@ -204,7 +226,11 @@ export function BulkUploadPage() {
   const exceedsLimit =
     !monthlyPostsLimit.isUnlimited && state.videos.length > postsRemaining;
 
+  const creators = state.selectedProviders.filter(
+    (p) => p.socialType === "TIKTOK"
+  );
   const canSubmit =
+    creators.every((p) => tiktok[p.socialId]) &&
     hasVideos &&
     hasProviders &&
     hasSchedule &&
@@ -291,9 +317,13 @@ export function BulkUploadPage() {
     [uploadAndSaveMedia]
   );
 
-  const handleToggleProvider = useCallback((provider: SelectedProvider) => {
-    dispatch({ type: "TOGGLE_PROVIDER", provider });
-  }, []);
+  const handleToggleProvider = useCallback(
+    (provider: SelectedProvider) => {
+      handleReady(provider.socialId, undefined);
+      dispatch({ type: "TOGGLE_PROVIDER", provider });
+    },
+    [handleReady]
+  );
 
   const handleScheduleAll = useCallback(async () => {
     if (!(canSubmit && state.startDate && workspaceId)) {
@@ -334,7 +364,10 @@ export function BulkUploadPage() {
             targets: state.selectedProviders.map((provider) => ({
               connectionId: provider.socialId,
               groupId,
-              settings: defaultPlatformSettings(provider.socialType),
+              settings: platformSettings(
+                provider.socialType,
+                tiktok[provider.socialId]
+              ),
               scheduledAt,
             })),
             source: "app" as const,
@@ -385,6 +418,7 @@ export function BulkUploadPage() {
     }
   }, [
     canSubmit,
+    tiktok,
     state,
     bulkCreate,
     analytics,
@@ -432,6 +466,17 @@ export function BulkUploadPage() {
                 selectedProviders={state.selectedProviders}
               />
 
+              {creators.map((creator) => (
+                <fieldset disabled={isSubmitting} key={creator.socialId}>
+                  <legend className="mb-2 font-medium text-sm">
+                    Apply to every video for {creator.name}
+                  </legend>
+                  <BulkTikTok
+                    onReady={handleReady}
+                    providerId={creator.socialId}
+                  />
+                </fieldset>
+              ))}
               <ScheduleConfig
                 intervalMinutes={state.intervalMinutes}
                 onIntervalChange={(minutes) =>

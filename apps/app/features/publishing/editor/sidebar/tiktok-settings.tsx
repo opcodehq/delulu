@@ -7,6 +7,7 @@ import {
   type TikTokSettings,
   type TiktokPrivacyLevels,
   tikTokPrivacyLevels,
+  tikTokPrivacyValues,
 } from "@delulu/core/publishing/post";
 import {
   Alert,
@@ -28,7 +29,8 @@ import Image from "next/image";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { TikTokConsentBanner } from "@/features/publishing/editor/sidebar/tiktok-consent-banner";
-import { useStore } from "@/features/publishing/store";
+import { usePost, useStore } from "@/features/publishing/store";
+import { tikTokAudienceLabels } from "@/features/publishing/tiktok-audiences";
 import { useApiClient } from "@/shell/providers/api-client";
 import { useWorkspace } from "@/shell/providers/workspace";
 import { useResourceAtom } from "@/shell/state/resources";
@@ -38,27 +40,49 @@ interface TikTokSettingsProps {
   providerId: string;
 }
 
-export function TikTokSettingsDisplay({
-  hasVideo,
-  providerId,
-}: TikTokSettingsProps) {
+export function TikTokSettingsDisplay({ providerId }: { providerId: string }) {
+  const post = usePost();
+  const content =
+    post.alternativeContent.find(
+      (item) => item.socialProvider.socialId === providerId
+    )?.content ?? post.content;
+  const hasVideo = content.some((segment) =>
+    segment.media?.some((media) => media.mediaType === "VIDEO")
+  );
   const { setProviderSettings, getProviderSettings } = useStore();
-  const { resources } = useApiClient();
-  const { workspaceId } = useWorkspace();
   const providerSetting = getProviderSettings(providerId);
   const tiktokSettings =
     providerSetting?.type === "TIKTOK" ? providerSetting.settings : undefined;
 
-  // Add state to track if toggle has been turned on (independent of checkboxes)
+  return (
+    <TikTokControls
+      hasVideo={hasVideo}
+      onChange={(settings) =>
+        setProviderSettings(providerId, {
+          socialProviderId: providerId,
+          type: "TIKTOK",
+          settings,
+        })
+      }
+      providerId={providerId}
+      tiktokSettings={tiktokSettings}
+    />
+  );
+}
+export function TikTokControls({
+  hasVideo,
+  providerId,
+  tiktokSettings,
+  onChange,
+  onReady,
+}: TikTokSettingsProps & {
+  tiktokSettings?: TikTokSettings;
+  onChange: (settings: TikTokSettings) => void;
+  onReady?: (id: string, settings: TikTokSettings | undefined) => void;
+}) {
+  const { resources } = useApiClient();
+  const { workspaceId } = useWorkspace();
   const [commercialToggleOn, setCommercialToggleOn] = useState(false);
-
-  // Initialize toggle state based on current settings
-  useEffect(() => {
-    const hasCommercialContent =
-      tiktokSettings?.promotionContent !== promotionContentTypes.NONE;
-    setCommercialToggleOn(hasCommercialContent);
-  }, [tiktokSettings?.promotionContent]);
-
   // Helper functions to convert between UI state and enum
   const getCommercialContentState = (
     promotionContent: PromotionContentType
@@ -145,14 +169,24 @@ export function TikTokSettingsDisplay({
 
       const newSettings = { ...currentSettings, ...updates };
 
-      setProviderSettings(providerId, {
-        socialProviderId: providerId,
-        type: "TIKTOK",
-        settings: newSettings,
-      });
+      onChange(newSettings);
     },
-    [creatorInfo.data, providerId, setProviderSettings, tiktokSettings]
+    [onChange, tiktokSettings]
   );
+  const audiences = tikTokPrivacyValues.filter((value) =>
+    creatorInfo.data?.privacy_level_options.includes(value)
+  );
+  const ready =
+    !creatorInfo.isError &&
+    tiktokSettings &&
+    creatorInfo.data?.privacy_level_options.includes(tiktokSettings.privacy) &&
+    !(commercialToggleOn && tiktokSettings.promotionContent === "NONE") &&
+    !(creatorInfo.data.comment_disabled && tiktokSettings.allowComments) &&
+    !(creatorInfo.data.duet_disabled && tiktokSettings.allowDuet) &&
+    !(creatorInfo.data.stitch_disabled && tiktokSettings.allowStitch);
+  useEffect(() => {
+    onReady?.(providerId, ready ? tiktokSettings : undefined);
+  }, [onReady, providerId, ready, tiktokSettings]);
 
   useEffect(() => {
     if (!(creatorInfo.data && tiktokSettings)) {
@@ -175,13 +209,9 @@ export function TikTokSettingsDisplay({
       normalized.allowDuet !== tiktokSettings.allowDuet ||
       normalized.allowStitch !== tiktokSettings.allowStitch
     ) {
-      setProviderSettings(providerId, {
-        socialProviderId: providerId,
-        type: "TIKTOK",
-        settings: normalized,
-      });
+      onChange(normalized);
     }
-  }, [creatorInfo.data, providerId, setProviderSettings, tiktokSettings]);
+  }, [creatorInfo.data, onChange, tiktokSettings]);
 
   const handlePrivacyChange = (value: TiktokPrivacyLevels) => {
     updateTikTokSettings({ privacy: value });
@@ -202,6 +232,7 @@ export function TikTokSettingsDisplay({
   const handleYourBrandChange = (checked: boolean) => {
     const { hasCommercialContent, brandedContent } = commercialContentState;
     if (hasCommercialContent) {
+      setCommercialToggleOn(true);
       const newPromotionContent = getPromotionContentFromState(
         true,
         checked,
@@ -214,6 +245,7 @@ export function TikTokSettingsDisplay({
   const handleBrandedContentChange = (checked: boolean) => {
     const { hasCommercialContent, yourBrand } = commercialContentState;
     if (hasCommercialContent) {
+      setCommercialToggleOn(true);
       const newPromotionContent = getPromotionContentFromState(
         true,
         yourBrand,
@@ -239,11 +271,7 @@ export function TikTokSettingsDisplay({
       </div>
     );
   }
-  if (
-    creatorInfo.isError ||
-    !creatorInfo.data ||
-    creatorInfo.data.privacy_level_options.length === 0
-  ) {
+  if (creatorInfo.isError || !creatorInfo.data || audiences.length === 0) {
     return (
       <Alert variant="destructive">
         <AlertDescription>
@@ -284,8 +312,8 @@ export function TikTokSettingsDisplay({
       </div>
 
       {/* Privacy Level */}
-      <div className="flex justify-between space-y-2">
-        <Label htmlFor="tiktok-privacy">Privacy Level</Label>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Label htmlFor={`tiktok-privacy-${providerId}`}>Privacy Level</Label>
         <Select
           onValueChange={handlePrivacyChange}
           value={
@@ -296,11 +324,11 @@ export function TikTokSettingsDisplay({
               : ""
           }
         >
-          <SelectTrigger id="tiktok-privacy">
+          <SelectTrigger id={`tiktok-privacy-${providerId}`}>
             <SelectValue placeholder="Select privacy level" />
           </SelectTrigger>
           <SelectContent>
-            {creatorInfo.data.privacy_level_options.map((option: string) => {
+            {audiences.map((option) => {
               const isSelfOnlyDisabled =
                 option === tikTokPrivacyLevels.SELF_ONLY &&
                 (tiktokSettings?.promotionContent ===
@@ -316,14 +344,7 @@ export function TikTokSettingsDisplay({
                   value={option}
                 >
                   <div className="flex w-full items-center justify-between">
-                    <span>
-                      {option === tikTokPrivacyLevels.PUBLIC_TO_EVERYONE &&
-                        "Everyone"}
-                      {option === tikTokPrivacyLevels.MUTUAL_FOLLOW_FRIENDS &&
-                        "Friends"}
-                      {option === tikTokPrivacyLevels.SELF_ONLY && "Only me"}
-                      {option === "FOLLOWER_OF_CREATOR" && "Followers"}
-                    </span>
+                    <span>{tikTokAudienceLabels[option]}</span>
                     {isSelfOnlyDisabled && (
                       <span className="ml-2 text-muted-foreground text-xs">
                         (Not available for branded content)
@@ -425,12 +446,12 @@ export function TikTokSettingsDisplay({
           <Switch
             checked={commercialContentState.hasCommercialContent}
             disabled={!tiktokSettings}
-            id="commercial-content-toggle"
+            id={`commercial-content-toggle-${providerId}`}
             onCheckedChange={handleCommercialContentToggle}
           />
           <Label
             className="cursor-pointer font-normal text-sm"
-            htmlFor="commercial-content-toggle"
+            htmlFor={`commercial-content-toggle-${providerId}`}
           >
             Content Disclosure Setting
           </Label>
@@ -463,7 +484,7 @@ export function TikTokSettingsDisplay({
               <div className="space-y-1">
                 <Label
                   className="cursor-pointer font-normal text-sm"
-                  htmlFor="your-brand"
+                  htmlFor={`your-brand-${providerId}`}
                 >
                   Your brand
                 </Label>
@@ -474,7 +495,7 @@ export function TikTokSettingsDisplay({
               <Switch
                 checked={commercialContentState.yourBrand}
                 disabled={!tiktokSettings}
-                id="your-brand"
+                id={`your-brand-${providerId}`}
                 onCheckedChange={handleYourBrandChange}
               />
             </div>
@@ -483,7 +504,7 @@ export function TikTokSettingsDisplay({
               <div className="space-y-1">
                 <Label
                   className="cursor-pointer font-normal text-sm"
-                  htmlFor="branded-content"
+                  htmlFor={`branded-content-${providerId}`}
                 >
                   Branded content
                 </Label>
@@ -502,7 +523,7 @@ export function TikTokSettingsDisplay({
                   !tiktokSettings ||
                   tiktokSettings.privacy === tikTokPrivacyLevels.SELF_ONLY
                 }
-                id="branded-content"
+                id={`branded-content-${providerId}`}
                 onCheckedChange={handleBrandedContentChange}
               />
             </div>
@@ -522,14 +543,12 @@ export function TikTokSettingsDisplay({
         )}
       </div>
 
-      {/* Consent Declaration - only show when commercial content is selected */}
-      {tiktokSettings?.promotionContent &&
-        tiktokSettings.promotionContent !== promotionContentTypes.NONE && (
-          <TikTokConsentBanner
-            promotionContent={tiktokSettings.promotionContent}
-            variant="card"
-          />
-        )}
+      <TikTokConsentBanner
+        promotionContent={
+          tiktokSettings?.promotionContent ?? promotionContentTypes.NONE
+        }
+        variant="card"
+      />
     </div>
   );
 }

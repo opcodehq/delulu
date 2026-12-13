@@ -13,6 +13,35 @@ delulu post "Draft caption" --to linkedin:connection_abc123
 
 `--draft` is equivalent and can be useful in scripts for readability.
 
+## Choose TikTok settings
+
+Before creating a TikTok target, read `GET /v1/workspaces/{workspaceId}/connections/{id}/tiktok-creator-info`
+with `accounts:read`. Show the creator only the returned `privacy_level_options`.
+Ask for an explicit choice, even if the list contains one item. Check the video
+duration against `max_video_post_duration_sec` and leave interactions off unless
+the creator opts in and the account permits them. See [TikTok’s sharing guidelines](https://developers.tiktok.com/docs/en/content-sharing-guidelines).
+
+For example, if the creator chooses Only me, the target's `settings` can be
+
+```json
+{
+  "platform": "TIKTOK",
+  "values": {
+    "privacy": "SELF_ONLY",
+    "allowComments": false,
+    "allowDuet": false,
+    "allowStitch": false,
+    "promotionContent": "NONE",
+    "isAigc": false
+  }
+}
+```
+
+Use `SELF` for the creator’s own brand, `PAID` for another brand and `BOTH` for both.
+Paid partnerships cannot use `SELF_ONLY`. Set `isAigc` to label AI-generated content.
+Delulu checks eligibility again before starting a new delivery. If an account restriction
+changes, get the creator's updated choice and review the changed revision before publishing.
+
 ## Declare paid product placement on YouTube
 
 Open the channel settings in the composer and choose **Yes**, **No** or
