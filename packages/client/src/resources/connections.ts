@@ -45,6 +45,23 @@ export const createConnectionEffects = defineResourceEffects(({ client }) => ({
           query: { link },
         }),
     }),
+  pinterestDestinations: (
+    workspaceId: string,
+    id: string,
+    query: EndpointQuery<ApiClient["connections"]["pinterestDestinations"]>
+  ) =>
+    resourceEffect({
+      queryKey: workspaceKeys.list(
+        workspaceId,
+        "connection-pinterest-destinations",
+        { id, ...query }
+      ),
+      effect: () =>
+        client.connections.pinterestDestinations({
+          params: { workspaceId, id },
+          query,
+        }),
+    }),
   youtubeCategories: (workspaceId: string, id: string, regionCode: string) =>
     resourceEffect({
       queryKey: workspaceKeys.list(

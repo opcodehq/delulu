@@ -1186,6 +1186,27 @@ export function installFixtures() {
         throw new Error("Unexpected Bluesky reference");
       }
     } else if (
+      config.pinterestPost &&
+      url.pathname ===
+        "/v1/workspaces/workspace_a/connections/connection_x/pinterest-destinations"
+    ) {
+      const board = url.searchParams.get("boardId");
+      const bookmark = url.searchParams.get("bookmark");
+      if (!(board || bookmark)) {
+        body = { items: [{ id: "222", name: "Home" }], bookmark: "a+/=" };
+      } else if (!board && bookmark === "a+/=") {
+        body = { items: [{ id: "999", name: "Travel" }], bookmark: null };
+      } else if (board === "999" && !bookmark) {
+        body = { items: [{ id: "888", name: "Markets" }], bookmark: null };
+      } else if (board === "222" && !bookmark) {
+        body = { items: [], bookmark: null };
+      } else if (board === "777" && !bookmark) {
+        status = 503;
+        body = { message: "Unavailable" };
+      } else {
+        throw new Error("Unexpected Pinterest destination query");
+      }
+    } else if (
       config.connections &&
       url.pathname ===
         "/v1/workspaces/workspace_a/connections/connection_youtube/youtube-categories"

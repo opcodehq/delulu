@@ -913,6 +913,23 @@ const catalog = {
       "200": "json"
     }
   },
+  "connections.pinterestDestinations": {
+    "method": "GET",
+    "path": "/v1/workspaces/{workspaceId}/connections/{id}/pinterest-destinations",
+    "pathParams": [
+      "workspaceId",
+      "id"
+    ],
+    "queryParams": [
+      "boardId",
+      "bookmark"
+    ],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
   "connections.youtubeCategories": {
     "method": "GET",
     "path": "/v1/workspaces/{workspaceId}/connections/{id}/youtube-categories",

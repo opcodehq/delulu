@@ -222,6 +222,35 @@ export function ReviewActions({
   );
 }
 
+function ReviewDestination({
+  settings,
+}: {
+  settings: PostView["targets"][number]["settings"];
+}) {
+  if (settings.platform === "PINTEREST") {
+    const { boardId, boardSectionId, destinationLink } = settings.values;
+    return (
+      <div className="space-y-1 text-sm [overflow-wrap:anywhere]">
+        <p className="font-medium">
+          Pinterest board {boardId || "not selected"}
+        </p>
+        {boardSectionId && <p>Section {boardSectionId}</p>}
+        {destinationLink && <p>Pin link · {destinationLink}</p>}
+      </div>
+    );
+  }
+  if (settings.platform === "BLUESKY") {
+    const { reference, card } = settings.values;
+    return (
+      <>
+        {reference && <BlueskyPostLink value={reference} />}
+        {card && <BlueskyCardPreview card={card} />}
+      </>
+    );
+  }
+  return null;
+}
+
 function ReviewDialog({
   type,
   comment,
@@ -260,19 +289,9 @@ function ReviewDialog({
         <div className="max-h-60 space-y-2 overflow-y-auto rounded-md border p-3">
           <p className="font-medium text-sm">Selected publication</p>
           {!selectionChanged &&
-            targets?.map(({ id, settings }) =>
-              settings.platform === "BLUESKY" &&
-              (settings.values.reference || settings.values.card) ? (
-                <div key={id}>
-                  {settings.values.reference && (
-                    <BlueskyPostLink value={settings.values.reference} />
-                  )}
-                  {settings.values.card && (
-                    <BlueskyCardPreview card={settings.values.card} />
-                  )}
-                </div>
-              ) : null
-            )}
+            targets?.map(({ id, settings }) => (
+              <ReviewDestination key={id} settings={settings} />
+            ))}
           {selectionChanged ? (
             <p className="text-destructive text-sm">
               The selected revision changed. Close this dialog and review it

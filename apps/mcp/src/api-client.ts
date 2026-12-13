@@ -3,15 +3,14 @@
  */
 import {
   type ApiClient,
-  applyBlueskyOptions,
-  applyTwitterPostOptions,
-  applyYouTubeOptions,
+  applyPublishingOptions,
   type BlueskyCard,
   type BlueskyLink,
   createApiClient,
   type EffectRunner,
   makeComposerPostWrite,
   makePostEdit,
+  type PinterestPostOptions,
   pinBlueskyPost,
   runEffect,
   type SimplePostSegment,
@@ -151,6 +150,7 @@ export class DeluluApiClient {
         data.content[0].media?.length !== 1 ||
         data.youtube ||
         data.privacyStatus ||
+        data.pinterest ||
         data.blueskyCard ||
         data.blueskyReference ||
         data.blueskyLanguages ||
@@ -169,21 +169,17 @@ export class DeluluApiClient {
             platform,
             settings: storySettings(platform),
           }))
-        : applyYouTubeOptions(
-            applyBlueskyOptions(applyTwitterPostOptions(connections, data.x), {
-              blueskyCard: data.blueskyCard,
-              blueskyLanguages: data.blueskyLanguages,
-              blueskyReference: await pinBlueskyPost(
-                this.client,
-                this.run,
-                workspaceId,
-                connections,
-                data.blueskyReference
-              ),
-            }),
-            data.youtube,
-            data.privacyStatus
-          ),
+        : applyPublishingOptions(connections, {
+            ...data,
+            privacy: data.privacyStatus,
+            blueskyReference: await pinBlueskyPost(
+              this.client,
+              this.run,
+              workspaceId,
+              connections,
+              data.blueskyReference
+            ),
+          }),
       scheduledAt:
         data.status === "SCHEDULED" && data.scheduledAt
           ? new Date(data.scheduledAt * 1000).toISOString()
@@ -229,6 +225,7 @@ export class DeluluApiClient {
       ),
       content: data.content,
       privacy: data.privacyStatus,
+      pinterest: data.pinterest,
       youtube: data.youtube,
       blueskyLanguages: data.blueskyLanguages,
       x: data.x,
@@ -273,6 +270,19 @@ export class DeluluApiClient {
     );
   }
 
+  async pinterestDestinations(
+    id: string,
+    query: { boardId?: string; bookmark?: string },
+    workspaceId?: string
+  ) {
+    const resolved = await this.resolveWorkspaceId(workspaceId);
+    return this.run(
+      this.client.connections.pinterestDestinations({
+        params: { workspaceId: resolved, id },
+        query,
+      })
+    );
+  }
   async youtubeCategories(
     id: string,
     regionCode: string,
@@ -437,6 +447,7 @@ export class DeluluApiClient {
 
 interface McpPostInput {
   readonly content: readonly SimplePostSegment[];
+  readonly pinterest?: PinterestPostOptions;
   readonly youtube?: YouTubePostOptions;
   readonly socialProviderIds: readonly string[];
   readonly status: "SAVED" | "SCHEDULED";

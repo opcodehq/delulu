@@ -23,6 +23,7 @@ import {
   networkError,
   type PlatformMediaPage,
   type PublishableSocialType,
+  pinterestDestinations,
   resolveBlueskyPost,
   type SignerCredentials,
   type SocialProviderTokens,
@@ -447,6 +448,15 @@ export class ConnectionsService extends Context.Service<
       Awaited<ReturnType<typeof resolveBlueskyPost>>,
       NotFoundError | ConflictError | ProviderUnavailableError
     >;
+    readonly getPinterestDestinations: (input: {
+      readonly workspaceId: WorkspaceId;
+      readonly connectionId: string;
+      readonly boardId?: string;
+      readonly bookmark?: string;
+    }) => Effect.Effect<
+      Awaited<ReturnType<typeof pinterestDestinations>>,
+      NotFoundError | ConflictError | ProviderUnavailableError
+    >;
     readonly getYouTubeCategories: (input: {
       readonly workspaceId: WorkspaceId;
       readonly connectionId: string;
@@ -725,7 +735,7 @@ export class ConnectionsService extends Context.Service<
         });
       const requireActivePlatform = Effect.fnUntraced(function* (
         input: { workspaceId: WorkspaceId; connectionId: string },
-        platform: "YOUTUBE" | "TIKTOK" | "BLUESKY"
+        platform: "PINTEREST" | "YOUTUBE" | "TIKTOK" | "BLUESKY"
       ) {
         const rows = yield* sql<{
           platform: string;
@@ -750,7 +760,7 @@ export class ConnectionsService extends Context.Service<
       });
       const settingsAccess = Effect.fnUntraced(function* (
         input: { workspaceId: WorkspaceId; connectionId: string },
-        platform: "YOUTUBE" | "TIKTOK"
+        platform: "PINTEREST" | "YOUTUBE" | "TIKTOK"
       ) {
         const row = yield* requireActivePlatform(input, platform);
         const accessToken = yield* ensureFreshToken(input.connectionId).pipe(
@@ -777,6 +787,29 @@ export class ConnectionsService extends Context.Service<
           });
         }
       );
+      const getPinterestDestinations = Effect.fn(
+        "ConnectionsService.getPinterestDestinations"
+      )(function* (input: {
+        workspaceId: WorkspaceId;
+        connectionId: string;
+        boardId?: string;
+        bookmark?: string;
+      }) {
+        const { accessToken } = yield* settingsAccess(input, "PINTEREST");
+        return yield* Effect.tryPromise({
+          try: () =>
+            pinterestDestinations(accessToken, {
+              boardId: input.boardId,
+              bookmark: input.bookmark,
+            }),
+          catch: (error) =>
+            providerFailure(
+              isConnectionError(error)
+                ? error
+                : networkError("Pinterest", "destination lookup")
+            ),
+        });
+      });
       const getYouTubeCategories = Effect.fn(
         "ConnectionsService.getYouTubeCategories"
       )(function* (input: {
@@ -1444,6 +1477,7 @@ export class ConnectionsService extends Context.Service<
         listMedia,
         getTikTokCreatorInfo,
         getBlueskyPost,
+        getPinterestDestinations,
         getYouTubeCategories,
         remove,
         mint,

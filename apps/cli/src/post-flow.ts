@@ -1,9 +1,11 @@
 import {
   applyBlueskyOptions,
+  applyPinterestOptions,
   applyTwitterPostOptions,
   applyYouTubeOptions,
   type BlueskyCard,
   type BlueskyPostReference,
+  type PinterestPostOptions,
   type SimplePostConnection,
   storySettings,
   type TwitterPostOptions,
@@ -128,6 +130,7 @@ export interface SubmitPostInput {
   readonly idempotencyKey?: string;
   readonly scheduledAt?: string;
   readonly privacy?: string;
+  readonly pinterest?: PinterestPostOptions;
   readonly youtube?: YouTubePostOptions;
   readonly blueskyCard?: BlueskyCard | null;
   readonly blueskyReference?: BlueskyPostReference | null;
@@ -470,6 +473,17 @@ export const submitPost = async (
       message: cause instanceof Error ? cause.message : String(cause),
       exitCode: 2,
     });
+  }
+  if (input.pinterest) {
+    try {
+      connections = applyPinterestOptions(connections, input.pinterest);
+    } catch (cause) {
+      throw new CliError({
+        code: "INVALID_PINTEREST_OPTIONS",
+        message: cause instanceof Error ? cause.message : String(cause),
+        exitCode: 2,
+      });
+    }
   }
   const media = await Promise.all(
     splitValues(input.mediaSources).map((source) =>

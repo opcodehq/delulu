@@ -278,6 +278,10 @@ Optional `topicTag` and `previewLink` apply to the first post. Use a topic of 1â
 
 The scheduled revision test saves and reloads both settings snapshots. The [worker test](../../packages/worker/publish-target.integration.test.ts) runs the same job twice against simulated provider responses and checks the outgoing parameters. The connection tests also interrupt a mixed-media sequence and verify the resumed parent. The browser composer tests cover validation, account settings and clearing fields.
 
+### Pinterest board and section discovery
+
+The [Pinterest publishing guide](../features/pinterest-publishing.md) covers the editor, CLI, HTTP, SDKs and MCP. Destination pages require an active Pinterest account and workspace account-read access. Board changes reset the section. Approval shows the selected revisionâ€™s destination. Delivery rejects mismatched and ad-only board lookups before upload. A conflicting creation receipt requires reconciliation. Verify live boards, sections and permissions separately.
+
 ### Bluesky language tags
 
 Choose **Post languages** in the account options or use `delulu post --to bluesky --bluesky-languages en,hi --draft "Hello"`. API and SDK clients set `{"platform":"BLUESKY","values":{"languages":["en","hi"]}}` on the target settings. MCP accepts `blueskyLanguages` on create and update. Omit the setting to leave the language unspecified on new posts. The composer can clear a saved choice.

@@ -908,6 +908,16 @@ ConnectionsBlueskyPostResponse = TypedDict("ConnectionsBlueskyPostResponse", {
     'text': str,
 })
 
+ConnectionsPinterestDestinationsResponseItemsItem = TypedDict("ConnectionsPinterestDestinationsResponseItemsItem", {
+    'id': str,
+    'name': str,
+})
+
+ConnectionsPinterestDestinationsResponse = TypedDict("ConnectionsPinterestDestinationsResponse", {
+    'items': list[ConnectionsPinterestDestinationsResponseItemsItem],
+    'bookmark': str | None,
+})
+
 ConnectionsYoutubeCategoriesResponseItem = TypedDict("ConnectionsYoutubeCategoriesResponseItem", {
     'id': str,
     'title': str,
@@ -1266,6 +1276,7 @@ class Client(Transport):
         'connections.remove': 'connections_remove',
         'connections.media': 'connections_media',
         'connections.blueskyPost': 'connections_bluesky_post',
+        'connections.pinterestDestinations': 'connections_pinterest_destinations',
         'connections.youtubeCategories': 'connections_youtube_categories',
         'connections.tiktokCreatorInfo': 'connections_tiktok_creator_info',
         'connections.connectFarcaster': 'connections_connect_farcaster',
@@ -1611,6 +1622,11 @@ class Client(Transport):
         """connections.blueskyPost"""
         return self._request('GET', '/v1/workspaces/{workspaceId}/connections/{id}/bluesky-post', authenticated=True,
                              params={'workspaceId': workspace_id, 'id': id}, query={'link': link})
+
+    def connections_pinterest_destinations(self, *, workspace_id: str, id: str, board_id: str | None = None, bookmark: str | None = None) -> ConnectionsPinterestDestinationsResponse:
+        """connections.pinterestDestinations"""
+        return self._request('GET', '/v1/workspaces/{workspaceId}/connections/{id}/pinterest-destinations', authenticated=True,
+                             params={'workspaceId': workspace_id, 'id': id}, query={'boardId': board_id, 'bookmark': bookmark})
 
     def connections_youtube_categories(self, *, workspace_id: str, id: str, region_code: str) -> list[ConnectionsYoutubeCategoriesResponseItem]:
         """connections.youtubeCategories"""

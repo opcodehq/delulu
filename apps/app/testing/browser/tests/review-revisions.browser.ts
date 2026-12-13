@@ -113,3 +113,26 @@ test("a replaced selection disables confirmation until it is reviewed again", as
     await page.evaluate(() => window.fixtureConfig?.reviewWrites ?? [])
   ).toEqual([]);
 });
+
+test("approval shows the Pinterest board, section and click-through link", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = {
+      team: { role: "approver", publicShareLinks: false },
+      revisionPost: "scheduled",
+      pendingReview: true,
+      pinterestPost: true,
+    };
+  });
+  await page.goto("/posts");
+  await page.getByRole("combobox").filter({ hasText: "Draft" }).click();
+  await page.getByRole("option", { name: REVIEW_QUEUE }).click();
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Approve post" });
+  await expect(dialog.getByText("Pinterest board 222")).toBeVisible();
+  await expect(dialog.getByText("Section 333")).toBeVisible();
+  await expect(
+    dialog.getByText("Pin link · https://shop.example.test/vase")
+  ).toBeVisible();
+});

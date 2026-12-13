@@ -24,6 +24,26 @@ export function registerAccountTools(server: McpServer, client: ClientSource) {
   );
 
   server.tool(
+    "list_pinterest_destinations",
+    "List Pinterest boards, or sections when boardId is supplied. Pass the bookmark for the next page.",
+    {
+      id: z.string(),
+      workspaceId: z.string().optional(),
+      boardId: z.string().optional(),
+      bookmark: z.string().optional(),
+    },
+    async ({ id, workspaceId, ...query }, extra) => {
+      const result = await resolveClient(
+        client,
+        extra,
+        "accounts:read"
+      ).pinterestDestinations(id, query, workspaceId);
+      return {
+        content: [{ type: "text" as const, text: JSON.stringify(result) }],
+      };
+    }
+  );
+  server.tool(
     "list_youtube_categories",
     "List assignable video categories for a connected YouTube channel and country",
     {
