@@ -1178,6 +1178,7 @@ describe("YouTube metadata", () => {
           privacy: "UNLISTED" as const,
           madeForKids: false,
           containsSyntheticMedia: true,
+          hasPaidProductPlacement: true,
           ageRestriction: true,
         };
         const segment = {

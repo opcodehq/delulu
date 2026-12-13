@@ -13,6 +13,18 @@ delulu post "Draft caption" --to linkedin:connection_abc123
 
 `--draft` is equivalent and can be useful in scripts for readability.
 
+## Declare paid product placement on YouTube
+
+Open the channel settings in the composer and choose **Yes**, **No** or
+**Unspecified** under **Paid product placement**. This choice is independent
+of the audience and synthetic media settings.
+
+For the API and SDKs, set `hasPaidProductPlacement` inside the YouTube target's
+`settings.values`. Use `true` to disclose placement, `false` to declare none,
+or omit the field to leave it unspecified on a new upload.
+[YouTube records these choices separately](https://developers.google.com/youtube/data/reference/rest/v3/videos#paidProductPlacementDetails).
+A resumed upload keeps the metadata sent when the upload started.
+
 ## Control LinkedIn resharing
 
 To limit a member post to connections and prevent reposts, run

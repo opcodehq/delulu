@@ -261,7 +261,11 @@ it.each([
   expect(fetcher).not.toHaveBeenCalled();
 });
 
-it("sends authored metadata, visibility and disclosures without adding Shorts or a category", async () => {
+it.each([
+  true,
+  false,
+  undefined,
+])("sends authored metadata, visibility and paid placement %s without adding Shorts or a category", async (paid) => {
   const ctx = context();
   ctx.content.providerSettings = {
     type: "YOUTUBE",
@@ -270,6 +274,7 @@ it("sends authored metadata, visibility and disclosures without adding Shorts or
       privacy: "UNLISTED",
       madeForKids: true,
       containsSyntheticMedia: true,
+      hasPaidProductPlacement: paid,
     },
   };
   ctx.content.content[0].tags = ["two words", "tag"];
@@ -291,7 +296,16 @@ it("sends authored metadata, visibility and disclosures without adding Shorts or
     .mockResolvedValueOnce(videoResponse("confirmed"));
   vi.stubGlobal("fetch", fetcher);
   const result = await run(ctx);
+  const parts = new URL(fetcher.mock.calls[3][0]).searchParams
+    .get("part")
+    ?.split(",");
+  expect(parts?.includes("paidProductPlacementDetails")).toBe(
+    paid !== undefined
+  );
   expect(JSON.parse(fetcher.mock.calls[3][1].body)).toEqual({
+    ...(paid === undefined
+      ? {}
+      : { paidProductPlacementDetails: { hasPaidProductPlacement: paid } }),
     snippet: {
       title: "Title",
       description: "Caption",

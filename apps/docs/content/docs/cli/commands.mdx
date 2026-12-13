@@ -203,6 +203,10 @@ delulu post [caption] \
 
 Content accepts exactly one source: positional caption, `--file`, or stdin. At least one target is required. Intent defaults to draft. Publish wait defaults to 360 seconds.
 
+For YouTube, pass `--youtube-paid-placement true` or `--youtube-paid-placement false`
+on `post` or `edit`. Omit the flag to preserve a saved declaration. Use
+`--youtube-paid-placement default` to clear it before upload.
+
 LinkedIn accepts `--privacy PUBLIC` or `--privacy CONNECTIONS` for members.
 Pages require `PUBLIC`. Use `--linkedin-resharing disable` to prevent reposts
 or `--linkedin-resharing allow` to remove that restriction. Both options work
