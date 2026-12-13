@@ -1,6 +1,7 @@
+import { once } from "node:events";
 import { createServer } from "node:http";
 import { expect, it } from "vitest";
-import { withCliApi, withCliServer } from "./cli-fixture.js";
+import { withCliApi } from "./cli-fixture.js";
 
 it("pages through deliveries and requires explicit confirmation for one replay", async () => {
   const base = "/v1/workspaces/ws/webhooks/post.completed/events";
@@ -73,50 +74,62 @@ it("pages through deliveries and requires explicit confirmation for one replay",
 
 it("requests only the selected delivery grants without expanding normal login", async () => {
   const scopes: (string | null)[] = [];
-  await withCliServer(
-    createServer(async (req, res) => {
-      if (
-        req.method === "GET" &&
-        req.url === "/.well-known/oauth-authorization-server"
-      ) {
-        res.setHeader("content-type", "application/json");
-        res.end(
-          JSON.stringify({
-            device_authorization_endpoint:
-              "http://127.0.0.1:" + req.socket.localPort + "/device",
-          })
-        );
-        return;
-      }
-      if (req.method === "POST" && req.url === "/device") {
-        let body = "";
-        for await (const part of req) {
-          body += part;
-        }
-        scopes.push(new URLSearchParams(body).get("scope"));
-        // Stop at the authorization boundary before a browser can open.
-        res.writeHead(403).end();
-        return;
-      }
-      res.writeHead(404).end();
-    }),
-    async (run, _home, issuer) => {
-      for (const args of [
-        [],
-        ["--webhooks-only", "read"],
-        ["--webhooks-only", "replay"],
-      ]) {
-        await expect(run("login", "--issuer", issuer, ...args)).rejects.toThrow(
-          "Could not start device login: 403"
-        );
-      }
-      expect(scopes).toHaveLength(3);
-      expect(scopes[0]).toContain("posts:read");
-      expect(scopes[0]).not.toContain("webhooks:");
-      expect(scopes.slice(1)).toEqual([
-        "webhooks:read",
-        "webhooks:read webhooks:write",
-      ]);
+  const oauth = createServer(async (req, res) => {
+    if (
+      req.method === "GET" &&
+      req.url === "/.well-known/oauth-authorization-server"
+    ) {
+      res.setHeader("content-type", "application/json");
+      res.end(
+        JSON.stringify({
+          device_authorization_endpoint:
+            "http://127.0.0.1:" + req.socket.localPort + "/device",
+        })
+      );
+      return;
     }
-  );
+    if (req.method === "POST" && req.url === "/device") {
+      let body = "";
+      for await (const part of req) {
+        body += part;
+      }
+      scopes.push(new URLSearchParams(body).get("scope"));
+      // Stop at the authorization boundary before a browser can open.
+      res.writeHead(403).end();
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  oauth.listen(0, "127.0.0.1");
+  try {
+    await once(oauth, "listening");
+    const address = oauth.address();
+    if (!address || typeof address === "string") {
+      throw new Error("Missing OAuth listener");
+    }
+    const issuer = "http://127.0.0.1:" + address.port;
+    await withCliApi(
+      (_req, res) => res.writeHead(404).end(),
+      async (run) => {
+        for (const args of [
+          [],
+          ["--webhooks-only", "read"],
+          ["--webhooks-only", "replay"],
+        ]) {
+          await expect(
+            run("login", "--issuer", issuer, ...args)
+          ).rejects.toThrow("Could not start device login: 403");
+        }
+        expect(scopes).toHaveLength(3);
+        expect(scopes[0]).toContain("posts:read");
+        expect(scopes[0]).not.toContain("webhooks:");
+        expect(scopes.slice(1)).toEqual([
+          "webhooks:read",
+          "webhooks:read webhooks:write",
+        ]);
+      }
+    );
+  } finally {
+    oauth.close();
+  }
 }, 10_000);

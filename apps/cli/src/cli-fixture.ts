@@ -1,14 +1,14 @@
 import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer, type RequestListener, type Server } from "node:http";
+import { createServer, type RequestListener } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 export type CliRunner = (...args: string[]) => Promise<{ stdout: string }>;
 
-export function withCliApi(
+export async function withCliApi(
   handler: RequestListener,
   check: (run: CliRunner, home: string, baseUrl: string) => Promise<void>,
   stdin: (args: string[]) => string = () => ""
@@ -21,14 +21,6 @@ export function withCliApi(
     }
     handler(req, res);
   });
-  return withCliServer(server, check, stdin);
-}
-
-export async function withCliServer(
-  server: Server,
-  check: (run: CliRunner, home: string, baseUrl: string) => Promise<void>,
-  stdin: (args: string[]) => string = () => ""
-) {
   const home = await mkdtemp(join(tmpdir(), "delulu-cli-"));
   try {
     const dir = join(home, ".config", "delulu");
