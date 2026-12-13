@@ -8,10 +8,16 @@ type Destinations = ApiClient["channelDestinations"];
 
 export const createChannelMessageEffects = defineResourceEffects(
   ({ client }) => ({
-    list: (workspaceId: string) =>
+    list: (workspaceId: string, cursor?: string) =>
       resourceEffect({
-        queryKey: workspaceKeys.resource(workspaceId, "channel-messages"),
-        effect: () => client.channelMessages.list({ params: { workspaceId } }),
+        queryKey: workspaceKeys.list(workspaceId, "channel-messages", {
+          cursor,
+        }),
+        effect: () =>
+          client.channelMessages.list({
+            params: { workspaceId },
+            query: cursor ? { cursor } : {},
+          }),
       }),
     create: (workspaceId: string) =>
       mutationEffect({

@@ -40,7 +40,13 @@ export const ChannelMessagesGroup = HttpApiGroup.make("channelMessages")
   .add(
     HttpApiEndpoint.get("list", "/", {
       params: workspace,
-      success: Schema.Struct({ data: Schema.Array(ChannelMessageView) }),
+      query: {
+        cursor: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+      },
+      success: Schema.Struct({
+        data: Schema.Array(ChannelMessageView),
+        nextCursor: Schema.NullOr(Schema.String),
+      }),
       error: errors,
     }),
     HttpApiEndpoint.post("create", "/", {

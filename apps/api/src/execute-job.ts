@@ -106,7 +106,12 @@ export const executeJob = (
               WHERE a.workspace_id = ${job.workspaceId} AND r.content::text LIKE ${`%${mediaId}%`}
             ) OR EXISTS (
               SELECT 1 FROM channel_messages m JOIN channel_message_revisions r ON r.message_id = m.id
-              WHERE m.workspace_id = ${job.workspaceId} AND r.content::text LIKE ${`%${mediaId}%`}
+              WHERE m.workspace_id = ${job.workspaceId}
+                AND (r.id = m.draft_revision_id OR EXISTS (
+                  SELECT 1 FROM channel_message_deliveries d
+                  WHERE d.message_id = m.id AND d.revision_id = r.id
+                    AND d.status IN ('queued','running','unknown','failed')))
+                AND r.content->'media' @> ${JSON.stringify([{ id: mediaId }])}::jsonb
             ) AS exists`;
             if (referenced[0]?.exists) {
               return Date.now() + 24 * 60 * 60 * 1000;

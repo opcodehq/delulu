@@ -5,6 +5,7 @@ import type {
   ChannelMessageView,
 } from "@delulu/core/domain/channel-message";
 import {
+  ChannelDeliveryResolve,
   ChannelDestinationAdd,
   ChannelMessageCreate,
   ChannelMessageEdit,
@@ -20,6 +21,7 @@ const now = "2026-12-08T12:00:00.000Z";
 const channelPath =
   /^\/v1\/workspaces\/(workspace_[ab])\/(channel-messages|channel-connections)(?:\/(.*))?$/;
 export interface ChannelMessageFixtureConfig {
+  holdChannelList?: boolean;
   channelMessages?: ChannelMessageView[];
   channelConnections?: ChannelConnectionView[];
   channelDestinations?: ChannelDestinationView[];
@@ -41,7 +43,8 @@ export function createChannelMessageFixtures(
   return (
     path: string,
     method: string,
-    body: unknown
+    body: unknown,
+    cursor: string | null
   ): { status: number; body: unknown } | null => {
     const match = channelPath.exec(path);
     if (!match) {
@@ -126,10 +129,19 @@ export function createChannelMessageFixtures(
       return null;
     }
     if (!tail && method === "GET") {
+      const visible = messages.filter(
+        (item) => item.workspaceId === workspaceId
+      );
+      const offset = cursor === null ? 0 : Number(cursor);
+      if (!Number.isInteger(offset) || offset < 0) {
+        return null;
+      }
       return {
         status: 200,
         body: {
-          data: messages.filter((item) => item.workspaceId === workspaceId),
+          data: visible.slice(offset, offset + 100),
+          nextCursor:
+            visible.length > offset + 100 ? String(offset + 100) : null,
         },
       };
     }
@@ -157,6 +169,35 @@ export function createChannelMessageFixtures(
     if (!message) {
       return null;
     }
+    const parts = tail?.split("/");
+    if (
+      resource === "deliveries" &&
+      parts?.length === 4 &&
+      parts[3] === "resolve" &&
+      method === "POST"
+    ) {
+      const delivery = message.deliveries.find(
+        (item) => item.id === parts[2] && item.status === "unknown"
+      );
+      if (!delivery) {
+        return null;
+      }
+      const input = Schema.decodeUnknownSync(ChannelDeliveryResolve)(body);
+      const updated: ChannelDeliveryView = {
+        ...delivery,
+        status: input.outcome === "sent" ? "succeeded" : "failed",
+        remoteMessageIds:
+          input.outcome === "sent" ? [input.remoteMessageId] : [],
+      };
+      record(method, path, body);
+      messages[index] = {
+        ...message,
+        deliveries: message.deliveries.map((item) =>
+          item.id === delivery.id ? updated : item
+        ),
+      };
+      return { status: 200, body: updated };
+    }
     if (!resource && method === "PATCH") {
       const input = Schema.decodeUnknownSync(ChannelMessageSave)(body);
       record(method, path, body);
@@ -166,7 +207,8 @@ export function createChannelMessageFixtures(
         draftVersion: message.draftVersion + 1,
         draftRevisionId: crypto.randomUUID(),
       };
-      messages[index] = updated;
+      messages.splice(index, 1);
+      messages.unshift(updated);
       return { status: 200, body: updated };
     }
     if (

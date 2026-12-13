@@ -71,6 +71,7 @@ export const ChannelDeliveryView = Schema.Struct({
   destinationId: Schema.String,
   revisionId: Schema.String,
   revisionNumber: Version,
+  selectedContent: Schema.optional(ChannelMessageContent),
   operation: Schema.Literals(["send", "edit"]),
   sendDeliveryId: Schema.NullOr(Schema.String),
   options: ChannelSendOptions,

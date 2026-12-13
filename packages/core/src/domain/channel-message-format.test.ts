@@ -85,3 +85,19 @@ describe("channel message markdown", () => {
     ).toBe("channel_message");
   });
 });
+
+it("preserves maximum-size unmatched labels and emphasis and handles escaped nested labels", () => {
+  for (const text of [
+    "[".repeat(40_000),
+    " *a ".repeat(10_000),
+    " _a ".repeat(10_000),
+  ]) {
+    expect(parseChannelMarkdown(text)).toEqual({ text, spans: [] });
+  }
+  expect(parseChannelMarkdown("[[one] two\\]](https://example.com)")).toEqual({
+    text: "[one] two]",
+    spans: [
+      { type: "link", url: "https://example.com", offset: 0, length: 10 },
+    ],
+  });
+});

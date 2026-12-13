@@ -81,6 +81,8 @@ interface MessageRow {
   updatedAt: Date;
 }
 interface DeliveryRow {
+  resolvedByUserId: UserId | null;
+  selectedContent?: Content | null;
   id: string;
   workspaceId: string;
   messageId: string;
@@ -138,6 +140,7 @@ const publicDelivery = (row: DeliveryRow): ChannelDeliveryView => ({
   destinationId: row.destinationId,
   revisionId: row.revisionId,
   revisionNumber: row.revisionNumber,
+  ...(row.selectedContent ? { selectedContent: row.selectedContent } : {}),
   operation: row.operation,
   sendDeliveryId: row.sendDeliveryId,
   options: row.options,
@@ -189,8 +192,10 @@ const verifyError = (error: TelegramVerifyError) =>
         message: "Telegram did not answer. Try again shortly.",
         retryable: true,
       });
+const pageSize = 100;
+const cursorPattern = /^(\d{1,16}):([a-f0-9-]{36})$/;
 const DELIVERY_SELECT =
-  "SELECT d.*, r.revision_number FROM channel_message_deliveries d JOIN channel_message_revisions r ON r.id = d.revision_id";
+  "SELECT d.*, r.revision_number, CASE WHEN d.status = 'unknown' THEN r.content END AS selected_content FROM channel_message_deliveries d JOIN channel_message_revisions r ON r.id = d.revision_id";
 
 export const ChannelMessagingConfig = Context.Reference<{
   readonly enabled: boolean;
@@ -203,8 +208,12 @@ export class ChannelMessageService extends Context.Service<
   {
     readonly list: (
       auth: AuthContext,
-      workspaceId: string
-    ) => Effect.Effect<{ data: readonly ChannelMessageView[] }, ChannelError>;
+      workspaceId: string,
+      cursor?: string
+    ) => Effect.Effect<
+      { data: readonly ChannelMessageView[]; nextCursor: string | null },
+      ChannelError
+    >;
     readonly get: (
       auth: AuthContext,
       workspaceId: string,
@@ -605,18 +614,43 @@ export class ChannelMessageService extends Context.Service<
 
       const list = Effect.fn("ChannelMessageService.list")(function* (
         auth: AuthContext,
-        workspaceId: string
+        workspaceId: string,
+        cursor?: string
       ) {
         yield* authorize(auth, workspaceId, "posts:read");
-        const rows =
-          yield* sql<MessageRow>`SELECT m.*, r.content FROM channel_messages m JOIN channel_message_revisions r ON r.id = m.draft_revision_id WHERE m.workspace_id = ${workspaceId} ORDER BY m.updated_at DESC, m.id LIMIT 100`.pipe(
-            Effect.orDie
-          );
+        const prefix = workspaceId + ":";
+        const position = cursor?.startsWith(prefix)
+          ? cursorPattern.exec(cursor.slice(prefix.length))
+          : null;
+        if (
+          cursor !== undefined &&
+          !(position && Number.isSafeInteger(Number(position[1])))
+        ) {
+          return yield* invalid("Invalid channel message cursor", "cursor");
+        }
+        // Preserve the microseconds PostgreSQL would lose in a JS Date.
+        const before = position
+          ? sql`AND (m.updated_at < 'epoch'::timestamptz + ${position[1]}::double precision * interval '1 microsecond'
+           OR (m.updated_at = 'epoch'::timestamptz + ${position[1]}::double precision * interval '1 microsecond' AND m.id > ${position[2]}))`
+          : sql``;
+        const page = yield* sql<MessageRow & { micros: string }>`
+          SELECT m.*, r.content, (extract(epoch FROM m.updated_at)*1000000)::bigint::text AS micros
+          FROM channel_messages m JOIN channel_message_revisions r ON r.id = m.draft_revision_id
+          WHERE m.workspace_id = ${workspaceId} ${before}
+          ORDER BY m.updated_at DESC, m.id LIMIT ${pageSize + 1}`.pipe(
+          Effect.orDie
+        );
+        const rows = page.slice(0, pageSize);
+        const last = rows.at(-1);
         const deliveries = yield* readDeliveries(
           workspaceId,
           rows.map((row) => row.id)
         );
         return {
+          nextCursor:
+            page.length > pageSize && last
+              ? prefix + last.micros + ":" + last.id
+              : null,
           data: yield* Effect.forEach(rows, (row) => toView(row, deliveries)),
         };
       });
@@ -1101,7 +1135,7 @@ export class ChannelMessageService extends Context.Service<
                 }
               }
               // Attempts are monotonic so a late worker cannot finish a manual retry.
-              yield* sql`UPDATE channel_message_deliveries SET status = 'queued', error = NULL, resolved_by_user_id = NULL, updated_at = now() WHERE id = ${deliveryId}`.pipe(
+              yield* sql`UPDATE channel_message_deliveries SET status = 'queued', error = NULL, resolved_by_user_id = ${auth.userId}, updated_at = now() WHERE id = ${deliveryId}`.pipe(
                 Effect.orDie
               );
               yield* enqueue(
@@ -1527,7 +1561,8 @@ export class ChannelMessageService extends Context.Service<
           yield* requireEnabled();
           yield* authorize(
             {
-              userId: claim.createdByUserId,
+              // A manual retry is authorized by the operator who requeued it.
+              userId: claim.resolvedByUserId ?? claim.createdByUserId,
               credential: "session",
               scopes: "full",
             },
