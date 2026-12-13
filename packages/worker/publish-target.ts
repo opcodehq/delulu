@@ -140,7 +140,7 @@ interface DeliveryReceipt {
 function savedPublication(
   row: Record<string, unknown>,
   segmentCount: number,
-  exhausted: boolean
+  terminal: boolean
 ): DeliveryReceipt | undefined {
   const state = row.providerState as Record<string, unknown> | undefined;
   const saved = state?.executionOutcome as
@@ -149,8 +149,12 @@ function savedPublication(
   if (saved?.status === "PUBLISHED") {
     return saved;
   }
-  // Give the current publisher time to finish its optional permalink lookup.
-  if (row.status !== "publishing" || !(exhausted || row.leaseExpired)) {
+  // A failed optional thumbnail write can leave a confirmed upload pending
+  // retry. A fresh target has no previous attempt to reconcile.
+  const retry = row.status === "pending" && Number(row.attempts) > 0;
+  if (
+    !(retry || (row.status === "publishing" && (terminal || row.leaseExpired)))
+  ) {
     return;
   }
   const result = confirmedPublication(
@@ -158,7 +162,13 @@ function savedPublication(
     row.settings,
     state,
     segmentCount,
-    { profileId: row.profileId, username: row.username }
+    {
+      profileId: row.profileId,
+      username: row.username,
+      postId: row.postId,
+      connectionId: row.connectionId,
+      terminal,
+    }
   );
   if (result) {
     return { status: "PUBLISHED", result };
@@ -419,6 +429,29 @@ const processProgram = (
     if (!row) {
       return;
     }
+    const { group, mediaIds } = targetMedia(row);
+    const providerState = row.providerState as
+      | Record<string, unknown>
+      | undefined;
+    const savedOutcome = savedPublication(
+      row,
+      group?.segments.length ?? 0,
+      false
+    );
+    if (savedOutcome) {
+      yield* finalizeOutcome(row, savedOutcome, mediaIds, Number(row.attempts));
+      return;
+    }
+    if (row.status === "failed") {
+      return;
+    }
+    if (row.status === "publishing" && !row.leaseExpired) {
+      return Date.now() + 15 * 60 * 1000;
+    }
+    // We have ruled out an active lease. A confirmed upload remains valid
+    // even if optional work cannot run or the channel is disconnected.
+    const terminalReceipt = () =>
+      savedPublication(row, group?.segments.length ?? 0, true);
     // Failures before any provider request are definite unless the outcome of
     // an earlier attempt is unknown.
     const failBeforePublish = (
@@ -428,8 +461,12 @@ const processProgram = (
         acquiredLease = false,
         retrySafe = row.status !== "publishing",
       } = {}
-    ) =>
-      sql.withTransaction(
+    ) => {
+      const receipt = terminalReceipt();
+      if (receipt) {
+        return finalizeOutcome(row, receipt, mediaIds, expectedAttempts);
+      }
+      return sql.withTransaction(
         Effect.gen(function* () {
           const parents = yield* sql<{
             selectedRevisionId: string;
@@ -451,25 +488,7 @@ const processProgram = (
           yield* updatePostStatus(String(row.postId), String(row.revisionId));
         })
       );
-    const providerState = row.providerState as
-      | Record<string, unknown>
-      | undefined;
-    const { group, mediaIds } = targetMedia(row);
-    const savedOutcome = savedPublication(
-      row,
-      group?.segments.length ?? 0,
-      false
-    );
-    if (savedOutcome) {
-      yield* finalizeOutcome(row, savedOutcome, mediaIds, Number(row.attempts));
-      return;
-    }
-    if (row.status === "failed") {
-      return;
-    }
-    if (row.status === "publishing" && !row.leaseExpired) {
-      return Date.now() + 15 * 60 * 1000;
-    }
+    };
     if (!group) {
       yield* failBeforePublish("Target content group not found");
       return;
@@ -699,6 +718,13 @@ const processProgram = (
           retrySafe: false,
           message: `${outcome.message} Publication outcome requires reconciliation before retrying.`,
         };
+      }
+    }
+    if (outcome.status === "FAILED" && !outcome.retryable) {
+      const receipt = terminalReceipt();
+      if (receipt) {
+        yield* finalizeOutcome(row, receipt, mediaIds, acquired);
+        return;
       }
     }
     if (outcome.status === "CONTINUE") {

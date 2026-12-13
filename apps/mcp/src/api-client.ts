@@ -20,6 +20,7 @@ import {
   storySettings,
   submissionGroupId,
   type TwitterPostOptions,
+  webhookCommands,
   type YouTubePostOptions,
 } from "@delulu/client";
 
@@ -429,6 +430,15 @@ export class DeluluApiClient {
         params: { workspaceId },
         payload: [{ mediaId }],
       })
+    );
+  }
+
+  async webhooks(eventType: string, workspaceId?: string) {
+    return webhookCommands(
+      this.client,
+      this.run,
+      await this.resolveWorkspaceId(workspaceId),
+      eventType
     );
   }
 

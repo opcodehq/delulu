@@ -78,6 +78,101 @@ it("isolates concurrent tokens, enforces grants and checks revocation on reconne
   expect(calls).toHaveLength(2);
 });
 
+it("checks delivery scopes and workspace on every hosted webhook call", async () => {
+  const eventType = "analytics.completed";
+  const eventId = "evt_job_a";
+  const attemptId = "atmpt_123";
+  const base = "/v1/workspaces/workspace_a/webhooks/analytics.completed/events";
+  const calls: string[] = [];
+  let scopes = ["webhooks:read"];
+  let active = true;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = new Request(input, init);
+      const url = new URL(req.url);
+      if (url.pathname === "/oauth/introspect") {
+        return Response.json({
+          active,
+          sub: "user",
+          aud: audience,
+          scopes,
+          workspaceId: "workspace_a",
+        });
+      }
+      calls.push(req.method + " " + url.pathname + url.search);
+      if (req.headers.get("authorization") !== "Bearer user") {
+        return new Response(null, { status: 401 });
+      }
+      if (req.method === "GET" && url.pathname === base) {
+        return Response.json({ data: [], nextCursor: "page+2" });
+      }
+      if (
+        req.method === "GET" &&
+        url.pathname === base + "/" + eventId + "/attempts"
+      ) {
+        return Response.json({
+          data: [
+            {
+              id: attemptId,
+              endpointId: "ep_a",
+              timestamp: "2026-12-12T12:00:00Z",
+              status: "failed",
+              trigger: "scheduled",
+              httpStatus: 502,
+              durationMs: 40,
+            },
+          ],
+          nextCursor: null,
+        });
+      }
+      if (
+        req.method === "POST" &&
+        url.pathname === base + "/" + eventId + "/replay" &&
+        JSON.stringify(await req.json()) === JSON.stringify({ attemptId })
+      ) {
+        return Response.json({ accepted: true, eventId, attemptId });
+      }
+      return new Response(null, { status: 404 });
+    })
+  );
+  const run = (
+    name: string,
+    args: Record<string, unknown> = {},
+    workspaceId?: string
+  ) =>
+    call("user", workspaceId, undefined, {
+      name,
+      arguments: { eventType, ...args },
+    });
+  const replay = { eventId, attemptId, confirm: true };
+  expect((await run("list_webhook_events")).body).toContain("page+2");
+  expect(
+    (await run("list_webhook_attempts", { eventId, cursor: "page+2" })).body
+  ).toContain(attemptId);
+  expect((await run("replay_webhook_attempt", replay)).body).toContain(
+    '"isError":true'
+  );
+  scopes = ["webhooks:write"];
+  expect((await run("list_webhook_events")).body).toContain('"isError":true');
+  expect(
+    (await run("replay_webhook_attempt", replay, "workspace_b")).body
+  ).toContain('"isError":true');
+  expect(
+    (await run("replay_webhook_attempt", { eventId, attemptId })).body
+  ).toContain('"isError":true');
+  expect((await run("replay_webhook_attempt", replay)).body).toContain(
+    "accepted"
+  );
+  active = false;
+  expect((await run("replay_webhook_attempt", replay)).status).toBe(401);
+  expect(calls).toEqual([
+    "GET " + base,
+    "GET " + base + "/" + eventId + "/attempts?cursor=page%2B2",
+    "POST " + base + "/" + eventId + "/replay",
+  ]);
+});
+
 it("cancels an in-flight provider request when its caller disconnects", async () => {
   const controller = new AbortController();
   let downstream: AbortSignal | undefined;

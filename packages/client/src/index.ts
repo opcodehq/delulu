@@ -13,3 +13,4 @@ export * from "./post-edit.js";
 export * from "./post-write.js";
 export * from "./resource.js";
 export * from "./resources/index.js";
+export * from "./webhook-commands.js";

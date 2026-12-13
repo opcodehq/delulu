@@ -9,13 +9,19 @@ import {
 } from "./platforms/facebook/checkpoint";
 import { isPendingPost } from "./platforms/google-business/checkpoint";
 import { instagramCheckpoint } from "./platforms/instagram/checkpoint";
-import { pinterestCheckpoint } from "./platforms/pinterest/checkpoint";
+import {
+  confirmedPin,
+  pinterestCheckpoint,
+} from "./platforms/pinterest/checkpoint";
 import { spotlightCheckpoint } from "./platforms/snapchat/checkpoint";
 import {
   tikTokCheckpoint,
   tikTokPublication,
 } from "./platforms/tiktok/checkpoint";
-import { canResumeYouTube } from "./platforms/youtube/checkpoint";
+import {
+  canResumeYouTube,
+  confirmedYouTubePublication,
+} from "./platforms/youtube/checkpoint";
 import type { PublishableSocialType } from "./types";
 
 export function canResumePublish(
@@ -73,7 +79,13 @@ export function confirmedPublication(
   settings: unknown,
   state: Record<string, unknown> | undefined,
   segmentCount: number,
-  account?: { profileId: unknown; username: unknown }
+  target?: {
+    profileId: unknown;
+    username: unknown;
+    postId?: unknown;
+    connectionId?: unknown;
+    terminal?: boolean;
+  }
 ) {
   if (
     !(state && segmentCount && settings) ||
@@ -86,6 +98,47 @@ export function confirmedPublication(
     Array.isArray(settings.values)
   ) {
     return;
+  }
+  if (platform === "PINTEREST") {
+    return segmentCount === 1
+      ? confirmedPin(state, settings.values, target)
+      : undefined;
+  }
+  if (platform === "INSTAGRAM") {
+    // Keep the optional permalink lookup on ordinary resume. Once retries
+    // end the bound media ID is enough to confirm the original publication.
+    if (segmentCount !== 1 || !target?.terminal) {
+      return;
+    }
+    const saved = instagramCheckpoint(state);
+    if (
+      saved?.stage === "instagram_published" &&
+      saved.profileId === target.profileId &&
+      saved.connectionId === target.connectionId &&
+      saved.postId === target.postId
+    ) {
+      return { platformPostId: saved.mediaId, platformPostUrl: "" };
+    }
+    return;
+  }
+  if (platform === "YOUTUBE") {
+    if (
+      segmentCount !== 1 ||
+      typeof target?.profileId !== "string" ||
+      typeof target.postId !== "string" ||
+      typeof target.connectionId !== "string"
+    ) {
+      return;
+    }
+    return confirmedYouTubePublication(
+      state,
+      {
+        channelId: target.profileId,
+        postId: target.postId,
+        connectionId: target.connectionId,
+      },
+      target.terminal === true
+    );
   }
   if (platform === "TIKTOK") {
     const checkpoint = tikTokCheckpoint(state);
@@ -103,11 +156,11 @@ export function confirmedPublication(
     return tikTokPublication(
       checkpoint.id,
       checkpoint.postId,
-      account?.username
+      target?.username
     );
   }
   if (platform === "BLUESKY") {
-    const profileId = account?.profileId;
+    const profileId = target?.profileId;
     if (typeof profileId !== "string" || !validDid.test(profileId)) {
       return;
     }

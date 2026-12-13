@@ -66,8 +66,20 @@ succeeded. Check endpoint delivery attempts independently in Svix.
 
 Use the scheduler job ID to look up `evt_<jobId>` in the correct application.
 For ambiguous failures investigate the existing message before retrying. A
-replay must keep the original application event ID. There is currently no
-self-service Delulu portal or automatic recovery for exhausted handoffs.
+replay must keep the original application event ID. Workspace members with `webhooks:read` can
+inspect accepted events and delivery metadata at
+`GET /v1/workspaces/{workspaceId}/webhooks/{eventType}/events` and
+`GET .../events/{eventId}/attempts`. Both lists accept a cursor. Attempt
+inspection and replay require a retained version 1 payload matching the event
+and workspace. Investigate exhausted pre-acceptance handoffs separately.
+
+An admin or owner with `webhooks:write` can submit `{"attemptId":"atmpt_..."}`
+to `POST .../events/{eventId}/replay`. The API checks the original failed
+attempt, current endpoint URL, subscription and source before requesting a
+resend with a stable key per attempt. Avoid editing the endpoint during replay.
+The endpoint check and provider resend are separate requests. A later success
+does not invalidate an older failure. Check the receiver and the full log first,
+and keep receiver deduplication independent of provider key retention.
 
 See the [receiver example](../packages/webhooks/examples/post-completed.mjs)
 and [event contract](../apps/docs/content/docs/getting-started/webhooks.mdx).

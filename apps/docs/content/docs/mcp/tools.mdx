@@ -3,7 +3,7 @@ title: MCP tools
 description: Complete input reference for every Delulu MCP tool.
 ---
 
-The server currently registers 14 tools. Results are returned as JSON text content containing the API response.
+Use `tools/list` to discover the tools and input schemas on the connected server. Results are returned as JSON text content containing the API response.
 
 ## Setup and billing
 
@@ -171,6 +171,23 @@ shows these explanations in **Report details**.
 The end date is exclusive in `reporting.timeZone`. The oldest saved component
 sets `cachedAt`. When `stale` is true, a refresh failed and the report includes
 previously saved data.
+
+## Webhook deliveries
+
+For an enrolled workspace, supply `eventType` as `post.completed` or
+`analytics.completed`. The optional `workspaceId` must match any bound grant.
+
+| Tool | Required scope | Additional inputs |
+| --- | --- | --- |
+| `list_webhook_events` | `webhooks:read` | Optional `cursor` |
+| `list_webhook_attempts` | `webhooks:read` | `eventId`, optional `cursor` |
+| `replay_webhook_attempt` | `webhooks:write` | `eventId`, `attemptId`, `confirm` set to `true` |
+
+Read each page with the previous `nextCursor` until it is null. Check for a
+later success on the same endpoint. Obtain explicit confirmation from the
+user for the specific failed attempt before requesting a resend. Replay
+requires admin or owner authority. Check attempts again after acceptance
+or an interrupted call. The receiver may still see automatic retries.
 
 ## Usage
 

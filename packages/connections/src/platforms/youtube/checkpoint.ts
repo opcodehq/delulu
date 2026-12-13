@@ -51,3 +51,28 @@ export function canResumeYouTube(
     ? !("youtubeUploadUrl" in state) && validVideoId(state.youtubeVideoId)
     : validUploadSession(state.youtubeUploadUrl);
 }
+
+export const youtubePublication = (videoId: string) => ({
+  platformPostId: videoId,
+  platformPostUrl: `https://www.youtube.com/watch?v=${videoId}`,
+});
+
+// A saved upload session still needs a probe. Only a confirmed video tied to
+// this exact post and destination can close the target without the publisher.
+export function confirmedYouTubePublication(
+  state: Record<string, unknown>,
+  expected: YouTubeBinding,
+  terminal: boolean
+) {
+  if (
+    !(
+      "youtubeBinding" in state &&
+      validVideoId(state.youtubeVideoId) &&
+      canResumeYouTube(state, expected)
+    ) ||
+    (!terminal && state.youtubeThumbnailComplete !== true)
+  ) {
+    return;
+  }
+  return youtubePublication(state.youtubeVideoId);
+}

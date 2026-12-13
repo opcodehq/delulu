@@ -409,3 +409,29 @@ Local checks passed 751 unit tests across the app, services, API and JavaScript 
 - At `c77ed893`, the worker can finalize a completed TikTok publication from a saved public ID or a private SELF_ONLY completion. Public posts awaiting a record ID still require polling. A handoff to a creator does not establish publication.
 
 Local verification passed 413 provider tests, five worker unit tests with one skip, 61 worker integration tests against disposable PostgreSQL, type checks for both packages, lint and the Workers boundary check. The tests use simulated provider responses. Live access and delivery remain unverified.
+
+### YouTube confirmation and Python delivery reports · 2026-12-13
+
+At `7f076453`, the worker checks the saved YouTube video ID against the selected post, connection and channel. Expired leases resume outstanding thumbnail work. A missing cover, disconnected account or exhausted retry cannot erase a confirmed video. An upload session or thumbnail flag alone cannot establish publication. Older receipts without identity bindings still require reconciliation at exhaustion. The provider fixture interrupted the first run after saving the video, observed one thumbnail request on restart and no HTTP requests on a subsequent replay. Local verification passed 416 provider tests, 72 worker database tests, five worker unit tests with one skip, both package type checks and the Workers boundary.
+
+At `fc6c55bf`, the [Python delivery helper](../../packages/python-sdk/README.md#follow-a-scheduled-delivery) matches the selected revision, target and provider ID to seven-day insights. Both externally installed SDKs exercised separate author, approver and reader credentials, submission replay, stale approval rejection, one captured delivery run twice, and synthetic metrics including zero and unavailable values. The Python verification command checks that the approval scenario actually ran. Local results include 12 installed Python tests, 107 HTTP integration tests on disposable PostgreSQL, 184 API unit tests and the installed JavaScript and TypeScript checks. Neither package was released. No live provider or production environment participated.
+
+### Workspace webhook delivery history and replay · 2026-12-13
+
+At `0a55cf5b`, enrolled workspaces can inspect accepted post and analytics completion events and delivery attempts through the [public API and SDKs](../../apps/docs/content/docs/getting-started/webhooks.mdx#inspect-and-replay-a-failed-delivery). Replay requires a separate write grant, a failed attempt and a matching active destination. The original message, workspace, event and source are checked before resend. No migration is required.
+
+The provider's example `atmpt_` ID reproduced two failures before the contract fix. The final run passed 109 HTTP integration cases against disposable PostgreSQL with simulated delivery requests. The installed Python and JS clients passed their reviewed-post checks. The JS package exposed 84 operations. Other checks passed 260 service integrations, 242 app tests and 286 browser tests with eight skips. The app built and all 58 docs pages passed link checks. Local merge rehearsals succeeded for 284, 285, 314, 315 and 320.
+
+Enrollment remains operator-managed. Verify live delivery and replay with an authorized test endpoint. An accepted replay still requires confirmation at the receiver. Endpoint changes can race the provider request and automatic retries may overlap it. See [failure handling](../workspace-webhooks.md#failure-handling) for recovery boundaries.
+
+### CLI and MCP webhook recovery · 2026-12-13
+
+Through `89d6ff48`, the [CLI](../../apps/docs/content/docs/cli/commands.mdx) and [MCP](../../apps/docs/content/docs/mcp/tools.mdx) share contract validation for paged events, attempts and confirmed replay. Default CLI login requests no webhook scopes. An isolated local issuer captured both optional scope sets and denied the challenge before opening a browser. Hosted MCP checks rejected a changed workspace, revoked token, missing confirmation and insufficient scopes. The built stdio executable advertised all three operations and retrieved a cursor from a loopback API with one authenticated request.
+
+Local checks passed 45 shared client, 98 CLI, 19 MCP, 243 app and 108 API integration tests, four type checks, the Workers boundary check and the app, MCP and 58-page docs builds. The channel branches share the same command input helper. Merge rehearsals against all five dependent branches passed. Hosted OAuth, live endpoint delivery and production deployment remain unverified.
+
+### Pinterest and Instagram recovery · 2026-12-13
+
+A worker interruption after saving provider progress but before committing its execution outcome reproduced two incorrect failures at exhaustion. Pinterest now saves a confirmed Pin ID with the post, connection, board and section for both image and video creates. A matching receipt restores the permalink. Instagram still attempts its permalink lookup during normal recovery. At exhaustion a confirmed media ID bound to the post, connection and profile can finish the target without a permalink. An unknown create still requires reconciliation.
+
+Verification passed 419 provider tests, five worker unit tests with one skip and 74 disposable PostgreSQL worker cases. The interrupted jobs each emitted one completion and did not repeat the provider create. Both package type checks and the Workers boundary check passed. Provider calls used fixtures.

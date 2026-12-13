@@ -7,6 +7,7 @@ import { registerMediaTools } from "./tools/media.ts";
 import { registerPostTools } from "./tools/posts.ts";
 import { registerSetupTools } from "./tools/setup.ts";
 import { registerStatsTools } from "./tools/stats.ts";
+import { registerWebhookTools } from "./tools/webhooks.ts";
 
 export function createServer(apiUrl: string, apiKey: string) {
   const server = new McpServer({
@@ -29,4 +30,5 @@ export function registerDeluluTools(server: McpServer, client: ClientSource) {
   registerStatsTools(server, client);
   registerSetupTools(server, client);
   registerMediaTools(server, client);
+  registerWebhookTools(server, client);
 }

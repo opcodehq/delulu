@@ -24,6 +24,7 @@ import {
   validUploadSession,
   validVideoId,
   type YouTubeBinding,
+  youtubePublication,
 } from "./checkpoint";
 import { MAX_FILE_SIZE, PROVIDER } from "./constants";
 
@@ -77,7 +78,7 @@ const nextOffset = async (response: Response, limit: number) => {
 /** Persist the session before sending bytes, then probe it on every restart. */
 async function uploadVideo(
   ctx: PublishContext,
-  videoUrl: string,
+  video: { url: string; thumbnailBucketUrl?: string | null },
   identity: YouTubeBinding,
   accessToken: string,
   persist: NonNullable<PublishContext["persistProviderState"]>
@@ -100,6 +101,7 @@ async function uploadVideo(
       );
     }
   }
+  const videoUrl = video.url;
   const source = await inspectMedia(videoUrl);
   if (source.size > MAX_FILE_SIZE) {
     throw invalidMedia(PROVIDER, "Video exceeds YouTube file limit");
@@ -233,6 +235,7 @@ async function uploadVideo(
   const confirmed = {
     ...progress,
     youtubeVideoId: receipt.id,
+    youtubeThumbnailComplete: !video.thumbnailBucketUrl,
     youtubeBinding: identity,
   };
   await persist(confirmed);
@@ -289,12 +292,7 @@ export const youtubePublisher: PlatformPublisher = {
         channelId: profile.profileId,
       };
       let state = { ...ctx.providerState };
-      if (
-        ("youtubeVideoId" in state ||
-          "youtubeUploadUrl" in state ||
-          "youtubeBinding" in state) &&
-        !canResumeYouTube(state, identity)
-      ) {
+      if (Object.keys(state).length && !canResumeYouTube(state, identity)) {
         return yield* ambiguousPublish(PROVIDER);
       }
       const persist = ctx.persistProviderState;
@@ -307,7 +305,10 @@ export const youtubePublisher: PlatformPublisher = {
           "YouTube requires a video and durable upload progress"
         );
       }
-      const videoUrl = video.url;
+      const source = {
+        url: video.url,
+        thumbnailBucketUrl: video.thumbnailBucketUrl,
+      };
       const credentials = profile.refreshToken
         ? authorize(profile.refreshToken, profile.profileId)
         : Effect.fail(profileNotFound(PROVIDER));
@@ -344,15 +345,15 @@ export const youtubePublisher: PlatformPublisher = {
         );
         verifiedToken = verified;
         const confirmed = yield* Effect.tryPromise({
-          try: () => uploadVideo(ctx, videoUrl, identity, verified, persist),
+          try: () => uploadVideo(ctx, source, identity, verified, persist),
           catch: (error) => fromUnknownHttp(PROVIDER, error),
         });
         state = confirmed;
         videoId = confirmed.youtubeVideoId;
       }
 
-      const thumbnailUrl = video.thumbnailBucketUrl;
-      if (thumbnailUrl && !state.youtubeThumbnailComplete) {
+      const thumbnailUrl = source.thumbnailBucketUrl;
+      if (thumbnailUrl && state.youtubeThumbnailComplete !== true) {
         const result = yield* (
           verifiedToken ? Effect.succeed(verifiedToken) : credentials
         ).pipe(
@@ -375,8 +376,7 @@ export const youtubePublisher: PlatformPublisher = {
         });
       }
       return {
-        platformPostId: videoId,
-        platformPostUrl: `https://www.youtube.com/watch?v=${videoId}`,
+        ...youtubePublication(videoId),
         platformId: ctx.socialProviderId,
         postId: ctx.content.postId,
         postedAt: new Date(),

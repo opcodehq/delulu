@@ -79,4 +79,5 @@ export * from "./wordpress-http";
 export * from "./workspace-access";
 export * from "./workspace-billing";
 export * from "./workspace-files";
+export * from "./workspace-webhook-log";
 export * from "./workspace-webhooks";
