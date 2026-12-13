@@ -240,6 +240,54 @@ it("resumes interrupted inspection and recovers an exact completed receipt witho
     ],
     nextCursor: null,
   });
+  expect((await call("ad-sets", remove, "stranger")).status).toBe(403);
+  expect((await call("ad-sets", query)).status).toBe(400);
+  send.mockResolvedValueOnce(Response.json(account)).mockResolvedValueOnce(
+    Response.json({
+      data: [
+        {
+          id: "44",
+          campaign_id: "22",
+          account_id: "42",
+          name: "Launch",
+          status: "ACTIVE",
+          effective_status: "CAMPAIGN_PAUSED",
+          daily_budget: "0",
+          lifetime_budget: "12345678901234567890",
+          billing_event: "IMPRESSIONS",
+          optimization_goal: "REACH",
+          targeting: {
+            geo_locations: { countries: ["US"] },
+            publisher_platforms: ["instagram"],
+            custom_audiences: [{ id: "sensitive" }],
+          },
+        },
+      ],
+    })
+  );
+  const sets = await call("ad-sets", remove);
+  expect(sets.headers.get("cache-control")).toBe("no-store");
+  expect(await sets.json()).toEqual({
+    accountId: "act_42",
+    currency: "USD",
+    fetchedAt: expect.any(String),
+    nextCursor: null,
+    adSets: [
+      {
+        id: "44",
+        campaignId: "22",
+        name: "Launch",
+        status: "ACTIVE",
+        effectiveStatus: "CAMPAIGN_PAUSED",
+        dailyBudgetMinor: "0",
+        lifetimeBudgetMinor: "12345678901234567890",
+        billingEvent: "IMPRESSIONS",
+        optimizationGoal: "REACH",
+        countries: ["US"],
+        publisherPlatforms: ["instagram"],
+      },
+    ],
+  });
   expect((await call("creatives", query)).status).toBe(400);
   send.mockResolvedValueOnce(Response.json(account)).mockResolvedValueOnce(
     Response.json({
@@ -281,7 +329,8 @@ it("resumes interrupted inspection and recovers an exact completed receipt witho
     nextCursor: null,
   });
   expect((await call("report", query)).status).toBe(403);
-  expect(send).toHaveBeenCalledTimes(10);
+  expect((await call("ad-sets", remove)).status).toBe(403);
+  expect(send).toHaveBeenCalledTimes(12);
 });
 it("keeps uncertain issuance terminal after the claim window closes", async () => {
   const { attempt, state } = await start();

@@ -70,6 +70,42 @@ const campaignReadback = Schema.Struct({
   special_ad_categories: Schema.Array(Schema.String),
   special_ad_category_country: Schema.optional(Schema.Array(Schema.String)),
 });
+const optionalText = Schema.optional(Schema.NullOr(Schema.String));
+const adSetPage = Schema.Struct({
+  data: Schema.Array(
+    Schema.Struct({
+      account_id: digits,
+      campaign_id: digits,
+      id: digits,
+      name: optionalText,
+      status: Schema.NonEmptyString,
+      effective_status: Schema.NonEmptyString,
+      daily_budget: Schema.optional(Schema.NullOr(AdvertisingCount)),
+      lifetime_budget: Schema.optional(Schema.NullOr(AdvertisingCount)),
+      optimization_goal: optionalText,
+      billing_event: optionalText,
+      targeting: Schema.optional(
+        Schema.NullOr(
+          Schema.Struct({
+            geo_locations: Schema.optional(
+              Schema.Struct({
+                countries: Schema.optional(
+                  Schema.Array(
+                    Schema.String.check(Schema.isPattern(/^[A-Z]{2}$/))
+                  )
+                ),
+              })
+            ),
+            publisher_platforms: Schema.optional(
+              Schema.Array(Schema.NonEmptyString)
+            ),
+          })
+        )
+      ),
+    })
+  ).check(Schema.isMaxLength(25)),
+  paging,
+});
 const creativePage = Schema.Struct({
   data: Schema.Array(
     Schema.Struct({
@@ -374,6 +410,21 @@ export const metaAccounts = Effect.fnUntraced(function* (
         return yield* metaError("invalid");
       }
       return { accounts, next };
+    }),
+    adSets: Effect.fnUntraced(function* (accountId: string, after?: string) {
+      if (!Schema.is(MetaAccountId)(accountId)) {
+        return yield* metaError("invalid");
+      }
+      return yield* read(
+        accountId + "/adsets",
+        {
+          fields:
+            "account_id,campaign_id,id,name,status,effective_status,daily_budget,lifetime_budget,optimization_goal,billing_event,targeting",
+          limit: "25",
+          ...(after ? { after } : {}),
+        },
+        adSetPage
+      );
     }),
     creatives: Effect.fnUntraced(function* (accountId: string, after?: string) {
       if (!Schema.is(MetaAccountId)(accountId)) {

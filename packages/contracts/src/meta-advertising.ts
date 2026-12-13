@@ -205,9 +205,30 @@ export const MetaCampaignHistory = Schema.Struct({
   ).check(Schema.isMaxLength(25)),
   nextCursor: Schema.NullOr(MetaCampaignKey.fields.revision),
 });
-export const MetaCreativeRequest = Schema.Struct({
+export const MetaInventoryRequest = Schema.Struct({
   ...MetaDisconnect.fields,
   cursor: Schema.optional(cursor),
+});
+export const MetaAdSetPage = Schema.Struct({
+  accountId: MetaAccountId,
+  currency: MetaCampaignDraft.fields.currency,
+  fetchedAt: Schema.NonEmptyString,
+  nextCursor: Schema.NullOr(cursor),
+  adSets: Schema.Array(
+    Schema.Struct({
+      id: Schema.NonEmptyString,
+      campaignId: Schema.NonEmptyString,
+      name: Schema.NullOr(Schema.String),
+      status: Schema.NonEmptyString,
+      effectiveStatus: Schema.NonEmptyString,
+      dailyBudgetMinor: Schema.NullOr(AdvertisingCount),
+      lifetimeBudgetMinor: Schema.NullOr(AdvertisingCount),
+      optimizationGoal: Schema.NullOr(Schema.String),
+      billingEvent: Schema.NullOr(Schema.String),
+      countries: Schema.NullOr(Schema.Array(Schema.NonEmptyString)),
+      publisherPlatforms: Schema.NullOr(Schema.Array(Schema.NonEmptyString)),
+    })
+  ).check(Schema.isMaxLength(25)),
 });
 export const MetaCreativePage = Schema.Struct({
   accountId: MetaAccountId,
@@ -327,9 +348,14 @@ export const MetaAdsGroup = HttpApiGroup.make("metaAds")
       payload: MetaCampaignDraft,
       success: MetaCampaignPreview,
     }),
+    HttpApiEndpoint.post("adSets", "/ad-sets", {
+      ...common,
+      payload: MetaInventoryRequest,
+      success: MetaAdSetPage,
+    }),
     HttpApiEndpoint.post("creatives", "/creatives", {
       ...common,
-      payload: MetaCreativeRequest,
+      payload: MetaInventoryRequest,
       success: MetaCreativePage,
     }),
     HttpApiEndpoint.post("report", "/report", {

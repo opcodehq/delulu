@@ -1,4 +1,5 @@
 import {
+  type MetaAdSetPage,
   type MetaBudgetAudit,
   type MetaBudgetReview,
   MetaCampaignDraft,
@@ -36,6 +37,7 @@ export type MetaDelivery = typeof MetaCampaignState.Type;
 export type MetaSelection = typeof MetaReceipt.Type;
 export type MetaAccountsPage = typeof MetaPage.Type;
 export type LinkedMetaPage = typeof MetaLinkedPage.Type;
+export type MetaAdSetInventory = typeof MetaAdSetPage.Type;
 export type MetaCreativeLibrary = typeof MetaCreativePage.Type;
 export type MetaAdReport = typeof MetaReportPage.Type;
 export type MetaAuthorization = typeof MetaStatus.Type;

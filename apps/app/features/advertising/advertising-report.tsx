@@ -3,6 +3,7 @@ import {
   type GoogleAdInventory,
   type GoogleAdMetrics,
   type MetaAdReport,
+  type MetaAdSetInventory,
   type MetaCreativeLibrary,
   runEffect,
 } from "@delulu/client";
@@ -23,6 +24,7 @@ const labels = {
   account: "Account",
   campaign: "Campaign",
   adset: "Ad set",
+  adSets: "Ad set settings",
   adGroup: "Ad group",
   ad: "Ad",
   creatives: "Creative library",
@@ -42,6 +44,45 @@ function lastWeek(timeZone: string) {
   }
 }
 
+function AdSetSettings({ inventory }: { inventory: MetaAdSetInventory }) {
+  return (
+    <>
+      <p className="text-muted-foreground text-sm">
+        Budgets in {inventory.currency} minor units · Retrieved{" "}
+        {new Date(inventory.fetchedAt).toLocaleString()}
+      </p>
+      {!inventory.adSets.length && <p>Meta returned no ad sets.</p>}
+      {inventory.adSets.map((item) => (
+        <article className="space-y-2 border-t pt-3" key={item.id}>
+          <h3 className="break-words font-medium">
+            {item.name || "Ad set"} · {item.id}
+          </h3>
+          <p className="text-sm">Campaign {item.campaignId}</p>
+          <dl className="grid grid-cols-2 gap-3 text-sm">
+            {[
+              ["Configured status", item.status],
+              ["Effective status", item.effectiveStatus],
+              ["Daily budget", item.dailyBudgetMinor],
+              ["Lifetime budget", item.lifetimeBudgetMinor],
+              ["Optimization goal", item.optimizationGoal],
+              ["Billing event", item.billingEvent],
+              ["Included countries", item.countries?.join(", ")],
+              ["Publisher platforms", item.publisherPlatforms?.join(", ")],
+            ].map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd className="break-words font-medium tabular-nums">
+                  {value || "Unavailable"}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </article>
+      ))}
+    </>
+  );
+}
+
 export function AdvertisingReport({
   account,
   connection,
@@ -54,21 +95,31 @@ export function AdvertisingReport({
   const [range, setRange] = useState(() => lastWeek(account.timeZone));
   const [level, setLevel] = useState<keyof typeof labels>("account");
   const [result, setResult] = useState<
-    MetaAdReport | MetaCreativeLibrary | GoogleAdMetrics | GoogleAdInventory
+    | MetaAdSetInventory
+    | MetaAdReport
+    | MetaCreativeLibrary
+    | GoogleAdMetrics
+    | GoogleAdInventory
   >();
   const [offset, setOffset] = useState(0);
   const page = result && "rows" in result ? result : undefined;
-  const library = result && !("rows" in result) ? result : undefined;
+  const sets = result && "adSets" in result ? result : undefined;
+  const library =
+    result && ("creatives" in result || "assets" in result)
+      ? result
+      : undefined;
   const creatives =
     library && ("assets" in library ? library.assets : library.creatives);
   const currency =
     page && ("account" in page ? page.account.currency : page.currency);
   const total = page?.rows.length ?? creatives?.length ?? 0;
   const pageSize = 25;
-  const excluded = connection.provider === "Meta" ? "adGroup" : "adset";
+  const excluded =
+    connection.provider === "Meta" ? ["adGroup"] : ["adset", "adSets"];
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const valid =
+    level === "adSets" ||
     level === "creatives" ||
     (range.since && range.until && range.since <= range.until);
   function clear() {
@@ -90,6 +141,20 @@ export function AdvertisingReport({
       };
       if (connection.provider === "Meta" && level !== "adGroup") {
         const payload = { ...selection, accountId: account.id };
+        if (level === "adSets") {
+          const inventory = await runEffect(
+            connection.client.adSets({ params, payload })
+          );
+          if (
+            inventory.accountId !== account.id ||
+            inventory.currency !== account.currency
+          ) {
+            setFailed(true);
+            return;
+          }
+          setResult(inventory);
+          return;
+        }
         setResult(
           level === "creatives"
             ? await runEffect(connection.client.creatives({ params, payload }))
@@ -100,7 +165,11 @@ export function AdvertisingReport({
                 })
               )
         );
-      } else if (connection.provider === "Google Ads" && level !== "adset") {
+      } else if (
+        connection.provider === "Google Ads" &&
+        level !== "adset" &&
+        level !== "adSets"
+      ) {
         const payload = { ...selection, customerId: account.id };
         setResult(
           level === "creatives"
@@ -127,7 +196,7 @@ export function AdvertisingReport({
       <Select
         disabled={busy}
         onValueChange={(value) => {
-          if (value !== excluded && Object.hasOwn(labels, value)) {
+          if (!excluded.includes(value) && Object.hasOwn(labels, value)) {
             clear();
             setLevel(value as keyof typeof labels);
           }
@@ -139,7 +208,7 @@ export function AdvertisingReport({
         </SelectTrigger>
         <SelectContent>
           {Object.entries(labels)
-            .filter(([key]) => key !== excluded)
+            .filter(([key]) => !excluded.includes(key))
             .map(([key, label]) => (
               <SelectItem key={key} value={key}>
                 {label}
@@ -147,7 +216,12 @@ export function AdvertisingReport({
             ))}
         </SelectContent>
       </Select>
-      {level === "creatives" ? (
+      {level === "adSets" ? (
+        <p className="text-muted-foreground text-sm">
+          Current delivery settings. Countries and platforms show only part of
+          the targeting rules.
+        </p>
+      ) : level === "creatives" ? (
         <p className="text-muted-foreground text-sm">
           Current creative inventory for this ad account.
         </p>
@@ -189,16 +263,18 @@ export function AdvertisingReport({
       >
         {busy
           ? "Loading…"
-          : level === "creatives"
-            ? "Load creatives"
-            : "Run report"}
+          : level === "adSets"
+            ? "Load ad sets"
+            : level === "creatives"
+              ? "Load creatives"
+              : "Run report"}
       </Button>
       {failed && (
         <p role="alert">
-          Couldn’t load the report. Check the dates and refresh the account
-          list.
+          Couldn’t load the report. Refresh the account list and try again.
         </p>
       )}
+      {sets && <AdSetSettings inventory={sets} />}
       {page && (
         <>
           <p className="text-muted-foreground text-sm">
