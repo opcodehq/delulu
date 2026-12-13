@@ -3,6 +3,7 @@ import type { DeluluApiClient } from "./api-client.js";
 export type ToolScope =
   | "accounts:read"
   | "accounts:write"
+  | "reviews:read"
   | "posts:read"
   | "posts:write"
   | "media:write"

@@ -121,6 +121,29 @@ the same workspace, key, media IDs, ordered targets and content. An identical
 request returns the existing post. Changing the request under the same key
 causes a conflict. Without a key each call can create another post.
 
+### `submit_post_for_review`
+
+Use this tool when a reviewer must approve delivery. The caller needs `accounts:read` to resolve the targets and `posts:write` to submit. It accepts the content and provider options from `create_post`. Supply at least one connection ID, a unique idempotency key and an explicit delivery intent. Omit the legacy `status` field.
+
+- For `schedule`, include `scheduledAt` in Unix seconds.
+- For `publish_now`, omit `scheduledAt`. Approval can start delivery immediately.
+
+```json
+{
+  "idempotencyKey": "launch-review-01",
+  "socialProviderIds": ["connection_bbbbbbbbbbbb"],
+  "content": [{ "order": 0, "name": "Post", "text": "Release notes" }],
+  "intent": "schedule",
+  "scheduledAt": 2000000000
+}
+```
+
+Save the returned post ID, `selectedRevisionId` and target IDs. If you lose the response, repeat the identical request with the same key. Switching to `create_post` can bypass the intended review workflow.
+
+### `get_post_review`
+
+Pass `postId` and optionally `workspaceId` with `reviews:read`. The result is null when there is no review. Compare `revisionId` with your saved revision before interpreting `pending`, `approved` or `rejected`. Reviewers decide separately. After approval, use `get_post` to check each target for a delivery receipt.
+
 ### `update_post`
 
 | Field | Type | Required |

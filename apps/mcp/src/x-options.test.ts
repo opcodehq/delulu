@@ -87,6 +87,62 @@ const connectTools = async (client: DeluluApiClient) => {
   return mcp;
 };
 
+it("requires a complete, repeatable delivery plan when submitting for review", async () => {
+  const { client, create } = fakeApi();
+  const tools = await connectTools(client);
+  const submit = (args: Record<string, unknown>) =>
+    tools.callTool({
+      name: "submit_post_for_review",
+      arguments: {
+        workspaceId,
+        socialProviderIds: [x.id],
+        content: [{ order: 0, name: "Post", text: "Review me" }],
+        idempotencyKey: "review-1",
+        intent: "schedule",
+        ...args,
+      },
+    });
+  try {
+    for (const args of [
+      {},
+      { intent: "draft" },
+      { intent: "publish_now", scheduledAt: 2_000_000_000 },
+      { intent: "publish_now", socialProviderIds: [] },
+      { intent: "publish_now", idempotencyKey: "" },
+    ]) {
+      expect((await submit(args)).isError).toBe(true);
+    }
+    expect(create).not.toHaveBeenCalled();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect((await submit({ scheduledAt: 2_000_000_000 })).isError).not.toBe(
+        true
+      );
+    }
+    expect(create.mock.calls[0]).toEqual(create.mock.calls[1]);
+    expect(create.mock.calls[0]?.[0]).toMatchObject({
+      payload: {
+        externalSubmissionId: "review-1",
+        submitForReview: true,
+        intent: "schedule",
+        targets: [{ scheduledAt: "2033-05-18T03:33:20.000Z" }],
+      },
+    });
+    expect(
+      (await submit({ intent: "publish_now", idempotencyKey: "review-2" }))
+        .isError
+    ).not.toBe(true);
+    expect(create.mock.calls[2]?.[0]).toMatchObject({
+      payload: {
+        submitForReview: true,
+        intent: "publish_now",
+        targets: [{ scheduledAt: null }],
+      },
+    });
+  } finally {
+    await tools.close();
+  }
+});
+
 it("sends the same keyed post on reconnect and keeps different workspaces independent", async () => {
   const { client, create } = fakeApi();
   const args = {

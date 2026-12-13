@@ -511,3 +511,9 @@ Before implementation, the API rejected Bluesky and the dashboard omitted the in
 [Farcaster reports](../features/farcaster-analytics.md) count lifetime interactions by delivery day for up to 25 workspace casts in each completed UTC period. The dashboard, CLI, MCP and analytics API share the report. Refresh verifies signer approval and cast ownership. Missing counters and incomplete days remain unavailable.
 
 The API originally rejected Farcaster. The new PostgreSQL test covers both periods, delivery deletion and revoked access. Local checks passed 198 API, 291 service, 474 connection, 244 app, 19 MCP and 99 CLI tests, 261 service and 111 API integration tests on disposable PostgreSQL, and 26 desktop and mobile analytics browser checks. Evidence is in `.context/cast-report-*.log`. Live account access, counts and costs still need verification.
+
+### MCP review submissions · 2026-12-13
+
+The [MCP publishing tools](../../apps/docs/content/docs/mcp/tools.mdx) now include `submit_post_for_review` and `get_post_review`. Submission requires a delivery intent, targets and an idempotency key. Review status requires a separate read grant. Approval remains a separate decision.
+
+Before implementation, both tools were missing. The local hosted handler sent identical review payloads after a lost response and rejected unauthorized calls. In-memory transport tests covered incomplete schedules and delivery upon approval. All 20 MCP and 245 app tests passed, along with both type checks, the compiled MCP build, the connection boundary and links across 58 generated docs pages. Evidence is in `.context/mcp-review-*.log`. Deployed OAuth and real publication remain unverified.

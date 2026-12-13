@@ -274,8 +274,55 @@ it.each([
   ]);
 });
 
+it("requires review access even when the caller can read and write posts", async () => {
+  let scopes = ["posts:read", "posts:write"];
+  const requests: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (path === "/oauth/introspect") {
+        return Response.json({
+          active: true,
+          sub: "user",
+          aud: audience,
+          scopes,
+          workspaceId: "workspace_a",
+        });
+      }
+      requests.push(request.method + " " + path);
+      return Response.json({
+        id: "review_a",
+        revisionId: "revision_a",
+        postId: "post_a",
+        status: "pending",
+        contentFingerprint: "digest",
+        submittedByMemberId: "member_a",
+        resolvedByMemberId: null,
+        resolvedAt: null,
+      });
+    })
+  );
+  const read = (workspaceId?: string) =>
+    call("user", workspaceId, undefined, {
+      name: "get_post_review",
+      arguments: { postId: "post_a" },
+    });
+  expect((await read()).body).toContain('"isError":true');
+  scopes = ["reviews:read"];
+  expect((await read("workspace_b")).body).toContain('"isError":true');
+  expect((await read()).body).toContain("revision_a");
+  scopes = [];
+  expect((await read()).body).toContain('"isError":true');
+  expect(requests).toEqual([
+    "GET /v1/workspaces/workspace_a/reviews/posts/post_a",
+  ]);
+});
+
 it("replays a keyed create across hosted requests with the same grant and a later-page account", async () => {
   const writes: {
+    submitForReview?: boolean;
     externalSubmissionId?: string;
     groups: { id: string }[];
     targets: { connectionId: string; groupId: string }[];
@@ -325,7 +372,7 @@ it("replays a keyed create across hosted requests with the same grant and a late
       if (url.pathname === root + "/posts" && req.method === "POST") {
         const payload = (await req.json()) as (typeof writes)[number];
         writes.push(payload);
-        if (writes.length === 1) {
+        if (writes.length === 1 || writes.length === 5) {
           return new Response("{", {
             headers: { "content-type": "application/json" },
           });
@@ -334,7 +381,7 @@ it("replays a keyed create across hosted requests with the same grant and a late
           ...payload,
           id: "post_aaaaaaaaaaaa",
           workspaceId,
-          status: "draft",
+          status: payload.submitForReview ? "pending_review" : "draft",
           targets: [],
           externalSubmissionId: payload.externalSubmissionId ?? null,
           createdAt: "2031-01-01T00:00:00Z",
@@ -377,6 +424,31 @@ it("replays a keyed create across hosted requests with the same grant and a late
     arguments: { limit: 1, offset: 1 },
   });
   expect(page.body).toContain(account);
+  const submit = (token: string) =>
+    call(token, workspaceId, undefined, {
+      name: "submit_post_for_review",
+      arguments: {
+        idempotencyKey: "review-1",
+        content: [{ order: 0, name: "Post", text: "Check me" }],
+        socialProviderIds: [account],
+        intent: "schedule",
+        scheduledAt: 2_000_000_000,
+      },
+    });
+  expect((await submit("read")).body).toContain("isError");
+  expect(writes).toHaveLength(4);
+  expect((await submit("write")).body).toContain("isError");
+  expect((await submit("write")).body).toContain("pending_review");
+  expect(writes).toHaveLength(6);
+  expect(writes[4]).toEqual(writes[5]);
+  expect(writes[5]).toMatchObject({
+    externalSubmissionId: "review-1",
+    submitForReview: true,
+    intent: "schedule",
+    targets: [
+      { connectionId: account, scheduledAt: "2033-05-18T03:33:20.000Z" },
+    ],
+  });
 });
 
 it("requires a current account setup grant for CMS discovery and configuration", async () => {

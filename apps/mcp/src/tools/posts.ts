@@ -186,52 +186,107 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
   );
 
   server.tool(
+    "get_post_review",
+    "Get the current review or null. Compare revisionId with the revision saved at submission.",
+    { postId: z.string().min(1), workspaceId: z.string().optional() },
+    async ({ postId, workspaceId }, extra) => {
+      const review = await resolveClient(
+        client,
+        extra,
+        "reviews:read"
+      ).getPostReview(postId, workspaceId);
+      return {
+        content: [{ type: "text" as const, text: JSON.stringify(review) }],
+      };
+    }
+  );
+
+  const createFields = {
+    idempotencyKey: z
+      .string()
+      .min(1)
+      .max(100)
+      .regex(submissionKey)
+      .optional()
+      .describe(
+        "Unique submission key within this workspace. Use the same key after a lost response."
+      ),
+    content,
+    socialProviderIds: z
+      .array(z.string())
+      .default([])
+      .describe("IDs of social accounts to post to"),
+    scheduledAt: z
+      .number()
+      .optional()
+      .describe("Unix timestamp for scheduling"),
+    privacyStatus: z
+      .enum(["PUBLIC", "PRIVATE", "UNLISTED"])
+      .optional()
+      .describe("Privacy setting"),
+    workspaceId: z.string().optional().describe("Workspace ID"),
+    intent: z
+      .enum(["draft", "schedule", "publish_now"])
+      .default("draft")
+      .describe("Explicit post delivery intent"),
+    story: z
+      .boolean()
+      .optional()
+      .describe(
+        "Story only on Facebook Pages or Instagram. Use one image or video with empty text. Facebook Stories are public."
+      ),
+    pinterest,
+    youtube,
+    blueskyCard,
+    blueskyReference,
+    blueskyLanguages,
+    x: xOptions,
+  };
+  server.tool(
+    "submit_post_for_review",
+    "Create a post that requires separate approval. Schedule with Unix seconds or use publish_now for delivery upon approval. Retry only with identical inputs.",
+    {
+      ...createFields,
+      idempotencyKey: createFields.idempotencyKey.unwrap(),
+      socialProviderIds: z.array(z.string().min(1)).min(1),
+      intent: z.enum(["schedule", "publish_now"]),
+      scheduledAt: z.number().int().positive().optional(),
+    },
+    async (params, extra) => {
+      if (
+        (params.intent === "schedule") !==
+        (params.scheduledAt !== undefined)
+      ) {
+        throw new Error(
+          "Provide scheduledAt only for a scheduled review and always include it when scheduling."
+        );
+      }
+      const created = await resolveClient(
+        client,
+        extra,
+        "posts:write"
+      ).createPost({
+        ...params,
+        status: params.intent === "schedule" ? "SCHEDULED" : "SAVED",
+        submitForReview: true,
+      });
+      return {
+        content: [
+          { type: "text" as const, text: JSON.stringify(created, null, 2) },
+        ],
+      };
+    }
+  );
+
+  server.tool(
     "create_post",
     "Create a new post. Supply a unique idempotencyKey and reuse it only for identical retries.",
     {
-      idempotencyKey: z
-        .string()
-        .min(1)
-        .max(100)
-        .regex(submissionKey)
-        .optional()
-        .describe(
-          "Unique submission key within this workspace. Use the same key after a lost response."
-        ),
-      content,
-      socialProviderIds: z
-        .array(z.string())
-        .default([])
-        .describe("IDs of social accounts to post to"),
+      ...createFields,
       status: z
         .enum(["SAVED", "SCHEDULED"])
         .default("SAVED")
         .describe("Post status"),
-      scheduledAt: z
-        .number()
-        .optional()
-        .describe("Unix timestamp for scheduling"),
-      privacyStatus: z
-        .enum(["PUBLIC", "PRIVATE", "UNLISTED"])
-        .optional()
-        .describe("Privacy setting"),
-      workspaceId: z.string().optional().describe("Workspace ID"),
-      intent: z
-        .enum(["draft", "schedule", "publish_now"])
-        .default("draft")
-        .describe("Explicit post delivery intent"),
-      story: z
-        .boolean()
-        .optional()
-        .describe(
-          "Story only on Facebook Pages or Instagram. Use one image or video with empty text. Facebook Stories are public."
-        ),
-      pinterest,
-      youtube,
-      blueskyCard,
-      blueskyReference,
-      blueskyLanguages,
-      x: xOptions,
     },
     async (params, extra) => {
       const resolved = resolveClient(client, extra, "posts:write");
