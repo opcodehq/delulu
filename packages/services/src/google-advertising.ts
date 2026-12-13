@@ -1,4 +1,9 @@
 export {
+  activateGoogleSearch,
+  pauseGoogleSearch,
+  reconcileGoogleChange,
+} from "./google-ads-changes";
+export {
   acceptGoogleAdsCode,
   cancelGoogleAds,
   googleAdsStatus,

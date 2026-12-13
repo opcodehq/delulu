@@ -495,3 +495,164 @@ test("checks exact Search terms and manager identity, then recovers a lost respo
   );
   expect(creates).toBe(1);
 });
+
+test("separates approval from activation, recovers an uncertain activation and pauses", async ({
+  page,
+}) => {
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const selection = { customerId: "22", grantId };
+  const key = { ...selection, revision: "d".repeat(64) };
+  const terms = { ...key, campaignId: "88", budgetId: "99" };
+  const confirmedAt = "2096-03-30T00:00:00Z";
+  const draft = {
+    ...selection,
+    currency: "USD",
+    name: "Campaign",
+    totalBudgetMicros: "120000001",
+    start: "2096-04-01",
+    end: "2096-04-07",
+    locationIds: ["2840"],
+    languageIds: ["1000"],
+    politicalAdvertising: "DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING",
+  };
+  const spend = {
+    ...terms,
+    currency: draft.currency,
+    totalBudgetMicros: draft.totalBudgetMicros,
+  };
+  const base = api + "campaigns/search/";
+  let mismatch = true;
+  let approvalId = "";
+  let activations = 0;
+  const paused = { ...terms, phase: "paused", confirmedAt };
+  await page.route(api + "linked", (request) =>
+    request.fulfill({
+      json: {
+        accounts: [
+          { ...account, grantId, refreshExpiresAt: null, access: "connected" },
+        ],
+        nextCursor: null,
+      },
+    })
+  );
+  await page.route(base + "history", (request) =>
+    request.fulfill({
+      json: {
+        entries: [
+          { name: draft.name, requestedAt: confirmedAt, state: paused },
+        ],
+        nextCursor: null,
+      },
+    })
+  );
+  await page.route(base + "spend/review", (request) => {
+    expect(request.request().postDataJSON()).toEqual(key);
+    return request.fulfill({
+      json: {
+        ...terms,
+        draft,
+        providerName: "DL-" + "b".repeat(32) + "-Campaign",
+        timeZone: "UTC",
+        loginCustomerId: mismatch ? "55" : "11",
+        testAccount: true,
+        latest: null,
+      },
+    });
+  });
+  const decision = {
+    ...spend,
+    approvedBy: "owner",
+    approvedAt: confirmedAt,
+    expiresAt: "2096-03-30T00:15:00Z",
+    usedAt: null,
+  };
+  await page.route(base + "spend/approve", (request) => {
+    const body = request.request().postDataJSON();
+    expect(body.approvalId).not.toBe(approvalId);
+    approvalId = body.approvalId;
+    expect(body).toEqual({ ...spend, approvalId, action: "APPROVE_SPEND" });
+    return request.fulfill({
+      json: {
+        ...decision,
+        approvalId,
+        status: "approved",
+        revokedAt: null,
+        revokedBy: null,
+      },
+    });
+  });
+  await page.route(base + "spend/revoke", (request) => {
+    expect(request.request().postDataJSON()).toEqual({
+      ...key,
+      approvalId,
+      action: "REVOKE_SPEND",
+    });
+    return request.fulfill({
+      json: {
+        ...decision,
+        approvalId,
+        status: "revoked",
+        revokedBy: "owner",
+        revokedAt: confirmedAt,
+      },
+    });
+  });
+  await page.route(base + "activate", (request) => {
+    activations++;
+    expect(request.request().postDataJSON()).toEqual({
+      ...spend,
+      approvalId,
+      action: "ACTIVATE",
+    });
+    return request.fulfill({
+      json: { ...terms, phase: "activation_uncertain", changeId: approvalId },
+    });
+  });
+  await page.route(base + "change/reconcile", (request) => {
+    expect(request.request().postDataJSON()).toEqual({
+      ...key,
+      campaignId: "88",
+      changeId: approvalId,
+    });
+    return request.fulfill({
+      json: { ...terms, phase: "enabled", confirmedAt },
+    });
+  });
+  await page.route(base + "pause", (request) => {
+    expect(request.request().postDataJSON()).toEqual({
+      ...key,
+      campaignId: "88",
+      changeId: expect.any(String),
+      action: "PAUSE",
+    });
+    return request.fulfill({ json: paused });
+  });
+  await page.goto(callback);
+  await button("Review saved accounts").click();
+  await page.getByText("Preview a Search campaign").click();
+  await button("View submitted campaigns").click();
+  await button("Review spend").click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Couldn’t verify this decision"
+  );
+  await expect(button("Approve total spend")).toHaveCount(0);
+  mismatch = false;
+  await button("Review spend").click();
+  await expect(page.getByText("USD 120.000001 total")).toBeVisible();
+  await expect(button("Activate campaign")).toHaveCount(0);
+  await button("Approve total spend").click();
+  await button("Revoke approval").click();
+  await expect(page.getByText("Previous approval revoked.")).toBeVisible();
+  await button("Approve total spend").click();
+  await expect(button("Activate campaign")).toBeVisible();
+  expect(activations).toBe(0);
+  await button("Activate campaign").click();
+  await expect(page.getByText("Activation unconfirmed")).toBeVisible();
+  await expect(button("Activate campaign")).toHaveCount(0);
+  await button("Check status at Google").click();
+  await expect(page.getByText("Campaign 88 confirmed enabled")).toBeVisible();
+  await button("Pause campaign").click();
+  await expect(page.getByText("Campaign 88 confirmed paused")).toBeVisible();
+  expect(activations).toBe(1);
+});

@@ -7,6 +7,7 @@ import {
 } from "@delulu/client";
 import { Button } from "@delulu/design-system/components/ui/button";
 import { useState } from "react";
+import { GoogleSearchControls } from "./google-search-controls";
 import type { SavedAccount } from "./linked-accounts";
 
 export function campaignMessage(state: SearchState) {
@@ -19,6 +20,22 @@ export function campaignMessage(state: SearchState) {
         new Date(state.confirmedAt).toLocaleString() +
         "."
       );
+    case "enabled":
+      return (
+        "Campaign " +
+        state.campaignId +
+        " confirmed enabled on " +
+        new Date(state.confirmedAt).toLocaleString() +
+        "."
+      );
+    case "activating":
+      return "Activation in progress. Refresh submitted campaigns to check again.";
+    case "pausing":
+      return "Pause in progress. Refresh submitted campaigns to check again.";
+    case "activation_uncertain":
+      return "Activation unconfirmed. This campaign may be running.";
+    case "pause_uncertain":
+      return "Pause unconfirmed. This campaign may still be running.";
     case "creating":
       return "Creation in progress. Refresh submitted campaigns to check again.";
     case "uncertain":
@@ -69,16 +86,14 @@ export function GoogleSearchHistory({
       setBusy(false);
     }
   }
-  async function reconcile(revision: string) {
+  async function change(revision: string, run: () => Promise<SearchState>) {
     if (!page || busy) {
       return;
     }
     setBusy(true);
     setError("");
     try {
-      const state = await runEffect(
-        client.reconcileSearch({ params, payload: { ...selection, revision } })
-      );
+      const state = await run();
       if (!matches(state) || state.revision !== revision) {
         throw new Error("Unexpected campaign");
       }
@@ -94,8 +109,9 @@ export function GoogleSearchHistory({
         );
       }
     } catch {
+      setPage(undefined);
       setError(
-        "Couldn’t verify this campaign. No new creation request was sent."
+        "Couldn’t confirm the campaign status. Review submitted campaigns before retrying."
       );
     } finally {
       setBusy(false);
@@ -127,11 +143,32 @@ export function GoogleSearchHistory({
                 <Button
                   className="min-h-11"
                   disabled={busy}
-                  onClick={() => reconcile(state.revision)}
+                  onClick={() =>
+                    change(state.revision, () =>
+                      runEffect(
+                        client.reconcileSearch({
+                          params,
+                          payload: { ...selection, revision: state.revision },
+                        })
+                      )
+                    )
+                  }
                   variant="outline"
                 >
                   Check Google
                 </Button>
+              )}
+              {"campaignId" in state && (
+                <GoogleSearchControls
+                  account={account}
+                  busy={busy}
+                  change={(run) => change(state.revision, run)}
+                  client={client}
+                  key={state.phase + state.campaignId + requestedAt}
+                  name={name}
+                  state={state}
+                  workspaceId={workspaceId}
+                />
               )}
             </li>
           ))}

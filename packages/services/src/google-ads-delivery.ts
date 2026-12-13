@@ -23,7 +23,7 @@ import {
   recheckAccount,
   type SavedAccount,
 } from "./google-ads-grants";
-import { confirmPausedSearch } from "./google-ads-reconciliation";
+import { confirmSearchConfiguration } from "./google-ads-reconciliation";
 import { grantBinding } from "./google-ads-store";
 export const previewGoogleSearch = Effect.fnUntraced(function* (
   input: AdvertisingSession,
@@ -66,9 +66,13 @@ interface RecordRow {
   campaignId: string | null;
   budgetId: string | null;
   confirmedAt: Date | null;
+  changeId: string | null;
 }
 const effectivePhase = (sql: SqlClient.SqlClient) =>
-  sql`CASE WHEN phase='creating' AND requested_at<=clock_timestamp()-interval '60 seconds' THEN 'uncertain' ELSE phase END AS phase`;
+  sql`CASE WHEN phase='creating' AND requested_at<=clock_timestamp()-interval '60 seconds' THEN 'uncertain'
+ WHEN phase='activating' AND changed_at<=clock_timestamp()-interval '60 seconds' THEN 'activation_uncertain'
+ WHEN phase='pausing' AND changed_at<=clock_timestamp()-interval '60 seconds' THEN 'pause_uncertain'
+ ELSE phase END AS phase`;
 export const loadDelivery = Effect.fnUntraced(function* (
   input: AdvertisingSession,
   key: Key,
@@ -77,7 +81,7 @@ export const loadDelivery = Effect.fnUntraced(function* (
   const account = yield* loadAccount(input, key, lock);
   const sql = yield* SqlClient.SqlClient;
   const [record] =
-    yield* sql<RecordRow>`SELECT draft, campaign_id,budget_id,confirmed_at,
+    yield* sql<RecordRow>`SELECT draft, campaign_id,budget_id,confirmed_at,change_id,
    previewed_by=${input.auth.userId} AND validated_at>clock_timestamp()-interval '15 minutes' AS fresh,
    ${effectivePhase(sql)}
    FROM google_ad_campaigns WHERE workspace_id=${input.workspaceId} AND grant_id=${key.grantId}
@@ -93,11 +97,17 @@ function state(
 ): State {
   const key = { customerId, grantId, revision };
   const { phase, campaignId, budgetId, confirmedAt } = record;
-  if (phase !== "paused") {
+  if (phase === "previewed" || phase === "creating" || phase === "uncertain") {
     return { ...key, phase };
   }
   if (!(campaignId && budgetId && confirmedAt)) {
     return { ...key, phase: "uncertain" };
+  }
+  if (phase !== "paused" && phase !== "enabled") {
+    if (!record.changeId) {
+      throw new Error("Missing Google campaign change ID");
+    }
+    return { ...key, phase, campaignId, budgetId, changeId: record.changeId };
   }
   return {
     ...key,
@@ -189,7 +199,7 @@ const deliver = Effect.fnUntraced(function* (
   }
   const result =
     recover || receipt
-      ? yield* confirmPausedSearch(credentials, plan, receipt).pipe(
+      ? yield* confirmSearchConfiguration(credentials, plan, receipt).pipe(
           Effect.option
         )
       : Option.none();
@@ -240,7 +250,7 @@ export const searchHistory = Effect.fnUntraced(function* (
           name: string;
         }
       >`
- SELECT revision,requested_at,draft->>'name' AS name,campaign_id,budget_id,confirmed_at,${effectivePhase(sql)}
+ SELECT revision,requested_at,draft->>'name' AS name,campaign_id,budget_id,confirmed_at,change_id,${effectivePhase(sql)}
  FROM google_ad_campaigns WHERE ${scope} ${before}
  ORDER BY requested_at DESC,revision DESC LIMIT 26`;
       return {

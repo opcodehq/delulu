@@ -61,20 +61,24 @@ CREATE TABLE google_ad_campaigns (
   previewed_by text NOT NULL,
   validated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   phase text NOT NULL DEFAULT 'previewed'
-    CHECK (phase IN ('previewed','creating','uncertain','paused')),
+    CHECK (phase IN ('previewed','creating','uncertain','paused','enabled','activating','pausing','activation_uncertain','pause_uncertain')),
   requested_by text,
   requested_at timestamptz,
   campaign_id text,
   budget_id text,
   confirmed_at timestamptz,
   recovered_by text,
+  change_id uuid,
+  changed_at timestamptz,
   PRIMARY KEY (workspace_id, revision),
   UNIQUE (workspace_id, customer_id, campaign_id),
   CHECK ((phase='previewed') = (requested_at IS NULL)),
   CHECK ((phase='previewed') = (requested_by IS NULL)),
   CHECK ((campaign_id IS NULL) = (budget_id IS NULL)),
-  CHECK (phase<>'paused' OR campaign_id IS NOT NULL),
-  CHECK ((phase='paused') = (confirmed_at IS NOT NULL))
+  CHECK (confirmed_at IS NULL OR campaign_id IS NOT NULL),
+  CHECK ((change_id IS NULL) = (changed_at IS NULL)),
+  CHECK (phase IN ('previewed','creating','uncertain','paused') OR change_id IS NOT NULL),
+  CHECK ((phase NOT IN ('previewed','creating','uncertain')) = (confirmed_at IS NOT NULL))
 );
 CREATE INDEX google_ad_campaign_history ON google_ad_campaigns
   (workspace_id, grant_id, customer_id, requested_at DESC, revision DESC)
@@ -95,12 +99,32 @@ CREATE TABLE google_ad_spend_approvals (
   approved_by text NOT NULL,
   approved_at timestamptz NOT NULL DEFAULT statement_timestamp(),
   expires_at timestamptz NOT NULL DEFAULT statement_timestamp() + interval '15 minutes',
+  used_at timestamptz,
   revoked_by text,
   revoked_at timestamptz,
   PRIMARY KEY (workspace_id,approval_id),
   FOREIGN KEY (workspace_id,revision) REFERENCES google_ad_campaigns(workspace_id,revision) ON DELETE CASCADE,
   CHECK (expires_at > approved_at),
+  CHECK (used_at IS NULL OR (revoked_at IS NULL AND used_at < expires_at)),
   CHECK ((revoked_by IS NULL) = (revoked_at IS NULL))
 );
 CREATE INDEX google_ad_approval_history ON google_ad_spend_approvals
   (workspace_id, revision, approved_at DESC, approval_id DESC);
+
+CREATE TABLE google_ad_campaign_changes (
+  workspace_id text NOT NULL,
+  revision text NOT NULL,
+  change_id uuid NOT NULL,
+  approval_id uuid,
+  desired_status text NOT NULL CHECK (desired_status IN ('ENABLED','PAUSED')),
+  requested_by text NOT NULL,
+  requested_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  confirmed_at timestamptz,
+  confirmed_by text,
+  PRIMARY KEY (workspace_id,change_id),
+  UNIQUE (workspace_id,approval_id),
+  FOREIGN KEY (workspace_id,revision) REFERENCES google_ad_campaigns(workspace_id,revision) ON DELETE CASCADE,
+  FOREIGN KEY (workspace_id,approval_id) REFERENCES google_ad_spend_approvals(workspace_id,approval_id) ON DELETE CASCADE,
+  CHECK ((desired_status='ENABLED') = (approval_id IS NOT NULL)),
+  CHECK ((confirmed_at IS NULL) = (confirmed_by IS NULL))
+);

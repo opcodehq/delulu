@@ -154,7 +154,19 @@ export const GoogleCampaignState = Schema.Union([
   }),
   Schema.Struct({
     ...GoogleCampaignKey.fields,
-    phase: Schema.Literal("paused"),
+    phase: Schema.Literals([
+      "activating",
+      "pausing",
+      "activation_uncertain",
+      "pause_uncertain",
+    ]),
+    changeId: uuid,
+    campaignId: id,
+    budgetId: id,
+  }),
+  Schema.Struct({
+    ...GoogleCampaignKey.fields,
+    phase: Schema.Literals(["paused", "enabled"]),
     campaignId: id,
     budgetId: id,
     confirmedAt: Schema.NonEmptyString,
@@ -202,7 +214,8 @@ export const RevokeGoogleSpend = Schema.Struct({
 });
 export const GoogleSpendApproval = Schema.Struct({
   ...spendTerms,
-  status: Schema.Literals(["approved", "expired", "revoked"]),
+  status: Schema.Literals(["approved", "expired", "revoked", "used"]),
+  usedAt: Schema.NullOr(Schema.NonEmptyString),
   approvedAt: Schema.NonEmptyString,
   approvedBy: Schema.NonEmptyString,
   expiresAt: Schema.NonEmptyString,
@@ -220,8 +233,36 @@ export const GoogleSpendReview = Schema.Struct({
   timeZone: Schema.NonEmptyString,
   latest: Schema.NullOr(GoogleSpendApproval),
 });
+export const ActivateGoogleSearch = Schema.Struct({
+  ...spendTerms,
+  action: Schema.Literal("ACTIVATE"),
+});
+export const GoogleSearchChange = Schema.Struct({
+  ...GoogleCampaignKey.fields,
+  campaignId: id,
+  changeId: uuid,
+});
+export const PauseGoogleSearch = Schema.Struct({
+  ...GoogleSearchChange.fields,
+  action: Schema.Literal("PAUSE"),
+});
 const group = HttpApiGroup.make("googleAds")
   .add(
+    HttpApiEndpoint.post("activateGoogleSearch", "/campaigns/search/activate", {
+      ...common,
+      payload: ActivateGoogleSearch,
+      success: GoogleCampaignState,
+    }),
+    HttpApiEndpoint.post("pauseGoogleSearch", "/campaigns/search/pause", {
+      ...common,
+      payload: PauseGoogleSearch,
+      success: GoogleCampaignState,
+    }),
+    HttpApiEndpoint.post(
+      "reconcileGoogleChange",
+      "/campaigns/search/change/reconcile",
+      { ...common, payload: GoogleSearchChange, success: GoogleCampaignState }
+    ),
     HttpApiEndpoint.post(
       "reviewGoogleSpend",
       "/campaigns/search/spend/review",

@@ -26,10 +26,11 @@ const criteria = googlePage(
   })
 );
 
-export const confirmPausedSearch = Effect.fnUntraced(function* (
+export const confirmSearchConfiguration = Effect.fnUntraced(function* (
   credentials: GoogleAdsCredentials,
   plan: SearchPlan,
-  receipt?: { campaignId: string; budgetId: string }
+  receipt?: { campaignId: string; budgetId: string },
+  expectedStatus: "PAUSED" | "ENABLED" = "PAUSED"
 ) {
   const { draft, providerName, loginCustomerId } = plan.preview;
   const route = { customerId: draft.customerId, loginCustomerId };
@@ -42,7 +43,7 @@ export const confirmPausedSearch = Effect.fnUntraced(function* (
           resourceName: Schema.String,
           id: googleAdsId,
           name: Schema.Literal(providerName),
-          status: Schema.Literal("PAUSED"),
+          status: Schema.Literal(expectedStatus),
           advertisingChannelType: Schema.Literal("SEARCH"),
           campaignBudget: Schema.String,
           startDateTime: Schema.Literal(draft.start + " 00:00:00"),

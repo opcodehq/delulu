@@ -400,3 +400,75 @@ export const sendPausedSearch = Effect.fnUntraced(function* (
   }
   return { campaignId, budgetId };
 });
+
+export const updateSearchStatus = Effect.fnUntraced(function* (
+  credentials: GoogleAdsCredentials,
+  route: GoogleAdsRoute,
+  campaignId: string,
+  status: "ENABLED" | "PAUSED"
+) {
+  if (!Schema.is(googleAdsId)(campaignId)) {
+    return yield* googleAdsFailure("invalid");
+  }
+  const base = "customers/" + route.customerId;
+  const resourceName = base + "/campaigns/" + campaignId;
+  const response = yield* request(
+    credentials,
+    base + "/googleAds:mutate",
+    mutationReceipt,
+    {
+      loginCustomerId: route.loginCustomerId,
+      body: {
+        validateOnly: false,
+        partialFailure: false,
+        mutateOperations: [
+          {
+            campaignOperation: {
+              updateMask: "status",
+              update: { resourceName, status },
+            },
+          },
+        ],
+      },
+    }
+  );
+  const [entry] = response.mutateOperationResponses;
+  if (
+    response.partialFailureError !== undefined ||
+    response.mutateOperationResponses.length !== 1 ||
+    entry?.campaignResult?.resourceName !== resourceName ||
+    Object.keys(entry).length !== 1
+  ) {
+    return yield* googleAdsFailure("uncertain");
+  }
+});
+
+// A changed budget or target must never prevent verification of a stop.
+export const confirmSearchStopped = Effect.fnUntraced(function* (
+  credentials: GoogleAdsCredentials,
+  route: GoogleAdsRoute,
+  campaignId: string
+) {
+  if (!Schema.is(googleAdsId)(campaignId)) {
+    return yield* googleAdsFailure("invalid");
+  }
+  const page = yield* search(
+    credentials,
+    route,
+    googlePage(
+      Schema.Struct({
+        campaign: Schema.Struct({
+          resourceName: Schema.Literal(
+            "customers/" + route.customerId + "/campaigns/" + campaignId
+          ),
+          id: Schema.Literal(campaignId),
+          status: Schema.Literal("PAUSED"),
+        }),
+      })
+    ),
+    `SELECT campaign.resource_name, campaign.id, campaign.status FROM campaign WHERE campaign.id = ${campaignId} LIMIT 2`
+  );
+  if (page.results?.length !== 1 || page.nextPageToken) {
+    return yield* googleAdsFailure("uncertain");
+  }
+});

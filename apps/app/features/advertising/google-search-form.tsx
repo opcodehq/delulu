@@ -9,6 +9,7 @@ import { Button } from "@delulu/design-system/components/ui/button";
 import { Input } from "@delulu/design-system/components/ui/input";
 import { Label } from "@delulu/design-system/components/ui/label";
 import { type FormEvent, useState } from "react";
+import { formatBudget } from "./google-budget";
 import { campaignMessage, GoogleSearchHistory } from "./google-search-history";
 import type { SavedAccount } from "./linked-accounts";
 
@@ -279,8 +280,4 @@ export function GoogleSearchForm({
       />
     </details>
   );
-}
-function formatBudget(micros: string) {
-  const value = micros.padStart(7, "0");
-  return value.slice(0, -6) + "." + value.slice(-6);
 }

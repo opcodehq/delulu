@@ -88,6 +88,13 @@ const tokens = {
   expires_in: 3600,
   scope: "https://www.googleapis.com/auth/adwords",
 };
+function signal() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
 function replies(...pages: unknown[]) {
   const send = vi
     .spyOn(globalThis, "fetch")
@@ -615,7 +622,31 @@ it.each([
     expect(await ok(spend + "approve", approve)).toEqual(revoked);
     expect(await ok(spend + "review", key)).toMatchObject({ latest: revoked });
     expect(send).toHaveBeenCalledTimes(after);
+    const mutations: unknown[] = [];
+    let remoteStatus = "PAUSED";
+    let loseReply = true;
+    const dispatched = signal();
+    const resume = signal();
+    let drift = false;
     send.mockImplementation(async (url, init) => {
+      if (String(url).endsWith(":mutate")) {
+        const payload = JSON.parse(String(init?.body));
+        mutations.push(payload);
+        if (mutations.length === 1) {
+          dispatched.resolve();
+          await resume.promise;
+        }
+        remoteStatus =
+          payload.mutateOperations[0].campaignOperation.update.status;
+        if (loseReply) {
+          throw new Error("Provider applied change but response was lost");
+        }
+        return Response.json({
+          mutateOperationResponses: [
+            { campaignResult: { resourceName: campaign } },
+          ],
+        });
+      }
       if (String(url).endsWith(":listAccessibleCustomers")) {
         return Response.json(roots);
       }
@@ -632,7 +663,18 @@ it.each([
         return Response.json({ results: targets });
       }
       if (query.includes("FROM campaign WHERE")) {
-        return Response.json({ results: [match] });
+        return Response.json({
+          results: [
+            {
+              ...match,
+              campaign: { ...match.campaign, status: remoteStatus },
+              campaignBudget: {
+                ...match.campaignBudget,
+                totalAmountMicros: drift ? "1" : draft.totalBudgetMicros,
+              },
+            },
+          ],
+        });
       }
       throw new Error("Unexpected provider command");
     });
@@ -663,10 +705,137 @@ it.each([
     );
     expect(race.map((response) => response.status).sort()).toEqual([200, 409]);
     expect(await ok(base + "status", key)).toEqual(confirmed);
+    const winning = (await race.find((response) => response.ok)!.json()) as {
+      approvalId: string;
+    };
+    const activate = {
+      ...terms,
+      approvalId: winning.approvalId,
+      action: "ACTIVATE",
+    };
+    const stop = {
+      ...key,
+      campaignId,
+      changeId: crypto.randomUUID(),
+      action: "PAUSE",
+    };
+    const reads = send.mock.calls.length;
+    expect((await call(base + "activate", activate, "stranger")).status).toBe(
+      403
+    );
+    expect(
+      (
+        await call(base + "activate", {
+          ...activate,
+          approvalId: next.approvalId,
+        })
+      ).status
+    ).toBe(409);
+    expect(
+      (await call(base + "activate", { ...activate, approvalId })).status
+    ).toBe(409);
+    expect(
+      (await call(base + "activate", { ...activate, totalBudgetMicros: "1" }))
+        .status
+    ).toBe(409);
+    expect(
+      (await call(base + "activate", { ...activate, action: "PAUSE" })).status
+    ).toBe(400);
+    expect(send).toHaveBeenCalledTimes(reads);
+    drift = true;
+    expect((await call(base + "activate", activate)).status).toBe(422);
+    expect(mutations).toHaveLength(0);
+    drift = false;
+    const sending = ok(base + "activate", activate);
+    try {
+      await Promise.race([dispatched.promise, sending]);
+      expect(await ok(base + "activate", activate)).toMatchObject({
+        phase: "activating",
+        changeId: winning.approvalId,
+      });
+      expect(mutations).toHaveLength(1);
+    } finally {
+      resume.resolve();
+    }
+    const lost = await sending;
+    expect(lost).toMatchObject({
+      phase: "activation_uncertain",
+      changeId: winning.approvalId,
+      campaignId,
+    });
+    expect(await ok(base + "activate", activate)).toEqual(lost);
+    expect(await ok(base + "history", selection)).toMatchObject({
+      entries: [{ state: lost }],
+    });
+    expect(
+      await ok(spend + "revoke", { ...revoke, approvalId: winning.approvalId })
+    ).toMatchObject({ status: "used" });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE google_ad_campaigns SET phase='activating',changed_at=clock_timestamp()-interval '2 minutes' WHERE workspace_id=${workspaceId} AND revision=${key.revision}`;
+      }).pipe(Effect.provide(pg))
+    );
+    expect(await ok(base + "status", key)).toEqual(lost);
+    const lookup = { ...key, campaignId, changeId: winning.approvalId };
+    expect(
+      await ok(base + "change/reconcile", {
+        ...lookup,
+        changeId: crypto.randomUUID(),
+      })
+    ).toEqual(lost);
+    expect(await ok(base + "change/reconcile", lookup)).toMatchObject({
+      phase: "enabled",
+      campaignId,
+    });
+    expect((await call(base + "pause", stop, "stranger")).status).toBe(403);
+    drift = true;
+    const stopping = await ok(base + "pause", stop);
+    expect(stopping).toMatchObject({
+      phase: "pause_uncertain",
+      changeId: stop.changeId,
+    });
+    expect(await ok(base + "pause", stop)).toEqual(stopping);
+    const paused = await ok(base + "change/reconcile", {
+      ...lookup,
+      changeId: stop.changeId,
+    });
+    expect(paused).toMatchObject({ phase: "paused", campaignId });
+    expect(await ok(base + "activate", activate)).toEqual(paused);
+    expect(await ok(spend + "review", key)).toMatchObject({
+      latest: { status: "used" },
+    });
+    drift = false;
+    loseReply = false;
+    const renewed = { ...approve, approvalId: crypto.randomUUID() };
+    await ok(spend + "approve", renewed);
+    expect(
+      await ok(base + "activate", {
+        ...activate,
+        approvalId: renewed.approvalId,
+      })
+    ).toMatchObject({ phase: "enabled" });
+    expect(
+      await ok(base + "pause", { ...stop, changeId: crypto.randomUUID() })
+    ).toMatchObject({ phase: "paused" });
+    expect(mutations).toEqual(
+      ["ENABLED", "PAUSED", "ENABLED", "PAUSED"].map((status) => ({
+        partialFailure: false,
+        validateOnly: false,
+        mutateOperations: [
+          {
+            campaignOperation: {
+              updateMask: "status",
+              update: { resourceName: campaign, status },
+            },
+          },
+        ],
+      }))
+    );
   }
   expect(
     send.mock.calls.filter(([url]) => String(url).endsWith(":mutate"))
-  ).toHaveLength(2);
+  ).toHaveLength(outcome === "accepted" ? 6 : 2);
   expect(JSON.stringify(send.mock.calls.slice(15))).not.toContain("Summer");
   await ok("disconnect", { customerId: "22", grantId });
   expect((await call(base + "status", key)).status).toBe(403);

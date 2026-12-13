@@ -11,6 +11,7 @@ import {
   type GoogleSearchDraft,
   type GoogleSearchHistory,
   type GoogleSearchPreview,
+  type GoogleSpendReview,
 } from "@delulu/contracts/google-advertising";
 import { Effect, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
@@ -22,6 +23,7 @@ import {
 import { type ApiClientConfig, authenticationClient } from "./client.js";
 import { runEffect } from "./effect.js";
 
+export type SpendReview = typeof GoogleSpendReview.Type;
 export type SearchHistory = typeof GoogleSearchHistory.Type;
 export type SearchState = typeof GoogleCampaignState.Type;
 export type SearchDraft = typeof GoogleSearchDraft.Type;

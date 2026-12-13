@@ -11,11 +11,15 @@ import { googleAdsFailure, verifyGoogleAdsCustomer } from "./google-ads";
 import { checkStart } from "./google-ads-campaign";
 import { loadDelivery, savedSearchPlan } from "./google-ads-delivery";
 import { credentialsFor, recheckAccount } from "./google-ads-grants";
-import { confirmPausedSearch } from "./google-ads-reconciliation";
+import { confirmSearchConfiguration } from "./google-ads-reconciliation";
 
 type Key = typeof GoogleCampaignKey.Type;
 type Approval = typeof GoogleSpendApproval.Type;
-type Decision = Omit<Approval, "approvedAt" | "expiresAt" | "revokedAt"> & {
+type Decision = Omit<
+  Approval,
+  "approvedAt" | "expiresAt" | "revokedAt" | "usedAt"
+> & {
+  usedAt: Date | null;
   approvedAt: Date;
   expiresAt: Date;
   revokedAt: Date | null;
@@ -29,8 +33,8 @@ const decision = Effect.fnUntraced(function* (
   const sql = yield* SqlClient.SqlClient;
   const [row] =
     yield* sql<Decision>`SELECT revision,approval_id,grant_id,customer_id,campaign_id,budget_id,currency,
- total_budget_micros::text AS total_budget_micros, approved_at,approved_by,expires_at,revoked_at,revoked_by,
- CASE WHEN revoked_at IS NOT NULL THEN 'revoked' WHEN expires_at<=clock_timestamp() THEN 'expired' ELSE 'approved' END AS status
+ total_budget_micros::text AS total_budget_micros, used_at,approved_at,approved_by,expires_at,revoked_at,revoked_by,
+ CASE WHEN used_at IS NOT NULL THEN 'used' WHEN revoked_at IS NOT NULL THEN 'revoked' WHEN expires_at<=clock_timestamp() THEN 'expired' ELSE 'approved' END AS status
  FROM google_ad_spend_approvals WHERE workspace_id=${input.workspaceId} AND revision=${key.revision}
  AND customer_id=${key.customerId} AND grant_id=${key.grantId}
  ${approvalId ? sql`AND approval_id=${approvalId}` : sql``}
@@ -40,6 +44,7 @@ const decision = Effect.fnUntraced(function* (
   }
   return {
     ...row,
+    usedAt: row.usedAt?.toISOString() ?? null,
     approvedAt: row.approvedAt.toISOString(),
     expiresAt: row.expiresAt.toISOString(),
     revokedAt: row.revokedAt?.toISOString() ?? null,
@@ -93,8 +98,8 @@ export const reviewGoogleSpend = Effect.fnUntraced(function* (
   );
 });
 
-type Request = typeof ApproveGoogleSpend.Type;
-const checkTerms = Effect.fnUntraced(function* (
+type Request = Omit<typeof ApproveGoogleSpend.Type, "action">;
+export const checkTerms = Effect.fnUntraced(function* (
   input: AdvertisingSession,
   request: Request,
   lock: boolean
@@ -134,7 +139,7 @@ const checkTerms = Effect.fnUntraced(function* (
 
 export const approveGoogleSpend = Effect.fnUntraced(function* (
   input: AdvertisingSession,
-  request: Request
+  request: typeof ApproveGoogleSpend.Type
 ) {
   if (request.action !== "APPROVE_SPEND") {
     return yield* googleAdsFailure("invalid");
@@ -146,7 +151,7 @@ export const approveGoogleSpend = Effect.fnUntraced(function* (
   const credentials = yield* credentialsFor(input, account);
   const verified = yield* verifyGoogleAdsCustomer(credentials, account);
   yield* recheckAccount(input, account, verified);
-  yield* confirmPausedSearch(credentials, plan, request);
+  yield* confirmSearchConfiguration(credentials, plan, request);
   const sql = yield* SqlClient.SqlClient;
   // Serialize competing approvals with revocations, after provider I/O finishes.
   return yield* sql.withTransaction(
@@ -189,7 +194,7 @@ export const revokeGoogleSpend = Effect.fnUntraced(function* (
       yield* loadDelivery(input, request, true);
       yield* sql`UPDATE google_ad_spend_approvals SET revoked_at=clock_timestamp(),revoked_by=${input.auth.userId}
  WHERE workspace_id=${input.workspaceId} AND revision=${request.revision} AND approval_id=${request.approvalId}
- AND grant_id=${request.grantId} AND customer_id=${request.customerId} AND revoked_at IS NULL AND expires_at>clock_timestamp()`;
+ AND grant_id=${request.grantId} AND customer_id=${request.customerId} AND used_at IS NULL AND revoked_at IS NULL AND expires_at>clock_timestamp()`;
       const receipt = yield* decision(input, request, request.approvalId);
       if (!receipt) {
         return yield* googleAdsFailure("conflict");
