@@ -1,5 +1,11 @@
 import { UnauthorizedError } from "@delulu/contracts";
-import { ConnectionId, MemberId, makeId, WorkspaceId } from "@delulu/core";
+import {
+  ConnectionId,
+  MemberId,
+  makeId,
+  makeTokenCipher,
+  WorkspaceId,
+} from "@delulu/core";
 import { makePostgresTypes } from "@delulu/db/postgres-types";
 import {
   SORTED_TEST_PRODUCT_ID,
@@ -10,16 +16,19 @@ import {
   ClerkTokenVerifier,
   ConnectionsService,
   deriveChallengeS256,
+  type JobIntent,
   RateLimiterService,
 } from "@delulu/services";
 import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Layer, Redacted } from "effect";
 import { SqlClient } from "effect/sql";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { publishTarget } from "../../../packages/worker/publish-target";
 import { buildWebHandler } from "../src/app";
 import { makeBaseLayer } from "../src/base-layer";
-import { verifyReviewedPost } from "./installed-sdk";
+import { installedPostClient } from "./installed-sdk";
 import { verifyPythonAccess } from "./python-sdk";
+import { threadsInsightsFixture } from "./sdk-threads";
 
 const ISSUER = "http://localhost:8787";
 const DEV_SUB = `clerk_e2e_${crypto.randomUUID()}`;
@@ -54,6 +63,7 @@ const toPem = (der: ArrayBuffer): string => {
 
 let handler: (request: Request) => Promise<Response>;
 let personalWorkspaceId = "";
+const preparedJobs: JobIntent[] = [];
 
 beforeAll(async () => {
   const keyPair = await crypto.subtle.generateKey(
@@ -93,7 +103,12 @@ beforeAll(async () => {
       DATABASE_URL,
       JOBS: {
         idFromName: (key) => key,
-        get: () => ({ fetch: async () => new Response(null, { status: 204 }) }),
+        get: () => ({
+          fetch: async (request) => {
+            preparedJobs.push((await request.json()) as JobIntent);
+            return new Response(null, { status: 204 });
+          },
+        }),
       },
       AS_ISSUER: ISSUER,
       API_RESOURCE: ISSUER,
@@ -161,14 +176,18 @@ const patchJson = (path: string, body: unknown, token?: string) =>
     })
   );
 
-const seedPublishingConnection = (workspaceId: string) =>
+const seedPublishingConnection = (
+  workspaceId: string,
+  profile = "profile_" + crypto.randomUUID(),
+  access = "opaque"
+) =>
   Effect.runPromise(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* sql`INSERT INTO connections
         (id, workspace_id, platform, profile_id, access_token, cipher_version)
         VALUES (${makeId(ConnectionId)}, ${workspaceId},
-          'THREADS', ${`profile_${crypto.randomUUID()}`}, 'opaque', 'v1')`;
+          'THREADS', ${profile}, ${access}, 'v1')`;
     }).pipe(Effect.provide(TestPg))
   );
 
@@ -1344,7 +1363,12 @@ VALUES(${crypto.randomUUID()},${user.id},'ECHO','active',${crypto.randomUUID()},
   if (process.env.DELULU_TEST_JS_SDK) {
     it("schedules a reviewed post through the installed JavaScript SDK", async () => {
       const { workspaceId, session } = await paidWorkspace();
-      await seedPublishingConnection(workspaceId);
+      const profile = String(Date.now());
+      const remoteId = profile + "1";
+      const access = await Effect.runPromise(
+        makeTokenCipher("e2e-encryption-secret").encrypt("sdk-test")
+      );
+      await seedPublishingConnection(workspaceId, profile, access.ciphertext);
       const issue = async (role: string, scopes: string[]) => {
         const created = await postJson(
           `/v1/workspaces/${workspaceId}/api-keys`,
@@ -1364,9 +1388,62 @@ VALUES(${crypto.randomUUID()},${user.id},'ECHO','active',${crypto.randomUUID()},
         "reviews:write",
         "posts:read",
       ]);
-      expect(
-        await verifyReviewedPost(get, postJson, workspaceId, author, reviewer)
-      ).toMatchObject({ status: "scheduled", postId: expect.any(String) });
+      const reader = await issue("viewer", ["posts:read", "stats:read"]);
+      const client = installedPostClient(get, postJson, workspaceId);
+      const submission = await client(author, "submit");
+      const { postId, targetId, scheduledAt, connectionId } =
+        JSON.parse(submission);
+      const deliveries = () =>
+        preparedJobs.filter(({ key }) => key === "publish-target:" + targetId);
+      expect(deliveries()).toHaveLength(0);
+      expect(JSON.parse(await client(reviewer, "approve", submission))).toEqual(
+        { status: "scheduled", postId }
+      );
+      expect(deliveries()).toHaveLength(1);
+      const job = deliveries()[0]?.job;
+      if (!job) {
+        throw new Error("Expected approved delivery");
+      }
+      expect(job).toMatchObject({
+        workspaceId,
+        payload: { _tag: "PublishTarget", targetId },
+        runAt: Date.parse(scheduledAt),
+      });
+      let calls = 0;
+      const execute = () =>
+        publishTarget(job, base, async (platform, context) => {
+          calls++;
+          expect(platform).toBe("THREADS");
+          expect(context.socialProviderId).toBe(connectionId);
+          expect(context.content.postId).toBe(postId);
+          expect(context.content.content[0]?.text).toBe("Release notes");
+          return {
+            status: "PUBLISHED",
+            result: {
+              platformPostId: remoteId,
+              platformPostUrl: "https://threads.example.test/post/" + targetId,
+              platformId: context.socialProviderId,
+              postId,
+              postedAt: new Date(),
+            },
+          };
+        });
+      await execute();
+      await execute();
+      expect(calls).toBe(1);
+      const provider = threadsInsightsFixture(profile, remoteId);
+      try {
+        expect(JSON.parse(await client(reader, "receipt", submission))).toEqual(
+          {
+            status: "published",
+            postId,
+            remoteId,
+          }
+        );
+        expect(provider).toHaveBeenCalledTimes(4);
+      } finally {
+        provider.mockRestore();
+      }
     });
   }
   it("limits workspace discovery to the credential binding", async () => {

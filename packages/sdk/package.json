@@ -5,6 +5,7 @@
 	"license": "AGPL-3.0-only",
 	"type": "module",
 	"files": [
+		"examples/delivery-report.mjs",
 		"index.js",
 		"index.d.ts",
 		"operations.js",

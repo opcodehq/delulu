@@ -90,10 +90,13 @@ a replacement for this layer.
 
 Run `pnpm --filter @delulu/sdk test:package` for the offline package check.
 With a migrated disposable database, add `--api` to schedule a synthetic Threads
-post through the installed SDK and local HTTP handlers. The author and reviewer
-run in separate Node processes with distinct workspace keys. The check covers
-identical replay, a changed submission, a denied approval, a stale revision and
-the approved schedule. It leaves the worker stopped and makes no provider calls.
+post through the installed SDK and local HTTP handlers. The author, reviewer
+and reader run in separate Node processes with distinct workspace keys. The
+check covers identical replay, a changed submission, a denied approval, a stale
+revision and the approved schedule. It checks the scheduled time and passes the
+captured job directly to the worker twice with an injected publisher. The reader
+uses the packaged delivery report example to link the receipt to synthetic
+Threads metrics. No live provider or real alarm is involved.
 
 ### Python SDK
 

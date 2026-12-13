@@ -70,27 +70,24 @@ export async function runConsumer(input: {
   }
 }
 
-export async function verifyReviewedPost(
-  get: Get,
-  post: Post,
-  workspaceId: string,
-  author: string,
-  reviewer: string
-) {
+export function installedPostClient(get: Get, post: Post, workspaceId: string) {
   const installed = process.env.DELULU_TEST_JS_SDK;
   if (!installed) {
     throw new Error("Missing JS test installation");
   }
-  const input = {
-    get,
-    post,
-    workspaceId,
-    installed,
-    command: process.execPath,
-    args: ["reviewed-post.mjs"],
-  };
-  const submission = await runConsumer({ ...input, token: author });
-  return JSON.parse(
-    await runConsumer({ ...input, token: reviewer, submission })
-  );
+  return (
+    token: string,
+    action: "submit" | "approve" | "receipt",
+    submission?: string
+  ) =>
+    runConsumer({
+      get,
+      post,
+      workspaceId,
+      installed,
+      token,
+      submission,
+      command: process.execPath,
+      args: ["reviewed-post.mjs", action],
+    });
 }
