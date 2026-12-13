@@ -463,6 +463,7 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
   let calls = 0;
   let mediaCalls = 0;
   let changeDuringRead = false;
+  let refreshChange: "profile" | "target" | "manager" | "token" | undefined;
   let failure: AnalyticsProviderError | null = null;
   let reject = false;
   const events: EnqueueJob[] = [];
@@ -494,7 +495,23 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
           const sql = yield* SqlClient.SqlClient;
           return LiveInsightsProvider.of({
             xAnalyticsEnabled: false,
-            refreshGrant: () => Effect.die("Unexpected grant refresh"),
+            refreshGrant: (_workspaceId, id) =>
+              Effect.gen(function* () {
+                if (!refreshChange) {
+                  return yield* Effect.die("Unexpected grant refresh");
+                }
+                const metadata =
+                  refreshChange === "target"
+                    ? { linkedinTargetType: "member" }
+                    : refreshChange === "manager"
+                      ? { googleBusinessAccount: "accounts/456" }
+                      : {};
+                yield* sql`UPDATE connections SET access_token='rotated',expires_at=now()+interval '1 day',
+                profile_id=CASE WHEN ${refreshChange === "profile"} THEN ${crypto.randomUUID()} ELSE profile_id END,
+                metadata=metadata || ${JSON.stringify(metadata)}::jsonb WHERE id=${id}`.pipe(
+                  Effect.orDie
+                );
+              }),
             fetchPeriod: ({ since, until }) =>
               Effect.succeed({
                 since,
@@ -649,6 +666,28 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
       reject = false;
       yield* load();
       expect(events).toHaveLength(3);
+      const beforeRefresh = { calls, mediaCalls, size: cache.size };
+      for (const change of ["profile", "target", "manager", "token"] as const) {
+        refreshChange = change;
+        const platform = change === "manager" ? "GOOGLE_BUSINESS" : "LINKEDIN";
+        const metadata =
+          change === "manager"
+            ? { googleBusinessAccount: "accounts/123" }
+            : { linkedinTargetType: "organization" };
+        yield* sql`UPDATE connections SET platform=${platform},metadata=${JSON.stringify(metadata)}::jsonb,
+          refresh_token='refresh',expires_at=now()-interval '1 minute' WHERE id=${connectionId}`;
+        if (change === "token") {
+          yield* load();
+          expect(events).toHaveLength(4);
+          expect(calls).toBe(beforeRefresh.calls + 2);
+        } else {
+          yield* denied();
+          expect(events).toHaveLength(3);
+          expect({ calls, mediaCalls, size: cache.size }).toEqual(
+            beforeRefresh
+          );
+        }
+      }
     }).pipe(Effect.provide(layer))
   );
 });

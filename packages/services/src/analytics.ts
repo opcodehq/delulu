@@ -508,9 +508,14 @@ export class AnalyticsService extends Context.Service<
           const currentRevision = sql<{
             revision: string;
             platform: string;
+            profileId: string;
+            targetType: string | null;
+            manager: string | null;
             canRefresh: boolean;
             needsRefresh: boolean;
-          }>`SELECT xmin::text AS revision, platform,
+          }>`SELECT xmin::text AS revision, platform, profile_id,
+            metadata->>'linkedinTargetType' AS target_type,
+            metadata->>'googleBusinessAccount' AS manager,
             ${insightRefreshGrant(sql)} AS can_refresh,
             expires_at <= now() + interval '2 minutes' AS needs_refresh
             FROM connections
@@ -518,8 +523,9 @@ export class AnalyticsService extends Context.Service<
             AND disconnected_at IS NULL AND (expires_at IS NULL OR expires_at>now() OR platform IN ${sql.in(Object.keys(reconnectMessages))})`.pipe(
             Effect.orDie
           );
-          let connection = (yield* currentRevision)[0];
-          const platform = connection?.platform;
+          const selected = (yield* currentRevision)[0];
+          let connection = selected;
+          const platform = selected?.platform;
           if (platform === "TWITTER" && !provider.xAnalyticsEnabled) {
             return yield* new AnalyticsProviderError({
               message: "X reporting is disabled for this deployment.",
@@ -534,7 +540,14 @@ export class AnalyticsService extends Context.Service<
             );
             connection = (yield* currentRevision)[0];
           }
-          if (!connection || connection.platform !== platform) {
+          // A concurrent renewal can replace the token, but must not switch the report's subject.
+          if (
+            !(selected && connection) ||
+            connection.platform !== platform ||
+            connection.profileId !== selected.profileId ||
+            connection.targetType !== selected.targetType ||
+            connection.manager !== selected.manager
+          ) {
             return yield* new NotFoundError({
               message: "Connection not found",
               resource: "connection",
