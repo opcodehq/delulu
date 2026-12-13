@@ -1,4 +1,4 @@
-import { Api } from "@delulu/contracts";
+import { Api, SharedPostView } from "@delulu/contracts";
 import { type AuthContext, CurrentAuth } from "@delulu/core";
 import {
   RateLimiterService,
@@ -7,9 +7,15 @@ import {
   WorkspaceAccessService,
 } from "@delulu/services";
 import { Effect, Layer } from "effect";
-import type { HttpServerRequest } from "effect/http";
+import { type HttpServerRequest, HttpServerResponse } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import { AuthenticationLive } from "./auth-middleware";
+
+const encodePreview = HttpServerResponse.schemaJson(SharedPostView);
+const privatePreview = (post: typeof SharedPostView.Type) =>
+  encodePreview(post, { headers: { "cache-control": "no-store" } }).pipe(
+    Effect.orDie
+  );
 
 /**
  * Comment throttling. Each commenter gets 20/min on a link so one person
@@ -110,6 +116,7 @@ export const ShareLinksHandlers = HttpApiBuilder.group(
         Effect.gen(function* () {
           const auth = yield* CurrentAuth;
           return yield* shares.view(params.token, viewerFor(auth)).pipe(
+            Effect.flatMap(privatePreview),
             // Members-only links reject anonymous viewers; a signed-in caller
             // never reaches that branch.
             Effect.catchTag("UnauthorizedError", (error) => Effect.die(error))
@@ -145,7 +152,9 @@ export const PublicSharesHandlers = HttpApiBuilder.group(
     const shares = yield* ShareLinkService;
     const limiter = yield* RateLimiterService;
     return handlers
-      .handle("view", ({ params }) => shares.view(params.token, null))
+      .handle("view", ({ params }) =>
+        shares.view(params.token, null).pipe(Effect.flatMap(privatePreview))
+      )
       .handle("comment", ({ params, payload, request }) =>
         Effect.gen(function* () {
           const ip = cloudflareClientIp(request);

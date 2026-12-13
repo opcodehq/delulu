@@ -1,19 +1,25 @@
 import { generateKeyPairSync } from "node:crypto";
+import { UnauthorizedError } from "@delulu/contracts";
 import {
   Connection,
   ConnectionId,
+  MemberId,
   makeConnectionRepository,
   makeId,
   PostGroupId,
-  type WorkspaceId,
+  PostId,
+  WorkspaceId,
 } from "@delulu/core";
 import {
+  AgencyService,
+  ClerkTokenVerifier,
   IdentityService,
   MembershipService,
   PostService,
+  RateLimiterService,
   ShareLinkService,
 } from "@delulu/services";
-import { Effect, Option } from "effect";
+import { Effect, Layer, Option } from "effect";
 import { SqlClient } from "effect/sql";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildWebHandler } from "../src/app";
@@ -31,7 +37,19 @@ const env = {
     .privateKey.export({ type: "pkcs8", format: "pem" })
     .toString(),
 } as unknown as Env;
-const base = makeBaseLayer(env);
+const sessions = new Set<string>();
+const base = makeBaseLayer(env, {
+  clerk: Layer.succeed(
+    ClerkTokenVerifier,
+    ClerkTokenVerifier.of({
+      verify: (token) =>
+        sessions.has(token)
+          ? Effect.succeed({ sub: token })
+          : Effect.fail(new UnauthorizedError({ message: "Invalid session" })),
+    })
+  ),
+  rateLimiter: RateLimiterService.inMemoryLayer({ sessionPerMinute: 100 }),
+});
 const { handler, dispose } = buildWebHandler(base);
 const call = (path: string, init?: RequestInit) =>
   (handler as unknown as (request: Request) => Promise<Response>)(
@@ -123,11 +141,114 @@ describe("share link HTTP routes", () => {
     const response = await call(`/v1/public/shares/${token}`);
     expect(response.status).toBe(200);
     const body = await response.json();
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(body.brand).toBeNull();
     expect(body.channels[0]).toMatchObject({
       platform: "TWITTER",
       displayName: "Studio",
       segments: [{ text: "Launch thread", media: [] }],
     });
+  });
+
+  it("uses only the published brand of the link owner and honors revocation", async () => {
+    const create = (name: string) =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const sub = crypto.randomUUID();
+          sessions.add(sub);
+          const { user } = yield* (yield* IdentityService).resolve({ sub });
+          const auth = {
+            userId: user.id,
+            credential: "session",
+            scopes: "full",
+          } as const;
+          const agencies = yield* AgencyService;
+          const agency = yield* agencies.create(auth, { name });
+          const brand = yield* agencies.patchBrand(auth, agency.id, {
+            expectedRevision: 1,
+            displayName: name,
+            accentColor: "#123456",
+            published: true,
+            supportUrl: "https://support.example.test",
+          });
+          const workspace = makeId(WorkspaceId);
+          const memberId = makeId(MemberId);
+          const post = makeId(PostId);
+          yield* sql`INSERT INTO workspaces (id,name,is_personal,billing_owner_user_id,billing_account_id,agency_id)
+        SELECT ${workspace},'Customer',false,NULL,id,${agency.id} FROM billing_accounts WHERE agency_id=${agency.id}`;
+          yield* sql`INSERT INTO agency_customer_access (id,agency_id,user_id,role,scope,created_by_user_id)
+        VALUES (${crypto.randomUUID()},${agency.id},${user.id},'approver','all',${user.id})`;
+          yield* sql`INSERT INTO workspace_members (id,workspace_id,user_id,role,agency_managed)
+        VALUES (${memberId},${workspace},${user.id},'approver',true)`;
+          yield* sql`INSERT INTO posts (id,workspace_id,status,content,created_by_member_id,source)
+        VALUES (${post},${workspace},'draft','{"groups":[{"id":"group","isDefault":true,"segments":[{"text":"Preview","media":[]}]}]}'::jsonb,${memberId},'app')`;
+          const share = yield* (yield* ShareLinkService).create({
+            workspaceId: workspace,
+            postId: post,
+            memberId,
+            access: "anyone",
+          });
+          return {
+            workspace,
+            agencyId: agency.id,
+            brand,
+            session: { headers: { authorization: `Bearer ${sub}` } },
+            memberPath: "/v1/shares/" + share.token,
+            path: "/v1/public/shares/" + share.token,
+          };
+        }).pipe(Effect.provide(base))
+      );
+    const [north, south] = await Promise.all([
+      create("North Studio"),
+      create("South Studio"),
+    ]);
+    const view = async (path: string) => {
+      const response = await call(path);
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    const [first, second] = await Promise.all([
+      view(north.path + "?brand=" + south.brand.publicSlug),
+      view(south.path),
+    ]);
+    expect(first.brand).toEqual({
+      id: north.brand.id,
+      publicSlug: north.brand.publicSlug,
+      displayName: "North Studio",
+      revision: 2,
+      accentColor: "#123456",
+      supportUrl: "https://support.example.test",
+      privacyUrl: null,
+      termsUrl: null,
+      logoUrl: null,
+      darkLogoUrl: null,
+    });
+    expect(second.brand.displayName).toBe("South Studio");
+    expect(JSON.stringify(first)).not.toContain(north.agencyId);
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE post_share_links SET access='workspace' WHERE workspace_id=${south.workspace}`;
+      }).pipe(Effect.provide(base))
+    );
+    const member = await call(south.memberPath, south.session);
+    expect(member.status).toBe(200);
+    expect(member.headers.get("cache-control")).toBe("no-store");
+    expect((await member.json()).brand).toEqual(second.brand);
+    const denied = await call(south.memberPath, north.session);
+    expect(denied.status).toBe(403);
+    expect(await denied.text()).not.toContain(south.brand.id);
+    expect((await call(south.path)).status).toBe(401);
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE brands SET published=false WHERE agency_id=${north.agencyId}`;
+        yield* sql`UPDATE workspaces SET deleted_at=now() WHERE id=${south.workspace}`;
+      }).pipe(Effect.provide(base))
+    );
+    expect((await view(north.path)).brand).toBeNull();
+    expect((await call(south.path)).status).toBe(404);
   });
 
   it("accepts a guest comment and validates its fields", async () => {

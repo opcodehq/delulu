@@ -19,6 +19,10 @@ import {
 import { MAX_SHARE_AUTHOR_LENGTH } from "@delulu/core/publishing/share-limits";
 import { Context, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
+import {
+  type BrandPresentationRow,
+  toBrandPresentation,
+} from "./brand-presentation";
 import { randomTokenBase64Url, sha256Hex } from "./crypto";
 import { PostService } from "./posts";
 
@@ -279,12 +283,17 @@ export class ShareLinkService extends Context.Service<
       ) {
         const tokenHash = yield* hashToken(token);
         const rows = yield* sql<
-          Record<string, unknown>
-        >`SELECT l.id, l.workspace_id,
+          Record<string, unknown> &
+            (BrandPresentationRow | { readonly id: null })
+        >`SELECT l.id AS link_id, l.workspace_id,
             l.post_id, l.access, l.expires_at, l.revoked_at, w.name AS workspace_name,
-            w.public_share_links
+            w.public_share_links, b.id, b.public_slug, b.display_name, b.accent_color,
+            b.logo_url, b.dark_logo_url, b.support_url, b.privacy_url, b.terms_url, b.revision
           FROM post_share_links l JOIN workspaces w ON w.id = l.workspace_id
-          WHERE l.token_hash = ${tokenHash}`.pipe(Effect.orDie);
+          LEFT JOIN brands b ON b.agency_id = w.agency_id AND b.published
+          WHERE l.token_hash = ${tokenHash} AND w.deleted_at IS NULL`.pipe(
+          Effect.orDie
+        );
         const link = rows[0];
         if (!link || link.revokedAt !== null) {
           return yield* linkNotFound();
@@ -315,7 +324,8 @@ export class ShareLinkService extends Context.Service<
           );
         }
         return {
-          id: String(link.id),
+          id: String(link.linkId),
+          brand: link.id ? toBrandPresentation(link) : null,
           workspaceId,
           postId: String(link.postId),
           access,
@@ -404,6 +414,7 @@ export class ShareLinkService extends Context.Service<
         });
 
         return {
+          brand: link.brand,
           workspaceName: link.workspaceName,
           postId: post.id,
           postStatus: post.status,

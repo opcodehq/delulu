@@ -1,3 +1,4 @@
+import { BrandPresentation } from "@delulu/core/domain/brand";
 import {
   MAX_SHARE_AUTHOR_LENGTH,
   MAX_SHARE_BODY_LENGTH,
@@ -58,6 +59,7 @@ export const SharedChannelView = Schema.Struct({
 
 /** Everything a share-link visitor sees: always the post's latest content. */
 export const SharedPostView = Schema.Struct({
+  brand: Schema.optional(Schema.NullOr(BrandPresentation)),
   workspaceName: Schema.String,
   postId: Schema.String,
   postStatus: Schema.String,

@@ -787,6 +787,7 @@ ShareLinksViewResponseChannelsItem = TypedDict("ShareLinksViewResponseChannelsIt
 })
 
 ShareLinksViewResponse = TypedDict("ShareLinksViewResponse", {
+    'brand': NotRequired[PublicBrandsGetResponse | None],
     'workspaceName': str,
     'postId': str,
     'postStatus': str,

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { guardFixtureRequests } from "./fixture-guards";
+import { guardFixtureRequests, records } from "./fixture-guards";
 
 const SCHEDULED = /^Scheduled for /;
 const SIGN_IN_HREF = /^\/sign-in\?redirect_url=/;
@@ -49,6 +49,93 @@ test("guests see every channel and can leave named feedback", async ({
   await expect(feedback.getByText("Add the date?")).toBeVisible();
   await expect(feedback.getByText("Alex")).toBeVisible();
   await expect(page.getByLabel("Your feedback")).toHaveValue("");
+});
+
+test("previews isolate guest identity, links and appearance across agency changes", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const base = {
+      revision: 1,
+      logoUrl: null,
+      darkLogoUrl: null,
+      supportUrl: "https://support.example.test",
+      termsUrl: null,
+      privacyUrl: null,
+    };
+    window.fixtureConfig = {
+      signedOut: true,
+      shareBrands: {
+        north: {
+          ...base,
+          id: "brand_n",
+          publicSlug: "brand-111111111111111111111111",
+          displayName: "North Studio with a long customer-facing name",
+          accentColor: "#123456",
+        },
+        south: {
+          ...base,
+          id: "brand_s",
+          publicSlug: "brand-222222222222222222222222",
+          displayName: "South Studio",
+          accentColor: "#aa4400",
+        },
+      },
+    };
+    localStorage.setItem("delulu:share-comment-name", "Legacy guest");
+  });
+  await page.goto("/share/north?brand=south");
+  const name = page.getByLabel("Your name");
+  await expect(name).toHaveValue("");
+  await expect(
+    page.getByRole("banner").getByRole("img", {
+      name: "North Studio with a long customer-facing name",
+    })
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "Support" })).toHaveAttribute(
+    "href",
+    "https://support.example.test"
+  );
+  await expect(page.getByRole("banner")).toHaveCSS("--primary", "#123456");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth
+    )
+  ).toBe(true);
+  await page.screenshot({
+    path: test.info().outputPath("agency-review.png"),
+    fullPage: true,
+  });
+  await name.fill("Sam");
+  await page.getByLabel("Your feedback").fill("Ready");
+  await page.getByRole("button", { name: "Send feedback" }).click();
+  await expect(page.getByLabel("Your feedback")).toHaveValue("");
+  await page.reload();
+  await expect(name).toHaveValue("Sam");
+  await page.getByLabel("Your feedback").fill("Private unsent note");
+  await page.evaluate(() => {
+    history.pushState(null, "", "/share/south");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await expect(page).toHaveTitle("South Studio");
+  await expect(name).toHaveValue("");
+  await expect(page.getByLabel("Your feedback")).toHaveValue("");
+  await expect(page.getByRole("banner")).toHaveCSS("--primary", "#aa4400");
+  await page.evaluate(() => {
+    if (window.fixtureConfig?.shareBrands) {
+      window.fixtureConfig.shareBrands.south = null;
+    }
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(
+    page.getByRole("navigation", { name: "Brand information" })
+  ).toHaveCount(0);
+  await expect(page.getByText("South Studio")).toHaveCount(0);
+  expect(
+    (await records(page)).every((item) =>
+      item.url.startsWith("/v1/public/shares/")
+    )
+  ).toBe(true);
 });
 
 test("share link failures explain what to do next", async ({ page }) => {
