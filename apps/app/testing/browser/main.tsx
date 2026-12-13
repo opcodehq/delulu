@@ -84,7 +84,7 @@ function App() {
         ) : route === "/__meta" ? (
           <MetaPreview />
         ) : route.startsWith("/b/") ? (
-          <PublicBrandPreview key={route} slug={route.slice(3)} />
+          <PublicBrandPreview key={route} path={route.slice(3)} />
         ) : route.startsWith("/share/") ? (
           <SharedPostPage token={route.slice("/share/".length)} />
         ) : route === "/google-business-location-select" ? (

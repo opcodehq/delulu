@@ -31,7 +31,7 @@ import axios from "axios";
 import { Effect, String as EffectString, Layer, Redacted } from "effect";
 import { SqlClient } from "effect/sql";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { publishTarget } from "./publish-target";
+import { exhaustPublishTarget, publishTarget } from "./publish-target";
 
 const followups: unknown[] = [];
 const execute = (
@@ -47,38 +47,7 @@ const execute = (
       runAt: Date.now(),
       maxAttempts: 5,
     },
-    Layer.mergeAll(
-      Pg,
-      Layer.succeed(WorkspaceWebhookConfig, {
-        workspaceIds: new Set(enableWebhooks ? [seeded.workspaceId] : []),
-        token: undefined,
-      }),
-      EntitlementPolicy.layer.pipe(
-        Layer.provide(
-          DeploymentConfig.layer({
-            mode: "hosted",
-            registrationEnabled: true,
-            version: "test",
-            communityApiRatePerMinute: 120,
-          })
-        )
-      ),
-      Layer.succeed(
-        TokenCipher,
-        TokenCipher.of(makeTokenCipher("integration-key"))
-      ),
-      Layer.succeed(
-        JobService,
-        JobService.of({
-          enqueue: (input) =>
-            Effect.sync(() => {
-              followups.push(input);
-              return crypto.randomUUID();
-            }),
-          cancel: () => Effect.void,
-        })
-      )
-    ),
+    workerLayer(seeded.workspaceId, enableWebhooks),
     runner
   );
 
@@ -91,6 +60,40 @@ const Pg = PgClient.layer({
     process.env.DATABASE_URL ?? "postgres://delulu:delulu@localhost:5432/delulu"
   ),
 });
+
+const workerLayer = (workspaceId: string, enableWebhooks: boolean) =>
+  Layer.mergeAll(
+    Pg,
+    Layer.succeed(WorkspaceWebhookConfig, {
+      workspaceIds: new Set(enableWebhooks ? [workspaceId] : []),
+      token: undefined,
+    }),
+    EntitlementPolicy.layer.pipe(
+      Layer.provide(
+        DeploymentConfig.layer({
+          mode: "hosted",
+          registrationEnabled: true,
+          version: "test",
+          communityApiRatePerMinute: 120,
+        })
+      )
+    ),
+    Layer.succeed(
+      TokenCipher,
+      TokenCipher.of(makeTokenCipher("integration-key"))
+    ),
+    Layer.succeed(
+      JobService,
+      JobService.of({
+        enqueue: (input) =>
+          Effect.sync(() => {
+            followups.push(input);
+            return crypto.randomUUID();
+          }),
+        cancel: () => Effect.void,
+      })
+    )
+  );
 
 const seed = (
   text: string | string[],
@@ -774,7 +777,33 @@ describe("Durable publish outcomes", () => {
     { status: "REEL", id: "123", resume: true },
     { status: "REEL", id: "", resume: false },
     { status: "INITIATED", id: "publish_existing", resume: true },
-    { status: "PUBLISH_COMPLETE", id: "publish_existing", resume: true },
+    {
+      status: "PUBLISH_COMPLETE",
+      id: "private",
+      resume: false,
+      complete: true,
+    },
+    {
+      status: "PUBLISH_COMPLETE",
+      id: "public",
+      resume: false,
+      complete: true,
+      publicPostId: "7361234567890123456",
+      exhausted: true,
+    },
+    {
+      status: "PUBLISH_COMPLETE",
+      id: "moderating",
+      resume: true,
+      awaitingPublicId: true,
+    },
+    {
+      status: "PUBLISH_COMPLETE",
+      id: "still-moderating",
+      resume: false,
+      awaitingPublicId: true,
+      exhausted: true,
+    },
     { status: "INITIATED", id: "", resume: false },
     { status: "UNKNOWN", id: "publish_existing", resume: false },
     { status: "FAILED", id: "publish_existing", resume: false },
@@ -783,18 +812,31 @@ describe("Durable publish outcomes", () => {
     status,
     id,
     resume,
+    complete,
+    exhausted,
+    publicPostId,
+    awaitingPublicId,
   }) => {
     const seeded = await seed("recover video", true);
     const expectedPlatform = status === "REEL" ? "FACEBOOK" : "TIKTOK";
-    const privacy = status === "REEL" ? "PUBLIC" : "SELF_ONLY";
+    const privacy =
+      status === "REEL"
+        ? "PUBLIC"
+        : publicPostId || awaitingPublicId
+          ? "PUBLIC_TO_EVERYONE"
+          : "SELF_ONLY";
     const checkpoint =
       status === "REEL"
         ? { facebookPageId: "page", facebookReelId: id, facebookPolls: 1 }
-        : { tiktokStatus: status, tiktokPublishId: id };
+        : {
+            tiktokStatus: status,
+            tiktokPublishId: id,
+            tiktokPublicPostId: publicPostId,
+          };
     await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* sql`UPDATE connections SET platform = ${expectedPlatform} WHERE id = ${seeded.connectionId}`;
+        yield* sql`UPDATE connections SET platform = ${expectedPlatform}, username='creator' WHERE id = ${seeded.connectionId}`;
         yield* sql`DELETE FROM post_targets WHERE id = ${seeded.targetId}`;
         yield* sql`INSERT INTO post_targets
           (id, post_id, connection_id, group_id, settings, status, attempts, retry_safe, updated_at, provider_state)
@@ -819,19 +861,38 @@ describe("Durable publish outcomes", () => {
         },
       };
     };
-    await execute(seeded, runner);
+    if (exhausted) {
+      await Effect.runPromise(
+        exhaustPublishTarget(
+          seeded.workspaceId,
+          seeded.targetId,
+          "Attempts exhausted"
+        ).pipe(Effect.provide(workerLayer(seeded.workspaceId, false)))
+      );
+    } else {
+      await execute(seeded, runner);
+    }
     await execute(seeded, runner);
     expect(calls).toBe(resume ? 1 : 0);
     const [target] = await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        return yield* sql`SELECT status, attempts, retry_safe, platform_post_id FROM post_targets WHERE id = ${seeded.targetId}`;
+        return yield* sql`SELECT status, attempts, retry_safe, platform_post_id, platform_post_url FROM post_targets WHERE id = ${seeded.targetId}`;
       }).pipe(Effect.provide(Pg))
     );
     expect(target).toMatchObject(
-      resume
-        ? { status: "published", attempts: 2, platformPostId: id }
-        : { status: "failed", attempts: 1, retrySafe: false }
+      complete
+        ? {
+            status: "published",
+            attempts: 1,
+            platformPostId: publicPostId ?? id,
+            platformPostUrl: publicPostId
+              ? `https://www.tiktok.com/@creator/video/${publicPostId}`
+              : "",
+          }
+        : resume
+          ? { status: "published", attempts: 2, platformPostId: id }
+          : { status: "failed", attempts: 1, retrySafe: false }
     );
   });
 
@@ -865,6 +926,156 @@ describe("Durable publish outcomes", () => {
       }).pipe(Effect.provide(Pg))
     );
     expect(state[0]).toEqual({ status: "pending", retrySafe: true });
+  });
+
+  const blueskyCase = (
+    scenario:
+      | "expired"
+      | "exhausted"
+      | "foreign"
+      | "duplicate"
+      | "partial"
+      | "in-flight"
+  ) => {
+    const did = `did:web:${crypto.randomUUID()}.example.test`;
+    const root = {
+      uri: `at://${did}/app.bsky.feed.post/root`,
+      cid: "root-cid",
+    };
+    const author = scenario === "foreign" ? "did:web:other.example.test" : did;
+    const reply = {
+      uri:
+        scenario === "duplicate"
+          ? root.uri
+          : `at://${author}/app.bsky.feed.post/reply`,
+      cid: "reply-cid",
+    };
+    const state = {
+      blueskyReceipts: scenario === "partial" ? [root] : [root, reply],
+      ...(scenario === "in-flight" ? { blueskyCreating: true } : {}),
+    };
+    return {
+      platform: "BLUESKY",
+      scenario,
+      profileId: did,
+      state,
+      exhausted: scenario !== "expired",
+      status:
+        scenario === "expired" || scenario === "exhausted"
+          ? "published"
+          : "failed",
+      rootId: root.uri,
+      rootUrl: `https://bsky.app/profile/${did}/post/root`,
+    };
+  };
+
+  it.each([
+    blueskyCase("expired"),
+    blueskyCase("exhausted"),
+    blueskyCase("foreign"),
+    blueskyCase("duplicate"),
+    blueskyCase("partial"),
+    blueskyCase("in-flight"),
+    ...[
+      { platform: "THREADS", ids: ["101", "102"], status: "published" },
+      { platform: "TWITTER", ids: ["101", "102"], status: "published" },
+      { platform: "THREADS", ids: ["101"], status: "failed" },
+      { platform: "TWITTER", ids: ["101", "101"], status: "failed" },
+      {
+        platform: "THREADS",
+        ids: ["101", "102"],
+        status: "publishing",
+      },
+      { platform: "TWITTER", ids: [], status: "published", article: true },
+    ].map(({ platform, ids, status, article }) => ({
+      platform,
+      scenario: article ? "article" : ids.join(","),
+      profileId: crypto.randomUUID(),
+      state: article
+        ? { articleId: "300", articlePostId: "101" }
+        : { publishedSegmentIds: ids },
+      status,
+      exhausted: article,
+      rootId: "101",
+      rootUrl: "",
+    })),
+  ])("reconciles $platform receipts $scenario as $status without sending a create", async ({
+    platform,
+    scenario,
+    state,
+    status,
+    exhausted,
+    profileId,
+    rootId,
+    rootUrl,
+  }) => {
+    const settings = {
+      platform,
+      values: scenario === "article" ? { format: "article" } : {},
+    };
+    const active = status === "publishing";
+    const seeded = await seed(
+      settings.values.format === "article" ? "Article" : ["Root", "Reply"]
+    );
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE connections SET platform=${settings.platform},profile_id=${profileId} WHERE id=${seeded.connectionId}`;
+        yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
+        yield* sql`INSERT INTO post_targets
+        (id,post_id,connection_id,group_id,settings,status,attempts,retry_safe,updated_at,provider_state)
+        VALUES (${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.groupId},${JSON.stringify(settings)}::jsonb,
+          'publishing',1,false,${new Date(Date.now() - (active || exhausted ? 0 : 3_600_000))},${JSON.stringify(state)}::jsonb)`;
+      }).pipe(Effect.provide(Pg))
+    );
+    const runner = vi
+      .fn<typeof runPublish>()
+      .mockRejectedValue(new Error("Unexpected redelivery"));
+    const before = followups.length;
+    if (exhausted) {
+      await Effect.runPromise(
+        exhaustPublishTarget(
+          seeded.workspaceId,
+          seeded.targetId,
+          "Attempts exhausted"
+        ).pipe(Effect.provide(workerLayer(seeded.workspaceId, true)))
+      );
+    } else if (status === "published") {
+      await Promise.all(
+        Array.from({ length: 4 }, () => execute(seeded, runner, true))
+      );
+    } else {
+      const resumeAt = await execute(seeded, runner, true);
+      if (active) {
+        expect(resumeAt).toBeGreaterThan(Date.now());
+      }
+    }
+    await execute(seeded, runner, true);
+    expect(runner).not.toHaveBeenCalled();
+    const [target] = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql`SELECT status,attempts,retry_safe,platform_post_id,platform_post_url,provider_state FROM post_targets WHERE id=${seeded.targetId}`;
+      }).pipe(Effect.provide(Pg))
+    );
+    expect(target).toMatchObject({
+      status,
+      attempts: 1,
+      retrySafe: false,
+      platformPostId: status === "published" ? rootId : null,
+      platformPostUrl: status === "published" ? rootUrl : null,
+      providerState: state,
+    });
+    expect(followups.slice(before)).toHaveLength(active ? 0 : 1);
+    if (!active) {
+      expect(followups[before]).toMatchObject({
+        payload: {
+          _tag: "DeliverPostCompletion",
+          status,
+          postId: seeded.postId,
+        },
+      });
+    }
   });
 
   it("preserves partial receipts and blocks redelivery of an uncertain create", async () => {

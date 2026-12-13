@@ -71,3 +71,16 @@ export const OrganizationProfile = Object.assign(
     ),
   }
 );
+
+// Clerk owns the form and account transition. Expose the configured links so
+// the fixture exercises the application's branded routes without credentials.
+export const SignIn = ({ signUpUrl }: { signUpUrl: string }) => (
+  <a className="inline-flex min-h-11 items-center" href={signUpUrl}>
+    Create account
+  </a>
+);
+export const SignUp = ({ signInUrl }: { signInUrl: string }) => (
+  <a className="inline-flex min-h-11 items-center" href={signInUrl}>
+    Sign in
+  </a>
+);

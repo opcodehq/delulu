@@ -785,7 +785,16 @@ export class PostService extends Context.Service<
         const postId = input.postId ?? makeId(PostId);
         const fingerprint = yield* requestFingerprint({
           ...input.value,
-          intent: input.value.intent ?? "draft",
+          // Legacy hashes collapsed dated drafts and implicit schedules. Neither
+          // can safely replay an ambiguous legacy key, even after later edits.
+          intent:
+            (input.value.intent === undefined ||
+              input.value.intent === "draft") &&
+            input.value.targets.some((target) => target.scheduledAt !== null)
+              ? input.value.intent === "draft"
+                ? "dated_draft"
+                : "implicit_schedule"
+              : (input.value.intent ?? "draft"),
           source: input.value.source ?? "api",
           submitForReview: input.value.submitForReview ?? false,
           replaceSelectedRevision: input.value.replaceSelectedRevision ?? false,
@@ -825,10 +834,29 @@ export class PostService extends Context.Service<
                     return yield* new ConflictError({
                       resource: "post",
                       message:
-                        "This submission ID was already used with a different or legacy request. Use a new submission ID.",
+                        "This submission ID was already used with a different or legacy request. Check the existing post before using a new submission ID.",
                     });
                   }
                   return duplicates[0].id;
+                }
+              }
+              // Approval enqueues undated targets immediately. A draft or an
+              // incomplete schedule must never acquire that delivery intent.
+              if (input.value.submitForReview) {
+                const { intent, targets } = input.value;
+                if (
+                  intent === "draft" ||
+                  targets.some((target) =>
+                    intent === "publish_now"
+                      ? target.scheduledAt !== null
+                      : target.scheduledAt === null
+                  )
+                ) {
+                  return yield* new ConflictError({
+                    resource: "review",
+                    message:
+                      "Choose publish_now without a schedule or supply a schedule for every target before requesting approval.",
+                  });
                 }
               }
               if (!input.postId) {
@@ -870,6 +898,13 @@ export class PostService extends Context.Service<
                 input.value.replaceSelectedRevision === true ||
                 previous.status === "draft" ||
                 previous.status === "changes_requested";
+              if (!select && input.value.submitForReview) {
+                return yield* new ConflictError({
+                  resource: "review",
+                  message:
+                    "Replace the selected publication explicitly before submitting the newer draft for approval.",
+                });
+              }
               const oldTargets = select
                 ? yield* assertReplaceablePlan(postId).pipe(
                     Effect.provideService(SqlClient.SqlClient, sql)
@@ -894,7 +929,9 @@ export class PostService extends Context.Service<
               }>`SELECT id FROM post_reviews WHERE post_id = ${postId}`;
               // A previously required review remains required when its selected plan changes.
               const requiresReview =
-                input.actor.role === "editor" || reviews.length > 0;
+                input.value.submitForReview === true ||
+                input.actor.role === "editor" ||
+                reviews.length > 0;
               const publishImmediately =
                 input.value.intent === "publish_now" && !requiresReview;
               const status = requiresReview

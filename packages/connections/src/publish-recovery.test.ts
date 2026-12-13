@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { canResumePublish } from "./publish-recovery";
+import { canResumePublish, confirmedPublication } from "./publish-recovery";
 
 const tiktokPublishId = "publish_existing";
 
@@ -29,6 +29,38 @@ it.each([
 ])("keeps ambiguous or terminal TikTok state out of automatic recovery: %j", (state) => {
   expect(canResumePublish("TIKTOK", state, "expired-lease")).toBe(false);
   expect(canResumePublish("TIKTOK", state, "retryable-error")).toBe(false);
+});
+
+it("keeps TikTok public identity separate from pending and private delivery", () => {
+  const state = { tiktokStatus: "PUBLISH_COMPLETE", tiktokPublishId };
+  const settings = {
+    platform: "TIKTOK",
+    values: { privacy: "PUBLIC_TO_EVERYONE" },
+  };
+  const published = { ...state, tiktokPublicPostId: "7361234567890123456" };
+  expect(confirmedPublication("TIKTOK", settings, state, 1)).toBeUndefined();
+  expect(
+    confirmedPublication("TIKTOK", settings, published, 2)
+  ).toBeUndefined();
+  expect(
+    confirmedPublication(
+      "TIKTOK",
+      settings,
+      { ...state, tiktokPublicPostId: "invalid" },
+      1
+    )
+  ).toBeUndefined();
+  for (const username of [null, "", "other/path"]) {
+    expect(
+      confirmedPublication("TIKTOK", settings, published, 1, {
+        username,
+        profileId: "creator",
+      })
+    ).toEqual({
+      platformPostId: published.tiktokPublicPostId,
+      platformPostUrl: "",
+    });
+  }
 });
 
 it("allows a fresh attempt only on a reported temporary rejection", () => {
@@ -121,4 +153,72 @@ it("only resumes a Pinterest media check before the create boundary", () => {
       ).toBe(false);
     }
   }
+});
+
+const threadSettings = { platform: "THREADS", values: {} };
+const articleSettings = { platform: "TWITTER", values: { format: "article" } };
+
+it.each(
+  [
+    undefined,
+    null,
+    [],
+    ["123"],
+    ["123", "456", "789"],
+    ["123", "123"],
+    ["123", null],
+    ["123", 456],
+    ["123", " 456"],
+    ["123", "0"],
+    ["123", "456/789"],
+  ].map((ids) => ({ ids }))
+)("rejects incomplete or invalid segment evidence $ids", ({ ids }) => {
+  expect(
+    confirmedPublication(
+      "THREADS",
+      threadSettings,
+      { publishedSegmentIds: ids },
+      2
+    )
+  ).toBeUndefined();
+});
+
+it("requires receipt evidence matching the exact destination and format", () => {
+  const state = { publishedSegmentIds: ["111", "222"] };
+  expect(confirmedPublication("THREADS", threadSettings, state, 2)).toEqual({
+    platformPostId: "111",
+    platformPostUrl: "",
+  });
+  expect(
+    confirmedPublication("TWITTER", threadSettings, state, 2)
+  ).toBeUndefined();
+  expect(
+    confirmedPublication(
+      "LINKEDIN",
+      { platform: "LINKEDIN", values: {} },
+      state,
+      2
+    )
+  ).toBeUndefined();
+  expect(
+    confirmedPublication("TWITTER", articleSettings, state, 2)
+  ).toBeUndefined();
+  expect(
+    confirmedPublication("TWITTER", articleSettings, { articleId: "300" }, 1)
+  ).toBeUndefined();
+  const published = { articleId: "300", articlePostId: "301" };
+  expect(
+    confirmedPublication("TWITTER", articleSettings, published, 1)
+  ).toEqual({ platformPostId: "301", platformPostUrl: "" });
+  expect(
+    confirmedPublication("TWITTER", articleSettings, published, 2)
+  ).toBeUndefined();
+  expect(
+    confirmedPublication(
+      "TWITTER",
+      articleSettings,
+      { ...published, ...state },
+      1
+    )
+  ).toBeUndefined();
 });

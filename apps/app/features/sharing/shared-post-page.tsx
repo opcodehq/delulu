@@ -1,5 +1,6 @@
 "use client";
 
+import { useAuth } from "@delulu/auth";
 import {
   MAX_SHARE_AUTHOR_LENGTH,
   MAX_SHARE_BODY_LENGTH,
@@ -26,9 +27,9 @@ import {
   type SharedPost,
   useSharedPost,
 } from "@/features/sharing/use-shared-post";
+import { BrandIdentity, BrandLinks } from "@/shell/brand-identity";
 import { AuthorizationShell } from "@/shell/navigation/authorization-shell";
-
-const NAME_STORAGE_KEY = "delulu:share-comment-name";
+import { BrandScope } from "@/shell/providers/brand";
 
 type Channel = SharedPost["channels"][number];
 
@@ -62,6 +63,13 @@ const channelName = (channel: Channel) =>
   channel.displayName ?? channel.username ?? channel.platform.toLowerCase();
 
 export function SharedPostPage({ token }: { token: string }) {
+  const { sessionId } = useAuth();
+  // A link or session change must discard the previous request and form before
+  // the next preview can render, including while the new request is pending.
+  return <Preview key={JSON.stringify([token, sessionId])} token={token} />;
+}
+
+function Preview({ token }: { token: string }) {
   const { state, reload, addComment, signedIn } = useSharedPost(token);
   const signInHref =
     typeof window === "undefined"
@@ -127,11 +135,14 @@ export function SharedPostPage({ token }: { token: string }) {
       );
     default:
       return (
-        <SharedPostLayout
-          onComment={addComment}
-          post={state.post}
-          signedIn={signedIn}
-        />
+        <BrandScope brand={state.post.brand ?? null}>
+          <SharedPostLayout
+            key={state.post.brand?.id ?? "default"}
+            onComment={addComment}
+            post={state.post}
+            signedIn={signedIn}
+          />
+        </BrandScope>
       );
   }
 }
@@ -178,8 +189,8 @@ function SharedPostLayout({
   return (
     <div className="min-h-dvh bg-background">
       <header className="border-zinc-950/10 border-b-[1.5px] border-dotted dark:border-white/10">
-        <div className="mx-auto flex min-h-14 max-w-6xl items-center justify-between gap-3 px-4">
-          <Logo />
+        <div className="mx-auto flex min-h-14 max-w-6xl flex-wrap items-center justify-between gap-x-5 gap-y-2 px-4 py-3">
+          <BrandIdentity />
           <p className="truncate text-muted-foreground text-sm">
             Shared by{" "}
             <span className="font-medium text-foreground">
@@ -205,7 +216,7 @@ function SharedPostLayout({
               })}
             </p>
             <a
-              className="inline-flex min-h-11 items-center font-medium text-primary text-sm underline-offset-4 hover:underline lg:hidden"
+              className="inline-flex min-h-11 items-center font-medium text-foreground text-sm underline underline-offset-4 lg:hidden"
               href="#share-feedback"
             >
               Leave feedback
@@ -280,20 +291,28 @@ function SharedPostLayout({
         >
           <FeedbackPanel
             comments={post.comments}
+            nameKey={`delulu:share-comment-name:${post.brand?.id ?? "default"}:${post.postId}`}
             onComment={onComment}
             signedIn={signedIn}
           />
         </aside>
       </main>
+      {post.brand && (
+        <footer className="mx-auto max-w-6xl border-t px-4 py-2">
+          <BrandLinks />
+        </footer>
+      )}
     </div>
   );
 }
 
 function FeedbackPanel({
+  nameKey,
   comments,
   signedIn,
   onComment,
 }: {
+  nameKey: string;
   comments: SharedPost["comments"];
   signedIn: boolean;
   onComment: (input: { body: string; authorName: string }) => Promise<unknown>;
@@ -304,8 +323,14 @@ function FeedbackPanel({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setName(localStorage.getItem(NAME_STORAGE_KEY) ?? "");
-  }, []);
+    if (!signedIn) {
+      try {
+        setName(localStorage.getItem(nameKey) ?? "");
+      } catch {
+        // Storage is optional in private browsing.
+      }
+    }
+  }, [nameKey, signedIn]);
 
   const bodyLength = Array.from(body).length;
   const trimmedName = name.trim();
@@ -326,7 +351,11 @@ function FeedbackPanel({
     try {
       await onComment({ body: trimmedBody, authorName: trimmedName });
       if (!signedIn) {
-        localStorage.setItem(NAME_STORAGE_KEY, trimmedName);
+        try {
+          localStorage.setItem(nameKey, trimmedName);
+        } catch {
+          // A storage failure must not invite resubmission of accepted feedback.
+        }
       }
       setBody("");
     } catch (cause) {

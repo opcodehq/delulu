@@ -374,3 +374,38 @@ The CLI and MCP can set, replace and clear a video cover. The compiled CLI fixtu
 An interrupted response after a post write exposed two sources of retry conflicts. The CLI now derives the default group ID from the workspace and submission key and records completed local upload IDs in the existing operation journal. The fixture truncated the first response after receiving the request and verified an identical second request with no further uploads. A separate concurrency check verifies that competing uploads for the same attachment converge on one ID. Concurrent attempts can still transfer bytes twice before the first ID is recorded. Recovery of local uploads depends on retaining the journal entry.
 
 The disposable PostgreSQL post revision suite passed 21 tests, including concurrent identical submissions with one enqueue. Hosting, provider acceptance and migration history remain separate release checks.
+
+### Report details and approval gates · local verification on 2026-12-13
+
+- At `d6e84672` the browser suite passed 284 checks with eight skips. Desktop and mobile fixtures covered missing comparison periods, reported zeroes and cached results. Report details read the existing response without requesting a refresh.
+- At `3a559d31` explicit review requests from owners hold both scheduled and immediate posts until approval. The disposable PostgreSQL service suite passed 258 tests. This change leaves existing jobs untouched.
+- At `0269b9f6` an externally installed JavaScript SDK scheduled a post against the local API with separate author and reviewer keys. The test exercised replay, denied author approval, a stale reviewer revision and approval of the selected revision with its schedule intact. The Python installation run passed 104 API tests against disposable PostgreSQL. Neither run dispatched a live post.
+
+### Recovery and delivery reporting · 2026-12-13
+
+- At `fdf4c9f2`, dated drafts and implicit schedules produce distinct request fingerprints under the same submission ID. Ambiguous historical requests return a conflict. Check the original post before choosing another key. The disposable PostgreSQL service suite passed 260 tests.
+- At `1a0610d7`, the externally installed JavaScript SDK approved a synthetic Threads schedule and read the published target after the captured job ran twice. The packaged [delivery report example](../../packages/sdk/examples/delivery-report.mjs) matched the target to synthetic metrics and preserved the distinction between zero and unavailable data. The test invoked the worker directly with a simulated publisher. It did not wait for an alarm.
+- At `119d7f89`, the worker can finalize complete Threads and X segment receipts after lease expiry and recover the published post ID for an X Article on exhaustion. It requires distinct numeric IDs for every segment or both Article and post IDs. A missing permalink stays empty. Partial receipts still require reconciliation. This change does not revisit historical failures automatically.
+- Four concurrent recoveries of the same confirmed thread produced one completion event and no provider calls. Local results include 402 provider tests, five worker unit tests with one skip, 52 worker and 104 HTTP integration tests against disposable PostgreSQL, and the installed SDK scenario. Provider access and live delivery remain unverified.
+
+### Central-host branded authentication · 2026-12-13
+
+At `692c90af`, published welcome pages lead to `/b/{slug}/sign-in` and `/b/{slug}/sign-up` on the configured app host. Each route checks the requested slug against the public presentation and keeps Clerk steps within that brand. Successful authentication returns to the ordinary workspace and onboarding flow. A slug grants no membership. Both standard and branded registration require an explicit enabled response from the configured instance API. If that check fails, sign-in remains available.
+
+Local verification passed 241 app tests, 284 browser cases with eight skips, app type checking, the connection boundary and a production Next build. With Next bound to `localhost` and a loopback API fixture, HTTP checks covered two brands, a nested factor step, no-store responses, disabled and unavailable registration, unknown routes and revocation. The browser fixtures replace Clerk. The example Clerk development handshake was observed without following it. Real sessions, custom domains, DNS, TLS and provider callbacks still require separate verification.
+
+### Central-host review links · 2026-12-13
+
+At `cdaa1e03`, public and member previews use the published brand of the workspace that owns the link. A query parameter cannot select another agency. Successful responses disallow caching. The browser scopes saved guest names to the brand and post, ignores the previous global name and clears drafts when the link or session changes. The SDK contract accepts older servers that omit the brand.
+
+At `11100fe4`, the API request logger redacts the token on all four matched preview and feedback routes. A regression reproduced the original log exposure with a synthetic token and verified redaction even on denied requests. This change does not remove historical entries. Check hosting and proxy logs separately before rollout.
+
+Local checks passed 751 unit tests across the app, services, API and JavaScript SDK, 260 service and 106 HTTP integration tests on disposable PostgreSQL, both installed SDK checks, and 286 browser cases with eight skips. The app production build passed with local workerd connection warnings. No custom host, production log or live provider was accessed.
+
+### Bluesky and TikTok receipt recovery · 2026-12-13
+
+- At `b4936446`, a complete Bluesky thread survives lease expiry or attempts exhaustion. Every segment must have a distinct record URI belonging to the connected writer and a nonempty CID. A create still in flight prevents automatic completion. Four concurrent recoveries produced one completion event without reopening a session. Repeated record URIs stop further sends.
+- At `263d4f8e`, status decoding preserves the decimal source of numeric TikTok post IDs. The transport test reproduced rounding a 19-digit ID before the fix and verified the exact ID in the checkpoint, permalink and replay afterward. A runtime that cannot recover an unsafe integer rejects it. Historical rounded IDs still need reconciliation.
+- At `c77ed893`, the worker can finalize a completed TikTok publication from a saved public ID or a private SELF_ONLY completion. Public posts awaiting a record ID still require polling. A handoff to a creator does not establish publication.
+
+Local verification passed 413 provider tests, five worker unit tests with one skip, 61 worker integration tests against disposable PostgreSQL, type checks for both packages, lint and the Workers boundary check. The tests use simulated provider responses. Live access and delivery remain unverified.

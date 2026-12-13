@@ -1,4 +1,8 @@
-import { canResumeBluesky } from "./platforms/bluesky/checkpoint";
+import {
+  blueskyCheckpoint,
+  blueskyPublication,
+  validDid,
+} from "./platforms/bluesky/checkpoint";
 import {
   reelCheckpoint,
   storyCheckpoint,
@@ -7,7 +11,10 @@ import { isPendingPost } from "./platforms/google-business/checkpoint";
 import { instagramCheckpoint } from "./platforms/instagram/checkpoint";
 import { pinterestCheckpoint } from "./platforms/pinterest/checkpoint";
 import { spotlightCheckpoint } from "./platforms/snapchat/checkpoint";
-import { tikTokCheckpoint } from "./platforms/tiktok/checkpoint";
+import {
+  tikTokCheckpoint,
+  tikTokPublication,
+} from "./platforms/tiktok/checkpoint";
 import { canResumeYouTube } from "./platforms/youtube/checkpoint";
 import type { PublishableSocialType } from "./types";
 
@@ -26,7 +33,7 @@ export function canResumePublish(
     return isPendingPost(state);
   }
   if (platform === "BLUESKY") {
-    return canResumeBluesky(state);
+    return Boolean(blueskyCheckpoint(state));
   }
   if (platform === "INSTAGRAM") {
     return Boolean(instagramCheckpoint(state));
@@ -53,4 +60,86 @@ export function canResumePublish(
     checkpoint.status !== "FAILED" ||
     (reason === "retryable-error" && checkpoint.reason === "internal")
   );
+}
+
+const decimalId = /^[1-9][0-9]*$/;
+const isPostId = (id: unknown): id is string =>
+  typeof id === "string" && decimalId.test(id);
+
+// Only a complete receipt can bypass the publisher. An accepted segment
+// prefix or a public post still awaiting its identity needs separate handling.
+export function confirmedPublication(
+  platform: string,
+  settings: unknown,
+  state: Record<string, unknown> | undefined,
+  segmentCount: number,
+  account?: { profileId: unknown; username: unknown }
+) {
+  if (
+    !(state && segmentCount && settings) ||
+    typeof settings !== "object" ||
+    !("platform" in settings) ||
+    settings.platform !== platform ||
+    !("values" in settings) ||
+    !settings.values ||
+    typeof settings.values !== "object" ||
+    Array.isArray(settings.values)
+  ) {
+    return;
+  }
+  if (platform === "TIKTOK") {
+    const checkpoint = tikTokCheckpoint(state);
+    if (
+      segmentCount !== 1 ||
+      checkpoint?.status !== "PUBLISH_COMPLETE" ||
+      !(
+        checkpoint.postId ||
+        ("privacy" in settings.values &&
+          settings.values.privacy === "SELF_ONLY")
+      )
+    ) {
+      return;
+    }
+    return tikTokPublication(
+      checkpoint.id,
+      checkpoint.postId,
+      account?.username
+    );
+  }
+  if (platform === "BLUESKY") {
+    const profileId = account?.profileId;
+    if (typeof profileId !== "string" || !validDid.test(profileId)) {
+      return;
+    }
+    const receipts = blueskyCheckpoint(state, profileId);
+    return receipts && receipts.length === segmentCount
+      ? blueskyPublication(profileId, receipts[0])
+      : undefined;
+  }
+  if (platform !== "THREADS" && platform !== "TWITTER") {
+    return;
+  }
+  const format =
+    "format" in settings.values ? settings.values.format : undefined;
+  if (platform === "TWITTER" && format === "article") {
+    return segmentCount === 1 &&
+      isPostId(state.articleId) &&
+      isPostId(state.articlePostId) &&
+      state.publishedSegmentIds === undefined
+      ? { platformPostId: state.articlePostId, platformPostUrl: "" }
+      : undefined;
+  }
+  const ids = state.publishedSegmentIds;
+  if (
+    (format !== undefined && !(platform === "TWITTER" && format === "post")) ||
+    state.articleId !== undefined ||
+    state.articlePostId !== undefined ||
+    !Array.isArray(ids) ||
+    ids.length !== segmentCount ||
+    !ids.every(isPostId) ||
+    new Set(ids).size !== segmentCount
+  ) {
+    return;
+  }
+  return { platformPostId: ids[0] as string, platformPostUrl: "" };
 }

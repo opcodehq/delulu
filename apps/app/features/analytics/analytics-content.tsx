@@ -28,6 +28,7 @@ import { OperationsError } from "@/features/workspace/query-state";
 import { PageLoading } from "@/shell/loading";
 import { AppLink as Link } from "@/shell/navigation/app-link";
 import { PageSection, PageShell } from "@/shell/navigation/page-shell";
+import { ReportDetails } from "./report-details";
 
 const EngagementChart = lazy(() =>
   import("@/features/analytics/engagement-chart").then((module) => ({
@@ -287,6 +288,9 @@ export function AnalyticsContent({
               {insights.previous.missing?.reach === "outside_history" &&
                 " The previous period falls outside the available history."}
             </p>
+          )}
+          {insights && (
+            <ReportDetails key={selectedProviderId} report={insights} />
           )}
           {/* Engagement chart */}
           <PageSection>

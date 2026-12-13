@@ -357,6 +357,7 @@ export interface FixtureConfig
   agencies?: AgencyView[];
   workspaceBrands?: Record<string, BrandPresentation | null>;
   publicBrands?: BrandPresentation[];
+  shareBrands?: Record<string, BrandPresentation | null>;
   /** Simulate another administrator committing before the first brand save. */
   agencyConflict?: boolean;
   agencyWrites?: { method: string; body: unknown }[];
@@ -810,7 +811,10 @@ export function installFixtures() {
           createdAt: now,
         };
       } else if (!comments && method === "GET") {
-        body = sharedPost(token === "members" ? "workspace" : "anyone");
+        body = {
+          ...sharedPost(token === "members" ? "workspace" : "anyone"),
+          brand: config.shareBrands?.[token] ?? null,
+        };
       } else {
         unhandled.push(`${method} ${url.pathname}`);
         status = 501;

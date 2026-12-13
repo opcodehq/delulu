@@ -26,6 +26,24 @@ Actual streamed responses are bounded to 8 MiB by default (`maxResponseBytes` is
 
 This package is prepared for distribution and has not been published. Evaluate locally with `npm pack --ignore-scripts` and install the resulting archive. Generation is build-only: `pnpm --filter @delulu/sdk generate`. Every API group needs an explicit public/private classification; new or stale groups fail generation. Run `test`, `typecheck` and `test:package` before release.
 
+## Follow a delivery into provider reporting
+
+Copy `node_modules/@delulu/sdk/examples/delivery-report.mjs` beside your server script. Use a client with `posts:read` and `stats:read` for the same workspace. Save the selected revision ID and each target ID from the scheduled post. After a publishing notification, check an individual target using those saved IDs.
+
+```js
+import { deliveryReport } from "./delivery-report.mjs";
+
+const { target, metrics, reporting } = await deliveryReport(client, {
+  workspaceId,
+  postId,
+  revisionId,
+  targetId,
+});
+console.log(target.status, metrics?.impressions ?? "unavailable");
+```
+
+The example rejects a replaced revision or target. It skips reporting until the target is published with a provider ID. A provider may omit the post from its recent results. In that case `metrics` is null and the delivery receipt remains available on `target`. Check `reporting?.stale` and `reporting?.cachedAt` before displaying cached values. An analytics access error can occur after successful publication. Check `posts.get` before taking any further publishing action.
+
 ## Instagram authorization
 
 Request publishing access with an empty body. Set `includeInsights` for analytics. Existing integrations that rely on comment and message automations must set `includeAutomations: true` on connect and reconnect. Both options are independent. The returned URL starts consent and does not prove that the account granted all permissions.
