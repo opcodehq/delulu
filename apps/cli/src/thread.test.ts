@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { withCliApi } from "./cli-fixture.js";
+import { type CliRunner, withCliApi } from "./cli-fixture.js";
 
 const threads = "connection_threads00001";
 const x = "connection_twitter00001";
@@ -55,11 +55,34 @@ const post = {
   ],
 };
 
-it("preserves thread order, media, per-platform options and retry identity through CLI create and edit", async () => {
+const args = [
+  "post",
+  "--thread-file",
+  "-",
+  "--to",
+  threads,
+  "--to",
+  x,
+  "--threads-replies",
+  "followers",
+  "--threads-topic",
+  "Trees",
+  "--threads-preview",
+  link,
+];
+const revised = [{ text: "Revised", media: [] }, segments[1]];
+
+function withThreadApi(
+  check: (fixture: {
+    run: CliRunner;
+    writes: unknown[];
+    setSegments: (items: unknown[]) => void;
+  }) => Promise<void>
+) {
   const writes: unknown[] = [];
   let doc = JSON.stringify({ segments });
   const root = "/v1/workspaces/ws/";
-  await withCliApi(
+  return withCliApi(
     async (req, res) => {
       res.setHeader("content-type", "application/json");
       const path = new URL(req.url!, "http://localhost").pathname;
@@ -92,22 +115,23 @@ it("preserves thread order, media, per-platform options and retry identity throu
       }
       res.writeHead(404).end();
     },
-    async (run) => {
-      const args = [
-        "post",
-        "--thread-file",
-        "-",
-        "--to",
-        threads,
-        "--to",
-        x,
-        "--threads-replies",
-        "followers",
-        "--threads-topic",
-        "Trees",
-        "--threads-preview",
-        link,
-      ];
+
+    (run) =>
+      check({
+        run,
+        writes,
+        setSegments: (items) => {
+          doc = JSON.stringify({ segments: items });
+        },
+      }),
+    () => doc
+  );
+}
+
+it(
+  "preserves thread order, media and per-platform options and keys retries by file contents and schedule",
+  () =>
+    withThreadApi(async ({ run, writes, setSegments }) => {
       await run(...args);
       await run(...args);
       expect(writes).toHaveLength(1);
@@ -124,13 +148,29 @@ it("preserves thread order, media, per-platform options and retry identity throu
           },
         ],
       });
-      const updated = [{ text: "Revised", media: [] }, segments[1]];
-      doc = JSON.stringify({ segments: updated });
+
+      setSegments(revised);
       await run(...args);
       expect(writes).toHaveLength(2);
-      doc = JSON.stringify({
-        segments: [{ text: "Revised" }, { text: "Next" }],
+      expect(writes[1]).toMatchObject({ groups: [{ segments: revised }] });
+      await run(...args, "--at", "2035-01-01T00:00:00Z");
+      expect(writes).toHaveLength(3);
+      expect(writes[2]).toMatchObject({
+        intent: "schedule",
+        targets: [
+          { scheduledAt: "2035-01-01T00:00:00.000Z" },
+          { scheduledAt: "2035-01-01T00:00:00.000Z" },
+        ],
       });
+    }),
+  15_000
+);
+
+it(
+  "keeps attachments when editing a thread and clears the preview and topic",
+  () =>
+    withThreadApi(async ({ run, writes, setSegments }) => {
+      setSegments([{ text: "Revised" }, { text: "Next" }]);
       await run(
         "edit",
         post.id,
@@ -139,28 +179,45 @@ it("preserves thread order, media, per-platform options and retry identity throu
         "--clear-threads-preview",
         "--clear-threads-topic"
       );
-      expect(writes[2]).toMatchObject({
+      expect(writes[0]).toMatchObject({
         expectedDraftVersion: 3,
-        groups: [{ id: "original", segments: updated }],
+        groups: [{ id: "original", segments: revised }],
       });
-      expect(writes[2]).toHaveProperty("targets.0.settings.values", {
+      expect(writes[0]).toHaveProperty("targets.0.settings.values", {
         replyControl: "followers",
       });
+
+      expect(writes).toHaveLength(1);
+    }),
+  15_000
+);
+
+it(
+  "rejects incompatible destinations, preview media and local file references before writing",
+  () =>
+    withThreadApi(async ({ run, writes, setSegments }) => {
       await expect(
         run("post", "--thread-file", "-", "--to", "linkedin")
       ).rejects.toMatchObject({ code: 2 });
-      doc = JSON.stringify({ segments: [segments[1], segments[0]] });
+      setSegments([segments[1], segments[0]]);
       await expect(run(...args)).rejects.toMatchObject({ code: 2 });
-      doc = JSON.stringify({
-        segments: [
-          { text: "private", media: [{ id: "./secret" }] },
-          segments[0],
-        ],
-      });
+      setSegments([
+        { text: "private", media: [{ id: "./secret" }] },
+        segments[0],
+      ]);
       await expect(run(...args)).rejects.toMatchObject({ code: 2 });
-      expect(writes).toHaveLength(3);
-      doc = JSON.stringify({ segments: updated });
-      await run(...args, "--at", "2035-01-01T00:00:00Z");
+
+      expect(writes).toHaveLength(0);
+    }),
+  15_000
+);
+
+it(
+  "replays an identical X poll and rejects incomplete and quoted polls",
+  () =>
+    withThreadApi(async ({ run, writes, setSegments }) => {
+      setSegments(revised);
+      await run(...args);
       const pollArgs = [
         ...args,
         "--poll-option",
@@ -174,8 +231,8 @@ it("preserves thread order, media, per-platform options and retry identity throu
       ];
       await run(...pollArgs);
       await run(...pollArgs);
-      expect(writes).toHaveLength(5);
-      expect(writes[4]).toHaveProperty("targets.1.settings.values", {
+      expect(writes).toHaveLength(2);
+      expect(writes[1]).toHaveProperty("targets.1.settings.values", {
         replyRestriction: "verified",
         poll: { options: ["Trees, shrubs", "Flowers"], durationMinutes: 60 },
       });
@@ -185,15 +242,7 @@ it("preserves thread order, media, per-platform options and retry identity throu
       await expect(run(...pollArgs, "--quote", "123")).rejects.toMatchObject({
         code: 2,
       });
-      expect(writes).toHaveLength(5);
-      expect(writes[3]).toMatchObject({
-        intent: "schedule",
-        targets: [
-          { scheduledAt: "2035-01-01T00:00:00.000Z" },
-          { scheduledAt: "2035-01-01T00:00:00.000Z" },
-        ],
-      });
-    },
-    () => doc
-  );
-}, 15_000);
+      expect(writes).toHaveLength(2);
+    }),
+  15_000
+);
