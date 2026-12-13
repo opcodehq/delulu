@@ -583,3 +583,9 @@ The [destination picker](../features/brand-domains.md#choosing-a-destination) sh
 Two failing provider tests showed that LinkedIn and Google Business accepted another attempt from the same principal. Both now reject it. Simulated Facebook and isolated PostgreSQL tests covered invalid choices, two simultaneous saves, a revoked claim and selection mismatch. Browser checks covered all three branded selectors, an exact return without a referrer, and stopping when the return address changed.
 
 Local verification passed 1,211 unit tests, 384 PostgreSQL integration tests, 38 desktop and mobile checks, four type checks, lint, the Workers boundary and a Next production build with local workerd connection warnings. Two desktop workspace cases were skipped on mobile. Evidence is in `.context/picker-*`. Real provider grants, published DNS and production deployment remain unverified.
+
+### Instagram comparisons and Meta media pagination · 2026-12-14
+
+Instagram comparisons that cross the 90-day history boundary now retain available daily reach and follower observations. Full-period totals stay unavailable with `outside_history`. The reader skips totals requests for clipped periods and makes no requests for expired periods. Instagram and Threads reject conflicting post timestamps or formats across pages before requesting post metrics. Meta metric responses reject negative, fractional and unsafe counts.
+
+Six regressions failed before the fix. The API and services passed 498 unit tests, 384 isolated PostgreSQL tests, both type checks, changed-file lint and the Workers boundary check. See `.context/meta-*` for local evidence. Provider comparison still requires an authorized account.
