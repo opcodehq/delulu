@@ -15,7 +15,12 @@ import {
   threadsReplyChoices,
   threadsTopicIssue,
 } from "../publishing/threads";
-import { parseTwitterPostId } from "../publishing/twitter";
+import {
+  parseTwitterPostId,
+  twitterReplyChoices,
+  validPollChoice,
+  xPollLimits,
+} from "../publishing/twitter";
 import {
   youtubeCategoryIdPattern,
   youtubeRegionPattern,
@@ -144,7 +149,29 @@ export const PlatformSettings = Schema.Union([
   settings(
     "TWITTER",
     Schema.Struct({
-      replyRestriction: Schema.Literals(["everyone", "following", "mentioned"]),
+      replyRestriction: Schema.Literals(twitterReplyChoices),
+      poll: Schema.optional(
+        Schema.Struct({
+          options: Schema.Array(
+            Schema.String.check(
+              Schema.makeFilter(
+                (value) =>
+                  validPollChoice(value) ||
+                  "Enter a poll choice of 1–25 characters"
+              )
+            )
+          ).check(
+            Schema.isMinLength(xPollLimits.minChoices),
+            Schema.isMaxLength(xPollLimits.maxChoices)
+          ),
+          durationMinutes: Schema.Int.check(
+            Schema.isBetween({
+              minimum: xPollLimits.minMinutes,
+              maximum: xPollLimits.maxMinutes,
+            })
+          ),
+        })
+      ),
       format: Schema.optional(Schema.Literals(["post", "article"])),
       quoteTweetId: Schema.optional(
         Schema.String.check(

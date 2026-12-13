@@ -677,3 +677,9 @@ Local checks in `.context/reshare-*` covered 1,554 passing package tests with on
 The [CLI](../../apps/docs/content/docs/guides/publishing.mdx) accepts a JSON document with two or more ordered segments for Threads, X and Bluesky. Media references use workspace IDs and support per-attachment descriptions. File contents and platform choices participate in retry identity. To edit in place, keep one group and the same segment count. Omitting media preserves saved attachments. An empty list removes them.
 
 Threads targets support reply audience, topic and custom preview in the CLI and in MCP create, review and edit calls. Preview validation checks the first segment of the selected group. Local evidence in `.context/threads-*` includes 172 passing client, CLI and MCP tests, 492 disposable database tests, three type checks, the Workers boundary and links across 45 generated pages. The built stdio server exposed all three settings on all three tools. These checks used simulated provider responses. Live account eligibility and rendering remain unverified.
+
+### X polls and reply controls · 2026-12-14
+
+The composer, API, SDKs, CLI and MCP support polls and verified or subscriber reply restrictions. The first post carries the poll. Recovery resumes the thread without posting that poll again. Validation rejects incompatible first-post attachments, quotes and articles.
+
+Local evidence in `.context/xpoll-*` includes 1,572 package tests passing with one skipped, 494 disposable database tests, 14 browser checks, 39 JavaScript SDK tests, 16 Python SDK tests and production builds of the app and docs. The worker fixture now guards HTTP before the X SDK binds fetch. Two earlier synthetic requests with a dummy token may have reached X. No successful live publication was observed. The guarded suite verified the serialized requests locally. Provider access and live rendering remain unverified.

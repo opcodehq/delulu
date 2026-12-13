@@ -1259,6 +1259,20 @@ const withPublishingOptions = (command: Command) =>
       "Choose a section in the selected board"
     )
     .option("--pinterest-link <url>", "Website opened by the Pin")
+    .option(
+      "--replies <who>",
+      "X reply audience (everyone, following, mentioned, verified or subscribers)"
+    )
+    .option(
+      "--poll-option <text>",
+      "X poll choice, repeat two to four times",
+      collect,
+      []
+    )
+    .option(
+      "--poll-minutes <minutes>",
+      "X poll duration in whole minutes, 5 to 10080"
+    )
     .addOption(
       new Option(
         "--linkedin-resharing <mode>",
@@ -1319,10 +1333,6 @@ withThreadOptions(withPublishingOptions(program.command("post [caption]")))
     "Trial Reel graduation: manual or performance (default: manual)"
   )
   .option("--quote <post>", "X: quote this post URL or ID from the first post")
-  .option(
-    "--replies <who>",
-    "X: who can reply: everyone, following, or mentioned"
-  )
   .option("--article <title>", "X: publish a native Article with this title")
   .option("--idempotency-key <key>", "Stable retry key")
   .option("--new", "Intentionally create a duplicate")
@@ -1356,11 +1366,7 @@ withThreadOptions(withPublishingOptions(program.command("post [caption]")))
         graduationStrategy: command.graduationStrategy,
         mediaSources: command.media,
       });
-      const twitter = parseTwitterOptions({
-        quote: command.quote,
-        replies: command.replies,
-        article: command.article,
-      });
+      const twitter = parseTwitterOptions(command);
       const timeout = positiveNumber(command.timeout, "--timeout");
       const id = await workspaceId();
       const intent = command.now
@@ -1677,6 +1683,7 @@ withThreadOptions(
 )
   .description("Edit a draft or scheduled post without publishing it")
   .option("--clear-cover", "Remove the saved video frame and image")
+  .option("--clear-poll", "Remove the saved X poll")
   .option("--clear-threads-topic", "Remove the saved Threads topic")
   .option("--clear-threads-preview", "Remove the saved Threads link preview")
   .option("--clear-pinterest-section", "Remove the saved board section")
@@ -1704,6 +1711,7 @@ withThreadOptions(
       const pinterest = pinterestOptions(command);
       const segments = await readThread(command, caption);
       const threads = threadsOptions(command);
+      const twitter = parseTwitterOptions(command);
       const replacement = segments
         ? undefined
         : await resolveContent({
@@ -1718,6 +1726,7 @@ withThreadOptions(
           workspaceId: id,
           postId,
           replacement,
+          ...(twitter ? { twitter } : {}),
           ...(threads ? { threads } : {}),
           ...(segments ? { segments } : {}),
           ...(cover ? { cover } : {}),
@@ -1779,6 +1788,7 @@ withThreadOptions(
       const edit = {
         pinterest,
         threads,
+        x: twitter,
         blueskyCard,
         blueskyReference: await pinBlueskyPost(
           client,
@@ -1805,6 +1815,17 @@ withThreadOptions(
       if (command.media.length || cover) {
         const segment = current.groups[0]!.segments[0]!;
         const sources: string[] = command.media;
+        if (
+          sources.length &&
+          payload.targets.some(
+            ({ settings }) =>
+              settings.platform === "TWITTER" && settings.values.poll
+          )
+        ) {
+          throw usageError(
+            "Remove the X poll with --clear-poll before adding media"
+          );
+        }
         if (
           sources.length &&
           payload.targets.some(

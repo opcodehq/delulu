@@ -130,6 +130,12 @@ Create once with explicit intent.
 
 Each content item has `order`, `name`, `text`, optional `tags`, and `media`, where every media item contains a completed workspace media `id`.
 
+For an X poll, pass
+`"x": {"poll": {"options": ["Forest", "Coast"], "durationMinutes": 60}, "replyRestriction": "verified"}`
+to `create_post`, `submit_post_for_review` or `update_post`. The poll belongs
+to the first post. Use `"x": {"poll": null}` to remove it while keeping the
+reply audience. See [X polls](/guides/publishing/#run-an-x-poll).
+
 For Threads accounts, `create_post`, `submit_post_for_review` and `update_post`
 accept a `threads` object. For example, include
 `"threads": {"replyControl":"followers","topicTag":"Trees","previewLink":"https://example.com/trees"}`.

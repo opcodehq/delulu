@@ -386,11 +386,22 @@ const postTweet = (
       ...(!replyToTweetId && settings?.quoteTweetId?.trim()
         ? { quoteTweetId: parseTwitterPostId(settings.quoteTweetId) }
         : {}),
-      ...(settings?.replyRestriction === "following"
-        ? { replySettings: "following" as const }
-        : settings?.replyRestriction === "mentioned"
-          ? { replySettings: "mentionedUsers" as const }
-          : {}),
+      ...(!replyToTweetId && settings?.poll
+        ? {
+            poll: {
+              options: [...settings.poll.options],
+              durationMinutes: settings.poll.durationMinutes,
+            },
+          }
+        : {}),
+      ...(settings && settings.replyRestriction !== "everyone"
+        ? {
+            replySettings:
+              settings.replyRestriction === "mentioned"
+                ? ("mentionedUsers" as const)
+                : settings.replyRestriction,
+          }
+        : {}),
       ...(replyToTweetId
         ? { reply: { inReplyToTweetId: replyToTweetId } }
         : {}),
