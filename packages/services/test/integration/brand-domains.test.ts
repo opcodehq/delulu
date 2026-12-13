@@ -8,6 +8,7 @@ import { inspectDomain } from "../../src/brand-domain-check";
 import {
   claimDomain,
   domainStatus,
+  recheckDomains,
   refreshDomain,
   resolveDomain,
   revokeDomain,
@@ -235,4 +236,88 @@ it("discards superseded checks and rechecks owner authority after DNS reads", as
     failure: { _tag: "ForbiddenError" },
   });
   expect(await run(resolveDomain(host, config))).toBeNull();
+});
+
+it("renews only due verified bindings, recovers outages and stops on proof loss", async () => {
+  const owner = await run(setup);
+  const host = "social.four.test";
+  const policy = {
+    ...config,
+    hostnameIds: new Map([[host, crypto.randomUUID()]]),
+  };
+  const item = await run(claimDomain(owner, host, policy));
+  const probe = vi.mocked(inspectDomain).mockResolvedValue(ready);
+  const tick = () => run(recheckDomains(policy));
+  const due = () =>
+    run(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE brand_domain_claims SET recheck_at=now() WHERE id=${item.id} AND recheck_at IS NOT NULL`;
+      })
+    );
+  await tick();
+  expect(probe).not.toHaveBeenCalled();
+  await run(refreshDomain(owner, item.id, policy));
+  await tick();
+  await due();
+  await run(recheckDomains({ ...policy, zoneId: "b".repeat(32) }));
+  expect(probe).toHaveBeenCalledTimes(1);
+  probe.mockRejectedValueOnce(new Error("unavailable"));
+  await Promise.all([tick(), tick()]);
+  expect(probe).toHaveBeenCalledTimes(2);
+  expect(await run(resolveDomain(host, policy))).toBeNull();
+  await due();
+  await tick();
+  expect(await run(resolveDomain(host, policy))).toMatchObject({
+    claimId: item.id,
+  });
+  await due();
+  probe.mockResolvedValueOnce({ ...ready, ownership: false });
+  await tick();
+  await due();
+  await tick();
+  expect(probe).toHaveBeenCalledTimes(4);
+  expect(await run(resolveDomain(host, policy))).toBeNull();
+
+  await run(refreshDomain(owner, item.id, policy));
+  await due();
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<typeof ready>();
+  probe.mockImplementationOnce(() => {
+    started.resolve();
+    return finish.promise;
+  });
+  const task = tick();
+  await started.promise;
+  await run(revokeDomain(owner, item.id));
+  finish.resolve(ready);
+  await task;
+  expect(await run(resolveDomain(host, policy))).toBeNull();
+});
+
+it("requires a successful manual check to enroll a replacement provider binding", async () => {
+  const owner = await run(setup);
+  const host = "social.five.test";
+  const initial = {
+    ...config,
+    hostnameIds: new Map([[host, crypto.randomUUID()]]),
+  };
+  const replacement = {
+    ...config,
+    hostnameIds: new Map([[host, crypto.randomUUID()]]),
+  };
+  const item = await run(claimDomain(owner, host, initial));
+  const probe = vi.mocked(inspectDomain).mockResolvedValue(ready);
+  await run(refreshDomain(owner, item.id, initial));
+  probe.mockRejectedValueOnce(new Error("unavailable"));
+  await run(refreshDomain(owner, item.id, replacement));
+  await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE brand_domain_claims SET recheck_at=now() WHERE id=${item.id} AND recheck_at IS NOT NULL`;
+      yield* recheckDomains(replacement);
+    })
+  );
+  expect(probe).toHaveBeenCalledTimes(2);
+  expect(await run(resolveDomain(host, replacement))).toBeNull();
 });

@@ -5,8 +5,10 @@ import { resolveDomain } from "@delulu/services/private-brand-domains";
 import { Effect, Layer, Redacted } from "effect";
 import { HttpRouter, HttpServer } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
+import { SqlClient } from "effect/sql";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { brandDomainHandlers } from "../src/brand-domain-handlers";
+import { integrationMaintenance } from "../src/maintenance";
 import { advertisingBase, subjects } from "./advertising-fixture";
 
 const { pg, create, drop } = proposalDatabase("brand-domains");
@@ -150,6 +152,34 @@ it("protects domain enrollment and uses only operator-configured checks", async 
     verifiedUntil: expect.any(String),
   });
   expect(await resolve()).toMatchObject({ claimId: id.id });
+  expect(send).toHaveBeenCalledTimes(3);
+  send.mockClear();
+  const options = {
+    BRAND_DOMAIN_RECHECKS: JSON.stringify({
+      hostnameIds: { [hostname]: hostnameId },
+      target: operator.target,
+      zoneId: operator.zoneId,
+      reservedRoots: operator.reservedRoots,
+    }),
+    BRAND_DOMAIN_READ_TOKEN: "private-cloudflare-token",
+  };
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const due = sql`UPDATE brand_domain_claims SET recheck_at=now() WHERE id=${claim.id}`;
+      yield* due;
+      yield* integrationMaintenance({});
+      yield* integrationMaintenance({
+        BRAND_DOMAIN_RECHECKS: options.BRAND_DOMAIN_RECHECKS,
+      });
+      expect(send).not.toHaveBeenCalled();
+      yield* integrationMaintenance(options);
+      expect(send).toHaveBeenCalledTimes(3);
+      yield* due;
+      yield* integrationMaintenance(options);
+      expect(send).toHaveBeenCalledTimes(3);
+    }).pipe(Effect.provide(base))
+  );
   expect((await call("revoke", id)).status).toBe(400);
   expect(
     (await call("revoke", { ...id, action: "REVOKE_DOMAIN" }, "stranger"))

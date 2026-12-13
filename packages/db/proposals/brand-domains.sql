@@ -8,6 +8,7 @@ CREATE TABLE brand_domain_claims (
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   generation bigint NOT NULL DEFAULT 0,
   checked_at timestamptz,
+  recheck_at timestamptz,
   check_failed boolean NOT NULL DEFAULT false,
   routing_target text,
   zone_id text,
@@ -30,3 +31,5 @@ CREATE UNIQUE INDEX brand_domain_pending ON brand_domain_claims(brand_id,hostnam
   WHERE revoked_at IS NULL;
 CREATE UNIQUE INDEX brand_domain_verified ON brand_domain_claims(hostname)
   WHERE verified_until IS NOT NULL;
+CREATE INDEX brand_domain_due ON brand_domain_claims(recheck_at, id)
+  WHERE recheck_at IS NOT NULL AND revoked_at IS NULL;

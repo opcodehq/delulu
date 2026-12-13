@@ -163,7 +163,7 @@ export const revokeDomain = Effect.fn("BrandDomain.revoke")(function* (
     Effect.gen(function* () {
       const brandId = yield* authorize(owner);
       const [claim] = yield* sql<Claim>`UPDATE brand_domain_claims
-      SET verified_until=NULL,revoked_at=coalesce(revoked_at,clock_timestamp()),
+      SET verified_until=NULL,recheck_at=NULL,revoked_at=coalesce(revoked_at,clock_timestamp()),
       revoked_by=CASE WHEN revoked_at IS NULL THEN ${owner.auth.userId} ELSE revoked_by END
       WHERE brand_id=${brandId} AND id=${id} RETURNING ${fields(sql)}`;
       if (!claim) {
@@ -194,7 +194,9 @@ export const refreshDomain = Effect.fn("BrandDomain.refresh")(function* (
         generation: string;
         started: Date;
       }>`
-      UPDATE brand_domain_claims SET generation=generation+1 WHERE id=${id} AND brand_id=${brandId} AND revoked_at IS NULL
+      UPDATE brand_domain_claims SET generation=generation+1,
+        recheck_at=CASE WHEN recheck_at IS NOT NULL THEN clock_timestamp()+interval '1 minute' END
+      WHERE id=${id} AND brand_id=${brandId} AND revoked_at IS NULL
       RETURNING hostname,proof,generation::text AS generation,clock_timestamp() AS started`;
       if (!row) {
         return yield* missing();
@@ -202,7 +204,60 @@ export const refreshDomain = Effect.fn("BrandDomain.refresh")(function* (
       return row;
     })
   );
-  const { hostname, proof, started, generation } = attempt;
+  return yield* completeCheck({ ...attempt, id }, config, { owner });
+});
+
+interface CheckAttempt {
+  id: string;
+  hostname: string;
+  proof: string;
+  started: Date;
+  generation: string;
+}
+
+// Only a successful owner-initiated check can enroll a claim. Claim due rows
+// atomically and release locks before the provider reads. A crashed tick
+// becomes eligible again without extending routing.
+export const recheckDomains = Effect.fn("BrandDomain.recheck")(function* (
+  config: DomainOperator
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const bindings = JSON.stringify(
+    Object.fromEntries(
+      [...config.hostnameIds].filter(
+        ([host]) => brandHostname(host, config) === host
+      )
+    )
+  );
+  const attempts = yield* sql<CheckAttempt & { brandId: string }>`
+    WITH due AS (
+      SELECT id FROM brand_domain_claims
+      WHERE revoked_at IS NULL AND recheck_at <= now()
+        AND routing_target=${config.target} AND zone_id=${config.zoneId}
+        AND provider_id=(${bindings}::jsonb ->> hostname)
+      ORDER BY recheck_at,id LIMIT 8 FOR UPDATE SKIP LOCKED
+    )
+    UPDATE brand_domain_claims c SET generation=generation+1,
+      recheck_at=clock_timestamp()+interval '1 minute'
+    FROM due WHERE c.id=due.id
+    RETURNING c.id,c.brand_id,c.hostname,c.proof,c.generation::text AS generation,clock_timestamp() AS started`;
+  yield* Effect.forEach(
+    attempts,
+    (attempt) =>
+      completeCheck(attempt, config, { brandId: attempt.brandId }).pipe(
+        Effect.catchTag("ConflictError", () => Effect.void)
+      ),
+    { concurrency: 2, discard: true }
+  );
+});
+
+const completeCheck = Effect.fnUntraced(function* (
+  attempt: CheckAttempt,
+  config: DomainOperator,
+  authority: { owner: Owner } | { brandId: string }
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const { id, hostname, proof, started, generation } = attempt;
   const hostnameId = config.hostnameIds.get(hostname);
   const check = hostnameId
     ? yield* Effect.tryPromise({
@@ -218,12 +273,17 @@ export const refreshDomain = Effect.fn("BrandDomain.refresh")(function* (
     check.certificateActive;
   return yield* sql.withTransaction(
     Effect.gen(function* () {
-      const brandId = yield* authorize(owner);
+      const brandId =
+        "owner" in authority
+          ? yield* authorize(authority.owner)
+          : authority.brandId;
       // Serialize transfers across brands, including the first verification.
       yield* sql`SELECT pg_advisory_xact_lock(hashtextextended(${hostname},0))`;
       if (ready) {
-        yield* sql`UPDATE brand_domain_claims SET verified_until=NULL,revoked_at=clock_timestamp()
-        WHERE hostname=${hostname} AND id<>${id} AND verified_until<=clock_timestamp()`;
+        if ("owner" in authority) {
+          yield* sql`UPDATE brand_domain_claims SET verified_until=NULL,recheck_at=NULL,revoked_at=clock_timestamp()
+        WHERE hostname=${hostname} AND id<>${id} AND (verified_until<=clock_timestamp() OR (verified_until IS NULL AND recheck_at IS NOT NULL))`;
+        }
         const active =
           yield* sql`SELECT id FROM brand_domain_claims WHERE hostname=${hostname} AND id<>${id} AND verified_until IS NOT NULL`;
         if (active.length) {
@@ -235,6 +295,10 @@ export const refreshDomain = Effect.fn("BrandDomain.refresh")(function* (
       routing_target=${config.target},zone_id=${config.zoneId},provider_id=${hostnameId ?? null},
       ownership=${check?.ownership ?? false},routing=${check?.routing ?? false},
       hostname_active=${check?.hostnameActive ?? false},certificate_active=${check?.certificateActive ?? false},
+      recheck_at=CASE WHEN ${!!ready} THEN ${started}::timestamptz+interval '2 minutes'
+        WHEN ${!check} AND recheck_at IS NOT NULL AND provider_id=${hostnameId ?? null}
+          AND zone_id=${config.zoneId} AND routing_target=${config.target}
+          THEN clock_timestamp()+interval '1 minute' END,
       verified_until=CASE WHEN ${!!ready} THEN ${started}::timestamptz+interval '5 minutes' END
       WHERE brand_id=${brandId} AND id=${id} AND revoked_at IS NULL AND generation=${generation}
       RETURNING ${fields(sql)}`;

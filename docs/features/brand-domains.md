@@ -24,10 +24,27 @@ In a controlled environment with the private handler installed, set `DELULU_BRAN
 
 The owner can add a hostname, copy DNS records, check each verification result and confirm revocation. If a response is lost, reload the list to inspect the saved state before trying again. Switching agencies clears the previous agency's records and cancels pending requests.
 
+## Scheduled verification
+
+In an isolated environment with the proposed schema, the Worker cron and Node maintenance loop use the same database lease. Both API settings must be present. Store the read-only token separately as `BRAND_DOMAIN_READ_TOKEN`. Set `BRAND_DOMAIN_RECHECKS` to a JSON object matching the operator configuration.
+
+```json
+{
+  "zoneId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "target": "edge.platform.test",
+  "reservedRoots": ["platform.test"],
+  "hostnameIds": {"app.studio.test": "00000000-0000-4000-8000-000000000001"}
+}
+```
+
+A successful owner check enrolls that specific hostname, record, target and zone. Renewal becomes due after two minutes. Each run takes up to eight claims, checks two concurrently and releases the row locks before network access. An interrupted attempt becomes eligible after a minute. Monitor backlog before expanding beyond the pilot. Checks that miss the five-minute deadline leave the domain unroutable until verified again.
+
+Unavailable evidence suspends routing and schedules another check in a minute for the same binding. A conclusive failed check stops renewal until the owner verifies again. A new provider record needs its own successful owner check. Revocation cancels future checks and invalidates delayed results. Clearing the settings stops new scheduled runs. Use revocation for immediate removal.
+
 ## Routing boundary
 
 The registry permits one verified claim per hostname. Pending claims do not reserve it. A successful check lasts five minutes from the start of verification. Changes to the configured zone, record ID or target invalidate the previous binding. A newer check, loss of owner access or revocation prevents a delayed response from authorizing a claim.
 
 Only call `resolveDomain` with an exact hostname from trusted ingress. A null result must not serve another agency. A binding identifies a published brand and its revision, never workspace access. Persist the claim and brand IDs with any future callback transaction and resolve again before redirecting. The owner status response shows historical evidence. It cannot authorize an incoming request.
 
-Production still needs journal reconciliation, provider provisioning and removal, automated rechecks, trusted ingress, dashboard verification with real sessions, sign-in and callback integration, and authorized DNS and certificate tests. Registry revocation alone does not delete an external hostname or certificate.
+Production still needs journal reconciliation, provider provisioning and removal, renewal capacity testing, trusted ingress, dashboard verification with real sessions, sign-in and callback integration, and authorized DNS and certificate tests. Registry revocation alone does not delete an external hostname or certificate.

@@ -6,7 +6,7 @@ import { Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import { makeBaseLayer, type makePgLayer } from "../src/base-layer";
 import type { Env } from "../src/env";
-import { advertisingMaintenance } from "../src/maintenance";
+import { integrationMaintenance } from "../src/maintenance";
 export const subjects = {
   owner: `ads_owner_${crypto.randomUUID()}`,
   stranger: `ads_stranger_${crypto.randomUUID()}`,
@@ -95,16 +95,16 @@ export const cleanupEvidence = Effect.fnUntraced(function* (
     sql<{
       lastCompletedAt: Date;
     }>`SELECT last_completed_at FROM maintenance_schedules WHERE job_key=${key}`;
-  yield* advertisingMaintenance({});
+  yield* integrationMaintenance({});
   const disabled = yield* read();
   const options =
     provider === "meta"
       ? { META_ADS_CLEANUP: "true" }
       : { GOOGLE_ADS_CLEANUP: "true" };
-  yield* advertisingMaintenance(options);
+  yield* integrationMaintenance(options);
   const first = yield* read();
   const [lease] = yield* schedule();
-  yield* advertisingMaintenance(options);
+  yield* integrationMaintenance(options);
   const [again] = yield* schedule();
   return { disabled, first, lease, again };
 });

@@ -557,3 +557,9 @@ Simulated DNS and Cloudflare checks and isolated PostgreSQL tests covered malfor
 The [owner dashboard](../features/brand-domains.md) lists open claims, displays DNS instructions and shows ownership, routing, hostname and TLS checks separately. It reloads saved state after a lost response without replaying revocation. The dashboard flag defaults to off. The private routes and proposed schema remain isolated from production.
 
 The list endpoint initially returned 404. Local verification passed 782 unit tests, 266 service and 112 API integration tests on disposable PostgreSQL and 16 browser checks on desktop and mobile. These covered pagination, revoked cursors, permissions, switching agencies, expiry and a lost revoke response. The overflow check measures the card and each DNS value separately from the page divider. Type checks, lint, the Workers boundary and the Next build passed with local workerd warnings. Logs and screenshots are in `.context/domain-panel-*`. Browser checks used fixtures. Real sessions and live domains remain unverified.
+
+### Agency domain renewal · private verification
+
+Worker and Node maintenance can [recheck previously verified bindings](../features/brand-domains.md#scheduled-verification) using a shared lease. The job defaults to off. A regression test caught a failed manual check carrying renewal over to a replacement record. Retries now require the same hostname record, target and zone. The proposal adds a due time and an index outside the deployed migration history.
+
+Local checks passed 492 unit tests and 380 integration tests on isolated PostgreSQL, plus service and API type checks, lint and the Workers boundary. Tests exercise concurrent runs, transient outages, lost ownership, a changed provider record, scheduler configuration and revocation during a lookup. Evidence is in `.context/recheck-*.log`. Real DNS, provider access and scheduled capacity remain unverified.
