@@ -6,7 +6,7 @@ import {
 } from "@delulu/contracts";
 import { Schema } from "effect";
 import type { ApiClient } from "./client.js";
-import { identifier } from "./command-id.js";
+import { identifier } from "./command-input.js";
 import type { EffectRunner } from "./effect.js";
 
 function page(cursor?: string) {

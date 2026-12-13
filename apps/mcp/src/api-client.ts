@@ -101,15 +101,6 @@ export class DeluluApiClient {
     return { instance, setup };
   }
 
-  async webhooks(eventType: string, workspaceId?: string) {
-    return webhookCommands(
-      this.client,
-      this.run,
-      await this.resolveWorkspaceId(workspaceId),
-      eventType
-    );
-  }
-
   async articles(workspaceId?: string) {
     return articleCommands(
       this.client,
@@ -437,6 +428,15 @@ export class DeluluApiClient {
         params: { workspaceId },
         payload: [{ mediaId }],
       })
+    );
+  }
+
+  async webhooks(eventType: string, workspaceId?: string) {
+    return webhookCommands(
+      this.client,
+      this.run,
+      await this.resolveWorkspaceId(workspaceId),
+      eventType
     );
   }
 

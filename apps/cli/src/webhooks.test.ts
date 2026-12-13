@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { expect, it } from "vitest";
 import { withCliApi, withCliServer } from "./cli-fixture.js";
 
@@ -73,7 +74,7 @@ it("pages through deliveries and requires explicit confirmation for one replay",
 it("requests only the selected delivery grants without expanding normal login", async () => {
   const scopes: (string | null)[] = [];
   await withCliServer(
-    async (req, res) => {
+    createServer(async (req, res) => {
       if (
         req.method === "GET" &&
         req.url === "/.well-known/oauth-authorization-server"
@@ -98,7 +99,7 @@ it("requests only the selected delivery grants without expanding normal login", 
         return;
       }
       res.writeHead(404).end();
-    },
+    }),
     async (run, _home, issuer) => {
       for (const args of [
         [],

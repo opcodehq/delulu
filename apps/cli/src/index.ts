@@ -351,7 +351,6 @@ program
   );
 
 registerArticleCommands(program, run);
-registerWebhookCommands(program, run);
 
 program
   .command("pinterest-destinations <connection-id>")
@@ -407,6 +406,8 @@ program
       };
     })
   );
+
+registerWebhookCommands(program, run);
 
 program
   .command("insights <connection-id>")
