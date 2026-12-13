@@ -2,18 +2,23 @@ import {
   applyBlueskyOptions,
   applyLinkedInOptions,
   applyPinterestOptions,
+  applyThreadsOptions,
   applyTwitterPostOptions,
   applyYouTubeOptions,
   type BlueskyCard,
   type BlueskyPostReference,
+  checkThreadsPreview,
   type LinkedInPostOptions,
   type PinterestPostOptions,
   type SimplePostConnection,
+  type SimplePostSegment,
   storySettings,
+  type ThreadsPostOptions,
   type TwitterPostOptions,
   type YouTubePostOptions,
 } from "@delulu/client";
 import { CliError } from "./cli-error.js";
+import { validateThreadTargets } from "./thread.js";
 
 export type PostIntent = "draft" | "schedule" | "publish_now";
 
@@ -111,6 +116,7 @@ export interface PostFlowAdapter {
   ) => Promise<PostMediaInput>;
   readonly create: (input: {
     readonly caption: string;
+    readonly segments?: readonly SimplePostSegment[];
     readonly connections: readonly PostConnectionInput[];
     readonly mediaIds: readonly string[];
     readonly intent: PostIntent;
@@ -124,6 +130,8 @@ export interface PostFlowAdapter {
 }
 
 export interface SubmitPostInput {
+  readonly threads?: ThreadsPostOptions;
+  readonly segments?: readonly SimplePostSegment[];
   readonly caption: string;
   readonly accountSelectors?: readonly string[];
   readonly mediaSources?: readonly string[];
@@ -371,6 +379,7 @@ export const submitPost = async (
     (input.caption.trim() ||
       input.altText ||
       trialReel ||
+      input.threads ||
       input.twitter ||
       input.linkedin ||
       input.privacy ||
@@ -384,7 +393,7 @@ export const submitPost = async (
     });
   }
   const resolvedGraduationStrategy = validateTrialReelOptions(input);
-  if (!(story || input.caption.trim())) {
+  if (!(story || input.segments || input.caption.trim())) {
     throw new CliError({
       code: "CONTENT_REQUIRED",
       message: "Caption cannot be empty",
@@ -431,6 +440,9 @@ export const submitPost = async (
       message: "--story requires Instagram or Facebook Page targets",
       exitCode: 2,
     });
+  }
+  if (input.segments) {
+    validateThreadTargets(accounts);
   }
   validateTrialReelTargets(trialReel, accounts);
   const baseConnections = accounts.map((account): PostConnectionInput => {
@@ -502,6 +514,24 @@ export const submitPost = async (
       });
     }
   }
+  if (input.threads) {
+    try {
+      connections = applyThreadsOptions(connections, input.threads);
+      const hasMedia = Boolean(
+        input.segments?.[0]?.media?.length ||
+          splitValues(input.mediaSources).length
+      );
+      for (const connection of connections) {
+        checkThreadsPreview(connection, hasMedia);
+      }
+    } catch (cause) {
+      throw new CliError({
+        code: "INVALID_THREADS_OPTIONS",
+        message: cause instanceof Error ? cause.message : String(cause),
+        exitCode: 2,
+      });
+    }
+  }
   const media = await Promise.all(
     splitValues(input.mediaSources).map((source) =>
       adapter.addMedia(source, input.altText)
@@ -522,6 +552,7 @@ export const submitPost = async (
   }
   const result = await adapter.create({
     caption: input.caption,
+    segments: input.segments,
     connections,
     mediaIds: media.map((item) => item.id),
     intent: input.intent,

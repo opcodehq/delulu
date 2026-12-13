@@ -130,6 +130,14 @@ Create once with explicit intent.
 
 Each content item has `order`, `name`, `text`, optional `tags`, and `media`, where every media item contains a completed workspace media `id`.
 
+For Threads accounts, `create_post`, `submit_post_for_review` and `update_post`
+accept a `threads` object. For example, include
+`"threads": {"replyControl":"followers","topicTag":"Trees","previewLink":"https://example.com/trees"}`.
+The reply choice applies throughout the sequence. It can be `everyone`,
+`following`, `mentioned` or `followers`. The topic and preview apply only to
+the first post. A preview cannot accompany media on that post. Set `topicTag`
+or `previewLink` to `null` to clear that field on an edit.
+
 For LinkedIn, pass `"linkedin": {"visibility":"CONNECTIONS","disableResharing":true}`
 to restrict a member post to connections and prevent reposts. Pages require
 `PUBLIC`. When using `update_post`, send only `"linkedin":{"disableResharing":false}`

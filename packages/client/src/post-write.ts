@@ -11,6 +11,7 @@ import { parseTwitterPostId } from "@delulu/core/publishing/twitter";
 import { Schema } from "effect";
 import type { ApiClient } from "./client.js";
 import type { EffectRunner } from "./effect.js";
+import { checkThreadsPreview } from "./threads.js";
 
 export interface SimplePostConnection {
   readonly id: string;
@@ -345,13 +346,22 @@ export function makePostGraphWrite(
   input: PostGraphWrite
 ): typeof PostWrite.Type {
   validateMedia(input.groups.flatMap((group) => group.segments));
+  const targets = input.connections.map((connection) => {
+    const target = input.targetFor(connection.id);
+    if (input.source === "api" && connection.settings?.platform === "THREADS") {
+      const first = input.groups.find((group) => group.id === target.groupId)
+        ?.segments[0];
+      checkThreadsPreview(connection, Boolean(first?.media.length));
+    }
+    return {
+      connectionId: connection.id,
+      ...target,
+      settings: connection.settings ?? settingsFor(connection.platform, input),
+    };
+  });
   return Schema.decodeUnknownSync(PostWrite)({
     groups: input.groups,
-    targets: input.connections.map((connection) => ({
-      connectionId: connection.id,
-      ...input.targetFor(connection.id),
-      settings: connection.settings ?? settingsFor(connection.platform, input),
-    })),
+    targets,
     intent: input.intent,
     ...(input.expectedDraftVersion === undefined
       ? {}

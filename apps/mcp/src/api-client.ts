@@ -20,10 +20,14 @@ import {
   type SimplePostSegment,
   storySettings,
   submissionGroupId,
+  type ThreadsPostOptions,
   type TwitterPostOptions,
   webhookCommands,
   type YouTubePostOptions,
 } from "@delulu/client";
+
+// This module is bundled for Node. Tool registrations cannot load raw workspace TypeScript.
+export { threadsReplyChoices } from "@delulu/client";
 
 const TRAILING_SLASH = /\/$/;
 
@@ -180,6 +184,7 @@ export class DeluluApiClient {
         data.blueskyCard ||
         data.blueskyReference ||
         data.blueskyLanguages ||
+        data.threads ||
         data.x)
     ) {
       throw new Error(
@@ -272,6 +277,7 @@ export class DeluluApiClient {
       linkedin: data.linkedin,
       youtube: data.youtube,
       blueskyLanguages: data.blueskyLanguages,
+      threads: data.threads,
       x: data.x,
       scheduledAt:
         data.status === "SAVED"
@@ -534,5 +540,6 @@ interface McpPostInput {
   readonly blueskyCard?: BlueskyCard | null;
   readonly blueskyReference?: BlueskyLink | null;
   readonly blueskyLanguages?: readonly string[];
+  readonly threads?: ThreadsPostOptions;
   readonly x?: TwitterPostOptions;
 }

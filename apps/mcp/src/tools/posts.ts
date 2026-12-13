@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { threadsReplyChoices } from "../api-client.ts";
 import { type ClientSource, resolveClient } from "../tool-client.ts";
 
 const pinterest = z
@@ -118,6 +119,17 @@ const blueskyLanguages = z
   .optional()
   .describe(
     "One to three distinct language tags for Bluesky posts, such as en or pt-BR"
+  );
+const threads = z
+  .object({
+    replyControl: z.enum(threadsReplyChoices).optional(),
+    topicTag: z.string().nullable().optional(),
+    previewLink: z.string().nullable().optional(),
+  })
+  .strict()
+  .optional()
+  .describe(
+    "Threads accounts only. Reply audience applies to every segment. Topic and link apply to the first post. Null clears an optional field."
   );
 const xOptions = z
   .object({
@@ -251,6 +263,7 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
     blueskyCard,
     blueskyReference,
     blueskyLanguages,
+    threads,
     x: xOptions,
   };
   server.tool(
@@ -335,6 +348,7 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
       blueskyCard,
       blueskyReference,
       blueskyLanguages,
+      threads,
       x: xOptions,
     },
     async (params, extra) => {
