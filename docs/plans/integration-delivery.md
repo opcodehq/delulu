@@ -401,3 +401,11 @@ At `cdaa1e03`, public and member previews use the published brand of the workspa
 At `11100fe4`, the API request logger redacts the token on all four matched preview and feedback routes. A regression reproduced the original log exposure with a synthetic token and verified redaction even on denied requests. This change does not remove historical entries. Check hosting and proxy logs separately before rollout.
 
 Local checks passed 751 unit tests across the app, services, API and JavaScript SDK, 260 service and 106 HTTP integration tests on disposable PostgreSQL, both installed SDK checks, and 286 browser cases with eight skips. The app production build passed with local workerd connection warnings. No custom host, production log or live provider was accessed.
+
+### Bluesky and TikTok receipt recovery · 2026-12-13
+
+- At `b4936446`, a complete Bluesky thread survives lease expiry or attempts exhaustion. Every segment must have a distinct record URI belonging to the connected writer and a nonempty CID. A create still in flight prevents automatic completion. Four concurrent recoveries produced one completion event without reopening a session. Repeated record URIs stop further sends.
+- At `263d4f8e`, status decoding preserves the decimal source of numeric TikTok post IDs. The transport test reproduced rounding a 19-digit ID before the fix and verified the exact ID in the checkpoint, permalink and replay afterward. A runtime that cannot recover an unsafe integer rejects it. Historical rounded IDs still need reconciliation.
+- At `c77ed893`, the worker can finalize a completed TikTok publication from a saved public ID or a private SELF_ONLY completion. Public posts awaiting a record ID still require polling. A handoff to a creator does not establish publication.
+
+Local verification passed 413 provider tests, five worker unit tests with one skip, 61 worker integration tests against disposable PostgreSQL, type checks for both packages, lint and the Workers boundary check. The tests use simulated provider responses. Live access and delivery remain unverified.
