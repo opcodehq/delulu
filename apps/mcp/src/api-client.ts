@@ -3,13 +3,15 @@
  */
 import {
   type ApiClient,
-  applyBlueskyLanguages,
+  applyBlueskyOptions,
   applyTwitterPostOptions,
   applyYouTubeOptions,
+  type BlueskyLink,
   createApiClient,
   type EffectRunner,
   makeComposerPostWrite,
   makePostEdit,
+  pinBlueskyPost,
   runEffect,
   type SimplePostSegment,
   storySettings,
@@ -148,6 +150,7 @@ export class DeluluApiClient {
         data.content[0].media?.length !== 1 ||
         data.youtube ||
         data.privacyStatus ||
+        data.blueskyReference ||
         data.blueskyLanguages ||
         data.x)
     ) {
@@ -165,9 +168,16 @@ export class DeluluApiClient {
             settings: storySettings(platform),
           }))
         : applyYouTubeOptions(
-            applyBlueskyLanguages(
+            applyBlueskyOptions(
               applyTwitterPostOptions(connections, data.x),
-              data.blueskyLanguages
+              data.blueskyLanguages,
+              await pinBlueskyPost(
+                this.client,
+                this.run,
+                workspaceId,
+                connections,
+                data.blueskyReference
+              )
             ),
             data.youtube,
             data.privacyStatus
@@ -201,8 +211,19 @@ export class DeluluApiClient {
     if (data.status === "SAVED" && data.scheduledAt !== undefined) {
       throw new Error("Remove scheduledAt when moving a post to drafts");
     }
+    const connections = await this.selectedConnections(
+      workspaceId,
+      connectionIds
+    );
     const payload = makePostEdit(current, {
-      connections: await this.selectedConnections(workspaceId, connectionIds),
+      connections,
+      blueskyReference: await pinBlueskyPost(
+        this.client,
+        this.run,
+        workspaceId,
+        connections,
+        data.blueskyReference
+      ),
       content: data.content,
       privacy: data.privacyStatus,
       youtube: data.youtube,
@@ -418,6 +439,7 @@ interface McpPostInput {
   readonly status: "SAVED" | "SCHEDULED";
   readonly scheduledAt?: number;
   readonly privacyStatus?: string;
+  readonly blueskyReference?: BlueskyLink | null;
   readonly blueskyLanguages?: readonly string[];
   readonly x?: TwitterPostOptions;
 }

@@ -121,17 +121,23 @@ it("does not emit a mention when a handle cannot be resolved", async () => {
   expect(post.mock.calls[0][1]).not.toHaveProperty("record.facets");
 });
 it.each([
-  "IMAGE",
-  "VIDEO",
-] as const)("uploads %s with its own alt text", async (mediaType) => {
-  const ctx = context("Caption");
+  ["IMAGE", false],
+  ["VIDEO", false],
+  ["IMAGE", true],
+  ["VIDEO", true],
+] as const)("uploads %s with its own alt text (quote %s)", async (mediaType, quote) => {
+  const ctx = quote ? referenced("quote") : context("Caption");
+  ctx.content.content = ctx.content.content.slice(0, 1);
   const mimeType = mediaType === "VIDEO" ? "video/mp4" : "image/png";
   ctx.content.content[0].media = [
     { mediaType, url: "https://media.test/file", altText: "Green fern" },
   ];
   const blob = { $type: "blob", ref: { $link: "cid" }, mimeType, size: 4 };
-  const fetcher = vi
-    .fn()
+  const fetcher = vi.fn();
+  if (quote) {
+    fetcher.mockResolvedValueOnce(view());
+  }
+  fetcher
     .mockResolvedValueOnce(
       new Response("data", {
         headers: { "content-type": mimeType, "content-length": "4" },
@@ -141,8 +147,18 @@ it.each([
   vi.stubGlobal("fetch", fetcher);
   const post = createRecord.mockResolvedValue({ data: ref(1) });
   await run(ctx);
+  if (quote) {
+    expect(post.mock.calls[0][1]).toMatchObject({
+      record: {
+        embed: {
+          $type: "app.bsky.embed.recordWithMedia",
+          record: { $type: "app.bsky.embed.record", record: quoted },
+        },
+      },
+    });
+  }
   expect(post.mock.calls.at(-1)?.[1]).toHaveProperty(
-    "record.embed",
+    quote ? "record.embed.media" : "record.embed",
     mediaType === "VIDEO"
       ? { $type: "app.bsky.embed.video", video: blob, alt: "Green fern" }
       : {
@@ -312,4 +328,100 @@ it.each(
   };
   await expect(run(ctx)).rejects.toMatchObject({ code: "PUBLISH_REJECTED" });
   expect(createRecord).not.toHaveBeenCalled();
+});
+
+const quoted = {
+  uri: "at://did:plc:u5cwb2mwiv2bfq53cjufe6yn/app.bsky.feed.post/3k43tv4rft22g",
+  cid: "bafyreig2fjxi3rptqdgylg7e5hmjl6mcke7rn2b6cugzlqq3i4zu6rq52q",
+};
+const original = {
+  ...quoted,
+  uri: quoted.uri.replace("3k43tv4rft22g", "original"),
+};
+const view = (post = quoted) =>
+  Response.json({
+    posts: [
+      {
+        ...post,
+        author: { did: quoted.uri.split("/")[2], handle: "author.example" },
+        record: {
+          $type: "app.bsky.feed.post",
+          text: "Original",
+          reply: { root: original },
+        },
+      },
+    ],
+  });
+function referenced(kind: "quote" | "reply") {
+  const ctx = context("one", "two");
+  ctx.content.providerSettings = {
+    type: "BLUESKY",
+    socialProviderId: "bsky",
+    settings: { reference: { kind, post: quoted, root: original } },
+  };
+  return ctx;
+}
+
+it("quotes a pinned post on the first segment only", async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(view());
+  vi.stubGlobal("fetch", fetcher);
+  createRecord
+    .mockResolvedValueOnce({ data: ref(1) })
+    .mockResolvedValueOnce({ data: ref(2) });
+  await run(referenced("quote"));
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(createRecord.mock.calls[0][1]).toMatchObject({
+    record: { embed: { $type: "app.bsky.embed.record", record: quoted } },
+  });
+  expect(createRecord.mock.calls[1][1]).not.toHaveProperty("record.embed");
+  expect(createRecord.mock.calls[1][1]).toMatchObject({
+    record: { reply: { root: ref(1), parent: ref(1) } },
+  });
+});
+it("keeps the external thread root when resuming a reply without re-resolving the parent", async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(view());
+  vi.stubGlobal("fetch", fetcher);
+  createRecord
+    .mockResolvedValueOnce({ data: ref(1) })
+    .mockResolvedValueOnce({ data: ref(2) });
+  const ctx = referenced("reply");
+  ctx.content.content.pop();
+  await run(ctx);
+  expect(createRecord.mock.calls[0][1]).toMatchObject({
+    record: { reply: { root: original, parent: quoted } },
+  });
+  const restart = referenced("reply");
+  restart.providerState = { blueskyReceipts: [ref(1)] };
+  await run(restart);
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(createRecord.mock.calls[1][1]).toMatchObject({
+    record: { reply: { root: original, parent: ref(1) } },
+  });
+});
+it.each([
+  [
+    "edited",
+    () =>
+      view({
+        ...quoted,
+        cid: "bafyreih2fjxi3rptqdgylg7e5hmjl6mcke7rn2b6cugzlqq3i4zu6rq52q",
+      }),
+  ],
+  ["deleted", () => Response.json({ posts: [] })],
+  ["rate limit", () => new Response(null, { status: 429 })],
+] as const)("does not upload or create when the pinned post is unavailable (%s)", async (label, response) => {
+  const ctx = referenced("quote");
+  ctx.content.content[0].media = [
+    { mediaType: "IMAGE", url: "https://media.test/file" },
+  ];
+  const fetcher = vi.fn().mockResolvedValueOnce(response());
+  vi.stubGlobal("fetch", fetcher);
+  await expect(run(ctx)).rejects.toMatchObject({
+    retryable: label === "rate limit",
+  });
+  expect(createRecord).not.toHaveBeenCalled();
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(String(fetcher.mock.calls[0][0])).toContain(
+    "public.api.bsky.app/xrpc/app.bsky.feed.getPosts"
+  );
 });

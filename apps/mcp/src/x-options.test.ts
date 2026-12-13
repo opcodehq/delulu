@@ -13,11 +13,24 @@ const linkedin = { id: "connection_linkedin001", platform: "LINKEDIN" };
 const bluesky = { id: "connection_bluesky0001", platform: "BLUESKY" };
 const facebook = { id: "connection_facebook0001", platform: "FACEBOOK" };
 const youtube = { id: "connection_youtube0001", platform: "YOUTUBE" };
+const skyPost = {
+  uri: "at://did:plc:u5cwb2mwiv2bfq53cjufe6yn/app.bsky.feed.post/example",
+  cid: "bafyreig2fjxi3rptqdgylg7e5hmjl6mcke7rn2b6cugzlqq3i4zu6rq52q",
+};
 const fakeApi = (targets: readonly unknown[] = [], draft: object = {}) => {
   const create = vi.fn((request: unknown) => Effect.succeed(request));
   const update = vi.fn((request: unknown) => Effect.succeed(request));
+  const blueskyPost = vi.fn(() =>
+    Effect.succeed({
+      post: skyPost,
+      root: skyPost,
+      handle: "example.test",
+      text: "Source",
+    })
+  );
   const api = {
     connections: {
+      blueskyPost,
       list: () =>
         Effect.succeed({ data: [x, linkedin, facebook, bluesky, youtube] }),
     },
@@ -40,7 +53,7 @@ const fakeApi = (targets: readonly unknown[] = [], draft: object = {}) => {
   };
   const client = new DeluluApiClient("https://api.test", "token");
   Reflect.set(client, "client", api);
-  return { client, create, update };
+  return { client, create, update, blueskyPost };
 };
 
 const targetSettings = (request: unknown) =>
@@ -391,6 +404,70 @@ it("creates YouTube metadata and validates visibility before a mixed-target writ
       expect(rejected.isError).toBe(true);
     }
     expect(create).toHaveBeenCalledTimes(1);
+  } finally {
+    await mcp.close();
+  }
+});
+
+it("pins the resolved Bluesky quote only on matching targets and clears it independently", async () => {
+  const reference = { kind: "quote", post: skyPost, root: skyPost };
+  const { client, create, update, blueskyPost } = fakeApi([
+    {
+      connectionId: bluesky.id,
+      scheduledAt: null,
+      settings: {
+        platform: "BLUESKY",
+        values: { reference, languages: ["hi"] },
+      },
+    },
+  ]);
+  const mcp = await connectTools(client);
+  try {
+    const link = "https://bsky.app/profile/example.test/post/example";
+    const args = {
+      workspaceId,
+      content: [{ order: 0, name: "Post", text: "Caption" }],
+      socialProviderIds: [x.id, bluesky.id],
+      blueskyReference: { kind: "quote", link: link + "?share=1" },
+    };
+    const created = await mcp.callTool({
+      name: "create_post",
+      arguments: args,
+    });
+    expect(created.isError).toBeFalsy();
+    expect(blueskyPost).toHaveBeenCalledExactlyOnceWith({
+      params: { workspaceId, id: bluesky.id },
+      query: { link },
+    });
+    expect(targetSettings(create.mock.calls[0]?.[0])).toMatchObject([
+      { connectionId: x.id, settings: { platform: "TWITTER" } },
+      {
+        connectionId: bluesky.id,
+        settings: { platform: "BLUESKY", values: { reference } },
+      },
+    ]);
+    const changed = await mcp.callTool({
+      name: "update_post",
+      arguments: {
+        workspaceId,
+        id: "post_aaaaaaaaaaaa",
+        blueskyReference: null,
+      },
+    });
+    expect(changed.isError).toBeFalsy();
+    expect(targetSettings(update.mock.calls[0]?.[0])).toEqual([
+      {
+        connectionId: bluesky.id,
+        settings: { platform: "BLUESKY", values: { languages: ["hi"] } },
+      },
+    ]);
+    const invalid = await mcp.callTool({
+      name: "create_post",
+      arguments: { ...args, socialProviderIds: [x.id] },
+    });
+    expect(invalid.isError).toBe(true);
+    expect(blueskyPost).toHaveBeenCalledOnce();
+    expect(create).toHaveBeenCalledOnce();
   } finally {
     await mcp.close();
   }

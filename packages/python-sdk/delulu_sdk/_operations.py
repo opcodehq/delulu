@@ -421,8 +421,20 @@ PostsListResponseDataItemSelectedGroupsOption0Item = TypedDict("PostsListRespons
     'segments': list[PostsListResponseDataItemSelectedGroupsOption0ItemSegmentsItem],
 })
 
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesReferenceOption0Post = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesReferenceOption0Post", {
+    'uri': str,
+    'cid': str,
+})
+
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesReferenceOption0 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesReferenceOption0", {
+    'kind': Literal['quote', 'reply'],
+    'post': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesReferenceOption0Post,
+    'root': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesReferenceOption0Post,
+})
+
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0Values", {
     'replyDisabled': NotRequired[bool | None],
+    'reference': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesReferenceOption0 | None],
     'languages': NotRequired[list[str] | None],
 })
 
@@ -873,6 +885,13 @@ ConnectionsMediaResponse = TypedDict("ConnectionsMediaResponse", {
     'nextCursor': str | None,
 })
 
+ConnectionsBlueskyPostResponse = TypedDict("ConnectionsBlueskyPostResponse", {
+    'post': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesReferenceOption0Post,
+    'root': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesReferenceOption0Post,
+    'handle': str,
+    'text': str,
+})
+
 ConnectionsYoutubeCategoriesResponseItem = TypedDict("ConnectionsYoutubeCategoriesResponseItem", {
     'id': str,
     'title': str,
@@ -1230,6 +1249,7 @@ class Client(Transport):
         'connections.list': 'connections_list',
         'connections.remove': 'connections_remove',
         'connections.media': 'connections_media',
+        'connections.blueskyPost': 'connections_bluesky_post',
         'connections.youtubeCategories': 'connections_youtube_categories',
         'connections.tiktokCreatorInfo': 'connections_tiktok_creator_info',
         'connections.connectFarcaster': 'connections_connect_farcaster',
@@ -1570,6 +1590,11 @@ class Client(Transport):
         """connections.media"""
         return self._request('GET', '/v1/workspaces/{workspaceId}/connections/{id}/media', authenticated=True,
                              params={'workspaceId': workspace_id, 'id': id}, query={'kind': kind, 'limit': limit, 'after': after})
+
+    def connections_bluesky_post(self, *, workspace_id: str, id: str, link: str) -> ConnectionsBlueskyPostResponse:
+        """connections.blueskyPost"""
+        return self._request('GET', '/v1/workspaces/{workspaceId}/connections/{id}/bluesky-post', authenticated=True,
+                             params={'workspaceId': workspace_id, 'id': id}, query={'link': link})
 
     def connections_youtube_categories(self, *, workspace_id: str, id: str, region_code: str) -> list[ConnectionsYoutubeCategoriesResponseItem]:
         """connections.youtubeCategories"""

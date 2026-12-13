@@ -44,6 +44,14 @@ const content = z
     "Segments in delivery order. Omit media to keep existing attachments when editing."
   );
 
+const blueskyReference = z
+  .object({ kind: z.enum(["quote", "reply"]), link: z.string().max(1500) })
+  .strict()
+  .nullable()
+  .optional()
+  .describe(
+    "Reference a public Bluesky post by bsky.app link or AT URI. Null clears an existing reference."
+  );
 const blueskyLanguages = z
   .array(z.string())
   .min(1)
@@ -161,6 +169,7 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
           "Story only on Facebook Pages or Instagram. Use one image or video with empty text. Facebook Stories are public."
         ),
       youtube,
+      blueskyReference,
       blueskyLanguages,
       x: xOptions,
     },
@@ -195,6 +204,7 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
         .describe("Updated schedule time (Unix timestamp)"),
       workspaceId: z.string().optional().describe("Workspace ID"),
       youtube,
+      blueskyReference,
       blueskyLanguages,
       x: xOptions,
     },

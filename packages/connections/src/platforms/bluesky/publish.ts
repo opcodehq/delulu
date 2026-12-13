@@ -1,9 +1,11 @@
 import { blueskyLanguageIssue } from "@delulu/core/publishing/bluesky";
+import { blueskyReference } from "@delulu/core/publishing/post";
 import { Effect } from "effect";
 import {
   ambiguousPublish,
   apiError,
   fromUnknownCreate,
+  fromUnknownHttp,
   invalidMedia,
   profileNotFound,
   publishRejected,
@@ -15,6 +17,7 @@ import { type BlueskyReceipt, isBlueskyReceipt, validDid } from "./checkpoint";
 import { PROVIDER } from "./constants";
 import { postFacets } from "./facets";
 import { mediaEmbed } from "./media";
+import { verifyBlueskyPost } from "./reference";
 import { blueskyRules } from "./rules";
 import { openSession } from "./transport";
 
@@ -41,19 +44,29 @@ export const blueskyPublisher: PlatformPublisher = {
       if (!segments.length) {
         return yield* invalidMedia(PROVIDER, "No posts");
       }
+      const target = content.providerSettings;
       if (
-        content.providerSettings?.type === "BLUESKY" &&
-        content.providerSettings.settings.replyDisabled
+        target &&
+        (target.type !== "BLUESKY" ||
+          target.socialProviderId !== ctx.socialProviderId)
       ) {
+        return yield* publishRejected(PROVIDER, "Invalid Bluesky target");
+      }
+      const settings = target?.settings;
+      if (settings?.replyDisabled) {
         return yield* publishRejected(
           PROVIDER,
           "Reply restrictions cannot be applied to this post"
         );
       }
-      const languages =
-        content.providerSettings?.type === "BLUESKY"
-          ? content.providerSettings.settings.languages
-          : undefined;
+      const reference = blueskyReference.safeParse(settings?.reference).data;
+      if (settings?.reference !== undefined && !reference) {
+        return yield* publishRejected(
+          PROVIDER,
+          "Invalid Bluesky post reference"
+        );
+      }
+      const languages = settings?.languages;
       const issue = blueskyLanguageIssue(languages);
       if (issue) {
         return yield* publishRejected(PROVIDER, issue);
@@ -90,8 +103,29 @@ export const blueskyPublisher: PlatformPublisher = {
           : undefined,
         publish: (segment, previous) =>
           Effect.gen(function* () {
+            if (reference && !previous.length) {
+              yield* Effect.tryPromise({
+                try: () => verifyBlueskyPost(reference),
+                catch: (error) => fromUnknownHttp(PROVIDER, error),
+              });
+            }
             const facets = yield* postFacets(segment.text);
-            const embed = yield* mediaEmbed(segment.media, session);
+            const media = yield* mediaEmbed(segment.media, session);
+            const quote =
+              reference?.kind === "quote" && !previous.length
+                ? { $type: "app.bsky.embed.record", record: reference.post }
+                : undefined;
+            const embed =
+              quote && media
+                ? {
+                    $type: "app.bsky.embed.recordWithMedia",
+                    record: quote,
+                    media,
+                  }
+                : (quote ?? media);
+            const reply = reference?.kind === "reply" ? reference : undefined;
+            const parent = previous.at(-1) ?? reply?.post;
+            const root = reply?.root ?? previous[0];
             const record = {
               $type: "app.bsky.feed.post",
               text: segment.text,
@@ -99,9 +133,7 @@ export const blueskyPublisher: PlatformPublisher = {
               createdAt: new Date().toISOString(),
               ...(facets.length ? { facets } : {}),
               ...(embed ? { embed } : {}),
-              ...(previous.length
-                ? { reply: { root: previous[0], parent: previous.at(-1) } }
-                : {}),
+              ...(parent && root ? { reply: { root, parent } } : {}),
             };
             // A crash after dispatch must not turn the prior receipt into permission to resend.
             if (save) {

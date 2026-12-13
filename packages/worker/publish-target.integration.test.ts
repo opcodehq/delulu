@@ -1403,3 +1403,50 @@ it("recovers a lost YouTube upload response with one channel, category and video
     requests.mockRestore();
   }
 });
+
+it("hands the pinned Bluesky reply and external root to the worker once", async () => {
+  const seeded = await seed("A reply");
+  const post = {
+    uri: "at://did:plc:u5cwb2mwiv2bfq53cjufe6yn/app.bsky.feed.post/parent",
+    cid: "bafyreig2fjxi3rptqdgylg7e5hmjl6mcke7rn2b6cugzlqq3i4zu6rq52q",
+  };
+  const values = {
+    languages: ["hi"],
+    reference: {
+      kind: "reply",
+      post,
+      root: { ...post, uri: post.uri.replace("parent", "root") },
+    },
+  };
+  const writer = `did:web:${crypto.randomUUID()}.example`;
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE connections SET platform='BLUESKY', profile_id=${writer} WHERE id=${seeded.connectionId}`;
+      yield* sql`UPDATE post_targets SET settings=${JSON.stringify({ platform: "BLUESKY", values })}::jsonb WHERE id=${seeded.targetId}`;
+    }).pipe(Effect.provide(Pg))
+  );
+  let deliveries = 0;
+  const publish: typeof runPublish = async (platform, ctx) => {
+    deliveries++;
+    expect(platform).toBe("BLUESKY");
+    expect(ctx.content.providerSettings).toEqual({
+      type: "BLUESKY",
+      socialProviderId: seeded.connectionId,
+      settings: values,
+    });
+    return {
+      status: "PUBLISHED",
+      result: {
+        platformPostId: `at://${writer}/app.bsky.feed.post/answer`,
+        platformPostUrl: `https://bsky.app/profile/${writer}/post/answer`,
+        platformId: seeded.connectionId,
+        postId: seeded.postId,
+        postedAt: new Date(),
+      },
+    };
+  };
+  await execute(seeded, publish);
+  await execute(seeded, publish);
+  expect(deliveries).toBe(1);
+});

@@ -84,30 +84,45 @@ const samplePost = (workspaceId: string) => ({
   ],
   targets: [],
 });
+const skyRecord = {
+  uri: "at://did:plc:u5cwb2mwiv2bfq53cjufe6yn/app.bsky.feed.post/test",
+  cid: "bafyreig2fjxi3rptqdgylg7e5hmjl6mcke7rn2b6cugzlqq3i4zu6rq52q",
+};
 const revisionPost = (
   status: "scheduled" | "published",
-  platform?: "PINTEREST" | "LINKEDIN"
+  platform?: "PINTEREST" | "LINKEDIN" | "BLUESKY"
 ) => {
   const groupId = "post_group_123456789012";
   const target = {
     id: "post_target_123456789012",
     revisionId: "post_revision_000000000002",
     connectionId:
-      platform === "LINKEDIN" ? "connection_linkedin" : "connection_x",
+      platform === "BLUESKY"
+        ? "connection_bluesky"
+        : platform === "LINKEDIN"
+          ? "connection_linkedin"
+          : "connection_x",
     groupId,
     settings:
-      platform === "LINKEDIN"
-        ? { platform, values: { visibility: "CONNECTIONS" } }
-        : platform === "PINTEREST"
-          ? {
-              platform: "PINTEREST",
-              values: {
-                boardId: "222",
-                boardSectionId: "333",
-                destinationLink: "https://shop.example.test/vase",
-              },
-            }
-          : { platform: "TWITTER", values: { replyRestriction: "everyone" } },
+      platform === "BLUESKY"
+        ? {
+            platform,
+            values: {
+              reference: { kind: "quote", post: skyRecord, root: skyRecord },
+            },
+          }
+        : platform === "LINKEDIN"
+          ? { platform, values: { visibility: "CONNECTIONS" } }
+          : platform === "PINTEREST"
+            ? {
+                platform: "PINTEREST",
+                values: {
+                  boardId: "222",
+                  boardSectionId: "333",
+                  destinationLink: "https://shop.example.test/vase",
+                },
+              }
+            : { platform: "TWITTER", values: { replyRestriction: "everyone" } },
     scheduledAt: "2026-10-09T12:00:00.000Z",
     status: status === "published" ? "published" : "pending",
     attempts: status === "published" ? 1 : 0,
@@ -155,7 +170,8 @@ const revisionPost = (
       {
         connectionId: target.connectionId,
         groupId,
-        settings: target.settings,
+        settings:
+          platform === "BLUESKY" ? { platform, values: {} } : target.settings,
         scheduledAt: target.scheduledAt,
       },
     ],
@@ -397,11 +413,13 @@ export function installFixtures() {
   let selectedPost = config.revisionPost
     ? revisionPost(
         config.revisionPost,
-        config.pinterestPost
-          ? "PINTEREST"
-          : config.linkedinPost
-            ? "LINKEDIN"
-            : undefined
+        config.blueskyPost
+          ? "BLUESKY"
+          : config.pinterestPost
+            ? "PINTEREST"
+            : config.linkedinPost
+              ? "LINKEDIN"
+              : undefined
       )
     : null;
   let selectedReview = {
@@ -1133,6 +1151,28 @@ export function installFixtures() {
           username: "bakery",
         },
       ]);
+    } else if (
+      config.blueskyPost &&
+      url.pathname ===
+        "/v1/workspaces/workspace_a/connections/connection_bluesky/bluesky-post"
+    ) {
+      const link = url.searchParams.get("link");
+      if (link === "https://bsky.app/profile/author.example/post/test") {
+        const post = skyRecord;
+        body = {
+          handle: "author.example",
+          text: "Summer in the mountains",
+          post,
+          root: post,
+        };
+      } else if (
+        link === "https://bsky.app/profile/author.example/post/missing"
+      ) {
+        status = 503;
+        body = { message: "Unavailable" };
+      } else {
+        throw new Error("Unexpected Bluesky reference");
+      }
     } else if (
       config.connections &&
       url.pathname ===

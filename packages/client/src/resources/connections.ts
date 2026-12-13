@@ -33,6 +33,18 @@ export const createConnectionEffects = defineResourceEffects(({ client }) => ({
           query,
         }),
     }),
+  blueskyPost: (workspaceId: string, id: string, link: string) =>
+    resourceEffect({
+      queryKey: workspaceKeys.list(workspaceId, "connection-bluesky-post", {
+        id,
+        link,
+      }),
+      effect: () =>
+        client.connections.blueskyPost({
+          params: { workspaceId, id },
+          query: { link },
+        }),
+    }),
   youtubeCategories: (workspaceId: string, id: string, regionCode: string) =>
     resourceEffect({
       queryKey: workspaceKeys.list(

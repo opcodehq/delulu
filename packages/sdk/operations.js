@@ -897,6 +897,22 @@ const catalog = {
       "200": "json"
     }
   },
+  "connections.blueskyPost": {
+    "method": "GET",
+    "path": "/v1/workspaces/{workspaceId}/connections/{id}/bluesky-post",
+    "pathParams": [
+      "workspaceId",
+      "id"
+    ],
+    "queryParams": [
+      "link"
+    ],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
   "connections.youtubeCategories": {
     "method": "GET",
     "path": "/v1/workspaces/{workspaceId}/connections/{id}/youtube-categories",

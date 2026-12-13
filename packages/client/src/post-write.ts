@@ -1,9 +1,14 @@
 import { PostWrite } from "@delulu/contracts";
 import { MediaId, makeId, PostGroupId } from "@delulu/core";
-import { blueskyLanguageIssue } from "@delulu/core/publishing/bluesky";
+import {
+  blueskyLanguageIssue,
+  parseBlueskyPost,
+} from "@delulu/core/publishing/bluesky";
 import { facebookPageAudienceIssue } from "@delulu/core/publishing/facebook";
 import { parseTwitterPostId } from "@delulu/core/publishing/twitter";
 import { Schema } from "effect";
+import type { ApiClient } from "./client.js";
+import type { EffectRunner } from "./effect.js";
 
 export interface SimplePostConnection {
   readonly id: string;
@@ -351,11 +356,52 @@ export const makeSimplePostWrite = (
   });
 };
 
-export function applyBlueskyLanguages(
+export type BlueskyPostReference = NonNullable<
+  Extract<TargetSettings, { platform: "BLUESKY" }>["values"]["reference"]
+>;
+export interface BlueskyLink {
+  readonly kind: "reply" | "quote";
+  readonly link: string;
+}
+
+export async function pinBlueskyPost(
+  client: ApiClient,
+  run: EffectRunner["run"],
+  workspaceId: string,
+  connections: readonly { id: string; platform: string }[],
+  input?: BlueskyLink | null
+): Promise<BlueskyPostReference | null | undefined> {
+  if (input === undefined) {
+    return;
+  }
+  const account = connections.find(
+    (c) => c.platform.toUpperCase() === "BLUESKY"
+  );
+  if (!account) {
+    throw new Error("A Bluesky reference requires a Bluesky target");
+  }
+  if (input === null) {
+    return null;
+  }
+  const link = input.link.trim().split("?")[0] ?? "";
+  if (!parseBlueskyPost(link)) {
+    throw new Error("Enter a Bluesky post link or AT URI");
+  }
+  const { post, root } = await run(
+    client.connections.blueskyPost({
+      params: { workspaceId, id: account.id },
+      query: { link },
+    })
+  );
+  return { kind: input.kind, post, root };
+}
+
+export function applyBlueskyOptions(
   connections: readonly SimplePostConnection[],
-  languages: readonly string[] | undefined
+  languages: readonly string[] | undefined,
+  reference?: BlueskyPostReference | null
 ): SimplePostConnection[] {
-  if (languages === undefined) {
+  if (languages === undefined && reference === undefined) {
     return [...connections];
   }
   const issue = blueskyLanguageIssue(languages);
@@ -373,9 +419,18 @@ export function applyBlueskyLanguages(
     }
     const saved =
       item.settings?.platform === "BLUESKY" ? item.settings.values : {};
+    const { reference: previous, ...rest } = saved;
+    const next = reference === undefined ? previous : reference;
     return {
       ...item,
-      settings: { platform: "BLUESKY", values: { ...saved, languages } },
+      settings: {
+        platform: "BLUESKY",
+        values: {
+          ...rest,
+          ...(languages ? { languages } : {}),
+          ...(next ? { reference: next } : {}),
+        },
+      },
     };
   });
 }

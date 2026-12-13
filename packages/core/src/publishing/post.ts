@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { blueskyLanguageIssue } from "./bluesky";
+import {
+  blueskyLanguageIssue,
+  blueskyPostCid,
+  blueskyPostUri,
+} from "./bluesky";
 import { isDestinationLink } from "./destination-link";
 import {
   type GoogleBusinessSettings,
@@ -329,6 +333,15 @@ export const instagramSettingsSchema = z.object({
 export type InstagramSettings = z.infer<typeof instagramSettingsSchema>;
 
 // Zod schema for provider settings (must be before SocialPublishInputSchema)
+export const blueskyPostRef = z.object({
+  uri: z.string().regex(blueskyPostUri),
+  cid: z.string().regex(blueskyPostCid),
+});
+export const blueskyReference = z.object({
+  kind: z.enum(["quote", "reply"]),
+  post: blueskyPostRef,
+  root: blueskyPostRef,
+});
 export const providerSettingSchema = z.discriminatedUnion("type", [
   z.object({
     socialProviderId: z.string(),
@@ -409,6 +422,7 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
     type: z.literal(SocialTypes.BLUESKY),
     settings: z.object({
       replyDisabled: z.boolean().optional(),
+      reference: blueskyReference.optional(),
       languages: z
         .array(z.string())
         .refine((tags) => !blueskyLanguageIssue(tags))
@@ -469,6 +483,7 @@ export interface FarcasterSettings {
 }
 
 export interface BlueskySettings {
+  reference?: z.infer<typeof blueskyReference>;
   replyDisabled?: boolean;
   languages?: readonly string[];
 }

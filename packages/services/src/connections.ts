@@ -23,6 +23,7 @@ import {
   networkError,
   type PlatformMediaPage,
   type PublishableSocialType,
+  resolveBlueskyPost,
   type SignerCredentials,
   type SocialProviderTokens,
   type TikTokCreatorInfo,
@@ -438,6 +439,14 @@ export class ConnectionsService extends Context.Service<
       PlatformMediaPage,
       NotFoundError | ConflictError | ProviderUnavailableError
     >;
+    readonly getBlueskyPost: (input: {
+      readonly workspaceId: WorkspaceId;
+      readonly connectionId: string;
+      readonly link: string;
+    }) => Effect.Effect<
+      Awaited<ReturnType<typeof resolveBlueskyPost>>,
+      NotFoundError | ConflictError | ProviderUnavailableError
+    >;
     readonly getYouTubeCategories: (input: {
       readonly workspaceId: WorkspaceId;
       readonly connectionId: string;
@@ -714,9 +723,9 @@ export class ConnectionsService extends Context.Service<
           provider: error.provider,
           retryable: error.retryable,
         });
-      const settingsAccess = Effect.fnUntraced(function* (
+      const requireActivePlatform = Effect.fnUntraced(function* (
         input: { workspaceId: WorkspaceId; connectionId: string },
-        platform: "YOUTUBE" | "TIKTOK"
+        platform: "YOUTUBE" | "TIKTOK" | "BLUESKY"
       ) {
         const rows = yield* sql<{
           platform: string;
@@ -737,12 +746,37 @@ export class ConnectionsService extends Context.Service<
             resource: "connection",
           });
         }
+        return row;
+      });
+      const settingsAccess = Effect.fnUntraced(function* (
+        input: { workspaceId: WorkspaceId; connectionId: string },
+        platform: "YOUTUBE" | "TIKTOK"
+      ) {
+        const row = yield* requireActivePlatform(input, platform);
         const accessToken = yield* ensureFreshToken(input.connectionId).pipe(
           Effect.provide(tokenStore),
           Effect.mapError(providerFailure)
         );
         return { accessToken, profileId: row.profileId };
       });
+      const getBlueskyPost = Effect.fn("ConnectionsService.getBlueskyPost")(
+        function* (input: {
+          workspaceId: WorkspaceId;
+          connectionId: string;
+          link: string;
+        }) {
+          yield* requireActivePlatform(input, "BLUESKY");
+          return yield* Effect.tryPromise({
+            try: () => resolveBlueskyPost(input.link),
+            catch: (error) =>
+              providerFailure(
+                isConnectionError(error)
+                  ? error
+                  : networkError("Bluesky", "post lookup")
+              ),
+          });
+        }
+      );
       const getYouTubeCategories = Effect.fn(
         "ConnectionsService.getYouTubeCategories"
       )(function* (input: {
@@ -1409,6 +1443,7 @@ export class ConnectionsService extends Context.Service<
         list,
         listMedia,
         getTikTokCreatorInfo,
+        getBlueskyPost,
         getYouTubeCategories,
         remove,
         mint,

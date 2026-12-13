@@ -872,16 +872,30 @@ it("keeps Facebook Story settings in the selected revision and checks the stored
   );
 });
 
-it("stores Bluesky languages in the selected revision and rejects unsupported reply restrictions", async () => {
+it("stores pinned Bluesky references and languages in the selected revision and rejects unsupported reply restrictions", async () => {
   await Effect.runPromise(
     Effect.gen(function* () {
       const setup = yield* fixture;
       const sql = yield* SqlClient.SqlClient;
       const posts = yield* PostService;
       const target = setup.value.targets[0]!;
+      const post = {
+        uri: "at://did:plc:u5cwb2mwiv2bfq53cjufe6yn/app.bsky.feed.post/3k43tv4rft22g",
+        cid: "bafyreig2fjxi3rptqdgylg7e5hmjl6mcke7rn2b6cugzlqq3i4zu6rq52q",
+      };
       const settings = {
         platform: "BLUESKY",
-        values: { languages: ["hi", "en"] },
+        values: {
+          languages: ["hi", "en"],
+          reference: {
+            kind: "reply",
+            post,
+            root: {
+              ...post,
+              uri: post.uri.replace("3k43tv4rft22g", "original"),
+            },
+          },
+        },
       } as const;
       yield* sql`UPDATE connections SET platform='BLUESKY' WHERE id=${target.connectionId}`;
       const value = { ...setup.value, targets: [{ ...target, settings }] };

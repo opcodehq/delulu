@@ -1488,3 +1488,92 @@ it("lists assignable YouTube categories only for an active workspace connection"
     fetcher.mockRestore();
   }
 });
+
+it("pins the matching public Bluesky post and root without sending workspace credentials", async () => {
+  const token = "test-token:bluesky_" + crypto.randomUUID();
+  const owner = (await (await get("/v1/me", token)).json()) as {
+    personalWorkspace: { id: WorkspaceId };
+  };
+  const workspaceId = owner.personalWorkspace.id;
+  const id = await Effect.runPromise(
+    Effect.gen(function* () {
+      const service = yield* ConnectionsService;
+      const created = yield* service.upsertFromOAuth(workspaceId, {
+        socialType: "BLUESKY",
+        profileId: `did:web:${crypto.randomUUID()}.example`,
+        accessToken: "never-forward",
+        refreshToken: "never-refresh",
+        expiresIn: Date.now() + 86_400_000,
+      });
+      expect(created.status).toBe("created");
+      return (yield* service.list(workspaceId, 10, 0)).data[0]!.id;
+    }).pipe(Effect.provide(base))
+  );
+  const path = `/v1/workspaces/${workspaceId}/connections/${id}`;
+  const lookup = (link: string) =>
+    path + "/bluesky-post?link=" + encodeURIComponent(link);
+  const did = "did:plc:u5cwb2mwiv2bfq53cjufe6yn";
+  const post = {
+    uri: `at://${did}/app.bsky.feed.post/3k43tv4rft22g`,
+    cid: "bafyreig2fjxi3rptqdgylg7e5hmjl6mcke7rn2b6cugzlqq3i4zu6rq52q",
+  };
+  const root = { ...post, uri: post.uri.replace("3k43tv4rft22g", "original") };
+  const handle = "author.example";
+  const url = lookup(
+    "https://bsky.app/profile/author.example/post/3k43tv4rft22g"
+  );
+  const record = {
+    $type: "app.bsky.feed.post",
+    text: "Summer",
+    reply: { root },
+  };
+  const response = (name: string) =>
+    Response.json({
+      posts: [{ ...post, author: { did, handle: name }, record }],
+    });
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({ did }))
+    .mockResolvedValueOnce(response(handle))
+    .mockResolvedValueOnce(Response.json({ did }))
+    .mockResolvedValueOnce(response("changed.example"))
+    .mockRejectedValue(new Error("unexpected lookup"));
+  try {
+    expect((await get(url)).status).toBe(401);
+    expect([403, 404]).toContain(
+      (await get(url, "test-token:other_" + crypto.randomUUID())).status
+    );
+    for (const link of [
+      "https://bsky.app.evil.test/profile/author.example/post/test",
+      "https://bsky.app/profile/author.example/post/..",
+      "at://did:plc:other/app.bsky.feed.like/test",
+    ]) {
+      expect((await get(lookup(link), token)).status).toBe(400);
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+    const found = await get(url, token);
+    expect(found.status).toBe(200);
+    expect(await found.json()).toEqual({ post, root, handle, text: "Summer" });
+    expect((await get(url, token)).status).toBe(503);
+    for (const [endpoint, init] of fetcher.mock.calls) {
+      const request = new URL(String(endpoint));
+      expect(request.origin).toBe("https://public.api.bsky.app");
+      expect(init?.redirect).toBe("error");
+      expect(new Headers(init?.headers).has("authorization")).toBe(false);
+    }
+    expect(
+      new URL(String(fetcher.mock.calls[1]?.[0])).searchParams.get("uris")
+    ).toBe(post.uri);
+    const removed = await handler(
+      new Request(ISSUER + path, {
+        method: "DELETE",
+        headers: { authorization: "Bearer " + token },
+      })
+    );
+    expect(removed.ok).toBe(true);
+    expect((await get(url, token)).status).toBe(404);
+    expect(fetcher).toHaveBeenCalledTimes(4);
+  } finally {
+    fetcher.mockRestore();
+  }
+});
