@@ -2,6 +2,10 @@
 
 import { useAuth } from "@delulu/auth";
 import { type ApiClient, runEffect } from "@delulu/client";
+import {
+  type BrandPresentation,
+  reviewAliasPattern,
+} from "@delulu/core/domain/brand";
 import type { Effect } from "effect";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPublicApiClient } from "@/shell/public-api-client";
@@ -23,8 +27,10 @@ export type SharedComment = SharedPost["comments"][number];
 export type SharedPostState =
   | { readonly status: "loading" }
   | { readonly status: "ready"; readonly post: SharedPost }
-  | { readonly status: "sign-in" }
-  | { readonly status: "forbidden" }
+  | {
+      readonly status: "sign-in" | "forbidden";
+      readonly brand?: BrandPresentation;
+    }
   | { readonly status: "expired" }
   | { readonly status: "missing" }
   | { readonly status: "error" };
@@ -62,6 +68,28 @@ export function useSharedPost(token: string) {
   const latestRequest = useRef(0);
   const signedIn = Boolean(isSignedIn);
 
+  const accessState = useCallback(
+    async (next: SharedPostState): Promise<SharedPostState> => {
+      if (
+        !reviewAliasPattern.test(token) ||
+        (next.status !== "sign-in" && next.status !== "forbidden")
+      ) {
+        return next;
+      }
+      try {
+        const brand = await runEffect(
+          client.publicShares.brand({ params: { token } })
+        );
+        return { ...next, brand };
+      } catch (error) {
+        return stateForError(error).status === "missing"
+          ? { status: "missing" }
+          : { status: "error" };
+      }
+    },
+    [client, token]
+  );
+
   const load = useCallback(async () => {
     const request = ++latestRequest.current;
     try {
@@ -70,16 +98,22 @@ export function useSharedPost(token: string) {
         setState({ status: "ready", post });
       }
     } catch (error) {
+      if (request !== latestRequest.current) {
+        return;
+      }
+      const next = stateForError(error);
+      if (next.status === "error") {
+        setState((current) => (current.status === "ready" ? current : next));
+        return;
+      }
+      // Drop protected content immediately, even if the public brand read stalls.
+      setState({ status: "loading" });
+      const result = await accessState(next);
       if (request === latestRequest.current) {
-        // Keep showing content on a transient refetch failure.
-        setState((current) =>
-          current.status === "ready" && stateForError(error).status === "error"
-            ? current
-            : stateForError(error)
-        );
+        setState(result);
       }
     }
-  }, [client, signedIn, token]);
+  }, [accessState, client, signedIn, token]);
 
   useEffect(() => {
     if (!isLoaded) {
@@ -107,10 +141,16 @@ export function useSharedPost(token: string) {
               params: { token },
               payload: input,
             })
-      ).catch((error: unknown) => {
+      ).catch(async (error: unknown) => {
         const next = stateForError(error);
         if (next.status !== "error") {
-          setState(next);
+          // A pending refresh must not restore a preview after access was denied.
+          const request = ++latestRequest.current;
+          setState({ status: "loading" });
+          const result = await accessState(next);
+          if (request === latestRequest.current) {
+            setState(result);
+          }
         }
         throw error;
       });
@@ -127,7 +167,7 @@ export function useSharedPost(token: string) {
       );
       return comment;
     },
-    [client, signedIn, token]
+    [accessState, client, signedIn, token]
   );
 
   return { state, reload: load, addComment, signedIn };

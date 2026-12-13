@@ -16,7 +16,10 @@ import {
   TokenCipher,
   type WorkspaceId,
 } from "@delulu/core";
-import { reviewAliasPattern } from "@delulu/core/domain/brand";
+import {
+  type BrandPresentation,
+  reviewAliasPattern,
+} from "@delulu/core/domain/brand";
 import { MAX_SHARE_AUTHOR_LENGTH } from "@delulu/core/publishing/share-limits";
 import { Context, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
@@ -112,6 +115,9 @@ export class ShareLinkService extends Context.Service<
       workspaceId: WorkspaceId,
       postId: string
     ) => Effect.Effect<readonly ShareCommentOutput[]>;
+    readonly reviewBrand: (
+      token: string
+    ) => Effect.Effect<BrandPresentation, NotFoundError>;
     readonly view: (
       token: string,
       viewer: ShareViewer
@@ -289,14 +295,12 @@ export class ShareLinkService extends Context.Service<
         return rows.map(commentOutput);
       });
 
-      /** Resolve a token to its live link and enforce expiry and access. */
-      const resolve = Effect.fn("ShareLinkService.resolve")(function* (
-        token: string,
-        viewer: ShareViewer
+      const liveLink = Effect.fn("ShareLinkService.liveLink")(function* (
+        token: string
       ) {
         const alias = reviewAliasPattern.exec(token);
         const lookup = alias
-          ? sql`l.id=${alias[2]!}`
+          ? sql`l.id=${alias[1]!}`
           : sql`l.token_hash=${yield* hashToken(token)}`;
         const rows = yield* sql<
           Record<string, unknown> &
@@ -334,6 +338,31 @@ export class ShareLinkService extends Context.Service<
               "This share link has expired. Ask the sender for a new one.",
           });
         }
+        return { link, expiresAt };
+      });
+
+      // An active, authenticated domain alias can select public presentation.
+      // Post data and feedback always require the separate viewer checks below.
+      const reviewBrand = Effect.fn("ShareLinkService.reviewBrand")(function* (
+        token: string
+      ) {
+        if (!reviewAliasPattern.test(token)) {
+          return yield* linkNotFound();
+        }
+        const { link } = yield* liveLink(token).pipe(
+          Effect.mapError(linkNotFound)
+        );
+        if (!link.id) {
+          return yield* linkNotFound();
+        }
+        return toBrandPresentation(link);
+      });
+
+      const resolve = Effect.fn("ShareLinkService.resolve")(function* (
+        token: string,
+        viewer: ShareViewer
+      ) {
+        const { link, expiresAt } = yield* liveLink(token);
         const workspaceId = String(link.workspaceId) as WorkspaceId;
         const access = effectiveAccess(link.access, link.publicShareLinks);
         if (access === "workspace") {
@@ -501,6 +530,7 @@ export class ShareLinkService extends Context.Service<
         update,
         revoke,
         comments,
+        reviewBrand,
         view,
         comment,
       });

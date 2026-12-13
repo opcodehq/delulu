@@ -2,6 +2,7 @@ import {
   BrandPresentation,
   BrandUrl,
   reviewAliasPattern,
+  reviewPathPattern,
 } from "@delulu/core/domain/brand";
 import {
   domainRegistry,
@@ -33,10 +34,8 @@ export async function serveBrandDomain(
 ) {
   const url = new URL(request.url);
   const host = request.headers.get("host");
-  const alias = url.pathname.startsWith("/review/")
-    ? url.pathname.slice("/review/".length)
-    : "";
-  const review = reviewAliasPattern.exec(alias);
+  const review = reviewPathPattern.exec(url.pathname);
+  const alias = review ? "r1." + review[2] : "";
   if (
     url.protocol !== "https:" ||
     url.port ||
@@ -44,7 +43,9 @@ export async function serveBrandDomain(
     request.headers.has("forwarded") ||
     request.headers.has("x-forwarded-host") ||
     url.search ||
-    (url.pathname !== "/" && !review && !loginPath.test(url.pathname))
+    (url.pathname !== "/" &&
+      !reviewAliasPattern.test(alias) &&
+      !loginPath.test(url.pathname))
   ) {
     return missing();
   }

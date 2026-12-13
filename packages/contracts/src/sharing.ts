@@ -191,6 +191,11 @@ export const ShareLinksGroup = HttpApiGroup.make("shareLinks")
 /** Anonymous visitors of links shared with "anyone". */
 export const PublicSharesGroup = HttpApiGroup.make("publicShares")
   .add(
+    HttpApiEndpoint.get("brand", "/v1/public/shares/:token/brand", {
+      params: TokenPath,
+      success: BrandPresentation,
+      error: NotFoundErrorResponse,
+    }),
     HttpApiEndpoint.get("view", "/v1/public/shares/:token", {
       params: TokenPath,
       success: SharedPostView,

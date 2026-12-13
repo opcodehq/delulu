@@ -341,3 +341,69 @@ test("guests are told when they are sending feedback too quickly", async ({
   );
   await expect(page.getByLabel("Your feedback")).toHaveValue("One more thing");
 });
+
+test("branded sign-in returns once to a private review without exposing its alias to auth", async ({
+  page,
+}) => {
+  const token = "r1.share_link_123456789012." + "a".repeat(64);
+  await page.addInitScript((alias) => {
+    const brand = {
+      id: "brand_n",
+      publicSlug: "brand-111111111111111111111111",
+      displayName: "North Studio",
+      accentColor: "#123456",
+      logoUrl: null,
+      darkLogoUrl: null,
+      privacyUrl: null,
+      supportUrl: "https://support.example.test",
+      termsUrl: null,
+      revision: 1,
+    };
+    window.fixtureConfig = {
+      signedOut: !sessionStorage.getItem("review-signed-in"),
+      reviewMemberToken: alias,
+      shareBrands: { [alias]: brand },
+      publicBrands: [
+        brand,
+        {
+          ...brand,
+          id: "brand_s",
+          publicSlug: "brand-222222222222222222222222",
+          displayName: "South Studio",
+        },
+      ],
+    };
+  }, token);
+  await page.goto("/share/" + token + "?redirect_url=https://unexpected.test");
+  await expect(page.getByRole("img", { name: "North Studio" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Support" })).toBeVisible();
+  await expect(page.getByText("Northwind Studio")).toHaveCount(0);
+  await page.getByRole("button", { name: "Sign in to view" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Sign in to North Studio" })
+  ).toBeVisible();
+  const auth = page.url();
+  expect(auth).not.toContain(token);
+  expect(auth).not.toContain("unexpected");
+  await page.getByRole("link", { name: "Create account" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Create an account with North Studio" })
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(auth);
+  await page.goto(
+    auth.replace("111111111111111111111111", "222222222222222222222222")
+  );
+  await expect(page.getByRole("alert")).toContainText("original review link");
+  await page.evaluate(() => sessionStorage.setItem("review-signed-in", "yes"));
+  await page.goto(auth);
+  await expect(
+    page.getByRole("heading", { name: "Post preview" })
+  ).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe("/share/" + token);
+  expect(
+    await page.evaluate(() => JSON.stringify(sessionStorage))
+  ).not.toContain(token);
+  await page.goto(auth);
+  await expect(page.getByRole("alert")).toContainText("original review link");
+});

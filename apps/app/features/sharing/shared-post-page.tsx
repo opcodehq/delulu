@@ -2,10 +2,13 @@
 
 import { useAuth } from "@delulu/auth";
 import {
+  type BrandPresentation,
+  reviewAliasPattern,
+} from "@delulu/core/domain/brand";
+import {
   MAX_SHARE_AUTHOR_LENGTH,
   MAX_SHARE_BODY_LENGTH,
 } from "@delulu/core/publishing/share-limits";
-import { Logo } from "@delulu/design-system/components/logo";
 import { Button } from "@delulu/design-system/components/ui/button";
 import {
   Frame,
@@ -30,6 +33,7 @@ import {
 import { BrandIdentity, BrandLinks } from "@/shell/brand-identity";
 import { AuthorizationShell } from "@/shell/navigation/authorization-shell";
 import { BrandScope } from "@/shell/providers/brand";
+import { startReview } from "./review-session";
 
 type Channel = SharedPost["channels"][number];
 
@@ -71,15 +75,28 @@ export function SharedPostPage({ token }: { token: string }) {
 
 function Preview({ token }: { token: string }) {
   const { state, reload, addComment, signedIn } = useSharedPost(token);
+  const branded = reviewAliasPattern.test(token);
+  if (
+    (state.status === "sign-in" || state.status === "forbidden") &&
+    state.brand
+  ) {
+    return (
+      <ReviewAccess
+        brand={state.brand}
+        signIn={state.status === "sign-in"}
+        token={token}
+      />
+    );
+  }
   const signInHref =
     typeof window === "undefined"
       ? "/sign-in"
-      : `/sign-in?redirect_url=${encodeURIComponent(window.location.href)}`;
+      : `/sign-in?redirect_url=${encodeURIComponent(window.location.origin + window.location.pathname)}`;
 
   switch (state.status) {
     case "loading":
       return (
-        <StatusCard title="Loading preview…">
+        <StatusCard neutral={branded} title="Loading preview…">
           <output className="flex items-center gap-2 text-muted-foreground text-sm">
             <Icon className="animate-spin" icon={Loading03Icon} size={18} />
             Fetching the latest version
@@ -109,14 +126,14 @@ function Preview({ token }: { token: string }) {
       );
     case "expired":
       return (
-        <StatusCard title="This link has expired">
+        <StatusCard neutral={branded} title="This link has expired">
           Share links last 7 days. Ask the sender to extend it or send you a new
           one.
         </StatusCard>
       );
     case "missing":
       return (
-        <StatusCard title="Link not found">
+        <StatusCard neutral={branded} title="Link not found">
           This link doesn't exist or was turned off by the sender.
         </StatusCard>
       );
@@ -128,6 +145,7 @@ function Preview({ token }: { token: string }) {
               Try again
             </Button>
           }
+          neutral={branded}
           title="Couldn't load the preview"
         >
           Check your connection and try again.
@@ -147,11 +165,59 @@ function Preview({ token }: { token: string }) {
   }
 }
 
+function ReviewAccess({
+  token,
+  signIn,
+  brand,
+}: {
+  token: string;
+  signIn: boolean;
+  brand: BrandPresentation;
+}) {
+  const [storageFailed, setStorageFailed] = useState(false);
+  function begin() {
+    const destination = startReview(brand, token);
+    if (destination) {
+      window.location.assign(destination);
+    } else {
+      setStorageFailed(true);
+    }
+  }
+  return (
+    <BrandScope brand={brand}>
+      <StatusCard
+        action={
+          signIn ? (
+            <Button className="min-h-11 w-full" onClick={begin}>
+              Sign in to view
+            </Button>
+          ) : undefined
+        }
+        branded
+        title={
+          signIn ? "Sign in to view this preview" : "You don't have access"
+        }
+      >
+        {signIn
+          ? "Sign in with the account you use for this workspace."
+          : "This preview is available only to workspace members. Ask the sender for access."}
+        {storageFailed && (
+          <p role="alert">Allow session storage in this tab and try again.</p>
+        )}
+      </StatusCard>
+    </BrandScope>
+  );
+}
+
 function StatusCard({
   title,
   children,
   action,
+  branded = false,
+  neutral = false,
 }: {
+  branded?: boolean;
+  neutral?: boolean;
   title: string;
   children: ReactNode;
   action?: ReactNode;
@@ -159,7 +225,7 @@ function StatusCard({
   return (
     <AuthorizationShell>
       <section className="space-y-4">
-        <Logo />
+        {!neutral && <BrandIdentity />}
         <div className="space-y-2">
           <h1 className="font-semibold text-lg tracking-tight">{title}</h1>
           <div className="text-muted-foreground text-sm leading-relaxed">
@@ -167,6 +233,7 @@ function StatusCard({
           </div>
         </div>
         {action}
+        {branded && <BrandLinks />}
       </section>
     </AuthorizationShell>
   );

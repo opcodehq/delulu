@@ -325,6 +325,7 @@ const sampleAutomation = (workspaceId: string, pendingTarget = false) => ({
   createdAt: now,
   updatedAt: now,
 });
+const reviewBrandPath = /^\/v1\/public\/shares\/([^/]+)\/brand$/;
 const shareViewPath = /^\/v1\/(public\/)?shares\/([^/]+)(\/comments)?$/;
 const shareLinkPath =
   /^\/v1\/workspaces\/workspace_[ab]\/posts\/([^/]+)\/share$/;
@@ -375,6 +376,7 @@ export interface FixtureConfig
   /** A teammate already shared the post with anyone; creating conflicts. */
   shareConflict?: boolean;
   reviewUrl?: string;
+  reviewMemberToken?: string;
   googleBusinessTargets?: {
     id: string;
     title: string;
@@ -500,6 +502,7 @@ export function installFixtures() {
         };
       });
     }
+    const reviewBrand = reviewBrandPath.exec(url.pathname);
     const shareView = shareViewPath.exec(url.pathname);
     const automation = automationPath.exec(url.pathname);
     const shareManage = shareLinkPath.exec(url.pathname);
@@ -786,13 +789,28 @@ export function installFixtures() {
           };
         }
       }
+    } else if (
+      reviewBrand &&
+      method === "GET" &&
+      reviewBrand[1] === config.reviewMemberToken
+    ) {
+      body = config.shareBrands?.[reviewBrand[1]!];
+      if (!body) {
+        status = 404;
+        body = errorBody("NotFoundError", "Link not found", {
+          resource: "share_link",
+        });
+      }
     } else if (shareView) {
       const [, isPublic, token, comments] = shareView;
       const failure = shareFailures[token];
       if (failure) {
         status = failure.status;
         body = failure.body;
-      } else if (token === "members" && isPublic) {
+      } else if (
+        (token === "members" || token === config.reviewMemberToken) &&
+        isPublic
+      ) {
         status = 401;
         body = errorBody("UnauthorizedError", "Sign in to view");
       } else if (token === "busy" && comments && method === "POST") {
@@ -810,7 +828,11 @@ export function installFixtures() {
         };
       } else if (!comments && method === "GET") {
         body = {
-          ...sharedPost(token === "members" ? "workspace" : "anyone"),
+          ...sharedPost(
+            token === "members" || token === config.reviewMemberToken
+              ? "workspace"
+              : "anyone"
+          ),
           brand: config.shareBrands?.[token] ?? null,
         };
       } else {

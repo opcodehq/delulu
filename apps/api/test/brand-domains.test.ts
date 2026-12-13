@@ -13,6 +13,7 @@ import { HttpRouter, HttpServer } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import { SqlClient } from "effect/sql";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
+import { buildWebHandler } from "../src/app";
 import { brandDomainHandlers } from "../src/brand-domain-handlers";
 import { serveBrandDomain } from "../src/brand-ingress";
 import { integrationMaintenance } from "../src/maintenance";
@@ -645,7 +646,7 @@ it("pins review URLs to a verified domain while enforcing live share access", as
       expect(url.origin).toBe("https://" + host);
       expect(url.pathname.startsWith("/review/")).toBe(true);
       expect(url.href).not.toContain(link.token);
-      const alias = url.pathname.slice("/review/".length);
+
       const visit = (href: string) =>
         Effect.promise(() => serveBrandDomain(new Request(href), config, pg));
       expect((yield* visit(url.href.replace(host, otherHost))).status).toBe(
@@ -653,6 +654,31 @@ it("pins review URLs to a verified domain while enforcing live share access", as
       );
       const response = yield* visit(url.href);
       expect(response.status).toBe(303);
+      const aliasFrom = (result: Response) =>
+        new URL(result.headers.get("location")!).pathname.slice(
+          "/share/".length
+        );
+      const alias = aliasFrom(response);
+      expect(alias.length).toBeLessThanOrEqual(100);
+      const web = buildWebHandler(advertisingBase(pg, subjects, config));
+      yield* Effect.addFinalizer(() => Effect.promise(() => web.dispose()));
+      const publicCall = (value: string, suffix = "", init?: RequestInit) =>
+        Effect.promise(async () => {
+          const req = new Request(
+            "https://api.test/v1/public/shares/" + value + suffix,
+            init
+          );
+          return await (web.handler as (request: Request) => Promise<Response>)(
+            req
+          );
+        });
+      const appearance = (value: string) => publicCall(value, "/brand");
+      const preview = yield* publicCall(alias);
+      expect(preview.status).toBe(200);
+      expect(yield* Effect.promise(() => preview.json())).toMatchObject({
+        postId,
+      });
+
       expect(response.headers.get("location")).toBe(
         config.APP_BASE_URL + "/share/" + alias
       );
@@ -666,12 +692,12 @@ it("pins review URLs to a verified domain while enforcing live share access", as
       expect((yield* Effect.flip(shares.view(changed, null)))._tag).toBe(
         "NotFoundError"
       );
-      yield* shares.comment({
-        token: alias,
-        viewer: null,
-        authorName: "Reviewer",
-        body: "Ready",
+      const feedback = yield* publicCall(alias, "/comments", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ authorName: "Reviewer", body: "Ready" }),
       });
+      expect(feedback.status).toBe(200);
       expect((yield* shares.view(link.token, null)).comments[0]?.body).toBe(
         "Ready"
       );
@@ -679,6 +705,7 @@ it("pins review URLs to a verified domain while enforcing live share access", as
       expect((yield* Effect.flip(shares.view(alias, null)))._tag).toBe(
         "ShareLinkExpiredError"
       );
+      expect((yield* appearance(alias)).status).toBe(404);
       yield* shares.update({ ...request, renew: true });
       yield* sql`UPDATE workspaces SET public_share_links=false WHERE id=${workspace}`;
       expect((yield* Effect.flip(shares.view(alias, null)))._tag).toBe(
@@ -690,6 +717,20 @@ it("pins review URLs to a verified domain while enforcing live share access", as
         access: "workspace",
       });
       expect(restricted.reviewUrl).toBe(url.href);
+      expect((yield* publicCall(alias)).status).toBe(401);
+      const info = yield* appearance(alias);
+      expect(info.status).toBe(200);
+      expect(info.headers.get("cache-control")).toBe("no-store");
+      const presentation = yield* Effect.promise(() => info.json());
+      expect(presentation).toMatchObject({ displayName: "Return Studio" });
+      expect(JSON.stringify(presentation)).not.toContain(workspace);
+      expect(JSON.stringify(presentation)).not.toContain(postId);
+      expect(JSON.stringify(presentation)).not.toContain("Reviewer");
+      for (const invalid of [changed, link.token]) {
+        const denied = yield* appearance(invalid);
+        expect(denied.status).toBe(404);
+        expect(denied.headers.get("cache-control")).toBe("no-store");
+      }
       expect((yield* Effect.flip(shares.view(alias, null)))._tag).toBe(
         "UnauthorizedError"
       );
@@ -706,11 +747,11 @@ it("pins review URLs to a verified domain while enforcing live share access", as
       expect((yield* Effect.flip(shares.view(alias, null)))._tag).toBe(
         "NotFoundError"
       );
+      expect((yield* appearance(alias)).status).toBe(404);
+
       const fresh = (yield* shares.get(workspace, postId))!;
       expect(fresh.reviewUrl).not.toBe(url.href);
-      const previous = new URL(fresh.reviewUrl!).pathname.slice(
-        "/review/".length
-      );
+      const previous = aliasFrom(yield* visit(fresh.reviewUrl!));
       yield* shares.revoke(workspace, postId);
       const replacement = yield* shares.create({
         ...request,
@@ -719,9 +760,7 @@ it("pins review URLs to a verified domain while enforcing live share access", as
       expect((yield* Effect.flip(shares.view(previous, null)))._tag).toBe(
         "NotFoundError"
       );
-      const second = new URL(replacement.reviewUrl!).pathname.slice(
-        "/review/".length
-      );
+      const second = aliasFrom(yield* visit(replacement.reviewUrl!));
       expect((yield* shares.view(second, null)).postId).toBe(postId);
       yield* sql`UPDATE brand_domain_claims SET verified_until=NULL,revoked_at=now() WHERE hostname=${host}`;
       expect((yield* visit(fresh.reviewUrl!)).status).toBe(404);
@@ -730,6 +769,9 @@ it("pins review URLs to a verified domain while enforcing live share access", as
       );
       expect((yield* shares.get(workspace, postId))?.reviewUrl).toBeUndefined();
       expect((yield* shares.view(replacement.token, null)).postId).toBe(postId);
-    }).pipe(Effect.provide(advertisingBase(pg, subjects, config)))
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(advertisingBase(pg, subjects, config))
+    )
   );
 });

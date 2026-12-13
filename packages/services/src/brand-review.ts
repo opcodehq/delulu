@@ -54,7 +54,7 @@ export function brandReviews(
         JSON.stringify(["review-v1", snapshot, workspaceId, id])
       )
     );
-    return "r1." + snapshot + "." + id + "." + bytesToHex(signature);
+    return id + "." + bytesToHex(signature);
   });
   const url = Effect.fnUntraced(function* (
     workspaceId: string,
@@ -68,7 +68,9 @@ export function brandReviews(
     return (
       "https://" +
       route.host +
-      "/review/" +
+      "/review/r1." +
+      route.snapshot +
+      "." +
       (yield* sign(route.snapshot, workspaceId, id, token))
     );
   });
@@ -87,14 +89,13 @@ export function brandReviews(
     if (
       !route ||
       route.brand.id !== brandId ||
-      route.brand.revision !== revision ||
-      route.snapshot !== parts[1]
+      route.brand.revision !== revision
     ) {
       return false;
     }
     return timingSafeEqual(
       alias,
-      yield* sign(route.snapshot, workspaceId, parts[2]!, token)
+      "r1." + (yield* sign(route.snapshot, workspaceId, parts[1]!, token))
     );
   });
   return { url, valid };

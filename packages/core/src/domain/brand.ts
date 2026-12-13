@@ -1,8 +1,10 @@
 import { Schema } from "effect";
 
-// The domain Worker and the central review service accept the same opaque path.
+// Keep the central path parameter within the API router's 100-character limit.
+// The Worker checks the snapshot, and the API recomputes it for HMAC validation.
 export const reviewAliasPattern =
-  /^r1\.([a-f0-9]{64})\.(share_link_[A-Za-z0-9_-]{12})\.[a-f0-9]{64}$/;
+  /^r1\.(share_link_[A-Za-z0-9_-]{12})\.[a-f0-9]{64}$/;
+export const reviewPathPattern = /^\/review\/r1\.([a-f0-9]{64})\.(.+)$/;
 
 const numericHostname = /^[\d.]+$/;
 
