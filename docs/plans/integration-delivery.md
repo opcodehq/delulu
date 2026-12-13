@@ -374,3 +374,9 @@ The CLI and MCP can set, replace and clear a video cover. The compiled CLI fixtu
 An interrupted response after a post write exposed two sources of retry conflicts. The CLI now derives the default group ID from the workspace and submission key and records completed local upload IDs in the existing operation journal. The fixture truncated the first response after receiving the request and verified an identical second request with no further uploads. A separate concurrency check verifies that competing uploads for the same attachment converge on one ID. Concurrent attempts can still transfer bytes twice before the first ID is recorded. Recovery of local uploads depends on retaining the journal entry.
 
 The disposable PostgreSQL post revision suite passed 21 tests, including concurrent identical submissions with one enqueue. Hosting, provider acceptance and migration history remain separate release checks.
+
+### Report details and approval gates · local verification on 2026-12-13
+
+- At `d6e84672` the browser suite passed 284 checks with eight skips. Desktop and mobile fixtures covered missing comparison periods, reported zeroes and cached results. Report details read the existing response without requesting a refresh.
+- At `3a559d31` explicit review requests from owners hold both scheduled and immediate posts until approval. The disposable PostgreSQL service suite passed 258 tests. This change leaves existing jobs untouched.
+- At `0269b9f6` an externally installed JavaScript SDK scheduled a post against the local API with separate author and reviewer keys. The test exercised replay, denied author approval, a stale reviewer revision and approval of the selected revision with its schedule intact. The Python installation run passed 104 API tests against disposable PostgreSQL. Neither run dispatched a live post.
