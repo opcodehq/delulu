@@ -2,6 +2,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { type ClientSource, resolveClient } from "../tool-client.ts";
 
+const country = /^[A-Z]{2}$/;
+
 export function registerAccountTools(server: McpServer, client: ClientSource) {
   server.tool(
     "list_accounts",
@@ -17,6 +19,29 @@ export function registerAccountTools(server: McpServer, client: ClientSource) {
         content: [
           { type: "text" as const, text: JSON.stringify(result, null, 2) },
         ],
+      };
+    }
+  );
+
+  server.tool(
+    "list_youtube_categories",
+    "List assignable video categories for a connected YouTube channel and country",
+    {
+      id: z.string().describe("YouTube connection ID from list_accounts"),
+      workspaceId: z.string().optional(),
+      regionCode: z
+        .string()
+        .regex(country)
+        .describe("Two-letter country code, such as US"),
+    },
+    async ({ id, workspaceId, regionCode }, extra) => {
+      const categories = await resolveClient(
+        client,
+        extra,
+        "accounts:read"
+      ).youtubeCategories(id, regionCode, workspaceId);
+      return {
+        content: [{ type: "text" as const, text: JSON.stringify(categories) }],
       };
     }
   );

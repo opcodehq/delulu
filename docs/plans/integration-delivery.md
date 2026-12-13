@@ -262,6 +262,8 @@ Local checks cover a 90-day range, overlapping samples, a daylight-saving transi
 
 ### YouTube channel checks and categories · local verification
 
+The [CLI and MCP guide](../features/youtube-publishing.md) covers category discovery, private drafts, explicit clearing and scheduling. Both tools save against the latest draft version and retain channel settings, per-target timing and attachment metadata on edits. The compiled CLI fixture verifies replay and the hosted MCP check rejects missing scope and mismatched workspace before category lookup.
+
 Open the YouTube channel options and enter a two-letter country code to browse [assignable categories](https://developers.google.com/youtube/data/reference/rest/v3/videoCategories). Keep **YouTube default** to omit the category. Changing the country or encountering a lookup error leaves the saved choice intact until the author selects another category or clears it.
 
 API and SDK clients with `accounts:read` can request `GET /v1/workspaces/{workspaceId}/connections/{id}/youtube-categories?regionCode=US`. Save the chosen ID and country together in the target settings, for example `{"platform":"YOUTUBE","values":{"category":{"id":"27","regionCode":"US"},"privacy":"PRIVATE","madeForKids":false}}`. The publisher checks availability when starting a new upload. Resuming the same upload keeps its original metadata.

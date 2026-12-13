@@ -5,6 +5,7 @@ import {
   decodeAutomationPatch,
   decodeAutomationWrite,
   insightsCsv,
+  makePostEdit,
   makeSimplePostWrite,
   runEffect,
 } from "@delulu/client";
@@ -66,6 +67,7 @@ import {
 } from "./telemetry.js";
 import { uploadLocalMedia } from "./upload.js";
 import { CLI_VERSION } from "./version.js";
+import { withVideoOptions, youtubeOptions } from "./youtube.js";
 
 const program = new Command();
 const TRAILING_SLASH = /\/$/;
@@ -359,6 +361,33 @@ program
         })
       );
       return presentAccounts(page, global.full);
+    })
+  );
+
+program
+  .command("youtube-categories <connection-id> <country>")
+  .description("List available YouTube video categories for a country")
+  .action((connectionId: string, country: string) =>
+    run(async ({ client, workspaceId }) => {
+      const regionCode = country.toUpperCase();
+      const id = await workspaceId();
+      const categories = await runEffect(
+        client.connections.youtubeCategories({
+          params: { workspaceId: id, id: connectionId },
+          query: { regionCode },
+        })
+      );
+      return {
+        status: "ok",
+        message: "YouTube video categories",
+        summary: {
+          workspace: id,
+          connection: connectionId,
+          regionCode,
+          count: categories.length,
+        },
+        data: categories,
+      };
     })
   );
 
@@ -1113,8 +1142,7 @@ program
     })
   );
 
-program
-  .command("post [caption]")
+withVideoOptions(program.command("post [caption]"))
   .description("Create a draft, schedule, or publish atomically")
   .option("--file <path>", "Read content from a UTF-8 file")
   .requiredOption(
@@ -1193,11 +1221,13 @@ program
         : command.at
           ? "schedule"
           : "draft";
+      const youtube = youtubeOptions(command);
       const blueskyLanguages = command.blueskyLanguages
         ?.split(",")
         .map((tag: string) => tag.trim());
       const fingerprintValue = {
         workspaceId: id,
+        ...(youtube ? { youtube } : {}),
         ...(blueskyLanguages ? { blueskyLanguages } : {}),
         content: content ?? "",
         ...(command.story ? { story: true } : {}),
@@ -1282,6 +1312,7 @@ program
           {
             caption: content ?? "",
             blueskyLanguages,
+            youtube,
             story: Boolean(command.story),
             accountSelectors: command.to,
             mediaSources: command.media,
@@ -1433,8 +1464,7 @@ program
     })
   );
 
-program
-  .command("edit <post-id> [caption]")
+withVideoOptions(program.command("edit <post-id> [caption]"))
   .description("Edit a draft or scheduled post without publishing it")
   .option("--file <path>", "Read replacement content from a UTF-8 file")
   .option("-t, --to <account>", "Replace target accounts", collect, [])
@@ -1449,6 +1479,7 @@ program
       if (command.at && command.draft) {
         throw usageError("Choose only one of --at or --draft");
       }
+      const youtube = youtubeOptions(command);
       const replacement = await resolveContent({
         argument: caption,
         file: command.file,
@@ -1461,6 +1492,7 @@ program
           workspaceId: id,
           postId,
           replacement,
+          ...(youtube ? { youtube } : {}),
           to: splitValues(command.to).sort(),
           media: splitValues(command.media),
           privacy: command.privacy,
@@ -1483,19 +1515,21 @@ program
         client.posts.get({ params: { workspaceId: id, id: postId } })
       );
       if (
-        current.groups.length !== 1 ||
-        current.groups[0]?.segments.length !== 1
+        (replacement || command.media.length) &&
+        (current.groups.length !== 1 ||
+          current.groups[0]?.segments.length !== 1)
       ) {
         throw new CliError({
           code: "COMPLEX_POST_EDIT",
-          message: "This post has multiple segments; edit it in the web editor",
+          message:
+            "Use the web editor to replace content with multiple groups or segments",
           exitCode: 5,
         });
       }
       const accounts = await listAccounts(client, id);
       const selected: readonly PostAccount[] = command.to.length
         ? resolveAccounts(accounts, command.to)
-        : current.targets.map((target) => {
+        : (current.draftTargets ?? current.targets).map((target) => {
             const account = accounts.find(
               (item) => item.id === target.connectionId
             );
@@ -1506,37 +1540,42 @@ program
             }
             return account;
           });
-      const existingMedia =
-        current.groups[0].segments[0]?.media.map((media) => media.id) ?? [];
-      const mediaIds = command.media.length
-        ? await Promise.all(
-            command.media.map((source: string, index: number) =>
-              addMedia({
-                client,
-                workspaceId: id,
-                source,
-                altText: command.alt,
-                idempotencyKey: `${operation.idempotencyKey}:media:${index}`,
-              })
-            )
-          )
-        : existingMedia;
-      const scheduledAt = command.at
-        ? isoTimestamp(command.at)
-        : command.draft
-          ? null
-          : (current.targets[0]?.scheduledAt ?? null);
-      const payload = makeSimplePostWrite({
-        caption: replacement ?? current.groups[0].segments[0]?.text ?? "",
-        connections: selected.map((account) => ({
-          id: account.id,
-          platform: account.platform,
-        })),
-        mediaIds,
-        intent: scheduledAt ? "schedule" : "draft",
-        scheduledAt,
+      const edit = {
+        connections: selected.map(({ id, platform }) => ({ id, platform })),
+        scheduledAt: command.at
+          ? isoTimestamp(command.at)
+          : command.draft
+            ? null
+            : undefined,
         privacy: command.privacy,
+        youtube,
+      };
+      let payload = makePostEdit(current, {
+        ...edit,
+        content: replacement ? [{ text: replacement }] : undefined,
       });
+      if (command.media.length) {
+        const media = await Promise.all(
+          command.media.map(async (source: string, index: number) => ({
+            id: await addMedia({
+              client,
+              workspaceId: id,
+              source,
+              altText: command.alt,
+              idempotencyKey: `${operation.idempotencyKey}:media:${index}`,
+            }),
+          }))
+        );
+        payload = makePostEdit(current, {
+          ...edit,
+          content: [
+            {
+              text: replacement || current.groups[0]!.segments[0]!.text,
+              media,
+            },
+          ],
+        });
+      }
       const updated = await runEffect(
         client.posts.update({
           params: { workspaceId: id, id: postId },

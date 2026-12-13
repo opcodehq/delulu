@@ -12,20 +12,29 @@ const linkedin = { id: "connection_linkedin001", platform: "LINKEDIN" };
 
 const bluesky = { id: "connection_bluesky0001", platform: "BLUESKY" };
 const facebook = { id: "connection_facebook0001", platform: "FACEBOOK" };
-const fakeApi = (targets: readonly unknown[] = []) => {
+const youtube = { id: "connection_youtube0001", platform: "YOUTUBE" };
+const fakeApi = (targets: readonly unknown[] = [], draft: object = {}) => {
   const create = vi.fn((request: unknown) => Effect.succeed(request));
   const update = vi.fn((request: unknown) => Effect.succeed(request));
   const api = {
     connections: {
-      list: () => Effect.succeed({ data: [x, linkedin, facebook, bluesky] }),
+      list: () =>
+        Effect.succeed({ data: [x, linkedin, facebook, bluesky, youtube] }),
     },
     posts: {
       create,
       update,
       get: () =>
         Effect.succeed({
-          groups: [{ segments: [{ text: "Saved body", media: [] }] }],
+          groups: [
+            {
+              id: "default",
+              isDefault: true,
+              segments: [{ text: "Saved body", media: [] }],
+            },
+          ],
           targets,
+          ...draft,
         }),
     },
   };
@@ -229,6 +238,158 @@ it("MCP writes Bluesky languages and rejects duplicate tags", async () => {
       arguments: { ...args, blueskyLanguages: ["en", "EN"] },
     });
     expect(invalid.isError).toBe(true);
+    expect(create).toHaveBeenCalledTimes(1);
+  } finally {
+    await mcp.close();
+  }
+});
+
+it("edits the current YouTube draft without flattening custom content or resetting disclosure", async () => {
+  const values = {
+    privacy: "PRIVATE",
+    madeForKids: true,
+    containsSyntheticMedia: true,
+    category: { regionCode: "US", id: "27" },
+  };
+  const groups = [
+    {
+      id: "main",
+      isDefault: true,
+      segments: [
+        { text: "First", media: [] },
+        { text: "Second", media: [], delayMinutes: 5 },
+      ],
+    },
+    {
+      id: "video",
+      isDefault: false,
+      segments: [
+        {
+          text: "Film",
+          title: "Festival",
+          tags: ["News"],
+          media: [
+            {
+              id: "media_aaaaaaaaaaaa",
+              thumbnailMediaId: "media_bbbbbbbbbbbb",
+              altText: "Sun",
+            },
+          ],
+        },
+      ],
+    },
+  ];
+  const draftTargets = [
+    {
+      connectionId: youtube.id,
+      groupId: "video",
+      scheduledAt: "2033-12-31T00:00:00.000Z",
+      settings: { platform: "YOUTUBE", values },
+    },
+  ];
+  const { client, update } = fakeApi(
+    [{ connectionId: x.id, scheduledAt: null }],
+    { groups, draftTargets, draftVersion: 9 }
+  );
+  const mcp = await connectTools(client);
+  try {
+    const args = { workspaceId, id: "post_aaaaaaaaaaaa" };
+    const result = await mcp.callTool({
+      name: "update_post",
+      arguments: { ...args, youtube: { category: null } },
+    });
+    expect(result.isError).toBeFalsy();
+    const payload = (update.mock.calls[0]?.[0] as { payload: unknown }).payload;
+    expect(payload).toMatchObject({
+      expectedDraftVersion: 9,
+      groups,
+      targets: [
+        {
+          ...draftTargets[0],
+          settings: {
+            platform: "YOUTUBE",
+            values: {
+              privacy: "PRIVATE",
+              madeForKids: true,
+              containsSyntheticMedia: true,
+            },
+          },
+        },
+      ],
+    });
+    expect(JSON.stringify(payload)).not.toContain("category");
+    const invalid = await mcp.callTool({
+      name: "update_post",
+      arguments: {
+        ...args,
+        youtube: { category: { regionCode: "USA", id: "27" } },
+      },
+    });
+    expect(invalid.isError).toBe(true);
+    expect(update).toHaveBeenCalledTimes(1);
+  } finally {
+    await mcp.close();
+  }
+});
+
+it("creates YouTube metadata and validates visibility before a mixed-target write", async () => {
+  const { client, create } = fakeApi();
+  const mcp = await connectTools(client);
+  const segment = {
+    text: "Summer",
+    title: "Festival",
+    tags: ["Film"],
+    media: [
+      { id: "media_aaaaaaaaaaaa", thumbnailMediaId: "media_bbbbbbbbbbbb" },
+    ],
+  };
+  const youtubeOptions = {
+    privacy: "PRIVATE",
+    madeForKids: false,
+    containsSyntheticMedia: true,
+    category: { regionCode: "US", id: "27" },
+  };
+  const args = {
+    workspaceId,
+    socialProviderIds: [youtube.id, x.id],
+    content: [{ order: 0, name: "Video", ...segment }],
+    youtube: youtubeOptions,
+  };
+  try {
+    const response = await mcp.callTool({
+      name: "create_post",
+      arguments: args,
+    });
+    expect(response.isError).toBeFalsy();
+    expect(create.mock.calls[0]?.[0]).toMatchObject({
+      payload: {
+        groups: [{ segments: [segment] }],
+        targets: [
+          {
+            connectionId: youtube.id,
+            settings: { platform: "YOUTUBE", values: youtubeOptions },
+          },
+          {
+            connectionId: x.id,
+            settings: {
+              platform: "TWITTER",
+              values: { replyRestriction: "everyone" },
+            },
+          },
+        ],
+      },
+    });
+    for (const invalid of [
+      { privacyStatus: "PUBLIC" },
+      { socialProviderIds: [x.id] },
+      { youtube: { privacy: "PRIVTE" } },
+    ]) {
+      const rejected = await mcp.callTool({
+        name: "create_post",
+        arguments: { ...args, ...invalid },
+      });
+      expect(rejected.isError).toBe(true);
+    }
     expect(create).toHaveBeenCalledTimes(1);
   } finally {
     await mcp.close();
