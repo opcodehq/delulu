@@ -69,6 +69,7 @@ const input = (
   remoteLiveId: null,
   options: { provider: "webflow", status: "draft" },
   content,
+  beforeWrite: Effect.void,
   checkpoint: () => Effect.void,
   ...overrides,
 });
@@ -87,6 +88,27 @@ const collection = {
 };
 
 describe("Webflow CMS client", () => {
+  it.each([
+    "create",
+    "update",
+  ] as const)("stops %s if access changed before the write", async (operation) => {
+    const http = fakeCmsHttp();
+    const result = await run(
+      makeWebflowDestination(http.service).publish(
+        input({
+          operation,
+          remoteId: operation === "update" ? itemId : null,
+          beforeWrite: Effect.fail(unknownReply()),
+        })
+      )
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { outcome: "unknown" },
+    });
+    expect(http.requests).toHaveLength(0);
+  });
+
   it("requests CMS and site scopes and exchanges the code on the fixed API host", async () => {
     const url = new URL(webflowAuthorizeUrl(config, "s1"));
     expect(url.origin + url.pathname).toBe(

@@ -361,6 +361,7 @@ export const makeWebflowDestination = (
     const collection = `${api}/v2/collections/${encodeURIComponent(settings.collectionId)}/items`;
     const data = fieldData(input.content, options, settings);
     const headers = bearer(input.connection.credential);
+    yield* input.beforeWrite;
     const item =
       input.operation === "update"
         ? yield* http

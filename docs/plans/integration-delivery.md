@@ -786,6 +786,12 @@ New Bluesky checkpoints include the post, connection, author DID and segment cou
 
 A competing-worker regression reproduced a deadlock between the workspace stats trigger and the worker’s billing lock. Lease acquisition now skips locked posts and targets and requests a fresh read after one second. It does not increment the target attempt counter while waiting. The local worker suite covers both lock conflicts, concurrent recovery, changed identity and conflicting outcomes. Evidence is in `.context/bs-deadlock-red.log` and `.context/bs-ownership-*`. No deployed database or live Bluesky account was used.
 
+### CMS access between provider requests · 2026-12-14
+
+WordPress, Shopify, Webflow and Wix recheck publishing permissions, billing access, the running claim and the exact destination before creating or updating content. Wix rechecks after saving a draft ID. A disconnect at that point preserves the draft for an explicit retry without sending a publish request. A lost lease leaves the outcome uncertain.
+
+The failing Wix fixture previously sent an extra draft after a reconnect during token exchange. The updated PostgreSQL test covers both boundaries and duplicate worker delivery. Eight client tests cover denied creates and updates. Local evidence in `.context/cms-verified-*` includes five backend typechecks, 1,306 unit passes with one skip and 561 database passes using disposable PostgreSQL. No live CMS requests were made.
+
 ### Social publishing after destination changes · 2026-12-14
 
 Six worker regressions reproduced a public write after a Pinterest board section or video lookup, LinkedIn video processing, Farcaster signer verification or a Google Business manager change. All six now stop before dispatch. The worker checks the LinkedIn target type and Google Business manager alongside the profile. Bluesky checks each record before saving its create intent. Token refresh refuses to switch accounts under the lock.

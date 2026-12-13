@@ -2,6 +2,8 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { unknownReply } from "../test/support/fake-cms-http";
+import { makeWordPressDestination } from "./wordpress-articles";
 import { normalizeWordPressSiteUrl, WordPressHttp } from "./wordpress-http";
 
 const https = vi.hoisted(() => ({ request: vi.fn() }));
@@ -26,6 +28,49 @@ const send = () =>
   );
 
 describe("WordPress outbound request policy", () => {
+  it.each([
+    "create",
+    "update",
+  ] as const)("stops %s if access changed before the write", async (operation) => {
+    const request = vi.fn(() => Effect.die("Unexpected request"));
+    const destination = makeWordPressDestination({
+      selfHostedAvailable: true,
+      request,
+    });
+    const result = await Effect.runPromise(
+      destination
+        .publish({
+          operation,
+          remoteId: operation === "update" ? "101" : null,
+          remoteLiveId: null,
+          connection: {
+            provider: "wordpress_self_hosted",
+            siteUrl: input.siteUrl,
+            siteId: null,
+            settings: {},
+            credential: input.authorization,
+          },
+          content: {
+            title: "Selected",
+            summary: undefined,
+            document: { version: 1, blocks: [] },
+            html: "",
+            resolveAsset: () => undefined,
+            featuredImage: null,
+          },
+          options: { status: "publish" },
+          checkpoint: () => Effect.void,
+          beforeWrite: Effect.fail(unknownReply()),
+        })
+        .pipe(Effect.result)
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { outcome: "unknown" },
+    });
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it.each([
     "http://example.com",
     "https://localhost",

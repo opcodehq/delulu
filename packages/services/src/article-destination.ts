@@ -50,6 +50,8 @@ export interface DestinationPublishInput {
   readonly remoteLiveId: string | null;
   readonly options: ArticlePublicationOptions;
   readonly content: DestinationContent;
+  /** Recheck the claim and grant immediately before each remote mutation. */
+  readonly beforeWrite: Effect.Effect<void, CmsRequestError>;
   /** Durably records an intermediate remote identity before a later provider write. */
   readonly checkpoint: (
     remoteId: string
