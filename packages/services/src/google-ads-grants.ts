@@ -93,6 +93,13 @@ export const disconnectGoogleAds = Effect.fnUntraced(function* (
       yield* authorize(input, true);
       const deleted =
         yield* sql`DELETE FROM google_ad_accounts WHERE workspace_id=${input.workspaceId} AND customer_id=${selection.customerId} AND grant_id=${selection.grantId} RETURNING grant_id`;
+      if (deleted.length) {
+        yield* sql`UPDATE google_ad_spend_approvals
+          SET revoked_at=clock_timestamp(),revoked_by=${input.auth.userId}
+          WHERE workspace_id=${input.workspaceId} AND customer_id=${selection.customerId}
+            AND grant_id=${selection.grantId} AND used_at IS NULL
+            AND revoked_at IS NULL AND expires_at>clock_timestamp()`;
+      }
       return { disconnected: deleted.length === 1 };
     })
   );

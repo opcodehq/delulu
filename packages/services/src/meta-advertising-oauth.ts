@@ -31,6 +31,7 @@ import {
 import {
   lockMetaGrants,
   removeUnusedMetaGrants,
+  withdrawMetaBudgets,
 } from "./meta-advertising-grants";
 
 const stateDigest = (mode: MetaMode, state: string) =>
@@ -336,6 +337,10 @@ export const completeMetaAds = Effect.fnUntraced(function* (
       }
       yield* sql`INSERT INTO meta_ad_grants(id,workspace_id,revision_id,mode,subject,encrypted_token,expires_at)
       VALUES(${grantId},${row.workspaceId},${row.revisionId},${row.mode},${subject},${encrypted},${deadline})`;
+      const replaced = yield* sql<{ accountId: string; grantId: string }>`
+        SELECT account_id,grant_id FROM meta_ad_accounts WHERE workspace_id=${row.workspaceId}
+          AND account_id IN ${sql.in(receipt.accountIds)} ORDER BY account_id FOR UPDATE`;
+      yield* withdrawMetaBudgets(input, replaced);
       for (const item of accounts) {
         yield* sql`INSERT INTO meta_ad_accounts(workspace_id,account_id,grant_id,name,currency,time_zone,account_status)
         VALUES(${row.workspaceId},${item.id},${grantId},${item.name},${item.currency},${item.timeZone},${item.status})

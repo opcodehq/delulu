@@ -1228,6 +1228,41 @@ it.each([
       nextCursor: null,
     });
     expect(send).toHaveBeenCalledTimes(auditReads);
+    const unused = { ...approve, approvalId: crypto.randomUUID() };
+    expect(await ok(spend + "approve", unused)).toMatchObject({
+      status: "approved",
+    });
+    expect(
+      await ok("disconnect", { customerId: "22", grantId: crypto.randomUUID() })
+    ).toEqual({ disconnected: false });
+    expect(await ok(spend + "review", key)).toMatchObject({
+      latest: { status: "approved", approvalId: unused.approvalId },
+    });
+    expect(await ok("disconnect", { customerId: "22", grantId })).toEqual({
+      disconnected: true,
+    });
+    const history = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql`SELECT approval_id,revoked_by,revoked_at,used_at FROM google_ad_spend_approvals
+        WHERE workspace_id=${workspaceId} AND revision=${key.revision} ORDER BY approved_at DESC`;
+      }).pipe(Effect.provide(pg))
+    );
+    expect(history).toContainEqual({
+      approvalId: unused.approvalId,
+      revokedBy: approved.approvedBy,
+      revokedAt: expect.any(Date),
+      usedAt: null,
+    });
+    expect(
+      history.filter((row) => row.usedAt !== null && row.revokedAt === null)
+    ).toHaveLength(2);
+    expect(history).toContainEqual({
+      approvalId: next.approvalId,
+      revokedBy: null,
+      revokedAt: null,
+      usedAt: null,
+    });
     expect(mutations).toEqual(
       ["ENABLED", "PAUSED", "ENABLED", "PAUSED"].map((status) => ({
         partialFailure: false,

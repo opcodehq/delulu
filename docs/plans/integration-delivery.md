@@ -786,6 +786,12 @@ New Bluesky checkpoints include the post, connection, author DID and segment cou
 
 A competing-worker regression reproduced a deadlock between the workspace stats trigger and the worker’s billing lock. Lease acquisition now skips locked posts and targets and requests a fresh read after one second. It does not increment the target attempt counter while waiting. The local worker suite covers both lock conflicts, concurrent recovery, changed identity and conflicting outcomes. Evidence is in `.context/bs-deadlock-red.log` and `.context/bs-ownership-*`. No deployed database or live Bluesky account was used.
 
+### Advertising approvals on disconnect · private verification
+
+Disconnecting a Google Ads or Meta account now withdraws its unexpired, unused approvals in the same transaction. Replacing a Meta grant withdraws approvals for the accounts that move. The audit records the acting user and time. Stale disconnects leave replacement grants untouched. This operation does not pause ads already running at the provider.
+
+Three API cases originally left pending approvals active. With simulated providers and disposable PostgreSQL, reconnecting two of three Meta accounts withdrew those two approvals and preserved the third. The Google test checked used and expired records. Evidence in `.context/ads-withdraw-*` includes five backend typechecks, 1,306 unit passes with one skip and 562 database passes. No provider calls, campaign changes or spend occurred outside fixtures.
+
 ### Analytics account identity during renewal · 2026-12-14
 
 The report originally succeeded after a different profile replaced the selected one during token renewal. The service now checks the original profile, LinkedIn target type and Google Business manager after renewal. Disposable PostgreSQL tests verify all three changes stop metric retrieval, cache writes and completion events. Rotating only the token still produces a fresh report. See `.context/report-grant-red.log` and `.context/reports-verified-*` for the failing case and the passing backend suites. Provider totals still require authorized comparison.

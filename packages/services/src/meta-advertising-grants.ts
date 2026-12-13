@@ -68,6 +68,22 @@ export const listLinkedMetaAccounts = Effect.fn("MetaAds.linked")(function* (
   );
 });
 
+// Run after locking the old account row so a concurrent approval cannot commit later.
+export const withdrawMetaBudgets = Effect.fnUntraced(function* (
+  input: MetaSession,
+  selections: readonly (typeof MetaDisconnect.Type)[]
+) {
+  if (!selections.length) {
+    return;
+  }
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`UPDATE meta_ad_budget_approvals b
+    SET revoked_at=clock_timestamp(),revoked_by=${input.auth.userId}
+    FROM jsonb_to_recordset(${JSON.stringify(selections)}::jsonb) AS old("accountId" text,"grantId" uuid)
+    WHERE b.workspace_id=${input.workspaceId} AND b.account_id=old."accountId"
+      AND b.grant_id=old."grantId" AND b.revoked_at IS NULL AND b.expires_at>clock_timestamp()`;
+});
+
 // Match the grant the operator actually saw. A stale tab must not disconnect a replacement.
 export const disconnectMetaAccount = Effect.fn("MetaAds.disconnect")(function* (
   input: MetaSession,
@@ -83,6 +99,7 @@ export const disconnectMetaAccount = Effect.fn("MetaAds.disconnect")(function* (
  WHERE workspace_id=${workspaceId} AND account_id=${selection.accountId} AND grant_id=${selection.grantId}
  RETURNING account_id`;
       if (removed.length) {
+        yield* withdrawMetaBudgets(input, [selection]);
         yield* removeUnusedMetaGrants(workspaceId, selection.grantId);
       }
       return { disconnected: removed.length === 1 };
