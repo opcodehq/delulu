@@ -349,6 +349,24 @@
       }
     },
     {
+      "name": "linkedin-text",
+      "platform": "LINKEDIN",
+      "connectionId": "connection_linkedin",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "replaced-by-live-run",
+        "content": [
+          {
+            "order": 0,
+            "name": "Text",
+            "text": "Release notes #Release #Café_2026\nReference #123 and C#",
+            "tags": [],
+            "media": []
+          }
+        ]
+      }
+    },
+    {
       "name": "linkedin-image",
       "platform": "LINKEDIN",
       "connectionId": "connection_linkedin",

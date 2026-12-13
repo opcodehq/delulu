@@ -647,25 +647,23 @@ export class ConnectionsService extends Context.Service<
           attempt === undefined
             ? sql`workspace_id = ${workspaceId}`
             : sql`workspace_id = ${workspaceId} AND metadata->>'authorizationId' = ${attempt}`;
+        // Keep the count and page on one snapshot, even past the last row.
         const rows = yield* sql<
           Record<string, unknown>
-        >`SELECT id, platform, profile_id, username, display_name,
+        >`SELECT page.*, totals.total FROM
+          (SELECT count(*)::text AS total FROM active_connections WHERE ${where}) totals
+          LEFT JOIN (SELECT id, created_at, platform, profile_id, username, display_name,
             metadata->>'profileImage' AS profile_image, expires_at,
             metadata->>'linkedinTargetType' AS account_type,
             metadata->>'authorizationId' AS authorization_id,
             (refresh_token IS NOT NULL) AS has_refresh,
             metadata->>'refreshTokenExpiresIn' AS refresh_expires_at
-          FROM active_connections WHERE ${where} ORDER BY created_at DESC, id LIMIT ${limit} OFFSET ${offset}`.pipe(
-          Effect.orDie
-        );
-        const totals = yield* sql<{
-          count: string;
-        }>`SELECT count(*)::text AS count FROM active_connections WHERE ${where}`.pipe(
-          Effect.orDie
-        );
+          FROM active_connections WHERE ${where} ORDER BY created_at DESC, id
+          LIMIT ${limit} OFFSET ${offset}) page ON true
+          ORDER BY page.created_at DESC, page.id`.pipe(Effect.orDie);
         return {
-          data: rows.map(toOutput),
-          total: Number(totals[0]?.count ?? 0),
+          data: rows[0]?.id == null ? [] : rows.map(toOutput),
+          total: Number(rows[0]?.total ?? 0),
           limit,
           offset,
         };

@@ -213,6 +213,13 @@ or `--linkedin-resharing allow` to remove that restriction. Both options work
 on `post` and `edit`. Omitting the resharing flag on an edit preserves the
 saved choice.
 
+For a [LinkedIn article card](/guides/publishing/#attach-a-linkedin-article-card),
+supply `--linkedin-card <url>` and `--linkedin-card-title <title>`. Optionally
+add `--linkedin-card-description <text>` and one image via `--media`.
+On edit, omit these flags to preserve the saved card, supply a complete
+replacement or use `--clear-linkedin-card` to remove it. Removing a card
+leaves attached media on the post.
+
 For an [X poll](/guides/publishing/#run-an-x-poll), repeat `--poll-option <text>`
 two to four times and include `--poll-minutes <minutes>`. The order of the
 flags sets the order of the choices. Use `--replies` with `everyone`,

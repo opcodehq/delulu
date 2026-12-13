@@ -29,7 +29,7 @@ export function TikTokPreview() {
   const { workspaceId } = useWorkspace();
   const { resources } = useApiClient();
   const connectedAccounts = useResourceAtom({
-    ...resources.connections.list(workspaceId ?? "", { limit: 100 }),
+    ...resources.connections.all(workspaceId ?? ""),
     enabled: Boolean(workspaceId),
   });
 

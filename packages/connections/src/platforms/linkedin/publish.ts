@@ -1,6 +1,8 @@
+import type { LinkCard } from "@delulu/core/publishing/link-card";
 import {
   isLinkedInPage,
   linkedInAudienceIssue,
+  linkedInCardIssue,
 } from "@delulu/core/publishing/linkedin";
 import { getValidMediaUrls } from "@delulu/core/publishing/post";
 import axios from "axios";
@@ -26,6 +28,7 @@ import type {
   PublishContext,
 } from "../../types";
 import { linkedInUpload } from "./checkpoint";
+import { linkedInCommentary } from "./commentary";
 import {
   linkedinHeaders,
   MAX_DOCUMENT_BYTES,
@@ -36,6 +39,7 @@ import {
   VIDEO_POLL_MAX_ATTEMPTS,
 } from "./constants";
 import { linkedinRules } from "./rules";
+import { documentRegistration, imageRegistration } from "./upload";
 import { uploadVideoParts } from "./video";
 
 interface LinkedInProfile {
@@ -68,6 +72,12 @@ type VideoStatus =
 
 type Visibility = "PUBLIC" | "CONNECTIONS";
 
+const restOptions = (accessToken: string) => ({
+  headers: linkedinHeaders(accessToken),
+  maxRedirects: 0,
+  timeout: 30_000,
+});
+
 const binaryHeaders = (accessToken: string) => ({
   Authorization: `Bearer ${accessToken}`,
   "Content-Type": "application/octet-stream",
@@ -84,6 +94,9 @@ const streamMedia = async (
   }
   const response = await fetch(uploadUrl, {
     method: "PUT",
+    redirect: "error",
+    credentials: "omit",
+    signal: AbortSignal.timeout(60_000),
     headers: {
       ...binaryHeaders(accessToken),
       ...(source.headers.get("content-length")
@@ -153,12 +166,18 @@ const uploadImageToLinkedIn = (
               owner: ownerUrn(profileId, isOrg),
             },
           },
-          { headers: linkedinHeaders(accessToken) }
+          restOptions(accessToken)
         ),
       catch: (e) => fromUnknownHttp(PROVIDER, e),
     });
-    const uploadUrl = registerRes.data.value.uploadUrl;
-    const assetUrn = registerRes.data.value.image;
+    const registration = imageRegistration.safeParse(registerRes.data?.value);
+    if (!registration.success) {
+      return yield* mediaProcessingError(
+        PROVIDER,
+        "Invalid image upload instructions"
+      );
+    }
+    const { uploadUrl, image: assetUrn } = registration.data;
 
     // Step 3: Upload the image binary to LinkedIn.
     yield* Effect.tryPromise({
@@ -197,12 +216,20 @@ const uploadDocumentToLinkedIn = (
               owner: ownerUrn(profileId, isOrg),
             },
           },
-          { headers: linkedinHeaders(accessToken) }
+          restOptions(accessToken)
         ),
       catch: (e) => fromUnknownHttp(PROVIDER, e),
     });
-    const uploadUrl = registerRes.data.value.uploadUrl;
-    const documentUrn = registerRes.data.value.document;
+    const registration = documentRegistration.safeParse(
+      registerRes.data?.value
+    );
+    if (!registration.success) {
+      return yield* mediaProcessingError(
+        PROVIDER,
+        "Invalid document upload instructions"
+      );
+    }
+    const { uploadUrl, document: documentUrn } = registration.data;
 
     yield* Effect.tryPromise({
       try: () => streamMedia(documentUrl, uploadUrl, accessToken),
@@ -225,7 +252,7 @@ const waitForDocumentProcessing = (
       try: () =>
         axios.get(
           `https://api.linkedin.com/rest/documents/${encodeURIComponent(documentUrn)}`,
-          { headers: linkedinHeaders(accessToken) }
+          restOptions(accessToken)
         ),
       catch: (error) => fromUnknownHttp(PROVIDER, error),
     });
@@ -309,7 +336,7 @@ const uploadVideoToLinkedIn = (
               uploadThumbnail: !!thumbnailUrl,
             },
           },
-          { headers: linkedinHeaders(accessToken) }
+          restOptions(accessToken)
         ),
       catch: (error) => fromUnknownHttp(PROVIDER, error),
     });
@@ -325,7 +352,7 @@ const uploadVideoToLinkedIn = (
         axios.post(
           "https://api.linkedin.com/rest/videos?action=finalizeUpload",
           { finalizeUploadRequest },
-          { headers: linkedinHeaders(accessToken) }
+          restOptions(accessToken)
         ),
       catch: (error: unknown) => fromUnknownHttp(PROVIDER, error),
     });
@@ -343,9 +370,10 @@ const checkVideoProcessingStatus = (
   const encodedUrn = encodeURIComponent(videoUrn);
   return Effect.tryPromise({
     try: () =>
-      axios.get(`https://api.linkedin.com/rest/videos/${encodedUrn}`, {
-        headers: linkedinHeaders(accessToken),
-      }),
+      axios.get(
+        `https://api.linkedin.com/rest/videos/${encodedUrn}`,
+        restOptions(accessToken)
+      ),
     catch: (error: unknown) => fromUnknownHttp(PROVIDER, error),
   }).pipe(
     Effect.flatMap(({ data }) =>
@@ -401,25 +429,18 @@ const waitForVideoProcessing = (
 
 // ── Post creation ─────────────────────────────────────────────────────────────
 
-// LinkedIn's "little text format" requires reserved characters to be escaped.
-// See: https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/little-text-format
-const LITTLE_TEXT_RESERVED = /[|{}@[\]()<>#\\*_~]/g;
-
-function escapeLinkedInText(text: string): string {
-  return text.replace(LITTLE_TEXT_RESERVED, (char) => `\\${char}`);
-}
-
 function buildLinkedInPostData(
   authorUrn: string,
   text: string,
   media: LinkedInMediaAsset[],
   contentType: PostContentType,
   visibility: Visibility,
-  disableResharing: boolean
+  disableResharing: boolean,
+  card?: LinkCard
 ) {
   const basePost = {
     author: authorUrn,
-    commentary: escapeLinkedInText(text),
+    commentary: linkedInCommentary(text),
     visibility,
     distribution: {
       feedDistribution: "MAIN_FEED",
@@ -430,6 +451,21 @@ function buildLinkedInPostData(
     isReshareDisabledByAuthor: disableResharing,
   };
 
+  if (card) {
+    const image = media[0];
+    return {
+      ...basePost,
+      content: {
+        article: {
+          source: card.uri,
+          title: card.title,
+          ...(card.description ? { description: card.description } : {}),
+          ...(image ? { thumbnail: image.assetUrn } : {}),
+          ...(image?.altText ? { thumbnailAltText: image.altText } : {}),
+        },
+      },
+    };
+  }
   switch (contentType) {
     case "TEXT_ONLY":
       return basePost;
@@ -490,7 +526,8 @@ const createAndPublishPost = (
   mediaAssets: LinkedInMediaAsset[],
   profile: LinkedInProfile,
   visibility: Visibility,
-  disableResharing: boolean
+  disableResharing: boolean,
+  card?: LinkCard
 ): Effect.Effect<{ id: string }, ConnectionError> =>
   Effect.gen(function* () {
     const authorUrn = ownerUrn(
@@ -518,16 +555,17 @@ const createAndPublishPost = (
       mediaAssets,
       contentType,
       visibility,
-      disableResharing
+      disableResharing,
+      card
     );
 
     const response = yield* Effect.tryPromise({
       try: () =>
-        axios.post("https://api.linkedin.com/rest/posts", postData, {
-          headers: linkedinHeaders(profile.accessToken),
-          maxRedirects: 0,
-          timeout: 30_000,
-        }),
+        axios.post(
+          "https://api.linkedin.com/rest/posts",
+          postData,
+          restOptions(profile.accessToken)
+        ),
       catch: (error: unknown) => fromUnknownCreate(PROVIDER, error),
     });
 
@@ -613,6 +651,12 @@ const publishContent = (
         PROVIDER,
         "Expected one post with resolved attachment URLs"
       );
+    }
+    const card =
+      settings?.type === "LINKEDIN" ? settings.settings.card : undefined;
+    const cardIssue = linkedInCardIssue(card, firstContent.media);
+    if (cardIssue) {
+      return yield* invalidMedia(PROVIDER, cardIssue);
     }
     const check = linkedinRules.validate(firstContent);
     if (!check.valid) {
@@ -752,7 +796,8 @@ const publishContent = (
       mediaAssets,
       profile,
       visibility,
-      disableResharing
+      disableResharing,
+      card
     );
 
     return {
@@ -764,6 +809,7 @@ const publishContent = (
         organization: isOrg,
         visibility,
         disableResharing,
+        ...(card ? { card } : {}),
         remoteId: postResponse.id,
       })),
       postId: content.postId,

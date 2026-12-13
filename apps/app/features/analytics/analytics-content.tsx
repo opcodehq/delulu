@@ -311,9 +311,11 @@ export function AnalyticsContent({
             <PageSection>
               <TopPostsList
                 isLoading={isLoading}
+                key={selectedProviderId}
                 platform={platform}
                 posts={insights?.topPosts ?? []}
                 ranking={insights?.reporting.ranking}
+                timeZone={insights?.reporting.timeZone ?? "UTC"}
               />
             </PageSection>
           )}

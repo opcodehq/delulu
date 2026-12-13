@@ -31,7 +31,11 @@ Member and Page fixtures cover selected thumbnails, ordered multipart transfers 
 
 The composer, CLI, MCP and SDKs support the [author’s resharing restriction](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/post-api-schema?view=li-lms-2026-07). Recovery checks the saved choice before reusing a video or confirming a receipt. Older revisions default to no author restriction.
 
-Still open are live member and organization checks including thumbnail display and reshare enforcement, hashtag and mention behavior, article cards, polls, creating reshares and signed-in-only visibility.
+The publisher converts standalone hashtags in plain commentary into [LinkedIn hashtag templates](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/little-text-format?view=li-lms-2026-07). Local Page and member fixtures verify escaping and Unicode text. After separate live authorization, run the opt-in `linkedin-text` case for each author with distinct run IDs. Inspect the resulting post to confirm that both tags are clickable, that the line break survives and that the issue number and C# stay literal.
+
+[Article cards](https://learn.microsoft.com/en-us/linkedin/marketing/integrations/ads/advertising-targeting/version/article-ads-integrations?view=li-lms-2026-07) use an authored URL, title and optional description. The optional thumbnail uses the selected image and its alt text. A local Page fixture covers acceptance recovery without an image. A member fixture checks the exact image URN and alternative text.
+
+Still open are live checks including article destinations and metadata, hashtag rendering, thumbnail display and reshare enforcement, plus native mentions, polls, creating reshares and signed-in-only visibility.
 
 **PV09 Bluesky update · 2026-12-13.** Local checks cover OAuth session handling, thread checkpoints, image and video embeds, alt text, mention resolution, language tags and existing post references. Reply restrictions are rejected. Local fixtures cover Unicode hashtag facets and authored external cards on the first segment. Confirm card and hashtag rendering with provider access. Check actual MP4 processing and display before advertising video support.
 

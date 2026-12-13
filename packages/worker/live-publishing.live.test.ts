@@ -52,6 +52,7 @@ const AVAILABLE_CASES = [
   ...DEFAULT_CASES,
   "instagram-story",
   "instagram-mixed-carousel",
+  "linkedin-text",
 ] as const;
 const PDF_URL = /\.pdf(?:$|[?#])/i;
 const PPT_URL = /\.pptx?(?:$|[?#])/i;
@@ -155,6 +156,12 @@ const assertCaseShape = (entry: LiveCase): void => {
         return segments === 1 && exact("IMAGE", 1);
       case "twitter-single-text":
         return segments === 1 && types.length === 0;
+      case "linkedin-text":
+        return (
+          segments === 1 &&
+          types.length === 0 &&
+          !!entry.content.content[0]?.text.trim()
+        );
       case "twitter-thread":
         return segments >= 2;
       case "linkedin-pdf":
@@ -298,6 +305,24 @@ describe("live publishing case selection", () => {
   it("selects Stories without adding a feed post", () => {
     process.env.DELULU_LIVE_CASES = "instagram-story";
     expect(selectedCaseNames()).toEqual(["instagram-story"]);
+  });
+  it("keeps LinkedIn text opt-in and rejects blank or media submissions", async () => {
+    Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
+    expect(selectedCaseNames()).not.toContain("linkedin-text");
+    process.env.DELULU_LIVE_CASES = "linkedin-text";
+    expect(selectedCaseNames()).toEqual(["linkedin-text"]);
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === "linkedin-text")!;
+    const segment = entry.content.content[0]!;
+    expect(segment.text).toContain("#Release");
+    segment.text = "  ";
+    expect(() => assertCaseShape(entry)).toThrow("required media shape");
+    const image = cases.find((item) => item.name === "linkedin-image")!;
+    expect(() => assertCaseShape({ ...image, name: "linkedin-text" })).toThrow(
+      "required media shape"
+    );
   });
   it("deduplicates an explicit subset without adding unselected platforms", () => {
     process.env.DELULU_LIVE_CASES = "linkedin-pdf,tiktok-video,linkedin-pdf";

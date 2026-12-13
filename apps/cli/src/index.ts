@@ -7,6 +7,7 @@ import {
   decodeAutomationPatch,
   decodeAutomationWrite,
   insightsCsv,
+  linkedInCardIssue,
   makeComposerPostWrite,
   makePostEdit,
   pinBlueskyPost,
@@ -1248,8 +1249,39 @@ function pinterestOptions(command: {
     ? undefined
     : { boardId, boardSectionId, destinationLink };
 }
-const linkedinOptions = (mode?: "allow" | "disable") =>
-  mode === undefined ? undefined : { disableResharing: mode === "disable" };
+function linkedinOptions({
+  linkedinResharing: mode,
+  linkedinCard: uri,
+  linkedinCardTitle: title,
+  linkedinCardDescription: description,
+  clearLinkedinCard: clear,
+}: {
+  linkedinResharing?: "allow" | "disable";
+  linkedinCard?: string;
+  linkedinCardTitle?: string;
+  linkedinCardDescription?: string;
+  clearLinkedinCard?: boolean;
+}) {
+  const hasCard =
+    uri !== undefined || title !== undefined || description !== undefined;
+  if (clear && hasCard) {
+    throw usageError("Choose a LinkedIn link card or remove it");
+  }
+  if (!(hasCard || clear) && mode === undefined) {
+    return;
+  }
+  const card = hasCard
+    ? { uri: uri ?? "", title: title ?? "", description }
+    : undefined;
+  const issue = linkedInCardIssue(card);
+  if (issue) {
+    throw usageError(issue);
+  }
+  return {
+    ...(mode === undefined ? {} : { disableResharing: mode === "disable" }),
+    ...(clear ? { card: null } : card ? { card } : {}),
+  };
+}
 
 const withPublishingOptions = (command: Command) =>
   withVideoOptions(command)
@@ -1257,6 +1289,16 @@ const withPublishingOptions = (command: Command) =>
       "--snapchat-locale <locale>",
       "Spotlight language and region, such as fr_CA"
     )
+    .option(
+      "--linkedin-card <url>",
+      "Attach a LinkedIn article, with one optional image as thumbnail"
+    )
+    .option("--linkedin-card-title <title>", "LinkedIn article title")
+    .option(
+      "--linkedin-card-description <text>",
+      "LinkedIn article description"
+    )
+    .option("--clear-linkedin-card", "Remove the LinkedIn article card")
     .option("--pinterest-board <id>", "Publish to this Pinterest board")
     .option(
       "--pinterest-section <id>",
@@ -1380,7 +1422,7 @@ withThreadOptions(withPublishingOptions(program.command("post [caption]")))
           : "draft";
       const cover = videoCoverOptions(command);
       const youtube = youtubeOptions(command);
-      const linkedin = linkedinOptions(command.linkedinResharing);
+      const linkedin = linkedinOptions(command);
       const reference = blueskyLink(command);
       const blueskyCard = readBlueskyCard(command);
       const pinterest = pinterestOptions(command);
@@ -1713,7 +1755,7 @@ withThreadOptions(
       }
       const cover = videoCoverOptions(command);
       const youtube = youtubeOptions(command);
-      const linkedin = linkedinOptions(command.linkedinResharing);
+      const linkedin = linkedinOptions(command);
       const reference = blueskyLink(command);
       const blueskyCard = readBlueskyCard(command);
       const pinterest = pinterestOptions(command);

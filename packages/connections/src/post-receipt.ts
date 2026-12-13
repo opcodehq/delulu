@@ -3,6 +3,7 @@ import {
   isLinkedInPage,
   linkedInAudienceIssue,
 } from "@delulu/core/publishing/linkedin";
+import { linkedInCardSchema } from "@delulu/core/publishing/post";
 import { Effect, Schema } from "effect";
 import { z } from "zod";
 import { facebookMediaId, pagePostId } from "./platforms/facebook/checkpoint";
@@ -29,6 +30,7 @@ const confirmed = z.discriminatedUnion("platform", [
     organization: z.boolean(),
     visibility: z.enum(["PUBLIC", "CONNECTIONS"]),
     disableResharing: z.boolean().optional(),
+    card: linkedInCardSchema.optional(),
   }),
   z.strictObject({
     ...binding,
@@ -155,6 +157,17 @@ export function recoverPublication(
       break;
     }
     case "LINKEDIN": {
+      const card = linkedInCardSchema
+        .optional()
+        .safeParse("card" in values ? values.card : undefined);
+      if (
+        !card.success ||
+        card.data?.uri !== receipt.card?.uri ||
+        card.data?.title !== receipt.card?.title ||
+        card.data?.description !== receipt.card?.description
+      ) {
+        return;
+      }
       const page = isLinkedInPage(
         receipt.profileId,
         typeof target.linkedinTargetType === "string"

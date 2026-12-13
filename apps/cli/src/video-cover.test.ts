@@ -397,6 +397,12 @@ it.each(["post", "edit"])(
         linkedin,
         "--privacy",
         "CONNECTIONS",
+        "--linkedin-card",
+        "https://example.test/news",
+        "--linkedin-card-title",
+        "News",
+        "--linkedin-card-description",
+        "New issue",
         "--linkedin-resharing",
       ];
       await run(...args, "disable");
@@ -410,7 +416,15 @@ it.each(["post", "edit"])(
               connectionId: linkedin,
               settings: {
                 platform: "LINKEDIN",
-                values: { visibility: "CONNECTIONS", disableResharing },
+                values: {
+                  visibility: "CONNECTIONS",
+                  disableResharing,
+                  card: {
+                    uri: "https://example.test/news",
+                    title: "News",
+                    description: "New issue",
+                  },
+                },
               },
             },
           ],

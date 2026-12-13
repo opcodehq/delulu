@@ -57,7 +57,7 @@ export function OnboardingStepper({
     retry: 2,
   });
   const accounts = useResourceAtom({
-    ...resources.connections.list(workspaceId ?? "", { limit: 100 }),
+    ...resources.connections.all(workspaceId ?? ""),
     enabled: Boolean(workspaceId),
     staleTime: 0,
     retry: 2,

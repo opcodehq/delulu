@@ -9,6 +9,8 @@ import { useApiClient } from "@/shell/providers/api-client";
 import { useWorkspace } from "@/shell/providers/workspace";
 import { useResourceAtom } from "@/shell/state/resources";
 
+import { LinkCardEditor } from "../../link-card";
+
 export function LinkedInSettingsDisplay({
   providerId,
 }: {
@@ -17,7 +19,7 @@ export function LinkedInSettingsDisplay({
   const { workspaceId } = useWorkspace();
   const { resources } = useApiClient();
   const connections = useResourceAtom({
-    ...resources.connections.list(workspaceId ?? "", { limit: 100 }),
+    ...resources.connections.all(workspaceId ?? ""),
     enabled: Boolean(workspaceId),
   });
   const account = connections.data?.data.find((item) => item.id === providerId);
@@ -90,6 +92,17 @@ export function LinkedInSettingsDisplay({
           }
         />
       </div>
+      <LinkCardEditor
+        card={settings.card}
+        platform="LinkedIn"
+        setCard={(card) =>
+          set(providerId, {
+            socialProviderId: providerId,
+            type: "LINKEDIN",
+            settings: { ...settings, card },
+          })
+        }
+      />
     </div>
   );
 }

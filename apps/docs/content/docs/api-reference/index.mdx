@@ -41,6 +41,20 @@ Content-Type: application/json
 
 Use the `content-type` header only when a request has a JSON body. OAuth form endpoints use `application/x-www-form-urlencoded`.
 
+## Publishing destinations
+
+Use `accounts:read` to list active destinations with `GET /v1/workspaces/{workspaceId}/connections?limit=100&offset=0`. Advance the offset by the number of returned accounts. Keep the same optional `authorizationId` on every request to limit results to a single authorization.
+
+The JavaScript and TypeScript SDKs expose `listWorkspaceAccounts(client, { workspaceId })`. Python exposes `list_workspace_accounts(client, workspace_id=workspace_id)`. Both read all pages and reject repeated IDs, changed totals, unexpected offsets and stalled pages. A workspace can change between pages. Use the selected account’s `id` as the publishing target’s `connectionId` and recheck it if access changes.
+
+## Check a scheduled delivery
+
+Save the post’s `id`, `selectedRevisionId` and each selected target’s `id` when scheduling. With `posts:read`, call `GET /v1/workspaces/{workspaceId}/posts/{id}` and verify the workspace, post, revision and target before using `platformPostId`. A newer draft can differ from the selected revision.
+
+Use `getDeliveryTarget(client, { workspaceId, postId, revisionId, targetId })` in JavaScript or TypeScript. In Python use `get_delivery_target(client, workspace_id=workspace_id, post_id=post_id, revision_id=revision_id, target_id=target_id)`. These helpers read the target without calling analytics.
+
+With both `posts:read` and `stats:read`, use `deliveryReport` or `delivery_report` with the same arguments. A published target can have no matching provider metrics. If reporting fails, check the target before retrying any write.
+
 ## Connection insights
 
 Use a credential with `stats:read` in the connection's workspace.
@@ -50,6 +64,13 @@ GET /v1/workspaces/{workspaceId}/analytics/connections/{connectionId}/insights?w
 ```
 
 The SDK operation is `analytics.insights`. Request 1 to 90 completed days. The default is 30. Each period includes `since` and excludes `until`. Compare `current` with `previous` using the same number of days. Read `reporting.timeZone` and `reporting.definitions` before combining accounts.
+
+Each item in `topPosts` includes the platform post ID in `id`. When exactly one
+active delivery in this workspace matches that ID and connection, `receipt.postId`
+and `receipt.targetId` identify the workspace post and its publishing target.
+Otherwise `receipt` is `null`. A public permalink and a matching workspace receipt
+are independent. The dashboard shows **Delivery receipt** even when the provider
+omits the public link. Opening the workspace post may show a newer draft.
 
 | Platform | Reporting day | How top posts are ranked |
 | --- | --- | --- |

@@ -24,10 +24,22 @@ const pinterest = z
   .describe(
     "One Pinterest target. Use list_pinterest_destinations for IDs. Changing boards clears the old section. Null removes a section or link."
   );
+const linkCard = z
+  .object({
+    uri: z.string(),
+    title: z.string(),
+    description: z.string().optional(),
+  })
+  .strict()
+  .nullable()
+  .optional();
 const linkedin = z
   .object({
     visibility: z.enum(["PUBLIC", "CONNECTIONS"]).optional(),
     disableResharing: z.boolean().optional(),
+    card: linkCard.describe(
+      "LinkedIn article URL and title, optional description and one attached image as thumbnail. Null removes the card."
+    ),
   })
   .strict()
   .optional()
@@ -109,18 +121,9 @@ const editedContent = z
     "Segments in delivery order. Omit media to keep existing attachments when editing."
   );
 
-const blueskyCard = z
-  .object({
-    uri: z.string(),
-    title: z.string(),
-    description: z.string().optional(),
-  })
-  .strict()
-  .nullable()
-  .optional()
-  .describe(
-    "Bluesky link card for a first segment without attachments. Null clears the saved card."
-  );
+const blueskyCard = linkCard.describe(
+  "Bluesky link card for a first segment without attachments. Null clears the saved card."
+);
 const blueskyReference = z
   .object({ kind: z.enum(["quote", "reply"]), link: z.string().max(1500) })
   .strict()

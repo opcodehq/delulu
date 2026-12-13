@@ -122,6 +122,14 @@ const revisionPost = (
                 platform,
                 values: {
                   visibility: "CONNECTIONS",
+                  ...(window.fixtureConfig?.linkedinCard
+                    ? {
+                        card: {
+                          uri: "https://example.test/story",
+                          title: "Selected article",
+                        },
+                      }
+                    : {}),
                   disableResharing:
                     window.fixtureConfig?.linkedinPost === "member",
                 },
@@ -162,7 +170,7 @@ const revisionPost = (
         segments: [
           {
             text: "New draft caption",
-            ...(platform === "LINKEDIN"
+            ...(platform === "LINKEDIN" && !window.fixtureConfig?.linkedinCard
               ? {
                   title: "Quarterly results",
                   media: [
@@ -356,6 +364,7 @@ export interface FixtureConfig
   pinterestPost?: boolean;
   snapchatPost?: boolean;
   linkedinPost?: "member" | "organization";
+  linkedinCard?: boolean;
   revisionPost?: "scheduled" | "published";
   revisionWrites?: unknown[];
   pendingReview?: boolean;
@@ -376,6 +385,7 @@ export interface FixtureConfig
   agencyWrites?: { method: string; body: unknown }[];
   connections?: boolean;
   reportingAccounts?: boolean;
+  pagedAccounts?: boolean;
   /** Make workspace A a team workspace with this role and sharing policy. */
   team?: {
     role: WorkspaceRole;
@@ -1181,6 +1191,25 @@ export function installFixtures() {
               ],
         nextCursor: null,
       };
+    } else if (config.pagedAccounts && url.pathname.endsWith("/connections")) {
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      if (
+        ![0, 100].includes(offset) ||
+        url.searchParams.get("limit") !== "100"
+      ) {
+        throw new Error("Unexpected account page");
+      }
+      const data =
+        offset === 0
+          ? Array.from({ length: 100 }, (_, index) => ({
+              ...fixtureConnections[0],
+              id: index ? "connection_x_" + index : "connection_x",
+              profileId: "profile_" + index,
+              displayName: "X profile " + index,
+              username: "account" + index,
+            }))
+          : [fixtureConnections[2], fixtureConnections[3]];
+      body = { ...list(data), offset, total: 102 };
     } else if (
       sessionStorage.getItem("fixtureFarcaster") === "42" &&
       url.pathname.endsWith("/connections")

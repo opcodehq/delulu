@@ -1,4 +1,7 @@
 import type { PostView, PostWrite } from "@delulu/contracts";
+import type { LinkCard } from "@delulu/core/publishing/link-card";
+import { linkedInCardIssue } from "@delulu/core/publishing/linkedin";
+
 import { pinterestSettingsSchema } from "@delulu/core/publishing/pinterest";
 import { spotlightLocale } from "@delulu/core/publishing/snapchat";
 import {
@@ -20,6 +23,8 @@ import {
 } from "./post-write.js";
 
 import { applyThreadsOptions, type ThreadsPostOptions } from "./threads.js";
+
+export { linkedInCardIssue } from "@delulu/core/publishing/linkedin";
 
 export function applySnapchatLocale(
   connections: readonly SimplePostConnection[],
@@ -183,6 +188,7 @@ interface Edit extends PublishingOptions {
 export interface LinkedInPostOptions {
   readonly visibility?: "PUBLIC" | "CONNECTIONS";
   readonly disableResharing?: boolean;
+  readonly card?: LinkCard | null;
 }
 
 export function applyLinkedInOptions(
@@ -210,6 +216,13 @@ export function applyLinkedInOptions(
     ) {
       throw new Error("Conflicting LinkedIn visibility settings");
     }
+    const { card: previous, ...rest } = saved ?? {};
+    const { card: supplied, ...changes } = options ?? {};
+    const card = supplied === undefined ? previous : supplied;
+    const issue = linkedInCardIssue(card ?? undefined);
+    if (issue) {
+      throw new Error(issue);
+    }
     const visibility = linkedInVisibility(
       options?.visibility ?? privacy ?? saved?.visibility
     );
@@ -217,7 +230,7 @@ export function applyLinkedInOptions(
       ...connection,
       settings: {
         platform: "LINKEDIN",
-        values: { ...saved, ...options, visibility },
+        values: { ...rest, ...changes, visibility, ...(card ? { card } : {}) },
       },
     };
   });

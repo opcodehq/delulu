@@ -124,7 +124,7 @@ function ConnectAccountDialogContent() {
   const { workspaceId } = useWorkspaceSelection();
   const { resources } = useApiClient();
   const accounts = useResourceAtom({
-    ...resources.connections.list(workspaceId ?? "", { limit: 100 }),
+    ...resources.connections.all(workspaceId ?? ""),
     enabled: Boolean(workspaceId),
   });
   const limitCheck = useUsageLimit("socialAccounts", accounts.data?.total ?? 0);

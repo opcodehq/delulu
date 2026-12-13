@@ -1,5 +1,8 @@
 import {
 	createClient,
+	deliveryReport,
+	getDeliveryTarget,
+	listWorkspaceAccounts,
 	type Operations,
 	operations,
 	uploadMedia,
@@ -9,6 +12,33 @@ const client = createClient({
 	baseUrl: "https://example.test",
 	token: () => "key",
 });
+const selection = {
+	workspaceId: "ws",
+	postId: "p",
+	revisionId: "rev",
+	targetId: "t",
+	signal: new AbortController().signal,
+};
+export const target: Promise<
+	Operations["posts.get"]["output"]["targets"][number]
+> = getDeliveryTarget(client, selection);
+export const report = deliveryReport(client, selection).then(
+	({ metrics, reporting }) => ({
+		post: metrics?.receipt?.postId,
+		stale: reporting?.stale,
+		platform: reporting?.platform,
+	}),
+);
+// @ts-expect-error A target alone cannot select an approved revision.
+getDeliveryTarget(client, { workspaceId: "ws", postId: "p", targetId: "t" });
+
+export const accounts: Promise<
+	Operations["connections.list"]["output"]["data"]
+> = listWorkspaceAccounts(client, {
+	workspaceId: "ws",
+	authorizationId: "attempt",
+	signal: new AbortController().signal,
+});
 export const uploaded: Promise<Operations["media.complete"]["output"][number]> =
 	uploadMedia(client, {
 		workspaceId: "ws",
@@ -16,6 +46,11 @@ export const uploaded: Promise<Operations["media.complete"]["output"][number]> =
 		file: new Blob(["image"], { type: "image/png" }),
 		storageOrigin: "https://storage.test",
 	});
+
+export const linkedInArticle: Operations["posts.create"]["input"]["body"]["targets"][number]["settings"] = {
+ platform:"LINKEDIN",
+ values:{visibility:"CONNECTIONS",card:{uri:"https://example.test/news",title:"Release",description:"Summary"}},
+};
 
 export const posts: Promise<Operations["posts.list"]["output"]> =
 	client.request("posts.list", {

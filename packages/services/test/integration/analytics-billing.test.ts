@@ -589,6 +589,19 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
         { id: "confirmed", engagements: 0, receipt: { postId, targetId } },
         { id: "missing", engagements: null, receipt: null },
       ]);
+      const duplicatePost = crypto.randomUUID();
+      const duplicateTarget = crypto.randomUUID();
+      yield* sql`INSERT INTO posts (id,workspace_id,status,content,created_by_member_id,source)
+        SELECT ${duplicatePost},workspace_id,status,content,created_by_member_id,source
+        FROM posts WHERE id=${postId}`;
+      yield* sql`INSERT INTO post_targets(id,post_id,connection_id,group_id,status,platform_post_id,posted_at)
+        VALUES (${duplicateTarget},${duplicatePost},${connectionId},'group','published','confirmed',now())`;
+      expect((yield* load()).topPosts[0]?.receipt).toBeNull();
+      yield* sql`UPDATE posts SET deleted_at=now() WHERE id=${duplicatePost}`;
+      expect((yield* load()).topPosts[0]?.receipt).toEqual({
+        postId,
+        targetId,
+      });
       yield* sql`UPDATE posts SET deleted_at=now() WHERE id=${postId}`;
       expect((yield* load()).topPosts[0]?.receipt).toBeNull();
       expect(calls).toBe(2);

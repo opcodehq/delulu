@@ -1848,14 +1848,26 @@ it.each([
 it.each([
   "LINKEDIN",
   "LINKEDIN_VIDEO",
+  "LINKEDIN_CARD",
   "LINKEDIN_RESTART",
   "FARCASTER",
 ])("recovers the original %s post after acceptance without another create", async (scenario) => {
   const restart = scenario === "LINKEDIN_RESTART";
   const withCover = restart || scenario === "LINKEDIN_VIDEO";
-  const platform = withCover ? "LINKEDIN" : scenario;
-  const seeded = await seed("Confirmed", withCover);
+  const card =
+    scenario === "LINKEDIN_CARD"
+      ? {
+          uri: "https://example.test/release",
+          title: "Release notes",
+          description: "Details",
+        }
+      : undefined;
+  const platform = withCover || card ? "LINKEDIN" : scenario;
   const linkedIn = platform === "LINKEDIN";
+  const seeded = await seed(
+    linkedIn ? "Confirmed #Release #123" : "Confirmed",
+    withCover
+  );
   const fid =
     Number.parseInt(crypto.randomUUID().replaceAll("-", "").slice(0, 12), 16) +
     1;
@@ -1873,7 +1885,11 @@ it.each([
   const settings = {
     platform,
     values: linkedIn
-      ? { visibility: "PUBLIC", disableResharing: withCover }
+      ? {
+          visibility: "PUBLIC",
+          disableResharing: withCover,
+          ...(card ? { card } : {}),
+        }
       : { channelId: "dev" },
   };
   await Effect.runPromise(
@@ -1989,6 +2005,20 @@ it.each([
       completions: 1,
     });
     expect(JSON.stringify(result.target)).not.toContain("private-credential");
+    if (card) {
+      expect(post.mock.calls[0]?.[1]).toHaveProperty("content", {
+        article: {
+          source: card.uri,
+          title: card.title,
+          description: card.description,
+        },
+      });
+    }
+    if (linkedIn) {
+      expect(post.mock.calls.at(-1)?.[1]).toMatchObject({
+        commentary: "Confirmed {hashtag|\\#|Release} \\#123",
+      });
+    }
     if (withCover) {
       expect(post.mock.calls.at(-1)?.[1]).toMatchObject({
         isReshareDisabledByAuthor: true,

@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock
 
-from delulu_sdk import Client, delivery_report
+from delulu_sdk import Client, delivery_report, get_delivery_target
 
 
 class DeliveryTests(unittest.TestCase):
@@ -12,7 +12,7 @@ class DeliveryTests(unittest.TestCase):
             "platformPostId": "remote", "status": "published",
         }
         self.client.posts_get.return_value = {
-            "id": "post", "selectedRevisionId": "revision", "targets": [self.target],
+            "id": "post", "workspaceId": "workspace", "selectedRevisionId": "revision", "targets": [self.target],
         }
         self.metrics = {
             "id": "remote", "receipt": {"postId": "post", "targetId": "target"},
@@ -27,6 +27,22 @@ class DeliveryTests(unittest.TestCase):
     def load(self):
         return delivery_report(self.client, workspace_id="workspace", post_id="post",
                                revision_id="revision", target_id="target")
+
+    def test_target_read_needs_no_reporting(self):
+        target = get_delivery_target(self.client, workspace_id="workspace", post_id="post",
+                                     revision_id="revision", target_id="target")
+        self.assertEqual(target, self.target)
+        self.client.analytics_insights.assert_not_called()
+        self.client.analytics_insights.side_effect = PermissionError("stats denied")
+        with self.assertRaises(PermissionError):
+            self.load()
+
+    def test_missing_ids_do_not_issue_requests(self):
+        ids = dict(workspace_id="workspace", post_id="post", revision_id="revision", target_id="target")
+        for field in ids:
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                delivery_report(self.client, **{**ids, field: ""})
+        self.client.posts_get.assert_not_called()
 
     def test_matched_metrics_and_cache_context(self):
         result = self.load()
@@ -48,6 +64,8 @@ class DeliveryTests(unittest.TestCase):
             with self.subTest(changes=changes):
                 self.report["topPosts"] = [{**self.metrics, **changes}]
                 self.assertIsNone(self.load().metrics)
+        self.report["topPosts"] = [self.metrics, self.metrics]
+        self.assertIsNone(self.load().metrics)
         self.report["topPosts"] = []
         self.assertIsNone(self.load().metrics)
 
@@ -62,6 +80,7 @@ class DeliveryTests(unittest.TestCase):
     def test_rejects_replaced_target_or_revision_before_reporting(self):
         post = self.client.posts_get.return_value
         for changes in [
+            {"workspaceId": "other"}, {"targets": [self.target, self.target]},
             {"id": "other"}, {"selectedRevisionId": "other"}, {"targets": []},
             {"targets": [{**self.target, "revisionId": "other"}]},
         ]:

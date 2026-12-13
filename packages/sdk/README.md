@@ -26,6 +26,22 @@ Actual streamed responses are bounded to 8 MiB by default (`maxResponseBytes` is
 
 This package is prepared for distribution and has not been published. Evaluate locally with `npm pack --ignore-scripts` and install the resulting archive. Generation is build-only: `pnpm --filter @delulu/sdk generate`. Every API group needs an explicit public/private classification; new or stale groups fail generation. Run `test`, `typecheck` and `test:package` before release.
 
+## Choose a publishing account
+
+`listWorkspaceAccounts` reads all pages with `accounts:read`. Pass `authorizationId` to restrict the result to one authorization or `signal` to cancel. Use the connection ID selected by the user. Multiple accounts can share a platform.
+
+```js
+import { listWorkspaceAccounts } from "@delulu/sdk";
+
+const accounts = await listWorkspaceAccounts(client, {
+  workspaceId: process.env.DELULU_WORKSPACE_ID,
+});
+const destination = accounts.find(({ id }) => id === process.env.DELULU_CONNECTION_ID);
+if (!destination) throw new Error("Select an active account");
+```
+
+A changing total, repeated ID, stalled page or unexpected offset fails the lookup. Start a fresh lookup after checking the error. Each page has its own database snapshot, so changes that preserve the count can still go undetected.
+
 ## Upload a file before drafting a post
 
 Use a workspace credential with `media:write`. Configure the exact HTTPS origin of the signed upload service independently, without a trailing slash. The origin can differ from the public media CDN. Loopback HTTP is supported for development.
@@ -52,21 +68,26 @@ Use a unique checkpoint path per upload. The optional callback runs before the P
 
 ## Follow a delivery into provider reporting
 
-Copy `node_modules/@delulu/sdk/examples/delivery-report.mjs` beside your server script. Use a client with `posts:read` and `stats:read` for the same workspace. Save the selected revision ID and each target ID from the scheduled post. After a publishing notification, check an individual target using those saved IDs.
+Save the workspace ID, post ID, selected revision ID and each target ID when scheduling. After a publishing notification, read the selected target with `posts:read`. This makes one API request and requires no analytics access.
 
-```js
-import { deliveryReport } from "./delivery-report.mjs";
+```ts
+import { getDeliveryTarget } from "@delulu/sdk";
 
-const { target, metrics, reporting } = await deliveryReport(client, {
-  workspaceId,
-  postId,
-  revisionId,
-  targetId,
-});
-console.log(target.status, metrics?.impressions ?? "unavailable");
+const selection = { workspaceId, postId, revisionId, targetId };
+const target = await getDeliveryTarget(client, selection);
+console.log(target.status, target.platformPostId);
 ```
 
-The example rejects a replaced revision or target. It skips reporting until the target is published with a provider ID. A provider may omit the post from its recent results. In that case `metrics` is null and the delivery receipt remains available on `target`. Check `reporting?.stale` and `reporting?.cachedAt` before displaying cached values. An analytics access error can occur after successful publication. Check `posts.get` before taking any further publishing action.
+For a client with both `posts:read` and `stats:read`, use the same selection to include seven-day insights. Either helper accepts an optional `signal` in the selection.
+
+```ts
+import { deliveryReport } from "@delulu/sdk";
+
+const result = await deliveryReport(client, selection);
+console.log(result.target.status, result.metrics?.impressions ?? "unavailable");
+```
+
+Both helpers reject a different workspace, post, selected revision or target. Reporting runs only for a published target with a provider ID. Missing or ambiguous matches leave `metrics` null and preserve the receipt on `target`. Check `reporting?.stale` and `reporting?.cachedAt` before displaying cached values. Analytics access can fail after successful publication. Use `getDeliveryTarget` to check the outcome before considering another write.
 
 ## Instagram authorization
 

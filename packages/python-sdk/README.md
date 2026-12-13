@@ -24,6 +24,22 @@ Methods use snake case and keyword-only arguments. JSON bodies and responses ret
 
 The default socket timeout is 30 seconds and the response limit is 8 MiB. Configure `timeout` in seconds and `max_response_bytes` in bytes. There are no automatic retries or redirects. Inspect `ApiError.status`, `code`, `request_id` and `retry_after` on rejection. When `ProtocolError.may_have_succeeded` is true, check the remote state before repeating a write.
 
+## Choose a publishing account
+
+`list_workspace_accounts` reads all pages with `accounts:read`. Pass `authorization_id` to restrict the result to one authorization. Use the connection ID selected by the user. Multiple accounts can share a platform.
+
+```python
+from delulu_sdk import list_workspace_accounts
+
+accounts = list_workspace_accounts(client, workspace_id=os.environ["DELULU_WORKSPACE_ID"])
+selected = os.environ["DELULU_CONNECTION_ID"]
+destination = next((item for item in accounts if item["id"] == selected), None)
+if destination is None:
+    raise ValueError("Select an active account")
+```
+
+A changing total, repeated ID, stalled page or unexpected offset fails the lookup. Start a fresh lookup after checking the error. Each page has its own database snapshot, so changes that preserve the count can still go undetected.
+
 ## Upload a file before drafting a post
 
 Use a workspace credential with `media:write`. Configure the exact HTTPS origin of the signed upload service independently, without a trailing slash. The origin can differ from the public media CDN. Loopback HTTP works for development.
@@ -56,28 +72,35 @@ After an interruption, use `client.media_get(workspace_id=workspace_id, id=media
 
 ## Follow a scheduled delivery
 
-Save the post ID, selected revision ID and target ID from the scheduling response. Read the delivery with a client that has `posts:read` and `stats:read` for the workspace.
+Save the post ID, selected revision ID and target ID from the scheduling response. Use `get_delivery_target` with `posts:read` to check delivery in one request. Use `delivery_report` with both `posts:read` and `stats:read` to include matching analytics.
 
 ```python
 import os
-from delulu_sdk import Client, delivery_report
+from delulu_sdk import Client, delivery_report, get_delivery_target
 
 client = Client(os.environ["DELULU_API_URL"], token=os.environ["DELULU_TOKEN"])
-result = delivery_report(
-    client,
+selection = dict(
     workspace_id=os.environ["DELULU_WORKSPACE_ID"],
     post_id=os.environ["DELULU_POST_ID"],
     revision_id=os.environ["DELULU_REVISION_ID"],
     target_id=os.environ["DELULU_TARGET_ID"],
 )
-print(result.target["status"], result.target["platformPostId"])
+target = get_delivery_target(client, **selection)
+print(target["status"], target["platformPostId"])
+
+```
+
+For a credential with both scopes, read the target and metrics together using the same selection.
+
+```python
+result = delivery_report(client, **selection)
 if result.reporting is not None:
     print("Cached at", result.reporting["cachedAt"], "Stale", result.reporting["stale"])
 if result.metrics is not None:
     print("Engagements", result.metrics["engagements"])
 ```
 
-The helper raises `ValueError` if the selected revision or target changed. It requests seven-day insights only for a published target with a provider ID. It does not poll. A missing match in the provider ranking yields `metrics=None`. An individual count can be zero or unavailable. An insights request can fail after successful publication. Use `client.posts_get` to check the receipt before considering another write.
+Both helpers raise `ValueError` for a different workspace, post, selected revision or target. The report requests seven-day insights only for a published target with a provider ID. It does not poll. A missing or ambiguous match in the provider ranking yields `metrics=None`. An individual count can be zero or unavailable. An insights request can fail after successful publication. Use `get_delivery_target` to check the receipt before considering another write.
 
 ## Development
 

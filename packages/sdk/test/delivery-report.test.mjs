@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { deliveryReport } from "../examples/delivery-report.mjs";
+import { deliveryReport, getDeliveryTarget } from "../index.js";
 
 const ids = {
 	workspaceId: "workspace",
@@ -15,8 +15,62 @@ const target = {
 	connectionId: "account",
 	platformPostId: "remote",
 };
+const post = {
+	id: ids.postId,
+	workspaceId: ids.workspaceId,
+	selectedRevisionId: ids.revisionId,
+	targets: [target],
+};
+const metric = {
+	id: "remote",
+	receipt: { postId: "post", targetId: "target" },
+};
+
+test("reads only the saved delivery without stats access", async () => {
+	const signal = new AbortController().signal;
+	const calls = [];
+	const client = {
+		request: async (op, input) => {
+			calls.push(op);
+			assert.equal(input.signal, signal);
+			if (op === "posts.get") return post;
+			throw new Error("stats denied");
+		},
+	};
+	assert.deepEqual(await getDeliveryTarget(client, { ...ids, signal }), target);
+	assert.deepEqual(calls, ["posts.get"]);
+	await assert.rejects(
+		deliveryReport(client, { ...ids, signal }),
+		/stats denied/,
+	);
+	assert.deepEqual(calls, ["posts.get", "posts.get", "analytics.insights"]);
+});
+
+test("rejects missing IDs and mismatched or ambiguous targets before requesting insights", async () => {
+	for (const key of Object.keys(ids)) {
+		await assert.rejects(deliveryReport({}, { ...ids, [key]: "" }), /required/);
+	}
+	for (const changes of [
+		{ id: "wrong" },
+		{ workspaceId: "wrong" },
+		{ selectedRevisionId: "wrong" },
+		{ targets: [] },
+		{ targets: [target, target] },
+		{ targets: [{ ...target, revisionId: "wrong" }] },
+	]) {
+		const client = {
+			request: async (op) => {
+				assert.equal(op, "posts.get");
+				return { ...post, ...changes };
+			},
+		};
+		await assert.rejects(deliveryReport(client, ids), /no longer selected/);
+	}
+});
+
 for (const [name, topPosts] of Object.entries({
 	empty: [],
+	ambiguous: [metric, metric],
 	unlinked: [{ id: "remote", receipt: null }],
 	differentPost: [
 		{ id: "remote", receipt: { postId: "other", targetId: "target" } },
@@ -34,7 +88,7 @@ for (const [name, topPosts] of Object.entries({
 			const client = {
 				async request(operation, input) {
 					if (operation === "posts.get") {
-						return { selectedRevisionId: ids.revisionId, targets: [target] };
+						return post;
 					}
 					assert.equal(operation, "analytics.insights");
 					assert.deepEqual(input.params, {

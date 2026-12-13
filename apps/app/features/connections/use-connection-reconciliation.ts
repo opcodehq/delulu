@@ -6,7 +6,6 @@ import { useResourceRegistry } from "@/shell/state/resources";
 
 export type ConnectionSyncStatus = "idle" | "syncing" | "ready" | "error";
 
-const CONNECTION_LIST_LIMIT = 100;
 const RECONCILE_DELAYS_MS = [0, 150, 300, 600, 1200] as const;
 const LEADING_AT = /^@/;
 
@@ -64,9 +63,7 @@ export function useConnectionReconciliation(input: {
       if (!(input.provider && input.workspaceId)) {
         return false;
       }
-      const descriptor = resources.connections.list(input.workspaceId, {
-        limit: CONNECTION_LIST_LIMIT,
-      });
+      const descriptor = resources.connections.all(input.workspaceId);
       for (const delayMs of RECONCILE_DELAYS_MS) {
         if (delayMs > 0) {
           await new Promise((resolve) => setTimeout(resolve, delayMs));

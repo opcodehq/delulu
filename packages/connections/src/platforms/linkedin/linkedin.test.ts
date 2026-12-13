@@ -520,7 +520,7 @@ describe("LinkedIn current API contract", () => {
               {
                 order: 0,
                 name: "Post",
-                text: "Hello from the Page",
+                text: "Hello from the Page\n#Launch! https://example.test/#section",
                 tags: [],
                 media: [],
               },
@@ -533,6 +533,8 @@ describe("LinkedIn current API contract", () => {
     expect(post.mock.calls[0]?.[0]).toBe("https://api.linkedin.com/rest/posts");
     expect(post.mock.calls[0]?.[1]).toMatchObject({
       author: "urn:li:organization:123",
+      commentary:
+        "Hello from the Page\n{hashtag|\\#|Launch}! https://example.test/\\#section",
     });
   });
 
@@ -627,7 +629,7 @@ describe("LinkedIn current API contract", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url) =>
-        String(url).includes("uploads.linkedin.test")
+        String(url).includes("www.linkedin.com/dms-uploads")
           ? new Response(null, { status: 201 })
           : new Response("media", { headers: { "content-length": "5" } })
       )
@@ -637,7 +639,7 @@ describe("LinkedIn current API contract", () => {
       .mockResolvedValueOnce({
         data: {
           value: {
-            uploadUrl: "https://uploads.linkedin.test/document",
+            uploadUrl: "https://www.linkedin.com/dms-uploads/document",
             document: "urn:li:document:doc_1",
           },
         },
@@ -688,8 +690,79 @@ describe("LinkedIn current API contract", () => {
   });
 
   it.each([
-    1, 2, 20, 21,
-  ])("keeps the audience and descriptions on a %i-image post", async (count) => {
+    {
+      uploadUrl: "https://other.example.test/dms-uploads/1",
+      image: "urn:li:image:1",
+    },
+    {
+      uploadUrl: "https://www.linkedin.com/dms-uploads/1",
+      image: "urn:li:document:1",
+    },
+  ])("rejects malformed LinkedIn thumbnail registration %j before transferring media", async (value) => {
+    const post = vi.spyOn(axios, "post").mockResolvedValue({ data: { value } });
+    vi.stubGlobal("fetch", vi.fn());
+    const store = Layer.succeed(ConnectionStore, {
+      getSocialProviderWithDecryptedTokens: () =>
+        Effect.succeed({
+          _id: "member",
+          socialType: "LINKEDIN" as const,
+          accessToken: "member-token",
+          profileId: "person",
+          username: "name",
+        }),
+      updateSocialProvider: () => Effect.void,
+    });
+    const publish = linkedinPublisher
+      .publish({
+        socialProviderId: "member",
+        content: {
+          socialProviderId: "member",
+          postId: "post",
+          providerSettings: {
+            type: "LINKEDIN",
+            socialProviderId: "member",
+            settings: {
+              visibility: "PUBLIC",
+              card: { uri: "https://example.test", title: "Article" },
+            },
+          },
+          content: [
+            {
+              name: "Card",
+              order: 0,
+              text: "News",
+              tags: [],
+              media: [
+                {
+                  mediaType: "IMAGE",
+                  url: "https://media.example.test/cover.jpg",
+                },
+              ],
+            },
+          ],
+        },
+      })
+      .pipe(Effect.provide(store));
+    await expect(Effect.runPromise(publish)).rejects.toThrow(
+      "Invalid image upload instructions"
+    );
+    expect(post).toHaveBeenCalledOnce();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [1, false],
+    [2, false],
+    [20, false],
+    [21, false],
+    [1, true],
+    [2, true],
+  ] as const)("keeps the audience and descriptions on a %i-image post (article %s)", async (count, article) => {
+    const card = {
+      uri: "https://example.test/news?a=1",
+      title: "Research & development",
+      description: "Summary",
+    };
     const Store = Layer.succeed(ConnectionStore, {
       getSocialProviderWithDecryptedTokens: () =>
         Effect.succeed({
@@ -705,7 +778,7 @@ describe("LinkedIn current API contract", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url) =>
-        String(url).includes("uploads.linkedin.test")
+        String(url).includes("www.linkedin.com/dms-uploads")
           ? new Response(null, { status: 201 })
           : new Response("media", { headers: { "content-length": "5" } })
       )
@@ -715,7 +788,7 @@ describe("LinkedIn current API contract", () => {
       post.mockResolvedValueOnce({
         data: {
           value: {
-            uploadUrl: `https://uploads.linkedin.test/image${n}`,
+            uploadUrl: `https://www.linkedin.com/dms-uploads/image${n}`,
             image: `urn:li:image:image_${n}`,
           },
         },
@@ -734,14 +807,18 @@ describe("LinkedIn current API contract", () => {
           providerSettings: {
             type: "LINKEDIN",
             socialProviderId: "connection_linkedin",
-            settings: { visibility: "CONNECTIONS", disableResharing: true },
+            settings: {
+              visibility: "CONNECTIONS",
+              disableResharing: true,
+              ...(article ? { card } : {}),
+            },
           },
           socialProviderId: "connection_linkedin",
           content: [
             {
               order: 0,
               name: "Image",
-              text: "Image post",
+              text: "Image post #Café_2026, #東京",
               tags: [],
               media: Array.from({ length: count }, (_, i) => ({
                 mediaType: "IMAGE" as const,
@@ -754,6 +831,14 @@ describe("LinkedIn current API contract", () => {
       })
       .pipe(Effect.provide(Store));
 
+    if (article && count > 1) {
+      await expect(Effect.runPromise(publish)).rejects.toThrow(
+        "one optional image"
+      );
+      expect(post).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+      return;
+    }
     if (count > 20) {
       await expect(Effect.runPromise(publish)).rejects.toThrow("at most 20");
       expect(post).not.toHaveBeenCalled();
@@ -770,10 +855,23 @@ describe("LinkedIn current API contract", () => {
       visibility: "CONNECTIONS",
       isReshareDisabledByAuthor: true,
       author: "urn:li:person:member_1",
+      commentary: "Image post {hashtag|\\#|Café\\_2026}, {hashtag|\\#|東京}",
     });
     expect(payload).toHaveProperty(
       "content",
-      count === 1 ? { media: images[0] } : { multiImage: { images } }
+      article
+        ? {
+            article: {
+              source: card.uri,
+              title: card.title,
+              description: card.description,
+              thumbnail: images[0]!.id,
+              thumbnailAltText: "Photo 1",
+            },
+          }
+        : count === 1
+          ? { media: images[0] }
+          : { multiImage: { images } }
     );
   });
 

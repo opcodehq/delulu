@@ -153,6 +153,10 @@ For LinkedIn, pass `"linkedin": {"visibility":"CONNECTIONS","disableResharing":t
 to restrict a member post to connections and prevent reposts. Pages require
 `PUBLIC`. When using `update_post`, send only `"linkedin":{"disableResharing":false}`
 to remove the author's restriction while preserving the audience.
+For an [article card](/guides/publishing/#attach-a-linkedin-article-card), pass
+`"linkedin":{"card":{"uri":"https://example.com/release","title":"Release notes"}}`.
+Include an optional `description` in the card and at most one image in the
+post. On edit, omit the card to keep it or send `"linkedin":{"card":null}` to remove it.
 
 `intent` controls delivery. The legacy `status` is normalized from intent for compatibility; do not call `publish_post_now` after `create_post` when intent is already `publish_now`.
 

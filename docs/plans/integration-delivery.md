@@ -695,3 +695,35 @@ The mobile check caught the settings sheet intercepting option taps. Shared sele
 [Video Pin recovery](../features/pinterest-publishing.md) now checks the post, connection, profile, board, section and video storage key before resuming a media check. The publisher rechecks the profile returned with the current access token after lock acquisition. The worker rejects mismatched and legacy unfinished uploads for reconciliation. Existing final Pin receipts remain readable. A worker result that conflicts with a saved Pin ID or destination cannot complete delivery.
 
 The disposable database test exercised an expired lease through the publisher with simulated HTTP. A matching upload produced one media check and one Pin across two worker runs. Six unsafe cases stopped before dispatch. Local evidence under `.context/pin-owner-*` includes 1,159 passing backend tests with one skipped, 499 database tests, five package type checks and the Workers import check. No live account was used.
+
+### Account coverage and analytics receipts · 2026-12-14
+
+The app now shares a complete account list per workspace across publishing and analytics. Each additional page is fetched only when needed to complete the list. A duplicate, unexpected offset, changed total or stalled page fails the lookup so consumers never receive that partial result. A ranked post with a matched delivery shows its platform post, workspace post and target IDs even without a public link. Opening the receipt makes no request. Dates follow the reporting time zone.
+
+Local evidence under `.context/insights-*` covers 426 package tests, 78 passing browser checks with two skipped and links across 45 docs pages. The 102-account fixture read offsets 0 and 100 once each across analytics and the composer. In ten built fixture runs per version at 4× CPU slowdown and 150 ms fixture latency, median analytics navigation stayed at 83 ms and total requests stayed at 90. Decoded JavaScript grew by 2,417 bytes. These measurements cover the local fixture only.
+
+The account API reads the rows and total in a single PostgreSQL statement per page. Concurrent edits between pages can still change the list. Disposable database checks cover tied creation times, inactive and foreign accounts, authorization filters and empty offsets. A warm analytics report hides an ambiguous receipt and restores the unique match after soft deletion without refetching provider metrics. Local evidence under `.context/accounts-snapshot-*` includes 308 service unit tests and 500 database tests across worker, services and HTTP API.
+
+### SDK destination selection · 2026-12-14
+
+Both installed SDKs now select the only Threads account after 100 other accounts before uploading media, submitting for review, approving, executing twice with a single simulated publish and matching analytics. The JavaScript package generates its traversal from the same source as the app, CLI and MCP. Both helpers keep an optional authorization filter across requests and fail on inconsistent pages. Account changes between requests that preserve the count can still escape detection.
+
+Local evidence under `.context/page-sdk-*` includes 42 JavaScript SDK tests, 18 installed Python tests, both external consumer flows on disposable PostgreSQL, 119 Python-enabled API integration tests including that flow, 381 client, CLI, MCP and API unit tests and links across 45 docs pages. The packages were installed locally without a registry release or live provider access.
+
+### Delivery checks with posts:read · 2026-12-14
+
+The public SDKs expose `getDeliveryTarget` and `get_delivery_target` to read a selected target without analytics access. Both verify the workspace, post, revision and target. JavaScript and TypeScript consumers can now import `deliveryReport` directly. Both SDKs keep the receipt and omit metrics when multiple ranked entries match.
+
+External JavaScript and Python consumers used a viewer key with only `posts:read` after a simulated publish. They read the published target, got HTTP 403 on the insights request and made zero provider calls before a separate reporting key obtained the match. Local evidence under `.context/target-sdk-*` includes 45 JavaScript and 20 Python SDK tests, 204 API unit tests, 119 database integration tests with the installed Python wheel, the installed JavaScript flow and links across 45 pages. No provider access or package release was needed.
+
+### LinkedIn hashtags · 2026-12-14
+
+The shared publisher formats standalone Unicode hashtags in commentary for members and Pages. URLs with fragments, numeric issue references and raw mention syntax remain literal. The [acceptance matrix](launch-provider-acceptance.md) describes the separate opt-in `linkedin-text` check. Rendering and click behavior still need live verification.
+
+Four fixture assertions reproduced the escaped hashtags. Local evidence under `.context/linkedin-tags-*` covers 515 provider tests, six worker manifest tests, 110 disposable database tests including video restart and acceptance recovery, two package type checks and links across 45 pages. The production-account test stayed disabled.
+
+### LinkedIn article cards · 2026-12-14
+
+Members and Pages can attach an authored URL, title and optional description to a post. A single image becomes the thumbnail and its description supplies alt text. The composer, approval dialog, CLI, MCP and generated clients use the same target settings. Submission checks the attachment in the workspace. Receipt recovery checks the saved card fields before accepting a confirmed ID. Image and document uploads now validate their registration URLs and asset types before transferring bytes.
+
+Evidence under `.context/li-card-*` includes 38 passing desktop and mobile checks, 502 disposable database tests, 519 provider tests, 65 public SDK tests and links across 45 pages. The worker resumed after simulated Page acceptance without another create. A member fixture checked the article payload with thumbnail and alt text. Both installed SDKs also passed their existing Threads journey. The live matrix remained off. Article rendering, destination and thumbnail behavior on LinkedIn still require authorized member and Page checks.
