@@ -167,7 +167,13 @@ function App() {
   );
 }
 const root = createRoot(document.getElementById("root")!);
-root.render(<App />);
+if (location.pathname === "/__brand-entry") {
+  import("../../../api/src/brand-welcome").then(({ welcomePage }) =>
+    Object.assign(window, { welcomePage })
+  );
+} else {
+  root.render(<App />);
+}
 const frame = () =>
   new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 async function settled(title: string) {

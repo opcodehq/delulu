@@ -41,10 +41,18 @@ A successful owner check enrolls that specific hostname, record, target and zone
 
 Unavailable evidence suspends routing and schedules another check in a minute for the same binding. A conclusive failed check stops renewal until the owner verifies again. A new provider record needs its own successful owner check. Revocation cancels future checks and invalidates delayed results. Clearing the settings stops new scheduled runs. Use revocation for immediate removal.
 
+## Custom-host welcome and sign-in
+
+The [isolated Worker](../../apps/api/src/brand-ingress.ts) has its own [configuration](../../apps/api/wrangler.brand.toml) with no public routes attached. It needs the same `BRAND_DOMAIN_RECHECKS` mapping as the scheduler, the exact HTTPS origin of the central app in `APP_BASE_URL` and read-only database access via Hyperdrive or `DATABASE_URL`. Keep provider credentials on the API. Use a direct edge route that preserves the HTTPS request URL and matching Host. Never send a customer hostname to the general API or dashboard origin.
+
+The Worker accepts GET and HEAD for the welcome page and its sign-in link. It rejects forwarded hosts, conflicting authority, query strings, unknown paths and unverified hosts. Each request reads the current domain and published brand in one database snapshot. Responses are uncached and do not set cookies. The link fingerprint binds hostname, claim, brand, public slug and revision. A transfer or edit invalidates old links. Reload the welcome page for the current destination.
+
+Sign-in uses a 303 to the existing central `/b/<slug>/sign-in` page. The customer host receives no identity-provider callback or session. The central app still enforces authentication, membership and onboarding. This entry point does not implement a return to a custom domain after authentication.
+
 ## Routing boundary
 
 The registry permits one verified claim per hostname. Pending claims do not reserve it. A successful check lasts five minutes from the start of verification. Changes to the configured zone, record ID or target invalidate the previous binding. A newer check, loss of owner access or revocation prevents a delayed response from authorizing a claim.
 
 Only call `resolveDomain` with an exact hostname from trusted ingress. A null result must not serve another agency. A binding identifies a published brand and its revision, never workspace access. Persist the claim and brand IDs with any future callback transaction and resolve again before redirecting. The owner status response shows historical evidence. It cannot authorize an incoming request.
 
-Production still needs journal reconciliation, provider provisioning and removal, renewal capacity testing, trusted ingress, dashboard verification with real sessions, sign-in and callback integration, and authorized DNS and certificate tests. Registry revocation alone does not delete an external hostname or certificate.
+Production still needs journal reconciliation, provider provisioning and removal, renewal capacity testing, edge route setup, dashboard and sign-in verification with real sessions, callback integration, and authorized DNS and certificate tests. Registry revocation alone does not delete an external hostname or certificate.

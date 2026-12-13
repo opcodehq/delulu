@@ -6,7 +6,8 @@ import {
 import { recheckDomains } from "@delulu/services/private-brand-domains";
 import { retireGoogleAdsCredentials } from "@delulu/services/private-google-advertising";
 import { retireMetaCredentials } from "@delulu/services/private-meta-advertising";
-import { Effect, type Layer, Redacted, Schema } from "effect";
+import { Effect, type Layer, Redacted } from "effect";
+import { domainRegistry } from "./brand-registry";
 import type { Env } from "./env";
 
 /** Each task holds its own lease, so one failing task never delays another. */
@@ -31,15 +32,6 @@ const runTask = <R>(
       });
     }
   });
-
-const domainBindings = Schema.fromJsonString(
-  Schema.Struct({
-    zoneId: Schema.String,
-    reservedRoots: Schema.Array(Schema.String),
-    target: Schema.String,
-    hostnameIds: Schema.Record(Schema.String, Schema.String),
-  })
-);
 
 // Each provider has its own proposal schema and can be released separately.
 // Remove the rollout switches once the schemas are required on all installs.
@@ -68,16 +60,9 @@ export const integrationMaintenance = (
     if (bindings && token) {
       yield* runTask("brand-domain-rechecks", 30, () =>
         Effect.gen(function* () {
-          const config = yield* Schema.decodeUnknownEffect(domainBindings)(
-            bindings
-          ).pipe(
-            Effect.mapError(
-              () => new Error("Invalid brand domain configuration")
-            )
-          );
+          const config = yield* domainRegistry(bindings);
           yield* recheckDomains({
             ...config,
-            hostnameIds: new Map(Object.entries(config.hostnameIds)),
             token: Redacted.make(token),
           });
         })

@@ -13,6 +13,10 @@ import {
   type DomainPolicy,
   inspectDomain,
 } from "./brand-domain-check";
+import {
+  type BrandPresentationRow,
+  toBrandPresentation,
+} from "./brand-presentation";
 import { requireFirstPartySession } from "./first-party-session";
 
 interface Owner {
@@ -312,7 +316,7 @@ const completeCheck = Effect.fnUntraced(function* (
 
 // Accept only the exact trusted edge hostname. The returned binding identifies
 // presentation, never membership. Callback consumers must recheck the claim ID.
-export const resolveDomain = Effect.fn("BrandDomain.resolve")(function* (
+export const resolveDomainPage = Effect.fn("BrandDomain.page")(function* (
   value: string,
   policy: DomainRegistry
 ) {
@@ -322,15 +326,30 @@ export const resolveDomain = Effect.fn("BrandDomain.resolve")(function* (
     return null;
   }
   const sql = yield* SqlClient.SqlClient;
-  const [binding] = yield* sql<{
-    brandId: string;
-    claimId: string;
-    publicSlug: string;
-    revision: number;
-  }>`
-    SELECT b.id AS brand_id,b.public_slug,b.revision,c.id AS claim_id
+  const [binding] = yield* sql<BrandPresentationRow & { claimId: string }>`
+    SELECT b.id,b.public_slug,b.revision,c.id AS claim_id,b.display_name,b.accent_color,b.logo_url,
+      b.dark_logo_url,b.support_url,b.privacy_url,b.terms_url
     FROM brand_domain_claims c JOIN brands b ON b.id=c.brand_id
     WHERE c.hostname=${hostname} AND c.routing_target=${policy.target} AND c.zone_id=${policy.zoneId} AND c.provider_id=${hostnameId}
       AND c.verified_until>clock_timestamp() AND c.revoked_at IS NULL AND b.published`;
-  return binding ?? null;
+  return binding
+    ? { claimId: binding.claimId, brand: toBrandPresentation(binding) }
+    : null;
+});
+
+export const resolveDomain = Effect.fn("BrandDomain.resolve")(function* (
+  value: string,
+  policy: DomainRegistry
+) {
+  const page = yield* resolveDomainPage(value, policy);
+  if (!page) {
+    return null;
+  }
+  const { brand, claimId } = page;
+  return {
+    brandId: brand.id,
+    claimId,
+    publicSlug: brand.publicSlug,
+    revision: brand.revision,
+  };
 });

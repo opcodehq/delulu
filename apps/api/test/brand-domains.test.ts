@@ -8,11 +8,13 @@ import { HttpApiBuilder } from "effect/http-api";
 import { SqlClient } from "effect/sql";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { brandDomainHandlers } from "../src/brand-domain-handlers";
+import { serveBrandDomain } from "../src/brand-ingress";
 import { integrationMaintenance } from "../src/maintenance";
 import { advertisingBase, subjects } from "./advertising-fixture";
 
 const { pg, create, drop } = proposalDatabase("brand-domains");
 const base = advertisingBase(pg);
+const signInPattern = /href="(\/sign-in\/[a-f0-9]+)"/;
 const hostname = "app.studio.test";
 const hostnameId = crypto.randomUUID();
 const operator = {
@@ -29,29 +31,31 @@ const { handler, dispose } = HttpRouter.toWebHandler(
     Layer.provide(HttpServer.layerServices)
   )
 );
+const createAgency = (name: string, sub: string) =>
+  Effect.gen(function* () {
+    const user = yield* (yield* IdentityService).resolve({
+      sub,
+    });
+    const agency = yield* AgencyService;
+    const owner = {
+      userId: user.user.id,
+      credential: "session",
+      scopes: "full",
+    } as const;
+    const created = yield* agency.create(owner, { name });
+    yield* agency.patchBrand(owner, created.id, {
+      displayName: name,
+      accentColor: "#123456",
+      expectedRevision: 1,
+      published: true,
+    });
+    return created.id;
+  });
 let agencyId: string;
 beforeAll(async () => {
+  await Effect.runPromise(create);
   agencyId = await Effect.runPromise(
-    Effect.gen(function* () {
-      yield* create;
-      const user = yield* (yield* IdentityService).resolve({
-        sub: subjects.owner,
-      });
-      const agency = yield* AgencyService;
-      const owner = {
-        userId: user.user.id,
-        credential: "session",
-        scopes: "full",
-      } as const;
-      const created = yield* agency.create(owner, { name: "Studio" });
-      yield* agency.patchBrand(owner, created.id, {
-        displayName: "Studio",
-        accentColor: "#123456",
-        expectedRevision: 1,
-        published: true,
-      });
-      return created.id;
-    }).pipe(Effect.provide(base))
+    createAgency("Studio", subjects.owner).pipe(Effect.provide(base))
   );
 });
 afterAll(async () => {
@@ -180,6 +184,60 @@ it("protects domain enrollment and uses only operator-configured checks", async 
       expect(send).toHaveBeenCalledTimes(3);
     }).pipe(Effect.provide(base))
   );
+  const visit = (path: string, init?: RequestInit) =>
+    serveBrandDomain(
+      new Request("https://" + hostname + path, init),
+      {
+        APP_BASE_URL: "https://app.platform.test",
+        BRAND_DOMAIN_RECHECKS: options.BRAND_DOMAIN_RECHECKS,
+      },
+      pg
+    );
+  const page = await visit("/", { headers: { cookie: "session=ignored" } });
+  expect(page.status).toBe(200);
+  expect(page.headers.get("cache-control")).toBe("no-store");
+  expect(page.headers.has("set-cookie")).toBe(false);
+  const markup = await page.text();
+  expect(markup).toContain("Welcome to Studio");
+  for (const secret of [
+    claim.proof,
+    claim.id,
+    hostnameId,
+    "private-cloudflare-token",
+  ]) {
+    expect(markup).not.toContain(secret);
+  }
+  const link = markup.match(signInPattern)?.[1];
+  expect(link).toBeTruthy();
+  const login = await visit(link!);
+  expect(login.status).toBe(303);
+  expect(login.headers.get("location")).toBe(
+    "https://app.platform.test/b/" + (await resolve())!.publicSlug + "/sign-in"
+  );
+  expect(login.headers.get("cache-control")).toBe("no-store");
+  expect((await visit(link! + "?returnTo=https://other.test")).status).toBe(
+    404
+  );
+  expect((await visit("/internal/jobs")).status).toBe(404);
+  expect((await visit("/", { method: "POST" })).status).toBe(405);
+  expect(
+    (await visit("/", { headers: { host: "other.studio.test" } })).status
+  ).toBe(404);
+  expect(
+    (await visit("/", { headers: { "x-forwarded-host": "other.studio.test" } }))
+      .status
+  ).toBe(404);
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE brands SET revision=revision+1,display_name='New Studio' WHERE agency_id=${agencyId}`;
+    }).pipe(Effect.provide(pg))
+  );
+  expect((await visit(link!)).status).toBe(404);
+  const updated = await (await visit("/")).text();
+  expect(updated).toContain("Welcome to New Studio");
+  const current = updated.match(signInPattern)?.[1];
+  expect(current).toBeTruthy();
   expect((await call("revoke", id)).status).toBe(400);
   expect(
     (await call("revoke", { ...id, action: "REVOKE_DOMAIN" }, "stranger"))
@@ -189,6 +247,8 @@ it("protects domain enrollment and uses only operator-configured checks", async 
   const revoke = () => call("revoke", { ...id, action: "REVOKE_DOMAIN" });
   expect(await (await revoke()).json()).toEqual(await (await revoke()).json());
   expect(await resolve()).toBeNull();
+  expect((await visit("/")).status).toBe(404);
+  expect((await visit(current!)).status).toBe(404);
   expect((await call("refresh", id)).status).toBe(404);
   expect(await (await call("status", id)).json()).toMatchObject({
     revokedAt: expect.any(String),
@@ -221,4 +281,69 @@ it("protects domain enrollment and uses only operator-configured checks", async 
     new Set([...first.items, ...second.items].map((item) => item.id)).size
   ).toBe(11);
   expect(send).toHaveBeenCalledTimes(3);
+});
+
+it("isolates concurrent hosts and rejects links from before a transfer", async () => {
+  const north = "app.north.test";
+  const south = "app.south.test";
+  const hostnameIds = {
+    [north]: crypto.randomUUID(),
+    [south]: crypto.randomUUID(),
+  };
+  const env = {
+    APP_BASE_URL: "https://app.platform.test",
+    BRAND_DOMAIN_RECHECKS: JSON.stringify({
+      target: operator.target,
+      zoneId: operator.zoneId,
+      reservedRoots: operator.reservedRoots,
+      hostnameIds,
+    }),
+  };
+  const visit = (host: string, path = "/") =>
+    serveBrandDomain(new Request("https://" + host + path), env, pg);
+  const bind = (host: keyof typeof hostnameIds, agency: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO brand_domain_claims(id,brand_id,hostname,proof,routing_target,zone_id,provider_id,
+      ownership,routing,hostname_active,certificate_active,checked_at,verified_until)
+      SELECT ${crypto.randomUUID()},id,${host},${crypto.randomUUID()},${operator.target},${operator.zoneId},${hostnameIds[host]},
+      true,true,true,true,now(),now()+interval '5 minutes' FROM brands WHERE agency_id=${agency}`;
+    });
+  const destination = await Effect.runPromise(
+    Effect.gen(function* () {
+      const a = yield* createAgency("North", crypto.randomUUID());
+      const b = yield* createAgency("South", crypto.randomUUID());
+      yield* bind(north, a);
+      yield* bind(south, b);
+      return b;
+    }).pipe(Effect.provide(base))
+  );
+  const [first, second] = await Promise.all([visit(north), visit(south)]);
+  const markup = await first.text();
+  expect(markup).toContain("Welcome to North");
+  expect(await second.text()).toContain("Welcome to South");
+  const link = markup.match(signInPattern)?.[1];
+  expect(link).toBeTruthy();
+  expect((await visit(south, link)).status).toBe(404);
+  expect((await visit("unknown.studio.test")).status).toBe(404);
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE brand_domain_claims SET verified_until=NULL, revoked_at=now() WHERE hostname=${north}`;
+      yield* bind(north, destination);
+    }).pipe(Effect.provide(pg))
+  );
+  expect((await visit(north, link)).status).toBe(404);
+  expect(await (await visit(north)).text()).toContain("Welcome to South");
+  const request = new Request("https://" + north);
+  expect((await serveBrandDomain(request, {}, pg)).status).toBe(503);
+  expect(
+    (
+      await serveBrandDomain(
+        request,
+        { ...env, APP_BASE_URL: "https://" + north },
+        pg
+      )
+    ).status
+  ).toBe(503);
 });
