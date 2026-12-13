@@ -157,6 +157,21 @@ Call `get_insights` with `stats:read` and a `connectionId` from `list_accounts`.
 
 The [report](/api-reference/#connection-insights) includes comparison dates, missing metrics, top posts and a stale flag. Keep null values distinct from reported zeros.
 
+Use `reporting.definitions` to interpret each total. For a null value, look up
+the same metric in `current.missing` or `previous.missing`. The analytics dashboard
+shows these explanations in **Report details**.
+
+| Reason | Meaning |
+| --- | --- |
+| `not_reported` | The provider returned no value for this metric. |
+| `incomplete_period` | Some of the days needed to compute a total are missing. |
+| `unique_reach_unavailable` | Adding daily reach can count the same person more than once. |
+| `outside_history` | The period extends beyond the available history. |
+
+The end date is exclusive in `reporting.timeZone`. The oldest saved component
+sets `cachedAt`. When `stale` is true, a refresh failed and the report includes
+previously saved data.
+
 ## Usage
 
 ### `get_usage`

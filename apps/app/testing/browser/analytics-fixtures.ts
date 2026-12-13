@@ -180,19 +180,54 @@ export function analyticsFixture(id: string, now: string): LiveInsights {
       endExclusive: true,
       maxWindowDays: 90,
       freshSeconds: 3600,
-      definitions: {},
+      definitions:
+        platform === "PINTEREST"
+          ? {
+              impressions: "Organic Pin impressions",
+              engagements: "Organic Pin engagements",
+              reach: "Unavailable",
+            }
+          : platform === "INSTAGRAM"
+            ? {
+                impressions: "Views",
+                reach: "Unique accounts reached",
+                engagements: "Total interactions",
+                profileViews: "Profile views",
+                followersGained: "Followers gained",
+              }
+            : {},
       ranking,
     },
     current: period,
     previous: {
       ...period,
+      ...(platform === "PINTEREST"
+        ? {
+            totals: { ...empty },
+            missing: {
+              impressions: "incomplete_period" as const,
+              engagements: "outside_history" as const,
+            },
+          }
+        : platform === "INSTAGRAM"
+          ? {
+              totals: { ...totals, reach: null, profileViews: null },
+              missing: {
+                reach: "unique_reach_unavailable" as const,
+                profileViews: "not_reported" as const,
+              },
+            }
+          : {}),
       since: "2026-10-01",
       until: "2026-10-02",
       points: [],
     },
-    percentageChange: { ...empty, impressions: 0, engagements: 0 },
-    cachedAt: now,
-    stale: false,
+    percentageChange:
+      platform === "PINTEREST"
+        ? empty
+        : { ...empty, impressions: 0, engagements: 0 },
+    cachedAt: platform === "PINTEREST" ? "2026-10-02T08:00:00.000Z" : now,
+    stale: platform === "PINTEREST",
     topPosts: posts[platform] ?? [],
   };
 }

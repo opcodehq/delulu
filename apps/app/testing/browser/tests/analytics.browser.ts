@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { guardFixtureRequests } from "./fixture-guards";
+import { guardFixtureRequests, records } from "./fixture-guards";
 
 guardFixtureRequests();
 test("account activity keeps reported zeros and gaps through weekly grouping", async ({
@@ -282,4 +282,60 @@ test("downloads the selected report including comparison dates and post receipts
   expect(csv).toContain(",previous,total,2026-10-01,2026-10-02,");
   expect(csv).toContain("urn:li:share:123,post_a,target_a,");
   expect(csv).not.toContain("connection_insta0000001");
+});
+
+test("explains missing totals alongside measured zeros for the selected account", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = { connections: true, reportingAccounts: true };
+  });
+  await page.goto("/analytics");
+  const account = page.getByRole("combobox", { name: "Reporting account" });
+  await account.click();
+  await page.getByRole("option", { name: "Pinterest" }).click();
+  const toggle = page.getByText("Report details", { exact: true });
+  await expect(toggle).toBeVisible();
+  const reads = async () =>
+    (await records(page)).filter((item) => item.url.includes("/insights"))
+      .length;
+  const before = await reads();
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  const details = page.getByRole("region", { name: "Report details" });
+  await expect(details).toBeVisible();
+  await expect(details).toContainText("2026-10-01");
+  await expect(details).toContainText("90 days");
+  await expect(details).toContainText("1 hour");
+  await expect(details).toContainText("UTC");
+  await expect(details).toContainText("Refresh failed");
+  await expect(details.locator("time")).toHaveAttribute(
+    "datetime",
+    "2026-10-02T08:00:00.000Z"
+  );
+  expect((await toggle.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  expect(await reads()).toBe(before);
+  const engagements = details.getByRole("group", {
+    name: "Organic Pin engagements",
+  });
+  await expect(engagements.getByText("0", { exact: true })).toBeVisible();
+  await expect(engagements).toContainText("Outside available history");
+  await expect(
+    details.getByRole("group", { name: "Organic Pin impressions" })
+  ).toContainText("Incomplete period");
+  await expect(details).not.toContainText("Unavailable");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth
+    )
+  ).toBe(true);
+  await account.click();
+  await page.getByRole("option", { name: "Instagram" }).click();
+  await expect(page.getByText("Organic Pin engagements")).toHaveCount(0);
+  await toggle.click();
+  await expect(details).toContainText(
+    "Unique reach cannot be added across days"
+  );
+  await expect(details).toContainText("Not reported");
+  await expect(details).not.toContainText("Refresh failed");
 });
