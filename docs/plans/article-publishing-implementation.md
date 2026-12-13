@@ -61,3 +61,43 @@ At `a0283e63`, desktop and mobile users could not select the 101st draft. A reco
 Local verification on Node 24 and disposable PostgreSQL 18 passed 768 unit tests, 355 integration tests and 278 Chromium cases with eight skips. Both packed SDKs, affected type checks, the connection boundary, lint and the Next build with example settings passed. Local workerd logged loopback warnings. Provider calls used fixtures.
 
 The generic navigation benchmark used Chromium 153 at 1280 × 720, fourfold CPU slowdown, 150 ms fixture latency and ten runs per flow. Requests stayed at 91, long tasks went from 43 to 45, and decoded JavaScript grew by 1,369 bytes. The slowest median went from 493.5 to 501.5 ms. The benchmark missed the 30% speedup target and does not measure the article editor or production latency.
+
+### CLI and MCP walkthrough
+
+Use a workspace with CMS enabled and an existing site connection. The CLI accepts the same request JSON as the HTTP API. Replace the sample IDs and keys with values for your own operation. The following creates a local draft.
+
+```sh
+delulu --json article sites
+delulu --json article create --file - <<'JSON'
+{
+  "idempotencyKey": "launch-draft-001",
+  "content": {
+    "title": "Launch notes",
+    "document": {
+      "version": 1,
+      "blocks": [{"type":"paragraph","children":[{"type":"text","text":"We are ready."}]}]
+    }
+  }
+}
+JSON
+delulu --json article list
+```
+
+Use `article list --cursor "$NEXT_CURSOR"` to continue. Inspect the saved article with `article get "$ARTICLE_ID"`. To edit, supply the full content and current `expectedVersion` in a file to `article save "$ARTICLE_ID" --file edit.json`.
+
+For an authorized delivery, `article publish "$ARTICLE_ID" --file publication.json` queues a provider operation. The following example would schedule a remote WordPress draft. Choose a future time and check the exact connection, version and visibility before sending.
+
+```json
+{
+  "expectedVersion": 1,
+  "connectionId": "replace-with-site-id",
+  "operation": "create",
+  "options": {"status": "draft"},
+  "scheduledAt": "2030-05-01T12:00:00Z",
+  "idempotencyKey": "launch-wordpress-001"
+}
+```
+
+Read the publication status with `article get`. Replaying the same request after a lost response returns its existing receipt even after the scheduled time. A changed request with the same key conflicts. An unknown outcome requires inspection of the destination. Use `article reconcile "$ARTICLE_ID" "$PUBLICATION_ID" "$REMOTE_ID"` to verify a match.
+
+The [tool guide](../../skills/manage-social-publishing/SKILL.md#cms-articles) maps these operations to MCP. Site discovery needs `accounts:read`, article reads need `posts:read`, and article mutations need `posts:write`. The service also checks current workspace permissions. Neither interface grants additional site privileges.

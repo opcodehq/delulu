@@ -973,21 +973,6 @@ export class ArticleService extends Context.Service<
         yield* authorize(auth, workspaceId, "posts:write", true);
         yield* requireCmsEnabled();
         const value = yield* decode(ArticlePublicationCommand, input);
-        const now = yield* DateTime.now;
-        const scheduledAt =
-          value.scheduledAt === undefined
-            ? DateTime.toDateUtc(now)
-            : new Date(value.scheduledAt);
-        if (
-          !Number.isFinite(scheduledAt.getTime()) ||
-          (value.scheduledAt !== undefined &&
-            scheduledAt.getTime() <= DateTime.toEpochMillis(now))
-        ) {
-          return yield* invalid(
-            "Choose a future publication time",
-            "scheduledAt"
-          );
-        }
         const fingerprint = yield* hash(
           stableJson({ articleId: id, ...value })
         );
@@ -1009,6 +994,22 @@ export class ArticleService extends Context.Service<
                   );
                 }
                 return publicPublication(existing[0]);
+              }
+              // Only new schedules must still be in the future. A lost receipt can be replayed later.
+              const now = yield* DateTime.now;
+              const scheduledAt =
+                value.scheduledAt === undefined
+                  ? DateTime.toDateUtc(now)
+                  : new Date(value.scheduledAt);
+              if (
+                !Number.isFinite(scheduledAt.getTime()) ||
+                (value.scheduledAt !== undefined &&
+                  scheduledAt.getTime() <= DateTime.toEpochMillis(now))
+              ) {
+                return yield* invalid(
+                  "Choose a future publication time",
+                  "scheduledAt"
+                );
               }
               const articles = yield* sql<{
                 draftRevisionId: string;

@@ -45,6 +45,17 @@ When hosted MCP tools are unavailable and `delulu` is not on `PATH`:
    target accounts, content, media, intent, schedule/timezone, privacy, or
    billing selection.
 
+## CMS articles
+
+Use `delulu article sites` or `list_cms_connections` to check the destination and its permissions.
+Use `article list` or `list_articles` with the returned cursor for older drafts.
+Read `article get <id>` or `get_article` before changing a revision or checking delivery.
+
+- `article create --file draft.json` and `create_article` require content and an idempotency key.
+- `article save <id> --file edit.json` and `save_article` take content and the saved draft version as `expectedVersion`. A conflict requires a fresh read.
+- Only with authorization for the exact site, revision, visibility and time, use `article publish <id> --file command.json` or `publish_article`. Pass `expectedVersion`, `connectionId`, `operation` (create or update), provider `options`, `idempotencyKey` and optional `scheduledAt` with a time zone. Omission sends immediately. Keep the same key and payload after a lost response.
+- Inspect receipts before another action. Use `article cancel` for queued work or `article retry` for confirmed failures, each with article and publication IDs. For unknown outcomes verify the existing post using `article reconcile <id> <publication-id> <remote-id>`. The MCP equivalents are `cancel_article_publication`, `retry_article_publication` and `reconcile_article_publication`. Never replace an uncertain send with another create.
+
 ## Authorize and complete setup
 
 1. For MCP, call a tool and follow the host OAuth flow if requested. For CLI,

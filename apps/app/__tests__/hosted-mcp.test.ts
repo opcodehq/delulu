@@ -178,3 +178,49 @@ it.each([
       expected,
   ]);
 });
+
+it("lets hosted article readers page their workspace without granting publication recovery", async () => {
+  const calls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      if (url.pathname === "/oauth/introspect") {
+        return Response.json({
+          active: true,
+          sub: "user",
+          aud: audience,
+          workspaceId: "workspace_bound",
+          scopes: ["posts:read"],
+        });
+      }
+      calls.push(request.method + " " + url.pathname + url.search);
+      return Response.json({ data: [], nextCursor: null });
+    })
+  );
+  const list = {
+    name: "list_articles",
+    arguments: { cursor: "articles:workspace_bound:123:abc" },
+  };
+  const page = await call("reader", undefined, undefined, list);
+  expect(page.status).toBe(200);
+  expect(page.body).toContain("nextCursor");
+  expect(
+    (await call("reader", "workspace_other", undefined, list)).body
+  ).toContain('"isError":true');
+  for (const name of [
+    "cancel_article_publication",
+    "retry_article_publication",
+    "reconcile_article_publication",
+  ]) {
+    const response = await call("reader", undefined, undefined, {
+      name,
+      arguments: { id: "article", publicationId: "pub", remoteId: "123" },
+    });
+    expect(response.body).toContain("Missing required scope: posts:write");
+  }
+  expect(calls).toEqual([
+    "GET /v1/workspaces/workspace_bound/articles?cursor=articles%3Aworkspace_bound%3A123%3Aabc",
+  ]);
+});

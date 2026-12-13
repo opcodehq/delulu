@@ -14,6 +14,7 @@ import { makePostgresTypes } from "@delulu/db/postgres-types";
 import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Layer, Redacted } from "effect";
 import { SqlClient } from "effect/sql";
+import { TestClock } from "effect/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgencyService } from "../../src/agency";
 import {
@@ -972,6 +973,47 @@ describe("article revision and CMS publishing", () => {
         expect(
           (yield* articles.get(f.auth, f.workspaceId, other.id)).publications[0]
         ).toMatchObject({ status: "unknown", remoteId: "101" });
+      })
+    );
+  });
+
+  it("recovers a lost schedule receipt after its due time without accepting a new past schedule", async () => {
+    const h = harness();
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const articles = yield* ArticleService;
+        const draft = yield* articles.create(f.auth, f.workspaceId, {
+          content: content(),
+          idempotencyKey: crypto.randomUUID(),
+        });
+        const due = Date.now() + 3_600_000;
+        const input = command(f.connection.id, {
+          scheduledAt: new Date(due).toISOString(),
+        });
+        const publish = (value: typeof input) =>
+          articles.publish(f.auth, f.workspaceId, draft.id, value);
+        const saved = yield* publish(input);
+        yield* Effect.gen(function* () {
+          yield* TestClock.setTime(due + 1);
+          expect(yield* publish(input)).toEqual(saved);
+          expect(
+            (yield* publish({ ...input, expectedVersion: 2 }).pipe(Effect.flip))
+              ._tag
+          ).toBe("ConflictError");
+          expect(
+            (yield* publish({
+              ...input,
+              idempotencyKey: crypto.randomUUID(),
+            }).pipe(Effect.flip))._tag
+          ).toBe("ValidationError");
+        }).pipe(Effect.provide(TestClock.layer()));
+        expect(
+          (yield* articles.get(f.auth, f.workspaceId, draft.id)).publications
+        ).toHaveLength(1);
+        expect(
+          h.requests.filter((request) => request.method === "POST")
+        ).toHaveLength(0);
       })
     );
   });

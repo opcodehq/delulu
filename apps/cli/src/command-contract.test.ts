@@ -9,6 +9,7 @@ const commands = [
   "logout",
   "workspace",
   "accounts",
+  "article",
   "pinterest-destinations",
   "youtube-categories",
   "insights",
