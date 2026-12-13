@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { UnauthorizedError } from "@delulu/contracts";
 import {
   ConnectionId,
@@ -1660,6 +1661,30 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
       }
     });
   }
+  it("publishes only the public SDK contract through OpenAPI and Scalar while keeping app routes active", async () => {
+    const sdk = JSON.parse(
+      await readFile(
+        new URL("../../../packages/sdk/openapi.json", import.meta.url),
+        "utf8"
+      )
+    );
+    const response = await get("/openapi.json");
+    expect(response.status).toBe(200);
+    const spec = (await response.json()) as typeof sdk;
+    expect(Object.keys(spec.paths).sort()).toEqual(
+      Object.keys(sdk.paths).sort()
+    );
+    expect(spec.paths).toEqual(sdk.paths);
+    expect(spec.components).toEqual(sdk.components);
+    const docs = await get("/docs");
+    expect(docs.status).toBe(200);
+    const html = await docs.text();
+    expect(html).toContain("posts.create");
+    expect(html).not.toContain("agentComputer.execute");
+    expect(html).not.toContain("/v1/me/email-preferences");
+    expect((await get("/v1/me")).status).toBe(401);
+  });
+
   it("pages a batch with identical creation times in stable media ID order", async () => {
     const { workspaceId, session } = await paidWorkspace();
     const path = `/v1/workspaces/${workspaceId}/media`;

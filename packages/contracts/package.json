@@ -4,6 +4,10 @@
   "version": "0.0.0",
   "type": "module",
   "exports": {
+    "./public-api": {
+      "import": "./src/public-api.ts",
+      "types": "./src/public-api.ts"
+    },
     "./brand-domains": {
       "import": "./src/brand-domains.ts",
       "types": "./src/brand-domains.ts"
