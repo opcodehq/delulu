@@ -1,6 +1,10 @@
 import type { PostView, PostWrite } from "@delulu/contracts";
 import type { LinkCard } from "@delulu/core/publishing/link-card";
-import { linkedInCardIssue } from "@delulu/core/publishing/linkedin";
+import {
+  type LinkedInPoll,
+  linkedInCardIssue,
+  linkedInPollIssue,
+} from "@delulu/core/publishing/linkedin";
 
 import { pinterestSettingsSchema } from "@delulu/core/publishing/pinterest";
 import { spotlightLocale } from "@delulu/core/publishing/snapchat";
@@ -24,7 +28,13 @@ import {
 
 import { applyThreadsOptions, type ThreadsPostOptions } from "./threads.js";
 
-export { linkedInCardIssue } from "@delulu/core/publishing/linkedin";
+export {
+  type LinkedInPoll,
+  linkedInCardIssue,
+  linkedInPollDurations,
+  linkedInPollIssue,
+  linkedInPollLimits,
+} from "@delulu/core/publishing/linkedin";
 
 export function applySnapchatLocale(
   connections: readonly SimplePostConnection[],
@@ -189,6 +199,7 @@ export interface LinkedInPostOptions {
   readonly visibility?: "PUBLIC" | "CONNECTIONS";
   readonly disableResharing?: boolean;
   readonly card?: LinkCard | null;
+  readonly poll?: LinkedInPoll | null;
 }
 
 export function applyLinkedInOptions(
@@ -216,10 +227,13 @@ export function applyLinkedInOptions(
     ) {
       throw new Error("Conflicting LinkedIn visibility settings");
     }
-    const { card: previous, ...rest } = saved ?? {};
-    const { card: supplied, ...changes } = options ?? {};
+    const { card: previous, poll: previousPoll, ...rest } = saved ?? {};
+    const { card: supplied, poll: suppliedPoll, ...changes } = options ?? {};
     const card = supplied === undefined ? previous : supplied;
-    const issue = linkedInCardIssue(card ?? undefined);
+    const poll = suppliedPoll === undefined ? previousPoll : suppliedPoll;
+    const issue =
+      linkedInPollIssue(poll ?? undefined, Boolean(card)) ??
+      linkedInCardIssue(card ?? undefined);
     if (issue) {
       throw new Error(issue);
     }
@@ -230,7 +244,13 @@ export function applyLinkedInOptions(
       ...connection,
       settings: {
         platform: "LINKEDIN",
-        values: { ...rest, ...changes, visibility, ...(card ? { card } : {}) },
+        values: {
+          ...rest,
+          ...changes,
+          visibility,
+          ...(poll ? { poll } : {}),
+          ...(card ? { card } : {}),
+        },
       },
     };
   });

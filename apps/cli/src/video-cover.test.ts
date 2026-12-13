@@ -433,3 +433,45 @@ it.each(["post", "edit"])(
     }),
   20_000
 );
+
+it.each(["post", "edit"])(
+  "preserves LinkedIn poll choice order in %s retry identity",
+  (action) =>
+    withCoverApi(async ({ run, writes }) => {
+      const args = [
+        ...(action === "edit" ? edit : ["post", "--draft"]),
+        "--to",
+        linkedin,
+        "--linkedin-poll-question",
+        "When?",
+        "--linkedin-poll-duration",
+        "ONE_DAY",
+        "--linkedin-poll-option",
+        "Mon",
+        "--linkedin-poll-option",
+      ];
+      await run(...args, "Tue");
+      await run(...args, "Tue");
+      await run(...args, "Wed");
+      expect(writes).toHaveLength(2);
+      for (const [index, day] of ["Tue", "Wed"].entries()) {
+        expect(writes[index]).toMatchObject({
+          targets: [
+            {
+              settings: {
+                platform: "LINKEDIN",
+                values: {
+                  poll: {
+                    question: "When?",
+                    options: ["Mon", day],
+                    duration: "ONE_DAY",
+                  },
+                },
+              },
+            },
+          ],
+        });
+      }
+    }),
+  20_000
+);

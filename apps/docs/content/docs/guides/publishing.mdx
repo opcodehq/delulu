@@ -25,6 +25,35 @@ or omit the field to leave it unspecified on a new upload.
 [YouTube records these choices separately](https://developers.google.com/youtube/data/reference/rest/v3/videos#paidProductPlacementDetails).
 A resumed upload keeps the metadata sent when the upload started.
 
+## Publish a LinkedIn poll
+
+In LinkedIn account settings, choose **Add poll**. Write a question of up to
+140 characters and 2–4 choices of up to 30 characters each. Choose 1, 3, 7 or
+14 days. Leave out media and article cards. Reviewers see the question, choices
+in voting order and duration before approval.
+
+The author or Page admins can see how each person voted.
+[LinkedIn’s poll rules](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/poll-post-api?view=li-lms-2026-07)
+prohibit asking for political opinions, health status or other sensitive data.
+
+Use these target settings in the REST API or SDKs. The post text supplies the
+introduction. Duration accepts `ONE_DAY`, `THREE_DAYS`, `SEVEN_DAYS` or
+`FOURTEEN_DAYS`.
+
+```json
+{
+  "platform": "LINKEDIN",
+  "values": {
+    "visibility": "PUBLIC",
+    "poll": {
+      "question": "Which day works for the workshop?",
+      "options": ["Monday", "Tuesday"],
+      "duration": "THREE_DAYS"
+    }
+  }
+}
+```
+
 ## Attach a LinkedIn article card
 
 In the LinkedIn account settings, choose **Add link card**. Supply a URL, title

@@ -12,7 +12,12 @@ import {
   googleBusinessSettingsSchema,
 } from "./google-business";
 import type { LinkCard } from "./link-card";
-import { linkedInCardIssue } from "./linkedin";
+import {
+  type LinkedInPoll,
+  linkedInCardIssue,
+  linkedInPollDurations,
+  linkedInPollIssue,
+} from "./linkedin";
 import { pinterestSettingsSchema } from "./pinterest";
 import { spotlightLocale } from "./snapchat";
 import {
@@ -27,6 +32,13 @@ import { youtubeCategoryIdPattern, youtubeRegionPattern } from "./youtube";
 export type { GoogleBusinessSettings } from "./google-business";
 export type { TwitterSettings } from "./twitter";
 
+export const linkedInPollSchema = z
+  .strictObject({
+    question: z.string(),
+    options: z.array(z.string()).readonly(),
+    duration: z.enum(linkedInPollDurations),
+  })
+  .refine((poll) => !linkedInPollIssue(poll));
 const linkCardSchema = z.object({
   uri: z.string(),
   title: z.string(),
@@ -403,11 +415,14 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
   z.object({
     socialProviderId: z.string(),
     type: z.literal(SocialTypes.LINKEDIN),
-    settings: z.object({
-      visibility: z.enum(["PUBLIC", "CONNECTIONS"]),
-      disableResharing: z.boolean().optional(),
-      card: linkedInCardSchema.optional(),
-    }),
+    settings: z
+      .object({
+        visibility: z.enum(["PUBLIC", "CONNECTIONS"]),
+        disableResharing: z.boolean().optional(),
+        card: linkedInCardSchema.optional(),
+        poll: linkedInPollSchema.optional(),
+      })
+      .refine((values) => !(values.poll && values.card)),
   }),
   z.object({
     socialProviderId: z.string(),
@@ -492,6 +507,7 @@ export interface LinkedInSettings {
   visibility: "PUBLIC" | "CONNECTIONS";
   disableResharing?: boolean;
   card?: LinkCard;
+  poll?: LinkedInPoll;
 }
 
 export interface ThreadsSettings {

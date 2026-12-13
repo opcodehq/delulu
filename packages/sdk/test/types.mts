@@ -47,6 +47,10 @@ export const uploaded: Promise<Operations["media.complete"]["output"][number]> =
 		storageOrigin: "https://storage.test",
 	});
 
+export const linkedInPoll: Operations["posts.create"]["input"]["body"]["targets"][number]["settings"] = {
+ platform:"LINKEDIN",values:{visibility:"PUBLIC",poll:{question:"Which day?",options:["Monday","Tuesday"],duration:"THREE_DAYS"}},
+};
+
 export const linkedInArticle: Operations["posts.create"]["input"]["body"]["targets"][number]["settings"] = {
  platform:"LINKEDIN",
  values:{visibility:"CONNECTIONS",card:{uri:"https://example.test/news",title:"Release",description:"Summary"}},

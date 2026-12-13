@@ -446,7 +446,28 @@ it("refuses to attribute a confirmed post to another destination or revision tar
     title: "Release",
     description: "Details",
   };
+  const poll = {
+    question: "Which day?",
+    options: ["Monday", "Tuesday"],
+    duration: "THREE_DAYS",
+  };
   const cases = [
+    {
+      platform: "LINKEDIN",
+      values: { visibility: "PUBLIC", poll },
+      receipt: {
+        organization: false,
+        visibility: "PUBLIC",
+        poll,
+        remoteId: "urn:li:share:42",
+      },
+      changes: [
+        { poll: undefined },
+        { poll: { ...poll, question: "Why?" } },
+        { poll: { ...poll, options: ["Tuesday", "Monday"] } },
+        { poll: { ...poll, duration: "ONE_DAY" } },
+      ],
+    },
     {
       platform: "LINKEDIN",
       values: { visibility: "PUBLIC", card },

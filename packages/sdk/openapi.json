@@ -13314,6 +13314,42 @@
                                                       "type": "null"
                                                     }
                                                   ]
+                                                },
+                                                "poll": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "object",
+                                                      "properties": {
+                                                        "question": {
+                                                          "type": "string"
+                                                        },
+                                                        "options": {
+                                                          "type": "array",
+                                                          "items": {
+                                                            "type": "string"
+                                                          }
+                                                        },
+                                                        "duration": {
+                                                          "type": "string",
+                                                          "enum": [
+                                                            "ONE_DAY",
+                                                            "THREE_DAYS",
+                                                            "SEVEN_DAYS",
+                                                            "FOURTEEN_DAYS"
+                                                          ]
+                                                        }
+                                                      },
+                                                      "required": [
+                                                        "question",
+                                                        "options",
+                                                        "duration"
+                                                      ],
+                                                      "additionalProperties": false
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
                                                 }
                                               },
                                               "required": [
@@ -14377,6 +14413,42 @@
                                                   "required": [
                                                     "uri",
                                                     "title"
+                                                  ],
+                                                  "additionalProperties": false
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            },
+                                            "poll": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "question": {
+                                                      "type": "string"
+                                                    },
+                                                    "options": {
+                                                      "type": "array",
+                                                      "items": {
+                                                        "type": "string"
+                                                      }
+                                                    },
+                                                    "duration": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "ONE_DAY",
+                                                        "THREE_DAYS",
+                                                        "SEVEN_DAYS",
+                                                        "FOURTEEN_DAYS"
+                                                      ]
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "question",
+                                                    "options",
+                                                    "duration"
                                                   ],
                                                   "additionalProperties": false
                                                 },
@@ -15744,6 +15816,42 @@
                                                 "type": "null"
                                               }
                                             ]
+                                          },
+                                          "poll": {
+                                            "anyOf": [
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "question": {
+                                                    "type": "string"
+                                                  },
+                                                  "options": {
+                                                    "type": "array",
+                                                    "items": {
+                                                      "type": "string"
+                                                    }
+                                                  },
+                                                  "duration": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "ONE_DAY",
+                                                      "THREE_DAYS",
+                                                      "SEVEN_DAYS",
+                                                      "FOURTEEN_DAYS"
+                                                    ]
+                                                  }
+                                                },
+                                                "required": [
+                                                  "question",
+                                                  "options",
+                                                  "duration"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
                                           }
                                         },
                                         "required": [
@@ -16807,6 +16915,42 @@
                                             "required": [
                                               "uri",
                                               "title"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "poll": {
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "question": {
+                                                "type": "string"
+                                              },
+                                              "options": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "duration": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "ONE_DAY",
+                                                  "THREE_DAYS",
+                                                  "SEVEN_DAYS",
+                                                  "FOURTEEN_DAYS"
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "question",
+                                              "options",
+                                              "duration"
                                             ],
                                             "additionalProperties": false
                                           },
@@ -18061,6 +18205,42 @@
                                           "type": "null"
                                         }
                                       ]
+                                    },
+                                    "poll": {
+                                      "anyOf": [
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "question": {
+                                              "type": "string"
+                                            },
+                                            "options": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "duration": {
+                                              "type": "string",
+                                              "enum": [
+                                                "ONE_DAY",
+                                                "THREE_DAYS",
+                                                "SEVEN_DAYS",
+                                                "FOURTEEN_DAYS"
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "question",
+                                            "options",
+                                            "duration"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
                                     }
                                   },
                                   "required": [
@@ -19254,6 +19434,42 @@
                                                 "type": "null"
                                               }
                                             ]
+                                          },
+                                          "poll": {
+                                            "anyOf": [
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "question": {
+                                                    "type": "string"
+                                                  },
+                                                  "options": {
+                                                    "type": "array",
+                                                    "items": {
+                                                      "type": "string"
+                                                    }
+                                                  },
+                                                  "duration": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "ONE_DAY",
+                                                      "THREE_DAYS",
+                                                      "SEVEN_DAYS",
+                                                      "FOURTEEN_DAYS"
+                                                    ]
+                                                  }
+                                                },
+                                                "required": [
+                                                  "question",
+                                                  "options",
+                                                  "duration"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
                                           }
                                         },
                                         "required": [
@@ -20317,6 +20533,42 @@
                                             "required": [
                                               "uri",
                                               "title"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "poll": {
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "question": {
+                                                "type": "string"
+                                              },
+                                              "options": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "duration": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "ONE_DAY",
+                                                  "THREE_DAYS",
+                                                  "SEVEN_DAYS",
+                                                  "FOURTEEN_DAYS"
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "question",
+                                              "options",
+                                              "duration"
                                             ],
                                             "additionalProperties": false
                                           },
@@ -21659,6 +21911,42 @@
                                                           "type": "null"
                                                         }
                                                       ]
+                                                    },
+                                                    "poll": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "question": {
+                                                              "type": "string"
+                                                            },
+                                                            "options": {
+                                                              "type": "array",
+                                                              "items": {
+                                                                "type": "string"
+                                                              }
+                                                            },
+                                                            "duration": {
+                                                              "type": "string",
+                                                              "enum": [
+                                                                "ONE_DAY",
+                                                                "THREE_DAYS",
+                                                                "SEVEN_DAYS",
+                                                                "FOURTEEN_DAYS"
+                                                              ]
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "question",
+                                                            "options",
+                                                            "duration"
+                                                          ],
+                                                          "additionalProperties": false
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
                                                     }
                                                   },
                                                   "required": [
@@ -22722,6 +23010,42 @@
                                                       "required": [
                                                         "uri",
                                                         "title"
+                                                      ],
+                                                      "additionalProperties": false
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "poll": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "object",
+                                                      "properties": {
+                                                        "question": {
+                                                          "type": "string"
+                                                        },
+                                                        "options": {
+                                                          "type": "array",
+                                                          "items": {
+                                                            "type": "string"
+                                                          }
+                                                        },
+                                                        "duration": {
+                                                          "type": "string",
+                                                          "enum": [
+                                                            "ONE_DAY",
+                                                            "THREE_DAYS",
+                                                            "SEVEN_DAYS",
+                                                            "FOURTEEN_DAYS"
+                                                          ]
+                                                        }
+                                                      },
+                                                      "required": [
+                                                        "question",
+                                                        "options",
+                                                        "duration"
                                                       ],
                                                       "additionalProperties": false
                                                     },
@@ -24037,6 +24361,42 @@
                                             "type": "null"
                                           }
                                         ]
+                                      },
+                                      "poll": {
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "question": {
+                                                "type": "string"
+                                              },
+                                              "options": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "duration": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "ONE_DAY",
+                                                  "THREE_DAYS",
+                                                  "SEVEN_DAYS",
+                                                  "FOURTEEN_DAYS"
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "question",
+                                              "options",
+                                              "duration"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -25231,6 +25591,42 @@
                                                 "type": "null"
                                               }
                                             ]
+                                          },
+                                          "poll": {
+                                            "anyOf": [
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "question": {
+                                                    "type": "string"
+                                                  },
+                                                  "options": {
+                                                    "type": "array",
+                                                    "items": {
+                                                      "type": "string"
+                                                    }
+                                                  },
+                                                  "duration": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "ONE_DAY",
+                                                      "THREE_DAYS",
+                                                      "SEVEN_DAYS",
+                                                      "FOURTEEN_DAYS"
+                                                    ]
+                                                  }
+                                                },
+                                                "required": [
+                                                  "question",
+                                                  "options",
+                                                  "duration"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
                                           }
                                         },
                                         "required": [
@@ -26294,6 +26690,42 @@
                                             "required": [
                                               "uri",
                                               "title"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "poll": {
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "question": {
+                                                "type": "string"
+                                              },
+                                              "options": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "duration": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "ONE_DAY",
+                                                  "THREE_DAYS",
+                                                  "SEVEN_DAYS",
+                                                  "FOURTEEN_DAYS"
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "question",
+                                              "options",
+                                              "duration"
                                             ],
                                             "additionalProperties": false
                                           },
@@ -27614,6 +28046,42 @@
                                                 "type": "null"
                                               }
                                             ]
+                                          },
+                                          "poll": {
+                                            "anyOf": [
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "question": {
+                                                    "type": "string"
+                                                  },
+                                                  "options": {
+                                                    "type": "array",
+                                                    "items": {
+                                                      "type": "string"
+                                                    }
+                                                  },
+                                                  "duration": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "ONE_DAY",
+                                                      "THREE_DAYS",
+                                                      "SEVEN_DAYS",
+                                                      "FOURTEEN_DAYS"
+                                                    ]
+                                                  }
+                                                },
+                                                "required": [
+                                                  "question",
+                                                  "options",
+                                                  "duration"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
                                           }
                                         },
                                         "required": [
@@ -28677,6 +29145,42 @@
                                             "required": [
                                               "uri",
                                               "title"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "poll": {
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "question": {
+                                                "type": "string"
+                                              },
+                                              "options": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "duration": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "ONE_DAY",
+                                                  "THREE_DAYS",
+                                                  "SEVEN_DAYS",
+                                                  "FOURTEEN_DAYS"
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "question",
+                                              "options",
+                                              "duration"
                                             ],
                                             "additionalProperties": false
                                           },
@@ -29931,6 +30435,42 @@
                                           "type": "null"
                                         }
                                       ]
+                                    },
+                                    "poll": {
+                                      "anyOf": [
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "question": {
+                                              "type": "string"
+                                            },
+                                            "options": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "duration": {
+                                              "type": "string",
+                                              "enum": [
+                                                "ONE_DAY",
+                                                "THREE_DAYS",
+                                                "SEVEN_DAYS",
+                                                "FOURTEEN_DAYS"
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "question",
+                                            "options",
+                                            "duration"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
                                     }
                                   },
                                   "required": [
@@ -31064,6 +31604,42 @@
                                         "type": "null"
                                       }
                                     ]
+                                  },
+                                  "poll": {
+                                    "anyOf": [
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "question": {
+                                            "type": "string"
+                                          },
+                                          "options": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "duration": {
+                                            "type": "string",
+                                            "enum": [
+                                              "ONE_DAY",
+                                              "THREE_DAYS",
+                                              "SEVEN_DAYS",
+                                              "FOURTEEN_DAYS"
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "question",
+                                          "options",
+                                          "duration"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
                                   }
                                 },
                                 "required": [
@@ -32167,6 +32743,42 @@
                                       "type": "null"
                                     }
                                   ]
+                                },
+                                "poll": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "question": {
+                                          "type": "string"
+                                        },
+                                        "options": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "duration": {
+                                          "type": "string",
+                                          "enum": [
+                                            "ONE_DAY",
+                                            "THREE_DAYS",
+                                            "SEVEN_DAYS",
+                                            "FOURTEEN_DAYS"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "question",
+                                        "options",
+                                        "duration"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
                                 }
                               },
                               "required": [
@@ -33216,6 +33828,42 @@
                                     "type": "null"
                                   }
                                 ]
+                              },
+                              "poll": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "question": {
+                                        "type": "string"
+                                      },
+                                      "options": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "duration": {
+                                        "type": "string",
+                                        "enum": [
+                                          "ONE_DAY",
+                                          "THREE_DAYS",
+                                          "SEVEN_DAYS",
+                                          "FOURTEEN_DAYS"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "question",
+                                      "options",
+                                      "duration"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
                               }
                             },
                             "required": [
@@ -34170,6 +34818,42 @@
                                       "required": [
                                         "uri",
                                         "title"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "poll": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "question": {
+                                          "type": "string"
+                                        },
+                                        "options": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "duration": {
+                                          "type": "string",
+                                          "enum": [
+                                            "ONE_DAY",
+                                            "THREE_DAYS",
+                                            "SEVEN_DAYS",
+                                            "FOURTEEN_DAYS"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "question",
+                                        "options",
+                                        "duration"
                                       ],
                                       "additionalProperties": false
                                     },

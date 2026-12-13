@@ -144,18 +144,7 @@ test("LinkedIn article card reloads, validates, clears and saves with a restrict
     "href",
     uri
   );
-  await page
-    .getByRole("dialog", { name: "Swaraj Bachu Settings" })
-    .getByRole("button", { name: "Close", exact: true })
-    .click();
-  const sheet = page.getByRole("dialog", {
-    name: "Post settings",
-    exact: true,
-  });
-  if (await sheet.isVisible()) {
-    await sheet.getByRole("button", { name: "Close", exact: true }).click();
-  }
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await saveDraft(page);
   await expect
     .poll(() => page.evaluate(() => window.fixtureConfig?.revisionWrites?.[0]))
     .toMatchObject({
@@ -195,4 +184,99 @@ test("LinkedIn review shows the approved article destination", async ({
   await expect(
     dialog.getByRole("link", { name: "https://example.test/story" })
   ).toHaveAttribute("href", "https://example.test/story");
+});
+
+async function saveDraft(page: Page) {
+  await page
+    .getByRole("dialog", { name: "Swaraj Bachu Settings" })
+    .getByRole("button", { name: "Close", exact: true })
+    .click();
+  const sheet = page.getByRole("dialog", {
+    name: "Post settings",
+    exact: true,
+  });
+  if (await sheet.isVisible()) {
+    await sheet.getByRole("button", { name: "Close", exact: true }).click();
+  }
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+}
+
+test("LinkedIn poll reloads, clears and saves ordered choices without changing the audience", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = {
+      revisionPost: "scheduled",
+      connections: true,
+      linkedinPost: "member",
+      linkedinPoll: true,
+    };
+  });
+  await page.goto("/post/post_fixture0001");
+  await expect(page.getByRole("textbox", { name: "Post content" })).toHaveValue(
+    "New draft caption"
+  );
+  await openOptions(page);
+  await expect(page.getByRole("button", { name: "Add link card" })).toHaveCount(
+    0
+  );
+  await page.getByRole("button", { name: "Edit poll (2)" }).click();
+  const dialog = page.getByRole("dialog", { name: "LinkedIn poll" });
+  await expect(dialog.getByLabel("Poll question")).toHaveValue("Which day?");
+  await expect(dialog.getByLabel("Poll duration")).toHaveValue("THREE_DAYS");
+  await dialog.getByRole("button", { name: "Remove poll" }).click();
+  await expect(
+    page.getByRole("button", { name: "Add link card" })
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Add poll", exact: true }).click();
+  await dialog.getByLabel("Poll question").fill("When?");
+  await dialog.getByLabel("Choice 1").fill("Tuesday");
+  await dialog.getByLabel("Choice 2").fill("x".repeat(31));
+  const save = dialog.getByRole("button", { name: "Save poll" });
+  await expect(save).toBeDisabled();
+  await dialog.getByLabel("Choice 2").fill("Monday");
+  await dialog.getByLabel("Poll duration").selectOption("ONE_DAY");
+  await save.click();
+  await saveDraft(page);
+  await expect
+    .poll(() => page.evaluate(() => window.fixtureConfig?.revisionWrites?.[0]))
+    .toMatchObject({
+      targets: [
+        {
+          settings: {
+            platform: "LINKEDIN",
+            values: {
+              visibility: "CONNECTIONS",
+              disableResharing: true,
+              poll: {
+                question: "When?",
+                options: ["Tuesday", "Monday"],
+                duration: "ONE_DAY",
+              },
+            },
+          },
+        },
+      ],
+    });
+});
+test("LinkedIn review shows the poll choices in order and voting period", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = {
+      team: { role: "approver", publicShareLinks: false },
+      revisionPost: "scheduled",
+      linkedinPost: "member",
+      linkedinPoll: true,
+      pendingReview: true,
+    };
+  });
+  await page.goto("/posts");
+  await page.getByRole("combobox").filter({ hasText: "Draft" }).click();
+  await page.getByRole("option", { name: "Review queue" }).click();
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Approve post" });
+  await expect(dialog.getByText("Which day?")).toBeVisible();
+  await expect(dialog.locator("ol li")).toHaveText(["Monday", "Tuesday"]);
+  await expect(dialog.getByText("Poll duration · 3 days")).toBeVisible();
 });

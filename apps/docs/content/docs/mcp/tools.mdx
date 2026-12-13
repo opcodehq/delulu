@@ -153,6 +153,10 @@ For LinkedIn, pass `"linkedin": {"visibility":"CONNECTIONS","disableResharing":t
 to restrict a member post to connections and prevent reposts. Pages require
 `PUBLIC`. When using `update_post`, send only `"linkedin":{"disableResharing":false}`
 to remove the author's restriction while preserving the audience.
+For a [LinkedIn poll](/guides/publishing/#publish-a-linkedin-poll), pass
+`"linkedin":{"poll":{"question":"Which day?","options":["Monday","Tuesday"],"duration":"THREE_DAYS"}}`.
+On edit, omit the poll to keep it or set `"linkedin":{"poll":null}` to remove it.
+
 For an [article card](/guides/publishing/#attach-a-linkedin-article-card), pass
 `"linkedin":{"card":{"uri":"https://example.com/release","title":"Release notes"}}`.
 Include an optional `description` in the card and at most one image in the

@@ -1,6 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
+  linkedInPollDurations,
+  linkedInPollLimits,
   threadsReplyChoices,
   twitterReplyChoices,
   xPollLimits,
@@ -37,6 +39,20 @@ const linkedin = z
   .object({
     visibility: z.enum(["PUBLIC", "CONNECTIONS"]).optional(),
     disableResharing: z.boolean().optional(),
+    poll: z
+      .strictObject({
+        question: z.string(),
+        options: z
+          .array(z.string())
+          .min(linkedInPollLimits.minChoices)
+          .max(linkedInPollLimits.maxChoices),
+        duration: z.enum(linkedInPollDurations),
+      })
+      .nullable()
+      .optional()
+      .describe(
+        "LinkedIn poll without media or a card. The author or Page admins can see individual votes. Avoid sensitive questions. Null removes the poll."
+      ),
     card: linkCard.describe(
       "LinkedIn article URL and title, optional description and one attached image as thumbnail. Null removes the card."
     ),

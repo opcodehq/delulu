@@ -44,3 +44,64 @@ export const linkedInAudienceIssue = (
   page && visibility === "CONNECTIONS"
     ? "Connections-only posts require a LinkedIn member"
     : undefined;
+
+export const linkedInPollDurations = [
+  "ONE_DAY",
+  "THREE_DAYS",
+  "SEVEN_DAYS",
+  "FOURTEEN_DAYS",
+] as const;
+export interface LinkedInPoll {
+  readonly question: string;
+  readonly options: readonly string[];
+  readonly duration: (typeof linkedInPollDurations)[number];
+}
+export const linkedInPollLabels: Record<LinkedInPoll["duration"], string> = {
+  ONE_DAY: "1 day",
+  THREE_DAYS: "3 days",
+  SEVEN_DAYS: "7 days",
+  FOURTEEN_DAYS: "14 days",
+};
+export const linkedInPollLimits = {
+  minChoices: 2,
+  maxChoices: 4,
+  maxLength: 30,
+  maxQuestion: 140,
+} as const;
+export function linkedInPollIssue(
+  poll: LinkedInPoll | undefined,
+  hasCard = false,
+  hasMedia = false
+) {
+  if (poll === undefined) {
+    return;
+  }
+  if (hasCard || hasMedia) {
+    return "Remove the article card and attachments to publish a LinkedIn poll.";
+  }
+  const { minChoices, maxChoices, maxLength, maxQuestion } = linkedInPollLimits;
+  if (
+    !poll ||
+    typeof poll.question !== "string" ||
+    !poll.question.trim() ||
+    [...poll.question].length > maxQuestion
+  ) {
+    return "Enter a LinkedIn poll question of up to 140 characters.";
+  }
+  if (
+    !Array.isArray(poll.options) ||
+    poll.options.length < minChoices ||
+    poll.options.length > maxChoices ||
+    poll.options.some(
+      (choice) =>
+        typeof choice !== "string" ||
+        !choice.trim() ||
+        [...choice].length > maxLength
+    )
+  ) {
+    return "Enter 2–4 LinkedIn poll choices of up to 30 characters each.";
+  }
+  if (!linkedInPollDurations.includes(poll.duration)) {
+    return "Choose a LinkedIn poll duration of 1, 3, 7 or 14 days.";
+  }
+}

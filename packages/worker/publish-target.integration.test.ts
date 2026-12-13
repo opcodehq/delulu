@@ -1849,6 +1849,7 @@ it.each([
   "LINKEDIN",
   "LINKEDIN_VIDEO",
   "LINKEDIN_CARD",
+  "LINKEDIN_POLL",
   "LINKEDIN_RESTART",
   "FARCASTER",
 ])("recovers the original %s post after acceptance without another create", async (scenario) => {
@@ -1862,7 +1863,15 @@ it.each([
           description: "Details",
         }
       : undefined;
-  const platform = withCover || card ? "LINKEDIN" : scenario;
+  const poll =
+    scenario === "LINKEDIN_POLL"
+      ? {
+          question: "Which day?",
+          options: ["Monday", "Tuesday"],
+          duration: "THREE_DAYS",
+        }
+      : undefined;
+  const platform = withCover || card || poll ? "LINKEDIN" : scenario;
   const linkedIn = platform === "LINKEDIN";
   const seeded = await seed(
     linkedIn ? "Confirmed #Release #123" : "Confirmed",
@@ -1889,6 +1898,7 @@ it.each([
           visibility: "PUBLIC",
           disableResharing: withCover,
           ...(card ? { card } : {}),
+          ...(poll ? { poll } : {}),
         }
       : { channelId: "dev" },
   };
@@ -2011,6 +2021,18 @@ it.each([
           source: card.uri,
           title: card.title,
           description: card.description,
+        },
+      });
+    }
+    if (poll) {
+      expect(post.mock.calls[0]?.[1]).toMatchObject({
+        author: profileId,
+        content: {
+          poll: {
+            question: "Which day?",
+            options: [{ text: "Monday" }, { text: "Tuesday" }],
+            settings: { duration: "THREE_DAYS" },
+          },
         },
       });
     }

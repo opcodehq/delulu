@@ -841,11 +841,17 @@ it("pins the resolved Bluesky quote only on matching targets and clears it indep
   }
 });
 
-it("MCP limits LinkedIn options to LinkedIn and preserves a restricted audience on edits", async () => {
+it.each([
+  "card",
+  "poll",
+] as const)("MCP limits LinkedIn %s to LinkedIn and preserves a restricted audience on edits", async (field) => {
   const values = {
     visibility: "CONNECTIONS",
     disableResharing: true,
-    card: { uri: "https://example.test/news", title: "News" },
+    [field]:
+      field === "poll"
+        ? { question: "Day?", options: ["Mon", "Tue"], duration: "ONE_DAY" }
+        : { uri: "https://example.test/news", title: "News" },
   };
   const saved = {
     connectionId: linkedin.id,
@@ -867,7 +873,7 @@ it("MCP limits LinkedIn options to LinkedIn and preserves a restricted audience 
     const targets = targetSettings(create.mock.calls[0]?.[0]);
     expect(targets[0]?.settings).toEqual(saved.settings);
     expect(targets[1]?.settings).not.toHaveProperty("values.disableResharing");
-    expect(targets[1]?.settings).not.toHaveProperty("values.card");
+    expect(targets[1]?.settings).not.toHaveProperty("values." + field);
     expect(
       (
         await tools.callTool({
@@ -891,7 +897,7 @@ it("MCP limits LinkedIn options to LinkedIn and preserves a restricted audience 
           arguments: {
             workspaceId,
             id: "post_aaaaaaaaaaaa",
-            linkedin: { card: null },
+            linkedin: { [field]: null },
           },
         })
       ).isError
