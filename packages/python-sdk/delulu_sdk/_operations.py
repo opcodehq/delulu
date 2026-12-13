@@ -547,11 +547,17 @@ PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10 = TypedDict("Po
     'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10Values,
 })
 
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption11ValuesCategoryOption0 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption11ValuesCategoryOption0", {
+    'id': str,
+    'regionCode': str,
+})
+
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption11Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption11Values", {
     'privacy': Literal['PUBLIC', 'PRIVATE', 'UNLISTED'],
     'madeForKids': bool,
     'ageRestriction': NotRequired[bool | None],
     'containsSyntheticMedia': NotRequired[bool | None],
+    'category': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption11ValuesCategoryOption0 | None],
 })
 
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption11 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption11", {
@@ -874,6 +880,11 @@ ConnectionsMediaResponseDataItem = TypedDict("ConnectionsMediaResponseDataItem",
 ConnectionsMediaResponse = TypedDict("ConnectionsMediaResponse", {
     'data': list[ConnectionsMediaResponseDataItem],
     'nextCursor': str | None,
+})
+
+ConnectionsYoutubeCategoriesResponseItem = TypedDict("ConnectionsYoutubeCategoriesResponseItem", {
+    'id': str,
+    'title': str,
 })
 
 ConnectionsTiktokCreatorInfoResponse = TypedDict("ConnectionsTiktokCreatorInfoResponse", {
@@ -1228,6 +1239,7 @@ class Client(Transport):
         'connections.list': 'connections_list',
         'connections.remove': 'connections_remove',
         'connections.media': 'connections_media',
+        'connections.youtubeCategories': 'connections_youtube_categories',
         'connections.tiktokCreatorInfo': 'connections_tiktok_creator_info',
         'connections.connectFarcaster': 'connections_connect_farcaster',
         'connections.mint': 'connections_mint',
@@ -1567,6 +1579,11 @@ class Client(Transport):
         """connections.media"""
         return self._request('GET', '/v1/workspaces/{workspaceId}/connections/{id}/media', authenticated=True,
                              params={'workspaceId': workspace_id, 'id': id}, query={'kind': kind, 'limit': limit, 'after': after})
+
+    def connections_youtube_categories(self, *, workspace_id: str, id: str, region_code: str) -> list[ConnectionsYoutubeCategoriesResponseItem]:
+        """connections.youtubeCategories"""
+        return self._request('GET', '/v1/workspaces/{workspaceId}/connections/{id}/youtube-categories', authenticated=True,
+                             params={'workspaceId': workspace_id, 'id': id}, query={'regionCode': region_code})
 
     def connections_tiktok_creator_info(self, *, workspace_id: str, id: str) -> ConnectionsTiktokCreatorInfoResponse:
         """connections.tiktokCreatorInfo"""

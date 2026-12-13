@@ -1412,3 +1412,79 @@ VALUES(${crypto.randomUUID()},${user.id},'ECHO','active',${crypto.randomUUID()},
     ).toBe(200);
   });
 });
+
+it("lists assignable YouTube categories only for an active workspace connection", async () => {
+  const token = "test-token:categories_" + crypto.randomUUID();
+  const owner = (await (await get("/v1/me", token)).json()) as {
+    personalWorkspace: { id: WorkspaceId };
+  };
+  const workspaceId = owner.personalWorkspace.id;
+  const id = await Effect.runPromise(
+    Effect.gen(function* () {
+      const service = yield* ConnectionsService;
+      yield* service.upsertFromOAuth(workspaceId, {
+        socialType: "YOUTUBE",
+        profileId: crypto.randomUUID(),
+        accessToken: "fixture-access",
+        refreshToken: "fixture-refresh",
+        expiresIn: Date.now() + 86_400_000,
+      });
+      return (yield* service.list(workspaceId, 10, 0)).data[0]!.id;
+    }).pipe(Effect.provide(base))
+  );
+  const path = "/v1/workspaces/" + workspaceId + "/connections/" + id;
+  const url = path + "/youtube-categories?regionCode=";
+  const fixture = {
+    id: "27",
+    snippet: { title: "Education", assignable: true },
+  };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      Response.json({
+        items: [
+          fixture,
+          { id: "99", snippet: { title: "Restricted", assignable: false } },
+        ],
+      })
+    )
+    .mockResolvedValueOnce(Response.json({ items: [fixture, fixture] }))
+    .mockRejectedValue(new Error("unexpected request"));
+  try {
+    expect((await get(url + "US")).status).toBe(401);
+    expect((await get(url + "us", token)).status).toBe(400);
+    expect([403, 404]).toContain(
+      (await get(url + "US", "test-token:other_" + crypto.randomUUID())).status
+    );
+    expect(fetcher).not.toHaveBeenCalled();
+    const response = await get(url + "US", token);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual([{ id: "27", title: "Education" }]);
+    const [endpoint, init] = fetcher.mock.calls[0]!;
+    const request = new URL(String(endpoint));
+    expect(request.origin + request.pathname).toBe(
+      "https://www.googleapis.com/youtube/v3/videoCategories"
+    );
+    expect(request.searchParams.get("regionCode")).toBe("US");
+    expect(request.searchParams.has("access_token")).toBe(false);
+    expect(init?.redirect).toBe("error");
+    expect(new Headers(init?.headers).get("authorization")).toBe(
+      "Bearer fixture-access"
+    );
+    expect((await get(url + "US", token)).status).toBe(503);
+    expect(
+      (
+        await handler(
+          new Request(ISSUER + path, {
+            method: "DELETE",
+            headers: { authorization: "Bearer " + token },
+          })
+        )
+      ).status
+    ).toBe(200);
+    expect((await get(url + "US", token)).status).toBe(404);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  } finally {
+    fetcher.mockRestore();
+  }
+});

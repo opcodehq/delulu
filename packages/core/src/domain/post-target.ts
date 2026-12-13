@@ -13,6 +13,10 @@ import {
 } from "../publishing/threads";
 import { parseTwitterPostId } from "../publishing/twitter";
 import {
+  youtubeCategoryIdPattern,
+  youtubeRegionPattern,
+} from "../publishing/youtube";
+import {
   domainErrorFields,
   entityFields,
   JsonColumn,
@@ -145,6 +149,14 @@ export const PlatformSettings = Schema.Union([
       madeForKids: Schema.Boolean,
       ageRestriction: Schema.optional(Schema.Boolean),
       containsSyntheticMedia: Schema.optional(Schema.Boolean),
+      category: Schema.optional(
+        Schema.Struct({
+          id: Schema.String.check(Schema.isPattern(youtubeCategoryIdPattern)),
+          regionCode: Schema.String.check(
+            Schema.isPattern(youtubeRegionPattern)
+          ),
+        })
+      ),
     })
   ),
 ]);

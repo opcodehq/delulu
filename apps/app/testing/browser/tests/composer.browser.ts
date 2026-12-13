@@ -310,3 +310,42 @@ test("Threads reply audience and first-post options validate, persist and clear"
   await expect(topic).toHaveValue("");
   await expect(reply).toHaveValue("following");
 });
+
+test("YouTube category discovery preserves an explicit choice until it is cleared", async ({
+  page,
+}) => {
+  await page.goto("/post?accounts");
+  await chip(page, "Swaraj Human").click();
+  const settings = await postSettings(page);
+  const options = settings.getByRole("button", {
+    name: "Swaraj Human options",
+  });
+  await options.click();
+  const country = page.getByLabel("Category country", { exact: true });
+  const category = page.getByLabel("Video category", { exact: true });
+  await expect(category).toHaveValue("");
+  await country.fill("us");
+  await category.selectOption({ label: "Education" });
+  await expect(category).toHaveValue("27");
+  await page.keyboard.press("Escape");
+  await expect(country).toHaveCount(0);
+  await options.click();
+  await expect(country).toHaveValue("US");
+  await expect(category).toHaveValue("27");
+  await country.fill("IN");
+  await expect(
+    page.getByText("No assignable categories in this country.")
+  ).toBeVisible();
+  await expect(category).toHaveValue("saved");
+  await country.fill("ZZ");
+  await expect(
+    page.getByRole("button", { name: "Retry categories" })
+  ).toBeVisible();
+  await expect(category).toHaveValue("saved");
+  await category.selectOption("");
+  await page.keyboard.press("Escape");
+  await expect(country).toHaveCount(0);
+  await options.click();
+  await expect(country).toHaveValue("");
+  await expect(category).toHaveValue("");
+});

@@ -16,7 +16,7 @@ const SETTINGS_SUMMARY: Partial<Record<string, string>> = {
   LINKEDIN: "Post audience",
   INSTAGRAM: "Story, feed sharing, Trial Reel, comment automation",
   TIKTOK: "Privacy, interactions, content disclosure",
-  YOUTUBE: "Visibility, made for kids",
+  YOUTUBE: "Visibility, audience, disclosure and category",
   SNAPCHAT: "Spotlight language and country",
   THREADS: "Reply audience, topic and preview link",
   BLUESKY: "Post languages",

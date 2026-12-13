@@ -14,6 +14,8 @@ import {
 } from "./threads";
 import { type TwitterSettings, twitterSettingsSchema } from "./twitter";
 
+import { youtubeCategoryIdPattern, youtubeRegionPattern } from "./youtube";
+
 export type { GoogleBusinessSettings } from "./google-business";
 export type { TwitterSettings } from "./twitter";
 
@@ -344,6 +346,12 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
       madeForKids: z.boolean(),
       ageRestriction: z.boolean().optional(),
       containsSyntheticMedia: z.boolean().optional(),
+      category: z
+        .object({
+          id: z.string().regex(youtubeCategoryIdPattern),
+          regionCode: z.string().regex(youtubeRegionPattern),
+        })
+        .optional(),
     }),
   }),
   z.object({
@@ -439,6 +447,7 @@ export interface YouTubeSettings {
   madeForKids: boolean;
   ageRestriction?: boolean;
   containsSyntheticMedia?: boolean;
+  category?: { id: string; regionCode: string };
 }
 
 export interface FacebookSettings {

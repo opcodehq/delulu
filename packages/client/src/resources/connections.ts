@@ -33,6 +33,19 @@ export const createConnectionEffects = defineResourceEffects(({ client }) => ({
           query,
         }),
     }),
+  youtubeCategories: (workspaceId: string, id: string, regionCode: string) =>
+    resourceEffect({
+      queryKey: workspaceKeys.list(
+        workspaceId,
+        "connection-youtube-categories",
+        { id, regionCode }
+      ),
+      effect: () =>
+        client.connections.youtubeCategories({
+          params: { workspaceId, id },
+          query: { regionCode },
+        }),
+    }),
   tiktokCreatorInfo: (workspaceId: string, id: string) =>
     resourceEffect({
       queryKey: workspaceKeys.detail(

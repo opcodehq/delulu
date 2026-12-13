@@ -1013,3 +1013,59 @@ it("preserves the Threads audience, topic and preview on a scheduled revision an
     }).pipe(Effect.provide(App))
   );
 });
+
+it("keeps the YouTube category and disclosures on the scheduled revision when the draft changes", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const setup = yield* fixture;
+      const sql = yield* SqlClient.SqlClient;
+      const posts = yield* PostService;
+      const target = setup.value.targets[0]!;
+      const id = makeId(MediaId);
+      yield* sql`UPDATE connections SET platform='YOUTUBE' WHERE id=${target.connectionId}`;
+      yield* sql`INSERT INTO media(id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,status)
+        VALUES (${id},${setup.workspaceId},${id},'https://example.test/video.mp4','video','video/mp4',500,'ready')`;
+      const values = {
+        privacy: "PRIVATE",
+        madeForKids: false,
+        containsSyntheticMedia: true,
+      } as const;
+      const settings = {
+        platform: "YOUTUBE",
+        values: { ...values, category: { id: "27", regionCode: "US" } },
+      } as const;
+      const value = {
+        ...setup.value,
+        groups: [
+          {
+            ...setup.value.groups[0]!,
+            segments: [
+              {
+                text: "Description",
+                title: "Video",
+                tags: ["Film"],
+                media: [{ id }],
+              },
+            ],
+          },
+        ],
+        targets: [{ ...target, settings }],
+      };
+      const selected = yield* posts.create({ ...setup, value });
+      const cleared = { platform: "YOUTUBE", values } as const;
+      yield* posts.update({
+        ...setup,
+        postId: selected.id,
+        value: {
+          ...value,
+          intent: "draft",
+          expectedDraftVersion: selected.draftVersion,
+          targets: [{ ...target, settings: cleared }],
+        },
+      });
+      const saved = yield* posts.get(setup.workspaceId, selected.id);
+      expect(saved.targets[0]?.settings).toEqual(settings);
+      expect(saved.draftTargets[0]?.settings).toEqual(cleared);
+    }).pipe(Effect.provide(App))
+  );
+});

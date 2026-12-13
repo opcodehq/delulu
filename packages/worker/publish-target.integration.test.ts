@@ -1308,3 +1308,98 @@ it("publishes a stored Threads audience and first-post options through the durab
     get.mockRestore();
   }
 });
+
+it("recovers a lost YouTube upload response with one channel, category and video", async () => {
+  const seeded = await seed("YouTube description", true);
+  const channelId = crypto.randomUUID();
+  const cipher = makeTokenCipher("integration-key");
+  const access = await Effect.runPromise(cipher.encrypt("access"));
+  const refresh = await Effect.runPromise(cipher.encrypt("refresh"));
+  const settings = {
+    platform: "YOUTUBE",
+    values: {
+      category: { id: "27", regionCode: "US" },
+      privacy: "PRIVATE",
+      madeForKids: true,
+      containsSyntheticMedia: true,
+    },
+  };
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE connections SET platform='YOUTUBE', profile_id=${channelId},
+        access_token=${access.ciphertext}, refresh_token=${refresh.ciphertext},
+        cipher_version='v1', expires_at=now()+interval '1 day' WHERE id=${seeded.connectionId}`;
+      yield* sql`UPDATE post_targets SET settings=${JSON.stringify(settings)}::jsonb WHERE id=${seeded.targetId}`;
+    }).pipe(Effect.provide(Pg))
+  );
+  const session = "https://www.googleapis.com/upload/session";
+  const media = (body: string) =>
+    new Response(body, {
+      status: 206,
+      headers: { "content-range": `bytes 0-${body.length - 1}/5` },
+    });
+  const token = () => Response.json({ access_token: "fresh" });
+  const channel = () => Response.json({ items: [{ id: channelId }] });
+  const requests = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(token())
+    .mockResolvedValueOnce(channel())
+    .mockResolvedValueOnce(
+      Response.json({
+        items: [
+          { id: "27", snippet: { title: "Education", assignable: true } },
+        ],
+      })
+    )
+    .mockResolvedValueOnce(media("v"))
+    .mockResolvedValueOnce(
+      new Response(null, { headers: { location: session } })
+    )
+    .mockResolvedValueOnce(new Response(null, { status: 308 }))
+    .mockResolvedValueOnce(media("video"))
+    .mockRejectedValueOnce(new Error("lost final response"))
+    .mockResolvedValueOnce(token())
+    .mockResolvedValueOnce(channel())
+    .mockResolvedValueOnce(media("v"))
+    .mockResolvedValueOnce(
+      Response.json({ id: "confirmed", snippet: { channelId } })
+    )
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockRejectedValue(new Error("unexpected request"));
+  try {
+    await expect(execute(seeded, runPublish)).rejects.toThrow(
+      "Retryable publish failure"
+    );
+    await execute(seeded, runPublish);
+    await execute(seeded, runPublish);
+    const [target] = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql`SELECT status, attempts, platform_post_id FROM post_targets WHERE id=${seeded.targetId}`;
+      }).pipe(Effect.provide(Pg))
+    );
+    expect(target).toMatchObject({
+      status: "published",
+      attempts: 2,
+      platformPostId: "confirmed",
+    });
+    const calls = requests.mock.calls;
+    expect(calls).toHaveLength(13);
+    expect(new URL(String(calls[2]?.[0])).searchParams.get("regionCode")).toBe(
+      "US"
+    );
+    expect(JSON.parse(String(calls[4]?.[1]?.body))).toMatchObject({
+      snippet: { categoryId: "27", description: "YouTube description" },
+      status: {
+        privacyStatus: "private",
+        selfDeclaredMadeForKids: true,
+        containsSyntheticMedia: true,
+      },
+    });
+    expect(calls[7]?.[0]).toBe(session);
+    expect(calls[11]?.[0]).toBe(session);
+  } finally {
+    requests.mockRestore();
+  }
+});
