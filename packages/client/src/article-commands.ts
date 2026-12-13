@@ -3,31 +3,9 @@ import {
   ArticlePublicationCommand,
   ArticleSave,
 } from "@delulu/core/domain/article";
-import { Schema } from "effect";
 import type { ApiClient } from "./client.js";
+import { decode, identifier } from "./command-input.js";
 import type { EffectRunner } from "./effect.js";
-
-const pathId = /^[a-zA-Z0-9_-]+$/;
-function identifier(value: string) {
-  if (!pathId.test(value)) {
-    throw new Error("Invalid resource ID");
-  }
-  return value;
-}
-function decode<S extends Schema.Decoder<unknown, never>>(
-  schema: S,
-  input: unknown,
-  operation: string
-) {
-  try {
-    return Schema.decodeUnknownSync(schema)(input, {
-      onExcessProperty: "error",
-    });
-  } catch {
-    // Schema diagnostics may include the entire unpublished document.
-    throw new Error("Invalid article " + operation + " payload");
-  }
-}
 
 export function articleCommands(
   client: ApiClient,
@@ -54,21 +32,25 @@ export function articleCommands(
       run(
         client.articles.create({
           params: workspace,
-          payload: decode(ArticleCreate, input, "create"),
+          payload: decode(ArticleCreate, input, "article create"),
         })
       ),
     save: (id: string, input: unknown) =>
       run(
         client.articles.save({
           params: article(id),
-          payload: decode(ArticleSave, input, "save"),
+          payload: decode(ArticleSave, input, "article save"),
         })
       ),
     publish: (id: string, input: unknown) =>
       run(
         client.articles.publish({
           params: article(id),
-          payload: decode(ArticlePublicationCommand, input, "publication"),
+          payload: decode(
+            ArticlePublicationCommand,
+            input,
+            "article publication"
+          ),
         })
       ),
     cancel: (id: string, publicationId: string) =>

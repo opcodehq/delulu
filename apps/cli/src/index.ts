@@ -19,6 +19,7 @@ import {
   buildCommonAutomation,
   readAutomationJson,
 } from "./automation-flow.js";
+import { registerChannelCommands } from "./channels.js";
 import { CliError, classifyError } from "./cli-error.js";
 import { deleteCredentials, readCredentials } from "./config.js";
 import { resolveContent } from "./content.js";
@@ -369,6 +370,7 @@ program
   );
 
 registerArticleCommands(program, run);
+registerChannelCommands(program, run);
 
 program
   .command("pinterest-destinations <connection-id>")

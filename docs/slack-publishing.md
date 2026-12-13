@@ -1,5 +1,7 @@
 # Slack channel publishing
 
+Run `delulu channel connect slack` with credential JSON containing `botToken` on standard input from a trusted secret manager. Use `delulu channel add "$CONNECTION_ID" --file destination.json` with the channel ID as a string in `chatId`. MCP can verify a destination on an existing connection using `add_channel_destination`. Keep credentials out of tool arguments.
+
 Use a Slack app installed by a workspace owner. This flow accepts a bot token for an existing installation. Hosted OAuth installation remains separate.
 
 - Grant `chat:write` for sending and updating messages and `channels:read` for verifying public channels. Add `groups:read` for private channels and `files:write` for file delivery.

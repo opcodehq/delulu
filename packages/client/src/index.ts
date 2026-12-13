@@ -1,6 +1,7 @@
 export type { AdvertisingBrowserContext } from "./advertising-session.js";
 export * from "./article-commands.js";
 export * from "./automation-write.js";
+export * from "./channel-commands.js";
 export * from "./client.js";
 export * from "./effect.js";
 export * from "./google-ads.js";
