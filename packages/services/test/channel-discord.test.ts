@@ -114,7 +114,12 @@ it("requires an exact attachment size and sends files in one multipart write", a
     expect(init?.body).toBeInstanceOf(FormData);
     const file = (init?.body as FormData).get("files[0]") as Blob;
     expect(await file.text()).toBe("data");
-    return receipt();
+    return Response.json({
+      id: remote,
+      channel_id: channel,
+      webhook_id: id,
+      attachments: [{ id: "567890123456789012", size: 4 }],
+    });
   });
   vi.stubGlobal("fetch", fetcher);
   const upload = (sizeBytes: number) =>
@@ -137,6 +142,63 @@ it("requires an exact attachment size and sends files in one multipart write", a
     );
   await expect(upload(2)).rejects.toMatchObject({ outcome: "rejected" });
   await upload(4);
+  expect(
+    fetcher.mock.calls.filter(([url]) => url.endsWith("?wait=true"))
+  ).toHaveLength(1);
+});
+
+it.each([
+  { attachments: undefined },
+  { attachments: [] },
+  { attachments: [{ id: remote, size: 4 }] },
+  {
+    attachments: [
+      { id: remote, size: 4 },
+      { id: remote, size: 4 },
+    ],
+  },
+  {
+    attachments: [
+      { id: remote, size: 4 },
+      { id: guild, size: 9 },
+    ],
+  },
+])("requires matching attachments on a Discord file send and edit %#", async ({
+  attachments,
+}) => {
+  const fetcher = vi.fn(async (url: string) => {
+    if (url === credentials) {
+      return hook();
+    }
+    if (url.startsWith("https://media.example/")) {
+      return new Response("data");
+    }
+    return Response.json({
+      id: remote,
+      channel_id: channel,
+      webhook_id: id,
+      attachments,
+    });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const message = {
+    ...input.message,
+    media: ["first", "second"].map((key) => ({
+      id: key,
+      url: "https://media.example/" + key,
+      mediaType: "IMAGE",
+      mimeType: "image/png",
+      sizeBytes: 4,
+    })),
+  };
+  await expect(
+    Effect.runPromise(discordAdapter.send({ ...input, message }))
+  ).rejects.toMatchObject({ outcome: "unknown" });
+  await expect(
+    Effect.runPromise(
+      discordAdapter.edit({ ...input, message, remoteMessageIds: [remote] })
+    )
+  ).rejects.toMatchObject({ outcome: "unknown" });
   expect(
     fetcher.mock.calls.filter(([url]) => url.endsWith("?wait=true"))
   ).toHaveLength(1);

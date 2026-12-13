@@ -133,6 +133,31 @@ function validate(message: PreparedChannelMessage) {
   return errors;
 }
 
+function matchesAttachments(
+  value: unknown,
+  media: PreparedChannelMessage["media"]
+) {
+  if (value === undefined) {
+    return media.length === 0;
+  }
+  if (!Array.isArray(value) || value.length !== media.length) {
+    return false;
+  }
+  const ids = new Set<string>();
+  return value.every((file, index) => {
+    if (
+      typeof file?.id !== "string" ||
+      !snowflake.test(file.id) ||
+      ids.has(file.id) ||
+      file.size !== media[index]?.sizeBytes
+    ) {
+      return false;
+    }
+    ids.add(file.id);
+    return true;
+  });
+}
+
 type Send = Parameters<ChannelDeliveryAdapter["send"]>[0];
 const write = (input: Omit<Send, "replyToRemoteId">, editId?: string) =>
   Effect.gen(function* () {
@@ -205,6 +230,7 @@ const write = (input: Omit<Send, "replyToRemoteId">, editId?: string) =>
           id: string;
           channel_id: string;
           webhook_id: string;
+          attachments?: unknown;
         },
       catch: unknown,
     });
@@ -214,6 +240,7 @@ const write = (input: Omit<Send, "replyToRemoteId">, editId?: string) =>
       !snowflake.test(receipt.id) ||
       receipt.channel_id !== hook.channel ||
       receipt.webhook_id !== hook.accountId ||
+      !matchesAttachments(receipt.attachments, message.media) ||
       (editId && receipt.id !== editId)
     ) {
       return yield* unknown();
