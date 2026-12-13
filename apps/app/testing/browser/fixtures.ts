@@ -476,10 +476,24 @@ export function installFixtures() {
       method,
       jsonBody(init?.body)
     );
+    if (
+      config.holdChannelList &&
+      method === "GET" &&
+      url.pathname.endsWith("/channel-messages")
+    ) {
+      await new Promise<void>((resolve) =>
+        window.addEventListener(
+          "fixture:release-channel-list",
+          () => resolve(),
+          { once: true }
+        )
+      );
+    }
     const channelMessageResponse = channelMessageFixture(
       url.pathname,
       method,
-      jsonBody(init?.body)
+      jsonBody(init?.body),
+      url.searchParams.get("cursor")
     );
     const agencyFunding = agencyFundingFixture(
       config,
