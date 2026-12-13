@@ -262,6 +262,7 @@ ArticlesListResponseDataItem = TypedDict("ArticlesListResponseDataItem", {
 
 ArticlesListResponse = TypedDict("ArticlesListResponse", {
     'data': list[ArticlesListResponseDataItem],
+    'nextCursor': str | None,
 })
 
 ArticlesCreateBody = TypedDict("ArticlesCreateBody", {
@@ -1349,10 +1350,10 @@ class Client(Transport):
         return self._request('POST', '/v1/agencies/customer-invitations/accept', authenticated=True,
                              params={}, query={}, body=body)
 
-    def articles_list(self, *, workspace_id: str) -> ArticlesListResponse:
+    def articles_list(self, *, workspace_id: str, cursor: str | None = None) -> ArticlesListResponse:
         """articles.list"""
         return self._request('GET', '/v1/workspaces/{workspaceId}/articles', authenticated=True,
-                             params={'workspaceId': workspace_id}, query={})
+                             params={'workspaceId': workspace_id}, query={'cursor': cursor})
 
     def articles_create(self, *, workspace_id: str, body: ArticlesCreateBody) -> ArticlesListResponseDataItem:
         """articles.create"""

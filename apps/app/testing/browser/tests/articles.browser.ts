@@ -545,3 +545,120 @@ test("does not spend another workspace's Wix state or a matching state on unrela
   ).toBeNull();
   expect(new URL(page.url()).search).toBe("");
 });
+
+test("saves article 101, keeps typing through refresh and returns to the newest page", async ({
+  page,
+}) => {
+  await page.addInitScript((timestamp) => {
+    window.fixtureConfig ??= {};
+    window.fixtureConfig.articles = Array.from({ length: 101 }, (_, index) => ({
+      id: "article_" + index,
+      workspaceId: "workspace_a",
+      draftVersion: 1,
+      draftRevisionId: "revision_" + index,
+      content: {
+        title: "Article " + index,
+        document: {
+          version: 1 as const,
+          blocks: [
+            {
+              type: "paragraph" as const,
+              children: [{ type: "text" as const, text: "Body" }],
+            },
+          ],
+        },
+      },
+      publications: [],
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    }));
+  }, now);
+  await page.goto("/articles");
+  const select = page.getByLabel("Article", { exact: true });
+  const older = page.getByRole("button", { name: "Older articles" });
+  await expect(older).toBeVisible();
+  await older.click();
+  await select.selectOption("article_100");
+  const title = page.getByRole("textbox", {
+    name: "Article title",
+    exact: true,
+  });
+  await expect(title).toHaveValue("Article 100");
+  await expect(
+    page.getByRole("button", { name: "Newer articles" })
+  ).toBeVisible();
+  await title.fill("New title");
+  await page.evaluate(() => {
+    window.fixtureConfig!.holdArticleList = true;
+  });
+  const save = page.getByRole("button", { name: "Save article", exact: true });
+  await save.click();
+  await expect(
+    page.getByText("Draft revision 2", { exact: true })
+  ).toBeVisible();
+  await title.fill("Still writing");
+  await page.evaluate(() => {
+    window.fixtureConfig!.holdArticleList = false;
+    window.dispatchEvent(new Event("fixture:release-article-list"));
+  });
+  await expect(select.locator("option")).toHaveCount(101);
+  await expect(select).toHaveValue("article_100");
+  await expect(title).toHaveValue("Still writing");
+  await save.click();
+  await expect(
+    page.getByText("Draft revision 3", { exact: true })
+  ).toBeVisible();
+  await older.click();
+  await expect(select.locator("option")).toHaveCount(3);
+  await page
+    .getByRole("button", { name: "Send selected revision", exact: true })
+    .click();
+  await expect(
+    page.getByText("Revision 3 · create · queued", { exact: true })
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Newer articles" }).click();
+  await expect(select.locator("option").nth(1)).toHaveText("Still writing");
+});
+
+test("keeps reconciliation input local to each uncertain article publication", async ({
+  page,
+}) => {
+  await page.addInitScript((timestamp) => {
+    window.fixtureConfig ??= {};
+    window.fixtureConfig.articles = [
+      {
+        id: "article_recovery",
+        workspaceId: "workspace_a",
+        draftVersion: 1,
+        draftRevisionId: "revision_1",
+        content: { title: "Recovery", document: { version: 1, blocks: [] } },
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        publications: ["first", "second"].map((id) => ({
+          id,
+          articleId: "article_recovery",
+          connectionId: "cms_" + id,
+          revisionId: "revision_1",
+          revisionNumber: 1,
+          operation: "create" as const,
+          options: { status: "publish" as const },
+          status: "unknown" as const,
+          scheduledAt: timestamp,
+          remoteId: null,
+          remoteUrl: null,
+          remoteLiveId: null,
+          error: null,
+        })),
+      },
+    ];
+  }, now);
+  await page.goto("/articles");
+  await page
+    .getByLabel("Article", { exact: true })
+    .selectOption("article_recovery");
+  await page.locator("#first-remote").fill("101");
+  await expect(page.locator("#second-remote")).toHaveValue("");
+  await expect(
+    page.getByRole("button", { name: "Verify existing post" }).last()
+  ).toBeDisabled();
+});

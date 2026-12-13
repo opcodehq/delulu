@@ -505,10 +505,24 @@ export function installFixtures() {
       method,
       jsonBody(init?.body)
     );
+    if (
+      config.holdArticleList &&
+      method === "GET" &&
+      url.pathname.endsWith("/articles")
+    ) {
+      await new Promise<void>((resolve) =>
+        window.addEventListener(
+          "fixture:release-article-list",
+          () => resolve(),
+          { once: true }
+        )
+      );
+    }
     const articleResponse = articleFixture(
       url.pathname,
       method,
-      jsonBody(init?.body)
+      jsonBody(init?.body),
+      url.searchParams.get("cursor")
     );
     const agencyFunding = agencyFundingFixture(
       config,

@@ -46,8 +46,18 @@ Not yet implemented: remote delete/unpublish, Wix categories/tags and SEO fields
 
 Hosted article creation and CMS/publication mutations are explicitly gated until the account quota integration covers authored articles and canonical CMS connections. An active personal subscription alone does not bypass this gate. Community installations can use the implemented flow. The gate must open only after shared monthly-content and account-capacity accounting has acceptance evidence.
 
-Provider-side media upload, publication approval UI, additional CMS providers, live identity/provider acceptance and a guarded Workers egress adapter remain separate work. Article images reference already-owned ready image assets. Existing subscription, workspace and live membership checks remain authoritative; this slice does not activate unfunded agency billing accounts. The list currently returns the latest 100 articles; full pagination is still required before large-workspace launch.
+Provider-side media upload, publication approval UI, additional CMS providers, live identity/provider acceptance and a guarded Workers egress adapter remain separate work. Article images reference already-owned ready image assets. Existing subscription, workspace and live membership checks remain authoritative; this slice does not activate unfunded agency billing accounts.
+
+`GET /v1/workspaces/{workspaceId}/articles` returns up to 100 articles in descending order of last edit. Pass the opaque `nextCursor` back to the same workspace until it is null. Use `query: { cursor: nextCursor }` with the JavaScript SDK or `articles_list(workspace_id=workspace_id, cursor=next_cursor)` with Python. An edit can move an article ahead of the current page. Refresh the first page to see recent edits.
 
 ## Local verification
 
 The candidate passed all 38 repository typecheck tasks before final gate changes; affected API/service/app checks are repeated after those changes. The disposable Postgres suite passed 87 service tests, including 10 new article acceptance cases, then gained an explicit hosted gate case. Twenty-three outbound transport tests cover public-address pinning, TLS hostname options and rejected private/reserved DNS answers. Two HTTP tests verify authentication, typed errors, revision conflicts and unavailable/unsafe connections. Ten desktop/mobile-dark browser cases exercise the real authoring, selection, cancellation, conflict, connection and retry UI. No provider OAuth, publishing, DNS or email side effects ran.
+
+### Article pagination verification · 2026-12-13
+
+At `a0283e63`, desktop and mobile users could not select the 101st draft. A recovery ID entered for one uncertain publication also appeared in another. The regressions now cover both cases, typing while the first page refreshes after save, and receipt updates while viewing another page. PostgreSQL tests cover equal timestamps, a one-microsecond difference, an edited boundary, workspace isolation and empty pages.
+
+Local verification on Node 24 and disposable PostgreSQL 18 passed 768 unit tests, 355 integration tests and 278 Chromium cases with eight skips. Both packed SDKs, affected type checks, the connection boundary, lint and the Next build with example settings passed. Local workerd logged loopback warnings. Provider calls used fixtures.
+
+The generic navigation benchmark used Chromium 153 at 1280 × 720, fourfold CPU slowdown, 150 ms fixture latency and ten runs per flow. Requests stayed at 91, long tasks went from 43 to 45, and decoded JavaScript grew by 1,369 bytes. The slowest median went from 493.5 to 501.5 ms. The benchmark missed the 30% speedup target and does not measure the article editor or production latency.

@@ -293,13 +293,21 @@ export const WordPressOAuthConfig = Context.Reference<{
   defaultValue: () => ({ clientId: "", clientSecret: "", redirectUri: "" }),
 });
 
+const articlePageSize = 100;
+const articleCursorPattern =
+  /^(\d{1,16}):([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/;
+
 export class ArticleService extends Context.Service<
   ArticleService,
   {
     readonly list: (
       auth: AuthContext,
-      workspaceId: string
-    ) => Effect.Effect<{ data: readonly ArticleView[] }, ArticleQuotaError>;
+      workspaceId: string,
+      cursor?: string
+    ) => Effect.Effect<
+      { data: readonly ArticleView[]; nextCursor: string | null },
+      ArticleQuotaError
+    >;
     readonly get: (
       auth: AuthContext,
       workspaceId: string,
@@ -797,15 +805,38 @@ export class ArticleService extends Context.Service<
       });
       const list = Effect.fn("ArticleService.list")(function* (
         auth: AuthContext,
-        workspaceId: string
+        workspaceId: string,
+        cursor?: string
       ) {
         yield* authorize(auth, workspaceId, "posts:read");
-        const rows =
-          yield* sql<ArticleRow>`SELECT a.*, r.content FROM articles a JOIN article_revisions r ON r.id = a.draft_revision_id WHERE a.workspace_id = ${workspaceId} ORDER BY a.updated_at DESC, a.id LIMIT 100`.pipe(
-            Effect.orDie
-          );
-        if (rows.length === 0) {
-          return { data: [] };
+        const prefix = `articles:${workspaceId}:`;
+        const position = cursor?.startsWith(prefix)
+          ? articleCursorPattern.exec(cursor.slice(prefix.length))
+          : null;
+        if (
+          cursor !== undefined &&
+          !(position && Number.isSafeInteger(Number(position[1])))
+        ) {
+          return yield* invalid("Invalid article cursor", "cursor");
+        }
+        // Keep PostgreSQL microseconds even when two edits share a JS millisecond.
+        const boundary = position
+          ? sql`'epoch'::timestamptz + ${position[1]}::double precision * interval '1 microsecond'`
+          : sql``;
+        const before = position
+          ? sql`AND (a.updated_at < ${boundary} OR (a.updated_at = ${boundary} AND a.id > ${position[2]}))`
+          : sql``;
+        const page = yield* sql<ArticleRow & { micros: string }>`
+          SELECT a.*, r.content, (extract(epoch FROM a.updated_at)*1000000)::bigint::text AS micros
+          FROM articles a JOIN article_revisions r ON r.id = a.draft_revision_id
+          WHERE a.workspace_id = ${workspaceId} ${before}
+          ORDER BY a.updated_at DESC, a.id LIMIT ${articlePageSize + 1}`.pipe(
+          Effect.orDie
+        );
+        const rows = page.slice(0, articlePageSize);
+        const last = rows.at(-1);
+        if (!last) {
+          return { data: [], nextCursor: null };
         }
         const ids = rows.map((row) => row.id);
         yield* sql`UPDATE article_publications SET status = 'unknown', error = 'Execution stopped without a confirmed outcome. Check the site before taking further action.', updated_at = now() WHERE workspace_id = ${workspaceId} AND article_id IN ${sql.in(ids)} AND status = 'running' AND updated_at < now() - interval '2 minutes'`.pipe(
@@ -822,6 +853,10 @@ export class ArticleService extends Context.Service<
           grouped.set(publication.articleId, items);
         }
         return {
+          nextCursor:
+            page.length > articlePageSize
+              ? prefix + last.micros + ":" + last.id
+              : null,
           data: yield* Effect.forEach(rows, (row) =>
             Effect.gen(function* () {
               return {

@@ -80,3 +80,14 @@ export const linkedPost: Insights["topPosts"][number]["receipt"] = {
 	postId: "post_1",
 	targetId: "target_1",
 };
+
+export async function nextArticles() {
+	const params = { workspaceId: "workspace" };
+	const { nextCursor } = await client.request("articles.list", { params });
+	if (nextCursor) {
+		return client.request("articles.list", {
+			params,
+			query: { cursor: nextCursor },
+		});
+	}
+}

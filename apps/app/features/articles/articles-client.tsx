@@ -57,8 +57,9 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
   const { client, resources } = useApiClient();
   const registry = useResourceRegistry();
   const permissions = usePermissions();
+  const [pages, setPages] = useState<string[]>([]);
   const articles = useResourceAtom({
-    ...resources.articles.list(workspaceId),
+    ...resources.articles.list(workspaceId, pages.at(-1)),
     suspense: false,
     throwOnError: false,
     retry: 0,
@@ -78,11 +79,11 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
     throwOnError: false,
     retry: 0,
   });
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<ArticleView>();
   const [isNew, setIsNew] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [remoteId, setRemoteId] = useState("");
+  const [remoteIds, setRemoteIds] = useState<Record<string, string>>({});
   const [settingUp, setSettingUp] = useState<string | null>(null);
   const refresh = () =>
     registry.invalidateResources({
@@ -100,9 +101,26 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
       setBusy(false);
     }
   };
-  const selected = articles.data?.data.find(
-    (article) => article.id === selectedId
+  const listed = articles.data?.data.find(
+    (article) => article.id === draft?.id
   );
+  // Keep receipts current when the editor stays open on another page.
+  const detail = useResourceAtom({
+    ...resources.articles.get(workspaceId, draft?.id ?? ""),
+    enabled: Boolean(draft && articles.data && !listed),
+    suspense: false,
+    throwOnError: false,
+    retry: 0,
+    refetchInterval: 10_000,
+  });
+  const latest = listed ?? detail.data;
+  const selected =
+    draft &&
+    latest?.id === draft.id &&
+    latest.draftVersion >= draft.draftVersion
+      ? { ...draft, publications: latest.publications }
+      : draft;
+  const next = articles.data?.nextCursor;
   const images =
     media.data?.data.filter(
       (item) => item.mediaType === "image" && item.status === "ready"
@@ -144,12 +162,21 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
               aria-label="Article"
               className={selectClass}
               onChange={(event) => {
-                setSelectedId(event.target.value);
+                setDraft(
+                  articles.data?.data.find(
+                    (item) => item.id === event.target.value
+                  )
+                );
                 setIsNew(false);
               }}
-              value={selectedId ?? ""}
+              value={selected?.id ?? ""}
             >
               <option value="">Choose an article</option>
+              {selected && !listed && (
+                <option value={selected.id}>
+                  {selected.content.title} (selected)
+                </option>
+              )}
               {articles.data?.data.map((article) => (
                 <option key={article.id} value={article.id}>
                   {article.content.title}
@@ -165,7 +192,7 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
                 !connections.data || Boolean(connections.data.unavailableReason)
               }
               onClick={() => {
-                setSelectedId(null);
+                setDraft(undefined);
                 setIsNew(true);
               }}
               variant="outline"
@@ -175,6 +202,28 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
           )}
         </div>
       )}
+      {(pages.length > 0 || next) && (
+        <nav aria-label="Article pages" className="flex flex-wrap gap-2">
+          {pages.length > 0 && (
+            <Button
+              className="min-h-11"
+              onClick={() => setPages((current) => current.slice(0, -1))}
+              variant="outline"
+            >
+              Newer articles
+            </Button>
+          )}
+          {next && (
+            <Button
+              className="min-h-11"
+              onClick={() => setPages((current) => [...current, next])}
+              variant="outline"
+            >
+              Older articles
+            </Button>
+          )}
+        </nav>
+      )}
       {(isNew || selected) &&
         (permissions.canCreate ? (
           <ArticleEditor
@@ -183,9 +232,10 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
             images={images}
             key={selected ? `${selected.id}:${selected.draftVersion}` : "new"}
             onSaved={async (article) => {
-              await refresh();
-              setSelectedId(article.id);
+              setDraft(article);
               setIsNew(false);
+              setPages([]);
+              await refresh();
             }}
             workspaceId={workspaceId}
           />
@@ -312,14 +362,17 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
                                 : "text"
                             }
                             onChange={(event) =>
-                              setRemoteId(event.target.value)
+                              setRemoteIds({
+                                ...remoteIds,
+                                [publication.id]: event.target.value,
+                              })
                             }
-                            value={remoteId}
+                            value={remoteIds[publication.id] ?? ""}
                           />
                         </label>
                         <Button
                           className="min-h-11"
-                          disabled={busy || !remoteId}
+                          disabled={busy || !remoteIds[publication.id]?.trim()}
                           onClick={() =>
                             perform(() =>
                               runEffect(
@@ -329,7 +382,11 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
                                     id: selected.id,
                                     publicationId: publication.id,
                                   },
-                                  payload: { remoteId },
+                                  payload: {
+                                    remoteId: (
+                                      remoteIds[publication.id] ?? ""
+                                    ).trim(),
+                                  },
                                 })
                               )
                             )

@@ -240,3 +240,16 @@ test("validates response limits before making any requests", () => {
 		);
 	}
 });
+
+test("article continuation tokens survive URL encoding", async () => {
+	const cursor = "articles:workspace:123:abc";
+	const api = client(async (input) => {
+		assert.equal(new URL(input).searchParams.get("cursor"), cursor);
+		return Response.json({ data: [], nextCursor: null });
+	});
+	const page = await api.request("articles.list", {
+		params,
+		query: { cursor },
+	});
+	assert.equal(page.nextCursor, null);
+});

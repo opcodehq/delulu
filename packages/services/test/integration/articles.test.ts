@@ -2166,3 +2166,49 @@ describe("hosted article and CMS account quotas", () => {
     );
   });
 });
+
+it("lists every article once across tied timestamps, boundary edits and workspace changes", async () => {
+  const h = harness();
+  await h.run(
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      const articles = yield* ArticleService;
+      const sql = yield* SqlClient.SqlClient;
+      expect(yield* articles.list(f.auth, f.workspaceId)).toEqual({
+        data: [],
+        nextCursor: null,
+      });
+      yield* sql`WITH created AS (
+   INSERT INTO articles(id,workspace_id,draft_revision_id,draft_version,creation_key,created_by_user_id,updated_at)
+   SELECT gen_random_uuid()::text,${f.workspaceId},gen_random_uuid()::text,1,n::text,${f.auth.userId},
+   '2026-01-01T00:00:00.123456Z'::timestamptz - CASE WHEN n=102 THEN interval '1 microsecond' ELSE interval '0 seconds' END
+   FROM generate_series(1,102) n RETURNING *)
+   INSERT INTO article_revisions(id,article_id,revision_number,content,created_by_user_id)
+   SELECT draft_revision_id,id,1,${JSON.stringify(content())}::jsonb,created_by_user_id FROM created`;
+      const first = yield* articles.list(f.auth, f.workspaceId);
+      expect(first.data).toHaveLength(100);
+      expect(first.nextCursor).toBeTruthy();
+      const cursor = first.nextCursor!;
+      yield* articles.save(f.auth, f.workspaceId, first.data[99]!.id, {
+        expectedVersion: 1,
+        content: content("Moved to front"),
+      });
+      const second = yield* articles.list(f.auth, f.workspaceId, cursor);
+      expect(second.nextCursor).toBeNull();
+      expect(second.data).toHaveLength(2);
+      expect(
+        new Set([...first.data, ...second.data].map((row) => row.id)).size
+      ).toBe(102);
+      expect(
+        (yield* articles
+          .list(f.strangerAuth, f.workspaceId, cursor)
+          .pipe(Effect.flip))._tag
+      ).toBe("ForbiddenError");
+      expect(
+        (yield* articles
+          .list(f.strangerAuth, f.strangerWorkspaceId, cursor)
+          .pipe(Effect.flip))._tag
+      ).toBe("ValidationError");
+    })
+  );
+});

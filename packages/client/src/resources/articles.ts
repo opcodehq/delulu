@@ -4,10 +4,19 @@ import { mutationEffect, resourceEffect } from "../resource.js";
 import { defineResourceEffects, type EndpointPayload } from "./shared.js";
 
 export const createArticleEffects = defineResourceEffects(({ client }) => ({
-  list: (workspaceId: string) =>
+  list: (workspaceId: string, cursor?: string) =>
     resourceEffect({
-      queryKey: workspaceKeys.resource(workspaceId, "articles"),
-      effect: () => client.articles.list({ params: { workspaceId } }),
+      queryKey: workspaceKeys.list(workspaceId, "articles", { cursor }),
+      effect: () =>
+        client.articles.list({
+          params: { workspaceId },
+          query: cursor === undefined ? {} : { cursor },
+        }),
+    }),
+  get: (workspaceId: string, id: string) =>
+    resourceEffect({
+      queryKey: workspaceKeys.detail(workspaceId, "articles", id),
+      effect: () => client.articles.get({ params: { workspaceId, id } }),
     }),
   create: (workspaceId: string) =>
     mutationEffect({
