@@ -14,7 +14,9 @@ const instagram = "connection_aaaaaaaaaaaa";
 const youtube = "connection_bbbbbbbbbbbb";
 const tiktok = "connection_cccccccccccc";
 
+const linkedin = "connection_dddddddddddd";
 const accounts = [
+  { id: linkedin, platform: "LINKEDIN" },
   { id: tiktok, platform: "TIKTOK" },
   { id: instagram, platform: "INSTAGRAM" },
   { id: youtube, platform: "YOUTUBE" },
@@ -368,4 +370,19 @@ it("does not mark pending media ready on first upload or replay", () =>
       await expect(run("upload", pending)).rejects.toMatchObject({ code: 5 });
     }
     expect(reads).toEqual([pending, pending]);
+  }));
+
+it("prepares an explicit LinkedIn image cover and rejects frame-only input", () =>
+  withCoverApi(async ({ run, writes }) => {
+    const args = ["post", "--to", linkedin, "--draft", "--media", video];
+    await expect(run(...args, "--cover-frame", "1")).rejects.toMatchObject({
+      code: 2,
+    });
+    await run(...args, "--cover-image", image);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({
+      groups: [
+        { segments: [{ media: [{ id: video, thumbnailMediaId: image }] }] },
+      ],
+    });
   }));

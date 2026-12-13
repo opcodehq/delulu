@@ -653,3 +653,9 @@ The original hosted tool lookup failed and a batch of eight reservations produce
 The original documentation generator listed 175 operations across 139 paths. The public SDK contained 85 operations across 67 paths. The HTTP test confirmed that the API’s own OpenAPI document also included private groups. The [shared publication policy](../../packages/contracts/src/group-audience.mjs) now selects groups before schema reflection for the SDK, docs site, HTTP document and Scalar. Application handlers still register the complete contract. Route visibility in reference material does not grant access.
 
 Local checks covered the full HTTP document’s paths and components, Scalar exclusions, application authentication, SDK policy mutation tests and the built docs site’s paths, components, tags and links. The 45-page site now documents 85 operations in 15 groups. All 39 JS SDK tests, 204 API unit tests, 16 Python wheel tests and 119 disposable database integration tests passed. See `.context/public-*` and `.context/openapi-*`. Production publication remains separate.
+
+### LinkedIn video covers · 2026-12-14
+
+Members and Pages can attach a workspace cover through the composer or CLI. For a shared TikTok and LinkedIn video, TikTok receives the frame time and LinkedIn receives the selected image. Delulu checks the image against its 8 MiB read limit before sending video parts. The publisher checks part ranges, preserves the provider’s part order and confirms the processed video ID and owner before creating a post.
+
+Local evidence in `.context/li-*` covers 845 passing package tests with one skipped, 102 disposable PostgreSQL worker tests, 10 desktop and mobile browser cases, four type checks, the Workers boundary and links across 45 generated pages. Recovery after acceptance reused the receipt without another upload or post. Live grants and thumbnail display still need verification for both author types.

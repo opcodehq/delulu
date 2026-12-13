@@ -1656,9 +1656,12 @@ it.each([
 
 it.each([
   "LINKEDIN",
+  "LINKEDIN_VIDEO",
   "FARCASTER",
-])("recovers the original %s post after acceptance without another create", async (platform) => {
-  const seeded = await seed("Confirmed");
+])("recovers the original %s post after acceptance without another create", async (scenario) => {
+  const withCover = scenario === "LINKEDIN_VIDEO";
+  const platform = withCover ? "LINKEDIN" : scenario;
+  const seeded = await seed("Confirmed", withCover);
   const linkedIn = platform === "LINKEDIN";
   const fid =
     Number.parseInt(crypto.randomUUID().replaceAll("-", "").slice(0, 12), 16) +
@@ -1705,6 +1708,52 @@ it.each([
     headers: { "x-restli-id": urn },
     data: { author: profileId },
   });
+  const video = "urn:li:video:abc123";
+  const storage = "https://www.linkedin.com/dms-uploads/abc123/";
+  const status = vi.spyOn(axios, "get");
+  if (withCover) {
+    const size = 80 * 1024;
+    const videoSource = () =>
+      new Response(new Uint8Array(size), {
+        headers: {
+          "content-length": String(size),
+          "content-type": "video/mp4",
+        },
+      });
+    const imageSource = () =>
+      new Response("image", {
+        headers: { "content-length": "5", "content-type": "image/jpeg" },
+      });
+    request
+      .mockReset()
+      .mockResolvedValueOnce(videoSource())
+      .mockResolvedValueOnce(imageSource())
+      .mockResolvedValueOnce(videoSource())
+      .mockResolvedValueOnce(new Response(null, { headers: { etag: "first" } }))
+      .mockResolvedValueOnce(imageSource())
+      .mockResolvedValueOnce(new Response(null, { status: 201 }));
+    post
+      .mockResolvedValueOnce({
+        data: {
+          value: {
+            video,
+            uploadToken: "",
+            thumbnailUploadUrl: storage + "cover",
+            uploadInstructions: [
+              {
+                firstByte: 0,
+                lastByte: size - 1,
+                uploadUrl: storage + "video",
+              },
+            ],
+          },
+        },
+      })
+      .mockResolvedValueOnce({ data: {} });
+    status.mockResolvedValue({
+      data: { id: video, owner: profileId, status: "AVAILABLE" },
+    });
+  }
   try {
     const result = await interruptAcceptedPublish(seeded);
     const platformPostId = linkedIn ? urn : hash;
@@ -1719,9 +1768,30 @@ it.each([
       completions: 1,
     });
     expect(JSON.stringify(result.target)).not.toContain("private-credential");
-    expect(post).toHaveBeenCalledTimes(linkedIn ? 1 : 0);
-    expect(request).toHaveBeenCalledTimes(linkedIn ? 0 : 2);
+    if (withCover) {
+      expect(post).toHaveBeenCalledTimes(3);
+      expect(post.mock.calls[0]?.[1]).toMatchObject({
+        initializeUploadRequest: { owner: profileId, uploadThumbnail: true },
+      });
+      expect(post.mock.calls[2]?.[1]).toMatchObject({
+        author: profileId,
+        content: { media: { id: video } },
+      });
+      expect(request.mock.calls.map(([url]) => url)).toEqual([
+        "https://example.test/video.mp4",
+        "https://example.test/cover.jpg",
+        "https://example.test/video.mp4",
+        storage + "video",
+        "https://example.test/cover.jpg",
+        storage + "cover",
+      ]);
+      expect(status).toHaveBeenCalledTimes(1);
+    } else {
+      expect(post).toHaveBeenCalledTimes(linkedIn ? 1 : 0);
+      expect(request).toHaveBeenCalledTimes(linkedIn ? 0 : 2);
+    }
   } finally {
+    status.mockRestore();
     post.mockRestore();
     vi.unstubAllGlobals();
   }
