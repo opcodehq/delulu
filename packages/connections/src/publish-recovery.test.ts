@@ -512,3 +512,66 @@ it.each([
     expect(read(mixed)).toBeUndefined();
   }
 });
+
+it.each([
+  "TWITTER",
+  "THREADS",
+] as const)("resumes %s only between confirmed writes for the same target", (platform) => {
+  const target = {
+    postId: "post",
+    connectionId: "conn",
+    profileId: "creator",
+    segmentCount: 2,
+  };
+  const threadTarget = { ...target, platform };
+  const state = { threadTarget, publishedSegmentIds: ["101"] };
+  const complete = { ...state, publishedSegmentIds: ["101", "102"] };
+  const settings = { platform, values: {} };
+  for (const reason of ["expired-lease", "retryable-error"] as const) {
+    expect(canResumePublish(platform, state, reason, target)).toBe(true);
+    for (const invalid of [
+      { ...state, creatingSegment: true },
+      { ...state, threadTarget: { ...threadTarget, platform: "other" } },
+      { publishedSegmentIds: ["101"] },
+      { ...state, articleId: "555" },
+      complete,
+    ]) {
+      expect(canResumePublish(platform, invalid, reason, target)).toBe(false);
+    }
+  }
+  expect(
+    confirmedPublication(platform, settings, complete, 2, {
+      ...target,
+      username: "creator",
+    })
+  ).toMatchObject({ platformPostId: "101" });
+  for (const patch of [
+    { profileId: "other" },
+    { postId: "other" },
+    { connectionId: "other" },
+    { segmentCount: 3 },
+  ]) {
+    const other = { ...target, ...patch, username: "creator" };
+    expect(canResumePublish(platform, state, "expired-lease", other)).toBe(
+      false
+    );
+    expect(
+      confirmedPublication(
+        platform,
+        settings,
+        complete,
+        other.segmentCount,
+        other
+      )
+    ).toBeUndefined();
+  }
+  expect(
+    confirmedPublication(
+      platform,
+      settings,
+      { ...complete, creatingSegment: true },
+      2,
+      { ...target, username: "creator" }
+    )
+  ).toBeUndefined();
+});

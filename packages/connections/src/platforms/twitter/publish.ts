@@ -23,9 +23,9 @@ import {
   publishRejected,
 } from "../../errors";
 import { inspectMedia, readMediaRange } from "../../remote-media";
-import { publishSegments } from "../../segment-checkpoints";
 import { ConnectionStore } from "../../services/connection-store";
 import { ensureFreshToken } from "../../services/token-service";
+import { publishThread } from "../../thread-checkpoint";
 import type {
   PlatformPublisher,
   PostResult,
@@ -39,6 +39,7 @@ const POLL_MAX_ATTEMPTS = 30;
 const CHUNK_SIZE = 5 * 1024 * 1024; // 5MB
 
 interface TwitterProfile {
+  profileId: string;
   id: string;
   accessToken: string;
   username?: string;
@@ -104,11 +105,16 @@ const getProfile = (
     const store = yield* ConnectionStore;
     const profile =
       yield* store.getSocialProviderWithDecryptedTokens(socialProviderId);
-    if (!profile?.accessToken) {
+    if (
+      !profile?.accessToken ||
+      profile._id !== socialProviderId ||
+      profile.socialType !== "TWITTER"
+    ) {
       return yield* Effect.fail(profileNotFound(PROVIDER));
     }
     return {
       id: profile._id,
+      profileId: profile.profileId ?? "",
       accessToken: profile.accessToken,
       username: profile.username ?? undefined,
     };
@@ -367,6 +373,7 @@ const validateAndSortTweets = (
 const postTweet = (
   tweet: Tweet,
   client: Client,
+  beforeCreate: Effect.Effect<void, ConnectionError>,
   replyToTweetId?: string,
   settings?: TwitterSettings
 ): Effect.Effect<string, ConnectionError> =>
@@ -388,20 +395,16 @@ const postTweet = (
       ...(mediaIds.length > 0 && { media: { mediaIds } }),
     };
 
+    yield* beforeCreate;
     const response = yield* Effect.tryPromise({
       try: () => client.posts.create(tweetData),
       catch: (e) => fromUnknownCreate(PROVIDER, e),
     });
-    if (!response.data?.id) {
-      return yield* Effect.fail(
-        publishRejected(PROVIDER, "post creation failed")
-      );
+    if (!response?.data?.id || response.errors?.length) {
+      return yield* ambiguousPublish(PROVIDER);
     }
     return response.data.id;
   });
-
-const isSegmentId = (value: unknown): value is string =>
-  typeof value === "string" && value.length > 0;
 
 const publishTwitterThread = (
   tweets: Tweet[],
@@ -413,16 +416,19 @@ const publishTwitterThread = (
 ): Effect.Effect<PostResult, ConnectionError> =>
   Effect.gen(function* () {
     const client = new Client({ accessToken: profile.accessToken });
-    const publishedSegmentIds = yield* publishSegments({
+    const publishedSegmentIds = yield* publishThread({
       provider: PROVIDER,
       segments: tweets,
-      stored: providerState?.publishedSegmentIds,
-      isReceipt: isSegmentId,
-      persist: persistProviderState
-        ? (ids) => persistProviderState({ publishedSegmentIds: ids })
-        : undefined,
-      publish: (tweet, previous) =>
-        postTweet(tweet, client, previous.at(-1), settings),
+      state: providerState,
+      persist: persistProviderState,
+      target: {
+        platform: "TWITTER",
+        postId,
+        connectionId: profile.id,
+        profileId: profile.profileId,
+      },
+      publish: (tweet, parent, beforeCreate) =>
+        postTweet(tweet, client, beforeCreate, parent, settings),
     });
 
     const firstTweetId = publishedSegmentIds[0];
@@ -536,6 +542,17 @@ const publishContent = Effect.fn("publishTwitterContent")(function* (
   providerState?: Record<string, unknown>,
   persistProviderState?: (state: Record<string, unknown>) => Promise<void>
 ): Effect.fn.Return<PostResult, ConnectionError> {
+  if (
+    content.socialProviderId !== profile.id ||
+    (content.providerSettings &&
+      (content.providerSettings.type !== "TWITTER" ||
+        content.providerSettings.socialProviderId !== profile.id))
+  ) {
+    return yield* publishRejected(
+      PROVIDER,
+      "Invalid X settings for this account"
+    );
+  }
   const settings =
     content.providerSettings?.type === "TWITTER"
       ? content.providerSettings.settings
@@ -555,6 +572,14 @@ const publishContent = Effect.fn("publishTwitterContent")(function* (
     }
   }
   if (settings.format === "article") {
+    if (
+      providerState &&
+      Object.keys(providerState).some(
+        (key) => key !== "articleId" && key !== "articlePostId"
+      )
+    ) {
+      return yield* ambiguousPublish(PROVIDER);
+    }
     return yield* publishTwitterArticle(
       content,
       settings,

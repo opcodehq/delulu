@@ -549,15 +549,16 @@ const processProgram = (
         return;
       }
     }
-    const tikTokTarget =
-      settings?.type === "TIKTOK"
-        ? {
-            postId: row.postId,
-            connectionId: row.connectionId,
-            profileId: row.profileId,
-            privacy: settings.settings?.privacy,
-          }
-        : undefined;
+    const recoveryTarget = {
+      postId: row.postId,
+      connectionId: row.connectionId,
+      profileId: row.profileId,
+      segmentCount: group.segments.length,
+      privacy:
+        settings?.type === "TIKTOK" ? settings.settings?.privacy : undefined,
+      format:
+        settings?.type === "TWITTER" ? settings.settings?.format : undefined,
+    };
     const publishInput: SocialPublishInputType = {
       postId: String(row.postId),
       socialProviderId: String(row.connectionId),
@@ -664,7 +665,9 @@ const processProgram = (
           status: string;
           leaseExpired: boolean;
           attempts: number;
-        }>`SELECT status, updated_at < now() - interval '15 minutes' AS lease_expired, attempts FROM post_targets
+          sameProgress: boolean;
+        }>`SELECT status, updated_at < now() - interval '15 minutes' AS lease_expired, attempts,
+          provider_state=${JSON.stringify(providerState ?? {})}::jsonb AS same_progress FROM post_targets
           WHERE id = ${targetId} AND superseded_at IS NULL AND revision_id = ${row.revisionId} FOR UPDATE`;
         const target = targets[0];
         if (
@@ -674,7 +677,9 @@ const processProgram = (
         ) {
           return target?.status === "publishing" ? false : null;
         }
-        if (target.attempts !== Number(row.attempts)) {
+        // The prior attempt may have marked a dispatch since the initial
+        // read. Never claim a lease using an older prefix.
+        if (!target.sameProgress || target.attempts !== Number(row.attempts)) {
           return false;
         }
         if (
@@ -683,7 +688,7 @@ const processProgram = (
             platform,
             providerState,
             "expired-lease",
-            tikTokTarget
+            recoveryTarget
           )
         ) {
           yield* failBeforePublish(
@@ -744,7 +749,7 @@ const processProgram = (
           platform,
           states[0]?.providerState,
           "retryable-error",
-          tikTokTarget
+          recoveryTarget
         )
       ) {
         outcome = {
