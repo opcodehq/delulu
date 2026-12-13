@@ -10,6 +10,11 @@ import {
   startGoogleAds,
 } from "../../src/google-ads-consent";
 import {
+  disconnectGoogleAds,
+  listLinkedGoogleAds,
+  readLinkedGoogleAds,
+} from "../../src/google-ads-grants";
+import {
   completeGoogleAds,
   listGoogleAdsClients,
   listGoogleAdsRoots,
@@ -248,4 +253,153 @@ it("clears abandoned attempts and invalidates outstanding consent on app rotatio
     await run(acceptGoogleAdsCode(other.input, other.state, "code"))
   ).toEqual({ phase: "cancelled" });
   expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+const report = {
+  level: "campaign",
+  since: "2026-01-01",
+  until: "2026-01-31",
+} as const;
+const campaignPage = {
+  results: [
+    { customer, campaign: { id: "99" }, metrics: { costMicros: "2300000" } },
+  ],
+  nextPageToken: "remote-token",
+};
+async function link(expires = 3600) {
+  const { input, state } = await run(fixture);
+  const fetch = responses({ ...issued, expires_in: expires }, roots, profile);
+  await run(acceptGoogleAdsCode(input, state, "code"));
+  const { receipt } = await run(completeGoogleAds(input, direct));
+  fetch.mockClear();
+  return { input, receipt, fetch };
+}
+it("uses saved Google credentials, binds report cursors to the grant and query, and separates assets", async () => {
+  const { input, receipt, fetch } = await link();
+  for (const value of [roots, profile, campaignPage, roots, profile, {}]) {
+    fetch.mockResolvedValueOnce(Response.json(value));
+  }
+  const page = await run(readLinkedGoogleAds(input, receipt, report));
+  expect(page).toMatchObject({
+    rows: [{ spend: "2.300000" }],
+    account: direct,
+  });
+  expect(page.nextCursor).toBeTruthy();
+  expect(JSON.stringify(page)).not.toContain("private-");
+  expect(JSON.stringify(page)).not.toContain("remote-token");
+  await run(
+    Effect.flip(readLinkedGoogleAds(input, receipt, "assets", page.nextCursor!))
+  );
+  await run(
+    Effect.flip(
+      readLinkedGoogleAds(
+        input,
+        receipt,
+        { ...report, since: "2025-12-01" },
+        page.nextCursor!
+      )
+    )
+  );
+  expect(fetch).toHaveBeenCalledTimes(3);
+  const end = await run(
+    readLinkedGoogleAds(input, receipt, report, page.nextCursor!)
+  );
+  expect(end).toMatchObject({ rows: [], nextCursor: null });
+  expect(JSON.parse(String(fetch.mock.calls[5]?.[1]?.body))).toHaveProperty(
+    "pageToken",
+    "remote-token"
+  );
+});
+it("discards a report disconnected while the provider was responding", async () => {
+  const { input, receipt, fetch } = await link();
+  expect(
+    await run(
+      disconnectGoogleAds(input, { ...receipt, grantId: crypto.randomUUID() })
+    )
+  ).toEqual({ disconnected: false });
+  fetch
+    .mockResolvedValueOnce(Response.json(roots))
+    .mockResolvedValueOnce(Response.json(profile))
+    .mockImplementationOnce(async () => {
+      expect(await run(disconnectGoogleAds(input, receipt))).toEqual({
+        disconnected: true,
+      });
+      return Response.json(campaignPage);
+    });
+  expect(
+    await run(Effect.flip(readLinkedGoogleAds(input, receipt, report)))
+  ).toMatchObject({ reason: "denied" });
+  expect(await run(listLinkedGoogleAds(input))).toEqual({
+    accounts: [],
+    nextCursor: null,
+  });
+});
+it("prevents concurrent refresh, retains the rotated token, and clears a rejected grant", async () => {
+  const { input, receipt, fetch } = await link(25);
+  fetch
+    .mockImplementationOnce(async (_url, init) => {
+      expect(new URLSearchParams(String(init?.body)).get("refresh_token")).toBe(
+        "private-refresh"
+      );
+      expect(
+        await run(Effect.flip(readLinkedGoogleAds(input, receipt, report)))
+      ).toMatchObject({ reason: "conflict" });
+      return Response.json({
+        ...issued,
+        expires_in: 25,
+        refresh_token: "rotated",
+        access_token: "updated",
+      });
+    })
+    .mockResolvedValueOnce(Response.json(roots))
+    .mockResolvedValueOnce(Response.json(profile))
+    .mockResolvedValueOnce(Response.json({}))
+    .mockResolvedValueOnce(
+      Response.json({ error: "invalid_grant" }, { status: 400 })
+    );
+  await run(readLinkedGoogleAds(input, receipt, report));
+  expect(fetch.mock.calls[1]?.[1]?.headers).toHaveProperty(
+    "authorization",
+    "Bearer updated"
+  );
+  expect(
+    await run(Effect.flip(readLinkedGoogleAds(input, receipt, report)))
+  ).toMatchObject({ reason: "denied" });
+  expect(
+    new URLSearchParams(String(fetch.mock.calls[4]?.[1]?.body)).get(
+      "refresh_token"
+    )
+  ).toBe("rotated");
+  expect(await run(listLinkedGoogleAds(input))).toMatchObject({
+    accounts: [{ access: "expired" }],
+  });
+  await run(Effect.flip(readLinkedGoogleAds(input, receipt, report)));
+  expect(fetch).toHaveBeenCalledTimes(5);
+});
+it("blocks foreign workspaces and clears saved tokens after application rotation", async () => {
+  const { input, receipt, fetch } = await link();
+  const other = await run(fixture);
+  await run(Effect.flip(readLinkedGoogleAds(other.input, receipt, report)));
+  expect(await run(disconnectGoogleAds(other.input, receipt))).toEqual({
+    disconnected: false,
+  });
+  await run(installGoogleAdsApp(input.workspaceId, app));
+  expect(await run(listLinkedGoogleAds(input))).toMatchObject({
+    accounts: [{ access: "retired", grantId: receipt.grantId }],
+  });
+  await run(Effect.flip(readLinkedGoogleAds(input, receipt, report)));
+  expect(fetch).not.toHaveBeenCalled();
+});
+it("refuses a copied credential envelope before any account request", async () => {
+  const { input, receipt, fetch } = await link();
+  await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE google_ad_accounts SET login_customer_id='11' WHERE grant_id=${receipt.grantId}`;
+    })
+  );
+  expect(
+    await run(Effect.flip(readLinkedGoogleAds(input, receipt, report)))
+  ).toMatchObject({ reason: "invalid" });
+  expect(fetch).not.toHaveBeenCalled();
 });

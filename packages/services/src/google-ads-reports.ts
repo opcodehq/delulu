@@ -13,7 +13,7 @@ import {
   readGoogleAdsPage,
 } from "./google-ads";
 
-const reportQuery = Schema.Struct({
+export const reportQuery = Schema.Struct({
   level: Schema.Literals(["account", "campaign", "adGroup", "ad"]),
   since: AdvertisingDay,
   until: AdvertisingDay,

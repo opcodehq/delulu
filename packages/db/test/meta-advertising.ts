@@ -29,6 +29,9 @@ function advertisingTestDatabase(provider: "meta" | "google") {
         if ((yield* sql`SELECT current_schema() AS name`)[0]?.name !== schema) {
           throw new Error("Missing isolated schema");
         }
+        // Account creation writes users before workspaces. Acquire the two
+        // foreign-key target locks in the same order across both proposals.
+        yield* sql`LOCK TABLE public.users, public.workspaces IN SHARE ROW EXCLUSIVE MODE`;
         yield* executeSqlScript(
           readFileSync(
             new URL(
