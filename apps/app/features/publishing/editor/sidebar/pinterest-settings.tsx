@@ -6,6 +6,9 @@ import { Input } from "@delulu/design-system/components/ui/input";
 import { Label } from "@delulu/design-system/components/ui/label";
 import { useStore } from "@/features/publishing/store";
 
+import { PinterestDestinations } from "./pinterest-destinations";
+
+const boardPattern = /^\d{1,64}$/;
 const fields = [
   {
     key: "boardId",
@@ -44,6 +47,12 @@ export function PinterestSettingsDisplay({
     <div className="space-y-5">
       {fields.map((field) => {
         const id = `pinterest-${field.key}-${providerId}`;
+        const choose = (value: string) =>
+          update(
+            field.key === "boardId" && value !== settings.boardId
+              ? { boardId: value, boardSectionId: undefined }
+              : { [field.key]: value }
+          );
         return (
           <div className="space-y-2" key={field.key}>
             <Label htmlFor={id}>{field.label}</Label>
@@ -51,7 +60,7 @@ export function PinterestSettingsDisplay({
               aria-describedby={`${id}-description`}
               id={id}
               inputMode={field.key === "destinationLink" ? "url" : "numeric"}
-              onChange={(event) => update({ [field.key]: event.target.value })}
+              onChange={(event) => choose(event.target.value)}
               type={field.key === "destinationLink" ? "url" : "text"}
               value={settings[field.key] ?? ""}
             />
@@ -61,6 +70,23 @@ export function PinterestSettingsDisplay({
             >
               {field.description}
             </p>
+            {field.key === "boardId" && (
+              <PinterestDestinations
+                onChoose={choose}
+                providerId={providerId}
+                selected={settings.boardId}
+              />
+            )}
+            {field.key === "boardSectionId" &&
+              settings.boardId &&
+              boardPattern.test(settings.boardId) && (
+                <PinterestDestinations
+                  boardId={settings.boardId}
+                  onChoose={choose}
+                  providerId={providerId}
+                  selected={settings.boardSectionId}
+                />
+              )}
           </div>
         );
       })}

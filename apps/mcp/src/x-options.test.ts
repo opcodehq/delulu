@@ -12,6 +12,7 @@ const linkedin = { id: "connection_linkedin001", platform: "LINKEDIN" };
 
 const bluesky = { id: "connection_bluesky0001", platform: "BLUESKY" };
 const facebook = { id: "connection_facebook0001", platform: "FACEBOOK" };
+const pinterest = { id: "connection_pinterest001", platform: "PINTEREST" };
 const youtube = { id: "connection_youtube0001", platform: "YOUTUBE" };
 const skyPost = {
   uri: "at://did:plc:u5cwb2mwiv2bfq53cjufe6yn/app.bsky.feed.post/example",
@@ -32,7 +33,9 @@ const fakeApi = (targets: readonly unknown[] = [], draft: object = {}) => {
     connections: {
       blueskyPost,
       list: () =>
-        Effect.succeed({ data: [x, linkedin, facebook, bluesky, youtube] }),
+        Effect.succeed({
+          data: [x, linkedin, facebook, bluesky, youtube, pinterest],
+        }),
     },
     posts: {
       create,
@@ -479,5 +482,83 @@ it("pins the resolved Bluesky quote only on matching targets and clears it indep
     expect(create).toHaveBeenCalledOnce();
   } finally {
     await mcp.close();
+  }
+});
+
+it("binds Pinterest options to one account and never reuses a section across boards", async () => {
+  const values = {
+    boardId: "222",
+    boardSectionId: "333",
+    destinationLink: "https://example.test",
+  };
+  const { client, create, update } = fakeApi([
+    {
+      connectionId: pinterest.id,
+      groupId: "default",
+      settings: { platform: "PINTEREST", values },
+    },
+  ]);
+  const tools = await connectTools(client);
+  try {
+    const args = {
+      workspaceId,
+      content: [
+        {
+          order: 0,
+          name: "Pin",
+          text: "Markets",
+          title: "Trip",
+          media: [{ id: "media_aaaaaaaaaaaa", altText: "Fruit" }],
+        },
+      ],
+      socialProviderIds: [linkedin.id, pinterest.id],
+      pinterest: values,
+    };
+    expect(
+      (await tools.callTool({ name: "create_post", arguments: args })).isError
+    ).toBeFalsy();
+    expect(targetSettings(create.mock.calls[0]?.[0])).toEqual([
+      {
+        connectionId: linkedin.id,
+        settings: { platform: "LINKEDIN", values: { visibility: "PUBLIC" } },
+      },
+      {
+        connectionId: pinterest.id,
+        settings: { platform: "PINTEREST", values },
+      },
+    ]);
+    for (const change of [{ boardId: "999" }, { destinationLink: null }]) {
+      expect(
+        (
+          await tools.callTool({
+            name: "update_post",
+            arguments: {
+              id: "post_aaaaaaaaaaaa",
+              workspaceId,
+              pinterest: change,
+            },
+          })
+        ).isError
+      ).toBeFalsy();
+    }
+    expect(targetSettings(update.mock.calls[0]?.[0])[0]?.settings).toEqual({
+      platform: "PINTEREST",
+      values: { boardId: "999", destinationLink: values.destinationLink },
+    });
+    expect(targetSettings(update.mock.calls[1]?.[0])[0]?.settings).toEqual({
+      platform: "PINTEREST",
+      values: { boardId: "222", boardSectionId: "333" },
+    });
+    expect(
+      (
+        await tools.callTool({
+          name: "create_post",
+          arguments: { ...args, socialProviderIds: [linkedin.id] },
+        })
+      ).isError
+    ).toBe(true);
+    expect(create).toHaveBeenCalledOnce();
+  } finally {
+    await tools.close();
   }
 });

@@ -368,6 +368,34 @@ program
   );
 
 program
+  .command("pinterest-destinations <connection-id>")
+  .description("List Pinterest boards or sections in a board")
+  .option("--board <id>", "List sections in this board")
+  .option("--bookmark <cursor>", "Continue a previous page")
+  .action((connectionId: string, command) =>
+    run(async ({ client, workspaceId }) => {
+      const id = await workspaceId();
+      const data = await runEffect(
+        client.connections.pinterestDestinations({
+          params: { workspaceId: id, id: connectionId },
+          query: { boardId: command.board, bookmark: command.bookmark },
+        })
+      );
+      return {
+        status: "ok",
+        message: command.board ? "Pinterest sections" : "Pinterest boards",
+        summary: {
+          workspace: id,
+          connection: connectionId,
+          count: data.items.length,
+          bookmark: data.bookmark,
+        },
+        data,
+      };
+    })
+  );
+
+program
   .command("youtube-categories <connection-id> <country>")
   .description("List available YouTube video categories for a country")
   .action((connectionId: string, country: string) =>
@@ -1192,8 +1220,42 @@ function readBlueskyCard({
   }
   return card;
 }
+function pinterestOptions(command: {
+  pinterestBoard?: string;
+  pinterestSection?: string;
+  pinterestLink?: string;
+  clearPinterestSection?: boolean;
+  clearPinterestLink?: boolean;
+}) {
+  const {
+    pinterestBoard: boardId,
+    pinterestSection: section,
+    pinterestLink: link,
+    clearPinterestSection,
+    clearPinterestLink,
+  } = command;
+  if (
+    (clearPinterestSection && section !== undefined) ||
+    (clearPinterestLink && link !== undefined)
+  ) {
+    throw usageError("Set or clear each Pinterest field once");
+  }
+  const boardSectionId = clearPinterestSection ? null : section;
+  const destinationLink = clearPinterestLink ? null : link;
+  return boardId === undefined &&
+    boardSectionId === undefined &&
+    destinationLink === undefined
+    ? undefined
+    : { boardId, boardSectionId, destinationLink };
+}
 const withPublishingOptions = (command: Command) =>
   withVideoOptions(command)
+    .option("--pinterest-board <id>", "Publish to this Pinterest board")
+    .option(
+      "--pinterest-section <id>",
+      "Choose a section in the selected board"
+    )
+    .option("--pinterest-link <url>", "Website opened by the Pin")
     .option(
       "--bluesky-card <url>",
       "Attach a Bluesky link card to the first post"
@@ -1288,6 +1350,7 @@ withPublishingOptions(program.command("post [caption]"))
       const youtube = youtubeOptions(command);
       const reference = blueskyLink(command);
       const blueskyCard = readBlueskyCard(command);
+      const pinterest = pinterestOptions(command);
       const blueskyLanguages = command.blueskyLanguages
         ?.split(",")
         .map((tag: string) => tag.trim());
@@ -1296,6 +1359,7 @@ withPublishingOptions(program.command("post [caption]"))
         ...(youtube ? { youtube } : {}),
         ...(reference === undefined ? {} : { reference }),
         ...(blueskyCard === undefined ? {} : { blueskyCard }),
+        ...(pinterest ? { pinterest } : {}),
         ...(blueskyLanguages ? { blueskyLanguages } : {}),
         content: content ?? "",
         ...(command.story ? { story: true } : {}),
@@ -1392,6 +1456,7 @@ withPublishingOptions(program.command("post [caption]"))
         result = await submitPost(
           {
             caption: content ?? "",
+            pinterest,
             blueskyCard,
             blueskyLanguages,
             blueskyReference,
@@ -1549,6 +1614,8 @@ program
 
 withPublishingOptions(program.command("edit <post-id> [caption]"))
   .description("Edit a draft or scheduled post without publishing it")
+  .option("--clear-pinterest-section", "Remove the saved board section")
+  .option("--clear-pinterest-link", "Remove the Pin destination link")
   .option("--clear-bluesky-card", "Remove the Bluesky link card")
   .option("--clear-bluesky-reference", "Remove a quote or reply from the draft")
   .option("--file <path>", "Read replacement content from a UTF-8 file")
@@ -1567,6 +1634,7 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
       const youtube = youtubeOptions(command);
       const reference = blueskyLink(command);
       const blueskyCard = readBlueskyCard(command);
+      const pinterest = pinterestOptions(command);
       const replacement = await resolveContent({
         argument: caption,
         file: command.file,
@@ -1582,6 +1650,7 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
           ...(youtube ? { youtube } : {}),
           ...(reference === undefined ? {} : { reference }),
           ...(blueskyCard === undefined ? {} : { blueskyCard }),
+          ...(pinterest ? { pinterest } : {}),
           to: splitValues(command.to).sort(),
           media: splitValues(command.media),
           privacy: command.privacy,
@@ -1630,6 +1699,7 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
             return account;
           });
       const edit = {
+        pinterest,
         blueskyCard,
         blueskyReference: await pinBlueskyPost(
           client,

@@ -44,6 +44,7 @@ export {
   type LinkedInTarget,
   listStoredLinkedInTargets,
 } from "./platforms/linkedin/targets";
+export { pinterestDestinations } from "./platforms/pinterest/destinations";
 export type { TikTokCreatorInfo } from "./platforms/tiktok/queries";
 export { youtubeCategories } from "./platforms/youtube/categories";
 export {

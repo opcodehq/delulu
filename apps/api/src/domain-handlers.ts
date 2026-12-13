@@ -529,6 +529,22 @@ export const ConnectionsHandlers = HttpApiBuilder.group(
           });
         })
       )
+      .handle("pinterestDestinations", ({ params, query }) =>
+        Effect.gen(function* () {
+          const auth = yield* CurrentAuth;
+          const access = yield* workspaces.require({
+            workspaceId: params.workspaceId,
+            auth,
+            scope: "accounts:read",
+          });
+          return yield* connections.getPinterestDestinations({
+            workspaceId: access.workspaceId,
+            connectionId: params.id,
+            boardId: query.boardId,
+            bookmark: query.bookmark,
+          });
+        })
+      )
       .handle("youtubeCategories", ({ params, query }) =>
         Effect.gen(function* () {
           const auth = yield* CurrentAuth;

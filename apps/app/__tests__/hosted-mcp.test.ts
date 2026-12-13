@@ -7,7 +7,10 @@ const call = async (
   token: string,
   workspaceId?: string,
   signal?: AbortSignal,
-  tool = { name: "list_accounts", arguments: {} as Record<string, string> }
+  tool = {
+    name: "list_accounts",
+    arguments: {} as Record<string, string | undefined>,
+  }
 ) => {
   const response = await POST(
     new Request("https://app.test/mcp", {
@@ -116,7 +119,28 @@ it("cancels an in-flight provider request when its caller disconnects", async ()
   expect(downstream?.aborted).toBe(true);
 });
 
-it("requires accounts:read and the bound workspace for YouTube category discovery", async () => {
+it.each([
+  {
+    tool: {
+      name: "list_youtube_categories",
+      arguments: { id: "connection_channel", regionCode: "US" },
+    },
+    expected: "youtube-categories?regionCode=US",
+    payload: [{ id: "27", title: "Education" }],
+  },
+  {
+    tool: {
+      name: "list_pinterest_destinations",
+      arguments: { id: "connection_channel", boardId: "123" },
+    },
+    expected: "pinterest-destinations?boardId=123",
+    payload: { items: [{ id: "27", name: "Education" }], bookmark: null },
+  },
+] as const)("requires accounts:read and the bound workspace for $tool.name", async ({
+  tool,
+  expected,
+  payload,
+}) => {
   const downstream: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -136,13 +160,9 @@ it("requires accounts:read and the bound workspace for YouTube category discover
       downstream.push(
         request.headers.get("authorization") + " " + url.pathname + url.search
       );
-      return Response.json([{ id: "27", title: "Education" }]);
+      return Response.json(payload);
     })
   );
-  const tool = {
-    name: "list_youtube_categories",
-    arguments: { id: "connection_channel", regionCode: "US" },
-  };
   expect((await call("write", undefined, undefined, tool)).body).toContain(
     "isError"
   );
@@ -154,6 +174,7 @@ it("requires accounts:read and the bound workspace for YouTube category discover
     "Education"
   );
   expect(downstream).toEqual([
-    "Bearer read /v1/workspaces/workspace_bound/connections/connection_channel/youtube-categories?regionCode=US",
+    "Bearer read /v1/workspaces/workspace_bound/connections/connection_channel/" +
+      expected,
   ]);
 });

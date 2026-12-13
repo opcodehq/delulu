@@ -20,6 +20,8 @@ import { pinterestRules } from "./rules";
 import { preparePinterestVideo } from "./video";
 
 const PinResponse = Schema.Struct({
+  board_id: Schema.optional(Schema.NullOr(Schema.String)),
+  board_section_id: Schema.optional(Schema.NullOr(Schema.String)),
   id: Schema.String.check(Schema.isPattern(/^\d+$/)),
 });
 
@@ -70,7 +72,7 @@ const publishContent = (
     }
     const settings = parsed.data;
     // A missing or revoked board must fail rather than choose another destination.
-    yield* Effect.tryPromise({
+    const board = yield* Effect.tryPromise({
       try: () =>
         axios.get(`${API_BASE}/boards/${settings.boardId}`, {
           headers: { Authorization: `Bearer ${accessToken}` },
@@ -79,6 +81,18 @@ const publishContent = (
         }),
       catch: (error) => fromUnknownHttp(PROVIDER, error),
     });
+    if (board.data?.is_ads_only) {
+      return yield* publishRejected(
+        PROVIDER,
+        "Choose a board that accepts organic Pins."
+      );
+    }
+    if (board.data?.id !== settings.boardId) {
+      return yield* publishRejected(
+        PROVIDER,
+        "Pinterest returned a different board. Check the selected destination."
+      );
+    }
     const mediaSource =
       media.mediaType === "VIDEO"
         ? {
@@ -132,6 +146,13 @@ const publishContent = (
     const pin = yield* Schema.decodeUnknownEffect(PinResponse)(response).pipe(
       Effect.mapError(() => ambiguousPublish(PROVIDER))
     );
+    if (
+      (pin.board_id !== undefined && pin.board_id !== settings.boardId) ||
+      (pin.board_section_id !== undefined &&
+        (pin.board_section_id ?? "") !== (settings.boardSectionId ?? ""))
+    ) {
+      return yield* ambiguousPublish(PROVIDER);
+    }
     return {
       platformPostId: pin.id,
       postId: content.postId,

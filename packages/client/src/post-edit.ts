@@ -1,4 +1,5 @@
 import type { PostView, PostWrite } from "@delulu/contracts";
+import { pinterestSettingsSchema } from "@delulu/core/publishing/pinterest";
 import {
   youtubeCategoryIdPattern,
   youtubeRegionPattern,
@@ -14,6 +15,60 @@ import {
   type TwitterPostOptions,
   youtubeVisibility,
 } from "./post-write.js";
+
+export interface PinterestPostOptions {
+  readonly boardId?: string;
+  readonly boardSectionId?: string | null;
+  readonly destinationLink?: string | null;
+}
+
+export function applyPinterestOptions(
+  connections: readonly SimplePostConnection[],
+  options?: PinterestPostOptions
+): SimplePostConnection[] {
+  if (!options) {
+    return [...connections];
+  }
+  const pins = connections.filter(
+    (c) => c.platform.toUpperCase() === "PINTEREST"
+  );
+  if (pins.length !== 1) {
+    throw new Error(
+      "Select exactly one Pinterest account for these board options"
+    );
+  }
+  const pin = pins[0]!;
+  const previous =
+    pin.settings?.platform === "PINTEREST" ? pin.settings.values : {};
+  const boardId = options.boardId ?? previous.boardId;
+  const boardSectionId =
+    options.boardSectionId === undefined && boardId === previous.boardId
+      ? previous.boardSectionId
+      : options.boardSectionId;
+  const destinationLink =
+    options.destinationLink === undefined
+      ? previous.destinationLink
+      : options.destinationLink;
+  const parsed = pinterestSettingsSchema.safeParse({
+    boardId,
+    ...(boardSectionId ? { boardSectionId } : {}),
+    ...(destinationLink ? { destinationLink } : {}),
+  });
+  if (
+    !(boardId && parsed.success) ||
+    options.boardSectionId === "" ||
+    options.destinationLink === ""
+  ) {
+    throw new Error(
+      "Use a numeric Pinterest board ID, optional numeric section ID and a valid destination link"
+    );
+  }
+  return connections.map((item) =>
+    item === pin
+      ? { ...item, settings: { platform: "PINTEREST", values: parsed.data } }
+      : item
+  );
+}
 
 export interface YouTubePostOptions {
   readonly privacy?: "PUBLIC" | "PRIVATE" | "UNLISTED";
@@ -83,16 +138,32 @@ type Draft = Pick<
   typeof PostView.Type,
   "draftTargets" | "targets" | "groups" | "draftVersion"
 >;
-interface Edit {
+interface Edit extends PublishingOptions {
   connections: readonly SimplePostConnection[];
   content?: readonly SimplePostSegment[];
   scheduledAt?: string | null;
+}
+
+interface PublishingOptions {
   privacy?: string;
+  pinterest?: PinterestPostOptions;
   youtube?: YouTubePostOptions;
   blueskyCard?: BlueskyCard | null;
   blueskyReference?: BlueskyPostReference | null;
   blueskyLanguages?: readonly string[];
   x?: TwitterPostOptions;
+}
+
+export function applyPublishingOptions(
+  connections: readonly SimplePostConnection[],
+  options: PublishingOptions
+) {
+  const pins = options.pinterest
+    ? applyPinterestOptions(connections, options.pinterest)
+    : connections;
+  const twitter = applyTwitterPostOptions(pins, options.x);
+  const bluesky = applyBlueskyOptions(twitter, options);
+  return applyYouTubeOptions(bluesky, options.youtube, options.privacy);
 }
 
 /** Settings-only edits retain the original groups, per-target schedule and draft version. */
@@ -185,13 +256,8 @@ export function makePostEdit(
       return { id, platform, settings };
     }
   );
-  const configured = applyYouTubeOptions(
-    applyBlueskyOptions(applyTwitterPostOptions(connections, edit.x), edit),
-    edit.youtube,
-    edit.privacy
-  );
   return makePostGraphWrite({
-    connections: configured,
+    connections: applyPublishingOptions(connections, edit),
     privacy: edit.privacy,
     source: "api",
     intent: edit.scheduledAt ? "schedule" : "draft",

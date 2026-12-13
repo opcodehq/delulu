@@ -457,6 +457,31 @@ export const ConnectionsGroup = HttpApiGroup.make("connections")
       }),
       error: [...domainErrors, ProviderUnavailableErrorResponse],
     }),
+    HttpApiEndpoint.get(
+      "pinterestDestinations",
+      "/:id/pinterest-destinations",
+      {
+        params: ResourcePath,
+        query: {
+          boardId: Schema.optional(
+            Schema.String.check(Schema.isPattern(/^\d{1,64}$/))
+          ),
+          bookmark: Schema.optional(
+            Schema.NonEmptyString.check(Schema.isMaxLength(4096))
+          ),
+        },
+        success: Schema.Struct({
+          items: Schema.Array(
+            Schema.Struct({
+              id: Schema.NonEmptyString,
+              name: Schema.NonEmptyString,
+            })
+          ),
+          bookmark: Schema.NullOr(Schema.String),
+        }),
+        error: [...domainErrors, ProviderUnavailableErrorResponse],
+      }
+    ),
     HttpApiEndpoint.get("youtubeCategories", "/:id/youtube-categories", {
       params: ResourcePath,
       query: {

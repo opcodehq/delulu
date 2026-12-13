@@ -1577,3 +1577,95 @@ it("pins the matching public Bluesky post and root without sending workspace cre
     fetcher.mockRestore();
   }
 });
+
+it("paginates Pinterest boards and sections only for an active workspace connection", async () => {
+  const token = "test-token:boards_" + crypto.randomUUID();
+  const owner = (await (await get("/v1/me", token)).json()) as {
+    personalWorkspace: { id: WorkspaceId };
+  };
+  const workspaceId = owner.personalWorkspace.id;
+  const id = await Effect.runPromise(
+    Effect.gen(function* () {
+      const service = yield* ConnectionsService;
+      yield* service.upsertFromOAuth(workspaceId, {
+        socialType: "PINTEREST",
+        profileId: crypto.randomUUID(),
+        accessToken: "fixture-access",
+        refreshToken: "fixture-refresh",
+        expiresIn: Date.now() + 86_400_000,
+      });
+      return (yield* service.list(workspaceId, 10, 0)).data[0]!.id;
+    }).pipe(Effect.provide(base))
+  );
+  const path = "/v1/workspaces/" + workspaceId + "/connections/" + id;
+  const url = path + "/pinterest-destinations";
+  const board = { id: "123", name: "Summer" };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      Response.json({
+        items: [
+          { ...board, owner: { username: "private" } },
+          { id: "555", name: "Promotions", is_ads_only: true },
+        ],
+        bookmark: "a+/=",
+      })
+    )
+    .mockResolvedValueOnce(Response.json({ items: [], bookmark: null }))
+    .mockResolvedValueOnce(
+      Response.json({ items: [{ id: "789", name: "Travel" }] })
+    )
+    .mockResolvedValueOnce(Response.json({ items: [board, board] }))
+    .mockResolvedValueOnce(Response.json({ items: [], bookmark: "again" }))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockRejectedValue(new Error("unexpected request"));
+  try {
+    expect((await get(url)).status).toBe(401);
+    expect((await get(url + "?boardId=bad", token)).status).toBe(400);
+    expect([403, 404]).toContain(
+      (await get(url, "test-token:other_" + crypto.randomUUID())).status
+    );
+    expect(fetcher).not.toHaveBeenCalled();
+    const boards = await get(url, token);
+    expect(boards.status).toBe(200);
+    expect(await boards.json()).toEqual({ items: [board], bookmark: "a+/=" });
+    expect(
+      await (await get(url + "?bookmark=a%2B%2F%3D", token)).json()
+    ).toEqual({ items: [], bookmark: null });
+    expect(await (await get(url + "?boardId=123", token)).json()).toEqual({
+      items: [{ id: "789", name: "Travel" }],
+      bookmark: null,
+    });
+    const [endpoint, init] = fetcher.mock.calls[0]!;
+    expect(String(endpoint)).toBe(
+      "https://api.pinterest.com/v5/boards?page_size=50"
+    );
+    expect(init?.redirect).toBe("error");
+    expect(new Headers(init?.headers).get("authorization")).toBe(
+      "Bearer fixture-access"
+    );
+    expect(
+      new URL(String(fetcher.mock.calls[1]![0])).searchParams.get("bookmark")
+    ).toBe("a+/=");
+    expect(String(fetcher.mock.calls[2]![0])).toBe(
+      "https://api.pinterest.com/v5/boards/123/sections?page_size=50"
+    );
+    expect((await get(url, token)).status).toBe(503);
+    expect((await get(url + "?bookmark=again", token)).status).toBe(503);
+    expect((await get(url, token)).status).toBe(503);
+    expect(
+      (
+        await handler(
+          new Request(ISSUER + path, {
+            method: "DELETE",
+            headers: { authorization: "Bearer " + token },
+          })
+        )
+      ).status
+    ).toBe(200);
+    expect((await get(url, token)).status).toBe(404);
+    expect(fetcher).toHaveBeenCalledTimes(6);
+  } finally {
+    fetcher.mockRestore();
+  }
+});

@@ -2,6 +2,17 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { type ClientSource, resolveClient } from "../tool-client.ts";
 
+const pinterest = z
+  .object({
+    boardId: z.string().optional(),
+    boardSectionId: z.string().nullable().optional(),
+    destinationLink: z.string().nullable().optional(),
+  })
+  .strict()
+  .optional()
+  .describe(
+    "One Pinterest target. Use list_pinterest_destinations for IDs. Changing boards clears the old section. Null removes a section or link."
+  );
 const youtube = z
   .object({
     privacy: z.enum(["PUBLIC", "PRIVATE", "UNLISTED"]).optional(),
@@ -180,6 +191,7 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
         .describe(
           "Story only on Facebook Pages or Instagram. Use one image or video with empty text. Facebook Stories are public."
         ),
+      pinterest,
       youtube,
       blueskyCard,
       blueskyReference,
@@ -216,6 +228,7 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
         .optional()
         .describe("Updated schedule time (Unix timestamp)"),
       workspaceId: z.string().optional().describe("Workspace ID"),
+      pinterest,
       youtube,
       blueskyCard,
       blueskyReference,

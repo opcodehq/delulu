@@ -437,3 +437,43 @@ it("refreshes under the connection lock before a scheduled Pin reads the board",
     expect.objectContaining({ headers: { Authorization: "Bearer fresh" } })
   );
 });
+
+it.each([
+  content,
+  pinVideo,
+])("rejects a different board before any upload or Pin creation", async (make) => {
+  vi.spyOn(axios, "get").mockResolvedValue({ data: { id: "999" } });
+  const post = vi
+    .spyOn(axios, "post")
+    .mockResolvedValue({ data: { id: "555" } });
+  await expect(videoRun({}, vi.fn(), make())).rejects.toMatchObject({
+    code: "PUBLISH_REJECTED",
+  });
+  expect(post).not.toHaveBeenCalled();
+});
+
+it.each([
+  { board_id: "999" },
+  { board_section_id: "999" },
+])("requires reconciliation on a conflicting Pin receipt %j", async (change) => {
+  vi.spyOn(axios, "get").mockResolvedValue({ data: { id: "222" } });
+  const post = vi
+    .spyOn(axios, "post")
+    .mockResolvedValue({ data: { id: "555", ...change } });
+  await expect(publish()).rejects.toMatchObject({
+    code: "AMBIGUOUS_PUBLISH",
+    retryable: false,
+  });
+  expect(post).toHaveBeenCalledOnce();
+});
+
+it("rejects an ad-only board even when its ID was entered manually", async () => {
+  vi.spyOn(axios, "get").mockResolvedValue({
+    data: { id: "222", is_ads_only: true },
+  });
+  const post = vi
+    .spyOn(axios, "post")
+    .mockResolvedValue({ data: { id: "555" } });
+  await expect(publish()).rejects.toMatchObject({ code: "PUBLISH_REJECTED" });
+  expect(post).not.toHaveBeenCalled();
+});
