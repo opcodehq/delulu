@@ -1,5 +1,5 @@
 import { UnauthorizedError } from "@delulu/contracts";
-import { MemberId, makeId, WorkspaceId } from "@delulu/core";
+import { ConnectionId, MemberId, makeId, WorkspaceId } from "@delulu/core";
 import { makePostgresTypes } from "@delulu/db/postgres-types";
 import {
   SORTED_TEST_PRODUCT_ID,
@@ -18,6 +18,7 @@ import { SqlClient } from "effect/sql";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { buildWebHandler } from "../src/app";
 import { makeBaseLayer } from "../src/base-layer";
+import { verifyReviewedPost } from "./installed-sdk";
 import { verifyPythonAccess } from "./python-sdk";
 
 const ISSUER = "http://localhost:8787";
@@ -166,7 +167,7 @@ const seedPublishingConnection = (workspaceId: string) =>
       const sql = yield* SqlClient.SqlClient;
       yield* sql`INSERT INTO connections
         (id, workspace_id, platform, profile_id, access_token, cipher_version)
-        VALUES (${`connection_${crypto.randomUUID()}`}, ${workspaceId},
+        VALUES (${makeId(ConnectionId)}, ${workspaceId},
           'THREADS', ${`profile_${crypto.randomUUID()}`}, 'opaque', 'v1')`;
     }).pipe(Effect.provide(TestPg))
   );
@@ -1322,7 +1323,7 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
 });
 
 describe("account API request admission", () => {
-  it("limits workspace discovery to the credential binding", async () => {
+  async function paidWorkspace() {
     const session = `test-token:bound_${crypto.randomUUID()}`;
     const { user } = (await (await get("/v1/me", session)).json()) as {
       user: { id: string };
@@ -1337,6 +1338,39 @@ VALUES(${crypto.randomUUID()},${user.id},'ECHO','active',${crypto.randomUUID()},
         yield* sql`INSERT INTO workspace_members(id,workspace_id,user_id,role) VALUES(${makeId(MemberId)},${workspaceId},${user.id},'owner')`;
       }).pipe(Effect.provide(TestPg))
     );
+    return { workspaceId, session };
+  }
+
+  if (process.env.DELULU_TEST_JS_SDK) {
+    it("schedules a reviewed post through the installed JavaScript SDK", async () => {
+      const { workspaceId, session } = await paidWorkspace();
+      await seedPublishingConnection(workspaceId);
+      const issue = async (role: string, scopes: string[]) => {
+        const created = await postJson(
+          `/v1/workspaces/${workspaceId}/api-keys`,
+          { name: "SDK " + role, role, scopes },
+          session
+        );
+        expect(created.status).toBe(200);
+        return ((await created.json()) as { token: string }).token;
+      };
+      const author = await issue("owner", [
+        "accounts:read",
+        "posts:write",
+        "posts:read",
+      ]);
+      const reviewer = await issue("approver", [
+        "reviews:read",
+        "reviews:write",
+        "posts:read",
+      ]);
+      expect(
+        await verifyReviewedPost(get, postJson, workspaceId, author, reviewer)
+      ).toMatchObject({ status: "scheduled", postId: expect.any(String) });
+    });
+  }
+  it("limits workspace discovery to the credential binding", async () => {
+    const { workspaceId, session } = await paidWorkspace();
     expect(
       await (await get("/v1/me/workspaces", session)).json()
     ).toMatchObject({ total: 2 });

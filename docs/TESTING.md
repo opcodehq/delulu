@@ -86,6 +86,15 @@ and a local-only `ENCRYPTION_SECRET`. See `apps/api/ENVIRONMENTS.md` for API con
 If Docker/Postgres is unavailable, report that limitation; fixture tests are not
 a replacement for this layer.
 
+### JavaScript SDK
+
+Run `pnpm --filter @delulu/sdk test:package` for the offline package check.
+With a migrated disposable database, add `--api` to schedule a synthetic Threads
+post through the installed SDK and local HTTP handlers. The author and reviewer
+run in separate Node processes with distinct workspace keys. The check covers
+identical replay, a changed submission, a denied approval, a stale revision and
+the approved schedule. It leaves the worker stopped and makes no provider calls.
+
 ### Python SDK
 
 With Python 3.11+, pip, setuptools 68+ and wheel installed, run
