@@ -366,3 +366,11 @@ The server orders keywords before hashing the draft. The saved revision binds th
 Recovery, approval and activation verify the [group](https://developers.google.com/google-ads/api/fields/v26/ad_group), [criteria](https://developers.google.com/google-ads/api/fields/v26/ad_group_criterion) and [ad](https://developers.google.com/google-ads/api/fields/v26/ad_group_ad) under the saved campaign. Checks reject extra or missing children, unexpected pagination, bid changes, changed copy, URL overrides and changed targeting. Operators can still request a pause after drift. The verification fixtures use mock provider responses. Test-account acceptance must confirm live query compatibility, returned field defaults, provider normalization of copy and URLs, and policy review before enabling production writes.
 
 Local checks passed 720 unit tests, 345 integration tests and 258 browser cases with eight existing skips. All 16 Google Ads browser cases passed. The Next production build passed using self-host example values with local workerd loopback warnings. Contract, client, service, app and API type checks passed alongside Biome, SDK generation and the connection boundary check.
+
+### Video covers and interrupted CLI submissions · local verification
+
+The CLI and MCP can set, replace and clear a video cover. The compiled CLI fixture exercised a TikTok frame paired with a YouTube thumbnail, validated same-workspace media and checked that selecting frame zero removed the previous image. Caption-only edits retain the selection.
+
+An interrupted response after a post write exposed two sources of retry conflicts. The CLI now derives the default group ID from the workspace and submission key and records completed local upload IDs in the existing operation journal. The fixture truncated the first response after receiving the request and verified an identical second request with no further uploads. A separate concurrency check verifies that competing uploads for the same attachment converge on one ID. Concurrent attempts can still transfer bytes twice before the first ID is recorded. Recovery of local uploads depends on retaining the journal entry.
+
+The disposable PostgreSQL post revision suite passed 21 tests, including concurrent identical submissions with one enqueue. Hosting, provider acceptance and migration history remain separate release checks.

@@ -1,70 +1,88 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, it } from "vitest";
 import { withCliApi } from "./cli-fixture.js";
 
 const coverKey = /:cover$/;
 
-it("binds frame and image selections to replay and edits the draft without changing its other media fields", async () => {
-  const video = "media_aaaaaaaaaaaa";
-  const image = "media_bbbbbbbbbbbb";
-  const pending = "media_cccccccccccc";
-  const instagram = "connection_aaaaaaaaaaaa";
-  const youtube = "connection_bbbbbbbbbbbb";
-  const tiktok = "connection_cccccccccccc";
-  const imports: unknown[] = [];
-  const accounts = [
-    { id: tiktok, platform: "TIKTOK" },
-    { id: instagram, platform: "INSTAGRAM" },
-    { id: youtube, platform: "YOUTUBE" },
-  ].map((row) => ({
-    ...row,
-    profileId: row.id,
-    username: null,
-    displayName: null,
-    profileImage: null,
-    expiresAt: null,
-  }));
-  const root = "/v1/workspaces/ws/";
-  const createdAt = "2031-01-01T00:00:00Z";
-  const post = {
-    id: "post_aaaaaaaaaaaa",
-    workspaceId: "ws",
-    status: "draft",
-    createdAt,
-    updatedAt: createdAt,
-    source: "api",
-    externalSubmissionId: null,
-    draftVersion: 3,
-    groups: [
-      {
-        id: "video",
-        isDefault: true,
-        segments: [
-          {
-            text: "Film",
-            title: "My title",
-            media: [{ id: video, thumbnailMediaId: image, altText: "Sun" }],
-          },
-        ],
-      },
-    ],
-    targets: [],
-    draftTargets: [
-      {
-        connectionId: instagram,
-        groupId: "video",
-        scheduledAt: null,
-        settings: {
-          platform: "INSTAGRAM",
-          values: {
-            shareToFeed: true,
-            shareToStory: false,
-            trialReels: false,
-            graduationStrategy: "MANUAL",
-          },
+const video = "media_aaaaaaaaaaaa";
+const image = "media_bbbbbbbbbbbb";
+const pending = "media_cccccccccccc";
+const instagram = "connection_aaaaaaaaaaaa";
+const youtube = "connection_bbbbbbbbbbbb";
+const tiktok = "connection_cccccccccccc";
+
+const accounts = [
+  { id: tiktok, platform: "TIKTOK" },
+  { id: instagram, platform: "INSTAGRAM" },
+  { id: youtube, platform: "YOUTUBE" },
+].map((row) => ({
+  ...row,
+  profileId: row.id,
+  username: null,
+  displayName: null,
+  profileImage: null,
+  expiresAt: null,
+}));
+const root = "/v1/workspaces/ws/";
+const createdAt = "2031-01-01T00:00:00Z";
+const post = {
+  id: "post_aaaaaaaaaaaa",
+  workspaceId: "ws",
+  status: "draft",
+  createdAt,
+  updatedAt: createdAt,
+  source: "api",
+  externalSubmissionId: null,
+  draftVersion: 3,
+  groups: [
+    {
+      id: "video",
+      isDefault: true,
+      segments: [
+        {
+          text: "Film",
+          title: "My title",
+          media: [{ id: video, thumbnailMediaId: image, altText: "Sun" }],
+        },
+      ],
+    },
+  ],
+  targets: [],
+  draftTargets: [
+    {
+      connectionId: instagram,
+      groupId: "video",
+      scheduledAt: null,
+      settings: {
+        platform: "INSTAGRAM",
+        values: {
+          shareToFeed: true,
+          shareToStory: false,
+          trialReels: false,
+          graduationStrategy: "MANUAL",
         },
       },
-    ],
-  };
+    },
+  ],
+};
+const mediaView = (id: string) => ({
+  id,
+  mediaType: id === video ? "video" : "image",
+  url: "https://example.test/" + id,
+  bucketKey: id,
+  mimeType: null,
+  sizeBytes: "200",
+  width: null,
+  height: null,
+  durationSeconds: id === video ? 3 : null,
+  thumbnails: [],
+  altText: null,
+  status: id === pending ? "pending" : "ready",
+  createdAt,
+});
+it("binds frame and image selections to replay and edits the draft without changing its other media fields", async () => {
+  const imports: unknown[] = [];
   const writes: {
     groups: { segments: { media: unknown[] }[] }[];
     externalSubmissionId: string;
@@ -97,23 +115,7 @@ it("binds frame and image selections to replay and edits the draft without chang
         }
         const id = request.method === "POST" ? image : path.split("/").at(-1)!;
         reads.push(id);
-        response.end(
-          JSON.stringify({
-            id,
-            mediaType: id === video ? "video" : "image",
-            url: "https://example.test/" + id,
-            bucketKey: id,
-            mimeType: null,
-            sizeBytes: "200",
-            width: null,
-            height: null,
-            durationSeconds: id === video ? 3 : null,
-            thumbnails: [],
-            altText: null,
-            status: id === pending ? "pending" : "ready",
-            createdAt,
-          })
-        );
+        response.end(JSON.stringify(mediaView(id)));
       } else if (
         request.method === "GET" &&
         path === root + "posts/" + post.id
@@ -199,5 +201,88 @@ it("binds frame and image selections to replay and edits the draft without chang
       expect(writes).toHaveLength(6);
     },
     ([command]) => (command === "post" ? "Film" : "")
+  );
+}, 20_000);
+
+it("retries a lost post acknowledgment without reuploading the video or its cover", async () => {
+  const uploads: string[] = [];
+  const writes: unknown[] = [];
+  await withCliApi(
+    async (request, response) => {
+      response.setHeader("content-type", "application/json");
+      const path = request.url!.split("?")[0];
+      let body = "";
+      for await (const chunk of request) {
+        body += chunk;
+      }
+      if (path === root + "connections") {
+        response.end(
+          JSON.stringify({
+            data: accounts,
+            total: accounts.length,
+            limit: 100,
+            offset: 0,
+          })
+        );
+      } else if (path === root + "media/uploads") {
+        const [{ filename }] = JSON.parse(body);
+        uploads.push(filename);
+        const mediaId = filename === "film.mp4" ? video : image;
+        response.end(
+          JSON.stringify([
+            {
+              mediaId,
+              bucketKey: mediaId,
+              uploadUrl: "http://" + request.headers.host + "/put",
+            },
+          ])
+        );
+      } else if (path === "/put") {
+        response.end();
+      } else if (path === root + "media/complete") {
+        response.end(JSON.stringify([mediaView(JSON.parse(body)[0].mediaId)]));
+      } else if (
+        path === root + "media/" + video ||
+        path === root + "media/" + image
+      ) {
+        response.end(JSON.stringify(mediaView(path.split("/").at(-1)!)));
+      } else if (path === root + "posts" && request.method === "POST") {
+        writes.push(JSON.parse(body));
+        response.end(writes.length === 1 ? "{" : JSON.stringify(post));
+      } else if (path === root + "posts/" + post.id) {
+        response.end(JSON.stringify(post));
+      } else {
+        response.writeHead(404).end();
+      }
+    },
+    async (run, home) => {
+      const file = join(home, "film.mp4");
+      const cover = join(home, "cover.jpg");
+      await writeFile(file, "video");
+      await writeFile(cover, "cover");
+      const args = [
+        "post",
+        "--draft",
+        "--to",
+        instagram,
+        "--media",
+        file,
+        "--cover-image",
+        cover,
+      ];
+      await expect(run(...args)).rejects.toThrow();
+      expect(writes).toHaveLength(1);
+      await run(...args);
+      expect(writes).toEqual([writes[0], writes[0]]);
+      expect(uploads).toEqual(["film.mp4", "cover.jpg"]);
+      await run(...args, "--new");
+      expect(uploads).toEqual([
+        "film.mp4",
+        "cover.jpg",
+        "film.mp4",
+        "cover.jpg",
+      ]);
+    },
+    () => "Film"
   );
 }, 20_000);

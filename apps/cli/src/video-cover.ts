@@ -1,4 +1,5 @@
 import { type ApiClient, runEffect, videoCoverIssue } from "@delulu/client";
+import type { PreparedOperation } from "./operation-journal.js";
 import { usageError } from "./runtime.js";
 import { addMedia } from "./upload.js";
 
@@ -73,7 +74,7 @@ export async function prepareVideoCover(
   workspaceId: string,
   id: string,
   cover: Cover,
-  operationKey: string
+  operation: PreparedOperation
 ) {
   if (cover.clear) {
     return { id, clearCover: true };
@@ -106,7 +107,8 @@ export async function prepareVideoCover(
         client,
         workspaceId,
         source: cover.image,
-        idempotencyKey: operationKey + ":cover",
+        operation,
+        slot: "cover",
       })
     : undefined;
   if (thumbnailMediaId) {

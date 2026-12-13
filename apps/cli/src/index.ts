@@ -32,6 +32,7 @@ import {
   completeOperation,
   findOperation,
   prepareOperation,
+  submissionGroupId,
 } from "./operation-journal.js";
 import { formatError, resolveOutputMode } from "./output.js";
 import {
@@ -1124,7 +1125,7 @@ program
         workspaceId: id,
         source,
         altText: command.alt,
-        idempotencyKey: operation.idempotencyKey,
+        operation,
       });
       await completeOperation(operation.operationId, mediaId);
       const media = await runEffect(
@@ -1482,7 +1483,8 @@ withPublishingOptions(program.command("post [caption]"))
                 workspaceId: id,
                 source,
                 altText,
-                idempotencyKey: `${operation.idempotencyKey}:media:${mediaIndex++}`,
+                operation,
+                slot: `media:${mediaIndex++}`,
               });
               if (!(command.trialReel || command.story)) {
                 return { id: mediaId, mediaType: "UNKNOWN" };
@@ -1500,7 +1502,7 @@ withPublishingOptions(program.command("post [caption]"))
                       id,
                       input.mediaIds[0]!,
                       cover,
-                      operation.idempotencyKey
+                      operation
                     ),
                   ]
                 : undefined;
@@ -1508,6 +1510,10 @@ withPublishingOptions(program.command("post [caption]"))
                 client.posts.create({
                   params: { workspaceId: id },
                   payload: makeSimplePostWrite({
+                    defaultGroupId: submissionGroupId(
+                      id,
+                      operation.idempotencyKey
+                    ),
                     caption: input.caption,
                     connections: input.connections,
                     media,
@@ -1759,7 +1765,8 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
                   workspaceId: id,
                   source,
                   altText: command.alt,
-                  idempotencyKey: `${operation.idempotencyKey}:media:${index}`,
+                  operation,
+                  slot: `media:${index}`,
                 }),
               }))
             )
@@ -1771,7 +1778,7 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
                 id,
                 media[0]!.id,
                 cover,
-                operation.idempotencyKey
+                operation
               ),
             ]
           : media;

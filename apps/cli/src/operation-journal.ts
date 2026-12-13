@@ -10,10 +10,13 @@ interface OperationRecord {
   readonly idempotencyKey: string;
   readonly operationId: string;
   readonly resourceId?: string;
+  readonly uploads?: Readonly<Record<string, string>>;
   readonly createdAt: number;
 }
 
-type PreparedOperation = OperationRecord & { readonly replayed: boolean };
+export type PreparedOperation = OperationRecord & {
+  readonly replayed: boolean;
+};
 
 const MAX_RECORDS = 100;
 const REPLAY_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -161,3 +164,45 @@ export const completeOperation = async (
     value: undefined,
   }));
 };
+
+// The server fingerprints the whole post, including the group and attachment IDs.
+// Derive the group from the submission key even when retrying from a fresh journal.
+export function submissionGroupId(workspaceId: string, key: string) {
+  const digest = createHash("sha256")
+    .update(JSON.stringify([workspaceId, key]))
+    .digest("base64url");
+  return "post_group_" + digest.slice(0, 12);
+}
+
+export async function prepareLocalUpload(
+  operation: PreparedOperation,
+  slot: string,
+  upload: () => Promise<string>
+) {
+  const saved = operation.uploads?.[slot];
+  if (saved) {
+    return saved;
+  }
+  const mediaId = await upload();
+  // Never hold the journal lock across a network call. Concurrent retries
+  // must all send the first completed ID for this attachment.
+  return updateJournal(async (records) => {
+    const current = records.find(
+      (record) => record.operationId === operation.operationId
+    );
+    if (!current) {
+      throw new Error(
+        "Operation expired while uploading media. Check the post before starting a new submission."
+      );
+    }
+    const value = current.uploads?.[slot] ?? mediaId;
+    return {
+      records: records.map((record) =>
+        record === current
+          ? { ...record, uploads: { ...record.uploads, [slot]: value } }
+          : record
+      ),
+      value,
+    };
+  });
+}

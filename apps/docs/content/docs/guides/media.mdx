@@ -30,7 +30,17 @@ delulu post "Watch this" \
   --draft
 ```
 
-Repeat `--media` for multiple items. The post command prepares all media and creates the post atomically with one operation journal entry.
+Repeat `--media` for multiple items. The CLI prepares the media before submitting the post.
+
+If the connection drops while submitting a post, repeat the same command on
+the same machine. While the operation remains in the local journal, the CLI
+reuses completed local uploads, including the cover, and the same submission
+key. The journal keeps up to 100 operations for up to 24 hours. Check the
+workspace before starting over if the record has expired.
+
+Use `--new` only for a distinct submission, including when you replace a file
+at the same path. If you supplied an explicit idempotency key, choose a new
+key for that submission too.
 
 ## Choose a video cover
 
