@@ -1,6 +1,11 @@
 import {
+  type MetaAdPage,
+  type MetaAdSetPage,
+  type MetaBudgetAudit,
+  type MetaBudgetReview,
   MetaCampaignDraft,
   type MetaCampaignHistory,
+  type MetaCampaignPage,
   type MetaCampaignPreview,
   type MetaCampaignState,
   MetaConsentApi,
@@ -26,12 +31,17 @@ import { runEffect } from "./effect.js";
 const dialog = /^\/v[0-9]+\.[0-9]+\/dialog\/oauth$/;
 export const decodeMetaCampaignDraft =
   Schema.decodeUnknownSync(MetaCampaignDraft);
+export type MetaBudgetHistory = typeof MetaBudgetAudit.Type;
+export type BudgetReview = typeof MetaBudgetReview.Type;
 export type MetaHistory = typeof MetaCampaignHistory.Type;
 export type MetaPreview = typeof MetaCampaignPreview.Type;
 export type MetaDelivery = typeof MetaCampaignState.Type;
 export type MetaSelection = typeof MetaReceipt.Type;
 export type MetaAccountsPage = typeof MetaPage.Type;
 export type LinkedMetaPage = typeof MetaLinkedPage.Type;
+export type MetaAdInventory = typeof MetaAdPage.Type;
+export type MetaCampaignInventory = typeof MetaCampaignPage.Type;
+export type MetaAdSetInventory = typeof MetaAdSetPage.Type;
 export type MetaCreativeLibrary = typeof MetaCreativePage.Type;
 export type MetaAdReport = typeof MetaReportPage.Type;
 export type MetaAuthorization = typeof MetaStatus.Type;

@@ -257,20 +257,12 @@ export function ContentModule({
         thumbnailTimestamp?: number;
       }
     ) => {
-      const isCustomImage = !!thumbnail.thumbnailMediaId;
-      const thumbnailFields = isCustomImage
-        ? {
-            thumbnailBucketUrl: thumbnail.thumbnailBucketUrl,
-            thumbnailBucketKey: thumbnail.thumbnailBucketKey,
-            thumbnailMediaId: thumbnail.thumbnailMediaId,
-            thumbnailTimestamp: undefined,
-          }
-        : {
-            thumbnailBucketUrl: undefined,
-            thumbnailBucketKey: undefined,
-            thumbnailMediaId: undefined,
-            thumbnailTimestamp: thumbnail.thumbnailTimestamp,
-          };
+      const thumbnailFields = {
+        thumbnailBucketUrl: thumbnail.thumbnailBucketUrl,
+        thumbnailBucketKey: thumbnail.thumbnailBucketKey,
+        thumbnailMediaId: thumbnail.thumbnailMediaId,
+        thumbnailTimestamp: thumbnail.thumbnailTimestamp,
+      };
 
       const applyThumbnail = <T extends { mediaType: string }>(media: T[]) =>
         media.map((m) =>

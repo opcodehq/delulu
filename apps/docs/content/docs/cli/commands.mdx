@@ -34,13 +34,14 @@ delulu
 Authorize with device login.
 
 ```bash
-delulu login [--client-id <id>] [--issuer <url>] [--loopback]
+delulu login [--client-id <id>] [--issuer <url>] [--loopback] [--webhooks-only read|replay]
 ```
 
 | Option | Effect |
 | --- | --- |
 | `--client-id <id>` | Override the OAuth public client ID. Default: `delulu-cli`. |
 | `--issuer <url>` | Override the authorization issuer. |
+| `--webhooks-only <access>` | Request just `webhooks:read` with `read`, or both `webhooks:read` and `webhooks:write` with `replay`. A successful login replaces the saved CLI credentials. |
 | `--loopback` | Use authorization code with PKCE and `127.0.0.1:32123` instead of device login. |
 
 ## `delulu logout`
@@ -66,7 +67,7 @@ delulu workspace use <selector>
 
 ## `delulu accounts`
 
-List up to 100 connected social accounts.
+List all connected social accounts in the workspace. The CLI reads successive pages and checks every account when resolving a platform or username. Use a canonical selector when several accounts match.
 
 ```bash
 delulu accounts [--full]
@@ -115,6 +116,29 @@ delulu subscribe \
 
 Currency defaults to `USD`.
 
+## `delulu webhooks`
+
+For an enrolled workspace, sign in with `delulu login --webhooks-only read`.
+Default login omits webhook scopes. Use the event ID from the first command
+to inspect its attempts. Both commands support `--cursor` with the returned
+`nextCursor`. Use `analytics.completed` for refresh notifications.
+
+```bash
+delulu --json --workspace WORKSPACE_ID webhooks events post.completed
+delulu --json --workspace WORKSPACE_ID webhooks attempts post.completed EVENT_ID
+```
+
+To replay, an admin or owner can sign in with `delulu login --webhooks-only replay`.
+Check the full history for later successes at the same endpoint. Fix the receiver
+before confirming a failed attempt with its original ID.
+
+```bash
+delulu --workspace WORKSPACE_ID webhooks replay post.completed EVENT_ID ATTEMPT_ID --yes
+```
+
+Check `attempts` again after acceptance or an interrupted response.
+Receivers should [deduplicate by event ID](/getting-started/webhooks/).
+
 ## `delulu insights`
 
 Read [connection insights](/api-reference/#connection-insights) with `stats:read`. Use a Facebook Page, Google Business Profile, Instagram, LinkedIn, Pinterest, Threads, TikTok, X or YouTube connection ID from `delulu accounts`. Set `--days` to 1 through 90 completed days. The default is 30.
@@ -148,6 +172,16 @@ delulu upload <source> \
 ```
 
 An existing media ID is not uploaded again when passed to `post` or `edit`.
+The CLI reports `MEDIA_NOT_READY` when it cannot confirm a ready record.
+
+After a successful local file transfer, the CLI saves the media ID before
+asking the API to complete the upload. If the completion response is lost,
+repeat the same command from the same CLI profile within 24 hours. A retained
+journal entry lets the CLI complete that ID without transferring the file
+again. This applies to post attachments and cover images too. A failed or
+interrupted transfer before the checkpoint can require another upload.
+Use `--new` for an intentional new operation, including a replacement file
+at the same path.
 
 ## `delulu post`
 
@@ -158,6 +192,7 @@ delulu post [caption] \
   --to <account> [--to <account> ...] \
   [--file <path>] \
   [--media <source> ...] \
+  [--cover-frame <seconds>] [--cover-image <source>] \
   [--alt <text>] \
   [--draft | --now | --at <timestamp>] \
   [--privacy <status>] \
@@ -167,6 +202,11 @@ delulu post [caption] \
 ```
 
 Content accepts exactly one source: positional caption, `--file`, or stdin. At least one target is required. Intent defaults to draft. Publish wait defaults to 360 seconds.
+
+For a single video, use `--cover-frame` for TikTok, Instagram Reels or Pinterest.
+Use `--cover-image` with a file, HTTPS URL or workspace media ID for YouTube,
+Instagram Reels or Pinterest. You can supply both when sharing to TikTok
+and a destination that accepts an image. Stories do not accept covers.
 
 `--trial-reel` requires exactly one video and at least one Instagram target. It applies
 Trial Reel settings only to Instagram targets when the post also targets other
@@ -201,12 +241,19 @@ delulu edit <post-id> [caption] \
   [--to <account> ...] \
   [--media <source> ...] \
   [--alt <text>] \
+  [--cover-frame <seconds>] [--cover-image <source>] \
+  [--clear-cover] \
   [--privacy <status>] \
   [--at <timestamp> | --draft] \
   [--new]
 ```
 
 Supplied targets or media replace the existing values. Complex multi-segment posts must be edited in the web editor.
+
+To change the cover of an existing video, omit `--media` and use the cover
+options from `delulu post`. A new selection replaces the entire previous
+selection. Use `--clear-cover` alone to remove both settings. Use `--new`
+to repeat an earlier edit after an intervening change.
 
 ## `delulu publish`
 

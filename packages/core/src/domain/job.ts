@@ -13,7 +13,19 @@ export const PostCompletion = Schema.Struct({
 });
 export type PostCompletion = typeof PostCompletion.Type;
 
+export const AnalyticsCompletion = Schema.Struct({
+  _tag: Schema.Literal("DeliverAnalyticsCompletion"),
+  connectionId: Schema.String,
+  revision: Schema.String,
+  windowDays: Schema.Int,
+  since: Schema.String,
+  until: Schema.String,
+  occurredAt: Schema.String,
+});
+export type AnalyticsCompletion = typeof AnalyticsCompletion.Type;
+
 export const JobPayload = Schema.Union([
+  AnalyticsCompletion,
   PostCompletion,
   Schema.Struct({
     _tag: Schema.Literal("RecoverMediaUpload"),

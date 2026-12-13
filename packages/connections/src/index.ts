@@ -26,8 +26,11 @@ export {
 export { facebookPermalink } from "./platforms/facebook/permalink";
 export {
   type SignerCredentials,
+  signerCredentials,
   verifyFarcasterSigner,
 } from "./platforms/farcaster/auth";
+export { castHash, castPermalink } from "./platforms/farcaster/cast";
+export { API_BASE as FARCASTER_API_BASE } from "./platforms/farcaster/constants";
 export {
   connectGoogleBusinessLocation,
   type GoogleBusinessLocation,

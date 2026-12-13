@@ -1,11 +1,9 @@
-import type { TokenCipher } from "@delulu/core";
 import { Schema } from "effect";
-import { makeTargetSelection } from "../../target-selection";
-import type {
-  CallbackContext,
-  ConnectionTemporaryStore,
-  ConnectionUpsertResult,
-} from "../../types";
+import {
+  makeTargetSelection,
+  type SelectionScope,
+} from "../../target-selection";
+import type { CallbackContext, ConnectionUpsertResult } from "../../types";
 import { ACCOUNT_MANAGEMENT_API, BUSINESS_INFORMATION_API } from "./constants";
 
 /** A location the user can choose; ineligible ones explain why. */
@@ -226,25 +224,23 @@ const selection = makeTargetSelection({
 
 export const storeGoogleBusinessLocations = selection.store;
 
-export async function listStoredGoogleBusinessLocations(input: {
-  readonly cipher: TokenCipher["Service"];
-  readonly userId: string;
-  readonly selectionId: string;
-  readonly temporaryStore: ConnectionTemporaryStore;
-}): Promise<readonly GoogleBusinessLocation[]> {
+export async function listStoredGoogleBusinessLocations(
+  input: SelectionScope & {
+    readonly selectionId: string;
+  }
+): Promise<readonly GoogleBusinessLocation[]> {
   const stored = await selection.load(input);
   return stored.locations;
 }
 
 /** Persist the chosen location; tokens never leave the encrypted selection. */
-export async function connectGoogleBusinessLocation(input: {
-  readonly cipher: TokenCipher["Service"];
-  readonly userId: string;
-  readonly selectionId: string;
-  readonly targetId: string;
-  readonly temporaryStore: ConnectionTemporaryStore;
-  readonly upsert: CallbackContext["upsert"];
-}): Promise<
+export async function connectGoogleBusinessLocation(
+  input: SelectionScope & {
+    readonly selectionId: string;
+    readonly targetId: string;
+    readonly upsert: CallbackContext["upsert"];
+  }
+): Promise<
   ConnectionUpsertResult & { readonly name: string; readonly profileId: string }
 > {
   const stored = await selection.load(input);

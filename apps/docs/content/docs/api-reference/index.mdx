@@ -9,23 +9,25 @@ Base URL:
 https://api.delulu.social
 ```
 
-The build generates the endpoint group pages and [OpenAPI 3.1 document](/openapi.json) directly from `@delulu/contracts`. The [interactive API explorer](/api-explorer/) renders the same document.
+The build generates the endpoint group pages and [OpenAPI 3.1 document](/openapi.json) from the same public groups in `@delulu/contracts` as the JavaScript and Python SDKs. The [interactive API explorer](/api-explorer/) renders the same document.
 
 ## API groups
 
 | Group | Purpose |
 | --- | --- |
-| Health | Liveness and database readiness. |
-| Me | Identity, memberships, overview, onboarding, and email preferences. |
+| Agencies and customers | Manage agency branding, customers and access. |
+| Brands | Read a published brand or configure workspace branding. |
+| Articles and CMS connections | Prepare articles and manage publishing destinations. |
 | Posts | Draft, schedule, publish, inspect, edit, delete, target, and retry operations. |
 | Reviews | Queue, submission, decisions, comments, activity, and bulk actions. |
 | Media | List, presigned upload, import, completion, and deletion. |
 | Connections | List, disconnect, provider authorization, and workspace transfer. |
-| Workspace administration | Workspace, member, invitation, and API-key management. |
+| Share links | Manage review links and access shared previews. |
 | Analytics | Operational counts and live connection insights. |
 | Automations | Instagram automation definitions, runs, and inbox. |
-| Billing | Subscription, usage, transactions, checkout, payer transfer, and cancellation. |
-| Transcriptions | Transcription history, usage, and checkout. |
+| Workspace webhooks | Inspect delivery history and replay eligible events. |
+
+The generated reference covers the supported developer contract. Application routes for account setup, administration, agent execution and billing remain outside the SDKs.
 
 ## Headers
 

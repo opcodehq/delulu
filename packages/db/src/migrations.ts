@@ -39,6 +39,65 @@ export const sqlMigrationLoader: Migrator.Loader = Effect.try({
     }),
 });
 
+export const migrationNames = Effect.fnUntraced(function* (
+  migrations: readonly Migrator.ResolvedMigration[]
+) {
+  const names = new Map<number, string>();
+  for (const [id, name] of migrations) {
+    if (names.has(id)) {
+      return yield* new Migrator.MigrationError({
+        kind: "Duplicates",
+        message: "Found duplicate migration IDs",
+      });
+    }
+    names.set(id, name);
+  }
+  return names;
+});
+
+export interface JournalRow {
+  migration_id: number;
+  name: string;
+}
+
+export function compareMigrationHistory(
+  names: ReadonlyMap<number, string>,
+  rows: readonly JournalRow[]
+) {
+  const conflicts: string[] = [];
+  const unknown: JournalRow[] = [];
+  const pending: JournalRow[] = [];
+  const recorded = new Set<number>();
+  let head = 0;
+  for (const row of rows) {
+    const id = row.migration_id;
+    if (recorded.has(id)) {
+      conflicts.push(`Duplicate journal ID ${id}`);
+    }
+    recorded.add(id);
+    head = Math.max(head, id);
+    const expected = names.get(id);
+    if (expected === undefined) {
+      unknown.push(row);
+    } else if (expected !== row.name) {
+      conflicts.push(
+        `Applied migration ${id} is named "${row.name}". Loaded name is "${expected}"`
+      );
+    }
+  }
+  // PgMigrator skips every ID at or below the journal head.
+  for (const [id, name] of names) {
+    if (id > head) {
+      pending.push({ migration_id: id, name });
+    } else if (!recorded.has(id)) {
+      conflicts.push(
+        `Missing migration ${id} "${name}" below journal head ${head}`
+      );
+    }
+  }
+  return { conflicts, unknown, pending };
+}
+
 /**
  * Apply each pending migration in its own transaction. PostgreSQL rejects an
  * enum value added earlier in the same transaction (0032 adds `approver`, 0034
@@ -50,23 +109,14 @@ export const runMigrations = (options: {
 }) =>
   Effect.gen(function* () {
     const migrations = yield* options.loader ?? sqlMigrationLoader;
-    const names = new Map<number, string>();
-    for (const [id, name] of migrations) {
-      if (names.has(id)) {
-        return yield* new Migrator.MigrationError({
-          kind: "Duplicates",
-          message: "Found duplicate migration IDs",
-        });
-      }
-      names.set(id, name);
-    }
+    const names = yield* migrationNames(migrations);
     const applied: Array<readonly [id: number, name: string]> = [];
     for (const [id] of migrations) {
       const step = yield* PgMigrator.run({
         // PgMigrator evaluates this loader after acquiring its journal lock.
         loader: Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
-          const rows = yield* sql<{ migration_id: number; name: string }>`
+          const rows = yield* sql<JournalRow>`
             SELECT migration_id, name FROM ${sql(options.table)}`.withoutTransform.pipe(
             Effect.mapError(
               (cause) =>
@@ -77,28 +127,14 @@ export const runMigrations = (options: {
                 })
             )
           );
-          const recorded = new Set<number>();
-          let head = 0;
-          for (const row of rows) {
-            recorded.add(row.migration_id);
-            head = Math.max(head, row.migration_id);
-            const expected = names.get(row.migration_id);
-            if (expected !== undefined && expected !== row.name) {
-              return yield* new Migrator.MigrationError({
-                kind: "BadState",
-                message: `Applied migration ${row.migration_id} is named "${row.name}"; loaded name is "${expected}"`,
-              });
-            }
-          }
-          // PgMigrator skips every ID at or below the journal head. Check
-          // only steps this binary knows, so older readers can still run.
-          for (const [knownId, name] of names) {
-            if (knownId <= head && !recorded.has(knownId)) {
-              return yield* new Migrator.MigrationError({
-                kind: "BadState",
-                message: `Missing migration ${knownId} "${name}" below journal head ${head}`,
-              });
-            }
+          // Older binaries can read a newer journal. Only reject a conflict
+          // with a step that this binary knows about.
+          const { conflicts } = compareMigrationHistory(names, rows);
+          if (conflicts.length) {
+            return yield* new Migrator.MigrationError({
+              kind: "BadState",
+              message: conflicts[0]!,
+            });
           }
           return migrations.filter(([candidate]) => candidate <= id);
         }),

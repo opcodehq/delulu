@@ -8,6 +8,7 @@ import {
 import { Button } from "@delulu/design-system/components/ui/button";
 import { useState } from "react";
 import { GoogleSearchControls } from "./google-search-controls";
+import { GoogleSpendAudit } from "./google-spend-audit";
 import type { SavedAccount } from "./linked-accounts";
 
 export function campaignMessage(state: SearchState) {
@@ -166,6 +167,19 @@ export function GoogleSearchHistory({
                   client={client}
                   key={state.phase + state.campaignId + requestedAt}
                   name={name}
+                  state={state}
+                  workspaceId={workspaceId}
+                />
+              )}
+              {"campaignId" in state && (
+                <GoogleSpendAudit
+                  client={client}
+                  key={[
+                    workspaceId,
+                    state.grantId,
+                    state.revision,
+                    state.phase,
+                  ].join("/")}
                   state={state}
                   workspaceId={workspaceId}
                 />

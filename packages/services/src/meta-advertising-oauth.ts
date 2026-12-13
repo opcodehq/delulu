@@ -362,6 +362,12 @@ export {
   retireMetaCredentials,
 } from "./meta-advertising-attempt-store";
 export {
+  approveMetaBudget,
+  auditMetaBudget,
+  reviewMetaBudget,
+  revokeMetaBudget,
+} from "./meta-advertising-budget";
+export {
   createPausedMetaCampaign,
   metaCampaignHistory,
   metaCampaignStatus,
@@ -372,4 +378,10 @@ export {
   disconnectMetaAccount,
   listLinkedMetaAccounts,
 } from "./meta-advertising-grants";
-export { metaAdCreatives, metaAdsReport } from "./meta-advertising-reports";
+export {
+  metaAdCreatives,
+  metaAdInventory,
+  metaAdSets,
+  metaAdsReport,
+  metaCampaignInventory,
+} from "./meta-advertising-reports";

@@ -6,12 +6,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 
+export type CliRunner = (...args: string[]) => Promise<{ stdout: string }>;
+
 export async function withCliApi(
   handler: RequestListener,
-  check: (
-    run: (...args: string[]) => Promise<{ stdout: string }>,
-    home: string
-  ) => Promise<void>,
+  check: (run: CliRunner, home: string, baseUrl: string) => Promise<void>,
   stdin: (args: string[]) => string = () => ""
 ) {
   const server = createServer((req, res) => {
@@ -36,13 +35,14 @@ export async function withCliApi(
     if (!address || typeof address === "string") {
       throw new Error("Missing local listener");
     }
+    const baseUrl = `http://127.0.0.1:${address.port}`;
     const run = (...extra: string[]) => {
       const result = promisify(execFile)(
         process.execPath,
         [
           resolve(import.meta.dirname, "../dist/index.js"),
           "--api-url",
-          `http://127.0.0.1:${address.port}`,
+          baseUrl,
           "--json",
           "--workspace",
           "ws",
@@ -57,7 +57,7 @@ export async function withCliApi(
       result.child.stdin?.end(stdin(extra));
       return result;
     };
-    await check(run, home);
+    await check(run, home, baseUrl);
   } finally {
     server.close();
     await rm(home, { recursive: true, force: true });

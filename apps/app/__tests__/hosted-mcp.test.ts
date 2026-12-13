@@ -78,6 +78,101 @@ it("isolates concurrent tokens, enforces grants and checks revocation on reconne
   expect(calls).toHaveLength(2);
 });
 
+it("checks delivery scopes and workspace on every hosted webhook call", async () => {
+  const eventType = "analytics.completed";
+  const eventId = "evt_job_a";
+  const attemptId = "atmpt_123";
+  const base = "/v1/workspaces/workspace_a/webhooks/analytics.completed/events";
+  const calls: string[] = [];
+  let scopes = ["webhooks:read"];
+  let active = true;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = new Request(input, init);
+      const url = new URL(req.url);
+      if (url.pathname === "/oauth/introspect") {
+        return Response.json({
+          active,
+          sub: "user",
+          aud: audience,
+          scopes,
+          workspaceId: "workspace_a",
+        });
+      }
+      calls.push(req.method + " " + url.pathname + url.search);
+      if (req.headers.get("authorization") !== "Bearer user") {
+        return new Response(null, { status: 401 });
+      }
+      if (req.method === "GET" && url.pathname === base) {
+        return Response.json({ data: [], nextCursor: "page+2" });
+      }
+      if (
+        req.method === "GET" &&
+        url.pathname === base + "/" + eventId + "/attempts"
+      ) {
+        return Response.json({
+          data: [
+            {
+              id: attemptId,
+              endpointId: "ep_a",
+              timestamp: "2026-12-12T12:00:00Z",
+              status: "failed",
+              trigger: "scheduled",
+              httpStatus: 502,
+              durationMs: 40,
+            },
+          ],
+          nextCursor: null,
+        });
+      }
+      if (
+        req.method === "POST" &&
+        url.pathname === base + "/" + eventId + "/replay" &&
+        JSON.stringify(await req.json()) === JSON.stringify({ attemptId })
+      ) {
+        return Response.json({ accepted: true, eventId, attemptId });
+      }
+      return new Response(null, { status: 404 });
+    })
+  );
+  const run = (
+    name: string,
+    args: Record<string, unknown> = {},
+    workspaceId?: string
+  ) =>
+    call("user", workspaceId, undefined, {
+      name,
+      arguments: { eventType, ...args },
+    });
+  const replay = { eventId, attemptId, confirm: true };
+  expect((await run("list_webhook_events")).body).toContain("page+2");
+  expect(
+    (await run("list_webhook_attempts", { eventId, cursor: "page+2" })).body
+  ).toContain(attemptId);
+  expect((await run("replay_webhook_attempt", replay)).body).toContain(
+    '"isError":true'
+  );
+  scopes = ["webhooks:write"];
+  expect((await run("list_webhook_events")).body).toContain('"isError":true');
+  expect(
+    (await run("replay_webhook_attempt", replay, "workspace_b")).body
+  ).toContain('"isError":true');
+  expect(
+    (await run("replay_webhook_attempt", { eventId, attemptId })).body
+  ).toContain('"isError":true');
+  expect((await run("replay_webhook_attempt", replay)).body).toContain(
+    "accepted"
+  );
+  active = false;
+  expect((await run("replay_webhook_attempt", replay)).status).toBe(401);
+  expect(calls).toEqual([
+    "GET " + base,
+    "GET " + base + "/" + eventId + "/attempts?cursor=page%2B2",
+    "POST " + base + "/" + eventId + "/replay",
+  ]);
+});
+
 it("cancels an in-flight provider request when its caller disconnects", async () => {
   const controller = new AbortController();
   let downstream: AbortSignal | undefined;
@@ -176,6 +271,345 @@ it.each([
   expect(downstream).toEqual([
     "Bearer read /v1/workspaces/workspace_bound/connections/connection_channel/" +
       expected,
+  ]);
+});
+
+it("reads media status and pages only within the current posts grant", async () => {
+  const requests: string[] = [];
+  let scopes = ["media:write"];
+  const id = "media_aaaaaaaaaaaa";
+  const item = {
+    id,
+    bucketKey: "private-storage-key",
+    url: "https://cdn.example.test/private",
+    mediaType: "image",
+    mimeType: "image/png",
+    sizeBytes: "82",
+    width: 1,
+    height: 1,
+    durationSeconds: null,
+    thumbnails: [],
+    altText: "Icon",
+    status: "pending",
+    createdAt: "2026-12-01T00:00:00.000Z",
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = new Request(input, init);
+      const url = new URL(req.url);
+      if (url.pathname === "/oauth/introspect") {
+        return Response.json({
+          active: true,
+          sub: "user",
+          aud: audience,
+          workspaceId: "workspace_a",
+          scopes,
+        });
+      }
+      requests.push(req.method + " " + url.pathname + url.search);
+      return Response.json(
+        url.pathname.endsWith(id)
+          ? item
+          : {
+              data: [{ ...item, status: "ready" }],
+              limit: 1,
+              offset: 1,
+              total: 3,
+            }
+      );
+    })
+  );
+  const get = (workspaceId?: string, mediaId = id) =>
+    call("person", workspaceId, undefined, {
+      name: "get_media",
+      arguments: { mediaId },
+    });
+  const list = (offset = 1) =>
+    call("person", undefined, undefined, {
+      name: "list_media",
+      arguments: { limit: 1, offset },
+    });
+  expect((await get()).body).toContain('"isError":true');
+  expect((await list()).body).toContain('"isError":true');
+  scopes = ["posts:read"];
+  expect((await get("workspace_b")).body).toContain('"isError":true');
+  expect((await get(undefined, "..")).body).toContain('"isError":true');
+  expect((await list(-1)).body).toContain('"isError":true');
+  expect(requests).toEqual([]);
+  const record = await get();
+  expect(record.body).toContain("pending");
+  expect(record.body).not.toContain("private-storage-key");
+  expect(record.body).not.toContain("cdn.example.test");
+  const page = await list();
+  expect(page.body).toContain("ready");
+  expect(page.body).toContain("nextOffset");
+  expect(page.body).not.toContain("private-storage-key");
+  scopes = [];
+  expect((await get()).body).toContain('"isError":true');
+  expect(requests).toEqual([
+    "GET /v1/workspaces/workspace_a/media/" + id,
+    "GET /v1/workspaces/workspace_a/media?limit=1&offset=1",
+  ]);
+});
+
+it("requires review access even when the caller can read and write posts", async () => {
+  let scopes = ["posts:read", "posts:write"];
+  const requests: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (path === "/oauth/introspect") {
+        return Response.json({
+          active: true,
+          sub: "user",
+          aud: audience,
+          scopes,
+          workspaceId: "workspace_a",
+        });
+      }
+      requests.push(request.method + " " + path);
+      return Response.json({
+        id: "review_a",
+        revisionId: "revision_a",
+        postId: "post_a",
+        status: "pending",
+        contentFingerprint: "digest",
+        submittedByMemberId: "member_a",
+        resolvedByMemberId: null,
+        resolvedAt: null,
+      });
+    })
+  );
+  const read = (workspaceId?: string) =>
+    call("user", workspaceId, undefined, {
+      name: "get_post_review",
+      arguments: { postId: "post_a" },
+    });
+  expect((await read()).body).toContain('"isError":true');
+  scopes = ["reviews:read"];
+  expect((await read("workspace_b")).body).toContain('"isError":true');
+  expect((await read()).body).toContain("revision_a");
+  scopes = [];
+  expect((await read()).body).toContain('"isError":true');
+  expect(requests).toEqual([
+    "GET /v1/workspaces/workspace_a/reviews/posts/post_a",
+  ]);
+});
+
+it("replays a keyed create across hosted requests with the same grant and a later-page account", async () => {
+  const writes: {
+    submitForReview?: boolean;
+    externalSubmissionId?: string;
+    groups: { id: string }[];
+    targets: { connectionId: string; groupId: string }[];
+  }[] = [];
+  const reads: string[] = [];
+  const workspaceId = "workspace_aaaaaaaaaaaa";
+  const account = "connection_bbbbbbbbbbbb";
+  const root = "/v1/workspaces/" + workspaceId;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = new Request(input, init);
+      const url = new URL(req.url);
+      if (url.pathname === "/oauth/introspect") {
+        const token = new URLSearchParams(await req.text()).get("token");
+        return Response.json({
+          active: true,
+          sub: "user",
+          aud: audience,
+          workspaceId,
+          scopes:
+            token === "read"
+              ? ["accounts:read"]
+              : ["accounts:read", "posts:write"],
+        });
+      }
+      if (url.pathname === root + "/connections" && req.method === "GET") {
+        reads.push(url.search);
+        const offset = Number(url.searchParams.get("offset"));
+        return Response.json({
+          data: [
+            {
+              id: offset === 0 ? "connection_aaaaaaaaaaaa" : account,
+              platform: "LINKEDIN",
+              profileId: "profile",
+              username: null,
+              displayName: null,
+              profileImage: null,
+              expiresAt: null,
+            },
+          ],
+          total: 2,
+          offset,
+          limit: 1,
+        });
+      }
+      if (url.pathname === root + "/posts" && req.method === "POST") {
+        const payload = (await req.json()) as (typeof writes)[number];
+        writes.push(payload);
+        if (writes.length === 1 || writes.length === 5) {
+          return new Response("{", {
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return Response.json({
+          ...payload,
+          id: "post_aaaaaaaaaaaa",
+          workspaceId,
+          status: payload.submitForReview ? "pending_review" : "draft",
+          targets: [],
+          externalSubmissionId: payload.externalSubmissionId ?? null,
+          createdAt: "2031-01-01T00:00:00Z",
+          updatedAt: "2031-01-01T00:00:00Z",
+        });
+      }
+      throw new Error("Unexpected " + url.pathname);
+    })
+  );
+  const create = (key?: string, token = "write", workspace?: string) =>
+    call(token, workspace, undefined, {
+      name: "create_post",
+      arguments: {
+        idempotencyKey: key,
+        content: [{ order: 0, name: "Post", text: "Hello" }],
+        socialProviderIds: [account],
+      },
+    });
+  const key = "launch-1";
+  expect((await create(key, "read")).body).toContain("isError");
+  expect((await create(key, "write", "other")).body).toContain("isError");
+  expect(reads).toEqual([]);
+  expect((await create(key)).body).toContain("isError");
+  expect(writes).toHaveLength(1);
+  expect((await create(key)).body).toContain("post_aaaaaaaaaaaa");
+  expect(writes).toEqual([writes[0], writes[0]]);
+  expect(writes[0]).toMatchObject({
+    externalSubmissionId: key,
+    targets: [{ connectionId: account, groupId: writes[0]?.groups[0]?.id }],
+  });
+  expect((await create("   ")).body).toContain("isError");
+  expect(writes).toHaveLength(2);
+  await create();
+  await create();
+  expect(writes).toHaveLength(4);
+  expect(writes[2]?.groups[0]?.id).not.toBe(writes[3]?.groups[0]?.id);
+  expect(writes[2]?.externalSubmissionId).toBeUndefined();
+  const page = await call("read", undefined, undefined, {
+    name: "list_accounts",
+    arguments: { limit: 1, offset: 1 },
+  });
+  expect(page.body).toContain(account);
+  const submit = (token: string) =>
+    call(token, workspaceId, undefined, {
+      name: "submit_post_for_review",
+      arguments: {
+        idempotencyKey: "review-1",
+        content: [{ order: 0, name: "Post", text: "Check me" }],
+        socialProviderIds: [account],
+        intent: "schedule",
+        scheduledAt: 2_000_000_000,
+      },
+    });
+  expect((await submit("read")).body).toContain("isError");
+  expect(writes).toHaveLength(4);
+  expect((await submit("write")).body).toContain("isError");
+  expect((await submit("write")).body).toContain("pending_review");
+  expect(writes).toHaveLength(6);
+  expect(writes[4]).toEqual(writes[5]);
+  expect(writes[5]).toMatchObject({
+    externalSubmissionId: "review-1",
+    submitForReview: true,
+    intent: "schedule",
+    targets: [
+      { connectionId: account, scheduledAt: "2033-05-18T03:33:20.000Z" },
+    ],
+  });
+});
+
+it("requires a current account setup grant for CMS discovery and configuration", async () => {
+  const workspaceId = "workspace_bound";
+  const connectionId = "cms_site";
+  const root = `/v1/workspaces/${workspaceId}/cms-connections/${connectionId}`;
+  const destination = { provider: "wix", memberId: "author" };
+  const choices = {
+    name: "list_cms_destination_choices",
+    arguments: { connectionId },
+  };
+  const configure = {
+    name: "configure_cms_destination",
+    arguments: { connectionId, destination },
+  };
+  const calls: unknown[] = [];
+  let active = true;
+  let scopes = ["accounts:read", "posts:write"];
+  vi.stubGlobal(
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      if (url.pathname === "/oauth/introspect") {
+        return Response.json({
+          active,
+          scopes,
+          sub: "user",
+          aud: audience,
+          workspaceId,
+        });
+      }
+      calls.push([
+        request.headers.get("authorization"),
+        request.method,
+        url.pathname,
+        request.body ? await request.json() : null,
+      ]);
+      if (
+        request.method === "GET" &&
+        url.pathname === root + "/destination-choices"
+      ) {
+        return Response.json({ provider: "wix", members: [] });
+      }
+      if (request.method === "PUT" && url.pathname === root + "/destination") {
+        return Response.json({
+          id: connectionId,
+          workspaceId,
+          provider: "wix",
+          name: "Journal",
+          siteUrl: "https://journal.test",
+          destination: "Ada",
+          canPublish: true,
+          ready: true,
+          connectedAt: "2026-01-01T00:00:00Z",
+        });
+      }
+      return new Response(null, { status: 404 });
+    }
+  );
+  for (const tool of [choices, configure]) {
+    expect((await call("user", undefined, undefined, tool)).body).toContain(
+      "Missing required scope: accounts:write"
+    );
+  }
+  scopes = ["accounts:write"];
+  expect((await call("user", "other", undefined, configure)).body).toContain(
+    '"isError":true'
+  );
+  expect((await call("user", undefined, undefined, choices)).body).toContain(
+    "members"
+  );
+  expect((await call("user", undefined, undefined, configure)).body).toContain(
+    "Ada"
+  );
+  active = false;
+  expect((await call("user", undefined, undefined, configure)).status).toBe(
+    401
+  );
+  expect(calls).toEqual([
+    ["Bearer user", "GET", root + "/destination-choices", null],
+    ["Bearer user", "PUT", root + "/destination", destination],
   ]);
 });
 

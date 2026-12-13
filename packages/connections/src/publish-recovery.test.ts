@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { canResumePublish } from "./publish-recovery";
+import { canResumePublish, confirmedPublication } from "./publish-recovery";
 
 const tiktokPublishId = "publish_existing";
 
@@ -29,6 +29,65 @@ it.each([
 ])("keeps ambiguous or terminal TikTok state out of automatic recovery: %j", (state) => {
   expect(canResumePublish("TIKTOK", state, "expired-lease")).toBe(false);
   expect(canResumePublish("TIKTOK", state, "retryable-error")).toBe(false);
+});
+
+it("requires matching TikTok ownership before resuming a rejected operation", () => {
+  const target = {
+    postId: "post",
+    connectionId: "conn",
+    profileId: "creator",
+    privacy: "SELF_ONLY",
+  };
+  const state = {
+    tiktokTarget: target,
+    tiktokPublishId,
+    tiktokStatus: "FAILED",
+    tiktokFailReason: "internal",
+  };
+  expect(canResumePublish("TIKTOK", state, "retryable-error", target)).toBe(
+    true
+  );
+  expect(canResumePublish("TIKTOK", state, "expired-lease", target)).toBe(
+    false
+  );
+  expect(canResumePublish("TIKTOK", state, "retryable-error")).toBe(false);
+  expect(
+    canResumePublish("TIKTOK", state, "retryable-error", {
+      ...target,
+      postId: "other",
+    })
+  ).toBe(false);
+});
+it("keeps TikTok public identity separate from pending and private delivery", () => {
+  const state = { tiktokStatus: "PUBLISH_COMPLETE", tiktokPublishId };
+  const settings = {
+    platform: "TIKTOK",
+    values: { privacy: "PUBLIC_TO_EVERYONE" },
+  };
+  const published = { ...state, tiktokPublicPostId: "7361234567890123456" };
+  expect(confirmedPublication("TIKTOK", settings, state, 1)).toBeUndefined();
+  expect(
+    confirmedPublication("TIKTOK", settings, published, 2)
+  ).toBeUndefined();
+  expect(
+    confirmedPublication(
+      "TIKTOK",
+      settings,
+      { ...state, tiktokPublicPostId: "invalid" },
+      1
+    )
+  ).toBeUndefined();
+  for (const username of [null, "", "other/path"]) {
+    expect(
+      confirmedPublication("TIKTOK", settings, published, 1, {
+        username,
+        profileId: "creator",
+      })
+    ).toEqual({
+      platformPostId: published.tiktokPublicPostId,
+      platformPostUrl: "",
+    });
+  }
 });
 
 it("allows a fresh attempt only on a reported temporary rejection", () => {
@@ -121,4 +180,440 @@ it("only resumes a Pinterest media check before the create boundary", () => {
       ).toBe(false);
     }
   }
+});
+
+const threadSettings = { platform: "THREADS", values: {} };
+const articleSettings = { platform: "TWITTER", values: { format: "article" } };
+
+it.each(
+  [
+    undefined,
+    null,
+    [],
+    ["123"],
+    ["123", "456", "789"],
+    ["123", "123"],
+    ["123", null],
+    ["123", 456],
+    ["123", " 456"],
+    ["123", "0"],
+    ["123", "456/789"],
+  ].map((ids) => ({ ids }))
+)("rejects incomplete or invalid segment evidence $ids", ({ ids }) => {
+  expect(
+    confirmedPublication(
+      "THREADS",
+      threadSettings,
+      { publishedSegmentIds: ids },
+      2
+    )
+  ).toBeUndefined();
+});
+
+it("requires receipt evidence matching the exact destination and format", () => {
+  const state = { publishedSegmentIds: ["111", "222"] };
+  expect(confirmedPublication("THREADS", threadSettings, state, 2)).toEqual({
+    platformPostId: "111",
+    platformPostUrl: "",
+  });
+  expect(
+    confirmedPublication("TWITTER", threadSettings, state, 2)
+  ).toBeUndefined();
+  expect(
+    confirmedPublication(
+      "LINKEDIN",
+      { platform: "LINKEDIN", values: {} },
+      state,
+      2
+    )
+  ).toBeUndefined();
+  expect(
+    confirmedPublication("TWITTER", articleSettings, state, 2)
+  ).toBeUndefined();
+  expect(
+    confirmedPublication("TWITTER", articleSettings, { articleId: "300" }, 1)
+  ).toBeUndefined();
+  const published = { articleId: "300", articlePostId: "301" };
+  expect(
+    confirmedPublication("TWITTER", articleSettings, published, 1)
+  ).toEqual({ platformPostId: "301", platformPostUrl: "" });
+  expect(
+    confirmedPublication("TWITTER", articleSettings, published, 2)
+  ).toBeUndefined();
+  expect(
+    confirmedPublication(
+      "TWITTER",
+      articleSettings,
+      { ...published, ...state },
+      1
+    )
+  ).toBeUndefined();
+});
+
+const target = {
+  postId: "post_a",
+  connectionId: "connection_a",
+  profileId: "profile_a",
+  username: "user",
+};
+const pin = {
+  stage: "pinterest_published",
+  postId: target.postId,
+  connectionId: target.connectionId,
+  boardId: "222",
+  boardSectionId: "333",
+  pinId: "444",
+};
+const selectedPin = {
+  platform: "PINTEREST",
+  values: { boardId: "222", boardSectionId: "333" },
+};
+it("binds a complete Pin receipt to its exact board, section, post and connection", () => {
+  const recover = (state: Record<string, unknown>) =>
+    confirmedPublication("PINTEREST", selectedPin, state, 1, target);
+  expect(recover(pin)).toEqual({
+    platformPostId: "444",
+    platformPostUrl: "https://www.pinterest.com/pin/444/",
+  });
+  for (const change of [
+    { pinId: "../" },
+    { pinId: "0" },
+    { postId: "other" },
+    { connectionId: "other" },
+    { boardSectionId: null },
+    { boardSectionId: "334" },
+    { boardId: "221" },
+    { pinterestCreating: true },
+    { stage: "processing" },
+  ]) {
+    expect(recover({ ...pin, ...change })).toBeUndefined();
+  }
+  expect(
+    confirmedPublication("PINTEREST", selectedPin, pin, 2, target)
+  ).toBeUndefined();
+  expect(
+    confirmedPublication(
+      "PINTEREST",
+      { platform: "PINTEREST", values: { boardId: "222" } },
+      { ...pin, boardSectionId: null },
+      1,
+      target
+    )?.platformPostId
+  ).toBe("444");
+  const mixed = {
+    ...pin,
+    pinterestBoardId: "222",
+    pinterestConnectionId: "connection_a",
+    pinterestPolls: 1,
+    pinterestMediaId: "123",
+  };
+  expect(canResumePublish("PINTEREST", mixed, "expired-lease")).toBe(false);
+  expect(recover(mixed)).toBeUndefined();
+});
+
+it("uses the Instagram ID when permalink recovery has ended for the same profile", () => {
+  const settings = { platform: "INSTAGRAM", values: {} };
+  const state = {
+    stage: "instagram_published",
+    mediaId: "ig_123",
+    postId: target.postId,
+    connectionId: target.connectionId,
+    profileId: target.profileId,
+  };
+  const recover = (change: Record<string, unknown>) =>
+    confirmedPublication("INSTAGRAM", settings, { ...state, ...change }, 1, {
+      ...target,
+      terminal: true,
+    });
+  expect(recover({})).toEqual({
+    platformPostId: "ig_123",
+    platformPostUrl: "",
+  });
+  expect(
+    confirmedPublication("INSTAGRAM", settings, state, 1, target)
+  ).toBeUndefined();
+  for (const change of [
+    { profileId: "other" },
+    { connectionId: "other" },
+    { postId: "other" },
+    { stage: "instagram_publishing" },
+    { mediaId: "" },
+    { mediaId: "../path" },
+  ]) {
+    expect(recover(change)).toBeUndefined();
+  }
+});
+
+it("refuses to attribute a confirmed post to another destination or revision target", () => {
+  const cases = [
+    {
+      platform: "LINKEDIN",
+      values: { visibility: "CONNECTIONS" },
+      receipt: {
+        organization: false,
+        visibility: "CONNECTIONS",
+        remoteId: "urn:li:share:6844785523593134080",
+      },
+      changes: [
+        { organization: true },
+        { visibility: "PUBLIC" },
+        { remoteId: "urn:li:person:123" },
+      ],
+    },
+    {
+      platform: "FARCASTER",
+      values: { channelId: "dev" },
+      receipt: { channelId: "dev", remoteId: "0x" + "b".repeat(40) },
+      changes: [
+        { channelId: null },
+        { channelId: "other" },
+        { remoteId: "0x123" },
+      ],
+    },
+    {
+      platform: "GOOGLE_BUSINESS",
+      values: { topicType: "OFFER" },
+      receipt: {
+        topicType: "OFFER",
+        remoteId: "accounts/1/locations/2/localPosts/3",
+        searchUrl: "https://local.google.com/place?lpsid=3",
+      },
+      changes: [
+        { topicType: "EVENT" },
+        { remoteId: "accounts/9/locations/2/localPosts/3" },
+        { remoteId: "accounts/1/locations/9/localPosts/3" },
+        { googleBusinessPolls: 1 },
+      ],
+    },
+  ] as const;
+  for (const { platform, values, receipt, changes } of cases) {
+    const binding = {
+      postId: "post",
+      connectionId: "connection",
+      profileId: platform === "GOOGLE_BUSINESS" ? "locations/2" : "42",
+    };
+    const selected = {
+      ...binding,
+      googleBusinessAccount: "accounts/1",
+      username: "profile",
+    };
+    const settings = { platform, values };
+    const state = { ...binding, ...receipt, platform };
+    const recover = (patch: Record<string, unknown>) =>
+      confirmedPublication(
+        platform,
+        settings,
+        { ...state, ...patch },
+        1,
+        selected
+      );
+    expect(recover({})?.platformPostId).toBe(receipt.remoteId);
+    expect(
+      confirmedPublication(platform, settings, state, 2, selected)
+    ).toBeUndefined();
+    expect(canResumePublish(platform, state, "expired-lease")).toBe(false);
+    for (const change of [
+      ...changes,
+      { connectionId: "another" },
+      { profileId: "another" },
+      { postId: "another" },
+      { platform: "OTHER" },
+      { remoteId: "" },
+    ]) {
+      expect(recover(change)).toBeUndefined();
+    }
+    if (platform === "GOOGLE_BUSINESS") {
+      expect(
+        recover({ searchUrl: "https://local.google.com@other.test/hijack" })
+          ?.platformPostUrl
+      ).toBe("https://business.google.com/");
+      expect(
+        canResumePublish(
+          platform,
+          {
+            ...state,
+            googleBusinessPost: receipt.remoteId,
+            googleBusinessPolls: 1,
+          },
+          "expired-lease"
+        )
+      ).toBe(false);
+    }
+    if (platform === "LINKEDIN") {
+      expect(
+        confirmedPublication(platform, settings, state, 1, {
+          ...selected,
+          linkedinTargetType: "organization",
+        })
+      ).toBeUndefined();
+    }
+  }
+});
+
+it.each([
+  "feed",
+  "story",
+  "reel",
+])("binds a final Facebook %s receipt to a public Page target", (kind) => {
+  const target = {
+    postId: "post",
+    connectionId: "connection",
+    profileId: "42",
+    username: "user",
+  };
+  const values = { privacy: "PUBLIC", shareToStory: kind === "story" };
+  const remoteId = kind === "reel" ? "123" : "42_123";
+  const state = {
+    platform: "FACEBOOK",
+    postId: "post",
+    connectionId: "connection",
+    profileId: "42",
+    kind,
+    remoteId,
+  };
+  const read = (change: Record<string, unknown>, settings: object = values) =>
+    confirmedPublication(
+      "FACEBOOK",
+      { platform: "FACEBOOK", values: settings },
+      { ...state, ...change },
+      1,
+      target
+    );
+  expect(read({})?.platformPostId).toBe(remoteId);
+  for (const change of [
+    { postId: "other" },
+    { connectionId: "other" },
+    { profileId: "99" },
+    { remoteId: "99_123" },
+    { remoteId: "invalid" },
+    { kind: "draft" },
+    { facebookPolls: 1 },
+  ]) {
+    expect(read(change)).toBeUndefined();
+  }
+  expect(read({}, { ...values, privacy: "ONLY_ME" })).toBeUndefined();
+  expect(
+    read({}, { ...values, shareToStory: !values.shareToStory })
+  ).toBeUndefined();
+  if (kind === "reel") {
+    expect(read({ remoteId: "42_123" })).toBeUndefined();
+  }
+  for (const partial of [
+    { facebookReelId: "123" },
+    { facebookStoryMediaId: "123", facebookStoryType: "photo" },
+  ]) {
+    const mixed = {
+      ...state,
+      ...partial,
+      facebookPageId: "42",
+      facebookPolls: 1,
+    };
+    expect(canResumePublish("FACEBOOK", mixed, "expired-lease")).toBe(false);
+    expect(read(mixed)).toBeUndefined();
+  }
+});
+
+it.each([
+  "TWITTER",
+  "THREADS",
+] as const)("resumes %s only between confirmed writes for the same target", (platform) => {
+  const target = {
+    postId: "post",
+    connectionId: "conn",
+    profileId: "creator",
+    segmentCount: 2,
+  };
+  const threadTarget = { ...target, platform };
+  const state = { threadTarget, publishedSegmentIds: ["101"] };
+  const complete = { ...state, publishedSegmentIds: ["101", "102"] };
+  const settings = { platform, values: {} };
+  for (const reason of ["expired-lease", "retryable-error"] as const) {
+    expect(canResumePublish(platform, state, reason, target)).toBe(true);
+    for (const invalid of [
+      { ...state, creatingSegment: true },
+      { ...state, threadTarget: { ...threadTarget, platform: "other" } },
+      { publishedSegmentIds: ["101"] },
+      { ...state, articleId: "555" },
+      complete,
+    ]) {
+      expect(canResumePublish(platform, invalid, reason, target)).toBe(false);
+    }
+  }
+  expect(
+    confirmedPublication(platform, settings, complete, 2, {
+      ...target,
+      username: "creator",
+    })
+  ).toMatchObject({ platformPostId: "101" });
+  for (const patch of [
+    { profileId: "other" },
+    { postId: "other" },
+    { connectionId: "other" },
+    { segmentCount: 3 },
+  ]) {
+    const other = { ...target, ...patch, username: "creator" };
+    expect(canResumePublish(platform, state, "expired-lease", other)).toBe(
+      false
+    );
+    expect(
+      confirmedPublication(
+        platform,
+        settings,
+        complete,
+        other.segmentCount,
+        other
+      )
+    ).toBeUndefined();
+  }
+  expect(
+    confirmedPublication(
+      platform,
+      settings,
+      { ...complete, creatingSegment: true },
+      2,
+      { ...target, username: "creator" }
+    )
+  ).toBeUndefined();
+});
+
+it("reclaims an X Article only before publication on the same target", () => {
+  const { username, ...articleTarget } = target;
+  const draft = { articleId: "300", articleTarget };
+  const input = { ...target, format: "article", segmentCount: 1 };
+  const resume = (state: Record<string, unknown>, owner = input) =>
+    canResumePublish("TWITTER", state, "expired-lease", owner);
+  expect(resume(draft)).toBe(true);
+  expect(resume({ articleId: "300" })).toBe(false);
+  expect(resume({ ...draft, publishingArticle: true })).toBe(false);
+  expect(resume(draft, { ...input, format: "post" })).toBe(false);
+  const result = { ...draft, articlePostId: "301" };
+  expect(resume(result)).toBe(false);
+  expect(
+    confirmedPublication("TWITTER", articleSettings, result, 1, target)
+      ?.platformPostId
+  ).toBe("301");
+  for (const key of ["profileId", "postId", "connectionId"]) {
+    const other = { ...input, [key]: "changed" };
+    expect(resume(draft, other)).toBe(false);
+    expect(
+      confirmedPublication("TWITTER", articleSettings, result, 1, other)
+    ).toBeUndefined();
+  }
+  const execution = {
+    platformPostId: "302",
+    platformPostUrl: "",
+    platformId: target.connectionId,
+    postId: target.postId,
+    postedAt: new Date(),
+  };
+  expect(
+    confirmedPublication(
+      "TWITTER",
+      articleSettings,
+      result,
+      1,
+      target,
+      execution
+    )
+  ).toBeUndefined();
 });

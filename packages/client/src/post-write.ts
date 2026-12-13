@@ -125,6 +125,7 @@ export interface ComposerPostInput {
   readonly connections: readonly ComposerPostConnection[];
   readonly intent?: "draft" | "schedule" | "publish_now";
   readonly idempotencyKey?: string;
+  readonly defaultGroupId?: string;
   readonly scheduledAt?: string | null;
   readonly source?: "app" | "api" | "automation";
   readonly privacy?: string;
@@ -135,6 +136,7 @@ export interface SimplePostInput {
   readonly connections: readonly SimplePostConnection[];
   readonly intent?: "draft" | "schedule" | "publish_now";
   readonly idempotencyKey?: string;
+  readonly defaultGroupId?: string;
   readonly mediaIds?: readonly string[];
   readonly media?: readonly SimplePostMedia[];
   readonly scheduledAt?: string | null;
@@ -267,11 +269,26 @@ const validateMedia = (segments: readonly SimplePostSegment[]) => {
   }
 };
 
+// The server fingerprints the entire post. Keep the group ID stable across
+// retries, even when a different process handles the second request.
+export async function submissionGroupId(workspaceId: string, key: string) {
+  const input = new TextEncoder().encode(JSON.stringify([workspaceId, key]));
+  const digest = await crypto.subtle.digest("SHA-256", input);
+  const bytes = new Uint8Array(digest, 0, 9);
+  return (
+    "post_group_" +
+    btoa(String.fromCharCode(...bytes))
+      .replaceAll("+", "-")
+      .replaceAll("/", "_")
+  );
+}
+
 const makeGroup = (
   segments: readonly SimplePostSegment[],
-  isDefault: boolean
+  isDefault: boolean,
+  id: string = makeId(PostGroupId)
 ) => ({
-  id: makeId(PostGroupId),
+  id,
   isDefault,
   segments: segments.map((segment) => ({
     text: segment.text,
@@ -288,7 +305,7 @@ const makeGroup = (
 export const makeComposerPostWrite = (
   input: ComposerPostInput
 ): typeof PostWrite.Type => {
-  const defaultGroup = makeGroup(input.segments, true);
+  const defaultGroup = makeGroup(input.segments, true, input.defaultGroupId);
   const customGroups = new Map(
     input.connections.flatMap((connection) =>
       connection.segments === undefined
@@ -349,6 +366,7 @@ export const makeSimplePostWrite = (
     input.media ?? (input.mediaIds ?? []).map((id) => ({ id }));
   return makeComposerPostWrite({
     segments: [{ text: input.caption, media }],
+    defaultGroupId: input.defaultGroupId,
     connections: input.connections,
     intent: input.intent,
     idempotencyKey: input.idempotencyKey,

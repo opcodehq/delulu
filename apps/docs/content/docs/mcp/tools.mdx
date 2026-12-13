@@ -3,7 +3,7 @@ title: MCP tools
 description: Complete input reference for every Delulu MCP tool.
 ---
 
-The server currently registers 14 tools. Results are returned as JSON text content containing the API response.
+Use `tools/list` to discover the tools and input schemas on the connected server. Results are returned as JSON text content containing the API response.
 
 ## Setup and billing
 
@@ -38,7 +38,7 @@ Create hosted checkout for an eligible payer.
 
 ### `list_accounts`
 
-List connected accounts. Optional field: `workspaceId`.
+List connected accounts in the resolved workspace or pass `workspaceId`. Use `limit` (1–100, default 20) and `offset` (default 0) to page through the results. For the next page, increment the offset by the number of accounts returned. Stop when you reach `total`.
 
 ### `get_account`
 
@@ -63,6 +63,23 @@ For Instagram, enable `includeAutomations` when reconnecting an account that nee
 The caller must surface the URL and inspect account/setup status after the callback.
 
 ## Media
+
+### `list_media`
+
+List workspace attachments in descending creation order with `posts:read`.
+Use `limit` from 1 to 100 (default 20), a nonnegative `offset` (default 0)
+and an optional `workspaceId`. Pass `nextOffset` as the next request’s
+`offset` until it returns null. If files change during pagination, refresh
+the list and match by ID.
+
+### `get_media`
+
+Pass `mediaId` and optionally `workspaceId` with `posts:read`. Check
+`status` before attaching a file to a post. Use only `ready` IDs. Check
+a `pending` file again later. A `failed` file needs attention before use.
+
+Both read tools return metadata including type, byte count, dimensions,
+duration and alt text. They omit storage keys, file URLs and thumbnails.
 
 ### `import_media`
 
@@ -108,11 +125,41 @@ Create once with explicit intent.
 | `scheduledAt` | Unix seconds | schedule only | — |
 | `privacyStatus` | `PUBLIC`, `PRIVATE`, or `UNLISTED` | no | provider default |
 | `workspaceId` | string | no | resolved workspace |
+| `idempotencyKey` | 1–100 characters without whitespace | no | — |
 | `intent` | `draft`, `schedule`, or `publish_now` | no | `draft` |
 
 Each content item has `order`, `name`, `text`, optional `tags`, and `media`, where every media item contains a completed workspace media `id`.
 
 `intent` controls delivery. The legacy `status` is normalized from intent for compatibility; do not call `publish_post_now` after `create_post` when intent is already `publish_now`.
+
+Choose a unique `idempotencyKey` before the first call, especially when
+scheduling or publishing immediately. If the response is lost, retry with
+the same workspace, key, media IDs, ordered targets and content. An identical
+request returns the existing post. Changing the request under the same key
+causes a conflict. Without a key each call can create another post.
+
+### `submit_post_for_review`
+
+Use this tool when a reviewer must approve delivery. The caller needs `accounts:read` to resolve the targets and `posts:write` to submit. It accepts the content and provider options from `create_post`. Supply at least one connection ID, a unique idempotency key and an explicit delivery intent. Omit the legacy `status` field.
+
+- For `schedule`, include `scheduledAt` in Unix seconds.
+- For `publish_now`, omit `scheduledAt`. Approval can start delivery immediately.
+
+```json
+{
+  "idempotencyKey": "launch-review-01",
+  "socialProviderIds": ["connection_bbbbbbbbbbbb"],
+  "content": [{ "order": 0, "name": "Post", "text": "Release notes" }],
+  "intent": "schedule",
+  "scheduledAt": 2000000000
+}
+```
+
+Save the returned post ID, `selectedRevisionId` and target IDs. If you lose the response, repeat the identical request with the same key. Switching to `create_post` can bypass the intended review workflow.
+
+### `get_post_review`
+
+Pass `postId` and optionally `workspaceId` with `reviews:read`. The result is null when there is no review. Compare `revisionId` with your saved revision before interpreting `pending`, `approved` or `rejected`. Reviewers decide separately. After approval, use `get_post` to check each target for a delivery receipt.
 
 ### `update_post`
 
@@ -149,6 +196,38 @@ Call `get_insights` with `stats:read` and a `connectionId` from `list_accounts`.
 ```
 
 The [report](/api-reference/#connection-insights) includes comparison dates, missing metrics, top posts and a stale flag. Keep null values distinct from reported zeros.
+
+Use `reporting.definitions` to interpret each total. For a null value, look up
+the same metric in `current.missing` or `previous.missing`. The analytics dashboard
+shows these explanations in **Report details**.
+
+| Reason | Meaning |
+| --- | --- |
+| `not_reported` | The provider returned no value for this metric. |
+| `incomplete_period` | Some of the days needed to compute a total are missing. |
+| `unique_reach_unavailable` | Adding daily reach can count the same person more than once. |
+| `outside_history` | The period extends beyond the available history. |
+
+The end date is exclusive in `reporting.timeZone`. The oldest saved component
+sets `cachedAt`. When `stale` is true, a refresh failed and the report includes
+previously saved data.
+
+## Webhook deliveries
+
+For an enrolled workspace, supply `eventType` as `post.completed` or
+`analytics.completed`. The optional `workspaceId` must match any bound grant.
+
+| Tool | Required scope | Additional inputs |
+| --- | --- | --- |
+| `list_webhook_events` | `webhooks:read` | Optional `cursor` |
+| `list_webhook_attempts` | `webhooks:read` | `eventId`, optional `cursor` |
+| `replay_webhook_attempt` | `webhooks:write` | `eventId`, `attemptId`, `confirm` set to `true` |
+
+Read each page with the previous `nextCursor` until it is null. Check for a
+later success on the same endpoint. Obtain explicit confirmation from the
+user for the specific failed attempt before requesting a resend. Replay
+requires admin or owner authority. Check attempts again after acceptance
+or an interrupted call. The receiver may still see automatic retries.
 
 ## Usage
 

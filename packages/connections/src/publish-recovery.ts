@@ -1,31 +1,71 @@
-import { canResumeBluesky } from "./platforms/bluesky/checkpoint";
+import {
+  blueskyCheckpoint,
+  blueskyPublication,
+  validDid,
+} from "./platforms/bluesky/checkpoint";
 import {
   reelCheckpoint,
   storyCheckpoint,
 } from "./platforms/facebook/checkpoint";
-import { isPendingPost } from "./platforms/google-business/checkpoint";
+import { pendingPost } from "./platforms/google-business/checkpoint";
 import { instagramCheckpoint } from "./platforms/instagram/checkpoint";
-import { pinterestCheckpoint } from "./platforms/pinterest/checkpoint";
-import { tikTokCheckpoint } from "./platforms/tiktok/checkpoint";
-import { canResumeYouTube } from "./platforms/youtube/checkpoint";
-import type { PublishableSocialType } from "./types";
+import {
+  confirmedPin,
+  pinterestCheckpoint,
+} from "./platforms/pinterest/checkpoint";
+import {
+  type TikTokTargetInput,
+  tikTokCheckpoint,
+  tikTokPublication,
+} from "./platforms/tiktok/checkpoint";
+import { articleCheckpoint } from "./platforms/twitter/article-checkpoint";
+import {
+  canResumeYouTube,
+  confirmedYouTubePublication,
+} from "./platforms/youtube/checkpoint";
+import { recoverPublication } from "./post-receipt";
+import { type ThreadTarget, threadCheckpoint } from "./thread-checkpoint";
+import type { PostResult, PublishableSocialType } from "./types";
 
 export function canResumePublish(
   platform: PublishableSocialType,
   state: Record<string, unknown> | undefined,
-  reason: "expired-lease" | "retryable-error"
+  reason: "expired-lease" | "retryable-error",
+  target?: TikTokTargetInput & ThreadTarget & { format?: unknown }
 ): boolean {
   if (!state) {
     return false;
+  }
+  if (platform === "TWITTER" && target?.format === "article") {
+    const saved = articleCheckpoint(state, target);
+    return (
+      target.segmentCount === 1 &&
+      !!saved?.articleTarget &&
+      !saved.articlePostId
+    );
+  }
+  if (platform === "THREADS" || platform === "TWITTER") {
+    if (
+      !target ||
+      (target.format !== undefined &&
+        !(platform === "TWITTER" && target.format === "post"))
+    ) {
+      return false;
+    }
+    const saved = threadCheckpoint(platform, state, target);
+    return Boolean(
+      saved?.threadTarget &&
+        saved.publishedSegmentIds.length < saved.threadTarget.segmentCount
+    );
   }
   if (platform === "FACEBOOK") {
     return Boolean(reelCheckpoint(state) || storyCheckpoint(state));
   }
   if (platform === "GOOGLE_BUSINESS") {
-    return isPendingPost(state);
+    return Boolean(pendingPost(state));
   }
   if (platform === "BLUESKY") {
-    return canResumeBluesky(state);
+    return Boolean(blueskyCheckpoint(state));
   }
   if (platform === "INSTAGRAM") {
     return Boolean(instagramCheckpoint(state));
@@ -39,14 +79,204 @@ export function canResumePublish(
   if (platform !== "TIKTOK") {
     return false;
   }
-  const checkpoint = tikTokCheckpoint(state);
-  if (!checkpoint || checkpoint.status === "SEND_TO_USER_INBOX") {
+  const checkpoint = tikTokCheckpoint(state, target);
+  if (!checkpoint || checkpoint.tiktokStatus === "SEND_TO_USER_INBOX") {
     return false;
   }
   // A reported transient rejection can start over. A crashed retry may
   // already have submitted a new create before saving its replacement ID.
   return (
-    checkpoint.status !== "FAILED" ||
-    (reason === "retryable-error" && checkpoint.reason === "internal")
+    checkpoint.tiktokStatus !== "FAILED" ||
+    (reason === "retryable-error" && checkpoint.tiktokFailReason === "internal")
   );
+}
+
+// Only a complete receipt can bypass the publisher. An accepted segment
+// prefix or a public post still awaiting its identity needs separate handling.
+export function confirmedPublication(
+  platform: string,
+  settings: unknown,
+  state: Record<string, unknown> | undefined,
+  segmentCount: number,
+  target?: {
+    profileId: unknown;
+    username: unknown;
+    postId?: unknown;
+    connectionId?: unknown;
+    terminal?: boolean;
+    googleBusinessAccount?: unknown;
+    linkedinTargetType?: unknown;
+  },
+  execution?: PostResult
+) {
+  // The worker appends its result to the checkpoint. A bound
+  // receipt must still agree with it before either can confirm delivery.
+  if (execution) {
+    if (
+      !(
+        state &&
+        ("articleTarget" in state ||
+          "publishingArticle" in state ||
+          "tiktokTarget" in state ||
+          "threadTarget" in state ||
+          "creatingSegment" in state)
+      )
+    ) {
+      return execution;
+    }
+    if (
+      ("tiktokTarget" in state
+        ? platform !== "TIKTOK"
+        : platform !== "TWITTER" && platform !== "THREADS") ||
+      execution.postId !== target?.postId ||
+      execution.platformId !== target?.connectionId
+    ) {
+      return;
+    }
+  }
+  if (
+    !(state && segmentCount && settings) ||
+    typeof settings !== "object" ||
+    !("platform" in settings) ||
+    settings.platform !== platform ||
+    !("values" in settings) ||
+    !settings.values ||
+    typeof settings.values !== "object" ||
+    Array.isArray(settings.values)
+  ) {
+    return;
+  }
+  if (platform === "PINTEREST") {
+    return segmentCount === 1
+      ? confirmedPin(state, settings.values, target)
+      : undefined;
+  }
+  if (platform === "INSTAGRAM") {
+    // Keep the optional permalink lookup on ordinary resume. Once retries
+    // end the bound media ID is enough to confirm the original publication.
+    if (segmentCount !== 1 || !target?.terminal) {
+      return;
+    }
+    const saved = instagramCheckpoint(state);
+    if (
+      saved?.stage === "instagram_published" &&
+      saved.profileId === target.profileId &&
+      saved.connectionId === target.connectionId &&
+      saved.postId === target.postId
+    ) {
+      return { platformPostId: saved.mediaId, platformPostUrl: "" };
+    }
+    return;
+  }
+  if (
+    platform === "FACEBOOK" ||
+    platform === "LINKEDIN" ||
+    platform === "FARCASTER" ||
+    platform === "GOOGLE_BUSINESS"
+  ) {
+    return segmentCount === 1
+      ? recoverPublication(platform, state, settings.values, target)
+      : undefined;
+  }
+  if (platform === "YOUTUBE") {
+    if (
+      segmentCount !== 1 ||
+      typeof target?.profileId !== "string" ||
+      typeof target.postId !== "string" ||
+      typeof target.connectionId !== "string"
+    ) {
+      return;
+    }
+    return confirmedYouTubePublication(
+      state,
+      {
+        channelId: target.profileId,
+        postId: target.postId,
+        connectionId: target.connectionId,
+      },
+      target.terminal === true
+    );
+  }
+  if (platform === "TIKTOK") {
+    const { executionOutcome, ...progress } = state;
+    if (executionOutcome && !execution) {
+      return;
+    }
+    const checkpoint = tikTokCheckpoint(progress, {
+      ...target,
+      privacy:
+        "privacy" in settings.values ? settings.values.privacy : undefined,
+    });
+    if (
+      segmentCount !== 1 ||
+      checkpoint?.tiktokStatus !== "PUBLISH_COMPLETE" ||
+      !(
+        checkpoint.tiktokPublicPostId ||
+        ("privacy" in settings.values &&
+          settings.values.privacy === "SELF_ONLY")
+      )
+    ) {
+      return;
+    }
+    const publication = tikTokPublication(
+      checkpoint.tiktokPublishId,
+      checkpoint.tiktokPublicPostId,
+      target?.username
+    );
+    if (execution && execution.platformPostId !== publication.platformPostId) {
+      return;
+    }
+    return publication;
+  }
+  if (platform === "BLUESKY") {
+    const profileId = target?.profileId;
+    if (typeof profileId !== "string" || !validDid.test(profileId)) {
+      return;
+    }
+    const receipts = blueskyCheckpoint(state, profileId);
+    return receipts && receipts.length === segmentCount
+      ? blueskyPublication(profileId, receipts[0])
+      : undefined;
+  }
+  if (platform !== "THREADS" && platform !== "TWITTER") {
+    return;
+  }
+  const format =
+    "format" in settings.values ? settings.values.format : undefined;
+  const { executionOutcome, ...progress } = state;
+  if (executionOutcome && !execution) {
+    return;
+  }
+  if (platform === "TWITTER" && format === "article") {
+    const saved = articleCheckpoint(progress, target);
+    if (
+      segmentCount !== 1 ||
+      !saved?.articlePostId ||
+      (execution && saved.articlePostId !== execution.platformPostId)
+    ) {
+      return;
+    }
+    return {
+      platformPostId: saved.articlePostId,
+      platformPostUrl: execution?.platformPostUrl ?? "",
+    };
+  }
+  if (format !== undefined && !(platform === "TWITTER" && format === "post")) {
+    return;
+  }
+  const ids = threadCheckpoint(platform, progress, {
+    ...target,
+    segmentCount,
+  })?.publishedSegmentIds;
+  if (
+    !ids ||
+    ids.length !== segmentCount ||
+    (execution && execution.platformPostId !== ids[0])
+  ) {
+    return;
+  }
+  return {
+    platformPostId: ids[0],
+    platformPostUrl: execution?.platformPostUrl ?? "",
+  };
 }

@@ -1,0 +1,7 @@
+# Isolated ingress. Domain routes and a read-only database binding require operator setup.
+name = "delulu-brand-ingress"
+main = "src/brand-ingress.ts"
+compatibility_date = "2026-07-15"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+preview_urls = false

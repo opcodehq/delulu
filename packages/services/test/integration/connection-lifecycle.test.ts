@@ -596,7 +596,8 @@ it("binds encrypted Facebook Page choices to the verified attempt and connects o
         expect(String(request.mock.calls[3]?.[0])).not.toContain("long-token");
         const selectionId = redirect.searchParams.get("selection")!;
         const input = { selectionId, state };
-        const choices = yield* connections.listFacebookPages(input);
+        const { targets: choices } =
+          yield* connections.listFacebookPages(input);
         expect(choices).toEqual([
           {
             id: "54321",
@@ -705,6 +706,53 @@ it("correlates reconnects for a single-step Threads account with the exact CLI a
         expect(
           (yield* connections.list(workspaceId, 10, 0, second)).data
         ).toMatchObject([{ id: before.id, authorizationId: second }]);
+      }).pipe(Effect.provide(makeLayer()))
+    );
+  } finally {
+    request.mockRestore();
+  }
+});
+
+it("refuses another provider's state before calling its adapter", async () => {
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockRejectedValue(new Error("unexpected request"));
+  try {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const user = yield* (yield* IdentityService).resolve({
+          sub: crypto.randomUUID(),
+        });
+        const connections = yield* ConnectionsService;
+        const grant = yield* connections.mint(
+          user.personalWorkspace!.id,
+          "THREADS",
+          { userId: user.user.id, credential: "session", scopes: "full" }
+        );
+        const state = new URL(grant.url).searchParams.get("state")!;
+        const mismatch = yield* connections
+          .handleCallback({
+            platform: "facebook",
+            state,
+            code: "private-code",
+            error: null,
+            errorReason: null,
+          })
+          .pipe(Effect.result);
+        expect(mismatch).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "ConflictError" },
+        });
+        expect(request).not.toHaveBeenCalled();
+        const denied = yield* connections.handleCallback({
+          platform: "threads",
+          state,
+          code: null,
+          error: "access_denied",
+          errorReason: null,
+        });
+        expect(denied.verified.platform).toBe("THREADS");
+        expect(request).not.toHaveBeenCalled();
       }).pipe(Effect.provide(makeLayer()))
     );
   } finally {

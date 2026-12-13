@@ -13,11 +13,15 @@ import {
   makeComposerPostWrite,
   makePostEdit,
   type PinterestPostOptions,
+  type PostSegmentEdit,
   pinBlueskyPost,
+  resolveWorkspaceAccounts,
   runEffect,
   type SimplePostSegment,
   storySettings,
+  submissionGroupId,
   type TwitterPostOptions,
+  webhookCommands,
   type YouTubePostOptions,
 } from "@delulu/client";
 
@@ -148,8 +152,17 @@ export class DeluluApiClient {
     );
   }
 
+  async getPostReview(postId: string, requested?: string) {
+    const workspaceId = await this.resolveWorkspaceId(requested);
+    return this.run(
+      this.client.reviews.getForPost({ params: { workspaceId, postId } })
+    );
+  }
+
   async createPost(
     data: McpPostInput & {
+      idempotencyKey?: string;
+      submitForReview?: true;
       story?: boolean;
       workspaceId?: string;
       intent?: "draft" | "schedule" | "publish_now";
@@ -166,6 +179,8 @@ export class DeluluApiClient {
         data.content.length !== 1 ||
         data.content[0].text.trim() ||
         data.content[0].media?.length !== 1 ||
+        data.content[0].media[0]?.thumbnailTimestamp !== undefined ||
+        data.content[0].media[0]?.thumbnailMediaId !== undefined ||
         data.youtube ||
         data.privacyStatus ||
         data.pinterest ||
@@ -179,6 +194,15 @@ export class DeluluApiClient {
       );
     }
     const payload = makeComposerPostWrite({
+      ...(data.idempotencyKey
+        ? {
+            idempotencyKey: data.idempotencyKey,
+            defaultGroupId: await submissionGroupId(
+              workspaceId,
+              data.idempotencyKey
+            ),
+          }
+        : {}),
       source: "api",
       segments: data.content,
       connections: data.story
@@ -206,13 +230,21 @@ export class DeluluApiClient {
       intent: data.intent,
     });
     return this.run(
-      this.client.posts.create({ params: { workspaceId }, payload })
+      this.client.posts.create({
+        params: { workspaceId },
+        payload: data.submitForReview
+          ? { ...payload, submitForReview: true }
+          : payload,
+      })
     );
   }
 
   async updatePost(
     id: string,
-    data: Partial<McpPostInput> & { workspaceId?: string }
+    data: Partial<Omit<McpPostInput, "content">> & {
+      content?: readonly PostSegmentEdit[];
+      workspaceId?: string;
+    }
   ) {
     const workspaceId = await this.resolveWorkspaceId(data.workspaceId);
     const current = await this.run(
@@ -278,12 +310,15 @@ export class DeluluApiClient {
     );
   }
 
-  async listAccounts(workspaceId?: string) {
+  async listAccounts(workspaceId?: string, limit?: number, offset?: number) {
     const resolvedWorkspaceId = await this.resolveWorkspaceId(workspaceId);
     return this.run(
       this.client.connections.list({
         params: { workspaceId: resolvedWorkspaceId },
-        query: {},
+        query: {
+          ...(limit === undefined ? {} : { limit }),
+          ...(offset === undefined ? {} : { offset }),
+        },
       })
     );
   }
@@ -316,11 +351,10 @@ export class DeluluApiClient {
   }
 
   async getAccount(id: string, workspaceId?: string) {
-    const result = await this.listAccounts(workspaceId);
-    const account = result.data.find((item) => item.id === id);
-    if (!account) {
-      throw new Error(`Connection ${id} was not found in the workspace`);
-    }
+    const [account] = await this.selectedConnections(
+      await this.resolveWorkspaceId(workspaceId),
+      [id]
+    );
     return account;
   }
 
@@ -362,6 +396,31 @@ export class DeluluApiClient {
         },
       })
     );
+  }
+
+  async listMedia(input: {
+    workspaceId?: string;
+    limit: number;
+    offset: number;
+  }) {
+    const workspaceId = await this.resolveWorkspaceId(input.workspaceId);
+    return this.run(
+      this.client.media.list({
+        params: { workspaceId },
+        query: { limit: input.limit, offset: input.offset },
+      })
+    );
+  }
+
+  async getMedia(mediaId: string, requested?: string) {
+    const workspaceId = await this.resolveWorkspaceId(requested);
+    const item = await this.run(
+      this.client.media.get({ params: { workspaceId, id: mediaId } })
+    );
+    if (item.id !== mediaId) {
+      throw new Error("Unexpected media ID in lookup response");
+    }
+    return item;
   }
 
   async importMedia(input: {
@@ -419,6 +478,15 @@ export class DeluluApiClient {
     );
   }
 
+  async webhooks(eventType: string, workspaceId?: string) {
+    return webhookCommands(
+      this.client,
+      this.run,
+      await this.resolveWorkspaceId(workspaceId),
+      eventType
+    );
+  }
+
   // Stats
   async getInsights(input: {
     connectionId: string;
@@ -450,16 +518,13 @@ export class DeluluApiClient {
     workspaceId: string,
     connectionIds: readonly string[]
   ) {
-    const result = await this.run(
-      this.client.connections.list({ params: { workspaceId }, query: {} })
+    return resolveWorkspaceAccounts(
+      (query) =>
+        this.run(
+          this.client.connections.list({ params: { workspaceId }, query })
+        ),
+      connectionIds
     );
-    return connectionIds.map((id) => {
-      const connection = result.data.find((item) => item.id === id);
-      if (!connection) {
-        throw new Error(`Connection ${id} was not found in the workspace`);
-      }
-      return connection;
-    });
   }
 }
 

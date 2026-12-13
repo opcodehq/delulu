@@ -30,21 +30,47 @@ const youtube = z
   .strict()
   .optional()
   .describe("Apply only to selected YouTube channels");
-const content = z
+const submissionKey = /^\S+$/;
+const attachment = z
+  .object({
+    id: z.string().describe("Completed workspace media ID"),
+    altText: z.string().optional(),
+    thumbnailMediaId: z
+      .string()
+      .optional()
+      .describe(
+        "Ready cover image ID in the same workspace. Include the frame too when sharing a video with TikTok."
+      ),
+    thumbnailTimestamp: z
+      .number()
+      .nonnegative()
+      .optional()
+      .describe(
+        "Video frame time in seconds, including zero. Selecting a cover replaces the prior image and frame."
+      ),
+  })
+  .strict();
+const segment = z.object({
+  order: z.number(),
+  name: z.string(),
+  text: z.string(),
+  title: z.string().optional(),
+  tags: z.array(z.string()).optional(),
+  media: z.array(attachment).optional(),
+});
+const content = z.array(segment).min(1).describe("Segments in delivery order.");
+const editedContent = z
   .array(
-    z.object({
-      order: z.number(),
-      name: z.string(),
-      text: z.string(),
-      title: z.string().optional(),
-      tags: z.array(z.string()).optional(),
+    segment.extend({
       media: z
         .array(
-          z.object({
-            id: z.string().describe("Completed workspace media ID"),
-            altText: z.string().optional(),
-            thumbnailMediaId: z.string().optional(),
-            thumbnailTimestamp: z.number().optional(),
+          attachment.extend({
+            clearCover: z
+              .boolean()
+              .optional()
+              .describe(
+                "Remove the saved cover image and frame. Omit all cover fields to preserve them."
+              ),
           })
         )
         .optional(),
@@ -160,43 +186,107 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
   );
 
   server.tool(
-    "create_post",
-    "Create a new post",
+    "get_post_review",
+    "Get the current review or null. Compare revisionId with the revision saved at submission.",
+    { postId: z.string().min(1), workspaceId: z.string().optional() },
+    async ({ postId, workspaceId }, extra) => {
+      const review = await resolveClient(
+        client,
+        extra,
+        "reviews:read"
+      ).getPostReview(postId, workspaceId);
+      return {
+        content: [{ type: "text" as const, text: JSON.stringify(review) }],
+      };
+    }
+  );
+
+  const createFields = {
+    idempotencyKey: z
+      .string()
+      .min(1)
+      .max(100)
+      .regex(submissionKey)
+      .optional()
+      .describe(
+        "Unique submission key within this workspace. Use the same key after a lost response."
+      ),
+    content,
+    socialProviderIds: z
+      .array(z.string())
+      .default([])
+      .describe("IDs of social accounts to post to"),
+    scheduledAt: z
+      .number()
+      .optional()
+      .describe("Unix timestamp for scheduling"),
+    privacyStatus: z
+      .enum(["PUBLIC", "PRIVATE", "UNLISTED"])
+      .optional()
+      .describe("Privacy setting"),
+    workspaceId: z.string().optional().describe("Workspace ID"),
+    intent: z
+      .enum(["draft", "schedule", "publish_now"])
+      .default("draft")
+      .describe("Explicit post delivery intent"),
+    story: z
+      .boolean()
+      .optional()
+      .describe(
+        "Story only on Facebook Pages or Instagram. Use one image or video with empty text. Facebook Stories are public."
+      ),
+    pinterest,
+    youtube,
+    blueskyCard,
+    blueskyReference,
+    blueskyLanguages,
+    x: xOptions,
+  };
+  server.tool(
+    "submit_post_for_review",
+    "Create a post that requires separate approval. Schedule with Unix seconds or use publish_now for delivery upon approval. Retry only with identical inputs.",
     {
-      content,
-      socialProviderIds: z
-        .array(z.string())
-        .default([])
-        .describe("IDs of social accounts to post to"),
+      ...createFields,
+      idempotencyKey: createFields.idempotencyKey.unwrap(),
+      socialProviderIds: z.array(z.string().min(1)).min(1),
+      intent: z.enum(["schedule", "publish_now"]),
+      scheduledAt: z.number().int().positive().optional(),
+    },
+    async (params, extra) => {
+      if (
+        (params.intent === "schedule") !==
+        (params.scheduledAt !== undefined)
+      ) {
+        throw new Error(
+          "Provide scheduledAt only for a scheduled review and always include it when scheduling."
+        );
+      }
+      const created = await resolveClient(
+        client,
+        extra,
+        "posts:write"
+      ).createPost({
+        ...params,
+        status: params.intent === "schedule" ? "SCHEDULED" : "SAVED",
+        submitForReview: true,
+      });
+      return {
+        content: [
+          { type: "text" as const, text: JSON.stringify(created, null, 2) },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "create_post",
+    "Create a new post. Supply a unique idempotencyKey and reuse it only for identical retries.",
+    {
+      ...createFields,
       status: z
         .enum(["SAVED", "SCHEDULED"])
         .default("SAVED")
         .describe("Post status"),
-      scheduledAt: z
-        .number()
-        .optional()
-        .describe("Unix timestamp for scheduling"),
-      privacyStatus: z
-        .enum(["PUBLIC", "PRIVATE", "UNLISTED"])
-        .optional()
-        .describe("Privacy setting"),
-      workspaceId: z.string().optional().describe("Workspace ID"),
-      intent: z
-        .enum(["draft", "schedule", "publish_now"])
-        .default("draft")
-        .describe("Explicit post delivery intent"),
-      story: z
-        .boolean()
-        .optional()
-        .describe(
-          "Story only on Facebook Pages or Instagram. Use one image or video with empty text. Facebook Stories are public."
-        ),
-      pinterest,
-      youtube,
-      blueskyCard,
-      blueskyReference,
-      blueskyLanguages,
-      x: xOptions,
     },
     async (params, extra) => {
       const resolved = resolveClient(client, extra, "posts:write");
@@ -218,7 +308,7 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
     "Edit the latest draft. Only explicit scheduling or moving to SAVED replaces a selected revision.",
     {
       id: z.string().describe("Post ID"),
-      content: content.optional(),
+      content: editedContent.optional(),
       status: z
         .enum(["SAVED", "SCHEDULED"])
         .optional()

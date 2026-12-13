@@ -2,8 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Api } from "../../contracts/src/index.ts";
-import { selectPublicSdkGroups } from "./group-audience.mjs";
+import { publicApi } from "../../contracts/src/public-api.ts";
 
 // Generation uses repository tooling. The distributed client has no dependencies.
 const contractRequire = createRequire(
@@ -50,13 +49,7 @@ interface Specification {
 	security?: unknown[];
 	components?: { schemas?: Record<string, JsonSchema> };
 }
-const publicGroups = selectPublicSdkGroups(Object.keys(Api.groups));
-const spec = OpenApi.fromApi({
-	...Api,
-	groups: Object.fromEntries(
-		Object.entries(Api.groups).filter(([name]) => publicGroups.has(name)),
-	),
-}) as Specification;
+const spec = OpenApi.fromApi(publicApi()) as Specification;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const outputOption = process.argv.indexOf("--output-dir");
 if (outputOption !== -1 && !process.argv[outputOption + 1]) {

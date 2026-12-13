@@ -11,27 +11,10 @@ import { Input } from "@delulu/design-system/components/ui/input";
 import { Label } from "@delulu/design-system/components/ui/label";
 import { type FormEvent, useState } from "react";
 import type { SavedAccount } from "./linked-accounts";
-
 import { deliveryMessage, MetaCampaignHistory } from "./meta-campaign-history";
+import { categories, objectives } from "./meta-campaign-labels";
 
 type Draft = ReturnType<typeof decodeMetaCampaignDraft>;
-const objectives = {
-  OUTCOME_TRAFFIC: "Traffic",
-  OUTCOME_AWARENESS: "Awareness",
-  OUTCOME_ENGAGEMENT: "Engagement",
-  OUTCOME_LEADS: "Leads",
-  OUTCOME_SALES: "Sales",
-  OUTCOME_APP_PROMOTION: "App promotion",
-} satisfies Record<Draft["objective"], string>;
-const categories = {
-  NONE: "None apply",
-  EMPLOYMENT: "Employment",
-  HOUSING: "Housing",
-  CREDIT: "Credit",
-  ISSUES_ELECTIONS_POLITICS: "Social issues, elections or politics",
-  ONLINE_GAMBLING_AND_GAMING: "Online gambling and gaming",
-  FINANCIAL_PRODUCTS_SERVICES: "Financial products and services",
-} satisfies Record<Draft["categories"][number], string>;
 const separators = /[,\s]+/;
 
 export function MetaCampaignForm({

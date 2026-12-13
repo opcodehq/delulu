@@ -22,6 +22,7 @@ import { type JobIntent, JobTransport } from "../../src/job-transport";
 import { JobService } from "../../src/jobs";
 import { MembershipService } from "../../src/membership";
 import { PostService } from "../../src/posts";
+import { requestFingerprint } from "../../src/request-fingerprint";
 import { ReviewService } from "../../src/reviews";
 import { communityProductQuota } from "./product-policy";
 
@@ -412,6 +413,54 @@ describe("immutable social revisions", () => {
     );
   });
 
+  it.each([
+    true,
+    false,
+  ])("keeps implicit dated submissions distinct from drafts on replay (draft first %s)", async (draftFirst) => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const value = {
+          ...setup.value,
+          externalSubmissionId: crypto.randomUUID(),
+          intent: draftFirst ? ("draft" as const) : undefined,
+        };
+        const original = yield* posts.create({ ...setup, value });
+        expect(original.status).toBe(draftFirst ? "draft" : "scheduled");
+        const replay = yield* posts.create({ ...setup, value });
+        expect(replay.id).toBe(original.id);
+        const changedIntent = yield* posts
+          .create({
+            ...setup,
+            value: { ...value, intent: draftFirst ? undefined : "draft" },
+          })
+          .pipe(Effect.result);
+        expect(changedIntent).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "ConflictError", resource: "post" },
+        });
+
+        const sql = yield* SqlClient.SqlClient;
+        const legacy = yield* requestFingerprint({
+          ...value,
+          intent: "draft",
+          source: "api",
+          submitForReview: false,
+          replaceSelectedRevision: false,
+        });
+        yield* sql`UPDATE posts SET creation_fingerprint = ${legacy} WHERE id = ${original.id}`;
+        const ambiguous = yield* posts
+          .create({ ...setup, value })
+          .pipe(Effect.result);
+        expect(ambiguous).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "ConflictError", resource: "post" },
+        });
+      }).pipe(Effect.provide(App))
+    );
+  });
+
   it("returns a conflict when a deleted post already owns the submission key", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {
@@ -697,6 +746,134 @@ describe("immutable social revisions", () => {
           })
           .pipe(Effect.result);
         expect(replacement._tag).toBe("Failure");
+      }).pipe(Effect.provide(App))
+    );
+  });
+  it.each([
+    "schedule",
+    "publish_now",
+  ] as const)("holds an owner's explicit %s review until the selected revision is approved", async (intent) => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const reviews = yield* ReviewService;
+        const value = {
+          ...setup.value,
+          intent,
+          submitForReview: true,
+          externalSubmissionId: crypto.randomUUID(),
+          targets: setup.value.targets.map((target) => ({
+            ...target,
+            scheduledAt: intent === "schedule" ? target.scheduledAt : null,
+          })),
+        };
+        const first = yield* posts.create({ ...setup, value });
+        const target = first.targets[0]!;
+        const deliveries = () =>
+          prepared.filter(
+            (entry) =>
+              entry.key === "publish-target:" + target.id && entry.job !== null
+          );
+        expect(deliveries()).toHaveLength(0);
+        expect(first.status).toBe("pending_review");
+        const retry = yield* posts.create({ ...setup, value });
+        expect(retry.id).toBe(first.id);
+        const direct = yield* posts
+          .publishNow({
+            workspaceId: setup.workspaceId,
+            postId: first.id,
+            actor: setup.actor,
+          })
+          .pipe(Effect.result);
+        expect(direct._tag).toBe("Failure");
+        expect(deliveries()).toHaveLength(0);
+        const review = yield* reviews.getForPost(setup.workspaceId, first.id);
+        expect(review).toMatchObject({
+          status: "pending",
+          revisionId: first.selectedRevisionId,
+        });
+        const action = {
+          workspaceId: setup.workspaceId,
+          postId: first.id,
+          memberId: setup.actor.memberId,
+          role: setup.actor.role,
+          action: {
+            action: "approve" as const,
+            expectedRevisionId: first.selectedRevisionId!,
+          },
+        };
+        yield* reviews.act(action);
+        expect((yield* reviews.act(action).pipe(Effect.result))._tag).toBe(
+          "Failure"
+        );
+        expect(deliveries()).toHaveLength(1);
+        expect((yield* posts.create({ ...setup, value })).id).toBe(first.id);
+        expect(deliveries()).toHaveLength(1);
+      }).pipe(Effect.provide(App))
+    );
+  });
+  it("holds dated bulk submissions and rejects ambiguous review delivery instructions", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const scheduled = { ...setup.value, submitForReview: true };
+        const undated = scheduled.targets.map((target) => ({
+          ...target,
+          scheduledAt: null,
+        }));
+        for (const value of [
+          { ...scheduled, intent: "draft" as const },
+          { ...scheduled, intent: "publish_now" as const },
+          { ...scheduled, targets: undated },
+          { ...scheduled, targets: undated, intent: undefined },
+        ]) {
+          const result = yield* posts
+            .create({ ...setup, value })
+            .pipe(Effect.result);
+          expect(result).toMatchObject({
+            _tag: "Failure",
+            failure: { _tag: "ConflictError", resource: "review" },
+          });
+        }
+        const bulk = yield* posts.create({
+          ...setup,
+          value: { ...scheduled, intent: undefined },
+        });
+        expect(bulk.status).toBe("pending_review");
+      }).pipe(Effect.provide(App))
+    );
+  });
+  it("does not silently ignore a review request on an unselected edit or replace an active schedule", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const first = yield* posts.create(setup);
+        const value = {
+          ...setup.value,
+          submitForReview: true,
+          expectedDraftVersion: first.draftVersion,
+        };
+        const result = yield* posts
+          .update({ ...setup, postId: first.id, value })
+          .pipe(Effect.result);
+        expect(result._tag).toBe("Failure");
+        expect(
+          (yield* posts.get(setup.workspaceId, first.id)).draftVersion
+        ).toBe(first.draftVersion);
+        const next = yield* posts.update({
+          ...setup,
+          postId: first.id,
+          value: { ...value, replaceSelectedRevision: true },
+        });
+        expect(next.status).toBe("pending_review");
+        expect(next.selectedRevisionId).not.toBe(first.selectedRevisionId);
+        const intents = prepared.filter(
+          (entry) => entry.key === "publish-target:" + first.targets[0]!.id
+        );
+        expect(intents.at(-1)?.job).toBeNull();
       }).pipe(Effect.provide(App))
     );
   });
@@ -1053,6 +1230,68 @@ it("keeps the YouTube category and disclosures on the scheduled revision when th
       const saved = yield* posts.get(setup.workspaceId, selected.id);
       expect(saved.targets[0]?.settings).toEqual(settings);
       expect(saved.draftTargets[0]?.settings).toEqual(cleared);
+    }).pipe(Effect.provide(App))
+  );
+});
+
+it("validates cover references against workspace media before scheduling and reloads both cover choices", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const setup = yield* fixture;
+      const other = yield* fixture;
+      const sql = yield* SqlClient.SqlClient;
+      const posts = yield* PostService;
+      const video = makeId(MediaId);
+      const image = makeId(MediaId);
+      const foreign = makeId(MediaId);
+      yield* sql`INSERT INTO media(id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,duration_seconds,status)
+    VALUES (${video},${setup.workspaceId},'cover-video.mp4','https://example.test/video.mp4','video','video/mp4',500,3,'ready'),
+    (${image},${setup.workspaceId},'cover-local.jpg','https://example.test/local.jpg','image','image/jpeg',50,NULL,'ready'),
+    (${foreign},${other.workspaceId},'cover-other.jpg','https://example.test/other.jpg','image','image/jpeg',50,NULL,'ready')`;
+      const submit = (reference: {
+        id: string;
+        thumbnailTimestamp?: number;
+        thumbnailMediaId?: string;
+      }) =>
+        posts.create({
+          ...setup,
+          value: {
+            ...setup.value,
+            groups: [
+              {
+                ...setup.value.groups[0]!,
+                segments: [{ text: "Video", media: [reference] }],
+              },
+            ],
+          },
+        });
+      for (const reference of [
+        { id: video, thumbnailTimestamp: 3 },
+        { id: video, thumbnailTimestamp: -1 },
+        { id: image, thumbnailTimestamp: 0 },
+        { id: video, thumbnailMediaId: foreign },
+        { id: video, thumbnailMediaId: video },
+        { id: video, thumbnailMediaId: makeId(MediaId) },
+      ]) {
+        expect(yield* submit(reference).pipe(Effect.flip)).toMatchObject({
+          _tag: "ValidationError",
+          issues: [{ path: "groups[0].segments[0].media[0]" }],
+        });
+      }
+      const valid = {
+        id: video,
+        thumbnailTimestamp: 0,
+        thumbnailMediaId: image,
+      };
+      const selected = yield* submit(valid);
+      expect(
+        (yield* posts.get(setup.workspaceId, selected.id)).selectedGroups?.[0]
+          ?.segments[0]?.media
+      ).toEqual([valid]);
+      yield* sql`UPDATE media SET deleted_at=now() WHERE id=${image}`;
+      expect(yield* submit(valid).pipe(Effect.flip)).toMatchObject({
+        _tag: "ValidationError",
+      });
     }).pipe(Effect.provide(App))
   );
 });

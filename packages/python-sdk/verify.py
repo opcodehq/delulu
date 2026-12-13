@@ -1,6 +1,7 @@
 """Run the wheel from outside the checkout, without a registry or a source import."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import shutil
@@ -46,8 +47,16 @@ if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
 print("Installed wheel verified", len(delulu_sdk.Client.operations), "operations")
 """)
     if args.api:
+        shutil.copyfile(source / "tests" / "reviewed_post.py", target / "reviewed_post.py")
+        report = work / "api-results.json"
         subprocess.run(
-            ["pnpm", "--filter", "@delulu/http-api", "test:integration"],
+            ["pnpm", "--filter", "@delulu/http-api", "test:integration",
+             "--reporter=default", "--reporter=json", f"--outputFile.json={report}"],
             cwd=ROOT.parents[1], check=True,
             env={**os.environ, "DELULU_TEST_PYTHON_SDK": str(target)},
         )
+        cases = [case for suite in json.loads(report.read_text())["testResults"]
+                 for case in suite["assertionResults"]
+                 if case["title"] == "schedules a reviewed post through the installed Python SDK"]
+        if len(cases) != 1 or cases[0]["status"] != "passed":
+            raise RuntimeError("The installed Python SDK approval scenario must run")

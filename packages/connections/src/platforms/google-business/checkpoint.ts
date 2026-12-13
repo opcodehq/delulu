@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 
 export const MAX_STATUS_POLLS = 12;
 export const LocalPostName = Schema.String.check(
@@ -15,4 +15,9 @@ export const PendingPost = Schema.Struct({
   ),
 });
 
-export const isPendingPost = Schema.is(PendingPost);
+const decodePending = Schema.decodeUnknownOption(PendingPost);
+export function pendingPost(state: unknown) {
+  return Option.getOrUndefined(
+    decodePending(state, { onExcessProperty: "error" })
+  );
+}

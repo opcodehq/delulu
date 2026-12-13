@@ -233,3 +233,4 @@ export function createClient({
 		},
 	};
 }
+export { uploadMedia } from "./upload.js";

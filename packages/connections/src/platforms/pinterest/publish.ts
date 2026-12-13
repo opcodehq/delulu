@@ -15,6 +15,7 @@ import type {
   PostResult,
   PublishContext,
 } from "../../types";
+import { pinIdPattern, pinPublication } from "./checkpoint";
 import { API_BASE, PROVIDER, TITLE_LIMIT } from "./constants";
 import { pinterestRules } from "./rules";
 import { preparePinterestVideo } from "./video";
@@ -22,7 +23,7 @@ import { preparePinterestVideo } from "./video";
 const PinResponse = Schema.Struct({
   board_id: Schema.optional(Schema.NullOr(Schema.String)),
   board_section_id: Schema.optional(Schema.NullOr(Schema.String)),
-  id: Schema.String.check(Schema.isPattern(/^\d+$/)),
+  id: Schema.String.check(Schema.isPattern(pinIdPattern)),
 });
 
 const publishContent = (
@@ -153,11 +154,25 @@ const publishContent = (
     ) {
       return yield* ambiguousPublish(PROVIDER);
     }
+    const save = ctx.persistProviderState;
+    if (save) {
+      // If this write fails, still return the confirmed ID so the worker
+      // can persist its fenced execution outcome without a second create.
+      yield* Effect.tryPromise(() =>
+        save({
+          stage: "pinterest_published",
+          pinId: pin.id,
+          postId: content.postId,
+          connectionId: ctx.socialProviderId,
+          boardId: settings.boardId,
+          boardSectionId: settings.boardSectionId || null,
+        })
+      ).pipe(Effect.result);
+    }
     return {
-      platformPostId: pin.id,
+      ...pinPublication(pin.id),
       postId: content.postId,
       platformId: profileId,
-      platformPostUrl: `https://www.pinterest.com/pin/${pin.id}/`,
       postedAt: new Date(),
     };
   });

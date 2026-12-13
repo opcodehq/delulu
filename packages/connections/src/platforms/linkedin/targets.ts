@@ -1,11 +1,9 @@
-import type { TokenCipher } from "@delulu/core";
 import { Schema } from "effect";
-import { makeTargetSelection } from "../../target-selection";
-import type {
-  CallbackContext,
-  ConnectionTemporaryStore,
-  ConnectionUpsertResult,
-} from "../../types";
+import {
+  makeTargetSelection,
+  type SelectionScope,
+} from "../../target-selection";
+import type { CallbackContext, ConnectionUpsertResult } from "../../types";
 import { linkedinHeaders } from "./constants";
 
 export type LinkedInTargetType = "member" | "organization";
@@ -212,12 +210,11 @@ const linkedInSelection = makeTargetSelection({
 export const storeLinkedInTargets = linkedInSelection.store;
 const loadLinkedInTargets = linkedInSelection.load;
 
-export async function listStoredLinkedInTargets(input: {
-  readonly cipher: TokenCipher["Service"];
-  readonly userId: string;
-  readonly selectionId: string;
-  readonly temporaryStore: ConnectionTemporaryStore;
-}): Promise<readonly LinkedInTarget[]> {
+export async function listStoredLinkedInTargets(
+  input: SelectionScope & {
+    readonly selectionId: string;
+  }
+): Promise<readonly LinkedInTarget[]> {
   const targets = await loadLinkedInTargets(input);
   return targets.map(({ id, name, username, type }) => ({
     id,
@@ -227,14 +224,13 @@ export async function listStoredLinkedInTargets(input: {
   }));
 }
 
-export async function connectLinkedInTarget(input: {
-  readonly cipher: TokenCipher["Service"];
-  readonly userId: string;
-  readonly selectionId: string;
-  readonly targetId: string;
-  readonly temporaryStore: ConnectionTemporaryStore;
-  readonly upsert: CallbackContext["upsert"];
-}): Promise<
+export async function connectLinkedInTarget(
+  input: SelectionScope & {
+    readonly selectionId: string;
+    readonly targetId: string;
+    readonly upsert: CallbackContext["upsert"];
+  }
+): Promise<
   ConnectionUpsertResult & { readonly name: string; readonly profileId: string }
 > {
   const targets = await loadLinkedInTargets(input);

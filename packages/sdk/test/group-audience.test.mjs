@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import {
 	sdkGroupAudiences,
 	selectPublicSdkGroups,
-} from "../scripts/group-audience.mjs";
+} from "../../contracts/src/group-audience.mjs";
 
 const require = createRequire(import.meta.url);
 const contractRequire = createRequire(

@@ -26,7 +26,13 @@ import type {
   PostResult,
   PublishContext,
 } from "../../types";
-import { tikTokCheckpoint } from "./checkpoint";
+import {
+  isTikTokPostId,
+  isTikTokPublishId,
+  tikTokCheckpoint,
+  tikTokPublication,
+  tikTokTarget,
+} from "./checkpoint";
 import {
   PHOTO_INIT_URL,
   PHOTO_TITLE_LIMIT,
@@ -184,14 +190,20 @@ interface TikTokProfile {
   username: string;
   profileId: string;
 }
-interface TikTokVideoInitResponse {
+interface TikTokResponse {
+  error?: { code?: string };
+}
+const hasProviderError = (response: TikTokResponse) =>
+  response.error !== undefined && response.error?.code !== "ok";
+
+interface TikTokVideoInitResponse extends TikTokResponse {
   data?: { publish_id?: string };
 }
-interface TikTokStatusResponse {
+interface TikTokStatusResponse extends TikTokResponse {
   data?: {
     status?: string;
     fail_reason?: string;
-    publicaly_available_post_id?: Array<string | number>;
+    publicaly_available_post_id?: unknown;
   };
 }
 const getProfile = (
@@ -201,7 +213,11 @@ const getProfile = (
     const store = yield* ConnectionStore;
     const profile =
       yield* store.getSocialProviderWithDecryptedTokens(socialProviderId);
-    if (!profile?.accessToken) {
+    if (
+      !profile?.accessToken ||
+      profile._id !== socialProviderId ||
+      profile.socialType !== "TIKTOK"
+    ) {
       return yield* Effect.fail(profileNotFound(PROVIDER));
     }
     return {
@@ -230,13 +246,40 @@ const initPublish = (
           .then((response) => response.data as TikTokVideoInitResponse),
       catch: classifyTikTokInitError,
     });
-    const publishId = data.data?.publish_id;
-    if (!publishId) {
+    const publishId = data?.data?.publish_id;
+    if (!isTikTokPublishId(publishId) || hasProviderError(data)) {
       // The request was accepted but the receipt is unusable.
       return yield* Effect.fail(ambiguousPublish(PROVIDER));
     }
     return publishId;
   });
+
+// A numeric record ID can exceed Number.MAX_SAFE_INTEGER. Keep the original
+// token before Axios turns it into a rounded number. Older runtimes without
+// reviver source support can still accept strings and safe integers.
+function decodeStatus(body: unknown) {
+  if (typeof body !== "string") {
+    return body;
+  }
+  try {
+    return JSON.parse(
+      body,
+      function preserveRecordId(
+        this: unknown,
+        _key: string,
+        value: unknown,
+        context?: { source?: string }
+      ) {
+        return Array.isArray(this) && typeof value === "number"
+          ? (context?.source ?? value)
+          : value;
+      }
+    );
+  } catch {
+    // Preserve the HTTP status for non-JSON errors such as gateway failures.
+    return body;
+  }
+}
 
 const checkPostStatus = (
   accessToken: string,
@@ -253,6 +296,7 @@ const checkPostStatus = (
             STATUS_FETCH_URL,
             { publish_id: publishId },
             {
+              transformResponse: decodeStatus,
               headers: {
                 Authorization: `Bearer ${accessToken}`,
                 "Content-Type": "application/json; charset=UTF-8",
@@ -263,15 +307,35 @@ const checkPostStatus = (
       catch: (err) => fromUnknownHttp(PROVIDER, err),
     });
 
-    if (!data.data) {
+    if (!data?.data) {
       return yield* Effect.fail(
         mediaProcessingError(PROVIDER, "Failed to get post status from TikTok")
       );
     }
+    const {
+      status,
+      fail_reason: reason,
+      publicaly_available_post_id: ids,
+    } = data.data;
+    const first: unknown = Array.isArray(ids) ? ids[0] : undefined;
+    const postId = Number.isSafeInteger(first) ? String(first) : first;
+    if (
+      hasProviderError(data) ||
+      typeof status !== "string" ||
+      !status ||
+      (reason != null &&
+        (typeof reason !== "string" ||
+          (reason !== "" && status !== "FAILED"))) ||
+      (ids != null && (!Array.isArray(ids) || ids.length > 1)) ||
+      (postId !== undefined &&
+        (status !== "PUBLISH_COMPLETE" || !isTikTokPostId(postId)))
+    ) {
+      return yield* ambiguousPublish(PROVIDER);
+    }
     return {
-      status: data.data.status ?? "",
-      fail_reason: data.data.fail_reason,
-      postId: data.data.publicaly_available_post_id?.[0]?.toString(),
+      status,
+      fail_reason: reason,
+      postId,
     };
   });
 
@@ -315,17 +379,6 @@ const pollPublish = (
       attempt + 1
     );
   });
-
-const persistTikTokState = (
-  persistProviderState: PublishContext["persistProviderState"],
-  state: Record<string, unknown>
-): Effect.Effect<void, ConnectionError> =>
-  persistProviderState
-    ? Effect.tryPromise({
-        try: () => persistProviderState(state),
-        catch: () => ambiguousPublish(PROVIDER),
-      })
-    : Effect.void;
 
 const publishContent = (
   content: SocialPublishInputType,
@@ -373,29 +426,47 @@ const publishContent = (
       );
     }
 
-    const checkpoint = providerState && tikTokCheckpoint(providerState);
+    const target = tikTokTarget.safeParse({
+      postId: content.postId,
+      connectionId: profile.id,
+      profileId: profile.profileId,
+      privacy: tiktokSettings.privacy,
+    }).data;
+    if (
+      !target ||
+      content.socialProviderId !== target.connectionId ||
+      content.providerSettings?.socialProviderId !== target.connectionId
+    ) {
+      return yield* ambiguousPublish(PROVIDER);
+    }
+    const checkpoint = providerState && tikTokCheckpoint(providerState, target);
     if (!checkpoint && providerState && Object.keys(providerState).length > 0) {
       return yield* ambiguousPublish(PROVIDER);
     }
-    if (checkpoint?.status === "SEND_TO_USER_INBOX") {
+    if (checkpoint?.tiktokStatus === "SEND_TO_USER_INBOX") {
       return yield* sentToInbox();
     }
     // Only a confirmed rejection permits a fresh create on a retry.
     const storedPublishId =
-      checkpoint?.status === "FAILED" ? undefined : checkpoint?.id;
+      checkpoint?.tiktokStatus === "FAILED"
+        ? undefined
+        : checkpoint?.tiktokPublishId;
     const storedPostId =
-      checkpoint?.status === "PUBLISH_COMPLETE" ? checkpoint.postId : undefined;
+      checkpoint?.tiktokStatus === "PUBLISH_COMPLETE"
+        ? checkpoint.tiktokPublicPostId
+        : undefined;
     if (
-      checkpoint?.status === "PUBLISH_COMPLETE" &&
+      checkpoint?.tiktokStatus === "PUBLISH_COMPLETE" &&
       (storedPostId !== undefined || tiktokSettings.privacy === "SELF_ONLY")
     ) {
       return {
-        platformPostId: storedPostId ?? checkpoint.id,
+        ...tikTokPublication(
+          checkpoint.tiktokPublishId,
+          storedPostId,
+          profile.username
+        ),
         postId: content.postId,
         platformId: profile.id,
-        platformPostUrl: storedPostId
-          ? `https://www.tiktok.com/@${profile.username}/video/${storedPostId}`
-          : "",
         postedAt: new Date(),
       } satisfies PostResult;
     }
@@ -446,6 +517,11 @@ const publishContent = (
       );
     }
 
+    const save = (state: Record<string, unknown>) =>
+      Effect.tryPromise({
+        try: () => persistProviderState({ ...state, tiktokTarget: target }),
+        catch: () => ambiguousPublish(PROVIDER),
+      });
     let publishId: string;
     if (storedPublishId) {
       publishId = storedPublishId;
@@ -470,7 +546,7 @@ const publishContent = (
               tiktokSettings
             )
           );
-      yield* persistTikTokState(persistProviderState, {
+      yield* save({
         tiktokStatus: "INITIATED",
         tiktokPublishId: publishId,
       });
@@ -481,7 +557,7 @@ const publishContent = (
     const settle = (result: PollResult) =>
       Effect.gen(function* () {
         if (result.status === "FAILED") {
-          yield* persistTikTokState(persistProviderState, {
+          yield* save({
             tiktokStatus: "FAILED",
             tiktokPublishId: publishId,
             ...(result.reason ? { tiktokFailReason: result.reason } : {}),
@@ -489,7 +565,7 @@ const publishContent = (
           return yield* Effect.fail(classifyTikTokFailReason(result.reason));
         }
         if (result.status === "SEND_TO_USER_INBOX") {
-          yield* persistTikTokState(persistProviderState, {
+          yield* save({
             tiktokStatus: "SEND_TO_USER_INBOX",
             tiktokPublishId: publishId,
           });
@@ -499,11 +575,11 @@ const publishContent = (
       });
 
     let publicPostId = typeof storedPostId === "string" ? storedPostId : null;
-    if (checkpoint?.status !== "PUBLISH_COMPLETE") {
+    if (checkpoint?.tiktokStatus !== "PUBLISH_COMPLETE") {
       publicPostId = yield* settle(
         yield* pollPublish(freshAccessToken, publishId, false)
       );
-      yield* persistTikTokState(persistProviderState, {
+      yield* save({
         tiktokStatus: "PUBLISH_COMPLETE",
         tiktokPublishId: publishId,
         ...(publicPostId ? { tiktokPublicPostId: publicPostId } : {}),
@@ -521,7 +597,7 @@ const publishContent = (
         );
       }
       publicPostId = result.postId;
-      yield* persistTikTokState(persistProviderState, {
+      yield* save({
         tiktokStatus: "PUBLISH_COMPLETE",
         tiktokPublishId: publishId,
         tiktokPublicPostId: publicPostId,
@@ -529,12 +605,9 @@ const publishContent = (
     }
 
     return {
-      platformPostId: publicPostId ?? publishId,
+      ...tikTokPublication(publishId, publicPostId, profile.username),
       postId: content.postId,
       platformId: profile.id,
-      platformPostUrl: publicPostId
-        ? `https://www.tiktok.com/@${profile.username}/video/${publicPostId}`
-        : "",
       postedAt: new Date(),
     } satisfies PostResult;
   });

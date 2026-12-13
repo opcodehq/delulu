@@ -1,0 +1,371 @@
+import { once } from "node:events";
+import { writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+import { type CliRunner, withCliApi } from "./cli-fixture.js";
+
+const coverKey = /:cover$/;
+
+const video = "media_aaaaaaaaaaaa";
+const image = "media_bbbbbbbbbbbb";
+const pending = "media_cccccccccccc";
+const instagram = "connection_aaaaaaaaaaaa";
+const youtube = "connection_bbbbbbbbbbbb";
+const tiktok = "connection_cccccccccccc";
+
+const accounts = [
+  { id: tiktok, platform: "TIKTOK" },
+  { id: instagram, platform: "INSTAGRAM" },
+  { id: youtube, platform: "YOUTUBE" },
+].map((row) => ({
+  ...row,
+  profileId: row.id,
+  username: null,
+  displayName: null,
+  profileImage: null,
+  expiresAt: null,
+}));
+const root = "/v1/workspaces/ws/";
+const createdAt = "2031-01-01T00:00:00Z";
+const post = {
+  id: "post_aaaaaaaaaaaa",
+  workspaceId: "ws",
+  status: "draft",
+  createdAt,
+  updatedAt: createdAt,
+  source: "api",
+  externalSubmissionId: null,
+  draftVersion: 3,
+  groups: [
+    {
+      id: "video",
+      isDefault: true,
+      segments: [
+        {
+          text: "Film",
+          title: "My title",
+          media: [{ id: video, thumbnailMediaId: image, altText: "Sun" }],
+        },
+      ],
+    },
+  ],
+  targets: [],
+  draftTargets: [
+    {
+      connectionId: instagram,
+      groupId: "video",
+      scheduledAt: null,
+      settings: {
+        platform: "INSTAGRAM",
+        values: {
+          shareToFeed: true,
+          shareToStory: false,
+          trialReels: false,
+          graduationStrategy: "MANUAL",
+        },
+      },
+    },
+  ],
+};
+const mediaView = (id: string) => ({
+  id,
+  mediaType: id === video ? "video" : "image",
+  url: "https://example.test/" + id,
+  bucketKey: id,
+  mimeType: null,
+  sizeBytes: "200",
+  width: null,
+  height: null,
+  durationSeconds: id === video ? 3 : null,
+  thumbnails: [],
+  altText: null,
+  status: id === pending ? "pending" : "ready",
+  createdAt,
+});
+const create = ["post", "--draft", "--to", instagram, "--media", video];
+const edit = ["edit", post.id];
+interface CoverWrite {
+  groups: { segments: { media: unknown[] }[] }[];
+  externalSubmissionId: string;
+}
+function withCoverApi(
+  check: (fixture: {
+    run: CliRunner;
+    reads: string[];
+    writes: CoverWrite[];
+    imports: unknown[];
+  }) => Promise<void>
+) {
+  const writes: CoverWrite[] = [];
+  const imports: unknown[] = [];
+  const reads: string[] = [];
+  return withCliApi(
+    async (request, response) => {
+      response.setHeader("content-type", "application/json");
+      const path = new URL(request.url!, "http://localhost").pathname;
+      if (request.method === "GET" && path === root + "connections") {
+        response.end(
+          JSON.stringify({
+            data: accounts,
+            total: accounts.length,
+            limit: 100,
+            offset: 0,
+          })
+        );
+      } else if (
+        (request.method === "POST" && path === root + "media/imports") ||
+        (request.method === "GET" &&
+          [video, image, pending].some((id) => path === root + "media/" + id))
+      ) {
+        if (request.method === "POST") {
+          let body = "";
+          for await (const chunk of request) {
+            body += chunk;
+          }
+          imports.push(JSON.parse(body));
+        }
+        const id = request.method === "POST" ? image : path.split("/").at(-1)!;
+        reads.push(id);
+        response.end(JSON.stringify(mediaView(id)));
+      } else if (
+        request.method === "GET" &&
+        path === root + "posts/" + post.id
+      ) {
+        response.end(JSON.stringify(post));
+      } else if (
+        (request.method === "POST" && path === root + "posts") ||
+        (request.method === "PATCH" && path === root + "posts/" + post.id)
+      ) {
+        let body = "";
+        for await (const chunk of request) {
+          body += chunk;
+        }
+        writes.push(JSON.parse(body));
+        response.end(JSON.stringify(post));
+      } else {
+        response.writeHead(404).end();
+      }
+    },
+    (run) => check({ run, writes, reads, imports }),
+    ([command]) => (command === "post" ? "Film" : "")
+  );
+}
+
+it(
+  "binds frame and image selections to replay",
+  () =>
+    withCoverApi(async ({ run, writes, reads }) => {
+      await run(...create, "--cover-frame", "0");
+      await run(...create, "--cover-frame", "0.0");
+      expect(reads).toEqual([video]);
+      await run(...create, "--cover-frame", "1.25");
+      await run(...create, "--cover-image", image);
+      expect(writes.map((w) => w.groups[0]?.segments[0]?.media)).toEqual([
+        [{ id: video, thumbnailTimestamp: 0 }],
+        [{ id: video, thumbnailTimestamp: 1.25 }],
+        [{ id: video, thumbnailMediaId: image }],
+      ]);
+      expect(new Set(writes.map((w) => w.externalSubmissionId)).size).toBe(3);
+    }),
+  20_000
+);
+it(
+  "edits and clears a saved cover without losing other media fields",
+  () =>
+    withCoverApi(async ({ run, writes }) => {
+      await run(...edit, "--cover-frame", "0");
+      await run(...edit, "--cover-frame", "0");
+      await run(...edit, "--clear-cover");
+      expect(writes[0]).toMatchObject({
+        expectedDraftVersion: 3,
+        groups: [{ segments: [{ text: "Film", title: "My title" }] }],
+      });
+      expect(writes[0]?.groups[0]?.segments[0]?.media).toEqual([
+        { id: video, altText: "Sun", thumbnailTimestamp: 0 },
+      ]);
+      expect(writes[1]?.groups[0]?.segments[0]?.media).toEqual([
+        { id: video, altText: "Sun" },
+      ]);
+      expect(writes).toHaveLength(2);
+    }),
+  20_000
+);
+it(
+  "imports one cover for a replayed mixed TikTok and YouTube post",
+  () =>
+    withCoverApi(async ({ run, writes, imports }) => {
+      const url = "https://example.test/thumb.jpg";
+      const mixed = [
+        "post",
+        "--draft",
+        "--to",
+        tiktok,
+        "--to",
+        youtube,
+        "--media",
+        video,
+        "--cover-frame",
+        "0",
+        "--cover-image",
+        url,
+      ];
+      await run(...mixed);
+      await run(...mixed);
+      expect(writes[0]?.groups[0]?.segments[0]?.media).toEqual([
+        { id: video, thumbnailMediaId: image, thumbnailTimestamp: 0 },
+      ]);
+      expect(imports).toEqual([
+        { url, idempotencyKey: expect.stringMatching(coverKey) },
+      ]);
+      expect(writes).toHaveLength(1);
+    }),
+  20_000
+);
+it.each([
+  [...create, "--story", "--cover-frame", "0"],
+  [...create, "--cover-frame=-1"],
+  [...create, "--media", image, "--cover-frame", "1"],
+  ["post", "--to", instagram, "--cover-frame", "1"],
+  [...create, "--cover-frame", "3"],
+  [...create, "--cover-image", pending],
+  [...create, "--cover-image", video],
+  [...edit, "--clear-cover", "--cover-frame", "0"],
+  ["post", "--to", youtube, "--media", video, "--cover-frame", "1"],
+])(
+  "rejects invalid cover arguments without a post write %#",
+  (...args) =>
+    withCoverApi(async ({ run, writes }) => {
+      await expect(run(...args)).rejects.toMatchObject({ code: 2 });
+      expect(writes).toEqual([]);
+    }),
+  20_000
+);
+
+it("retries a lost post acknowledgment without reuploading the video or its cover", async () => {
+  const received: string[] = [];
+  const storage = createServer(async (req, res) => {
+    if (
+      req.method !== "PUT" ||
+      req.url !== "/put" ||
+      req.headers.authorization
+    ) {
+      res.writeHead(403).end();
+      return;
+    }
+    let bytes = "";
+    for await (const chunk of req) {
+      bytes += chunk;
+    }
+    received.push(bytes);
+    res.end();
+  });
+  storage.listen(0, "127.0.0.1");
+  await once(storage, "listening");
+  try {
+    const address = storage.address();
+    if (!address || typeof address === "string") {
+      throw new Error("Missing upload listener");
+    }
+    const uploads: string[] = [];
+    const completions: string[] = [];
+    const writes: unknown[] = [];
+    await withCliApi(
+      async (request, response) => {
+        response.setHeader("content-type", "application/json");
+        const path = request.url!.split("?")[0];
+        let body = "";
+        for await (const chunk of request) {
+          body += chunk;
+        }
+        if (path === root + "connections") {
+          response.end(
+            JSON.stringify({
+              data: accounts,
+              total: accounts.length,
+              limit: 100,
+              offset: 0,
+            })
+          );
+        } else if (path === root + "media/uploads") {
+          const [{ filename }] = JSON.parse(body);
+          uploads.push(filename);
+          const mediaId = filename === "film.mp4" ? video : image;
+          response.end(
+            JSON.stringify([
+              {
+                mediaId,
+                bucketKey: mediaId,
+                uploadUrl: `http://127.0.0.1:${address.port}/put`,
+              },
+            ])
+          );
+        } else if (path === root + "media/complete") {
+          const id = JSON.parse(body)[0].mediaId;
+          completions.push(id);
+          response.end(
+            completions.length === 1 ? "[" : JSON.stringify([mediaView(id)])
+          );
+        } else if (
+          path === root + "media/" + video ||
+          path === root + "media/" + image
+        ) {
+          response.end(JSON.stringify(mediaView(path.split("/").at(-1)!)));
+        } else if (path === root + "posts" && request.method === "POST") {
+          writes.push(JSON.parse(body));
+          response.end(writes.length === 1 ? "{" : JSON.stringify(post));
+        } else if (path === root + "posts/" + post.id) {
+          response.end(JSON.stringify(post));
+        } else {
+          response.writeHead(404).end();
+        }
+      },
+      async (run, home) => {
+        const file = join(home, "film.mp4");
+        const cover = join(home, "cover.jpg");
+        await writeFile(file, "video");
+        await writeFile(cover, "cover");
+        const args = [
+          "post",
+          "--draft",
+          "--to",
+          instagram,
+          "--media",
+          file,
+          "--cover-image",
+          cover,
+        ];
+        await expect(run(...args)).rejects.toThrow();
+        expect(writes).toHaveLength(0);
+        expect(completions).toEqual([video]);
+        await expect(run(...args)).rejects.toThrow();
+        expect(completions).toEqual([video, video, image]);
+        expect(uploads).toEqual(["film.mp4", "cover.jpg"]);
+        expect(writes).toHaveLength(1);
+        await run(...args);
+        expect(writes).toEqual([writes[0], writes[0]]);
+        expect(uploads).toEqual(["film.mp4", "cover.jpg"]);
+        expect(received).toEqual(["video", "cover"]);
+        await run(...args, "--new");
+        expect(uploads).toEqual([
+          "film.mp4",
+          "cover.jpg",
+          "film.mp4",
+          "cover.jpg",
+        ]);
+      },
+      () => "Film"
+    );
+    expect(received).toEqual(["video", "cover", "video", "cover"]);
+  } finally {
+    storage.close();
+  }
+}, 20_000);
+
+it("does not mark pending media ready on first upload or replay", () =>
+  withCoverApi(async ({ run, reads }) => {
+    for (let i = 0; i < 2; i++) {
+      await expect(run("upload", pending)).rejects.toMatchObject({ code: 5 });
+    }
+    expect(reads).toEqual([pending, pending]);
+  }));

@@ -5,7 +5,12 @@ import {
   managedGoogleAdsCustomers,
   verifyGoogleAdsCustomer,
 } from "./google-ads";
-import { googleAdsAssets, googleAdsReport } from "./google-ads-reports";
+import {
+  googleAdsAssets,
+  googleAdsCampaigns,
+  googleAdsDeliverySettings,
+  googleAdsReport,
+} from "./google-ads-reports";
 
 const privateData = /private-provider-body|test-access|test-developer/;
 const run = Effect.runPromise;
@@ -289,4 +294,186 @@ it("scopes asset identity to the selected account and keeps spend separate", asy
   expect(
     (await run(Effect.flip(googleAdsAssets(credentials, direct)))).reason
   ).toBe("invalid");
+});
+
+const settings = {
+  id: "42",
+  resourceName: "customers/22/campaigns/42",
+  status: "ENABLED",
+  advertisingChannelType: "SEARCH",
+};
+const linkedBudget = "customers/22/campaignBudgets/53";
+it("keeps shared Google budgets distinct from spend, preserves zero and paginates by campaign", async () => {
+  const campaignBudget = {
+    resourceName: linkedBudget,
+    period: "CUSTOM_PERIOD",
+    totalAmountMicros: "0",
+    explicitlyShared: false,
+  };
+  const rows = [
+    { campaign: { ...settings, campaignBudget: linkedBudget }, campaignBudget },
+    {
+      campaign: {
+        ...settings,
+        id: "43",
+        resourceName: "customers/22/campaigns/43",
+      },
+    },
+  ];
+  const send = fixture(
+    roots,
+    profile,
+    { results: rows, nextPageToken: "next" },
+    roots,
+    profile,
+    {}
+  );
+  const first = await run(googleAdsCampaigns(credentials, direct));
+  expect(first.campaigns).toMatchObject([
+    {
+      id: "42",
+      budget: {
+        id: "53",
+        amountMicros: null,
+        totalAmountMicros: "0",
+        shared: false,
+      },
+    },
+    { id: "43", budget: null },
+  ]);
+  expect(
+    await run(googleAdsCampaigns(credentials, direct, first.nextPageToken!))
+  ).toMatchObject({ campaigns: [], nextPageToken: null });
+  const body = JSON.parse(String(send.mock.calls[5]?.[1]?.body));
+  expect(body.pageToken).toBe("next");
+  expect(body.query).toContain("FROM campaign ORDER BY campaign.id");
+  expect(body.query).not.toContain("metrics.");
+});
+it.each([
+  { results: [{ campaign: settings }, { campaign: settings }] },
+  {
+    results: [
+      { campaign: { ...settings, resourceName: "customers/11/campaigns/42" } },
+    ],
+  },
+  {
+    results: [
+      {
+        campaign: { ...settings, campaignBudget: linkedBudget },
+        campaignBudget: { resourceName: linkedBudget + "1" },
+      },
+    ],
+  },
+  {
+    results: [
+      {
+        campaign: {
+          ...settings,
+          campaignBudget: "customers/11/campaignBudgets/53",
+        },
+        campaignBudget: { resourceName: "customers/11/campaignBudgets/53" },
+      },
+    ],
+  },
+  { nextPageToken: "repeat" },
+])("rejects inconsistent campaign inventory %j", async (response) => {
+  fixture(roots, profile, response);
+  expect(
+    await run(Effect.flip(googleAdsCampaigns(credentials, direct, "repeat")))
+  ).toMatchObject({ reason: "invalid" });
+});
+
+function placement(groupId: string, adId: string) {
+  const campaign = {
+    id: "13",
+    status: "PAUSED",
+    resourceName: "customers/22/campaigns/13",
+  };
+  const adGroup = {
+    id: groupId,
+    resourceName: "customers/22/adGroups/" + groupId,
+    status: "ENABLED",
+    type: "SEARCH_STANDARD",
+    campaign: campaign.resourceName,
+  };
+  return {
+    campaign,
+    adGroup,
+    adGroupAd: {
+      adGroup: adGroup.resourceName,
+      resourceName: "customers/22/adGroupAds/" + groupId + "~" + adId,
+      status: "ENABLED",
+      ad: { id: adId, type: "RESPONSIVE_SEARCH_AD" },
+    },
+  };
+}
+const assignment = placement("44", "55");
+it("allows one Google ad in separate groups and preserves missing review data", async () => {
+  const send = fixture(roots, profile, {
+    results: [assignment, placement("45", "55")],
+  });
+  const result = await run(
+    googleAdsDeliverySettings(credentials, direct, "ads")
+  );
+  expect(result.items).toMatchObject([
+    {
+      groupId: "44",
+      cpcBidMicros: null,
+      ad: { id: "55", approvalStatus: null, reviewStatus: null },
+    },
+    { groupId: "45", ad: { id: "55" } },
+  ]);
+  const query = JSON.parse(String(send.mock.calls[2]?.[1]?.body)).query;
+  expect(query).toContain(
+    "FROM ad_group_ad ORDER BY ad_group.id, ad_group_ad.ad.id"
+  );
+  expect(query).not.toContain("metrics.");
+});
+it.each([
+  { results: [assignment, assignment] },
+  {
+    results: [
+      {
+        ...assignment,
+        campaign: {
+          ...assignment.campaign,
+          resourceName: "customers/99/campaigns/13",
+        },
+      },
+    ],
+  },
+  {
+    results: [
+      {
+        ...assignment,
+        adGroup: {
+          ...assignment.adGroup,
+          campaign: "customers/22/campaigns/14",
+        },
+      },
+    ],
+  },
+  { results: [{ ...assignment, adGroupAd: placement("45", "55").adGroupAd }] },
+  {
+    results: [
+      {
+        ...assignment,
+        adGroupAd: {
+          ...assignment.adGroupAd,
+          resourceName: "customers/99/adGroupAds/44~55",
+        },
+      },
+    ],
+  },
+  { results: [{ ...assignment, adGroupAd: undefined }] },
+  { nextPageToken: "repeat" },
+])("rejects invalid Google ad assignments %j", async (page) => {
+  fixture(roots, profile, page);
+  expect(
+    await run(
+      Effect.flip(
+        googleAdsDeliverySettings(credentials, direct, "ads", "repeat")
+      )
+    )
+  ).toMatchObject({ reason: "invalid" });
 });

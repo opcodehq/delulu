@@ -4,7 +4,7 @@ import type {
 } from "@delulu/core/domain/analytics";
 
 export const reportPath =
-  /^\/v1\/workspaces\/workspace_a\/analytics\/connections\/connection_(insta0000001|youtube|tiktok|googlebusiness|x|linkedin|pinterest|threads|facebook)\/insights$/;
+  /^\/v1\/workspaces\/workspace_a\/analytics\/connections\/connection_(insta0000001|youtube|tiktok|googlebusiness|x|linkedin|bluesky|farcaster|pinterest|threads|facebook)\/insights$/;
 
 const empty = {
   impressions: null,
@@ -62,6 +62,20 @@ const reports: Record<
     ranking:
       "Period engagements on up to 100 recent X posts, excluding reposts",
     totals: { ...empty, impressions: 183, engagements: 19 },
+  },
+  connection_farcaster: {
+    platform: "FARCASTER",
+    timeZone: "UTC",
+    ranking:
+      "Lifetime interactions on up to 25 recent casts delivered by this workspace per period",
+    totals: { ...empty, engagements: 6 },
+  },
+  connection_bluesky: {
+    platform: "BLUESKY",
+    timeZone: "UTC",
+    ranking:
+      "Lifetime interactions on up to 25 recent workspace posts per period, using the first post of each thread",
+    totals: { ...empty, engagements: 6 },
   },
   connection_linkedin: {
     platform: "LINKEDIN",
@@ -144,6 +158,33 @@ export function analyticsFixture(id: string, now: string): LiveInsights {
         receipt: null,
       },
     ],
+    FARCASTER: [
+      {
+        id: "0x" + "a".repeat(40),
+        caption: "Cast update",
+        permalink: "https://farcaster.xyz/~/conversations/0x" + "a".repeat(40),
+        mediaType: "CAST",
+        publishedAt: now,
+        impressions: null,
+        reach: null,
+        engagements: 6,
+        receipt: { postId: "post_a", targetId: "target_a" },
+      },
+    ],
+    BLUESKY: [
+      {
+        id: "at://did:plc:abcdefghijklmnopqrstuvwx/app.bsky.feed.post/first",
+        caption: "Sky update",
+        permalink:
+          "https://bsky.app/profile/did:plc:abcdefghijklmnopqrstuvwx/post/first",
+        mediaType: "POST",
+        publishedAt: now,
+        impressions: null,
+        reach: null,
+        engagements: 6,
+        receipt: { postId: "post_a", targetId: "target_a" },
+      },
+    ],
     LINKEDIN: [
       {
         id: "urn:li:share:123",
@@ -180,19 +221,54 @@ export function analyticsFixture(id: string, now: string): LiveInsights {
       endExclusive: true,
       maxWindowDays: 90,
       freshSeconds: 3600,
-      definitions: {},
+      definitions:
+        platform === "PINTEREST"
+          ? {
+              impressions: "Organic Pin impressions",
+              engagements: "Organic Pin engagements",
+              reach: "Unavailable",
+            }
+          : platform === "INSTAGRAM"
+            ? {
+                impressions: "Views",
+                reach: "Unique accounts reached",
+                engagements: "Total interactions",
+                profileViews: "Profile views",
+                followersGained: "Followers gained",
+              }
+            : {},
       ranking,
     },
     current: period,
     previous: {
       ...period,
+      ...(platform === "PINTEREST"
+        ? {
+            totals: { ...empty },
+            missing: {
+              impressions: "incomplete_period" as const,
+              engagements: "outside_history" as const,
+            },
+          }
+        : platform === "INSTAGRAM"
+          ? {
+              totals: { ...totals, reach: null, profileViews: null },
+              missing: {
+                reach: "unique_reach_unavailable" as const,
+                profileViews: "not_reported" as const,
+              },
+            }
+          : {}),
       since: "2026-10-01",
       until: "2026-10-02",
       points: [],
     },
-    percentageChange: { ...empty, impressions: 0, engagements: 0 },
-    cachedAt: now,
-    stale: false,
+    percentageChange:
+      platform === "PINTEREST"
+        ? empty
+        : { ...empty, impressions: 0, engagements: 0 },
+    cachedAt: platform === "PINTEREST" ? "2026-10-02T08:00:00.000Z" : now,
+    stale: platform === "PINTEREST",
     topPosts: posts[platform] ?? [],
   };
 }

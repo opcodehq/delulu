@@ -16,6 +16,7 @@ import {
   fromUnknownCreate,
   fromUnknownHttp,
   invalidMedia,
+  isDefinitePublishFailure,
   mediaProcessingError,
   mediaProcessingTimeout,
   networkError,
@@ -23,14 +24,15 @@ import {
   publishRejected,
 } from "../../errors";
 import { inspectMedia, readMediaRange } from "../../remote-media";
-import { publishSegments } from "../../segment-checkpoints";
 import { ConnectionStore } from "../../services/connection-store";
 import { ensureFreshToken } from "../../services/token-service";
+import { isPostId, publishThread } from "../../thread-checkpoint";
 import type {
   PlatformPublisher,
   PostResult,
   PublishContext,
 } from "../../types";
+import { articleCheckpoint, articleOwner } from "./article-checkpoint";
 import { PROVIDER } from "./constants";
 import { twitterMediaErrors } from "./rules";
 
@@ -39,6 +41,7 @@ const POLL_MAX_ATTEMPTS = 30;
 const CHUNK_SIZE = 5 * 1024 * 1024; // 5MB
 
 interface TwitterProfile {
+  profileId: string;
   id: string;
   accessToken: string;
   username?: string;
@@ -104,11 +107,16 @@ const getProfile = (
     const store = yield* ConnectionStore;
     const profile =
       yield* store.getSocialProviderWithDecryptedTokens(socialProviderId);
-    if (!profile?.accessToken) {
+    if (
+      !profile?.accessToken ||
+      profile._id !== socialProviderId ||
+      profile.socialType !== "TWITTER"
+    ) {
       return yield* Effect.fail(profileNotFound(PROVIDER));
     }
     return {
       id: profile._id,
+      profileId: profile.profileId ?? "",
       accessToken: profile.accessToken,
       username: profile.username ?? undefined,
     };
@@ -367,6 +375,7 @@ const validateAndSortTweets = (
 const postTweet = (
   tweet: Tweet,
   client: Client,
+  beforeCreate: Effect.Effect<void, ConnectionError>,
   replyToTweetId?: string,
   settings?: TwitterSettings
 ): Effect.Effect<string, ConnectionError> =>
@@ -388,20 +397,16 @@ const postTweet = (
       ...(mediaIds.length > 0 && { media: { mediaIds } }),
     };
 
+    yield* beforeCreate;
     const response = yield* Effect.tryPromise({
       try: () => client.posts.create(tweetData),
       catch: (e) => fromUnknownCreate(PROVIDER, e),
     });
-    if (!response.data?.id) {
-      return yield* Effect.fail(
-        publishRejected(PROVIDER, "post creation failed")
-      );
+    if (!response?.data?.id || response.errors?.length) {
+      return yield* ambiguousPublish(PROVIDER);
     }
     return response.data.id;
   });
-
-const isSegmentId = (value: unknown): value is string =>
-  typeof value === "string" && value.length > 0;
 
 const publishTwitterThread = (
   tweets: Tweet[],
@@ -413,16 +418,19 @@ const publishTwitterThread = (
 ): Effect.Effect<PostResult, ConnectionError> =>
   Effect.gen(function* () {
     const client = new Client({ accessToken: profile.accessToken });
-    const publishedSegmentIds = yield* publishSegments({
+    const publishedSegmentIds = yield* publishThread({
       provider: PROVIDER,
       segments: tweets,
-      stored: providerState?.publishedSegmentIds,
-      isReceipt: isSegmentId,
-      persist: persistProviderState
-        ? (ids) => persistProviderState({ publishedSegmentIds: ids })
-        : undefined,
-      publish: (tweet, previous) =>
-        postTweet(tweet, client, previous.at(-1), settings),
+      state: providerState,
+      persist: persistProviderState,
+      target: {
+        platform: "TWITTER",
+        postId,
+        connectionId: profile.id,
+        profileId: profile.profileId,
+      },
+      publish: (tweet, parent, beforeCreate) =>
+        postTweet(tweet, client, beforeCreate, parent, settings),
     });
 
     const firstTweetId = publishedSegmentIds[0];
@@ -455,28 +463,28 @@ const publishTwitterArticle = Effect.fn("publishTwitterArticle")(function* (
     return yield* publishRejected(PROVIDER, "No Article body to publish");
   }
   const client = new Client({ accessToken: profile.accessToken });
-  const storedArticleId = providerState?.articleId;
-  if (
-    storedArticleId !== undefined &&
-    (typeof storedArticleId !== "string" || !storedArticleId)
-  ) {
-    return yield* publishRejected(
-      PROVIDER,
-      "Stored Article progress is invalid"
-    );
+  const articleTarget = articleOwner.safeParse({
+    postId: content.postId,
+    connectionId: profile.id,
+    profileId: profile.profileId,
+  }).data;
+  if (!articleTarget) {
+    return yield* ambiguousPublish(PROVIDER);
   }
-  const storedPostId = providerState?.articlePostId;
-  if (storedPostId !== undefined) {
-    if (typeof storedPostId !== "string" || !storedPostId || !storedArticleId) {
-      return yield* publishRejected(
-        PROVIDER,
-        "Stored Article result is invalid"
-      );
-    }
-    return twitterResult(profile, content.postId, storedPostId);
+  const saved =
+    providerState && articleCheckpoint(providerState, articleTarget);
+  if (!saved && providerState && Object.keys(providerState).length) {
+    return yield* ambiguousPublish(PROVIDER);
   }
-  let articleId =
-    typeof storedArticleId === "string" ? storedArticleId : undefined;
+  if (saved?.articlePostId) {
+    return twitterResult(profile, content.postId, saved.articlePostId);
+  }
+  const save = (state: Record<string, unknown>) =>
+    Effect.tryPromise({
+      try: () => persistProviderState(state),
+      catch: () => ambiguousPublish(PROVIDER),
+    });
+  let articleId = saved?.articleId;
   if (!articleId) {
     const mediaIds = yield* uploadTweetMedia(segment.media, client);
     const draft = yield* Effect.tryPromise({
@@ -500,33 +508,29 @@ const publishTwitterArticle = Effect.fn("publishTwitterArticle")(function* (
         }),
       catch: (error) => fromUnknownCreate(PROVIDER, error),
     });
-    if (!draft.data?.id) {
-      return yield* publishRejected(
-        PROVIDER,
-        "Article draft creation returned no ID"
-      );
+    if (!isPostId(draft?.data?.id) || draft.errors?.length) {
+      return yield* ambiguousPublish(PROVIDER);
     }
     articleId = draft.data.id;
-    const draftId = articleId;
-    yield* Effect.tryPromise({
-      try: () => persistProviderState({ ...providerState, articleId: draftId }),
-      catch: () => ambiguousPublish(PROVIDER),
-    });
+    yield* save({ articleTarget, articleId });
   }
-  const publishId = articleId;
+  const progress = { articleTarget, articleId };
+  yield* save({ ...progress, publishingArticle: true });
   const published = yield* Effect.tryPromise({
-    try: () => client.articles.articlePublish(publishId),
+    try: () => client.articles.articlePublish(progress.articleId),
     catch: (error) => fromUnknownCreate(PROVIDER, error),
-  });
-  if (!published.data?.postId) {
+  }).pipe(Effect.result);
+  if (published._tag === "Failure") {
+    if (isDefinitePublishFailure(published.failure)) {
+      yield* save(progress);
+    }
+    return yield* published.failure;
+  }
+  const articlePostId = published.success?.data?.postId;
+  if (!isPostId(articlePostId) || published.success.errors?.length) {
     return yield* ambiguousPublish(PROVIDER);
   }
-  const articlePostId = published.data.postId;
-  yield* Effect.tryPromise({
-    try: () =>
-      persistProviderState({ ...providerState, articleId, articlePostId }),
-    catch: () => ambiguousPublish(PROVIDER),
-  });
+  yield* save({ ...progress, articlePostId });
   return twitterResult(profile, content.postId, articlePostId);
 });
 
@@ -536,6 +540,17 @@ const publishContent = Effect.fn("publishTwitterContent")(function* (
   providerState?: Record<string, unknown>,
   persistProviderState?: (state: Record<string, unknown>) => Promise<void>
 ): Effect.fn.Return<PostResult, ConnectionError> {
+  if (
+    content.socialProviderId !== profile.id ||
+    (content.providerSettings &&
+      (content.providerSettings.type !== "TWITTER" ||
+        content.providerSettings.socialProviderId !== profile.id))
+  ) {
+    return yield* publishRejected(
+      PROVIDER,
+      "Invalid X settings for this account"
+    );
+  }
   const settings =
     content.providerSettings?.type === "TWITTER"
       ? content.providerSettings.settings

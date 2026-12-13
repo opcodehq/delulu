@@ -14,6 +14,7 @@ const commands = [
   "pinterest-destinations",
   "youtube-categories",
   "insights",
+  "webhooks",
   "automations",
   "automation",
   "connect",

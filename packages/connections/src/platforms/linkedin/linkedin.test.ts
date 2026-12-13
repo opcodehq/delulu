@@ -180,6 +180,7 @@ describe("LinkedIn current API contract", () => {
     };
     const cipher = makeTokenCipher("runtime-specific-secret");
     const selectionId = await storeLinkedInTargets({
+      state: "signed-state",
       cipher,
       userId: "user",
       temporaryStore,
@@ -199,12 +200,23 @@ describe("LinkedIn current API contract", () => {
         userId: "user",
         temporaryStore,
         selectionId,
+        state: "another-attempt",
+      })
+    ).rejects.toThrow("expired");
+    await expect(
+      listStoredLinkedInTargets({
+        state: "signed-state",
+        cipher,
+        userId: "user",
+        temporaryStore,
+        selectionId,
       })
     ).resolves.toEqual([
       { id: "member", name: "Member", type: "member", username: undefined },
     ]);
     await expect(
       listStoredLinkedInTargets({
+        state: "signed-state",
         cipher: makeTokenCipher(""),
         userId: "user",
         temporaryStore,
@@ -278,6 +290,7 @@ describe("LinkedIn current API contract", () => {
     expect(location.pathname).toBe("/linkedin-account-select");
     expect(upsert).not.toHaveBeenCalled();
     await connectLinkedInTarget({
+      state: "signed-state",
       cipher,
       userId: "user_1",
       selectionId: location.searchParams.get("selection") ?? "",
@@ -437,6 +450,7 @@ describe("LinkedIn current API contract", () => {
       }),
     };
     const selectionId = await storeLinkedInTargets({
+      state: "signed-state",
       cipher: makeTokenCipher("injected test secret"),
       userId: "user_1",
       temporaryStore,
@@ -454,6 +468,7 @@ describe("LinkedIn current API contract", () => {
 
     await expect(
       connectLinkedInTarget({
+        state: "signed-state",
         cipher: makeTokenCipher("injected test secret"),
         userId: "user_1",
         selectionId,
@@ -489,7 +504,8 @@ describe("LinkedIn current API contract", () => {
       updateSocialProvider: () => Effect.void,
     });
     const post = vi.spyOn(axios, "post").mockResolvedValue({
-      headers: { "x-restli-id": "urn:li:share:page_post" },
+      status: 201,
+      headers: { "x-restli-id": "urn:li:share:101" },
       data: {},
     });
 
@@ -552,6 +568,7 @@ describe("LinkedIn current API contract", () => {
       updateSocialProvider: update,
     });
     const post = vi.spyOn(axios, "post").mockResolvedValue({
+      status: 201,
       headers: { "x-restli-id": "urn:li:share:1" },
       data: {},
     });
@@ -626,7 +643,8 @@ describe("LinkedIn current API contract", () => {
         },
       })
       .mockResolvedValueOnce({
-        headers: { "x-restli-id": "urn:li:share:document_post" },
+        status: 201,
+        headers: { "x-restli-id": "urn:li:share:102" },
         data: {},
       });
 
@@ -704,7 +722,8 @@ describe("LinkedIn current API contract", () => {
       });
     }
     post.mockResolvedValueOnce({
-      headers: { "x-restli-id": "urn:li:share:image_post" },
+      status: 201,
+      headers: { "x-restli-id": "urn:li:share:103" },
       data: {},
     });
     const publish = linkedinPublisher
@@ -806,7 +825,21 @@ describe("LinkedIn current API contract", () => {
     ).rejects.toMatchObject({ code: "PUBLISH_REJECTED" });
     expect(post).not.toHaveBeenCalled();
   });
-  it("rejects a create response that has no durable post ID", async () => {
+  it.each([
+    { headers: {}, data: {} },
+    { headers: {}, data: { id: "urn:li:share:22" } },
+    { headers: { "x-restli-id": "urn:li:image:123" }, data: {} },
+    { headers: { "x-restli-id": "urn:li:share:123/redirect" }, data: {} },
+    {
+      headers: { "x-restli-id": "urn:li:share:123" },
+      data: { id: "urn:li:share:124" },
+    },
+    {
+      headers: { "x-restli-id": "urn:li:share:123" },
+      data: { author: "urn:li:organization:12" },
+    },
+    { headers: { "x-restli-id": "urn:li:share:123" }, data: {}, status: 202 },
+  ])("requires a matching LinkedIn create receipt %j", async (response) => {
     const Store = Layer.succeed(ConnectionStore, {
       getSocialProviderWithDecryptedTokens: () =>
         Effect.succeed({
@@ -818,7 +851,7 @@ describe("LinkedIn current API contract", () => {
         }),
       updateSocialProvider: () => Effect.void,
     });
-    vi.spyOn(axios, "post").mockResolvedValue({ headers: {}, data: {} });
+    vi.spyOn(axios, "post").mockResolvedValue({ status: 201, ...response });
 
     await expect(
       Effect.runPromise(

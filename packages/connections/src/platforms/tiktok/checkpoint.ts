@@ -1,28 +1,75 @@
-const hasId = (value: unknown): value is string =>
-  typeof value === "string" && value.length > 0 && value.trim() === value;
+import { tikTokPrivacyLevels } from "@delulu/core/publishing/post";
+import { z } from "zod";
 
-export function tikTokCheckpoint(state: Record<string, unknown>) {
-  const {
-    tiktokPublishId: id,
-    tiktokStatus: status,
-    tiktokPublicPostId: postId,
-  } = state;
-  if (!hasId(id)) {
+const id = z.string().regex(/^\S+$/);
+export const isTikTokPublishId = (value: unknown): value is string =>
+  id.safeParse(value).success;
+const digits = /^[1-9][0-9]*$/;
+export const isTikTokPostId = (value: unknown): value is string =>
+  typeof value === "string" && digits.test(value);
+
+export const tikTokTarget = z.strictObject({
+  postId: id,
+  connectionId: id,
+  profileId: id,
+  privacy: z.nativeEnum(tikTokPrivacyLevels),
+});
+export type TikTokTargetInput = {
+  [K in keyof z.infer<typeof tikTokTarget>]?: unknown;
+};
+// Drop legacy decoding once all operations started before target binding have settled.
+const common = { tiktokPublishId: id, tiktokTarget: tikTokTarget.optional() };
+const progress = z.discriminatedUnion("tiktokStatus", [
+  z.strictObject({ ...common, tiktokStatus: z.literal("INITIATED") }),
+  z.strictObject({ ...common, tiktokStatus: z.literal("SEND_TO_USER_INBOX") }),
+  z.strictObject({
+    ...common,
+    tiktokStatus: z.literal("FAILED"),
+    tiktokFailReason: z.string().min(1).optional(),
+  }),
+  z.strictObject({
+    ...common,
+    tiktokStatus: z.literal("PUBLISH_COMPLETE"),
+    tiktokPublicPostId: z.string().regex(digits).optional(),
+  }),
+]);
+
+export function tikTokCheckpoint(
+  state: Record<string, unknown>,
+  target?: TikTokTargetInput
+) {
+  const saved = progress.safeParse(state).data;
+  if (!saved) {
     return;
   }
+  const bound = saved.tiktokTarget;
   if (
-    status === "PUBLISH_COMPLETE" &&
-    (postId === undefined || hasId(postId))
+    "tiktokTarget" in state &&
+    (!(bound && target) ||
+      bound.postId !== target.postId ||
+      bound.connectionId !== target.connectionId ||
+      bound.profileId !== target.profileId ||
+      bound.privacy !== target.privacy)
   ) {
-    return { status, id, postId } as const;
-  }
-  if (postId !== undefined) {
     return;
   }
-  if (status === "INITIATED" || status === "SEND_TO_USER_INBOX") {
-    return { status, id } as const;
-  }
-  if (status === "FAILED") {
-    return { status, id, reason: state.tiktokFailReason } as const;
-  }
+  return saved;
+}
+
+const usernamePattern = /^[a-zA-Z0-9._]+$/;
+
+export function tikTokPublication(
+  publishId: string,
+  publicPostId: string | null | undefined,
+  username: unknown
+) {
+  return {
+    platformPostId: publicPostId ?? publishId,
+    platformPostUrl:
+      publicPostId &&
+      typeof username === "string" &&
+      usernamePattern.test(username)
+        ? `https://www.tiktok.com/@${username}/video/${publicPostId}`
+        : "",
+  };
 }

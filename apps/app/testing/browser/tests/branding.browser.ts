@@ -68,6 +68,49 @@ test("public welcome pages isolate two brands and unknown pages have no signed-i
     path: test.info().outputPath("branded-welcome.png"),
     fullPage: true,
   });
+  const entry = "/b/brand-111111111111111111111111";
+  const signIn = page.getByRole("link", { name: "Sign in", exact: true });
+  await expect(signIn).toHaveAttribute("href", entry + "/sign-in");
+  await signIn.focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("heading", {
+      name: "Sign in to North Studio with a long customer-facing name",
+    })
+  ).toBeVisible();
+  const create = page.getByRole("link", { name: "Create account" });
+  await expect(create).toHaveAttribute("href", entry + "/sign-up");
+  await expect(page.getByRole("link", { name: "Privacy" })).toHaveAttribute(
+    "href",
+    "https://legal.example.com/privacy"
+  );
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth
+    )
+  ).toBe(true);
+  await page.screenshot({
+    path: test.info().outputPath("branded-sign-in.png"),
+    fullPage: true,
+  });
+  await create.click();
+  await expect(
+    page.getByRole("heading", {
+      name: "Create an account with North Studio with a long customer-facing name",
+    })
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Sign in", exact: true })
+  ).toHaveAttribute("href", entry + "/sign-in");
+  await page.goto("/b/brand-222222222222222222222222/sign-in/factor-one");
+  await expect(
+    page.getByRole("heading", { name: "Sign in to South Studio" })
+  ).toBeVisible();
+  await expect(page.getByText("North Studio", { exact: false })).toHaveCount(0);
+  await page.goto("/b/brand-333333333333333333333333/sign-in");
+  await expect(
+    page.getByRole("heading", { name: "Brand page not found" })
+  ).toBeVisible();
   await page.goto("/b/brand-222222222222222222222222");
   await expect(
     page.getByRole("heading", { name: "Welcome to South Studio" })
