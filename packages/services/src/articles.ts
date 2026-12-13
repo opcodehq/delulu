@@ -421,6 +421,7 @@ export class ArticleService extends Context.Service<
     ArticleService,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      const publicationLease = sql`interval '2 minutes'`;
       const access = yield* WorkspaceAccessService;
       const cipher = yield* TokenCipher;
       const http = yield* WordPressHttp;
@@ -541,7 +542,7 @@ export class ArticleService extends Context.Service<
       });
       const readPublications = Effect.fn("ArticleService.readPublications")(
         function* (workspaceId: string, articleId: string) {
-          yield* sql`UPDATE article_publications SET status = 'unknown', error = 'Execution stopped without a confirmed outcome. Check the site before taking further action.', updated_at = now() WHERE workspace_id = ${workspaceId} AND article_id = ${articleId} AND status = 'running' AND updated_at < now() - interval '2 minutes'`.pipe(
+          yield* sql`UPDATE article_publications SET status = 'unknown', error = 'Execution stopped without a confirmed outcome. Check the site before taking further action.', updated_at = now() WHERE workspace_id = ${workspaceId} AND article_id = ${articleId} AND status = 'running' AND updated_at + ${publicationLease} <= now()`.pipe(
             Effect.orDie
           );
           const rows =
@@ -839,7 +840,7 @@ export class ArticleService extends Context.Service<
           return { data: [], nextCursor: null };
         }
         const ids = rows.map((row) => row.id);
-        yield* sql`UPDATE article_publications SET status = 'unknown', error = 'Execution stopped without a confirmed outcome. Check the site before taking further action.', updated_at = now() WHERE workspace_id = ${workspaceId} AND article_id IN ${sql.in(ids)} AND status = 'running' AND updated_at < now() - interval '2 minutes'`.pipe(
+        yield* sql`UPDATE article_publications SET status = 'unknown', error = 'Execution stopped without a confirmed outcome. Check the site before taking further action.', updated_at = now() WHERE workspace_id = ${workspaceId} AND article_id IN ${sql.in(ids)} AND status = 'running' AND updated_at + ${publicationLease} <= now()`.pipe(
           Effect.orDie
         );
         const publications =
@@ -1933,8 +1934,14 @@ export class ArticleService extends Context.Service<
             .withTransaction(
               Effect.gen(function* () {
                 yield* quota.lock(workspaceId);
-                const rows =
-                  yield* sql<PublicationRow>`SELECT p.*, r.revision_number FROM article_publications p JOIN article_revisions r ON r.id = p.revision_id WHERE p.id = ${publicationId} AND p.workspace_id = ${workspaceId} FOR UPDATE OF p`;
+                const rows = yield* sql<
+                  PublicationRow & { resumeAt: Date | null }
+                >`
+                    SELECT p.*, r.revision_number,
+                      CASE WHEN p.updated_at + ${publicationLease} > now()
+                        THEN p.updated_at + ${publicationLease} END AS resume_at
+                    FROM article_publications p JOIN article_revisions r ON r.id = p.revision_id
+                    WHERE p.id = ${publicationId} AND p.workspace_id = ${workspaceId} FOR UPDATE OF p`;
                 const publication = rows[0];
                 if (
                   !publication ||
@@ -1951,6 +1958,11 @@ export class ArticleService extends Context.Service<
                   return publication.scheduledAt.getTime();
                 }
                 if (publication.status === "running") {
+                  // A redelivered job can overlap an active provider request.
+                  // Recheck at expiry without extending the original lease.
+                  if (publication.resumeAt) {
+                    return publication.resumeAt.getTime();
+                  }
                   yield* sql`UPDATE article_publications SET status = 'unknown', error = 'The previous attempt did not return a confirmed outcome. Check the site before taking further action.', updated_at = now() WHERE id = ${publicationId}`;
                   return null;
                 }
@@ -2034,10 +2046,25 @@ export class ArticleService extends Context.Service<
               options: claim.options,
               content,
               checkpoint: (remoteId) =>
-                sql`UPDATE article_publications SET remote_id = ${remoteId}, updated_at = now() WHERE id = ${publicationId} AND status = 'running' AND remote_id IS NULL`.pipe(
-                  Effect.asVoid,
-                  Effect.orDie
-                ),
+                Effect.gen(function* () {
+                  // Keep a late draft ID for reconciliation, but never allow a
+                  // second write after the claim expired or a review won.
+                  const [saved] = yield* sql<{ status: string }>`
+                  UPDATE article_publications
+                  SET remote_id = ${remoteId}, updated_at = now(),
+                      status = CASE WHEN status = 'running' AND updated_at + ${publicationLease} > clock_timestamp()
+                        THEN 'running' ELSE 'unknown' END
+                  WHERE id = ${publicationId} AND workspace_id = ${workspaceId}
+                    AND status IN ('running','unknown') AND remote_id IS NULL
+                  RETURNING status`.pipe(Effect.orDie);
+                  if (saved?.status !== "running") {
+                    return yield* new CmsRequestError({
+                      outcome: "unknown",
+                      message:
+                        "Draft confirmation arrived after the publication claim ended. Check the site before publishing.",
+                    });
+                  }
+                }),
             })
             .pipe(Effect.result);
           if (result._tag === "Failure") {
@@ -2048,7 +2075,7 @@ export class ArticleService extends Context.Service<
           }
           const receipt = result.success;
           if (claim.remoteId !== null && claim.remoteId !== receipt.remoteId) {
-            yield* sql`UPDATE article_publications SET status = 'unknown', error = ${`${label} returned a different remote identity for this update`}, updated_at = now() WHERE id = ${publicationId}`.pipe(
+            yield* sql`UPDATE article_publications SET status = 'unknown', error = ${`${label} returned a different remote identity for this update`}, updated_at = now() WHERE id = ${publicationId} AND status IN ('running','unknown')`.pipe(
               Effect.orDie
             );
             return null;
