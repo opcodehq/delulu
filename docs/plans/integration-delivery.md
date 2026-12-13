@@ -747,3 +747,9 @@ Member posts can select all signed-in members separately from first-degree conne
 The legacy importer previously converted a scheduled target with `LOGGED_IN` to `PUBLIC`. The regression is recorded in `.context/li-audience-red.log`. The importer now preserves the target and stops if it cannot safely interpret LinkedIn settings. An isolated database check verified that a rejected second import left the restricted target and ID intact. This is independent of the deployed migration journal reconciliation.
 
 Evidence under `.context/li-audience-*` covers 50 browser checks, 506 worker, service and HTTP integration tests, 37 importer unit tests and 6 importer database tests, both installed SDKs and links across 45 pages. Live audience enforcement still needs the separately authorized PV04 check.
+
+### LinkedIn member and Page mentions · 2026-12-14
+
+The composer supports explicit person and organization URNs and a choice of repeated names. The CLI, MCP and SDKs accept ordered UTF-16 offsets, names and URNs. Approval highlights the selected occurrence. The service and publisher validate the target caption before submission and upload. Recovery compares the recipient, name and position with the confirmed receipt.
+
+Local evidence under `.context/li-mention-*` covers 54 browser checks, 508 database tests, 530 provider tests, 10 manifest tests, the installed SDKs and links across 45 pages. The Page fixture recovered a post with two mentions after simulated acceptance. A regression test reproduced partial words becoming hashtags beside a mention and now passes. The separate `linkedin-mentions` case remained off. Live name matching, recipient identity and rendering still require an authorized check.

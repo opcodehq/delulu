@@ -367,6 +367,38 @@
       }
     },
     {
+      "name": "linkedin-mentions",
+      "platform": "LINKEDIN",
+      "connectionId": "connection_linkedin",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "replaced-by-live-run",
+        "content": [
+          {
+            "order": 0,
+            "name": "Mentions",
+            "text": "Hello Example Page",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "LINKEDIN",
+          "socialProviderId": "replaced-by-live-run",
+          "settings": {
+            "visibility": "PUBLIC",
+            "mentions": [
+              {
+                "start": 6,
+                "name": "Example Page",
+                "urn": "urn:li:organization:1"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
       "name": "linkedin-reshare",
       "platform": "LINKEDIN",
       "connectionId": "connection_linkedin",

@@ -411,3 +411,84 @@ for (const accountType of ["member", "organization"] as const) {
     }
   );
 }
+
+test("LinkedIn mentions distinguish repeated names, reject malformed recipients and save in text order", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = {
+      revisionPost: "scheduled",
+      connections: true,
+      linkedinPost: "member",
+      linkedinMentions: true,
+    };
+  });
+  await page.goto("/post/post_fixture0001");
+  await expect(page.getByRole("textbox", { name: "Post content" })).toHaveValue(
+    "Jane and Jane at Acme"
+  );
+  await openOptions(page);
+  await page.getByRole("button", { name: "Remove mention Jane at 0" }).click();
+  const add = page.getByRole("button", { name: "Add mention" });
+  await add.click();
+  const name = page.getByLabel("Name in caption");
+  const urn = page.getByLabel("Member or Page URN");
+  const save = page.getByRole("button", { name: "Save mention" });
+  await name.fill("Acme");
+  await urn.fill("urn:li:share:42");
+  await expect(save).toBeDisabled();
+  await urn.fill("urn:li:organization:42");
+  await save.click();
+  await add.click();
+  await name.fill("Jane");
+  await urn.fill("urn:li:person:DEF");
+  await expect(save).toBeDisabled();
+  await page.getByLabel("Name occurrence").selectOption("9");
+  await save.click();
+  await expect(
+    page.getByRole("button", { name: "Remove mention Jane at 9" })
+  ).toBeVisible();
+  await saveDraft(page);
+  await expect
+    .poll(() => page.evaluate(() => window.fixtureConfig?.revisionWrites?.[0]))
+    .toMatchObject({
+      targets: [
+        {
+          settings: {
+            platform: "LINKEDIN",
+            values: {
+              visibility: "CONNECTIONS",
+              mentions: [
+                { start: 9, name: "Jane", urn: "urn:li:person:DEF" },
+                { start: 17, name: "Acme", urn: "urn:li:organization:42" },
+              ],
+            },
+          },
+        },
+      ],
+    });
+});
+test("LinkedIn review shows the mention and its selected caption", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = {
+      team: { role: "approver", publicShareLinks: false },
+      revisionPost: "scheduled",
+      linkedinPost: "member",
+      linkedinMentions: true,
+      pendingReview: true,
+    };
+  });
+  await page.goto("/posts");
+  await page.getByRole("combobox").filter({ hasText: "Draft" }).click();
+  await page.getByRole("option", { name: "Review queue" }).click();
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Approve post" });
+  await expect(dialog.getByText("urn:li:person:ABC")).toBeVisible();
+  await expect(dialog.locator("mark")).toHaveText("Jane");
+  await expect(
+    dialog.locator("p").filter({ has: page.locator("mark") })
+  ).toHaveText("Jane at launch");
+  await expect(dialog.getByText("Jane and Jane at Acme")).toHaveCount(0);
+});

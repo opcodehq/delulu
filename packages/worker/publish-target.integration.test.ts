@@ -1697,11 +1697,19 @@ it.each([
   "LINKEDIN_VIDEO",
   "LINKEDIN_CARD",
   "LINKEDIN_POLL",
+  "LINKEDIN_MENTIONS",
   "LINKEDIN_RESHARE",
   "LINKEDIN_RESTART",
   "LINKEDIN_MEMBER_RESTART",
   "FARCASTER",
 ])("recovers the original %s post after acceptance without another create", async (scenario) => {
+  const mentions =
+    scenario === "LINKEDIN_MENTIONS"
+      ? [
+          { start: 0, name: "Jane", urn: "urn:li:person:Jane123" },
+          { start: 5, name: "Acme", urn: "urn:li:organization:42" },
+        ]
+      : undefined;
   const member = scenario === "LINKEDIN_MEMBER_RESTART";
   const visibility = member ? "LOGGED_IN" : "PUBLIC";
   const restart = member || scenario === "LINKEDIN_RESTART";
@@ -1729,7 +1737,11 @@ it.each([
   const platform = scenario === "FARCASTER" ? "FARCASTER" : "LINKEDIN";
   const linkedIn = platform === "LINKEDIN";
   const seeded = await seed(
-    linkedIn ? "Confirmed #Release #123" : "Confirmed",
+    mentions
+      ? "Jane Acme #News"
+      : linkedIn
+        ? "Confirmed #Release #123"
+        : "Confirmed",
     withCover
   );
   const fid =
@@ -1759,6 +1771,7 @@ it.each([
           ...(card ? { card } : {}),
           ...(poll ? { poll } : {}),
           ...(reshareOf ? { reshareOf } : {}),
+          ...(mentions ? { mentions } : {}),
         }
       : { channelId: "dev" },
   };
@@ -1905,7 +1918,9 @@ it.each([
     if (linkedIn) {
       expect(post.mock.calls.at(-1)?.[1]).toMatchObject({
         visibility,
-        commentary: "Confirmed {hashtag|\\#|Release} \\#123",
+        commentary: mentions
+          ? "@[Jane](urn:li:person:Jane123) @[Acme](urn:li:organization:42) {hashtag|\\#|News}"
+          : "Confirmed {hashtag|\\#|Release} \\#123",
       });
     }
     if (withCover) {

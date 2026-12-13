@@ -135,6 +135,25 @@ it("checks the selected Instagram Story separately from the default caption", ()
   ).toEqual([]);
 });
 
+it("blocks a LinkedIn mention after a caption edit shifts the name", () => {
+  const check = (text: string) =>
+    getPublishIssues(
+      [provider("li", SocialTypes.LINKEDIN)],
+      post([segment(text)]),
+      {
+        li: {
+          type: SocialTypes.LINKEDIN,
+          socialProviderId: "li",
+          settings: {
+            visibility: "PUBLIC",
+            mentions: [{ start: 3, name: "Jane", urn: "urn:li:person:ABC" }],
+          },
+        },
+      }
+    );
+  expect(check("Hi Jane")).toEqual([]);
+  expect(check("Hey Jane")).toMatchObject([{ id: "li:mentions" }]);
+});
 it("requires media removal before a LinkedIn poll can publish", () => {
   const issues = getPublishIssues(
     [provider("li", SocialTypes.LINKEDIN)],

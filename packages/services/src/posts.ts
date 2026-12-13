@@ -565,7 +565,8 @@ export class PostService extends Context.Service<
             target.settings.platform === "LINKEDIN" &&
             (target.settings.values.card ||
               target.settings.values.poll ||
-              target.settings.values.reshareOf !== undefined)
+              target.settings.values.reshareOf !== undefined ||
+              target.settings.values.mentions !== undefined)
           ) {
             const attachments = (segments[0]?.media ?? []).map((ref) => {
               const row = mediaById.get(ref.id);
@@ -576,7 +577,8 @@ export class PostService extends Context.Service<
             });
             const issue = linkedInContentIssue(
               target.settings.values,
-              attachments
+              attachments,
+              segments[0]?.text ?? ""
             );
             if (issue) {
               issues.push({

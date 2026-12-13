@@ -7,7 +7,10 @@ import {
   parseBlueskyPost,
 } from "@delulu/core/publishing/bluesky";
 import { facebookPageAudienceIssue } from "@delulu/core/publishing/facebook";
-import { isLinkedInAudience } from "@delulu/core/publishing/linkedin";
+import {
+  isLinkedInAudience,
+  linkedInMentionIssue,
+} from "@delulu/core/publishing/linkedin";
 import {
   parseTwitterPostId,
   twitterPollIssue,
@@ -370,6 +373,21 @@ export function makePostGraphWrite(
       const issue = twitterPollIssue(
         connection.settings.values,
         Boolean(first?.media.length)
+      );
+      if (issue) {
+        throw new Error(issue);
+      }
+    }
+    if (
+      input.source === "api" &&
+      connection.settings?.platform === "LINKEDIN" &&
+      connection.settings.values.mentions
+    ) {
+      const segment = input.groups.find((group) => group.id === target.groupId)
+        ?.segments[0];
+      const issue = linkedInMentionIssue(
+        connection.settings.values.mentions,
+        segment?.text ?? ""
       );
       if (issue) {
         throw new Error(issue);

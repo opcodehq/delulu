@@ -114,6 +114,41 @@ alt text can each contain up to 4,085 characters.
 Delulu leaves links in the caption alone and never fetches the destination to
 generate a preview. Review the card before approving the selected revision.
 
+## Mention a LinkedIn member or Page
+
+Write the name in the caption. In the LinkedIn account settings, choose
+**Add mention**, enter the exact name and paste the person or organization
+URN. If the same name occurs twice, choose which occurrence to link.
+Check the highlighted name and recipient ID before approving. A caption edit
+that shifts the name requires selecting it again before submission.
+
+For the caption `🌱 Jane at Acme`, these API and SDK settings mention Jane
+and Acme. Replace both example URNs with the intended recipients.
+
+```json
+{
+  "platform": "LINKEDIN",
+  "values": {
+    "visibility": "PUBLIC",
+    "mentions": [
+      { "start": 3, "name": "Jane", "urn": "urn:li:person:ABC" },
+      { "start": 11, "name": "Acme", "urn": "urn:li:organization:42" }
+    ]
+  }
+}
+```
+
+Use zero-based UTF-16 offsets in the original caption for this target. The
+seedling occupies two units and the space occupies one. JavaScript `indexOf`
+returns this offset. In Python, use `len(prefix.encode("utf-16-le")) // 2`
+for the text before the name. Order mentions by position without overlaps.
+Omit `mentions` for plain text.
+
+[LinkedIn matches the name against the recipient](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api?view=li-lms-2026-07#mentions-and-hashtags-using-posts-commentary).
+Use the full Page name or a matching member name with the same capitalization.
+A mismatch can appear as ordinary text. Delulu checks the caption and URN
+format locally. It does not look up the recipient.
+
 ## Write LinkedIn hashtags
 
 Type tags directly in the post text. For example, `Release notes #Release #Café_2026`

@@ -121,6 +121,13 @@ const revisionPost = (
               values: {
                 visibility:
                   window.fixtureConfig?.linkedinAudience ?? "CONNECTIONS",
+                ...(window.fixtureConfig?.linkedinMentions
+                  ? {
+                      mentions: [
+                        { start: 0, name: "Jane", urn: "urn:li:person:ABC" },
+                      ],
+                    }
+                  : {}),
                 ...(window.fixtureConfig?.linkedinReshare
                   ? { reshareOf: window.fixtureConfig.linkedinReshare }
                   : {}),
@@ -177,7 +184,9 @@ const revisionPost = (
         isDefault: true,
         segments: [
           {
-            text: "New draft caption",
+            text: window.fixtureConfig?.linkedinMentions
+              ? "Jane and Jane at Acme"
+              : "New draft caption",
             ...(platform === "LINKEDIN" &&
             !window.fixtureConfig?.linkedinCard &&
             !window.fixtureConfig?.linkedinPoll &&
@@ -197,7 +206,14 @@ const revisionPost = (
       {
         id: groupId,
         isDefault: true,
-        segments: [{ text: "Scheduled caption", media: [] }],
+        segments: [
+          {
+            text: window.fixtureConfig?.linkedinMentions
+              ? "Jane at launch"
+              : "Scheduled caption",
+            media: [],
+          },
+        ],
       },
     ],
     targets: [target],
@@ -376,6 +392,7 @@ export interface FixtureConfig
   linkedinPost?: "member" | "organization";
   linkedinCard?: boolean;
   linkedinAudience?: "CONNECTIONS" | "LOGGED_IN";
+  linkedinMentions?: boolean;
   linkedinPoll?: boolean;
   linkedinReshare?: string;
   revisionPost?: "scheduled" | "published";

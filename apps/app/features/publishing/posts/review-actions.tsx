@@ -27,6 +27,7 @@ import {
 } from "@/shell/state/resources";
 import { BlueskyPostLink } from "../bluesky-post-link";
 import { LinkCardPreview } from "../link-card";
+import { LinkedInMentions } from "../linkedin-mentions";
 import { LinkedInSource } from "../linkedin-reshare";
 
 interface ReviewActionsProps {
@@ -318,7 +319,7 @@ function ReviewDialog({
         <div className="max-h-60 space-y-2 overflow-y-auto rounded-md border p-3">
           <p className="font-medium text-sm">Selected publication</p>
           {!selectionChanged &&
-            targets?.map(({ id, settings }) => (
+            targets?.map(({ id, settings, groupId }) => (
               <React.Fragment key={id}>
                 {settings.platform === "LINKEDIN" && (
                   <p className="text-sm">
@@ -329,6 +330,16 @@ function ReviewDialog({
                       : ""}
                   </p>
                 )}
+                {settings.platform === "LINKEDIN" &&
+                  settings.values.mentions && (
+                    <LinkedInMentions
+                      mentions={settings.values.mentions}
+                      text={
+                        groups?.find((group) => group.id === groupId)
+                          ?.segments[0]?.text ?? ""
+                      }
+                    />
+                  )}
                 <ReviewDestination settings={settings} />
               </React.Fragment>
             ))}

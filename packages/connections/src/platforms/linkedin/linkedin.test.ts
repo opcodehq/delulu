@@ -762,8 +762,20 @@ describe("LinkedIn current API contract", () => {
     [0, "reshare"],
     [1, "reshare"],
     [0, "self"],
+    [1, "stale-mention"],
+    [1, "mention"],
   ] as const)("checks a member post with %i images and format %s", async (count, format) => {
     const article = format === "article";
+    const mentions =
+      format === "mention" || format === "stale-mention"
+        ? [
+            {
+              start: 0,
+              name: format === "mention" ? "Image" : "Other",
+              urn: "urn:li:organization:42",
+            },
+          ]
+        : undefined;
     const reshareOf =
       format === "reshare"
         ? "urn:li:ugcPost:456"
@@ -833,6 +845,7 @@ describe("LinkedIn current API contract", () => {
               ...(article ? { card } : {}),
               ...(poll ? { poll } : {}),
               ...(reshareOf ? { reshareOf } : {}),
+              ...(mentions ? { mentions } : {}),
             },
           },
           socialProviderId: "connection_linkedin",
@@ -853,6 +866,14 @@ describe("LinkedIn current API contract", () => {
       })
       .pipe(Effect.provide(Store));
 
+    if (format === "stale-mention") {
+      await expect(Effect.runPromise(publish)).rejects.toThrow(
+        "no longer matches"
+      );
+      expect(post).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+      return;
+    }
     if (format === "self") {
       await expect(Effect.runPromise(publish)).rejects.toThrow();
       expect(post).toHaveBeenCalledOnce();
@@ -888,7 +909,9 @@ describe("LinkedIn current API contract", () => {
       visibility: "CONNECTIONS",
       isReshareDisabledByAuthor: true,
       author: "urn:li:person:member_1",
-      commentary: "Image post {hashtag|\\#|Café\\_2026}, {hashtag|\\#|東京}",
+      commentary: mentions
+        ? "@[Image](urn:li:organization:42) post {hashtag|\\#|Café\\_2026}, {hashtag|\\#|東京}"
+        : "Image post {hashtag|\\#|Café\\_2026}, {hashtag|\\#|東京}",
     });
     if (reshareOf) {
       expect(payload).toHaveProperty("reshareContext", { parent: reshareOf });

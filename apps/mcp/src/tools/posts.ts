@@ -33,6 +33,20 @@ const linkCard = z
 const linkedin = z
   .object({
     visibility: z.enum(linkedInAudiences).optional(),
+    mentions: z
+      .array(
+        z.strictObject({
+          start: z.number().int().nonnegative(),
+          name: z.string().min(1),
+          urn: z.string(),
+        })
+      )
+      .min(1)
+      .nullable()
+      .optional()
+      .describe(
+        "Ordered LinkedIn person or organization mentions. Use exact caption names and zero-based UTF-16 start offsets. Null clears all mentions."
+      ),
     disableResharing: z.boolean().optional(),
     reshareOf: z
       .string()

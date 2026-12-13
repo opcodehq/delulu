@@ -215,6 +215,17 @@ or `--linkedin-resharing allow` to remove that restriction. Both options work
 on `post` and `edit`. Omitting the resharing flag on an edit preserves the
 saved choice.
 
+To [mention LinkedIn recipients](/guides/publishing/#mention-a-linkedin-member-or-page),
+repeat `--linkedin-mention` in caption order. Each argument uses
+`offset:urn=name`. Supply the complete replacement list on edit or use
+`--clear-linkedin-mentions` to remove all mentions.
+
+```bash
+delulu post "Jane at Acme" --to linkedin:connection_abc123 --draft \
+  --linkedin-mention '0:urn:li:person:ABC=Jane' \
+  --linkedin-mention '8:urn:li:organization:42=Acme'
+```
+
 To [reshare a LinkedIn post](/guides/publishing/#reshare-a-linkedin-post),
 supply `--linkedin-reshare <urn>` with commentary. On edit, omit it to keep
 the original source or use `--clear-linkedin-reshare` to remove it.

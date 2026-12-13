@@ -95,7 +95,11 @@ export function getPublishIssues(
       }
     }
     if (socialType === "LINKEDIN" && target?.type === "LINKEDIN") {
-      const issue = linkedInContentIssue(target.settings, segments[0]?.media);
+      const issue = linkedInContentIssue(
+        target.settings,
+        segments[0]?.media,
+        segments[0]?.text ?? ""
+      );
       if (issue) {
         push(issue.field, issue.message);
       }

@@ -513,3 +513,44 @@ it.each(["post", "edit"])(
     }),
   20_000
 );
+
+it.each(["post", "edit"])(
+  "binds the %s retry identity to the LinkedIn mention recipient",
+  (action) =>
+    withCoverApi(async ({ run, writes }) => {
+      const args = [
+        ...(action === "edit" ? edit : ["post", "--draft"]),
+        "--to",
+        linkedin,
+        "--linkedin-mention",
+      ];
+      await expect(
+        run(...args, "0:urn:li:share:42=Film")
+      ).rejects.toMatchObject({ code: 2 });
+      for (const id of ["42", "42", "43"]) {
+        await run(...args, "0:urn:li:organization:" + id + "=Film");
+      }
+      expect(writes).toHaveLength(2);
+      for (const [index, id] of ["42", "43"].entries()) {
+        expect(writes[index]).toMatchObject({
+          targets: [
+            {
+              settings: {
+                platform: "LINKEDIN",
+                values: {
+                  mentions: [
+                    {
+                      start: 0,
+                      urn: "urn:li:organization:" + id,
+                      name: "Film",
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+        });
+      }
+    }),
+  20_000
+);

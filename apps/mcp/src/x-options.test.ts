@@ -835,16 +835,19 @@ it.each([
   "card",
   "poll",
   "reshareOf",
+  "mentions",
 ] as const)("MCP limits LinkedIn %s to LinkedIn and preserves a restricted audience on edits", async (field) => {
   const values = {
     visibility: field === "poll" ? "LOGGED_IN" : "CONNECTIONS",
     disableResharing: true,
     [field]:
-      field === "reshareOf"
-        ? "urn:li:share:42"
-        : field === "poll"
-          ? { question: "Day?", options: ["Mon", "Tue"], duration: "ONE_DAY" }
-          : { uri: "https://example.test/news", title: "News" },
+      field === "mentions"
+        ? [{ name: "Saved", urn: "urn:li:person:ABC", start: 0 }]
+        : field === "reshareOf"
+          ? "urn:li:share:42"
+          : field === "poll"
+            ? { question: "Day?", options: ["Mon", "Tue"], duration: "ONE_DAY" }
+            : { uri: "https://example.test/news", title: "News" },
   };
   const saved = {
     connectionId: linkedin.id,
@@ -856,7 +859,7 @@ it.each([
   try {
     const args = {
       workspaceId,
-      content: [{ order: 0, name: "Post", text: "News", media: [] }],
+      content: [{ order: 0, name: "Post", text: "Saved body", media: [] }],
       socialProviderIds: [linkedin.id, x.id],
       linkedin: values,
     };
