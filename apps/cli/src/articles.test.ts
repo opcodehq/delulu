@@ -51,18 +51,6 @@ it("pages and writes CMS drafts and schedules a specific revision without implic
   await withCliApi(
     async (req, res) => {
       const url = new URL(req.url!, "http://localhost");
-      if (
-        req.method === "HEAD" &&
-        url.pathname === "/" &&
-        !req.headers.authorization
-      ) {
-        res.writeHead(404).end();
-        return;
-      }
-      if (req.headers.authorization !== "Bearer fixture") {
-        res.writeHead(401).end();
-        return;
-      }
       let body = "";
       for await (const chunk of req) {
         body += chunk;

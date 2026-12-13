@@ -1,4 +1,6 @@
+import { once } from "node:events";
 import { writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { type CliRunner, withCliApi } from "./cli-fixture.js";
@@ -241,84 +243,113 @@ it.each([
 );
 
 it("retries a lost post acknowledgment without reuploading the video or its cover", async () => {
-  const uploads: string[] = [];
-  const writes: unknown[] = [];
-  await withCliApi(
-    async (request, response) => {
-      response.setHeader("content-type", "application/json");
-      const path = request.url!.split("?")[0];
-      let body = "";
-      for await (const chunk of request) {
-        body += chunk;
-      }
-      if (path === root + "connections") {
-        response.end(
-          JSON.stringify({
-            data: accounts,
-            total: accounts.length,
-            limit: 100,
-            offset: 0,
-          })
-        );
-      } else if (path === root + "media/uploads") {
-        const [{ filename }] = JSON.parse(body);
-        uploads.push(filename);
-        const mediaId = filename === "film.mp4" ? video : image;
-        response.end(
-          JSON.stringify([
-            {
-              mediaId,
-              bucketKey: mediaId,
-              uploadUrl: "http://" + request.headers.host + "/put",
-            },
-          ])
-        );
-      } else if (path === "/put") {
-        response.end();
-      } else if (path === root + "media/complete") {
-        response.end(JSON.stringify([mediaView(JSON.parse(body)[0].mediaId)]));
-      } else if (
-        path === root + "media/" + video ||
-        path === root + "media/" + image
-      ) {
-        response.end(JSON.stringify(mediaView(path.split("/").at(-1)!)));
-      } else if (path === root + "posts" && request.method === "POST") {
-        writes.push(JSON.parse(body));
-        response.end(writes.length === 1 ? "{" : JSON.stringify(post));
-      } else if (path === root + "posts/" + post.id) {
-        response.end(JSON.stringify(post));
-      } else {
-        response.writeHead(404).end();
-      }
-    },
-    async (run, home) => {
-      const file = join(home, "film.mp4");
-      const cover = join(home, "cover.jpg");
-      await writeFile(file, "video");
-      await writeFile(cover, "cover");
-      const args = [
-        "post",
-        "--draft",
-        "--to",
-        instagram,
-        "--media",
-        file,
-        "--cover-image",
-        cover,
-      ];
-      await expect(run(...args)).rejects.toThrow();
-      expect(writes).toHaveLength(1);
-      await run(...args);
-      expect(writes).toEqual([writes[0], writes[0]]);
-      expect(uploads).toEqual(["film.mp4", "cover.jpg"]);
-      await run(...args, "--new");
-      expect(uploads).toEqual([
-        "film.mp4",
-        "cover.jpg",
-        "film.mp4",
-        "cover.jpg",
-      ]);
-    },
-    () => "Film"
-  );
+  const received: string[] = [];
+  const storage = createServer(async (req, res) => {
+    if (
+      req.method !== "PUT" ||
+      req.url !== "/put" ||
+      req.headers.authorization
+    ) {
+      res.writeHead(403).end();
+      return;
+    }
+    let bytes = "";
+    for await (const chunk of req) {
+      bytes += chunk;
+    }
+    received.push(bytes);
+    res.end();
+  });
+  storage.listen(0, "127.0.0.1");
+  await once(storage, "listening");
+  try {
+    const address = storage.address();
+    if (!address || typeof address === "string") {
+      throw new Error("Missing upload listener");
+    }
+    const uploads: string[] = [];
+    const writes: unknown[] = [];
+    await withCliApi(
+      async (request, response) => {
+        response.setHeader("content-type", "application/json");
+        const path = request.url!.split("?")[0];
+        let body = "";
+        for await (const chunk of request) {
+          body += chunk;
+        }
+        if (path === root + "connections") {
+          response.end(
+            JSON.stringify({
+              data: accounts,
+              total: accounts.length,
+              limit: 100,
+              offset: 0,
+            })
+          );
+        } else if (path === root + "media/uploads") {
+          const [{ filename }] = JSON.parse(body);
+          uploads.push(filename);
+          const mediaId = filename === "film.mp4" ? video : image;
+          response.end(
+            JSON.stringify([
+              {
+                mediaId,
+                bucketKey: mediaId,
+                uploadUrl: `http://127.0.0.1:${address.port}/put`,
+              },
+            ])
+          );
+        } else if (path === root + "media/complete") {
+          response.end(
+            JSON.stringify([mediaView(JSON.parse(body)[0].mediaId)])
+          );
+        } else if (
+          path === root + "media/" + video ||
+          path === root + "media/" + image
+        ) {
+          response.end(JSON.stringify(mediaView(path.split("/").at(-1)!)));
+        } else if (path === root + "posts" && request.method === "POST") {
+          writes.push(JSON.parse(body));
+          response.end(writes.length === 1 ? "{" : JSON.stringify(post));
+        } else if (path === root + "posts/" + post.id) {
+          response.end(JSON.stringify(post));
+        } else {
+          response.writeHead(404).end();
+        }
+      },
+      async (run, home) => {
+        const file = join(home, "film.mp4");
+        const cover = join(home, "cover.jpg");
+        await writeFile(file, "video");
+        await writeFile(cover, "cover");
+        const args = [
+          "post",
+          "--draft",
+          "--to",
+          instagram,
+          "--media",
+          file,
+          "--cover-image",
+          cover,
+        ];
+        await expect(run(...args)).rejects.toThrow();
+        expect(writes).toHaveLength(1);
+        await run(...args);
+        expect(writes).toEqual([writes[0], writes[0]]);
+        expect(uploads).toEqual(["film.mp4", "cover.jpg"]);
+        expect(received).toEqual(["video", "cover"]);
+        await run(...args, "--new");
+        expect(uploads).toEqual([
+          "film.mp4",
+          "cover.jpg",
+          "film.mp4",
+          "cover.jpg",
+        ]);
+      },
+      () => "Film"
+    );
+    expect(received).toEqual(["video", "cover", "video", "cover"]);
+  } finally {
+    storage.close();
+  }
 }, 20_000);
