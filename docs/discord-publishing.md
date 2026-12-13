@@ -1,5 +1,7 @@
 # Publishing to a Discord channel
 
+Run `delulu channel connect discord` with credential JSON containing `webhookUrl` on standard input from a trusted secret manager. Use `delulu channel add "$CONNECTION_ID" --file destination.json` with the channel ID as a string in `chatId`. MCP can verify a destination on an existing connection using `add_channel_destination`. Keep credentials out of tool arguments.
+
 Use an incoming webhook created for the intended server channel. Anyone with the URL can post through it. Keep it out of tickets and logs. Rotate it in Discord if disclosed.
 
 1. In Channel messages, connect the webhook using a workspace account with account management access.
