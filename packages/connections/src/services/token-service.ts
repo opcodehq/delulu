@@ -1,7 +1,15 @@
 import { Effect } from "effect";
 import { type ConnectionError, profileNotFound, tokenExpired } from "../errors";
 import { getConnection } from "../registry";
-import { ConnectionStore } from "./connection-store";
+import { ConnectionStore, type SocialProviderTokens } from "./connection-store";
+
+function credentials({
+  socialType,
+  profileId,
+  accessToken,
+}: SocialProviderTokens) {
+  return { socialType, profileId, accessToken };
+}
 
 const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
 
@@ -13,9 +21,13 @@ const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
  * `social-provider.ts`). Isomorphic: refresh itself is `fetch`-based and lives
  * on `connection.auth.refreshToken`, so this runs on both tRPC and worker.
  */
-export const ensureFreshToken = (
+export const ensureFreshCredentials = (
   socialProviderId: string
-): Effect.Effect<string, ConnectionError, ConnectionStore> =>
+): Effect.Effect<
+  ReturnType<typeof credentials>,
+  ConnectionError,
+  ConnectionStore
+> =>
   Effect.gen(function* () {
     const store = yield* ConnectionStore;
     const loadProvider = () =>
@@ -31,7 +43,7 @@ export const ensureFreshToken = (
       provider.expiresIn < Date.now() + TWO_HOURS_MS;
 
     if (!needsRefresh) {
-      return provider.accessToken;
+      return credentials(provider);
     }
     if (!provider.refreshToken) {
       return provider.expiresIn !== undefined &&
@@ -42,7 +54,7 @@ export const ensureFreshToken = (
               "Access token expired and the account must be reconnected"
             )
           )
-        : provider.accessToken;
+        : credentials(provider);
     }
 
     const refreshCurrentToken = Effect.gen(function* () {
@@ -56,7 +68,7 @@ export const ensureFreshToken = (
         current.expiresIn !== undefined &&
         current.expiresIn < Date.now() + TWO_HOURS_MS;
       if (!stillNeedsRefresh) {
-        return current.accessToken;
+        return credentials(current);
       }
       if (!current.refreshToken) {
         return current.expiresIn !== undefined &&
@@ -67,7 +79,7 @@ export const ensureFreshToken = (
                 "Access token expired and the account must be reconnected"
               )
             )
-          : current.accessToken;
+          : credentials(current);
       }
 
       const refresh = getConnection(current.socialType).auth.refreshToken;
@@ -80,7 +92,7 @@ export const ensureFreshToken = (
                 "Access token expired and the account must be reconnected"
               )
             )
-          : current.accessToken;
+          : credentials(current);
       }
       const refreshed = yield* refresh({
         socialProviderId,
@@ -92,10 +104,15 @@ export const ensureFreshToken = (
         refreshToken: refreshed.refreshToken,
         expiresIn: refreshed.expiresIn,
       });
-      return refreshed.accessToken;
+      return { ...credentials(current), accessToken: refreshed.accessToken };
     });
 
     return yield* store.withTokenRefreshLock
       ? store.withTokenRefreshLock(socialProviderId, refreshCurrentToken)
       : refreshCurrentToken;
   });
+
+export const ensureFreshToken = (socialProviderId: string) =>
+  ensureFreshCredentials(socialProviderId).pipe(
+    Effect.map(({ accessToken }) => accessToken)
+  );

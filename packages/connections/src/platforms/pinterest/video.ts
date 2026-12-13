@@ -8,7 +8,11 @@ import {
   PublishContinuation,
 } from "../../errors";
 import type { PublishContext } from "../../types";
-import { maxPolls, pinterestCheckpoint } from "./checkpoint";
+import {
+  maxPolls,
+  type PinterestTarget,
+  type pinterestCheckpoint,
+} from "./checkpoint";
 import { API_BASE, PROVIDER } from "./constants";
 
 const fieldName = /^[a-zA-Z0-9_-]+$/;
@@ -104,23 +108,15 @@ async function uploadVideo(
 
 export const preparePinterestVideo = (
   ctx: PublishContext,
-  boardId: string,
+  target: PinterestTarget,
+  saved: ReturnType<typeof pinterestCheckpoint>,
   videoUrl: string,
   token: string
 ) =>
   Effect.tryPromise({
     try: async () => {
-      const {
-        providerState: state = {},
-        persistProviderState: save,
-        socialProviderId: connectionId,
-      } = ctx;
-      const saved = pinterestCheckpoint(state);
-      if (
-        !save ||
-        (Object.keys(state).length &&
-          (saved?.boardId !== boardId || saved.connectionId !== connectionId))
-      ) {
+      const save = ctx.persistProviderState;
+      if (!save) {
         throw ambiguousPublish(PROVIDER);
       }
       const options = {
@@ -128,7 +124,7 @@ export const preparePinterestVideo = (
         timeout: 30_000,
         maxRedirects: 0,
       };
-      let mediaId = saved?.mediaId;
+      let mediaId = saved?.pinterestMediaId;
       if (!mediaId) {
         const response = await axios.post(
           `${API_BASE}/media`,
@@ -146,8 +142,7 @@ export const preparePinterestVideo = (
         try {
           await save({
             pinterestMediaId: mediaId,
-            pinterestBoardId: boardId,
-            pinterestConnectionId: connectionId,
+            pinterestTarget: target,
             pinterestPolls: polls,
             ...(creating ? { pinterestCreating: true } : {}),
           });
@@ -162,7 +157,7 @@ export const preparePinterestVideo = (
       if (data?.media_id !== mediaId || data.media_type !== "video") {
         throw mediaProcessingError(PROVIDER, "Unexpected media identity");
       }
-      const polls = saved?.polls ?? 0;
+      const polls = saved?.pinterestPolls ?? 0;
       if (data.status === "processing" || data.status === "registered") {
         if (polls + 1 >= maxPolls) {
           throw mediaProcessingError(PROVIDER, "Video processing timed out");

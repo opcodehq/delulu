@@ -265,20 +265,44 @@ describe("Durable publish outcomes", () => {
   });
 
   it.each([
-    false,
-    true,
-  ])("resumes a video Pin only before create (creating=%s)", async (creating) => {
+    "matched",
+    "creating",
+    "profile",
+    "post",
+    "section",
+    "video",
+    "legacy",
+  ])("checks a Pinterest video checkpoint before worker dispatch (%s)", async (scenario) => {
+    const blocked = scenario !== "matched";
+    const profileId = crypto.randomUUID();
     const seeded = await seed("Pin video", true, true);
+    const token = await Effect.runPromise(
+      makeTokenCipher("integration-key").encrypt("fixture")
+    );
     const checkpoint = {
       pinterestMediaId: "123",
-      pinterestConnectionId: seeded.connectionId,
-      pinterestBoardId: "222",
+      ...(scenario === "legacy"
+        ? {
+            pinterestConnectionId: seeded.connectionId,
+            pinterestBoardId: "222",
+          }
+        : {
+            pinterestTarget: {
+              postId: scenario === "post" ? "another" : seeded.postId,
+              connectionId: seeded.connectionId,
+              profileId: scenario === "profile" ? "another" : profileId,
+              boardId: "222",
+              boardSectionId: scenario === "section" ? "333" : null,
+              videoKey: scenario === "video" ? "another.mp4" : "video.mp4",
+            },
+          }),
       pinterestPolls: 1,
-      ...(creating ? { pinterestCreating: true } : {}),
+      ...(scenario === "creating" ? { pinterestCreating: true } : {}),
     };
     await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE connections SET profile_id=${profileId},access_token=${token.ciphertext} WHERE id=${seeded.connectionId}`;
         yield* sql`DELETE FROM post_targets WHERE id = ${seeded.targetId}`;
         yield* sql`INSERT INTO post_targets
           (id, post_id, connection_id, group_id, settings, status, attempts, retry_safe, updated_at, provider_state)
@@ -287,29 +311,43 @@ describe("Durable publish outcomes", () => {
             'publishing', 1, false, now() - interval '1 hour', ${JSON.stringify(checkpoint)}::jsonb)`;
       }).pipe(Effect.provide(Pg))
     );
-    let calls = 0;
-    const runner: typeof runPublish = async (platform, ctx) => {
-      calls++;
-      expect(platform).toBe("PINTEREST");
-      expect(ctx.providerState).toEqual(checkpoint);
-      expect(ctx.content.content[0]?.media[0]).toMatchObject({
-        mediaType: "VIDEO",
-        thumbnailBucketUrl: "https://example.test/cover.jpg",
-      });
-      return {
-        status: "PUBLISHED",
-        result: {
-          platformPostId: "777",
-          platformPostUrl: "https://www.pinterest.com/pin/777/",
-          platformId: seeded.connectionId,
-          postId: seeded.postId,
-          postedAt: new Date(),
-        },
-      };
-    };
-    await execute(seeded, runner);
-    await execute(seeded, runner);
-    expect(calls).toBe(creating ? 0 : 1);
+    const get = vi
+      .spyOn(axios, "get")
+      .mockResolvedValueOnce({ data: { id: "222" } })
+      .mockResolvedValueOnce({
+        data: { media_id: "123", media_type: "video", status: "succeeded" },
+      })
+      .mockRejectedValue(new Error("Unexpected Pinterest request"));
+    const post = vi
+      .spyOn(axios, "post")
+      .mockResolvedValue({ data: { id: "777", board_id: "222" } });
+    const runner = vi.fn(runPublish);
+    try {
+      await execute(seeded, runner, true);
+      await execute(seeded, runner, true);
+      expect(runner).toHaveBeenCalledTimes(blocked ? 0 : 1);
+      expect(get).toHaveBeenCalledTimes(blocked ? 0 : 2);
+      expect(post).toHaveBeenCalledTimes(blocked ? 0 : 1);
+      if (!blocked) {
+        expect(runner.mock.calls[0]?.[1].providerState).toEqual(checkpoint);
+        expect(get.mock.calls[1]?.[0]).toBe(
+          "https://api.pinterest.com/v5/media/123"
+        );
+        expect(post.mock.calls[0]?.[0]).toBe(
+          "https://api.pinterest.com/v5/pins"
+        );
+        expect(post.mock.calls[0]?.[1]).toMatchObject({
+          media_source: {
+            source_type: "video_id",
+            media_id: "123",
+            cover_image_url: "https://example.test/cover.jpg",
+          },
+        });
+      }
+    } finally {
+      get.mockRestore();
+      post.mockRestore();
+    }
     const [target] = await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -317,7 +355,7 @@ describe("Durable publish outcomes", () => {
       }).pipe(Effect.provide(Pg))
     );
     expect(target).toMatchObject(
-      creating
+      blocked
         ? { status: "failed", retrySafe: false }
         : { status: "published", platformPostId: "777" }
     );

@@ -550,16 +550,6 @@ const processProgram = (
         return;
       }
     }
-    const recoveryTarget = {
-      postId: row.postId,
-      connectionId: row.connectionId,
-      profileId: row.profileId,
-      segmentCount: group.segments.length,
-      privacy:
-        settings?.type === "TIKTOK" ? settings.settings?.privacy : undefined,
-      format:
-        settings?.type === "TWITTER" ? settings.settings?.format : undefined,
-    };
     const publishInput: SocialPublishInputType = {
       postId: String(row.postId),
       socialProviderId: String(row.connectionId),
@@ -605,6 +595,26 @@ const processProgram = (
         }),
       })),
       providerSettings: settings,
+    };
+    const recoveryTarget = {
+      postId: row.postId,
+      connectionId: row.connectionId,
+      profileId: row.profileId,
+      segmentCount: group.segments.length,
+      ...(settings?.type === "PINTEREST"
+        ? {
+            boardId: settings.settings?.boardId,
+            boardSectionId: settings.settings?.boardSectionId || null,
+            videoKey:
+              publishInput.content[0]?.media[0]?.mediaType === "VIDEO"
+                ? publishInput.content[0].media[0].bucketKey
+                : undefined,
+          }
+        : {}),
+      privacy:
+        settings?.type === "TIKTOK" ? settings.settings?.privacy : undefined,
+      format:
+        settings?.type === "TWITTER" ? settings.settings?.format : undefined,
     };
     const platform = String(row.platform) as Exclude<
       SocialType,

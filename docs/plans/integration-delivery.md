@@ -689,3 +689,9 @@ Local evidence in `.context/xpoll-*` includes 1,572 package tests passing with o
 Creators can declare paid product placement separately from synthetic content and audience settings. The composer, CLI, MCP, API and SDKs preserve the difference between no declaration, yes and no. The publisher includes the [YouTube insert part](https://developers.google.com/youtube/data/reference/rest/v3/videos/insert) only when the creator supplied a declaration. Local tests cover the upload request, a restart within the same session and edits to a selected revision.
 
 The mobile check caught the settings sheet intercepting option taps. Shared select menus now open above the sheet. Evidence under `.context/yt-paid-*` includes 34 desktop and mobile browser checks, 494 disposable database tests, 1,577 passing package tests with one skipped, 55 SDK checks and links across 45 built pages. Live channel behavior remains unverified.
+
+### Pinterest video recovery · 2026-12-14
+
+[Video Pin recovery](../features/pinterest-publishing.md) now checks the post, connection, profile, board, section and video storage key before resuming a media check. The publisher rechecks the profile returned with the current access token after lock acquisition. The worker rejects mismatched and legacy unfinished uploads for reconciliation. Existing final Pin receipts remain readable. A worker result that conflicts with a saved Pin ID or destination cannot complete delivery.
+
+The disposable database test exercised an expired lease through the publisher with simulated HTTP. A matching upload produced one media check and one Pin across two worker runs. Six unsafe cases stopped before dispatch. Local evidence under `.context/pin-owner-*` includes 1,159 passing backend tests with one skipped, 499 database tests, five package type checks and the Workers import check. No live account was used.
