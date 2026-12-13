@@ -19,9 +19,7 @@ export function AnalyticsClient() {
   const { resources } = useApiClient();
   const workspace = useWorkspaceSelection();
   const workspaceId = workspace.workspaceId ?? "";
-  const accountOptions = resources.connections.list(workspaceId, {
-    limit: 100,
-  });
+  const accountOptions = resources.connections.all(workspaceId);
   const accounts = useResourceAtom({
     suspense: false,
     ...accountOptions,

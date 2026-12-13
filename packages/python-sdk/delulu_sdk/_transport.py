@@ -44,6 +44,21 @@ def _reject_constant(_: str) -> None:
     raise ValueError("Invalid JSON number")
 
 
+def _endpoint(base_url: str) -> tuple[type[http.client.HTTPConnection], str, int | None]:
+    origin = urlsplit(base_url)
+    if (not origin.hostname or origin.port == 0 or origin.username is not None or origin.path not in ("", "/")
+            or "?" in base_url or "#" in base_url or "\\" in base_url
+            or any(ord(char) <= 32 for char in base_url)):
+        raise ValueError("Expected an origin without credentials, path, query or fragment")
+    if origin.scheme == "https":
+        connection = http.client.HTTPSConnection
+    elif origin.scheme == "http" and origin.hostname in ("127.0.0.1", "::1", "localhost"):
+        connection = http.client.HTTPConnection
+    else:
+        raise ValueError("HTTPS is required outside loopback development")
+    return connection, origin.hostname, origin.port
+
+
 class Transport:
     def __init__(
         self,
@@ -53,23 +68,11 @@ class Transport:
         timeout: float = 30,
         max_response_bytes: int = 8 * 1024 * 1024,
     ):
-        origin = urlsplit(base_url)
-        if (not origin.hostname or origin.username is not None or origin.path not in ("", "/")
-                or "?" in base_url or "#" in base_url or "\\" in base_url
-                or any(ord(char) <= 32 for char in base_url)):
-            raise ValueError("Expected an API origin without credentials, path, query or fragment")
-        if origin.scheme == "https":
-            self._connection = http.client.HTTPSConnection
-        elif origin.scheme == "http" and origin.hostname in ("127.0.0.1", "::1", "localhost"):
-            self._connection = http.client.HTTPConnection
-        else:
-            raise ValueError("HTTPS is required outside loopback development")
+        self._connection, self._host, self._port = _endpoint(base_url)
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("timeout must be positive and finite")
         if type(max_response_bytes) is not int or not 1 <= max_response_bytes < 2**31:
             raise ValueError("max_response_bytes must be a positive integer below 2 GiB")
-        self._host = origin.hostname
-        self._port = origin.port
         self._timeout = timeout
         self._limit = max_response_bytes
         self._token = token

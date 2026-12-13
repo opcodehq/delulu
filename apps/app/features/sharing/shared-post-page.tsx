@@ -1,10 +1,14 @@
 "use client";
 
+import { useAuth } from "@delulu/auth";
+import {
+  type BrandPresentation,
+  reviewAliasPattern,
+} from "@delulu/core/domain/brand";
 import {
   MAX_SHARE_AUTHOR_LENGTH,
   MAX_SHARE_BODY_LENGTH,
 } from "@delulu/core/publishing/share-limits";
-import { Logo } from "@delulu/design-system/components/logo";
 import { Button } from "@delulu/design-system/components/ui/button";
 import {
   Frame,
@@ -26,9 +30,10 @@ import {
   type SharedPost,
   useSharedPost,
 } from "@/features/sharing/use-shared-post";
+import { BrandIdentity, BrandLinks } from "@/shell/brand-identity";
 import { AuthorizationShell } from "@/shell/navigation/authorization-shell";
-
-const NAME_STORAGE_KEY = "delulu:share-comment-name";
+import { BrandScope } from "@/shell/providers/brand";
+import { startReview } from "./review-session";
 
 type Channel = SharedPost["channels"][number];
 
@@ -62,16 +67,36 @@ const channelName = (channel: Channel) =>
   channel.displayName ?? channel.username ?? channel.platform.toLowerCase();
 
 export function SharedPostPage({ token }: { token: string }) {
+  const { sessionId } = useAuth();
+  // A link or session change must discard the previous request and form before
+  // the next preview can render, including while the new request is pending.
+  return <Preview key={JSON.stringify([token, sessionId])} token={token} />;
+}
+
+function Preview({ token }: { token: string }) {
   const { state, reload, addComment, signedIn } = useSharedPost(token);
+  const branded = reviewAliasPattern.test(token);
+  if (
+    (state.status === "sign-in" || state.status === "forbidden") &&
+    state.brand
+  ) {
+    return (
+      <ReviewAccess
+        brand={state.brand}
+        signIn={state.status === "sign-in"}
+        token={token}
+      />
+    );
+  }
   const signInHref =
     typeof window === "undefined"
       ? "/sign-in"
-      : `/sign-in?redirect_url=${encodeURIComponent(window.location.href)}`;
+      : `/sign-in?redirect_url=${encodeURIComponent(window.location.origin + window.location.pathname)}`;
 
   switch (state.status) {
     case "loading":
       return (
-        <StatusCard title="Loading preview…">
+        <StatusCard neutral={branded} title="Loading preview…">
           <output className="flex items-center gap-2 text-muted-foreground text-sm">
             <Icon className="animate-spin" icon={Loading03Icon} size={18} />
             Fetching the latest version
@@ -101,14 +126,14 @@ export function SharedPostPage({ token }: { token: string }) {
       );
     case "expired":
       return (
-        <StatusCard title="This link has expired">
+        <StatusCard neutral={branded} title="This link has expired">
           Share links last 7 days. Ask the sender to extend it or send you a new
           one.
         </StatusCard>
       );
     case "missing":
       return (
-        <StatusCard title="Link not found">
+        <StatusCard neutral={branded} title="Link not found">
           This link doesn't exist or was turned off by the sender.
         </StatusCard>
       );
@@ -120,6 +145,7 @@ export function SharedPostPage({ token }: { token: string }) {
               Try again
             </Button>
           }
+          neutral={branded}
           title="Couldn't load the preview"
         >
           Check your connection and try again.
@@ -127,20 +153,71 @@ export function SharedPostPage({ token }: { token: string }) {
       );
     default:
       return (
-        <SharedPostLayout
-          onComment={addComment}
-          post={state.post}
-          signedIn={signedIn}
-        />
+        <BrandScope brand={state.post.brand ?? null}>
+          <SharedPostLayout
+            key={state.post.brand?.id ?? "default"}
+            onComment={addComment}
+            post={state.post}
+            signedIn={signedIn}
+          />
+        </BrandScope>
       );
   }
+}
+
+function ReviewAccess({
+  token,
+  signIn,
+  brand,
+}: {
+  token: string;
+  signIn: boolean;
+  brand: BrandPresentation;
+}) {
+  const [storageFailed, setStorageFailed] = useState(false);
+  function begin() {
+    const destination = startReview(brand, token);
+    if (destination) {
+      window.location.assign(destination);
+    } else {
+      setStorageFailed(true);
+    }
+  }
+  return (
+    <BrandScope brand={brand}>
+      <StatusCard
+        action={
+          signIn ? (
+            <Button className="min-h-11 w-full" onClick={begin}>
+              Sign in to view
+            </Button>
+          ) : undefined
+        }
+        branded
+        title={
+          signIn ? "Sign in to view this preview" : "You don't have access"
+        }
+      >
+        {signIn
+          ? "Sign in with the account you use for this workspace."
+          : "This preview is available only to workspace members. Ask the sender for access."}
+        {storageFailed && (
+          <p role="alert">Allow session storage in this tab and try again.</p>
+        )}
+      </StatusCard>
+    </BrandScope>
+  );
 }
 
 function StatusCard({
   title,
   children,
   action,
+  branded = false,
+  neutral = false,
 }: {
+  branded?: boolean;
+  neutral?: boolean;
   title: string;
   children: ReactNode;
   action?: ReactNode;
@@ -148,7 +225,7 @@ function StatusCard({
   return (
     <AuthorizationShell>
       <section className="space-y-4">
-        <Logo />
+        {!neutral && <BrandIdentity />}
         <div className="space-y-2">
           <h1 className="font-semibold text-lg tracking-tight">{title}</h1>
           <div className="text-muted-foreground text-sm leading-relaxed">
@@ -156,6 +233,7 @@ function StatusCard({
           </div>
         </div>
         {action}
+        {branded && <BrandLinks />}
       </section>
     </AuthorizationShell>
   );
@@ -178,8 +256,8 @@ function SharedPostLayout({
   return (
     <div className="min-h-dvh bg-background">
       <header className="border-zinc-950/10 border-b-[1.5px] border-dotted dark:border-white/10">
-        <div className="mx-auto flex min-h-14 max-w-6xl items-center justify-between gap-3 px-4">
-          <Logo />
+        <div className="mx-auto flex min-h-14 max-w-6xl flex-wrap items-center justify-between gap-x-5 gap-y-2 px-4 py-3">
+          <BrandIdentity />
           <p className="truncate text-muted-foreground text-sm">
             Shared by{" "}
             <span className="font-medium text-foreground">
@@ -205,7 +283,7 @@ function SharedPostLayout({
               })}
             </p>
             <a
-              className="inline-flex min-h-11 items-center font-medium text-primary text-sm underline-offset-4 hover:underline lg:hidden"
+              className="inline-flex min-h-11 items-center font-medium text-foreground text-sm underline underline-offset-4 lg:hidden"
               href="#share-feedback"
             >
               Leave feedback
@@ -280,20 +358,28 @@ function SharedPostLayout({
         >
           <FeedbackPanel
             comments={post.comments}
+            nameKey={`delulu:share-comment-name:${post.brand?.id ?? "default"}:${post.postId}`}
             onComment={onComment}
             signedIn={signedIn}
           />
         </aside>
       </main>
+      {post.brand && (
+        <footer className="mx-auto max-w-6xl border-t px-4 py-2">
+          <BrandLinks />
+        </footer>
+      )}
     </div>
   );
 }
 
 function FeedbackPanel({
+  nameKey,
   comments,
   signedIn,
   onComment,
 }: {
+  nameKey: string;
   comments: SharedPost["comments"];
   signedIn: boolean;
   onComment: (input: { body: string; authorName: string }) => Promise<unknown>;
@@ -304,8 +390,14 @@ function FeedbackPanel({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setName(localStorage.getItem(NAME_STORAGE_KEY) ?? "");
-  }, []);
+    if (!signedIn) {
+      try {
+        setName(localStorage.getItem(nameKey) ?? "");
+      } catch {
+        // Storage is optional in private browsing.
+      }
+    }
+  }, [nameKey, signedIn]);
 
   const bodyLength = Array.from(body).length;
   const trimmedName = name.trim();
@@ -326,7 +418,11 @@ function FeedbackPanel({
     try {
       await onComment({ body: trimmedBody, authorName: trimmedName });
       if (!signedIn) {
-        localStorage.setItem(NAME_STORAGE_KEY, trimmedName);
+        try {
+          localStorage.setItem(nameKey, trimmedName);
+        } catch {
+          // A storage failure must not invite resubmission of accepted feedback.
+        }
       }
       setBody("");
     } catch (cause) {

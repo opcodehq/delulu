@@ -11,7 +11,7 @@ vi.mock("@/shell/providers/workspace", () => ({
 vi.mock("@/shell/providers/api-client", () => ({
   useApiClient: () => ({
     resources: {
-      connections: { list: () => ({ queryKey: ["connections"] }) },
+      connections: { all: () => ({ queryKey: ["connections"] }) },
       analytics: {
         insights: (_: string, id: string) => ({ queryKey: ["insights", id] }),
       },

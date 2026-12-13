@@ -27,7 +27,7 @@ const decode = Schema.decodeUnknownSync(
 );
 const selection = makeTargetSelection({
   prefix: "fb-targets",
-  schema: Schema.Struct({ state: Schema.String, pages: Schema.Array(Page) }),
+  schema: Schema.Array(Page),
   expiredMessage: "Facebook Page selection expired",
 });
 const numericId = /^\d+$/;
@@ -70,14 +70,8 @@ export async function discoverFacebookPages(accessToken: string) {
 }
 
 export const storeFacebookPages = selection.store;
-type ReadSelection = SelectionScope & { state: string; selectionId: string };
-const load = async (input: ReadSelection) => {
-  const stored = await selection.load(input);
-  if (!input.state || stored.state !== input.state) {
-    throw new Error("Facebook connection attempt changed");
-  }
-  return stored.pages;
-};
+type ReadSelection = SelectionScope & { selectionId: string };
+const load = selection.load;
 const choice = (page: typeof Page.Type) => ({
   id: page.id,
   name: page.name,

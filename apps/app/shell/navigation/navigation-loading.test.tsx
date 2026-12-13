@@ -37,7 +37,7 @@ vi.mock("@/shell/state/resources", () => ({
   useResourceAtom: () => ({ data: undefined, isPending: true }),
 }));
 vi.mock("@/shell/providers/api-client", () => ({
-  useApiClient: () => ({ resources: { connections: { list: () => ({}) } } }),
+  useApiClient: () => ({ resources: { connections: { all: () => ({}) } } }),
 }));
 vi.mock("@/shell/providers/workspace", () => ({
   useWorkspace: () => ({ workspaceId: "a" }),

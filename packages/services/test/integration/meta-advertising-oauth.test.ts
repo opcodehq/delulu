@@ -27,8 +27,11 @@ import {
   listLinkedMetaAccounts,
   listMetaAccounts,
   metaAdCreatives,
+  metaAdInventory,
+  metaAdSets,
   metaAdsReport,
   metaAdsStatus,
+  metaCampaignInventory,
   resumeMetaAds,
   startMetaAds,
 } from "../../src/meta-advertising-oauth";
@@ -964,4 +967,168 @@ it("isolates the creative inventory from spend, foreign accounts and report curs
       )
     )
   ).toMatchObject({ reason: "invalid" });
+});
+
+it("binds ad set pages to the grant and rejects mixed account or duplicate IDs", async () => {
+  const { input, query, send } = await linkedReport();
+  const selection = { accountId: query.accountId, grantId: query.grantId };
+  const item = {
+    account_id: "1",
+    campaign_id: "2",
+    id: "3",
+    status: "PAUSED",
+    effective_status: "PAUSED",
+  };
+  const supply = (data: unknown[], paging?: object) =>
+    send
+      .mockResolvedValueOnce(Response.json(account("1")))
+      .mockResolvedValueOnce(Response.json({ data, paging }));
+  supply([item], { next: "untrusted", cursors: { after: "opaque" } });
+  const first = await run(metaAdSets(input, selection));
+  expect(first.adSets).toMatchObject([
+    {
+      id: "3",
+      dailyBudgetMinor: null,
+      countries: null,
+      publisherPlatforms: null,
+    },
+  ]);
+  expect(first.nextCursor).toBeTruthy();
+  const next = { ...selection, cursor: first.nextCursor! };
+  expect(
+    await run(metaAdCreatives(input, next).pipe(Effect.flip))
+  ).toMatchObject({ reason: "invalid" });
+  expect(send).toHaveBeenCalledTimes(2);
+  supply([]);
+  expect(await run(metaAdSets(input, next))).toMatchObject({
+    adSets: [],
+    nextCursor: null,
+  });
+  const url = new URL(String(send.mock.calls[3]![0]));
+  expect(url.pathname).toBe("/v25.0/act_1/adsets");
+  expect(url.searchParams.get("after")).toBe("opaque");
+  expect(url.searchParams.get("limit")).toBe("25");
+  for (const data of [
+    [item, item],
+    [item, { ...item, account_id: "9", id: "4" }],
+  ]) {
+    supply(data);
+    expect(
+      await run(metaAdSets(input, selection).pipe(Effect.flip))
+    ).toMatchObject({ reason: "invalid" });
+  }
+});
+
+it("keeps ad and creative ownership together while allowing creative reuse", async () => {
+  const { input, query, send } = await linkedReport();
+  const selection = { accountId: query.accountId, grantId: query.grantId };
+  const creative = { id: "55", account_id: "1", body: "private" };
+  const ad = {
+    id: "66",
+    account_id: "1",
+    campaign_id: "22",
+    adset_id: "44",
+    status: "ACTIVE",
+    effective_status: "CAMPAIGN_PAUSED",
+    creative,
+  };
+  const supply = (data: unknown[], paging?: object) =>
+    send
+      .mockResolvedValueOnce(Response.json(account("1")))
+      .mockResolvedValueOnce(Response.json({ data, paging }));
+  supply([ad, { ...ad, id: "67" }, { ...ad, id: "68", creative: null }], {
+    next: "https://untrusted.test",
+    cursors: { after: "ads-2" },
+  });
+  const first = await run(metaAdInventory(input, selection));
+  const summary = { id: "55", name: null, status: null, objectType: null };
+  expect(first.ads.map((item) => item.creative)).toEqual([
+    summary,
+    summary,
+    null,
+  ]);
+  const url = new URL(String(send.mock.calls[1]![0]));
+  expect(url.pathname).toBe("/v25.0/act_1/ads");
+  expect(url.searchParams.get("fields")).toContain(
+    "creative{account_id,id,name,status,object_type}"
+  );
+  expect(first.nextCursor).toBeTruthy();
+  const next = { ...selection, cursor: first.nextCursor! };
+  for (const read of [metaAdSets, metaAdCreatives]) {
+    expect(await run(read(input, next).pipe(Effect.flip))).toMatchObject({
+      reason: "invalid",
+    });
+  }
+  expect(send).toHaveBeenCalledTimes(2);
+  supply([]);
+  expect(await run(metaAdInventory(input, next))).toMatchObject({
+    ads: [],
+    nextCursor: null,
+  });
+  const second = new URL(String(send.mock.calls[3]![0]));
+  expect(second.origin).toBe(url.origin);
+  expect(second.searchParams.get("after")).toBe("ads-2");
+  for (const data of [
+    [ad, ad],
+    [{ ...ad, account_id: "9", creative: null }],
+    [{ ...ad, creative: { ...creative, account_id: "9" } }],
+  ]) {
+    supply(data);
+    expect(
+      await run(metaAdInventory(input, selection).pipe(Effect.flip))
+    ).toMatchObject({ reason: "invalid" });
+  }
+});
+
+it("isolates Meta campaign inventory from dated reports and ad set pages", async () => {
+  const { input, query, send } = await linkedReport();
+  const selection = { accountId: query.accountId, grantId: query.grantId };
+  const item = {
+    id: "33",
+    account_id: "1",
+    status: "ACTIVE",
+    effective_status: "PAUSED",
+    bid_strategy: "LOWEST_COST_WITHOUT_CAP",
+  };
+  const supply = (data: unknown[], paging?: object) =>
+    send
+      .mockResolvedValueOnce(Response.json(account("1")))
+      .mockResolvedValueOnce(Response.json({ data, paging }));
+  supply([item], { next: "untrusted", cursors: { after: "opaque" } });
+  const first = await run(metaCampaignInventory(input, selection));
+  expect(first.campaigns).toMatchObject([
+    {
+      id: "33",
+      name: null,
+      objective: null,
+      bidStrategy: item.bid_strategy,
+      dailyBudgetMinor: null,
+      lifetimeBudgetMinor: null,
+    },
+  ]);
+  expect(first.nextCursor).toBeTruthy();
+  const next = { ...selection, cursor: first.nextCursor! };
+  expect(await run(metaAdSets(input, next).pipe(Effect.flip))).toMatchObject({
+    reason: "invalid",
+  });
+  expect(
+    await run(metaAdsReport(input, { ...query, ...next }).pipe(Effect.flip))
+  ).toMatchObject({ reason: "invalid" });
+  expect(send).toHaveBeenCalledTimes(2);
+  supply([]);
+  expect(await run(metaCampaignInventory(input, next))).toMatchObject({
+    campaigns: [],
+    nextCursor: null,
+  });
+  const url = new URL(String(send.mock.calls[3]![0]));
+  expect(url.pathname).toBe("/v25.0/act_1/campaigns");
+  expect(url.searchParams.get("after")).toBe("opaque");
+  expect(url.searchParams.get("limit")).toBe("25");
+  expect(url.searchParams.get("fields")).toContain("bid_strategy");
+  for (const data of [[item, item], [{ ...item, account_id: "2" }]]) {
+    supply(data);
+    expect(
+      await run(metaCampaignInventory(input, selection).pipe(Effect.flip))
+    ).toMatchObject({ reason: "invalid" });
+  }
 });

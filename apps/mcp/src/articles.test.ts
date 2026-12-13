@@ -23,7 +23,12 @@ it("checks CMS scopes on each invocation and binds recovery to the authorized ar
     reconcile: vi.fn(ok),
   };
   const sites = vi.fn(ok);
-  Reflect.set(api, "client", { articles, cmsConnections: { list: sites } });
+  const destinationChoices = vi.fn(ok);
+  const configureDestination = vi.fn(ok);
+  Reflect.set(api, "client", {
+    articles,
+    cmsConnections: { list: sites, destinationChoices, configureDestination },
+  });
   const server = new McpServer({ name: "test", version: "1" });
   let revoked = false;
   const authorize = vi.fn(() => {
@@ -49,6 +54,54 @@ it("checks CMS scopes on each invocation and binds recovery to the authorized ar
     };
     await success("list_cms_connections", "accounts:read");
     expect(sites).toHaveBeenCalledWith({ params: { workspaceId: "ws" } });
+    const cms = { connectionId: "site" };
+    const params = { workspaceId: "ws", id: "site" };
+    await success("list_cms_destination_choices", "accounts:write", cms);
+    expect(destinationChoices).toHaveBeenLastCalledWith({ params, query: {} });
+    await success("list_cms_destination_choices", "accounts:write", {
+      ...cms,
+      collectionId: "collection",
+    });
+    expect(destinationChoices).toHaveBeenLastCalledWith({
+      params,
+      query: { collectionId: "collection" },
+    });
+    const configure = "configure_cms_destination";
+    for (const destination of [
+      {
+        provider: "shopify",
+        blogId: "gid://shopify/Blog/7",
+        authorName: "Editor",
+      },
+      { provider: "wix", memberId: "member" },
+      {
+        provider: "webflow",
+        collectionId: "collection",
+        bodyField: "rich",
+        imageField: "cover",
+      },
+    ]) {
+      await success(configure, "accounts:write", { ...cms, destination });
+      expect(configureDestination).toHaveBeenLastCalledWith({
+        params,
+        payload: destination,
+      });
+    }
+    const destination = { provider: "wix", memberId: "member" };
+    for (const invalid of [
+      { ...cms, destination, workspaceId: "other" },
+      { ...cms, destination: { ...destination, authorName: "extra" } },
+      {
+        ...cms,
+        destination: { provider: "webflow", collectionId: "collection" },
+      },
+      {
+        ...cms,
+        destination: { provider: "shopify", blogId: "blog", authorName: " " },
+      },
+    ]) {
+      expect((await call(configure, invalid)).isError).toBe(true);
+    }
     await success("list_articles", "posts:read", { cursor: "page" });
     expect(articles.list).toHaveBeenCalledWith({
       params: { workspaceId: "ws" },
@@ -123,6 +176,8 @@ it("checks CMS scopes on each invocation and binds recovery to the authorized ar
       (await call(name, { ...reconcile, workspaceId: "other" })).isError
     ).toBe(true);
     revoked = true;
+    expect((await call(configure, { ...cms, destination })).isError).toBe(true);
+    expect(configureDestination).toHaveBeenCalledTimes(3);
     expect((await call(name, reconcile)).isError).toBe(true);
     expect(articles.reconcile).toHaveBeenCalledTimes(1);
   } finally {

@@ -84,7 +84,7 @@ export function DashboardContent({
   });
   const connectionsQuery = useResourceAtom({
     suspense: false,
-    ...resources.connections.list(workspaceId, { limit: 100 }),
+    ...resources.connections.all(workspaceId),
     enabled: Boolean(workspaceId),
     staleTime: 60_000,
   });

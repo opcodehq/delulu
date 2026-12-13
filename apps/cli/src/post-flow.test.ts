@@ -614,6 +614,55 @@ it("applies language tags only to Bluesky and validates them before uploads", as
   );
 });
 
+it.each([
+  "CONNECTIONS",
+  "LOGGED_IN",
+] as const)("keeps LinkedIn %s and resharing scoped and rejects accidental public fallback before upload", async (visibility) => {
+  const create = vi.fn(async () => post("draft"));
+  const addMedia = vi.fn(async () => ({
+    id: "media_aaaaaaaaaaaa",
+    mediaType: "IMAGE",
+  }));
+  const adapter = adapterFor({
+    create,
+    addMedia,
+    listAccounts: async () => [
+      { id: "connection_linkedin1", platform: "LINKEDIN" },
+      { id: "connection_twitter0001", platform: "TWITTER" },
+    ],
+  });
+  const input = {
+    caption: "News",
+    intent: "draft" as const,
+    mediaSources: ["image.jpg"],
+    accountSelectors: ["linkedin", "twitter"],
+    linkedin: { disableResharing: true },
+  };
+  await expect(
+    submitPost({ ...input, accountSelectors: ["twitter"] }, adapter)
+  ).rejects.toThrow("LinkedIn");
+  await expect(
+    submitPost({ ...input, privacy: "CONNECTION" }, adapter)
+  ).rejects.toThrow("LinkedIn");
+  expect(addMedia).not.toHaveBeenCalled();
+  await submitPost({ ...input, privacy: visibility }, adapter);
+  expect(create).toHaveBeenCalledWith(
+    expect.objectContaining({
+      connections: [
+        {
+          id: "connection_linkedin1",
+          platform: "LINKEDIN",
+          settings: {
+            platform: "LINKEDIN",
+            values: { visibility, disableResharing: true },
+          },
+        },
+        { id: "connection_twitter0001", platform: "TWITTER" },
+      ],
+    })
+  );
+});
+
 it("rejects invalid YouTube privacy before uploading and keeps disclosure scoped to YouTube", async () => {
   const create = vi.fn(async () => post("draft"));
   const addMedia = vi.fn(async () => ({

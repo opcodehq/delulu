@@ -9,8 +9,9 @@ import {
   mediaProcessingError,
   PublishContinuation,
 } from "../../errors";
+import { recordPublication } from "../../post-receipt";
 import type { PublishContext } from "../../types";
-import { storyCheckpoint } from "./checkpoint";
+import { facebookMediaId, pagePostId, storyCheckpoint } from "./checkpoint";
 import { POLL_INTERVAL_MS, POLL_MAX_ATTEMPTS, PROVIDER } from "./constants";
 import { facebookPermalink } from "./permalink";
 import {
@@ -22,9 +23,8 @@ import {
   uploadVideoContent,
 } from "./upload";
 
-const digits = /^[1-9][0-9]*$/;
 const postId = /^(?:[1-9][0-9]*_)?[1-9][0-9]*$/;
-function id(value: unknown, pattern = digits) {
+function id(value: unknown, pattern = facebookMediaId) {
   if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) {
     return String(value);
   }
@@ -75,7 +75,7 @@ const lookup = Effect.fnUntraced(function* (
     return;
   }
   const platformPostId = id(matches[0].post_id, postId);
-  if (platformPostId) {
+  if (pagePostId(profile.profileId, platformPostId)) {
     return {
       platformPostId,
       platformPostUrl: facebookPermalink(matches[0].url, "story") ?? "",
@@ -88,6 +88,19 @@ export const publishStory = Effect.fnUntraced(function* (
   media: MediaType,
   ctx: PublishContext
 ) {
+  const confirm = (remoteId: string, link: Effect.Effect<string>) =>
+    recordPublication(
+      ctx,
+      {
+        platform: "FACEBOOK",
+        kind: "story",
+        postId: ctx.content.postId,
+        profileId: profile.profileId,
+        connectionId: profile.id,
+        remoteId,
+      },
+      link
+    );
   const kind = media.mediaType === "VIDEO" ? "video" : "photo";
   const state = ctx.providerState ?? {};
   const saved = storyCheckpoint(state);
@@ -133,7 +146,10 @@ export const publishStory = Effect.fnUntraced(function* (
       )
     );
     if (receipt) {
-      return receipt;
+      return yield* confirm(
+        receipt.platformPostId,
+        Effect.succeed(receipt.platformPostUrl)
+      );
     }
     return yield* defer(saved.mediaId, saved.polls + 1);
   }
@@ -182,16 +198,15 @@ export const publishStory = Effect.fnUntraced(function* (
   );
   const platformPostId =
     result?.success === true ? id(result.post_id, postId) : undefined;
-  if (!platformPostId) {
+  if (!pagePostId(profile.profileId, platformPostId)) {
     return yield* defer(mediaId, 1);
   }
   // Bound optional link discovery. A listing failure cannot undo a confirmed publish.
-  const listed = yield* lookup(profile, mediaId, kind, 2000).pipe(
-    Effect.catch(() => Effect.succeed(undefined))
+  const link = lookup(profile, mediaId, kind, 2000).pipe(
+    Effect.map((listed) =>
+      listed?.platformPostId === platformPostId ? listed.platformPostUrl : ""
+    ),
+    Effect.orElseSucceed(() => "")
   );
-  return {
-    platformPostId,
-    platformPostUrl:
-      listed?.platformPostId === platformPostId ? listed.platformPostUrl : "",
-  };
+  return yield* confirm(platformPostId, link);
 });

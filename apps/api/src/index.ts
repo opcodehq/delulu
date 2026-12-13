@@ -19,7 +19,7 @@ import { appOrigins, type Env, type ExecutionContext } from "./env";
 import { executeJob, failJob } from "./execute-job";
 import { makeJobRuntime, sendIntent } from "./job-runtime";
 import {
-  advertisingMaintenance,
+  integrationMaintenance,
   maintenanceResponse,
   runMaintenance,
 } from "./maintenance";
@@ -481,7 +481,7 @@ export default {
   scheduled(_controller: unknown, env: Env, ctx: ExecutionContext): void {
     if (env.DATABASE_URL || env.HYPERDRIVE) {
       ctx.waitUntil(
-        runMaintenance(makeBaseLayer(env), advertisingMaintenance(env))
+        runMaintenance(makeBaseLayer(env), integrationMaintenance(env))
       );
     }
   },

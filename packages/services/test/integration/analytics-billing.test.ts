@@ -9,7 +9,8 @@ import {
   makeAnalyticsCacheLayer,
   makeMemoryAnalyticsCacheLayer,
 } from "../../src/analytics-cache";
-import { JobService } from "../../src/jobs";
+import { type EnqueueJob, JobService } from "../../src/jobs";
+import { WorkspaceWebhookConfig } from "../../src/workspace-webhooks";
 
 const Jobs = Layer.succeed(
   JobService,
@@ -60,7 +61,7 @@ const Provider = Layer.succeed(
   })
 );
 const Analytics = AnalyticsService.layer.pipe(
-  Layer.provide([makeMemoryAnalyticsCacheLayer(), Provider])
+  Layer.provide([makeMemoryAnalyticsCacheLayer(), Provider, Jobs])
 );
 const Config = Layer.succeed(
   AuthConfig,
@@ -463,7 +464,23 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
   let mediaCalls = 0;
   let changeDuringRead = false;
   let failure: AnalyticsProviderError | null = null;
+  let reject = false;
+  const events: EnqueueJob[] = [];
+  const enrolled = new Set<string>();
   const service = AnalyticsService.layer.pipe(
+    Layer.provide(
+      Layer.succeed(JobService, {
+        enqueue: (job) =>
+          Effect.sync(() => {
+            if (reject) {
+              throw new Error("Scheduler unavailable");
+            }
+            events.push(job);
+            return "job";
+          }),
+        cancel: () => Effect.void,
+      })
+    ),
     Layer.provide([
       makeAnalyticsCacheLayer({
         get: async (key) => cache.get(key) ?? null,
@@ -518,9 +535,15 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
       ),
     ])
   );
-  const layer = Layer.mergeAll(IdentityService.layer, service).pipe(
-    Layer.provideMerge(Pg)
-  );
+  const layer = Layer.mergeAll(
+    IdentityService.layer,
+    service,
+    Layer.succeed(WorkspaceWebhookConfig, {
+      workspaceIds: new Set<string>(),
+      analyticsWorkspaceIds: enrolled,
+      token: undefined,
+    })
+  ).pipe(Layer.provideMerge(Pg));
   await Effect.runPromise(
     Effect.gen(function* () {
       const identity = yield* IdentityService;
@@ -530,6 +553,7 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
       const sql = yield* SqlClient.SqlClient;
       const connectionId = crypto.randomUUID();
       yield* sql`INSERT INTO connections(id,workspace_id,profile_id,platform,access_token) VALUES(${connectionId},${workspaceId},${connectionId},'INSTAGRAM','unused')`;
+      enrolled.add(workspaceId);
       const load = () =>
         analytics.insights({ workspaceId, connectionId, windowDays: 7 });
       const denied = () =>
@@ -545,6 +569,15 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
       expect((yield* load()).current.totals.impressions).toBe(1);
       expect((yield* load()).current.totals.impressions).toBe(1);
       expect(calls).toBe(2);
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        workspaceId,
+        payload: {
+          _tag: "DeliverAnalyticsCompletion",
+          connectionId,
+          windowDays: 7,
+        },
+      });
       const postId = crypto.randomUUID();
       const targetId = crypto.randomUUID();
       yield* sql`INSERT INTO posts (id,workspace_id,status,content,created_by_member_id,source)
@@ -556,6 +589,19 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
         { id: "confirmed", engagements: 0, receipt: { postId, targetId } },
         { id: "missing", engagements: null, receipt: null },
       ]);
+      const duplicatePost = crypto.randomUUID();
+      const duplicateTarget = crypto.randomUUID();
+      yield* sql`INSERT INTO posts (id,workspace_id,status,content,created_by_member_id,source)
+        SELECT ${duplicatePost},workspace_id,status,content,created_by_member_id,source
+        FROM posts WHERE id=${postId}`;
+      yield* sql`INSERT INTO post_targets(id,post_id,connection_id,group_id,status,platform_post_id,posted_at)
+        VALUES (${duplicateTarget},${duplicatePost},${connectionId},'group','published','confirmed',now())`;
+      expect((yield* load()).topPosts[0]?.receipt).toBeNull();
+      yield* sql`UPDATE posts SET deleted_at=now() WHERE id=${duplicatePost}`;
+      expect((yield* load()).topPosts[0]?.receipt).toEqual({
+        postId,
+        targetId,
+      });
       yield* sql`UPDATE posts SET deleted_at=now() WHERE id=${postId}`;
       expect((yield* load()).topPosts[0]?.receipt).toBeNull();
       expect(calls).toBe(2);
@@ -565,7 +611,9 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
       yield* denied();
       yield* sql`UPDATE connections SET expires_at=NULL WHERE id=${connectionId}`;
       expect((yield* load()).current.totals.impressions).toBe(3);
+      enrolled.delete(workspaceId);
       yield* analytics.insights({ workspaceId, connectionId, windowDays: 14 });
+      enrolled.add(workspaceId);
       expect(mediaCalls).toBe(2);
       for (const [key, entry] of cache) {
         cache.set(
@@ -592,6 +640,15 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
       failure = null;
       changeDuringRead = true;
       yield* denied();
+      expect(events).toHaveLength(2);
+      changeDuringRead = false;
+      cache.clear();
+      reject = true;
+      expect((yield* load().pipe(Effect.exit))._tag).toBe("Failure");
+      expect(cache.size).toBe(0);
+      reject = false;
+      yield* load();
+      expect(events).toHaveLength(3);
     }).pipe(Effect.provide(layer))
   );
 });

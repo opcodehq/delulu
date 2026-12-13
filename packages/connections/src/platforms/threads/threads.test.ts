@@ -50,7 +50,7 @@ describe("Threads publishing", () => {
     const post = vi
       .spyOn(axios, "post")
       .mockResolvedValueOnce({ data: { id: "container_1" } })
-      .mockResolvedValueOnce({ data: { id: "thread_1" } });
+      .mockResolvedValueOnce({ data: { id: "101" } });
     vi.spyOn(axios, "get")
       .mockResolvedValueOnce({ data: { status: "FINISHED" } })
       .mockResolvedValueOnce({
@@ -74,7 +74,7 @@ describe("Threads publishing", () => {
     );
 
     expect(result).toMatchObject({
-      platformPostId: "thread_1",
+      platformPostId: "101",
       platformPostUrl: "https://www.threads.net/@threads-user/post/1",
     });
     const createUrl = new URL(String(post.mock.calls[0]?.[0]));
@@ -91,7 +91,7 @@ describe("Threads publishing", () => {
       .mockResolvedValueOnce({ data: { id: "child_1" } })
       .mockResolvedValueOnce({ data: { id: "child_2" } })
       .mockResolvedValueOnce({ data: { id: "carousel_1" } })
-      .mockResolvedValueOnce({ data: { id: "thread_carousel" } });
+      .mockResolvedValueOnce({ data: { id: "105" } });
     vi.spyOn(axios, "get")
       .mockResolvedValueOnce({ data: { status: "FINISHED" } })
       .mockResolvedValueOnce({
@@ -151,9 +151,9 @@ describe("Threads publishing", () => {
     const post = vi
       .spyOn(axios, "post")
       .mockResolvedValueOnce({ data: { id: "container_1" } })
-      .mockResolvedValueOnce({ data: { id: "thread_1" } })
+      .mockResolvedValueOnce({ data: { id: "101" } })
       .mockResolvedValueOnce({ data: { id: "container_2" } })
-      .mockResolvedValueOnce({ data: { id: "thread_2" } });
+      .mockResolvedValueOnce({ data: { id: "102" } });
     vi.spyOn(axios, "get")
       .mockResolvedValueOnce({ data: { status: "FINISHED" } })
       .mockResolvedValueOnce({ data: { status: "FINISHED" } })
@@ -175,26 +175,59 @@ describe("Threads publishing", () => {
     );
 
     const replyUrl = new URL(String(post.mock.calls[2]?.[0]));
-    expect(replyUrl.searchParams.get("reply_to_id")).toBe("thread_1");
-    expect(result.platformPostId).toBe("thread_1");
+    expect(replyUrl.searchParams.get("reply_to_id")).toBe("101");
+    expect(result.platformPostId).toBe("101");
   });
 
+  it("holds a Threads reply after a lost publication response without resending the root or reply", async () => {
+    let state: Record<string, unknown> = {};
+    const run = () =>
+      runPublish(
+        "THREADS",
+        {
+          socialProviderId: "connection_threads",
+          content: content([
+            { text: "First", media: [] },
+            { text: "Reply", media: [] },
+          ]),
+          providerState: state,
+          persistProviderState: async (value) => {
+            state = value;
+          },
+        },
+        Store
+      );
+    const post = vi
+      .spyOn(axios, "post")
+      .mockResolvedValueOnce({ data: { id: "container" } })
+      .mockResolvedValueOnce({ data: { id: "101" } })
+      .mockResolvedValueOnce({ data: { id: "container2" } })
+      .mockRejectedValue(new Error("lost response"));
+    vi.spyOn(axios, "get").mockResolvedValue({ data: { status: "FINISHED" } });
+    expect(await run()).toMatchObject({ status: "FAILED", retrySafe: false });
+    expect(state).toMatchObject({
+      creatingSegment: true,
+      publishedSegmentIds: ["101"],
+    });
+    expect(await run()).toMatchObject({ status: "FAILED", retrySafe: false });
+    expect(post).toHaveBeenCalledTimes(4);
+  });
   it("resumes a rejected mixed carousel as a reply without duplicating the first segment", async () => {
     const post = vi
       .spyOn(axios, "post")
       .mockResolvedValueOnce({ data: { id: "first_container" } })
-      .mockResolvedValueOnce({ data: { id: "root" } })
+      .mockResolvedValueOnce({ data: { id: "103" } })
       .mockResolvedValueOnce({ data: { id: "photo" } })
       .mockResolvedValueOnce({ data: { id: "video" } })
       .mockResolvedValueOnce({ data: { id: "retry_photo" } })
       .mockResolvedValueOnce({ data: { id: "retry_video" } })
       .mockResolvedValueOnce({ data: { id: "carousel" } })
-      .mockResolvedValueOnce({ data: { id: "reply" } });
+      .mockResolvedValueOnce({ data: { id: "104" } });
     const get = vi.spyOn(axios, "get").mockImplementation(async (url) => {
       if (url.endsWith("/video")) {
         return { data: { status: "ERROR", error_message: "bad encode" } };
       }
-      if (url.endsWith("/root")) {
+      if (url.endsWith("/103")) {
         return {
           data: { permalink: "https://www.threads.net/@user/post/root" },
         };
@@ -236,13 +269,26 @@ describe("Threads publishing", () => {
         Store
       );
     expect(await run()).toMatchObject({ status: "FAILED", retrySafe: true });
-    expect(providerState).toEqual({ publishedSegmentIds: ["root"] });
+    const threadTarget = {
+      platform: "THREADS",
+      profileId: "threads-profile",
+      postId: "post_threads",
+      connectionId: "connection_threads",
+      segmentCount: 2,
+    };
+    expect(providerState).toEqual({
+      threadTarget,
+      publishedSegmentIds: ["103"],
+    });
     expect(post).toHaveBeenCalledTimes(4);
     expect(await run()).toMatchObject({
       status: "PUBLISHED",
-      result: { platformPostId: "root" },
+      result: { platformPostId: "103" },
     });
-    expect(providerState).toEqual({ publishedSegmentIds: ["root", "reply"] });
+    expect(providerState).toEqual({
+      threadTarget,
+      publishedSegmentIds: ["103", "104"],
+    });
     expect(post).toHaveBeenCalledTimes(8);
     const root = new URL(String(post.mock.calls[0]?.[0]));
     expect(root.searchParams.get("topic_tag")).toBe("City art");
@@ -255,7 +301,7 @@ describe("Threads publishing", () => {
     expect(parent.searchParams.has("topic_tag")).toBe(false);
     expect(parent.searchParams.has("link_attachment")).toBe(false);
     expect(parent.searchParams.get("children")).toBe("retry_photo,retry_video");
-    expect(parent.searchParams.get("reply_to_id")).toBe("root");
+    expect(parent.searchParams.get("reply_to_id")).toBe("103");
     expect(get.mock.calls.some(([url]) => url.endsWith("/retry_video"))).toBe(
       true
     );
@@ -304,7 +350,7 @@ describe("Threads publishing", () => {
     const post = vi
       .spyOn(axios, "post")
       .mockResolvedValueOnce({ data: { id: "container" } })
-      .mockResolvedValueOnce({ data: { id: "published" } });
+      .mockResolvedValueOnce({ data: { id: "106" } });
     vi.spyOn(axios, "get")
       .mockResolvedValueOnce({ data: { status: "FINISHED" } })
       .mockRejectedValueOnce(new Error("unavailable"));
@@ -318,7 +364,7 @@ describe("Threads publishing", () => {
     );
     expect(outcome).toMatchObject({
       status: "PUBLISHED",
-      result: { platformPostId: "published", platformPostUrl: "" },
+      result: { platformPostId: "106", platformPostUrl: "" },
     });
     expect(post).toHaveBeenCalledTimes(2);
   });
@@ -439,4 +485,66 @@ it("keeps token exchange diagnostics out of callback logs", async () => {
   expect(result.headers.get("location")).toContain("THREADS_003");
   expect(ctx.upsert).not.toHaveBeenCalled();
   expect(JSON.stringify(log.mock.calls)).not.toContain("private diagnostic");
+});
+
+describe("Threads sequence preflight", () => {
+  it.each([
+    { text: "  ", media: [] },
+    { text: "x".repeat(501), media: [] },
+    ...["", " ", "file:///video", "https://token@example.test/movie"].map(
+      (url) => ({
+        text: "reply",
+        media: [{ mediaType: "VIDEO" as const, url }],
+      })
+    ),
+  ])("rejects invalid pending segment %# before sending the root", async (segment) => {
+    const post = vi
+      .spyOn(axios, "post")
+      .mockRejectedValue(new Error("unexpected provider call"));
+    const persist = vi.fn(async () => undefined);
+    const result = await runPublish(
+      "THREADS",
+      {
+        socialProviderId: "connection_threads",
+        persistProviderState: persist,
+        content: content([{ text: "root", media: [] }, segment]),
+      },
+      Store
+    );
+    expect(post).not.toHaveBeenCalled();
+    expect(persist).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ status: "FAILED", retrySafe: true });
+  });
+  it("does not need expired media from an accepted root to publish a valid reply", async () => {
+    const post = vi
+      .spyOn(axios, "post")
+      .mockResolvedValueOnce({ data: { id: "container" } })
+      .mockResolvedValueOnce({ data: { id: "102" } });
+    vi.spyOn(axios, "get")
+      .mockResolvedValueOnce({ data: { status: "FINISHED" } })
+      .mockResolvedValueOnce({
+        data: { id: "101", permalink: "https://www.threads.net/@a/post/a" },
+      });
+    const result = await runPublish(
+      "THREADS",
+      {
+        socialProviderId: "connection_threads",
+        providerState: { publishedSegmentIds: ["101"] },
+        persistProviderState: async () => undefined,
+        content: content([
+          { text: "root", media: [{ mediaType: "IMAGE", url: "" }] },
+          { text: "reply", media: [] },
+        ]),
+      },
+      Store
+    );
+    expect(result).toMatchObject({
+      status: "PUBLISHED",
+      result: { platformPostId: "101" },
+    });
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(
+      new URL(String(post.mock.calls[0]?.[0])).searchParams.get("reply_to_id")
+    ).toBe("101");
+  });
 });

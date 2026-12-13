@@ -1,7 +1,8 @@
 import { expect, test } from "@playwright/test";
-import { guardFixtureRequests } from "./fixture-guards";
+import { guardFixtureRequests, records } from "./fixture-guards";
 
 guardFixtureRequests();
+const noPublicLink = /Studio tour|Unlinked photo/;
 test("account activity keeps reported zeros and gaps through weekly grouping", async ({
   page,
 }) => {
@@ -135,6 +136,62 @@ test("Facebook distinguishes daily Page engagement from lifetime post reactions"
   );
   await expect(post).toContainText("Reactions 5");
 });
+
+for (const { platform, summary, caption, permalink } of [
+  {
+    platform: "Bluesky",
+    summary: "Lifetime likes, replies, reposts and quotes",
+    caption: "Sky update",
+    permalink:
+      "https://bsky.app/profile/did:plc:abcdefghijklmnopqrstuvwx/post/first",
+  },
+  {
+    platform: "Farcaster",
+    summary: "Lifetime likes, replies and recasts",
+    caption: "Cast update",
+    permalink: "https://farcaster.xyz/~/conversations/0x" + "a".repeat(40),
+  },
+]) {
+  test(`${platform} shows lifetime workspace interactions and the original delivery`, async ({
+    page,
+  }) => {
+    await page.addInitScript((name) => {
+      window.fixtureConfig = {
+        connections: true,
+        blueskyPost: name === "Bluesky",
+      };
+      if (name === "Farcaster") {
+        sessionStorage.setItem("fixtureFarcaster", "42");
+      }
+    }, platform);
+    await page.goto("/analytics");
+    await page.getByRole("combobox", { name: "Reporting account" }).click();
+    await page.getByRole("option", { name: platform }).click();
+    await expect(
+      page.getByText(summary, {
+        exact: false,
+      })
+    ).toBeVisible();
+    const link = page.getByRole("link", { name: caption });
+    await expect(link).toHaveAttribute("href", permalink);
+    await expect(link).toContainText("Interactions 6");
+    await expect(page.getByText("No data available yet")).toHaveCount(0);
+    await page.getByText("View engagement data").click();
+    await expect(
+      page.getByRole("columnheader", { name: "Lifetime interactions" })
+    ).toBeVisible();
+    await expect(
+      page
+        .locator('[data-slot="chart-data"] tbody tr')
+        .first()
+        .getByRole("cell")
+        .last()
+    ).toHaveText("6");
+    await expect(page.getByText("Profile Views", { exact: true })).toHaveCount(
+      0
+    );
+  });
+}
 
 test("LinkedIn distinguishes account impressions from workspace delivery rankings", async ({
   page,
@@ -282,4 +339,132 @@ test("downloads the selected report including comparison dates and post receipts
   expect(csv).toContain(",previous,total,2026-10-01,2026-10-02,");
   expect(csv).toContain("urn:li:share:123,post_a,target_a,");
   expect(csv).not.toContain("connection_insta0000001");
+});
+
+test("explains missing totals alongside measured zeros for the selected account", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = { connections: true, reportingAccounts: true };
+  });
+  await page.goto("/analytics");
+  const account = page.getByRole("combobox", { name: "Reporting account" });
+  await account.click();
+  await page.getByRole("option", { name: "Pinterest" }).click();
+  const toggle = page.getByText("Report details", { exact: true });
+  await expect(toggle).toBeVisible();
+  const reads = async () =>
+    (await records(page)).filter((item) => item.url.includes("/insights"))
+      .length;
+  const before = await reads();
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  const details = page.getByRole("region", { name: "Report details" });
+  await expect(details).toBeVisible();
+  await expect(details).toContainText("2026-10-01");
+  await expect(details).toContainText("90 days");
+  await expect(details).toContainText("1 hour");
+  await expect(details).toContainText("UTC");
+  await expect(details).toContainText("Refresh failed");
+  await expect(details.locator("time")).toHaveAttribute(
+    "datetime",
+    "2026-10-02T08:00:00.000Z"
+  );
+  expect((await toggle.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  expect(await reads()).toBe(before);
+  const engagements = details.getByRole("group", {
+    name: "Organic Pin engagements",
+  });
+  await expect(engagements.getByText("0", { exact: true })).toBeVisible();
+  await expect(engagements).toContainText("Outside available history");
+  await expect(
+    details.getByRole("group", { name: "Organic Pin impressions" })
+  ).toContainText("Incomplete period");
+  await expect(details).not.toContainText("Unavailable");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth
+    )
+  ).toBe(true);
+  await account.click();
+  await page.getByRole("option", { name: "Instagram" }).click();
+  await expect(page.getByText("Organic Pin engagements")).toHaveCount(0);
+  await toggle.click();
+  await expect(details).toContainText(
+    "Unique reach cannot be added across days"
+  );
+  await expect(details).toContainText("Not reported");
+  await expect(details).not.toContainText("Refresh failed");
+});
+
+test("later account pages are selectable for reporting and composing", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = { connections: true, pagedAccounts: true };
+  });
+  const offsets = async () =>
+    (await records(page))
+      .filter((r) => r.url.includes("/connections?"))
+      .map(
+        (r) =>
+          new URL(r.url, "http://localhost").searchParams.get("offset") ?? "0"
+      );
+  await page.goto("/analytics");
+  const account = page.getByRole("combobox", { name: "Reporting account" });
+  await expect(account).toContainText("Instagram");
+  await account.click();
+  await page.getByRole("option", { name: "YouTube" }).click();
+  await expect(page.getByText("A channel update")).toBeVisible();
+  expect(await offsets()).toEqual(["0", "100"]);
+  await page.goto("/post");
+  await expect(page.getByRole("heading", { name: "Channels" })).toContainText(
+    "0 of 102"
+  );
+  const channel = page.getByRole("button", {
+    name: "Swaraj Human",
+    exact: true,
+  });
+  await channel.click();
+  await expect(channel).toHaveAttribute("aria-pressed", "true");
+  expect(await offsets()).toEqual(["0", "100"]);
+});
+
+test("delivery receipts expose exact IDs and use report dates without placeholder links", async ({
+  page,
+}, info) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = { connections: true, reportingAccounts: true };
+  });
+  await page.goto("/analytics");
+  const account = page.getByRole("combobox", { name: "Reporting account" });
+  await account.click();
+  await page.getByRole("option", { name: "Instagram" }).click();
+  await expect(page.getByText("Studio tour")).toBeVisible();
+  await expect(page.getByRole("link", { name: noPublicLink })).toHaveCount(0);
+  const toggle = page.getByText("Delivery receipt", { exact: true });
+  await expect(toggle).toHaveCount(1);
+  expect((await toggle.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  const before = (await records(page)).length;
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  const receipt = page.getByRole("region", { name: "Delivery receipt" });
+  await expect(receipt).toContainText("1789");
+  await expect(receipt).toContainText("post_fixture0001");
+  await expect(receipt).toContainText("target_fixture0001");
+  await expect(
+    receipt.getByRole("link", { name: "Open workspace post" })
+  ).toHaveAttribute("href", "/post/post_fixture0001");
+  expect((await records(page)).length).toBe(before);
+  await receipt.scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: "../../.context/insights-receipt-" + info.project.name + ".png",
+  });
+  await account.click();
+  await page.getByRole("option", { name: "YouTube" }).click();
+  await expect(
+    page.getByRole("link", { name: "A channel update" })
+  ).toContainText("Oct 1, 2026");
+  await expect(toggle).toHaveCount(0);
+  await expect(page.getByText("target_fixture0001")).toHaveCount(0);
 });

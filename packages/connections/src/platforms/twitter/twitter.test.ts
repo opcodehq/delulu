@@ -109,7 +109,7 @@ describe("X publishing token lifecycle", () => {
         )
       )
     );
-    xdk.create.mockResolvedValue({ data: { id: "post_1" } });
+    xdk.create.mockResolvedValue({ data: { id: "101" } });
     const update = vi.fn(() => Effect.void);
     const Store = Layer.succeed(ConnectionStore, {
       getSocialProviderWithDecryptedTokens: () =>
@@ -146,7 +146,7 @@ describe("X publishing token lifecycle", () => {
         .pipe(Effect.provide(Store))
     );
 
-    expect(result.platformPostId).toBe("post_1");
+    expect(result.platformPostId).toBe("101");
     expect(update).toHaveBeenCalledWith(
       expect.objectContaining({
         accessToken: "fresh-access",
@@ -158,8 +158,8 @@ describe("X publishing token lifecycle", () => {
 
   it("resumes an interrupted thread from durable segment state", async () => {
     xdk.create
-      .mockResolvedValueOnce({ data: { id: "post_2" } })
-      .mockResolvedValueOnce({ data: { id: "post_3" } });
+      .mockResolvedValueOnce({ data: { id: "102" } })
+      .mockResolvedValueOnce({ data: { id: "103" } });
     const Store = Layer.succeed(ConnectionStore, {
       getSocialProviderWithDecryptedTokens: () =>
         Effect.succeed({
@@ -178,7 +178,7 @@ describe("X publishing token lifecycle", () => {
       twitterPublisher
         .publish({
           socialProviderId: "connection_x",
-          providerState: { publishedSegmentIds: ["post_1"] },
+          providerState: { publishedSegmentIds: ["101"] },
           persistProviderState,
           content: {
             postId: "local_thread_1",
@@ -195,25 +195,32 @@ describe("X publishing token lifecycle", () => {
         .pipe(Effect.provide(Store))
     );
 
-    expect(result.platformPostId).toBe("post_1");
+    expect(result.platformPostId).toBe("101");
     expect(xdk.create).toHaveBeenCalledTimes(2);
     expect(xdk.create).toHaveBeenNthCalledWith(1, {
       text: "Second",
-      reply: { inReplyToTweetId: "post_1" },
+      reply: { inReplyToTweetId: "101" },
     });
     expect(xdk.create).toHaveBeenNthCalledWith(2, {
       text: "Third",
-      reply: { inReplyToTweetId: "post_2" },
+      reply: { inReplyToTweetId: "102" },
     });
     expect(persistProviderState).toHaveBeenLastCalledWith({
-      publishedSegmentIds: ["post_1", "post_2", "post_3"],
+      threadTarget: {
+        platform: "TWITTER",
+        postId: "local_thread_1",
+        connectionId: "connection_x",
+        profileId: "x_user_1",
+        segmentCount: 3,
+      },
+      publishedSegmentIds: ["101", "102", "103"],
     });
   });
 });
 
 describe("X publishing formats", () => {
   it("does not retry when a created thread segment cannot be persisted", async () => {
-    xdk.create.mockResolvedValue({ data: { id: "post-created" } });
+    xdk.create.mockResolvedValue({ data: { id: "104" } });
 
     await expect(
       Effect.runPromise(
@@ -222,6 +229,7 @@ describe("X publishing formats", () => {
             socialProviderId: "connection_x",
             persistProviderState: vi
               .fn()
+              .mockResolvedValueOnce(undefined)
               .mockRejectedValue(new Error("database unavailable")),
             content: {
               postId: "local-persist-failure",
@@ -289,7 +297,7 @@ describe("X publishing formats", () => {
     xdk.upload
       .mockResolvedValueOnce({ data: { id: "media-1" } })
       .mockResolvedValueOnce({ data: { id: "media-2" } });
-    xdk.create.mockResolvedValue({ data: { id: "post-1" } });
+    xdk.create.mockResolvedValue({ data: { id: "105" } });
 
     await Effect.runPromise(
       twitterPublisher
@@ -339,7 +347,7 @@ describe("X publishing formats", () => {
     xdk.initializeUpload.mockResolvedValue({ data: { id: "media-video" } });
     xdk.appendUpload.mockResolvedValue({ data: {} });
     xdk.finalizeUpload.mockResolvedValue({ data: {} });
-    xdk.create.mockResolvedValue({ data: { id: "post-video" } });
+    xdk.create.mockResolvedValue({ data: { id: "106" } });
 
     await Effect.runPromise(
       twitterPublisher
@@ -563,10 +571,58 @@ describe("X quotes and Articles", () => {
     articleTitle: "My article",
   };
 
+  const poll = { options: ["Forest", "Sea"], durationMinutes: 30 };
+  it.each([
+    "verified",
+    "subscribers",
+  ] as const)("sends a single poll with %s replies on all segments", async (replyRestriction) => {
+    xdk.create
+      .mockResolvedValueOnce({ data: { id: "101" } })
+      .mockResolvedValueOnce({ data: { id: "102" } });
+    await publish({
+      socialProviderId: "connection_x",
+      content: content({ replyRestriction, poll }, ["Where?", "Thanks"]),
+      persistProviderState: vi.fn().mockResolvedValue(undefined),
+    });
+    expect(xdk.create).toHaveBeenNthCalledWith(1, {
+      text: "Where?",
+      poll,
+      replySettings: replyRestriction,
+    });
+    expect(xdk.create).toHaveBeenNthCalledWith(2, {
+      text: "Thanks",
+      reply: { inReplyToTweetId: "101" },
+      replySettings: replyRestriction,
+    });
+  });
+  it.each([
+    "media",
+    "quote",
+    "article",
+    "duration",
+  ])("rejects a poll with invalid %s before transfer", async (conflict) => {
+    const input = content({
+      replyRestriction: "everyone",
+      poll: conflict === "duration" ? { ...poll, durationMinutes: 3 } : poll,
+      ...(conflict === "article" ? article : {}),
+      ...(conflict === "quote" ? { quoteTweetId: "123" } : {}),
+    });
+    if (conflict === "media") {
+      input.content[0].media.push({
+        mediaType: "IMAGE",
+        url: "https://media.test/p.jpg",
+      });
+    }
+    await expect(
+      publish({ socialProviderId: "connection_x", content: input })
+    ).rejects.toThrow("poll");
+    expect(xdk.create).not.toHaveBeenCalled();
+    expect(xdk.upload).not.toHaveBeenCalled();
+  });
   it("quotes a URL only on the first segment and applies reply restrictions", async () => {
     xdk.create
-      .mockResolvedValueOnce({ data: { id: "first" } })
-      .mockResolvedValueOnce({ data: { id: "second" } });
+      .mockResolvedValueOnce({ data: { id: "101" } })
+      .mockResolvedValueOnce({ data: { id: "102" } });
     await publish({
       socialProviderId: "connection_x",
       content: content(
@@ -585,38 +641,178 @@ describe("X quotes and Articles", () => {
     });
     expect(xdk.create).toHaveBeenNthCalledWith(2, {
       text: "Follow-up",
-      reply: { inReplyToTweetId: "first" },
+      reply: { inReplyToTweetId: "101" },
       replySettings: "mentionedUsers",
     });
   });
 
+  it.each([
+    undefined,
+    "101",
+    "bad/id",
+  ])("leaves the reply unconfirmed after an invalid X receipt %j", async (id) => {
+    let state: Record<string, unknown> = {};
+    const input = content({ replyRestriction: "everyone" }, ["Root", "Reply"]);
+    const run = () =>
+      publish({
+        socialProviderId: "connection_x",
+        content: input,
+        providerState: state,
+        persistProviderState: async (value) => {
+          state = value;
+        },
+      });
+    xdk.create
+      .mockResolvedValueOnce({ data: { id: "101" } })
+      .mockResolvedValueOnce({ data: { id } });
+    await expect(run()).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+    expect(state).toMatchObject({
+      creatingSegment: true,
+      publishedSegmentIds: ["101"],
+    });
+    await expect(run()).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+    expect(xdk.create).toHaveBeenCalledTimes(2);
+  });
+  it.each([
+    { publishedSegmentIds: ["101", "101"] },
+    { publishedSegmentIds: ["bad/id"] },
+    { articleId: "123" },
+    { publishedSegmentIds: null },
+  ])("never sends X posts from invalid progress %j", async (providerState) => {
+    await expect(
+      publish({
+        socialProviderId: "connection_x",
+        content: content({ replyRestriction: "everyone" }, ["First", "Second"]),
+        providerState,
+        persistProviderState: async () => undefined,
+      })
+    ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+    expect(xdk.create).not.toHaveBeenCalled();
+  });
+  it("does not dispatch if the pre-create marker loses its lease", async () => {
+    const input = content({ replyRestriction: "everyone" }, [
+      "First",
+      "Second",
+    ]);
+    await expect(
+      publish({
+        socialProviderId: "connection_x",
+        content: input,
+        persistProviderState: vi
+          .fn()
+          .mockRejectedValue(new Error("lease lost")),
+      })
+    ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+    expect(xdk.create).not.toHaveBeenCalled();
+  });
+  it("rejects settings for another X connection without sending anything", async () => {
+    const input = content({ replyRestriction: "everyone" });
+    input.providerSettings.socialProviderId = "other";
+    await expect(
+      publish({ socialProviderId: "connection_x", content: input })
+    ).rejects.toMatchObject({ code: "PUBLISH_REJECTED" });
+    expect(xdk.create).not.toHaveBeenCalled();
+  });
   it("does not re-quote when resuming a thread", async () => {
-    xdk.create.mockResolvedValue({ data: { id: "second" } });
+    xdk.create.mockResolvedValue({ data: { id: "102" } });
     await publish({
       socialProviderId: "connection_x",
       content: content({ replyRestriction: "following", quoteTweetId: "123" }, [
         "Comment",
         "Follow-up",
       ]),
-      providerState: { publishedSegmentIds: ["first"] },
+      providerState: { publishedSegmentIds: ["101"] },
       persistProviderState: vi.fn().mockResolvedValue(undefined),
     });
     expect(xdk.create).toHaveBeenCalledTimes(1);
     expect(xdk.create).toHaveBeenCalledWith({
       text: "Follow-up",
-      reply: { inReplyToTweetId: "first" },
+      reply: { inReplyToTweetId: "101" },
       replySettings: "following",
     });
+  });
+
+  const draft = {
+    articleId: "300",
+    articleTarget: {
+      postId: "local-article",
+      connectionId: "connection_x",
+      profileId: "x_user_1",
+    },
+  };
+  it.each([
+    { articleId: " " },
+    { articleId: "300", articlePostId: "invalid" },
+    { ...draft, publishingArticle: true },
+    {
+      ...draft,
+      articleTarget: { ...draft.articleTarget, profileId: "foreign" },
+    },
+  ])("rejects unsafe Article progress %j", async (providerState) => {
+    xdk.articlePublish.mockResolvedValue({ data: { postId: "301" } });
+    await expect(
+      publish({
+        socialProviderId: "connection_x",
+        content: content(article),
+        providerState,
+        persistProviderState: vi.fn(),
+      })
+    ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+    expect(xdk.articlePublish).not.toHaveBeenCalled();
+    expect(xdk.articleCreateDraft).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "draft",
+    "publish",
+  ])("stops on mixed Article %s evidence", async (stage) => {
+    const errors = [{ title: "uncertain" }];
+    xdk.articleCreateDraft.mockResolvedValue({
+      data: { id: "300" },
+      errors: stage === "draft" ? errors : [],
+    });
+    xdk.articlePublish.mockResolvedValue({ data: { postId: "301" }, errors });
+    const persist = vi.fn().mockResolvedValue(undefined);
+    await expect(
+      publish({
+        socialProviderId: "connection_x",
+        content: content(article),
+        persistProviderState: persist,
+      })
+    ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+    expect(xdk.articlePublish).toHaveBeenCalledTimes(stage === "draft" ? 0 : 1);
+    if (stage === "publish") {
+      expect(persist).toHaveBeenLastCalledWith({
+        ...draft,
+        publishingArticle: true,
+      });
+    }
+  });
+
+  it("does not dispatch an Article if its publishing marker cannot be saved", async () => {
+    await expect(
+      publish({
+        socialProviderId: "connection_x",
+        content: content(article),
+        providerState: draft,
+        persistProviderState: vi.fn().mockRejectedValue(new Error("offline")),
+      })
+    ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+    expect(xdk.articlePublish).not.toHaveBeenCalled();
   });
 
   it("saves Article draft progress before publishing a long body with a cover", async () => {
     mockMedia("image");
     xdk.upload.mockResolvedValue({ data: { id: "cover" } });
-    xdk.articleCreateDraft.mockResolvedValue({ data: { id: "draft" } });
+    xdk.articleCreateDraft.mockResolvedValue({ data: { id: "300" } });
     const persist = vi.fn().mockResolvedValue(undefined);
     xdk.articlePublish.mockImplementation(async () => {
-      expect(persist).toHaveBeenCalledWith({ articleId: "draft" });
-      return { data: { postId: "article-post" } };
+      expect(persist).toHaveBeenNthCalledWith(1, draft);
+      expect(persist).toHaveBeenLastCalledWith({
+        ...draft,
+        publishingArticle: true,
+      });
+      return { data: { postId: "301" } };
     });
     const input = content(article, [
       "Long paragraph ".repeat(40) + "\nSecond paragraph",
@@ -641,29 +837,27 @@ describe("X quotes and Articles", () => {
       },
       coverMedia: { mediaId: "cover", mediaCategory: "tweet_image" },
     });
-    expect(xdk.articlePublish).toHaveBeenCalledWith("draft");
+    expect(xdk.articlePublish).toHaveBeenCalledWith("300");
     expect(xdk.create).not.toHaveBeenCalled();
     expect(persist).toHaveBeenLastCalledWith({
-      articleId: "draft",
-      articlePostId: "article-post",
+      ...draft,
+      articlePostId: "301",
     });
-    expect(result.platformPostId).toBe("article-post");
-    expect(result.platformPostUrl).toBe(
-      "https://x.com/tester/status/article-post"
-    );
+    expect(result.platformPostId).toBe("301");
+    expect(result.platformPostUrl).toBe("https://x.com/tester/status/301");
   });
 
   it("reuses a saved Article draft on retry", async () => {
-    xdk.articlePublish.mockResolvedValue({ data: { postId: "article-post" } });
+    xdk.articlePublish.mockResolvedValue({ data: { postId: "301" } });
     await publish({
       socialProviderId: "connection_x",
       content: content(article),
-      providerState: { articleId: "existing-draft" },
+      providerState: { articleId: "302" },
       persistProviderState: vi.fn().mockResolvedValue(undefined),
     });
     expect(xdk.articleCreateDraft).not.toHaveBeenCalled();
     expect(xdk.articlePublish).toHaveBeenCalledTimes(1);
-    expect(xdk.articlePublish).toHaveBeenCalledWith("existing-draft");
+    expect(xdk.articlePublish).toHaveBeenCalledWith("302");
   });
 
   it.each([
@@ -713,7 +907,7 @@ describe("X quotes and Articles", () => {
   });
 
   it("never publishes after failing to persist a newly created Article draft", async () => {
-    xdk.articleCreateDraft.mockResolvedValue({ data: { id: "draft" } });
+    xdk.articleCreateDraft.mockResolvedValue({ data: { id: "300" } });
     await expect(
       publish({
         socialProviderId: "connection_x",
@@ -731,25 +925,26 @@ describe("X quotes and Articles", () => {
     const result = await publish({
       socialProviderId: "connection_x",
       content: content(article),
-      providerState: { articleId: "draft", articlePostId: "published-post" },
+      providerState: { articleId: "300", articlePostId: "301" },
       persistProviderState: vi.fn().mockResolvedValue(undefined),
     });
-    expect(result.platformPostId).toBe("published-post");
+    expect(result.platformPostId).toBe("301");
     expect(xdk.articleCreateDraft).not.toHaveBeenCalled();
     expect(xdk.articlePublish).not.toHaveBeenCalled();
   });
 
   it("stops automatic retries if a published Article result cannot be saved", async () => {
     xdk.articlePublish.mockResolvedValue({
-      data: { postId: "published-post" },
+      data: { postId: "301" },
     });
     await expect(
       publish({
         socialProviderId: "connection_x",
         content: content(article),
-        providerState: { articleId: "draft" },
+        providerState: { articleId: "300" },
         persistProviderState: vi
           .fn()
+          .mockResolvedValueOnce(undefined)
           .mockRejectedValue(new Error("database unavailable")),
       })
     ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH", retryable: false });
@@ -775,7 +970,7 @@ describe("X quotes and Articles", () => {
       publish({
         socialProviderId: "connection_x",
         content: content(article),
-        providerState: { articleId: "draft" },
+        providerState: { articleId: "300" },
         persistProviderState: vi.fn().mockResolvedValue(undefined),
       })
     ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH", retryable: false });

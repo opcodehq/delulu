@@ -417,6 +417,9 @@ export const makeWixDestination = (
           statusMatches: draft.status === "UNPUBLISHED",
         };
       }
+      if (draft.status !== "UNPUBLISHED") {
+        return yield* unconfirmed();
+      }
     } else if (options.status === "draft") {
       return {
         remoteId: draftId,

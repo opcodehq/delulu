@@ -21,3 +21,13 @@ test("Sign Up Page", async () => {
     })
   ).toBeDefined();
 });
+
+test("the default page also requires a confirmed registration setting", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(null, { status: 503 }))
+  );
+  await expect(Page()).rejects.toMatchObject({
+    digest: expect.stringContaining("/sign-in?registration=disabled"),
+  });
+});

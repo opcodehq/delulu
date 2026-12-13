@@ -16,6 +16,7 @@ import {
   advertisingBase,
   advertisingCalls,
   cleanupEvidence,
+  signal,
   subjects,
 } from "./advertising-fixture";
 
@@ -239,6 +240,144 @@ it("resumes interrupted inspection and recovers an exact completed receipt witho
     ],
     nextCursor: null,
   });
+  expect((await call("ads", remove, "stranger")).status).toBe(403);
+  expect((await call("ads", query)).status).toBe(400);
+  send.mockResolvedValueOnce(Response.json(account)).mockResolvedValueOnce(
+    Response.json({
+      data: [
+        {
+          id: "88",
+          account_id: "42",
+          campaign_id: "22",
+          adset_id: "44",
+          name: "Opening day",
+          status: "ACTIVE",
+          effective_status: "ADSET_PAUSED",
+          creative: {
+            id: "33",
+            account_id: "42",
+            name: "Launch",
+            status: "ACTIVE",
+            object_type: "VIDEO",
+            body: "private",
+          },
+          access_token: "secret",
+        },
+      ],
+    })
+  );
+  const ads = await call("ads", remove);
+  expect(ads.headers.get("cache-control")).toBe("no-store");
+  expect(await ads.json()).toEqual({
+    accountId: "act_42",
+    fetchedAt: expect.any(String),
+    nextCursor: null,
+    ads: [
+      {
+        id: "88",
+        name: "Opening day",
+        campaignId: "22",
+        adSetId: "44",
+        status: "ACTIVE",
+        effectiveStatus: "ADSET_PAUSED",
+        creative: {
+          id: "33",
+          name: "Launch",
+          status: "ACTIVE",
+          objectType: "VIDEO",
+        },
+      },
+    ],
+  });
+  expect((await call("campaigns", remove, "stranger")).status).toBe(403);
+  expect((await call("campaigns", query)).status).toBe(400);
+  send.mockResolvedValueOnce(Response.json(account)).mockResolvedValueOnce(
+    Response.json({
+      data: [
+        {
+          id: "22",
+          account_id: "42",
+          name: "Launch",
+          status: "ACTIVE",
+          effective_status: "WITH_ISSUES",
+          objective: "OUTCOME_SALES",
+          daily_budget: "0",
+          lifetime_budget: "12345678901234567890",
+          buying_type: "AUCTION",
+          access_token: "secret",
+        },
+      ],
+    })
+  );
+  const campaigns = await call("campaigns", remove);
+  expect(campaigns.headers.get("cache-control")).toBe("no-store");
+  expect(await campaigns.json()).toEqual({
+    accountId: "act_42",
+    currency: "USD",
+    fetchedAt: expect.any(String),
+    nextCursor: null,
+    campaigns: [
+      {
+        id: "22",
+        name: "Launch",
+        status: "ACTIVE",
+        effectiveStatus: "WITH_ISSUES",
+        objective: "OUTCOME_SALES",
+        dailyBudgetMinor: "0",
+        lifetimeBudgetMinor: "12345678901234567890",
+        buyingType: "AUCTION",
+        bidStrategy: null,
+      },
+    ],
+  });
+  expect((await call("ad-sets", remove, "stranger")).status).toBe(403);
+  expect((await call("ad-sets", query)).status).toBe(400);
+  send.mockResolvedValueOnce(Response.json(account)).mockResolvedValueOnce(
+    Response.json({
+      data: [
+        {
+          id: "44",
+          campaign_id: "22",
+          account_id: "42",
+          name: "Launch",
+          status: "ACTIVE",
+          effective_status: "CAMPAIGN_PAUSED",
+          daily_budget: "0",
+          lifetime_budget: "12345678901234567890",
+          billing_event: "IMPRESSIONS",
+          optimization_goal: "REACH",
+          targeting: {
+            geo_locations: { countries: ["US"] },
+            publisher_platforms: ["instagram"],
+            custom_audiences: [{ id: "sensitive" }],
+          },
+        },
+      ],
+    })
+  );
+  const sets = await call("ad-sets", remove);
+  expect(sets.headers.get("cache-control")).toBe("no-store");
+  expect(await sets.json()).toEqual({
+    accountId: "act_42",
+    currency: "USD",
+    fetchedAt: expect.any(String),
+    nextCursor: null,
+    adSets: [
+      {
+        id: "44",
+        campaignId: "22",
+        name: "Launch",
+        status: "ACTIVE",
+        effectiveStatus: "CAMPAIGN_PAUSED",
+        dailyBudgetMinor: "0",
+        lifetimeBudgetMinor: "12345678901234567890",
+        billingEvent: "IMPRESSIONS",
+        optimizationGoal: "REACH",
+        countries: ["US"],
+        publisherPlatforms: ["instagram"],
+      },
+    ],
+  });
   expect((await call("creatives", query)).status).toBe(400);
   send.mockResolvedValueOnce(Response.json(account)).mockResolvedValueOnce(
     Response.json({
@@ -280,7 +419,10 @@ it("resumes interrupted inspection and recovers an exact completed receipt witho
     nextCursor: null,
   });
   expect((await call("report", query)).status).toBe(403);
-  expect(send).toHaveBeenCalledTimes(10);
+  expect((await call("campaigns", remove)).status).toBe(403);
+  expect((await call("ad-sets", remove)).status).toBe(403);
+  expect((await call("ads", remove)).status).toBe(403);
+  expect(send).toHaveBeenCalledTimes(16);
 });
 it("keeps uncertain issuance terminal after the claim window closes", async () => {
   const { attempt, state } = await start();
@@ -653,19 +795,7 @@ it("claims a paused revision once, verifies readback and recovers after a lost a
   expect(send).toHaveBeenCalledTimes(noWrites);
   queue(both, viewer);
   expect((await call(submit, createDraft)).status).toBe(403);
-  const readback = {
-    id: "888",
-    account_id: "42",
-    name: draft.name,
-    objective: draft.objective,
-    lifetime_budget: draft.lifetimeBudgetMinor,
-    buying_type: "AUCTION",
-    bid_strategy: "LOWEST_COST_WITHOUT_CAP",
-    status: "PAUSED",
-    effective_status: "PAUSED",
-    special_ad_categories: draft.categories,
-    special_ad_category_country: draft.categoryCountries,
-  };
+  const readback = pausedReadback(draft);
   queue(both, writable, { id: readback.id }, both, writable, {
     ...readback,
     account_id: "900",
@@ -812,4 +942,201 @@ it("claims a paused revision once, verifies readback and recovers after a lost a
       })
     ).status
   ).toBe(200);
+});
+
+function pausedReadback(
+  draft: Awaited<ReturnType<typeof managedAccount>>["draft"]
+) {
+  return {
+    id: "888",
+    account_id: "42",
+    name: draft.name,
+    objective: draft.objective,
+    lifetime_budget: draft.lifetimeBudgetMinor,
+    buying_type: "AUCTION",
+    bid_strategy: "LOWEST_COST_WITHOUT_CAP",
+    status: "PAUSED",
+    effective_status: "PAUSED",
+    special_ad_categories: draft.categories,
+    special_ad_category_country: draft.categoryCountries,
+  };
+}
+
+it("binds temporary budget decisions to a freshly checked paused campaign without changing delivery", async () => {
+  const { send, queue, both, writable, viewer, draft, preview } =
+    await managedAccount();
+  queue(both, writable, { success: true });
+  const { revision } = (await (await call(preview, draft)).json()) as {
+    revision: string;
+  };
+  const { accountId, grantId, currency, lifetimeBudgetMinor } = draft;
+  const key = { revision, accountId, grantId };
+  const readback = { ...pausedReadback(draft), id: "889" };
+  const review = "campaigns/budget/review";
+  const approve = "campaigns/budget/approve";
+  const revoke = "campaigns/budget/revoke";
+  const terms = {
+    ...key,
+    currency,
+    lifetimeBudgetMinor,
+    campaignId: readback.id,
+    approvalId: crypto.randomUUID(),
+  };
+  const request = { ...terms, action: "APPROVE_BUDGET" };
+  const undo = {
+    ...key,
+    approvalId: terms.approvalId,
+    action: "REVOKE_BUDGET",
+  };
+  expect((await call(review, key)).status).toBe(409);
+  queue(both, writable, { id: readback.id }, both, writable, readback);
+  expect(
+    (
+      await call("campaigns/create-paused", {
+        ...key,
+        action: "CREATE_PAUSED",
+        draft,
+      })
+    ).status
+  ).toBe(200);
+  const audit = "campaigns/budget/audit";
+  expect(await (await call(audit, key)).json()).toEqual({
+    ...key,
+    campaignId: readback.id,
+    entries: [],
+    nextCursor: null,
+  });
+  const before = send.mock.calls.length;
+  expect(await (await call(review, key)).json()).toMatchObject({
+    campaignId: readback.id,
+    draft: { lifetimeBudgetMinor },
+    latest: null,
+  });
+  expect((await call(approve, request, "stranger")).status).toBe(403);
+  expect((await call(approve, { ...request, action: "ACTIVATE" })).status).toBe(
+    400
+  );
+  for (const patch of [
+    { campaignId: "999" },
+    { currency: "EUR" },
+    { lifetimeBudgetMinor: "9007199254740992" },
+  ]) {
+    expect((await call(approve, { ...request, ...patch })).status).toBe(409);
+  }
+  expect(send).toHaveBeenCalledTimes(before);
+  queue(both, viewer);
+  expect((await call(approve, request)).status).toBe(403);
+  for (const patch of [
+    { effective_status: "ACTIVE" },
+    { lifetime_budget: "1" },
+  ]) {
+    queue(both, writable, { ...readback, ...patch });
+    expect((await call(approve, request)).status).toBe(409);
+  }
+  queue(both, writable, readback);
+  const approved = await (await call(approve, request)).json();
+  expect(approved).toMatchObject({
+    ...terms,
+    status: "approved",
+    approvedBy: expect.any(String),
+    expiresAt: expect.any(String),
+  });
+  const after = send.mock.calls.length;
+  expect(await (await call(approve, request)).json()).toEqual(approved);
+  expect(
+    (await call(approve, { ...request, approvalId: crypto.randomUUID() }))
+      .status
+  ).toBe(409);
+  expect((await call(revoke, undo, "stranger")).status).toBe(403);
+  const revoked = await (await call(revoke, undo)).json();
+  expect(revoked).toMatchObject({
+    ...terms,
+    status: "revoked",
+    revokedBy: expect.any(String),
+  });
+  expect(await (await call(revoke, undo)).json()).toEqual(revoked);
+  expect(await (await call(approve, request)).json()).toEqual(revoked);
+  expect(send).toHaveBeenCalledTimes(after);
+  queue(both, writable, readback);
+  const next = { ...request, approvalId: crypto.randomUUID() };
+  expect((await call(approve, next)).status).toBe(200);
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE meta_ad_budget_approvals SET approved_at=approved_at-interval '16 minutes',expires_at=expires_at-interval '16 minutes' WHERE workspace_id=${workspaceId} AND approval_id=${next.approvalId}`;
+    }).pipe(Effect.provide(pg))
+  );
+  expect(await (await call(approve, next)).json()).toMatchObject({
+    status: "expired",
+  });
+  expect(await (await call(review, key)).json()).toMatchObject({
+    latest: { status: "expired" },
+  });
+  // Both callers finish their provider checks before either can record a decision.
+  const gate = signal();
+  let checks = 0;
+  send.mockImplementation(async (url) => {
+    switch (new URL(String(url)).pathname) {
+      case "/v25.0/debug_token":
+        return Response.json(both);
+      case "/v25.0/act_42":
+        return Response.json(writable);
+      case "/v25.0/889":
+        if (++checks === 2) {
+          gate.resolve();
+        }
+        await gate.promise;
+        return Response.json(readback);
+      default:
+        throw new Error("Unexpected budget read");
+    }
+  });
+  const race = await Promise.all(
+    [crypto.randomUUID(), crypto.randomUUID()].map((approvalId) =>
+      call(approve, { ...request, approvalId })
+    )
+  );
+  expect(race.map((response) => response.status).sort()).toEqual([200, 409]);
+  const winner = await race.find((response) => response.ok)!.json();
+  expect(await (await call(review, key)).json()).toMatchObject({
+    latest: winner,
+  });
+  expect(await (await call(revoke, undo)).json()).toEqual(revoked);
+  expect(await (await call(review, key)).json()).toMatchObject({
+    latest: winner,
+  });
+  const beforeHistory = send.mock.calls.length;
+  expect((await call(audit, key, "stranger")).status).toBe(403);
+  expect(
+    (await call(audit, { ...key, after: crypto.randomUUID() })).status
+  ).toBe(422);
+  expect((await call(audit, { ...key, limit: 26 })).status).toBe(400);
+  const first = await (await call(audit, { ...key, limit: 2 })).json();
+  expect(first).toEqual({
+    ...key,
+    campaignId: readback.id,
+    entries: [
+      winner,
+      expect.objectContaining({
+        approvalId: next.approvalId,
+        status: "expired",
+      }),
+    ],
+    nextCursor: next.approvalId,
+  });
+  expect(
+    await (await call(audit, { ...key, after: next.approvalId })).json()
+  ).toEqual({
+    ...key,
+    campaignId: readback.id,
+    entries: [revoked],
+    nextCursor: null,
+  });
+  expect(send).toHaveBeenCalledTimes(beforeHistory);
+  for (const [, init] of send.mock.calls.slice(before)) {
+    expect(init?.method ?? "GET").toBe("GET");
+  }
+  expect((await call("disconnect", { accountId, grantId })).status).toBe(200);
+  expect((await call(audit, key)).status).toBe(403);
+  expect((await call(review, key)).status).toBe(403);
 });

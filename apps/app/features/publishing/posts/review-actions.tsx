@@ -1,6 +1,10 @@
 "use client";
 
 import { invalidateWorkspaceResource } from "@delulu/client";
+import {
+  linkedInAudienceLabels,
+  linkedInPollLabels,
+} from "@delulu/core/publishing/linkedin";
 import { Button } from "@delulu/design-system/components/ui/button";
 import {
   Dialog,
@@ -13,6 +17,7 @@ import { Icon } from "@delulu/design-system/providers/icon";
 import { CancelCircleIcon, Tick01Icon } from "@delulu/icons";
 import React from "react";
 import { toast } from "sonner";
+import { tikTokAudienceLabels } from "@/features/publishing/tiktok-audiences";
 import type { PostView } from "@/shared/workspace-views";
 import { useApiClient } from "@/shell/providers/api-client";
 import { useWorkspaceSelection } from "@/shell/providers/workspace";
@@ -21,7 +26,10 @@ import {
   useResourceAtom,
   useResourceRegistry,
 } from "@/shell/state/resources";
-import { BlueskyCardPreview, BlueskyPostLink } from "../bluesky-post-link";
+import { BlueskyPostLink } from "../bluesky-post-link";
+import { LinkCardPreview } from "../link-card";
+import { LinkedInMentions } from "../linkedin-mentions";
+import { LinkedInSource } from "../linkedin-reshare";
 
 interface ReviewActionsProps {
   postId: string;
@@ -239,12 +247,64 @@ function ReviewDestination({
       </div>
     );
   }
+  if (
+    settings.platform === "LINKEDIN" &&
+    settings.values.reshareOf !== undefined
+  ) {
+    return <LinkedInSource urn={settings.values.reshareOf} />;
+  }
+  if (settings.platform === "TIKTOK") {
+    const {
+      privacy,
+      allowComments,
+      allowDuet,
+      allowStitch,
+      isAigc,
+      promotionContent,
+    } = settings.values;
+    const enabled = [
+      allowComments && "Comments",
+      allowDuet && "Duet",
+      allowStitch && "Stitch",
+    ].filter(Boolean);
+    const disclosure = {
+      NONE: "None",
+      SELF: "Your brand",
+      PAID: "Paid partnership",
+      BOTH: "Your brand and paid partnership",
+    }[promotionContent];
+    return (
+      <div className="space-y-1 text-sm">
+        <p>TikTok audience · {tikTokAudienceLabels[privacy]}</p>
+        <p>Interactions · {enabled.join(", ") || "None"}</p>
+        <p>Disclosure · {disclosure}</p>
+        <p>AI-generated label · {isAigc ? "On" : "Off"}</p>
+      </div>
+    );
+  }
+  if (settings.platform === "LINKEDIN" && settings.values.poll) {
+    const { question, options, duration } = settings.values.poll;
+    return (
+      <div className="space-y-1 break-words text-sm">
+        <p className="font-medium">{question}</p>
+        <ol className="list-inside list-decimal">
+          {options.map((choice, index) => (
+            <li key={index + "-" + choice}>{choice}</li>
+          ))}
+        </ol>
+        <p>Poll duration · {linkedInPollLabels[duration]}</p>
+      </div>
+    );
+  }
+  if (settings.platform === "LINKEDIN" && settings.values.card) {
+    return <LinkCardPreview card={settings.values.card} platform="LinkedIn" />;
+  }
   if (settings.platform === "BLUESKY") {
     const { reference, card } = settings.values;
     return (
       <>
         {reference && <BlueskyPostLink value={reference} />}
-        {card && <BlueskyCardPreview card={card} />}
+        {card && <LinkCardPreview card={card} platform="Bluesky" />}
       </>
     );
   }
@@ -289,8 +349,29 @@ function ReviewDialog({
         <div className="max-h-60 space-y-2 overflow-y-auto rounded-md border p-3">
           <p className="font-medium text-sm">Selected publication</p>
           {!selectionChanged &&
-            targets?.map(({ id, settings }) => (
-              <ReviewDestination key={id} settings={settings} />
+            targets?.map(({ id, settings, groupId }) => (
+              <React.Fragment key={id}>
+                {settings.platform === "LINKEDIN" && (
+                  <p className="text-sm">
+                    LinkedIn audience ·{" "}
+                    {linkedInAudienceLabels[settings.values.visibility]}
+                    {settings.values.disableResharing
+                      ? " · Resharing disabled"
+                      : ""}
+                  </p>
+                )}
+                {settings.platform === "LINKEDIN" &&
+                  settings.values.mentions && (
+                    <LinkedInMentions
+                      mentions={settings.values.mentions}
+                      text={
+                        groups?.find((group) => group.id === groupId)
+                          ?.segments[0]?.text ?? ""
+                      }
+                    />
+                  )}
+                <ReviewDestination settings={settings} />
+              </React.Fragment>
             ))}
           {selectionChanged ? (
             <p className="text-destructive text-sm">

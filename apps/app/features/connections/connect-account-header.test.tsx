@@ -22,7 +22,7 @@ vi.mock("@/shell/providers/api-client", () => ({
       connections: {
         connectFarcaster: () => ({}),
         mint: () => ({}),
-        list: () => ({}),
+        all: () => ({}),
       },
     },
   }),

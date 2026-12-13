@@ -14,6 +14,7 @@ const load = (destination = url) =>
   );
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 it("keeps credentials out of URLs and refuses other origins and redirects", async () => {
@@ -214,4 +215,88 @@ it("rejects malformed publication times before loading media insights", async ()
     await Effect.runPromise(Effect.result(recentMetaMedia(connection, 1)))
   ).toMatchObject({ failure: { retryable: false } });
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("keeps available days of a 60 day comparison without reporting partial totals", async () => {
+  vi.useFakeTimers({
+    toFake: ["Date"],
+    now: Date.parse("2026-04-01T12:00:00Z"),
+  });
+  const today = Date.parse("2026-04-01");
+  const ago = (days: number) =>
+    new Date(today - days * 86_400_000).toISOString().slice(0, 10);
+  const request = vi.fn().mockResolvedValueOnce(
+    Response.json({
+      data: [
+        {
+          name: "reach",
+          values: [
+            { end_time: ago(90), value: 8 },
+            { end_time: ago(89), value: 0 },
+            { end_time: ago(60), value: 3 },
+          ],
+        },
+      ],
+    })
+  );
+  vi.stubGlobal("fetch", request);
+  const previous = await Effect.runPromise(
+    instagramPeriod(connection, { since: ago(120), until: ago(60) })
+  );
+  expect(previous.points).toHaveLength(60);
+  expect(previous.points[29]?.reach).toBeNull();
+  expect(previous.points[30]?.reach).toBe(0);
+  expect(previous.points[59]?.reach).toBe(3);
+  expect(previous.totals.reach).toBeNull();
+  expect(previous.missing?.reach).toBe("outside_history");
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request.mock.calls[0]?.[0].searchParams.get("since")).toBe(
+    String(Date.parse(ago(90)) / 1000)
+  );
+});
+
+const original = {
+  id: "1234",
+  timestamp: "2026-01-01T00:00:00Z",
+  media_type: "IMAGE",
+};
+it.each([
+  { media_type: "VIDEO" },
+  { timestamp: "2026-01-02T00:00:00Z" },
+])("rejects conflicting media pages before requesting post statistics %o", async (change) => {
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({
+        data: [original],
+        paging: { next: "next", cursors: { after: "second" } },
+      })
+    )
+    .mockResolvedValueOnce(
+      Response.json({ data: [{ ...original, ...change }] })
+    );
+  vi.stubGlobal("fetch", request);
+  expect(
+    await Effect.runPromise(Effect.result(recentMetaMedia(connection, 2)))
+  ).toMatchObject({ failure: { retryable: false } });
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  -1,
+  1.5,
+  Number.MAX_SAFE_INTEGER + 1,
+])("rejects invalid Instagram counts %s", async (value) => {
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ data: [original] }))
+      .mockResolvedValueOnce(
+        Response.json({ data: [{ name: "views", values: [{ value }] }] })
+      )
+  );
+  expect(
+    await Effect.runPromise(Effect.result(recentMetaMedia(connection, 1)))
+  ).toMatchObject({ failure: { retryable: false } });
 });

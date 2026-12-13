@@ -4,6 +4,10 @@ To quote a public post or add a reply to a thread, select a Bluesky account in t
 
 The approval dialog links to the source of the selected revision. The link opens the live Bluesky post. Delulu records the exact version using the post URI and content identifier. If the source changes or disappears before the first segment is sent, review the source again. A lookup failure never falls back to a standalone post.
 
+## Recovering an interrupted thread
+
+Delulu records each accepted post and uses the first and most recent receipts as the thread root and parent. For a reply to an existing thread, the original external root stays in place. Automatic recovery requires a matching post, connection, Bluesky account and segment count. If a record creation was interrupted, check the account before retrying. A partial receipt from an older worker without these identifiers also requires review after a lease expires. A complete legacy sequence can still confirm delivery for the recorded author.
+
 ## Hashtags and link cards
 
 Write a hashtag at the start of a segment or after whitespace. Delulu marks Unicode tags such as `#café` and `＃猫` using [Bluesky rich text](https://bsky.network/docs/about-bluesky-content/post-richtext/). Numeric-only tags, oversized tags and punctuation stay in the text. A fragment inside a URL stays part of the link.
@@ -50,6 +54,23 @@ const settings = {
 ```
 
 Each object contains a DID-based URI and CID. For a top-level source, the root is the source itself. The publisher checks both references again at delivery. For a reply thread, later segments keep the external root and reply to the last confirmed segment. For a quote thread, only the first segment embeds the quote. It can also carry images or video. These records follow the [Bluesky post reference format](https://bsky.network/docs/about-bluesky-content/posts/).
+
+## Workspace analytics
+
+Choose Bluesky in Analytics or use the same connection ID with `analytics.insights`, the MCP tool `get_insights` or the CLI. The caller needs `stats:read` in the workspace.
+
+```sh
+delulu insights "$CONNECTION_ID" --days 7 --csv bluesky.csv
+```
+
+The report compares completed UTC days with the previous period of equal length. It uses the [public Bluesky AppView](https://docs.bsky.app/docs/api/app-bsky-feed-get-feed) and the [getPosts lookup](https://github.com/bluesky-social/atproto/blob/main/lexicons/app/bsky/feed/getPosts.json) without sending the connection token. It includes only unambiguous deliveries from this workspace and connection. For a thread, it measures the first post.
+
+Each post contributes its lifetime likes, replies, reposts and quotes to the day it was delivered. Older posts have had longer to accumulate interactions. The chart cannot tell you when an interaction occurred. Each period samples up to 25 recent deliveries. The current ranking shows up to ten posts.
+
+- A missing post or counter makes its day's total unavailable. The earliest days through the first omitted delivery are also unavailable if the sample is capped. An incomplete period has no total or percentage comparison.
+- A period with no eligible posts shows no data. In a populated period, days without deliveries have zero interactions on newly delivered posts.
+- Views, reach, new followers and profile views are unavailable. A measured zero stays zero.
+- Reports are fresh for one hour. Changes to the selected deliveries invalidate cached results. A transient provider failure may return a retained report marked stale.
 
 ## Verification limits
 

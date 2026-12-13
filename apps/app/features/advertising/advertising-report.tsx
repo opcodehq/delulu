@@ -2,7 +2,12 @@
 import {
   type GoogleAdInventory,
   type GoogleAdMetrics,
+  type GoogleCampaignInventory,
+  type GoogleDeliveryInventory,
+  type MetaAdInventory,
   type MetaAdReport,
+  type MetaAdSetInventory,
+  type MetaCampaignInventory,
   type MetaCreativeLibrary,
   runEffect,
 } from "@delulu/client";
@@ -17,14 +22,19 @@ import {
   SelectValue,
 } from "@delulu/design-system/components/ui/select";
 import { useState } from "react";
+import { GoogleInventory } from "./google-inventory";
 import type { AdConnection, SavedAccount } from "./linked-accounts";
 
 const labels = {
   account: "Account",
   campaign: "Campaign",
+  campaigns: "Campaign settings",
   adset: "Ad set",
+  adSets: "Ad set settings",
   adGroup: "Ad group",
+  adGroups: "Ad group settings",
   ad: "Ad",
+  ads: "Ad settings",
   creatives: "Creative library",
 } as const;
 function lastWeek(timeZone: string) {
@@ -42,6 +52,139 @@ function lastWeek(timeZone: string) {
   }
 }
 
+const inventoryLabels = {
+  adGroups: {
+    button: "Load ad groups",
+    description:
+      "Current group bids and campaign status. A bid can differ from the price paid per click.",
+  },
+  campaigns: {
+    button: "Load campaigns",
+    description:
+      "Current campaign objectives, delivery status and budgets. Individual ad sets may have their own budgets.",
+  },
+  ads: {
+    button: "Load ads",
+    description:
+      "Current ad settings and the status of the parent ad group or ad set.",
+  },
+  adSets: {
+    button: "Load ad sets",
+    description:
+      "Current delivery settings. Countries and platforms show only part of the targeting rules.",
+  },
+  creatives: {
+    button: "Load creatives",
+    description: "Current creative inventory for this ad account.",
+  },
+};
+
+function AdSettings({ inventory }: { inventory: MetaAdInventory }) {
+  return (
+    <>
+      <p className="text-muted-foreground text-sm">
+        Retrieved {new Date(inventory.fetchedAt).toLocaleString()}
+      </p>
+      {!inventory.ads.length && <p>Meta returned no ads.</p>}
+      {inventory.ads.map((ad) => (
+        <article className="space-y-2 border-t pt-3" key={ad.id}>
+          <h3 className="break-words font-medium">
+            {ad.name || "Ad"} · {ad.id}
+          </h3>
+          <p className="break-words text-sm">
+            Campaign {ad.campaignId} · Ad set {ad.adSetId}
+          </p>
+          <dl className="grid grid-cols-2 gap-3 text-sm">
+            <div>
+              <dt>Configured status</dt>
+              <dd className="break-words font-medium">{ad.status}</dd>
+            </div>
+            <div>
+              <dt>Effective status</dt>
+              <dd className="break-words font-medium">{ad.effectiveStatus}</dd>
+            </div>
+            <div className="col-span-2">
+              <dt>Creative</dt>
+              {ad.creative ? (
+                <dd className="break-words">
+                  <p className="font-medium">
+                    {ad.creative.name || "Creative"} · {ad.creative.id}
+                  </p>
+                  <p>
+                    {ad.creative.objectType ?? "Type unavailable"} ·{" "}
+                    {ad.creative.status ?? "Status unavailable"}
+                  </p>
+                </dd>
+              ) : (
+                <dd>Creative unavailable</dd>
+              )}
+            </div>
+          </dl>
+        </article>
+      ))}
+    </>
+  );
+}
+
+function DeliverySettings({
+  inventory,
+}: {
+  inventory: MetaAdSetInventory | MetaCampaignInventory;
+}) {
+  const items =
+    "campaigns" in inventory ? inventory.campaigns : inventory.adSets;
+  const label = "campaigns" in inventory ? "Campaign" : "Ad set";
+  return (
+    <>
+      <p className="text-muted-foreground text-sm">
+        Budgets in {inventory.currency} minor units · Retrieved{" "}
+        {new Date(inventory.fetchedAt).toLocaleString()}
+      </p>
+      {!items.length && <p>Meta returned no {label.toLowerCase()}s.</p>}
+      {items.map((item) => (
+        <article className="space-y-2 border-t pt-3" key={item.id}>
+          <h3 className="break-words font-medium">
+            {item.name || label} · {item.id}
+          </h3>
+          {"campaignId" in item && (
+            <p className="text-sm">Campaign {item.campaignId}</p>
+          )}
+          <dl className="grid grid-cols-2 gap-3 text-sm">
+            {[
+              ["Configured status", item.status],
+              ["Effective status", item.effectiveStatus],
+              ["Daily budget", item.dailyBudgetMinor],
+              ["Lifetime budget", item.lifetimeBudgetMinor],
+              ...("objective" in item
+                ? [
+                    ["Objective", item.objective],
+                    ["Buying type", item.buyingType],
+                    ["Bid strategy", item.bidStrategy],
+                  ]
+                : [
+                    ["Optimization goal", item.optimizationGoal],
+                    ["Billing event", item.billingEvent],
+                    ["Included countries", item.countries?.join(", ")],
+                    [
+                      "Publisher platforms",
+                      item.publisherPlatforms?.join(", "),
+                    ],
+                  ]),
+            ].map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd className="break-words font-medium tabular-nums">
+                  {value || "Unavailable"}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </article>
+      ))}
+    </>
+  );
+}
+
 export function AdvertisingReport({
   account,
   connection,
@@ -54,27 +197,75 @@ export function AdvertisingReport({
   const [range, setRange] = useState(() => lastWeek(account.timeZone));
   const [level, setLevel] = useState<keyof typeof labels>("account");
   const [result, setResult] = useState<
-    MetaAdReport | MetaCreativeLibrary | GoogleAdMetrics | GoogleAdInventory
+    | MetaAdInventory
+    | MetaCampaignInventory
+    | MetaAdSetInventory
+    | MetaAdReport
+    | MetaCreativeLibrary
+    | GoogleAdMetrics
+    | GoogleCampaignInventory
+    | GoogleDeliveryInventory
+    | GoogleAdInventory
   >();
   const [offset, setOffset] = useState(0);
   const page = result && "rows" in result ? result : undefined;
-  const library = result && !("rows" in result) ? result : undefined;
+  const googleSettings =
+    result &&
+    ("campaigns" in result || "items" in result) &&
+    "account" in result
+      ? result
+      : undefined;
+  const settings =
+    result &&
+    !("account" in result) &&
+    ("adSets" in result || "campaigns" in result)
+      ? result
+      : undefined;
+  const library =
+    result && ("creatives" in result || "assets" in result)
+      ? result
+      : undefined;
   const creatives =
     library && ("assets" in library ? library.assets : library.creatives);
   const currency =
     page && ("account" in page ? page.account.currency : page.currency);
-  const total = page?.rows.length ?? creatives?.length ?? 0;
+  const total =
+    page?.rows.length ??
+    creatives?.length ??
+    (googleSettings
+      ? "campaigns" in googleSettings
+        ? googleSettings.campaigns.length
+        : googleSettings.items.length
+      : 0);
   const pageSize = 25;
-  const excluded = connection.provider === "Meta" ? "adGroup" : "adset";
+  const excluded =
+    connection.provider === "Meta"
+      ? ["adGroup", "adGroups"]
+      : ["adset", "adSets"];
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const inventoryLabel =
+    level === "campaigns" ||
+    level === "adGroups" ||
+    level === "ads" ||
+    level === "adSets" ||
+    level === "creatives"
+      ? inventoryLabels[level]
+      : undefined;
   const valid =
-    level === "creatives" ||
+    !!inventoryLabel ||
     (range.since && range.until && range.since <= range.until);
   function clear() {
     setResult(undefined);
     setOffset(0);
     setFailed(false);
+  }
+  function matchesRange(data: GoogleAdMetrics | MetaAdReport) {
+    return (
+      data.level === level &&
+      data.since === range.since &&
+      data.until === range.until
+    );
   }
   async function load(cursor?: string) {
     if (!valid || busy) {
@@ -88,30 +279,80 @@ export function AdvertisingReport({
         grantId: account.grantId,
         ...(cursor ? { cursor } : {}),
       };
-      if (connection.provider === "Meta" && level !== "adGroup") {
+      if (
+        connection.provider === "Meta" &&
+        level !== "adGroup" &&
+        level !== "adGroups"
+      ) {
         const payload = { ...selection, accountId: account.id };
-        setResult(
-          level === "creatives"
-            ? await runEffect(connection.client.creatives({ params, payload }))
-            : await runEffect(
-                connection.client.report({
-                  params,
-                  payload: { ...payload, level, ...range },
-                })
-              )
-        );
-      } else if (connection.provider === "Google Ads" && level !== "adset") {
+        const request = { params, payload };
+        const data =
+          level === "campaigns"
+            ? await runEffect(connection.client.campaigns(request))
+            : level === "ads"
+              ? await runEffect(connection.client.ads(request))
+              : level === "adSets"
+                ? await runEffect(connection.client.adSets(request))
+                : level === "creatives"
+                  ? await runEffect(connection.client.creatives(request))
+                  : await runEffect(
+                      connection.client.report({
+                        params,
+                        payload: { ...payload, level, ...range },
+                      })
+                    );
+        if (
+          data.accountId !== account.id ||
+          ("currency" in data && data.currency !== account.currency) ||
+          ("rows" in data &&
+            (data.timeZone !== account.timeZone || !matchesRange(data)))
+        ) {
+          setFailed(true);
+          return;
+        }
+        setResult(data);
+      } else if (
+        connection.provider === "Google Ads" &&
+        level !== "adset" &&
+        level !== "adSets"
+      ) {
         const payload = { ...selection, customerId: account.id };
-        setResult(
-          level === "creatives"
-            ? await runEffect(connection.client.assets({ params, payload }))
-            : await runEffect(
-                connection.client.report({
+        const data =
+          level === "ads" || level === "adGroups"
+            ? await runEffect(
+                connection.client.deliverySettings({
                   params,
-                  payload: { ...payload, level, ...range },
+                  payload: { ...payload, kind: level },
                 })
               )
-        );
+            : level === "campaigns"
+              ? await runEffect(
+                  connection.client.campaigns({ params, payload })
+                )
+              : level === "creatives"
+                ? await runEffect(connection.client.assets({ params, payload }))
+                : await runEffect(
+                    connection.client.report({
+                      params,
+                      payload: { ...payload, level, ...range },
+                    })
+                  );
+        const current = data.account;
+        if (
+          current.customerId !== account.id ||
+          current.loginCustomerId !== account.loginCustomerId ||
+          current.currency !== account.currency ||
+          current.timeZone !== account.timeZone ||
+          current.testAccount !== account.testAccount ||
+          ("items" in data && data.kind !== level) ||
+          current.manager ||
+          current.status !== "ENABLED" ||
+          ("rows" in data && !matchesRange(data))
+        ) {
+          setFailed(true);
+          return;
+        }
+        setResult(data);
       }
     } catch {
       setFailed(true);
@@ -127,7 +368,7 @@ export function AdvertisingReport({
       <Select
         disabled={busy}
         onValueChange={(value) => {
-          if (value !== excluded && Object.hasOwn(labels, value)) {
+          if (!excluded.includes(value) && Object.hasOwn(labels, value)) {
             clear();
             setLevel(value as keyof typeof labels);
           }
@@ -139,7 +380,7 @@ export function AdvertisingReport({
         </SelectTrigger>
         <SelectContent>
           {Object.entries(labels)
-            .filter(([key]) => key !== excluded)
+            .filter(([key]) => !excluded.includes(key))
             .map(([key, label]) => (
               <SelectItem key={key} value={key}>
                 {label}
@@ -147,9 +388,11 @@ export function AdvertisingReport({
             ))}
         </SelectContent>
       </Select>
-      {level === "creatives" ? (
+      {inventoryLabel ? (
         <p className="text-muted-foreground text-sm">
-          Current creative inventory for this ad account.
+          {level === "campaigns" && connection.provider === "Google Ads"
+            ? "Current campaign settings. A shared budget can fund several campaigns."
+            : inventoryLabel.description}
         </p>
       ) : (
         <>
@@ -187,18 +430,22 @@ export function AdvertisingReport({
         disabled={!valid || busy}
         onClick={() => load()}
       >
-        {busy
-          ? "Loading…"
-          : level === "creatives"
-            ? "Load creatives"
-            : "Run report"}
+        {busy ? "Loading…" : (inventoryLabel?.button ?? "Run report")}
       </Button>
       {failed && (
         <p role="alert">
-          Couldn’t load the report. Check the dates and refresh the account
-          list.
+          Couldn’t load the report. Refresh the account list and try again.
         </p>
       )}
+      {result && "ads" in result && <AdSettings inventory={result} />}
+      {googleSettings && (
+        <GoogleInventory
+          inventory={googleSettings}
+          offset={offset}
+          pageSize={pageSize}
+        />
+      )}
+      {settings && <DeliverySettings inventory={settings} />}
       {page && (
         <>
           <p className="text-muted-foreground text-sm">

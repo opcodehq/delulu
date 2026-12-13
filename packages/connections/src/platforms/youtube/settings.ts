@@ -15,6 +15,11 @@ export const youtubeSettings: PlatformSettings = {
         { value: "PRIVATE", label: "Private" },
       ],
     },
+    {
+      key: "hasPaidProductPlacement",
+      label: "Paid product placement",
+      type: "boolean",
+    },
     { key: "madeForKids", label: "Made for kids", type: "boolean" },
     {
       key: "containsSyntheticMedia",

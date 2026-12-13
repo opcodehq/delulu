@@ -1,5 +1,6 @@
 import type {
   ApproveGoogleSpend,
+  GoogleAuditRequest,
   GoogleCampaignKey,
   GoogleSpendApproval,
   RevokeGoogleSpend,
@@ -25,23 +26,13 @@ type Decision = Omit<
   revokedAt: Date | null;
 };
 
-const decision = Effect.fnUntraced(function* (
-  input: AdvertisingSession,
-  key: Key,
-  approvalId?: string
-) {
-  const sql = yield* SqlClient.SqlClient;
-  const [row] =
-    yield* sql<Decision>`SELECT revision,approval_id,grant_id,customer_id,campaign_id,budget_id,currency,
+const decisionFields = (
+  sql: SqlClient.SqlClient
+) => sql`SELECT revision,approval_id,grant_id,customer_id,campaign_id,budget_id,currency,
  total_budget_micros::text AS total_budget_micros, used_at,approved_at,approved_by,expires_at,revoked_at,revoked_by,
  CASE WHEN used_at IS NOT NULL THEN 'used' WHEN revoked_at IS NOT NULL THEN 'revoked' WHEN expires_at<=clock_timestamp() THEN 'expired' ELSE 'approved' END AS status
- FROM google_ad_spend_approvals WHERE workspace_id=${input.workspaceId} AND revision=${key.revision}
- AND customer_id=${key.customerId} AND grant_id=${key.grantId}
- ${approvalId ? sql`AND approval_id=${approvalId}` : sql``}
- ORDER BY approved_at DESC,approval_id DESC LIMIT 1`;
-  if (!row) {
-    return null;
-  }
+`;
+function serializeDecision(row: Decision) {
   return {
     ...row,
     usedAt: row.usedAt?.toISOString() ?? null,
@@ -49,6 +40,23 @@ const decision = Effect.fnUntraced(function* (
     expiresAt: row.expiresAt.toISOString(),
     revokedAt: row.revokedAt?.toISOString() ?? null,
   };
+}
+
+const decision = Effect.fnUntraced(function* (
+  input: AdvertisingSession,
+  key: Key,
+  approvalId?: string
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [row] =
+    yield* sql<Decision>`${decisionFields(sql)} FROM google_ad_spend_approvals WHERE workspace_id=${input.workspaceId} AND revision=${key.revision}
+ AND customer_id=${key.customerId} AND grant_id=${key.grantId}
+ ${approvalId ? sql`AND approval_id=${approvalId}` : sql``}
+ ORDER BY approved_at DESC,approval_id DESC LIMIT 1`;
+  if (!row) {
+    return null;
+  }
+  return serializeDecision(row);
 });
 
 const paused = Effect.fnUntraced(function* (
@@ -201,6 +209,81 @@ export const revokeGoogleSpend = Effect.fnUntraced(function* (
         return yield* googleAdsFailure("conflict");
       }
       return receipt;
+    })
+  );
+});
+
+interface ChangeRow {
+  changeId: string;
+  approvalId: string | null;
+  desiredStatus: "ENABLED" | "PAUSED";
+  requestedAt: Date;
+  requestedBy: string;
+  confirmedAt: Date | null;
+  confirmedBy: string | null;
+}
+
+export const auditGoogleSpend = Effect.fnUntraced(function* (
+  input: AdvertisingSession,
+  key: typeof GoogleAuditRequest.Type
+) {
+  const sql = yield* SqlClient.SqlClient;
+  return yield* sql.withTransaction(
+    Effect.gen(function* () {
+      // Hold the same authorization and grant locks as a spend decision.
+      const { record } = yield* loadDelivery(input, key, true);
+      const { campaignId, budgetId } = record;
+      if (!(campaignId && budgetId)) {
+        return yield* googleAdsFailure("conflict");
+      }
+      const campaign = {
+        campaignId,
+        budgetId,
+        revision: key.revision,
+        customerId: key.customerId,
+        grantId: key.grantId,
+      };
+      const { kind, after, limit = 25 } = key;
+      const scope = sql`workspace_id=${input.workspaceId} AND revision=${key.revision}`;
+      const source =
+        kind === "approvals"
+          ? sql`google_ad_spend_approvals WHERE ${scope} AND customer_id=${key.customerId} AND grant_id=${key.grantId}`
+          : sql`google_ad_campaign_changes WHERE ${scope}`;
+      const time = kind === "approvals" ? sql`approved_at` : sql`requested_at`;
+      const id = kind === "approvals" ? sql`approval_id` : sql`change_id`;
+      let boundary = sql``;
+      if (after) {
+        // Preserve PostgreSQL microseconds when two requests share a millisecond.
+        const [anchor] = yield* sql<{
+          stamp: string;
+        }>`SELECT ${time}::text AS stamp FROM ${source} AND ${id}=${after}`;
+        if (!anchor) {
+          return yield* googleAdsFailure("invalid");
+        }
+        boundary = sql`AND (${time},${id}) < (${anchor.stamp}::timestamptz,${after}::uuid)`;
+      }
+      const page = sql`FROM ${source} ${boundary} ORDER BY ${time} DESC,${id} DESC LIMIT ${limit + 1}`;
+      if (kind === "approvals") {
+        const rows = yield* sql<Decision>`${decisionFields(sql)} ${page}`;
+        return {
+          ...campaign,
+          kind,
+          entries: rows.slice(0, limit).map(serializeDecision),
+          nextCursor: rows.length > limit ? rows[limit - 1]!.approvalId : null,
+        } as const;
+      }
+      const rows =
+        yield* sql<ChangeRow>`SELECT change_id,approval_id,desired_status,requested_at,requested_by,confirmed_at,confirmed_by ${page}`;
+      return {
+        ...campaign,
+        kind,
+        entries: rows.slice(0, limit).map((row) => ({
+          ...row,
+          requestedAt: row.requestedAt.toISOString(),
+          confirmedAt: row.confirmedAt?.toISOString() ?? null,
+        })),
+        nextCursor: rows.length > limit ? rows[limit - 1]!.changeId : null,
+      } as const;
     })
   );
 });

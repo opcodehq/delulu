@@ -90,6 +90,32 @@ export function YouTubeSettingsDisplay({ providerId }: { providerId: string }) {
           }
         />
       </div>
+      <div className="space-y-2">
+        <Label htmlFor={`youtube-placement-${providerId}`}>
+          Paid product placement
+        </Label>
+        <Select
+          onValueChange={(value) =>
+            update({
+              hasPaidProductPlacement:
+                value === "unset" ? undefined : value === "true",
+            })
+          }
+          value={String(settings.hasPaidProductPlacement ?? "unset")}
+        >
+          <SelectTrigger
+            className="w-full"
+            id={`youtube-placement-${providerId}`}
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="unset">Unspecified</SelectItem>
+            <SelectItem value="true">Yes</SelectItem>
+            <SelectItem value="false">No</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
       <YouTubeCategory
         category={settings.category}
         onChange={(category) => update({ category })}

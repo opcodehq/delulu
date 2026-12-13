@@ -1,9 +1,69 @@
-import { createClient, type Operations, operations } from "../index.js";
+import {
+	createClient,
+	deliveryReport,
+	getDeliveryTarget,
+	listWorkspaceAccounts,
+	type Operations,
+	operations,
+	uploadMedia,
+} from "../index.js";
 
 const client = createClient({
 	baseUrl: "https://example.test",
 	token: () => "key",
 });
+const selection = {
+	workspaceId: "ws",
+	postId: "p",
+	revisionId: "rev",
+	targetId: "t",
+	signal: new AbortController().signal,
+};
+export const target: Promise<
+	Operations["posts.get"]["output"]["targets"][number]
+> = getDeliveryTarget(client, selection);
+export const report = deliveryReport(client, selection).then(
+	({ metrics, reporting }) => ({
+		post: metrics?.receipt?.postId,
+		stale: reporting?.stale,
+		platform: reporting?.platform,
+	}),
+);
+// @ts-expect-error A target alone cannot select an approved revision.
+getDeliveryTarget(client, { workspaceId: "ws", postId: "p", targetId: "t" });
+
+export const accounts: Promise<
+	Operations["connections.list"]["output"]["data"]
+> = listWorkspaceAccounts(client, {
+	workspaceId: "ws",
+	authorizationId: "attempt",
+	signal: new AbortController().signal,
+});
+export const uploaded: Promise<Operations["media.complete"]["output"][number]> =
+	uploadMedia(client, {
+		workspaceId: "ws",
+		filename: "file.png",
+		file: new Blob(["image"], { type: "image/png" }),
+		storageOrigin: "https://storage.test",
+	});
+
+export const linkedInMention: Operations["posts.create"]["input"]["body"]["targets"][number]["settings"] = {
+ platform:"LINKEDIN",values:{visibility:"PUBLIC",mentions:[{start:0,name:"Jane",urn:"urn:li:person:Jane123"}]},
+};
+
+export const linkedInReshare: Operations["posts.create"]["input"]["body"]["targets"][number]["settings"] = {
+ platform:"LINKEDIN",values:{visibility:"LOGGED_IN",reshareOf:"urn:li:share:42"},
+};
+
+export const linkedInPoll: Operations["posts.create"]["input"]["body"]["targets"][number]["settings"] = {
+ platform:"LINKEDIN",values:{visibility:"PUBLIC",poll:{question:"Which day?",options:["Monday","Tuesday"],duration:"THREE_DAYS"}},
+};
+
+export const linkedInArticle: Operations["posts.create"]["input"]["body"]["targets"][number]["settings"] = {
+ platform:"LINKEDIN",
+ values:{visibility:"CONNECTIONS",card:{uri:"https://example.test/news",title:"Release",description:"Summary"}},
+};
+
 export const posts: Promise<Operations["posts.list"]["output"]> =
 	client.request("posts.list", {
 		params: { workspaceId: "workspace" },

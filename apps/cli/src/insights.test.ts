@@ -4,6 +4,8 @@ import { expect, it } from "vitest";
 import { withCliApi } from "./cli-fixture.js";
 
 it("exports insights for the selected workspace and window without losing nulls", async () => {
+  const path =
+    "/v1/workspaces/ws/analytics/connections/channel/insights?windowDays=1";
   const calls: string[] = [];
   const totals = {
     impressions: 0,
@@ -21,6 +23,10 @@ it("exports insights for the selected workspace and window without losing nulls"
   await withCliApi(
     (request, response) => {
       calls.push(request.url ?? "");
+      if (request.method !== "GET" || request.url !== path) {
+        response.writeHead(404).end();
+        return;
+      }
       response.setHeader("Content-Type", "application/json");
       response.end(
         JSON.stringify({
@@ -44,13 +50,14 @@ it("exports insights for the selected workspace and window without losing nulls"
         })
       );
     },
-    async (invoke, home) => {
+    async (invoke, home, baseUrl) => {
+      expect((await fetch(baseUrl, { method: "HEAD" })).status).toBe(401);
+      expect((await fetch(baseUrl + path)).status).toBe(401);
+      expect(calls).toEqual([]);
       const run = (...args: string[]) =>
         invoke("insights", "channel", "--days", "1", ...args);
       const { stdout } = await run();
-      expect(calls).toEqual([
-        "/v1/workspaces/ws/analytics/connections/channel/insights?windowDays=1",
-      ]);
+      expect(calls).toEqual([path]);
       expect(JSON.parse(stdout)).toMatchObject({
         status: "ok",
         summary: { timeZone: "America/Los_Angeles", stale: true },

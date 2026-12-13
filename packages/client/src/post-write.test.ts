@@ -5,6 +5,7 @@ import {
   applyTwitterPostOptions,
   makeComposerPostWrite,
   makeSimplePostWrite,
+  submissionGroupId,
 } from "./post-write.js";
 
 describe("makeSimplePostWrite", () => {
@@ -259,4 +260,40 @@ it.each([
   expect(() =>
     makeSimplePostWrite({ ...input, scheduledAt: "2027-01-01T00:00:00.000Z" })
   ).toThrow("public");
+});
+
+it("retains the CLI group ID across runtimes and separates workspaces and keys", async () => {
+  const id = await submissionGroupId("workspace_a", "operation");
+  expect(id).toBe("post_group_uh5paqfXCUSq");
+  expect(Schema.is(PostGroupId)(id)).toBe(true);
+  expect(await submissionGroupId("workspace_a", "other")).not.toBe(id);
+  expect(await submissionGroupId("workspace_b", "operation")).not.toBe(id);
+});
+
+describe("TikTok consent", () => {
+  const post = {
+    caption: "Film",
+    connections: [{ id: "creator", platform: "TIKTOK" }],
+  };
+  it.each([
+    undefined,
+    "PUBLIC",
+    "SELF_ONLy",
+  ])("rejects unselected or invalid audience %s", (privacy) => {
+    expect(() => makeSimplePostWrite({ ...post, privacy })).toThrow(
+      "TikTok privacy"
+    );
+  });
+  it("starts with interactions off for an explicitly chosen audience", () => {
+    expect(
+      makeSimplePostWrite({ ...post, privacy: "SELF_ONLY" }).targets[0]
+        ?.settings.values
+    ).toEqual({
+      privacy: "SELF_ONLY",
+      allowComments: false,
+      allowDuet: false,
+      allowStitch: false,
+      promotionContent: "NONE",
+    });
+  });
 });

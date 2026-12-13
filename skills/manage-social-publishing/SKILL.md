@@ -57,6 +57,8 @@ Use `channel destinations` or `list_channel_destinations` to discover existing c
 ## CMS articles
 
 Use `delulu article sites` or `list_cms_connections` to check the destination and its permissions.
+For Shopify, Wix or Webflow setup use `article choices <connection-id>` or `list_cms_destination_choices` with `accounts:write`. For Webflow, repeat with `--collection-id` or `collectionId` to inspect fields.
+With authorization for the exact destination, use `article configure <connection-id> --file destination.json` or `configure_cms_destination` with `connectionId` and `destination`. Select Shopify `blogId` and `authorName`, Wix `memberId`, or Webflow `collectionId` and `bodyField` with optional `summaryField` and `imageField`. Include the lowercase `provider` in the destination. Verify readiness before scheduling.
 Use `article list` or `list_articles` with the returned cursor for older drafts.
 Read `article get <id>` or `get_article` before changing a revision or checking delivery.
 

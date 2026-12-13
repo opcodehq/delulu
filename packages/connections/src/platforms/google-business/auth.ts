@@ -93,11 +93,12 @@ export const googleBusinessAuth: PlatformAuth = {
       if (locations.length === 0) {
         return failure("google_business_no_locations", "007");
       }
-      if (!ctx.tokenCipher) {
+      if (!(ctx.tokenCipher && ctx.state)) {
         throw new Error("Business Profile selection encryption is unavailable");
       }
       const selectionId = await storeGoogleBusinessLocations({
         cipher: ctx.tokenCipher,
+        state: ctx.state,
         userId: ctx.userId,
         temporaryStore: ctx.temporaryStore,
         targets: {
@@ -108,7 +109,7 @@ export const googleBusinessAuth: PlatformAuth = {
         },
       });
       return callbackRedirect(
-        `/google-business-location-select?selection=${encodeURIComponent(selectionId)}&state=${encodeURIComponent(ctx.state ?? "")}`
+        `/google-business-location-select?selection=${encodeURIComponent(selectionId)}&state=${encodeURIComponent(ctx.state)}`
       );
     } catch {
       console.error(`${PROVIDER} callback failed`);
