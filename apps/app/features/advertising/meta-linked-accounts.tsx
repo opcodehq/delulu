@@ -8,6 +8,8 @@ import {
 import { Button } from "@delulu/design-system/components/ui/button";
 import { useState } from "react";
 
+import { MetaReport } from "./meta-report";
+
 type Account = LinkedMetaPage["accounts"][number];
 export function MetaLinkedAccounts({
   client,
@@ -16,6 +18,7 @@ export function MetaLinkedAccounts({
   client: ReturnType<typeof createMetaConsentClient>;
   workspaceId: string;
 }) {
+  const [report, setReport] = useState<string>();
   const [page, setPage] = useState<LinkedMetaPage>();
   const [confirm, setConfirm] = useState<Account>();
   const [busy, setBusy] = useState(false);
@@ -25,6 +28,7 @@ export function MetaLinkedAccounts({
     if (busy) {
       return;
     }
+    setReport(undefined);
     setBusy(true);
     setConfirm(undefined);
     setMessage("");
@@ -42,7 +46,11 @@ export function MetaLinkedAccounts({
             : "The connection changed. Review the current accounts."
         );
       }
-      setPage(await runEffect(client.linked({ params, payload: { after } })));
+      setPage(
+        await runEffect(
+          client.linked({ params, payload: after ? { after } : {} })
+        )
+      );
     } catch {
       setPage(undefined);
       setMessage(
@@ -80,6 +88,28 @@ export function MetaLinkedAccounts({
                     ? "Authorization expired"
                     : "App retired"}
               </p>
+              {item.access === "connected" && !confirm && (
+                <div className="space-y-2">
+                  <Button
+                    aria-expanded={report === item.id}
+                    className="min-h-11"
+                    disabled={busy}
+                    onClick={() =>
+                      setReport(report === item.id ? undefined : item.id)
+                    }
+                    variant="outline"
+                  >
+                    {report === item.id ? "Close report" : "View report"}
+                  </Button>
+                  {report === item.id && (
+                    <MetaReport
+                      account={item}
+                      client={client}
+                      workspaceId={workspaceId}
+                    />
+                  )}
+                </div>
+              )}
               {confirm?.id === item.id ? (
                 <>
                   <p>
@@ -110,7 +140,10 @@ export function MetaLinkedAccounts({
                   aria-label={"Disconnect " + item.name}
                   className="min-h-11"
                   disabled={busy}
-                  onClick={() => setConfirm(item)}
+                  onClick={() => {
+                    setReport(undefined);
+                    setConfirm(item);
+                  }}
                   variant="outline"
                 >
                   Disconnect

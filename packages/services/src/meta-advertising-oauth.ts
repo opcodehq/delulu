@@ -17,6 +17,7 @@ import {
   type MetaAttempt,
   type MetaSession,
   pinnedApp,
+  readMetaCursor,
   requirePhase,
   type Snapshot,
   safeStatus,
@@ -208,10 +209,6 @@ const selectedToken = Effect.fnUntraced(function* (row: Snapshot) {
   return { app, token, subject: value.subject, expiresAt: value.expiresAt };
 });
 
-const cursorSchema = Schema.Struct({
-  key: Schema.String,
-  after: Schema.NonEmptyString,
-});
 export const listMetaAccounts = Effect.fnUntraced(function* (
   input: MetaAttempt,
   cursor?: string
@@ -226,14 +223,7 @@ export const listMetaAccounts = Effect.fnUntraced(function* (
       row.encryptedToken,
     ])
   );
-  let after: string | undefined;
-  if (cursor !== undefined) {
-    const value = yield* unseal(cursor);
-    if (!Schema.is(cursorSchema)(value) || value.key !== key) {
-      return yield* metaError("invalid");
-    }
-    after = value.after;
-  }
+  const after = yield* readMetaCursor(key, cursor);
   const reader = yield* metaAccounts(app, token);
   yield* requirePhase(yield* loadAttempt(input), "selecting", row);
   const { accounts, next } = yield* reader.list(after);
@@ -360,3 +350,5 @@ export {
   disconnectMetaAccount,
   listLinkedMetaAccounts,
 } from "./meta-advertising-grants";
+
+export { metaAdCreatives, metaAdsReport } from "./meta-advertising-reports";

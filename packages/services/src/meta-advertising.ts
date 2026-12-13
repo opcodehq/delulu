@@ -1,4 +1,9 @@
-import { MetaAccountId } from "@delulu/contracts/meta-advertising";
+import {
+  MetaAccountId,
+  MetaCount,
+  type MetaReportRequest,
+  MetaSpend,
+} from "@delulu/contracts/meta-advertising";
 import { Effect, Redacted, Schema } from "effect";
 import { readBoundedJson } from "./bounded-json";
 import { bytesToHex, hmacSha256 } from "./crypto";
@@ -22,17 +27,55 @@ const account = Schema.Struct({
     Schema.isMaxLength(128)
   ),
 });
+const paging = Schema.optional(
+  Schema.Struct({
+    next: Schema.optional(Schema.NonEmptyString),
+    cursors: Schema.optional(Schema.Struct({ after: Schema.optional(opaque) })),
+  })
+);
 const page = Schema.Struct({
   data: Schema.Array(account).check(Schema.isMaxLength(25)),
-  paging: Schema.optional(
-    Schema.Struct({
-      next: Schema.optional(Schema.NonEmptyString),
-      cursors: Schema.optional(
-        Schema.Struct({ after: Schema.optional(opaque) })
-      ),
-    })
-  ),
+  paging,
 });
+const creativePage = Schema.Struct({
+  data: Schema.Array(
+    Schema.Struct({
+      account_id: digits,
+      id: digits,
+      name: Schema.optional(Schema.NullOr(Schema.String)),
+      status: Schema.optional(Schema.NullOr(Schema.String)),
+      object_type: Schema.optional(Schema.NullOr(Schema.String)),
+    })
+  ).check(Schema.isMaxLength(25)),
+  paging,
+});
+const insights = Schema.Struct({
+  data: Schema.Array(
+    Schema.Struct({
+      account_id: digits,
+      account_currency: account.fields.currency,
+      date_start: Schema.String,
+      date_stop: Schema.String,
+      campaign_id: Schema.optional(digits),
+      campaign_name: Schema.optional(Schema.String),
+      adset_id: Schema.optional(digits),
+      adset_name: Schema.optional(Schema.String),
+      ad_id: Schema.optional(digits),
+      ad_name: Schema.optional(Schema.String),
+      spend: Schema.optional(Schema.NullOr(MetaSpend)),
+      impressions: Schema.optional(Schema.NullOr(MetaCount)),
+      clicks: Schema.optional(Schema.NullOr(MetaCount)),
+      attribution_setting: Schema.optional(Schema.NullOr(Schema.String)),
+    })
+  ).check(Schema.isMaxLength(25)),
+  paging,
+});
+const hierarchyFields = {
+  account: [],
+  campaign: ["campaign_id", "campaign_name"],
+  adset: ["campaign_id", "adset_id", "adset_name"],
+  ad: ["campaign_id", "adset_id", "ad_id", "ad_name"],
+};
 const tokenInfo = Schema.Struct({
   data: Schema.Struct({
     app_id: digits,
@@ -166,6 +209,20 @@ function project(value: typeof account.Type) {
   });
 }
 
+export const nextMetaPage = Effect.fnUntraced(function* (
+  value: (typeof page.Type)["paging"],
+  after?: string
+) {
+  if (!value?.next) {
+    return;
+  }
+  const cursor = value.cursors?.after;
+  if (!cursor || cursor === after) {
+    return yield* metaError("invalid");
+  }
+  return cursor;
+});
+
 // Graph pagination URLs may contain credentials. Only the cursor can be
 // carried into the next request, always against the original fixed endpoint.
 export const metaAccounts = Effect.fnUntraced(function* (
@@ -201,17 +258,59 @@ export const metaAccounts = Effect.fnUntraced(function* (
         { limit: "25", ...(after ? { after } : {}) },
         page
       );
-      const next = result.paging?.next
-        ? result.paging.cursors?.after
-        : undefined;
-      if (result.paging?.next && (!next || next === after)) {
-        return yield* metaError("invalid");
-      }
+      const next = yield* nextMetaPage(result.paging, after);
       const accounts = yield* Effect.forEach(result.data, project);
       if (new Set(accounts.map((item) => item.id)).size !== accounts.length) {
         return yield* metaError("invalid");
       }
       return { accounts, next };
+    }),
+    creatives: Effect.fnUntraced(function* (accountId: string, after?: string) {
+      if (!Schema.is(MetaAccountId)(accountId)) {
+        return yield* metaError("invalid");
+      }
+      return yield* read(
+        accountId + "/adcreatives",
+        {
+          fields: "account_id,id,name,status,object_type",
+          limit: "25",
+          ...(after ? { after } : {}),
+        },
+        creativePage
+      );
+    }),
+    insights: Effect.fnUntraced(function* (
+      query: typeof MetaReportRequest.Type,
+      after?: string
+    ) {
+      if (!Schema.is(MetaAccountId)(query.accountId)) {
+        return yield* metaError("invalid");
+      }
+      const fields = [
+        "account_id",
+        "account_currency",
+        "date_start",
+        "date_stop",
+        "spend",
+        "impressions",
+        "clicks",
+        "attribution_setting",
+        ...hierarchyFields[query.level],
+      ];
+      return yield* read(
+        query.accountId + "/insights",
+        {
+          level: query.level,
+          fields: fields.join(","),
+          limit: "25",
+          time_range: JSON.stringify({
+            since: query.since,
+            until: query.until,
+          }),
+          ...(after ? { after } : {}),
+        },
+        insights
+      );
     }),
     verify: Effect.fnUntraced(function* (id: string) {
       if (!Schema.is(MetaAccountId)(id)) {

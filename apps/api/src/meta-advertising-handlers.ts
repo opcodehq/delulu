@@ -16,6 +16,8 @@ import {
   disconnectMetaAccount,
   listLinkedMetaAccounts,
   listMetaAccounts,
+  metaAdCreatives,
+  metaAdsReport,
   metaAdsStatus,
   resumeMetaAds,
   startMetaAds,
@@ -81,6 +83,22 @@ export const MetaConsentHandlers = HttpApiBuilder.group(
   "metaAds",
   (handlers) =>
     handlers
+      .handle(
+        "creatives",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* metaAdCreatives(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
+      .handle(
+        "report",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* metaAdsReport(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
       .handle(
         "linked",
         Effect.fnUntraced(function* ({ params, payload }) {

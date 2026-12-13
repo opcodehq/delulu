@@ -65,6 +65,67 @@ export const MetaDisconnect = Schema.Struct({
   accountId: MetaAccountId,
   grantId: MetaAttemptId,
 });
+export const MetaCreativeRequest = Schema.Struct({
+  ...MetaDisconnect.fields,
+  cursor: Schema.optional(cursor),
+});
+export const MetaCreativePage = Schema.Struct({
+  accountId: MetaAccountId,
+  fetchedAt: Schema.NonEmptyString,
+  creatives: Schema.Array(
+    Schema.Struct({
+      id: Schema.NonEmptyString,
+      name: Schema.NullOr(Schema.String),
+      status: Schema.NullOr(Schema.String),
+      objectType: Schema.NullOr(Schema.String),
+    })
+  ).check(Schema.isMaxLength(25)),
+  nextCursor: Schema.NullOr(cursor),
+});
+const day = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/),
+  Schema.makeFilter(
+    (value) =>
+      Number.isFinite(Date.parse(value)) &&
+      new Date(value).toISOString().slice(0, 10) === value
+  )
+);
+const reportRange = {
+  level: Schema.Literals(["account", "campaign", "adset", "ad"]),
+  since: day,
+  until: day,
+};
+export const MetaReportRequest = Schema.Struct({
+  ...MetaDisconnect.fields,
+  ...reportRange,
+  cursor: Schema.optional(cursor),
+}).check(Schema.makeFilter((value) => value.since <= value.until));
+export const MetaSpend = Schema.String.check(
+  Schema.isPattern(/^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/)
+);
+export const MetaCount = Schema.String.check(
+  Schema.isPattern(/^(?:0|[1-9][0-9]*)$/)
+);
+export const MetaReportPage = Schema.Struct({
+  ...reportRange,
+  accountId: MetaAccountId,
+  currency: Schema.NonEmptyString,
+  timeZone: Schema.NonEmptyString,
+  fetchedAt: Schema.NonEmptyString,
+  rows: Schema.Array(
+    Schema.Struct({
+      id: Schema.NonEmptyString,
+      name: Schema.NullOr(Schema.String),
+      campaignId: Schema.NullOr(Schema.String),
+      adSetId: Schema.NullOr(Schema.String),
+      spend: Schema.NullOr(MetaSpend),
+      impressions: Schema.NullOr(MetaCount),
+      clicks: Schema.NullOr(MetaCount),
+      attributionSetting: Schema.NullOr(Schema.String),
+    })
+  ).check(Schema.isMaxLength(25)),
+  nextCursor: Schema.NullOr(cursor),
+});
 export const MetaLinkedPage = Schema.Struct({
   accounts: Schema.Array(
     Schema.Struct({
@@ -97,6 +158,16 @@ const common = {
 // The browser forwards the callback once. Codes and proofs never enter API URLs.
 export const MetaAdsGroup = HttpApiGroup.make("metaAds")
   .add(
+    HttpApiEndpoint.post("creatives", "/creatives", {
+      ...common,
+      payload: MetaCreativeRequest,
+      success: MetaCreativePage,
+    }),
+    HttpApiEndpoint.post("report", "/report", {
+      ...common,
+      payload: MetaReportRequest,
+      success: MetaReportPage,
+    }),
     HttpApiEndpoint.post("linked", "/linked", {
       ...common,
       payload: Schema.Struct({ after: Schema.optional(MetaAccountId) }),

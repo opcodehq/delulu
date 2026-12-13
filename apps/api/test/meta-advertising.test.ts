@@ -241,6 +241,86 @@ it("resumes interrupted inspection and recovers an exact completed receipt witho
     nextCursor: null,
   });
   const remove = { accountId: "act_42", grantId: page.accounts[0]!.grantId };
+  const query = {
+    ...remove,
+    level: "account",
+    since: "2026-02-01",
+    until: "2026-02-28",
+  };
+  expect((await call("report", query, "stranger")).status).toBe(403);
+  for (const change of [
+    { since: "2026-02-29" },
+    { since: "2026-03-01" },
+    { level: "invalid" },
+    { accountId: "act_42/insights" },
+    { access_token: "untrusted" },
+  ]) {
+    expect((await call("report", { ...query, ...change })).status).toBe(400);
+  }
+  send.mockResolvedValueOnce(Response.json(account)).mockResolvedValueOnce(
+    Response.json({
+      data: [
+        {
+          account_id: "42",
+          account_currency: "USD",
+          date_start: query.since,
+          date_stop: query.until,
+          spend: "0.00",
+          clicks: "0",
+          access_token: "private",
+        },
+      ],
+    })
+  );
+  const report = await call("report", query);
+  expect(report.headers.get("cache-control")).toBe("no-store");
+  expect(await report.json()).toEqual({
+    accountId: "act_42",
+    level: "account",
+    since: query.since,
+    until: query.until,
+    currency: "USD",
+    timeZone: "UTC",
+    fetchedAt: expect.any(String),
+    rows: [
+      {
+        id: "act_42",
+        name: "Test account",
+        campaignId: null,
+        adSetId: null,
+        spend: "0.00",
+        impressions: null,
+        clicks: "0",
+        attributionSetting: null,
+      },
+    ],
+    nextCursor: null,
+  });
+  expect((await call("creatives", query)).status).toBe(400);
+  send.mockResolvedValueOnce(Response.json(account)).mockResolvedValueOnce(
+    Response.json({
+      data: [
+        {
+          id: "33",
+          account_id: "42",
+          name: "Launch",
+          status: "ACTIVE",
+          object_type: "VIDEO",
+          access_token: "private",
+        },
+      ],
+    })
+  );
+  const creatives = await call("creatives", remove);
+  expect(creatives.headers.get("cache-control")).toBe("no-store");
+  expect(await creatives.json()).toEqual({
+    accountId: "act_42",
+    creatives: [
+      { id: "33", name: "Launch", status: "ACTIVE", objectType: "VIDEO" },
+    ],
+    nextCursor: null,
+    fetchedAt: expect.any(String),
+  });
   expect((await call("disconnect", remove, "stranger")).status).toBe(403);
   expect(
     (await call("disconnect", { accountId: remove.accountId })).status
@@ -256,7 +336,8 @@ it("resumes interrupted inspection and recovers an exact completed receipt witho
     accounts: [],
     nextCursor: null,
   });
-  expect(send).toHaveBeenCalledTimes(6);
+  expect((await call("report", query)).status).toBe(403);
+  expect(send).toHaveBeenCalledTimes(10);
 });
 it("keeps uncertain issuance terminal after the claim window closes", async () => {
   const { attempt, state } = await start();

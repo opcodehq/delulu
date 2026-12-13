@@ -269,3 +269,113 @@ test("a lost disconnect response requires a fresh account list without repeating
   await expect(page.getByText("No saved ad accounts.")).toBeVisible();
   expect(removals).toBe(1);
 });
+
+test("reports preserve spend precision, real zeros, missing clicks and the account time zone", async ({
+  page,
+}) => {
+  const grantId = "28a94236-04b1-4109-89bf-ab7bd9656d3f";
+  const saved = {
+    ...account,
+    grantId,
+    access: "connected",
+    expiresAt: "2027-01-01T00:00:00Z",
+    timeZone: "Asia/Kolkata",
+  };
+  const query = {
+    accountId: account.id,
+    grantId,
+    level: "campaign",
+    since: "2026-02-01",
+    until: "2026-02-28",
+  };
+  const requests: unknown[] = [];
+  await page.route(fixtureOrigin + apiPath + "*", async (route) => {
+    const request = route.request();
+    if (request.url().endsWith("/linked")) {
+      return route.fulfill({ json: { accounts: [saved], nextCursor: null } });
+    }
+    if (request.url().endsWith("/creatives")) {
+      expect(request.postDataJSON()).toEqual({
+        accountId: account.id,
+        grantId,
+      });
+      return route.fulfill({
+        json: {
+          accountId: account.id,
+          creatives: [
+            {
+              id: "99",
+              name: "Studio opening",
+              status: "ACTIVE",
+              objectType: "VIDEO",
+            },
+          ],
+          fetchedAt: "2026-03-01T00:00:00Z",
+          nextCursor: null,
+        },
+      });
+    }
+    expect(request.url()).toBe(fixtureOrigin + apiPath + "report");
+    const payload = request.postDataJSON();
+    requests.push(payload);
+    return route.fulfill({
+      json: {
+        accountId: account.id,
+        currency: "USD",
+        timeZone: saved.timeZone,
+        level: "campaign",
+        since: query.since,
+        until: query.until,
+        fetchedAt: "2026-03-01T00:00:00Z",
+        rows: payload.cursor
+          ? []
+          : [
+              {
+                id: "22",
+                name: "Launch",
+                campaignId: "22",
+                adSetId: null,
+                spend: "123456789012345678.90",
+                clicks: null,
+                impressions: "0",
+                attributionSetting: "7d_click",
+              },
+            ],
+        nextCursor: payload.cursor ? null : "opaque",
+      },
+    });
+  });
+  await page.goto("/__meta");
+  await page.getByRole("button", { name: "Review saved accounts" }).click();
+  await page.getByRole("button", { name: "View report" }).click();
+  const report = page.getByRole("region", {
+    name: "Reporting for North Studio",
+  });
+  await expect(
+    report.getByText("Both dates included · Asia/Kolkata")
+  ).toBeVisible();
+  await report.getByLabel("End date").fill("2026-02-28");
+  await report.getByLabel("Start date").fill("2026-03-01");
+  const run = report.getByRole("button", { name: "Run report" });
+  await expect(run).toBeDisabled();
+  await report.getByLabel("Start date").fill("2026-02-01");
+  await report.getByRole("combobox", { name: "Report level" }).click();
+  await page.getByRole("option", { name: "Campaign" }).click();
+  await run.click();
+  await expect(report.getByText("USD 123456789012345678.90")).toBeVisible();
+  await expect(report.getByText("0", { exact: true })).toBeVisible();
+  await expect(report.getByText("Unavailable", { exact: true })).toBeVisible();
+  await expect(report.getByText("7d_click")).toBeVisible();
+  await report.getByRole("button", { name: "Next results" }).click();
+  await expect(
+    report.getByText("Meta returned no rows for these dates.")
+  ).toBeVisible();
+  expect(requests).toEqual([query, { ...query, cursor: "opaque" }]);
+  await report.getByRole("combobox", { name: "Report level" }).click();
+  await page.getByRole("option", { name: "Creative library" }).click();
+  await expect(report.getByLabel("Start date")).toHaveCount(0);
+  await report.getByRole("button", { name: "Load creatives" }).click();
+  await expect(report.getByText("Studio opening · 99")).toBeVisible();
+  await expect(report.getByText("VIDEO · ACTIVE")).toBeVisible();
+  await expect(report.getByText("Spend", { exact: true })).toHaveCount(0);
+});

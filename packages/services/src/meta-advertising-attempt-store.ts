@@ -283,3 +283,21 @@ export const retireMetaCredentials = Effect.fn("MetaAds.retireCredentials")(
     return { attempts, grants: expired.length };
   }
 );
+
+const cursorSchema = Schema.Struct({
+  key: Schema.String,
+  after: Schema.NonEmptyString,
+});
+export const readMetaCursor = Effect.fnUntraced(function* (
+  key: string,
+  cursor?: string
+) {
+  if (cursor === undefined) {
+    return;
+  }
+  const value = yield* unseal(cursor);
+  if (!Schema.is(cursorSchema)(value) || value.key !== key) {
+    return yield* metaError("invalid");
+  }
+  return value.after;
+});
