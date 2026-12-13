@@ -2,10 +2,7 @@ import {
   isLinkedInPage,
   linkedInAudienceIssue,
 } from "@delulu/core/publishing/linkedin";
-import {
-  getValidMediaUrls,
-  type SocialPublishInputType,
-} from "@delulu/core/publishing/post";
+import { getValidMediaUrls } from "@delulu/core/publishing/post";
 import axios from "axios";
 import { Duration, Effect } from "effect";
 import {
@@ -19,6 +16,7 @@ import {
   profileNotFound,
   publishRejected,
 } from "../../errors";
+import { linkedInPostId, recordPublication } from "../../post-receipt";
 import { inspectMedia, readMediaRange } from "../../remote-media";
 import { ConnectionStore } from "../../services/connection-store";
 import { ensureFreshToken } from "../../services/token-service";
@@ -115,7 +113,14 @@ const getProfile = (
     const store = yield* ConnectionStore;
     const profile =
       yield* store.getSocialProviderWithDecryptedTokens(socialProviderId);
-    if (!(profile?.accessToken && profile.profileId)) {
+    if (
+      !(
+        profile?.accessToken &&
+        profile.profileId &&
+        profile._id === socialProviderId &&
+        profile.socialType === "LINKEDIN"
+      )
+    ) {
       return yield* Effect.fail(profileNotFound(PROVIDER));
     }
     return {
@@ -544,8 +549,16 @@ const createAndPublishPost = (
     });
 
     // The new API returns the post ID in the x-restli-id header.
-    const postId = response.headers["x-restli-id"] || response.data?.id;
-    if (typeof postId !== "string" || !postId.trim()) {
+    const postId = linkedInPostId.safeParse(
+      response.headers?.["x-restli-id"]
+    ).data;
+    if (
+      response.status !== 201 ||
+      !postId ||
+      (response.data?.id !== undefined && response.data.id !== postId) ||
+      (response.data?.author !== undefined &&
+        response.data.author !== authorUrn)
+    ) {
       return yield* ambiguousPublish(PROVIDER);
     }
     return { id: postId };
@@ -554,10 +567,17 @@ const createAndPublishPost = (
 // ── Orchestration ─────────────────────────────────────────────────────────────
 
 const publishContent = (
-  content: SocialPublishInputType,
+  ctx: PublishContext,
   profile: LinkedInProfile
 ): Effect.Effect<PostResult, ConnectionError> =>
   Effect.gen(function* () {
+    const { content } = ctx;
+    if (
+      Object.keys(ctx.providerState ?? {}).length ||
+      content.socialProviderId !== profile.id
+    ) {
+      return yield* ambiguousPublish(PROVIDER);
+    }
     const firstContent = content.content[0];
     if (!firstContent) {
       return yield* Effect.fail(
@@ -675,10 +695,17 @@ const publishContent = (
     );
 
     return {
-      platformPostId: postResponse.id,
+      ...(yield* recordPublication(ctx, {
+        platform: "LINKEDIN",
+        postId: content.postId,
+        connectionId: profile.id,
+        profileId: profile.profileId,
+        organization: isOrg,
+        visibility,
+        remoteId: postResponse.id,
+      })),
       postId: content.postId,
       platformId: profile.id,
-      platformPostUrl: `https://www.linkedin.com/feed/update/${postResponse.id}`,
       postedAt: new Date(),
     } satisfies PostResult;
   });
@@ -690,7 +717,7 @@ export const linkedinPublisher: PlatformPublisher = {
       Effect.flatMap((profile) =>
         ensureFreshToken(ctx.socialProviderId).pipe(
           Effect.flatMap((accessToken) =>
-            publishContent(ctx.content, { ...profile, accessToken })
+            publishContent(ctx, { ...profile, accessToken })
           )
         )
       )

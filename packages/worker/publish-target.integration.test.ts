@@ -1232,6 +1232,114 @@ describe("Durable publish outcomes", () => {
   });
 });
 
+async function interruptAcceptedPublish(
+  seeded: Awaited<ReturnType<typeof seed>>
+) {
+  const before = followups.length;
+  let accepted: Awaited<ReturnType<typeof runPublish>> | undefined;
+  const runner = vi.fn<typeof runPublish>(async (type, ctx, store) => {
+    accepted = await runPublish(type, ctx, store);
+    throw new Error("Interrupted after acceptance");
+  });
+  const stopped = await execute(seeded, runner, true).catch((cause: unknown) =>
+    String(cause)
+  );
+  await Effect.runPromise(
+    exhaustPublishTarget(
+      seeded.workspaceId,
+      seeded.targetId,
+      "Attempts exhausted"
+    ).pipe(Effect.provide(workerLayer(seeded.workspaceId, true)))
+  );
+  await execute(seeded, runner, true);
+  const [target] = await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql`SELECT status, platform_post_id, platform_post_url,provider_state FROM post_targets WHERE id=${seeded.targetId}`;
+    }).pipe(Effect.provide(Pg))
+  );
+  return {
+    stopped,
+    accepted,
+    target,
+    attempts: runner.mock.calls.length,
+    completions: followups.length - before,
+  };
+}
+
+it.each([
+  "LINKEDIN",
+  "FARCASTER",
+])("recovers the original %s post after acceptance without another create", async (platform) => {
+  const seeded = await seed("Confirmed");
+  const linkedIn = platform === "LINKEDIN";
+  const fid =
+    Number.parseInt(crypto.randomUUID().replaceAll("-", "").slice(0, 12), 16) +
+    1;
+  const signerUuid = crypto.randomUUID();
+  const profileId = linkedIn ? "urn:li:organization:" + fid : String(fid);
+  const credential = linkedIn
+    ? "private-credential"
+    : JSON.stringify({
+        signerUuid,
+        apiKey: "private-credential",
+      });
+  const token = await Effect.runPromise(
+    makeTokenCipher("integration-key").encrypt(credential)
+  );
+  const settings = {
+    platform,
+    values: linkedIn ? { visibility: "PUBLIC" } : { channelId: "dev" },
+  };
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE connections SET platform=${platform},profile_id=${profileId},access_token=${token.ciphertext},cipher_version='v1',metadata=${JSON.stringify(linkedIn ? { linkedinTargetType: "organization" } : {})}::jsonb WHERE id=${seeded.connectionId}`;
+      yield* sql`UPDATE post_targets SET settings=${JSON.stringify(settings)}::jsonb WHERE id=${seeded.targetId}`;
+    }).pipe(Effect.provide(Pg))
+  );
+  const hash = "0x" + "a".repeat(40);
+  const urn = "urn:li:ugcPost:68447855235931240";
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({
+        signer_uuid: signerUuid,
+        status: "approved",
+        fid,
+      })
+    )
+    .mockResolvedValueOnce(
+      Response.json({ success: true, cast: { hash, author: { fid } } })
+    );
+  vi.stubGlobal("fetch", request);
+  const post = vi.spyOn(axios, "post").mockResolvedValue({
+    status: 201,
+    headers: { "x-restli-id": urn },
+    data: { author: profileId },
+  });
+  try {
+    const result = await interruptAcceptedPublish(seeded);
+    const platformPostId = linkedIn ? urn : hash;
+    const platformPostUrl = linkedIn
+      ? "https://www.linkedin.com/feed/update/" + urn
+      : "https://farcaster.xyz/~/conversations/" + hash;
+    expect(result).toMatchObject({
+      stopped: expect.stringContaining("Interrupted after acceptance"),
+      accepted: { status: "PUBLISHED", result: { platformPostId } },
+      target: { status: "published", platformPostId, platformPostUrl },
+      attempts: 1,
+      completions: 1,
+    });
+    expect(JSON.stringify(result.target)).not.toContain("private-credential");
+    expect(post).toHaveBeenCalledTimes(linkedIn ? 1 : 0);
+    expect(request).toHaveBeenCalledTimes(linkedIn ? 0 : 2);
+  } finally {
+    post.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
 describe("Google Business Profile through the publish pipeline", () => {
   const ACCESS = "ya29.integration-access";
   const offer = {
@@ -1327,6 +1435,30 @@ describe("Google Business Profile through the publish pipeline", () => {
       status: "published",
       platformPostId: `accounts/987/${seeded.location}/localPosts/555`,
     });
+  });
+
+  it("recovers a live offer after acceptance without a second create", async () => {
+    const seeded = await seedLocation();
+    const name = `accounts/987/${seeded.location}/localPosts/555`;
+    const searchUrl = "https://local.google.com/place?lpsid=555";
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ name, state: "LIVE", searchUrl }));
+    vi.stubGlobal("fetch", request);
+    const result = await interruptAcceptedPublish(seeded);
+    expect(result).toMatchObject({
+      stopped: expect.stringContaining("Interrupted after acceptance"),
+      accepted: { status: "PUBLISHED", result: { platformPostId: name } },
+      target: {
+        status: "published",
+        platformPostId: name,
+        platformPostUrl: searchUrl,
+      },
+      attempts: 1,
+      completions: 1,
+    });
+    expect(JSON.stringify(result.target)).not.toContain(ACCESS);
+    expect(request).toHaveBeenCalledOnce();
   });
 
   it("recovers processing offers across worker invocations using only the saved post", async () => {

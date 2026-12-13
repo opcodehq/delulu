@@ -316,3 +316,109 @@ it("uses the Instagram ID when permalink recovery has ended for the same profile
     expect(recover(change)).toBeUndefined();
   }
 });
+
+it("refuses to attribute a confirmed post to another destination or revision target", () => {
+  const cases = [
+    {
+      platform: "LINKEDIN",
+      values: { visibility: "CONNECTIONS" },
+      receipt: {
+        organization: false,
+        visibility: "CONNECTIONS",
+        remoteId: "urn:li:share:6844785523593134080",
+      },
+      changes: [
+        { organization: true },
+        { visibility: "PUBLIC" },
+        { remoteId: "urn:li:person:123" },
+      ],
+    },
+    {
+      platform: "FARCASTER",
+      values: { channelId: "dev" },
+      receipt: { channelId: "dev", remoteId: "0x" + "b".repeat(40) },
+      changes: [
+        { channelId: null },
+        { channelId: "other" },
+        { remoteId: "0x123" },
+      ],
+    },
+    {
+      platform: "GOOGLE_BUSINESS",
+      values: { topicType: "OFFER" },
+      receipt: {
+        topicType: "OFFER",
+        remoteId: "accounts/1/locations/2/localPosts/3",
+        searchUrl: "https://local.google.com/place?lpsid=3",
+      },
+      changes: [
+        { topicType: "EVENT" },
+        { remoteId: "accounts/9/locations/2/localPosts/3" },
+        { remoteId: "accounts/1/locations/9/localPosts/3" },
+        { googleBusinessPolls: 1 },
+      ],
+    },
+  ] as const;
+  for (const { platform, values, receipt, changes } of cases) {
+    const binding = {
+      postId: "post",
+      connectionId: "connection",
+      profileId: platform === "GOOGLE_BUSINESS" ? "locations/2" : "42",
+    };
+    const selected = {
+      ...binding,
+      googleBusinessAccount: "accounts/1",
+      username: "profile",
+    };
+    const settings = { platform, values };
+    const state = { ...binding, ...receipt, platform };
+    const recover = (patch: Record<string, unknown>) =>
+      confirmedPublication(
+        platform,
+        settings,
+        { ...state, ...patch },
+        1,
+        selected
+      );
+    expect(recover({})?.platformPostId).toBe(receipt.remoteId);
+    expect(
+      confirmedPublication(platform, settings, state, 2, selected)
+    ).toBeUndefined();
+    expect(canResumePublish(platform, state, "expired-lease")).toBe(false);
+    for (const change of [
+      ...changes,
+      { connectionId: "another" },
+      { profileId: "another" },
+      { postId: "another" },
+      { platform: "OTHER" },
+      { remoteId: "" },
+    ]) {
+      expect(recover(change)).toBeUndefined();
+    }
+    if (platform === "GOOGLE_BUSINESS") {
+      expect(
+        recover({ searchUrl: "https://local.google.com@other.test/hijack" })
+          ?.platformPostUrl
+      ).toBe("https://business.google.com/");
+      expect(
+        canResumePublish(
+          platform,
+          {
+            ...state,
+            googleBusinessPost: receipt.remoteId,
+            googleBusinessPolls: 1,
+          },
+          "expired-lease"
+        )
+      ).toBe(false);
+    }
+    if (platform === "LINKEDIN") {
+      expect(
+        confirmedPublication(platform, settings, state, 1, {
+          ...selected,
+          linkedinTargetType: "organization",
+        })
+      ).toBeUndefined();
+    }
+  }
+});

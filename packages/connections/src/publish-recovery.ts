@@ -7,7 +7,7 @@ import {
   reelCheckpoint,
   storyCheckpoint,
 } from "./platforms/facebook/checkpoint";
-import { isPendingPost } from "./platforms/google-business/checkpoint";
+import { pendingPost } from "./platforms/google-business/checkpoint";
 import { instagramCheckpoint } from "./platforms/instagram/checkpoint";
 import {
   confirmedPin,
@@ -21,6 +21,7 @@ import {
   canResumeYouTube,
   confirmedYouTubePublication,
 } from "./platforms/youtube/checkpoint";
+import { recoverPublication } from "./post-receipt";
 import type { PublishableSocialType } from "./types";
 
 export function canResumePublish(
@@ -35,7 +36,7 @@ export function canResumePublish(
     return Boolean(reelCheckpoint(state) || storyCheckpoint(state));
   }
   if (platform === "GOOGLE_BUSINESS") {
-    return isPendingPost(state);
+    return Boolean(pendingPost(state));
   }
   if (platform === "BLUESKY") {
     return Boolean(blueskyCheckpoint(state));
@@ -81,6 +82,8 @@ export function confirmedPublication(
     postId?: unknown;
     connectionId?: unknown;
     terminal?: boolean;
+    googleBusinessAccount?: unknown;
+    linkedinTargetType?: unknown;
   }
 ) {
   if (
@@ -116,6 +119,15 @@ export function confirmedPublication(
       return { platformPostId: saved.mediaId, platformPostUrl: "" };
     }
     return;
+  }
+  if (
+    platform === "LINKEDIN" ||
+    platform === "FARCASTER" ||
+    platform === "GOOGLE_BUSINESS"
+  ) {
+    return segmentCount === 1
+      ? recoverPublication(platform, state, settings.values, target)
+      : undefined;
   }
   if (platform === "YOUTUBE") {
     if (
