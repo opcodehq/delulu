@@ -55,6 +55,9 @@ const article = (isPublished: boolean) => ({
   id: "gid://shopify/Article/42",
   title: "Launch notes",
   body: "<p>Body</p>\n",
+  summary: "<p>A &lt;summary&gt;</p>",
+  tags: ["launch", "news"],
+  image: content.featuredImage,
   isPublished,
   handle: "launch-notes",
   blog: { id: "gid://shopify/Blog/7", handle: "news" },
@@ -413,4 +416,31 @@ describe("Shopify article client", () => {
       )
     ).toContain("255");
   });
+});
+
+it("requires the selected Shopify fields and markup even when visible text matches", async () => {
+  const original = article(true);
+  const input = { ...publishInput(), remoteId: original.id };
+  for (const change of [
+    { body: '<p><a href="https://wrong.example">Body</a></p>' },
+    { body: "<p>Bo dy</p>" },
+    { summary: null },
+    { author: { name: "Other" } },
+    { tags: ["news"] },
+    { handle: "other" },
+    { image: { ...original.image, altText: "Other" } },
+    { image: null },
+  ]) {
+    const dest = makeShopifyDestination(
+      fakeCmsHttp({ data: { article: { ...original, ...change } } }).service
+    );
+    expect(
+      (await Effect.runPromise(dest.verify(input))).matches,
+      JSON.stringify(change)
+    ).toBe(false);
+  }
+  const dest = makeShopifyDestination(
+    fakeCmsHttp({ data: { article: original } }).service
+  );
+  expect((await Effect.runPromise(dest.verify(input))).matches).toBe(true);
 });

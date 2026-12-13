@@ -1,8 +1,5 @@
 import type { ShopifyOptions } from "@delulu/core/domain/article";
-import {
-  comparableText,
-  escapeHtml,
-} from "@delulu/core/domain/content-renderer";
+import { escapeHtml } from "@delulu/core/domain/content-renderer";
 import { Effect, Schema } from "effect";
 import {
   type ArticleDestination,
@@ -13,6 +10,7 @@ import {
   providerDetail,
   publicUrl,
 } from "./article-destination";
+import { matchesArticleHtml } from "./article-verification";
 import { type CmsHttp, CmsRequestError } from "./cms-http";
 import { bytesToHex, hmacSha256, timingSafeEqual } from "./crypto";
 
@@ -74,6 +72,22 @@ const Article = Schema.Struct({
   isPublished: Schema.Boolean,
   handle: Schema.String,
   blog: Schema.Struct({ id: Schema.String, handle: Schema.String }),
+});
+const VerificationArticle = Schema.Struct({
+  ...Article.fields,
+  author: Schema.optional(
+    Schema.NullOr(Schema.Struct({ name: Schema.String }))
+  ),
+  summary: Schema.optional(Schema.NullOr(Schema.String)),
+  tags: Schema.optional(Schema.Array(Schema.String)),
+  image: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        url: Schema.String,
+        altText: Schema.NullOr(Schema.String),
+      })
+    )
+  ),
 });
 const MutationPayload = Schema.Struct({
   article: Schema.NullOr(Article),
@@ -501,24 +515,39 @@ export const makeShopifyDestination = (
       shop,
       credential.accessToken,
       "query",
-      `query DeluluArticle($id: ID!) { article(id: $id) { ${ArticleFields} } }`,
+      `query DeluluArticle($id: ID!) { article(id: $id) { ${ArticleFields} summary tags image { url altText } } }`,
       { id: input.remoteId }
     );
     const remote = yield* Schema.decodeUnknownEffect(
-      Schema.Struct({ article: Schema.NullOr(Article) })
+      Schema.Struct({ article: Schema.NullOr(VerificationArticle) })
     )(data).pipe(
       Effect.mapError(() => rejected("Shopify returned an invalid response"))
     );
     if (!remote.article || remote.article.blog.id !== settings.blogId) {
       return { matches: false, remoteUrl: null, remoteLiveId: null };
     }
+    const wanted = articleInput(input.content, options, settings);
+    const item = remote.article;
+    const tags = new Set(item.tags);
     return {
       matches:
-        remote.article.id === input.remoteId &&
-        remote.article.title === input.content.title &&
-        comparableText(remote.article.body) ===
-          comparableText(input.content.html) &&
-        remote.article.isPublished === (options.status === "published"),
+        item.id === input.remoteId &&
+        item.title === wanted.title &&
+        matchesArticleHtml(wanted.body, item.body) &&
+        (wanted.summary === null
+          ? item.summary === null || item.summary === ""
+          : matchesArticleHtml(wanted.summary, item.summary)) &&
+        item.author?.name === wanted.author.name &&
+        (wanted.handle === undefined || wanted.handle === item.handle) &&
+        (wanted.tags === undefined ||
+          (item.tags !== undefined &&
+            tags.size === new Set(wanted.tags).size &&
+            wanted.tags.every((tag) => tags.has(tag)))) &&
+        (!wanted.image ||
+          (item.image?.url === wanted.image.url &&
+            (wanted.image.altText === undefined ||
+              item.image.altText === wanted.image.altText))) &&
+        item.isPublished === wanted.isPublished,
       remoteUrl: articleUrl(input.connection, remote.article),
       remoteLiveId: null,
     };

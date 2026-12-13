@@ -59,6 +59,7 @@ const RemotePost = Schema.Struct({
   link: ContentUrl,
   title: Schema.Struct({ raw: Schema.String }),
   content: Schema.Struct({ raw: Schema.String }),
+  excerpt: Schema.Struct({ raw: Schema.String }),
   status: Schema.String,
 });
 const remoteIdPattern = /^[1-9]\d*$/;
@@ -153,6 +154,7 @@ export const makeWordPressDestination = (
         String(remote.id) === input.remoteId &&
         remote.title.raw === input.content.title &&
         remote.content.raw === input.content.html &&
+        remote.excerpt.raw === (input.content.summary ?? "") &&
         matchesOptions(options, remote),
       remoteUrl: remote.link,
       remoteLiveId: null,

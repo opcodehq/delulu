@@ -30,7 +30,8 @@
     "@delulu/db": "workspace:*",
     "@delulu/payments": "workspace:*",
     "dodopayments": "2.4.3",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "parse5": "7.3.0"
   },
   "devDependencies": {
     "@delulu/typescript-config": "workspace:*",

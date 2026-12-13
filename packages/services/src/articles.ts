@@ -1261,12 +1261,26 @@ export class ArticleService extends Context.Service<
             "The remote post does not match this selected revision and publication status"
           );
         }
-        yield* sql`UPDATE article_publications SET status = 'succeeded', remote_id = ${remoteId}, remote_url = ${remote.remoteUrl}, remote_live_id = COALESCE(remote_live_id, ${remote.remoteLiveId}), error = NULL, updated_at = now() WHERE id = ${publicationId} AND status = 'unknown'`.pipe(
-          Effect.orDie
-        );
-        return (yield* readPublications(workspaceId, id)).find(
-          (item) => item.id === publicationId
-        )!;
+        // Provider reads can overlap. Only the review that still owns the
+        // unknown outcome may confirm its chosen remote identity.
+        const [confirmed] = yield* sql<PublicationRow>`
+          UPDATE article_publications AS p
+          SET status = 'succeeded', remote_id = ${remoteId},
+              remote_url = ${remote.remoteUrl},
+              remote_live_id = COALESCE(p.remote_live_id, ${remote.remoteLiveId}),
+              error = NULL, updated_at = now()
+          FROM article_revisions AS r
+          WHERE p.id = ${publicationId} AND p.workspace_id = ${workspaceId}
+            AND p.article_id = ${id} AND p.status = 'unknown'
+            AND p.revision_id = ${publication.revisionId} AND r.id = p.revision_id
+            AND p.remote_id IS NOT DISTINCT FROM ${publication.remoteId}
+          RETURNING p.*, r.revision_number`.pipe(Effect.orDie);
+        if (!confirmed) {
+          return yield* conflict(
+            "This publication changed during verification. Refresh its history before trying again."
+          );
+        }
+        return publicPublication(confirmed);
       });
       const connections = Effect.fn("ArticleService.connections")(function* (
         auth: AuthContext,

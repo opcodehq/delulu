@@ -1,8 +1,5 @@
 import type { WebflowOptions } from "@delulu/core/domain/article";
-import {
-  comparableText,
-  escapeHtml,
-} from "@delulu/core/domain/content-renderer";
+import { escapeHtml } from "@delulu/core/domain/content-renderer";
 import { Effect, Schema } from "effect";
 import {
   type ArticleDestination,
@@ -13,6 +10,7 @@ import {
   publicUrl,
   slugify,
 } from "./article-destination";
+import { matchesArticleHtml } from "./article-verification";
 import { type CmsHttp, CmsRequestError } from "./cms-http";
 
 const api = "https://api.webflow.com";
@@ -423,13 +421,31 @@ export const makeWebflowDestination = (
         Effect.flatMap((value) => Schema.decodeUnknownEffect(Item)(value)),
         Effect.mapError(invalidResponse)
       );
-    const body = item.fieldData[settings.body];
+    const wanted = fieldData(input.content, options, settings);
+    const remote = item.fieldData;
+    const summary = settings.summary;
+    const image = settings.image ? remote[settings.image] : undefined;
+    const cover = input.content.featuredImage;
     return {
       matches:
         item.id === input.remoteId &&
-        item.fieldData.name === input.content.title &&
-        typeof body === "string" &&
-        comparableText(body) === comparableText(input.content.html) &&
+        remote.name === wanted.name &&
+        remote.slug === wanted.slug &&
+        matchesArticleHtml(input.content.html, remote[settings.body]) &&
+        (!(summary && input.content.summary) ||
+          (summary.type === "RichText"
+            ? matchesArticleHtml(
+                String(wanted[summary.slug]),
+                remote[summary.slug]
+              )
+            : remote[summary.slug] === wanted[summary.slug])) &&
+        (!(settings.image && cover) ||
+          (typeof image === "object" &&
+            image !== null &&
+            "url" in image &&
+            image.url === cover.url &&
+            (cover.altText === undefined ||
+              ("alt" in image && image.alt === cover.altText)))) &&
         matchesState(item, live),
       remoteUrl: itemUrl(input.connection, settings, item, live),
       remoteLiveId: null,

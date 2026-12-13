@@ -56,6 +56,8 @@ const item = (isDraft: boolean, lastPublished: string | null = null) => ({
     name: "Launch Notes: Día 1",
     slug: "launch-notes-dia-1",
     "post-body": '<p id="x">Body</p>',
+    "post-summary": "<p>A &lt;summary&gt;</p>",
+    "main-image": { url: content.featuredImage.url, alt: "Cover" },
   },
 });
 const input = (
@@ -359,4 +361,26 @@ describe("Webflow CMS client", () => {
       `https://api.webflow.com/v2/collections/${collectionId}/items/${itemId}/live`
     );
   });
+});
+
+it("rejects changed mapped Webflow fields and inline media during recovery", async () => {
+  const original = item(true);
+  for (const change of [
+    { "post-body": '<p>Body<img src="https://wrong.example/x"></p>' },
+    { "post-summary": "<p>Other</p>" },
+    { slug: "different" },
+    { "main-image": { url: "https://wrong.example/x", alt: "Cover" } },
+  ]) {
+    const dest = makeWebflowDestination(
+      fakeCmsHttp({
+        ...original,
+        fieldData: { ...original.fieldData, ...change },
+      }).service
+    );
+    expect(
+      (await Effect.runPromise(dest.verify({ ...input(), remoteId: itemId })))
+        .matches,
+      JSON.stringify(change)
+    ).toBe(false);
+  }
 });

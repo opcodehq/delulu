@@ -1716,6 +1716,9 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1
+      parse5:
+        specifier: 7.3.0
+        version: 7.3.0
     devDependencies:
       '@delulu/typescript-config':
         specifier: workspace:*
