@@ -387,6 +387,8 @@ it.each([
     youtubeVideoId: "saved",
   },
   { youtubeBinding: binding },
+  { youtubeThumbnailComplete: true },
+  { youtubeThumbnailError: "lost cover" },
   { youtubeVideoId: "saved", youtubeUploadUrl: session },
 ])("rejects an unrelated or incomplete YouTube checkpoint %j", async (state) => {
   const fetcher = vi.fn().mockRejectedValue(new Error("unexpected request"));
@@ -421,6 +423,70 @@ it.each([
   });
   expect(ctx.persistProviderState).not.toHaveBeenCalled();
   expect(fetcher).toHaveBeenCalledTimes(4);
+});
+
+it("replays only the unfinished thumbnail after the video receipt is durable", async () => {
+  const ctx = context({ youtubeBinding: binding, youtubeUploadUrl: session });
+  const cover = "https://media.test/thumb.jpg";
+  ctx.content.content[0].media[0].thumbnailBucketUrl = cover;
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ access_token: "access" }))
+    .mockResolvedValueOnce(channelResponse())
+    .mockResolvedValueOnce(
+      new Response("v", {
+        status: 206,
+        headers: { "content-range": "bytes 0-0/5" },
+      })
+    )
+    .mockResolvedValueOnce(videoResponse("saved"))
+    .mockResolvedValueOnce(Response.json({ access_token: "access" }))
+    .mockResolvedValueOnce(channelResponse())
+    .mockResolvedValueOnce(
+      new Response("x", {
+        status: 206,
+        headers: {
+          "content-range": "bytes 0-0/3",
+          "content-type": "image/jpeg",
+        },
+      })
+    )
+    .mockResolvedValueOnce(
+      new Response("xyz", {
+        status: 206,
+        headers: { "content-range": "bytes 0-2/3" },
+      })
+    )
+    .mockResolvedValueOnce(Response.json({}))
+    .mockRejectedValue(new Error("unexpected request"));
+  vi.stubGlobal("fetch", fetcher);
+  const snapshots: Record<string, unknown>[] = [];
+  ctx.persistProviderState = async (state) => {
+    snapshots.push(structuredClone(state));
+    if (snapshots.length === 1) {
+      throw new Error("worker interrupted after commit");
+    }
+  };
+  await expect(run(ctx)).rejects.toMatchObject({ code: "NETWORK_ERROR" });
+  expect(snapshots[0]).toEqual({
+    youtubeBinding: binding,
+    youtubeVideoId: "saved",
+    youtubeThumbnailComplete: false,
+  });
+  ctx.providerState = snapshots[0];
+  expect((await run(ctx)).platformPostId).toBe("saved");
+  expect(snapshots[1]).toEqual({
+    ...snapshots[0],
+    youtubeThumbnailComplete: true,
+  });
+  ctx.providerState = snapshots[1];
+  expect((await run(ctx)).platformPostId).toBe("saved");
+  expect(fetcher).toHaveBeenCalledTimes(9);
+  expect(fetcher.mock.calls[3][0]).toBe(session);
+  expect(fetcher.mock.calls[6][0]).toBe(cover);
+  expect(fetcher.mock.calls[8][0]).toBe(
+    "https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=saved"
+  );
 });
 
 it("preserves the original video and skips thumbnail I/O after a channel change", async () => {
@@ -513,5 +579,6 @@ it.each([
   expect(ctx.persistProviderState).toHaveBeenNthCalledWith(2, {
     youtubeVideoId: "confirmed",
     youtubeBinding: binding,
+    youtubeThumbnailComplete: true,
   });
 });

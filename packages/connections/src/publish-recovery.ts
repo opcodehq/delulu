@@ -14,7 +14,10 @@ import {
   tikTokCheckpoint,
   tikTokPublication,
 } from "./platforms/tiktok/checkpoint";
-import { canResumeYouTube } from "./platforms/youtube/checkpoint";
+import {
+  canResumeYouTube,
+  confirmedYouTubePublication,
+} from "./platforms/youtube/checkpoint";
 import type { PublishableSocialType } from "./types";
 
 export function canResumePublish(
@@ -69,7 +72,13 @@ export function confirmedPublication(
   settings: unknown,
   state: Record<string, unknown> | undefined,
   segmentCount: number,
-  account?: { profileId: unknown; username: unknown }
+  target?: {
+    profileId: unknown;
+    username: unknown;
+    postId?: unknown;
+    connectionId?: unknown;
+    terminal?: boolean;
+  }
 ) {
   if (
     !(state && segmentCount && settings) ||
@@ -82,6 +91,25 @@ export function confirmedPublication(
     Array.isArray(settings.values)
   ) {
     return;
+  }
+  if (platform === "YOUTUBE") {
+    if (
+      segmentCount !== 1 ||
+      typeof target?.profileId !== "string" ||
+      typeof target.postId !== "string" ||
+      typeof target.connectionId !== "string"
+    ) {
+      return;
+    }
+    return confirmedYouTubePublication(
+      state,
+      {
+        channelId: target.profileId,
+        postId: target.postId,
+        connectionId: target.connectionId,
+      },
+      target.terminal === true
+    );
   }
   if (platform === "TIKTOK") {
     const checkpoint = tikTokCheckpoint(state);
@@ -99,11 +127,11 @@ export function confirmedPublication(
     return tikTokPublication(
       checkpoint.id,
       checkpoint.postId,
-      account?.username
+      target?.username
     );
   }
   if (platform === "BLUESKY") {
-    const profileId = account?.profileId;
+    const profileId = target?.profileId;
     if (typeof profileId !== "string" || !validDid.test(profileId)) {
       return;
     }

@@ -1586,6 +1586,108 @@ it("publishes a stored Threads audience and first-post options through the durab
   }
 });
 
+it.each([
+  { scenario: "finished", published: true },
+  { scenario: "exhausted", published: true },
+  { scenario: "missing media", published: true },
+  { scenario: "pending thumbnail", published: true, resume: true },
+  { scenario: "disconnected", published: true, resume: true },
+  { scenario: "pending retry exhausted", published: true },
+  { scenario: "wrong channel", published: false },
+  { scenario: "wrong connection", published: false },
+  { scenario: "wrong post", published: false },
+  { scenario: "legacy", published: false },
+  { scenario: "session only", published: false },
+])("reconciles a YouTube video receipt with $scenario", async ({
+  scenario,
+  published,
+  resume,
+}) => {
+  const seeded = await seed("YouTube description", true);
+  const channelId = crypto.randomUUID();
+  const state = {
+    ...(scenario === "legacy"
+      ? {}
+      : {
+          youtubeBinding: {
+            channelId: scenario === "wrong channel" ? "other" : channelId,
+            postId: scenario === "wrong post" ? "other" : seeded.postId,
+            connectionId:
+              scenario === "wrong connection" ? "other" : seeded.connectionId,
+          },
+        }),
+    ...(scenario === "session only"
+      ? { youtubeUploadUrl: "https://www.googleapis.com/upload/session" }
+      : { youtubeVideoId: "video_123" }),
+    ...(scenario === "finished" ? { youtubeThumbnailComplete: true } : {}),
+  };
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE connections SET platform='YOUTUBE', profile_id=${channelId} WHERE id=${seeded.connectionId}`;
+      yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
+      yield* sql`INSERT INTO post_targets
+        (id, post_id, connection_id, group_id, settings, status, attempts, retry_safe, updated_at, provider_state)
+        VALUES (${seeded.targetId}, ${seeded.postId}, ${seeded.connectionId}, ${seeded.groupId},
+          '{"platform":"YOUTUBE","values":{"privacy":"PRIVATE"}}'::jsonb,
+          ${scenario === "pending retry exhausted" ? "pending" : "publishing"}, 1, false, now() - interval '1 hour', ${JSON.stringify(state)}::jsonb)`;
+      if (scenario === "missing media") {
+        yield* sql`UPDATE media SET deleted_at=now() WHERE id=${seeded.thumbnailMediaId}`;
+      }
+    }).pipe(Effect.provide(Pg))
+  );
+  const runner = vi.fn<typeof runPublish>(async (_platform, context) => {
+    expect(context.providerState).toEqual(state);
+    expect(context.content.content[0].media[0].thumbnailBucketUrl).toBeTruthy();
+    if (scenario === "disconnected") {
+      return {
+        status: "FAILED",
+        message: "Disconnected channel",
+        retryable: false,
+      };
+    }
+    return {
+      status: "PUBLISHED",
+      result: {
+        platformPostId: "video_123",
+        platformPostUrl: "https://www.youtube.com/watch?v=video_123",
+        platformId: seeded.connectionId,
+        postId: seeded.postId,
+        postedAt: new Date(),
+      },
+    };
+  });
+  const before = followups.length;
+  if (scenario === "finished" || scenario === "missing media" || resume) {
+    await execute(seeded, runner, true);
+  } else {
+    await Effect.runPromise(
+      exhaustPublishTarget(
+        seeded.workspaceId,
+        seeded.targetId,
+        "Attempts exhausted"
+      ).pipe(Effect.provide(workerLayer(seeded.workspaceId, true)))
+    );
+  }
+  await execute(seeded, runner, true);
+  expect(runner).toHaveBeenCalledTimes(resume ? 1 : 0);
+  const [target] = await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql`SELECT status,attempts,platform_post_id,platform_post_url FROM post_targets WHERE id=${seeded.targetId}`;
+    }).pipe(Effect.provide(Pg))
+  );
+  expect(target).toMatchObject({
+    status: published ? "published" : "failed",
+    attempts: resume ? 2 : 1,
+    platformPostId: published ? "video_123" : null,
+    platformPostUrl: published
+      ? "https://www.youtube.com/watch?v=video_123"
+      : null,
+  });
+  expect(followups.slice(before)).toHaveLength(1);
+});
+
 it("recovers a lost YouTube upload response with one channel, category and video", async () => {
   const seeded = await seed("YouTube description", true);
   const channelId = crypto.randomUUID();
