@@ -1,6 +1,7 @@
 import {
   blueskySignedState,
   type ConnectionClient,
+  type ConnectionError,
   type ConnectionReturnTarget,
   ConnectionStore,
   type ConnectionUpsertInput,
@@ -29,6 +30,7 @@ import {
   withConnectionClient,
   withConnectionReturnTarget,
   withConnectionSuccess,
+  youtubeCategories,
 } from "@delulu/connections";
 import {
   ConflictError,
@@ -436,6 +438,14 @@ export class ConnectionsService extends Context.Service<
       PlatformMediaPage,
       NotFoundError | ConflictError | ProviderUnavailableError
     >;
+    readonly getYouTubeCategories: (input: {
+      readonly workspaceId: WorkspaceId;
+      readonly connectionId: string;
+      readonly regionCode: string;
+    }) => Effect.Effect<
+      readonly { id: string; title: string }[],
+      NotFoundError | ConflictError | ProviderUnavailableError
+    >;
     readonly getTikTokCreatorInfo: (input: {
       readonly workspaceId: WorkspaceId;
       readonly connectionId: string;
@@ -698,12 +708,16 @@ export class ConnectionsService extends Context.Service<
           )) as PlatformMediaPage;
         }
       );
-      const getTikTokCreatorInfo = Effect.fn(
-        "ConnectionsService.getTikTokCreatorInfo"
-      )(function* (input: {
-        readonly workspaceId: WorkspaceId;
-        readonly connectionId: string;
-      }) {
+      const providerFailure = (error: ConnectionError) =>
+        new ProviderUnavailableError({
+          message: error.message,
+          provider: error.provider,
+          retryable: error.retryable,
+        });
+      const settingsAccess = Effect.fnUntraced(function* (
+        input: { workspaceId: WorkspaceId; connectionId: string },
+        platform: "YOUTUBE" | "TIKTOK"
+      ) {
         const rows = yield* sql<{
           platform: string;
           profileId: string;
@@ -717,12 +731,43 @@ export class ConnectionsService extends Context.Service<
             resource: "connection",
           });
         }
-        if (row.platform !== "TIKTOK") {
+        if (row.platform !== platform) {
           return yield* new ConflictError({
-            message: "Creator settings are available for TikTok only",
+            message: "These options are unavailable for this connection",
             resource: "connection",
           });
         }
+        const accessToken = yield* ensureFreshToken(input.connectionId).pipe(
+          Effect.provide(tokenStore),
+          Effect.mapError(providerFailure)
+        );
+        return { accessToken, profileId: row.profileId };
+      });
+      const getYouTubeCategories = Effect.fn(
+        "ConnectionsService.getYouTubeCategories"
+      )(function* (input: {
+        workspaceId: WorkspaceId;
+        connectionId: string;
+        regionCode: string;
+      }) {
+        const { accessToken } = yield* settingsAccess(input, "YOUTUBE");
+        return yield* Effect.tryPromise({
+          try: () => youtubeCategories(accessToken, input.regionCode),
+          catch: (error) =>
+            providerFailure(
+              isConnectionError(error)
+                ? error
+                : networkError("YouTube", "category lookup")
+            ),
+        });
+      });
+      const getTikTokCreatorInfo = Effect.fn(
+        "ConnectionsService.getTikTokCreatorInfo"
+      )(function* (input: {
+        readonly workspaceId: WorkspaceId;
+        readonly connectionId: string;
+      }) {
+        const credentials = yield* settingsAccess(input, "TIKTOK");
         const query = getConnection("TIKTOK").queries?.getCreatorInfo;
         if (!query) {
           return yield* new ConflictError({
@@ -730,29 +775,8 @@ export class ConnectionsService extends Context.Service<
             resource: "connection",
           });
         }
-        const accessToken = yield* ensureFreshToken(input.connectionId).pipe(
-          Effect.provide(tokenStore),
-          Effect.mapError(
-            (error) =>
-              new ProviderUnavailableError({
-                message: error.message,
-                provider: error.provider,
-                retryable: error.retryable,
-              })
-          )
-        );
-        return (yield* query({
-          profileId: row.profileId,
-          accessToken,
-        }).pipe(
-          Effect.mapError(
-            (error) =>
-              new ProviderUnavailableError({
-                message: error.message,
-                provider: error.provider,
-                retryable: error.retryable,
-              })
-          )
+        return (yield* query(credentials).pipe(
+          Effect.mapError(providerFailure)
         )) as TikTokCreatorInfo;
       });
       // Match the signed CLI attempt without returning the state or its signature in account listings.
@@ -1385,6 +1409,7 @@ export class ConnectionsService extends Context.Service<
         list,
         listMedia,
         getTikTokCreatorInfo,
+        getYouTubeCategories,
         remove,
         mint,
         connectFarcaster,

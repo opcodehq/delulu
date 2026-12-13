@@ -88,9 +88,9 @@ const ERROR_MESSAGES = {
       "We could not fetch your YouTube profile information. Please try again.",
   },
   youtube_no_channel: {
-    title: "No YouTube Channel Found",
+    title: "Couldn’t confirm a single YouTube channel",
     description:
-      "You need to create a YouTube channel first. Please visit YouTube.com to create a channel, then try connecting again.",
+      "Reconnect and choose the YouTube channel you want to publish to. If you don’t have a channel, create one on YouTube first.",
   },
   google_business_auth_failed: {
     title: "Google Business Profile Connection Failed",

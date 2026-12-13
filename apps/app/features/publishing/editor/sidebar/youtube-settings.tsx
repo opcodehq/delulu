@@ -13,6 +13,8 @@ import {
 import { Switch } from "@delulu/design-system/components/ui/switch";
 import { useStore } from "@/features/publishing/store";
 
+import { YouTubeCategory } from "./youtube-category";
+
 const VISIBILITY: { value: YouTubeSettings["privacy"]; label: string }[] = [
   { value: "PUBLIC", label: "Public" },
   { value: "UNLISTED", label: "Unlisted" },
@@ -88,6 +90,11 @@ export function YouTubeSettingsDisplay({ providerId }: { providerId: string }) {
           }
         />
       </div>
+      <YouTubeCategory
+        category={settings.category}
+        onChange={(category) => update({ category })}
+        providerId={providerId}
+      />
       {settings.ageRestriction && (
         <p role="alert">
           YouTube cannot apply the saved age restriction through this upload.

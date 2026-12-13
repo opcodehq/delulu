@@ -163,3 +163,29 @@ it.each([
     vi.unstubAllEnvs();
   }
 });
+
+it.each([
+  {
+    items: [
+      { id: "one", snippet: { title: "One" } },
+      { id: "two", snippet: { title: "Two" } },
+    ],
+  },
+  { items: [{ id: "one", snippet: { title: "One" } }], nextPageToken: "more" },
+  {
+    items: [{ id: "one", snippet: { title: "One" } }],
+    pageInfo: { totalResults: 2 },
+  },
+])("rejects ambiguous YouTube channel ownership at consent %j", async (payload) => {
+  const ctx = context();
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ ...token, scope: youtube }))
+      .mockResolvedValueOnce(Response.json(payload))
+  );
+  const result = await youtubeAuth.handleCallback(ctx);
+  expect(ctx.upsert).not.toHaveBeenCalled();
+  expect(result.headers.get("location")).toContain("YOUTUBE_006");
+});

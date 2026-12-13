@@ -44,6 +44,7 @@ export {
   listStoredLinkedInTargets,
 } from "./platforms/linkedin/targets";
 export type { TikTokCreatorInfo } from "./platforms/tiktok/queries";
+export { youtubeCategories } from "./platforms/youtube/categories";
 export {
   connectionRegistry,
   getAllCharacterLimits,

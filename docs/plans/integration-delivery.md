@@ -260,6 +260,14 @@ Run `pnpm --filter @delulu/connections test platforms/facebook/facebook.test.ts`
 
 Local checks cover a 90-day range, overlapping samples, a daylight-saving transition, throttling, reaction totals, conflicting duplicate posts and delivery links. The worker keeps a confirmed receipt when the returned link is missing or unsupported. Compare the same dates against an authorized Page and verify direct links for each format before enabling live reporting.
 
+### YouTube channel checks and categories · local verification
+
+Open the YouTube channel options and enter a two-letter country code to browse [assignable categories](https://developers.google.com/youtube/data/reference/rest/v3/videoCategories). Keep **YouTube default** to omit the category. Changing the country or encountering a lookup error leaves the saved choice intact until the author selects another category or clears it.
+
+API and SDK clients with `accounts:read` can request `GET /v1/workspaces/{workspaceId}/connections/{id}/youtube-categories?regionCode=US`. Save the chosen ID and country together in the target settings, for example `{"platform":"YOUTUBE","values":{"category":{"id":"27","regionCode":"US"},"privacy":"PRIVATE","madeForKids":false}}`. The publisher checks availability when starting a new upload. Resuming the same upload keeps its original metadata.
+
+New checkpoints bind the upload to its post, connection and channel. The publisher verifies the refreshed channel before sending media and checks the channel on the video receipt. The worker regression simulates a lost final response, successful recovery from the same session, a failed thumbnail and a replay. Live checks still require an authorized channel, upload access and verification of the processed video.
+
 ### Threads publishing controls · local verification
 
 Select a Threads account and open its options. The [composer](../../apps/app/features/publishing/editor/sidebar/threads-settings.tsx) and both SDKs use `replyControl` with `everyone`, `following`, `mentioned` or `followers`. The [publisher](../../packages/connections/src/platforms/threads/publish.ts) translates that setting to [Meta’s reply controls](https://developers.facebook.com/documentation/threads/reference/publishing) for every segment, including a resumed carousel. Individual carousel items carry media and alt text only.

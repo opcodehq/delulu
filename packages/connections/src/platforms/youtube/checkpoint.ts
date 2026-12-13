@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 const videoIdPattern = /^[a-zA-Z0-9_-]+$/;
 export const validVideoId = (id: unknown): id is string =>
   typeof id === "string" && videoIdPattern.test(id);
@@ -20,8 +22,32 @@ export function validUploadSession(value: unknown): value is string {
   );
 }
 
-export function canResumeYouTube(state: Record<string, unknown>) {
-  return state.youtubeVideoId === undefined
-    ? validUploadSession(state.youtubeUploadUrl)
-    : validVideoId(state.youtubeVideoId);
+const binding = z.strictObject({
+  postId: z.string().min(1),
+  connectionId: z.string().min(1),
+  channelId: z.string().min(1),
+});
+export type YouTubeBinding = z.infer<typeof binding>;
+
+export function canResumeYouTube(
+  state: Record<string, unknown>,
+  expected?: YouTubeBinding
+) {
+  // Existing uploads predate the binding. They still require a live channel
+  // check before any upload or thumbnail request.
+  if ("youtubeBinding" in state) {
+    const saved = binding.safeParse(state.youtubeBinding).data;
+    if (
+      !saved ||
+      (expected &&
+        (saved.channelId !== expected.channelId ||
+          saved.connectionId !== expected.connectionId ||
+          saved.postId !== expected.postId))
+    ) {
+      return false;
+    }
+  }
+  return "youtubeVideoId" in state
+    ? !("youtubeUploadUrl" in state) && validVideoId(state.youtubeVideoId)
+    : validUploadSession(state.youtubeUploadUrl);
 }

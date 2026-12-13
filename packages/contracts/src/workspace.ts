@@ -4,6 +4,7 @@ import {
   Scope,
   WorkspaceRole,
 } from "@delulu/core";
+import { youtubeRegionPattern } from "@delulu/core/publishing/youtube";
 import { Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api";
 import {
@@ -433,6 +434,19 @@ export const ConnectionsGroup = HttpApiGroup.make("connections")
         after: Schema.optional(Schema.String),
       },
       success: ConnectionMediaPage,
+      error: [...domainErrors, ProviderUnavailableErrorResponse],
+    }),
+    HttpApiEndpoint.get("youtubeCategories", "/:id/youtube-categories", {
+      params: ResourcePath,
+      query: {
+        regionCode: Schema.String.check(Schema.isPattern(youtubeRegionPattern)),
+      },
+      success: Schema.Array(
+        Schema.Struct({
+          id: Schema.NonEmptyString,
+          title: Schema.NonEmptyString,
+        })
+      ),
       error: [...domainErrors, ProviderUnavailableErrorResponse],
     }),
     HttpApiEndpoint.get("tiktokCreatorInfo", "/:id/tiktok-creator-info", {

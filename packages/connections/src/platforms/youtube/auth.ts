@@ -18,6 +18,7 @@ import {
   refreshGoogleAccessToken,
 } from "../google-oauth";
 import { hasOfflineAccess } from "../video-consent";
+import { ownedChannel } from "./channel";
 import { ANALYTICS_SCOPE, SCOPES } from "./constants";
 
 /**
@@ -31,30 +32,6 @@ const WHITESPACE = /\s+/g;
 const ytEnv = () => ({
   callbackUrl: process.env.YOUTUBE_CALLBACK_URL ?? "",
 });
-
-const fetchTimeout = (url: string, init?: RequestInit, timeoutMs = 15_000) => {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  return fetch(url, { ...init, signal: controller.signal }).finally(() =>
-    clearTimeout(timer)
-  );
-};
-
-interface YouTubeChannelResponse {
-  items: Array<{
-    id: string;
-    snippet: {
-      title: string;
-      description: string;
-      customUrl?: string;
-      thumbnails: {
-        default: { url: string };
-        medium: { url: string };
-        high: { url: string };
-      };
-    };
-  }>;
-}
 
 export const youtubeAuth: PlatformAuth = {
   scopes: SCOPES,
@@ -111,29 +88,19 @@ export const youtubeAuth: PlatformAuth = {
         );
       }
 
-      // Get YouTube channel information
-      const channelResponse = await fetchTimeout(
-        "https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true",
-        { headers: { Authorization: `Bearer ${tokenData.access_token}` } }
+      const channel = await ownedChannel(tokenData.access_token, true).catch(
+        () => null
       );
-
-      if (!channelResponse.ok) {
+      if (channel === null) {
         return callbackRedirect(
           "/socials?error=youtube_user_fetch_failed&code=YOUTUBE_005&provider=YOUTUBE"
         );
       }
-
-      const channelData =
-        (await channelResponse.json()) as YouTubeChannelResponse;
-
-      // Check if user has a YouTube channel
-      if (!channelData.items?.[0]?.id?.trim()) {
+      if (!channel?.snippet) {
         return callbackRedirect(
           "/socials?error=youtube_no_channel&code=YOUTUBE_006&provider=YOUTUBE"
         );
       }
-
-      const channel = channelData.items[0];
       // YouTube's `customUrl` already carries a leading "@" (e.g. "@delulu").
       // Store the bare handle so the UI's single "@" prefix doesn't render "@@".
       const channelUsername =
@@ -167,8 +134,7 @@ export const youtubeAuth: PlatformAuth = {
 
       ctx.onConnected?.({ provider: "youtube", username: channelUsername });
       return callbackRedirect("/socials");
-    } catch (err) {
-      console.error("YouTube callback error:", err);
+    } catch {
       return callbackRedirect(
         "/socials?error=internal_error&code=YOUTUBE_500&provider=YOUTUBE"
       );

@@ -897,6 +897,22 @@ const catalog = {
       "200": "json"
     }
   },
+  "connections.youtubeCategories": {
+    "method": "GET",
+    "path": "/v1/workspaces/{workspaceId}/connections/{id}/youtube-categories",
+    "pathParams": [
+      "workspaceId",
+      "id"
+    ],
+    "queryParams": [
+      "regionCode"
+    ],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
   "connections.tiktokCreatorInfo": {
     "method": "GET",
     "path": "/v1/workspaces/{workspaceId}/connections/{id}/tiktok-creator-info",

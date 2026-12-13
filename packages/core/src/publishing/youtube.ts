@@ -33,3 +33,6 @@ export function youtubeContentIssue(
     return "Use non-empty YouTube tags totaling at most 500 characters including separators and quotes.";
   }
 }
+
+export const youtubeRegionPattern = /^[A-Z]{2}$/;
+export const youtubeCategoryIdPattern = /^[1-9][0-9]{0,9}$/;

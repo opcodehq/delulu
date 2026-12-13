@@ -1133,6 +1133,25 @@ export function installFixtures() {
           username: "bakery",
         },
       ]);
+    } else if (
+      config.connections &&
+      url.pathname ===
+        "/v1/workspaces/workspace_a/connections/connection_youtube/youtube-categories"
+    ) {
+      const region = url.searchParams.get("regionCode");
+      if (region === "US") {
+        body = [
+          { id: "27", title: "Education" },
+          { id: "10", title: "Music" },
+        ];
+      } else if (region === "IN") {
+        body = [];
+      } else if (region === "ZZ") {
+        status = 503;
+        body = { message: "Unavailable" };
+      } else {
+        throw new Error("Unexpected YouTube category country");
+      }
     } else if (config.connections && url.pathname.endsWith("/connections")) {
       body = list(
         config.threadsPost
