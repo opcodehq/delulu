@@ -1147,6 +1147,84 @@ describe("Durable publish outcomes", () => {
     }
   });
 
+  it.each([
+    "matched",
+    "foreign post",
+    "foreign connection",
+    "legacy",
+    "in-flight",
+    "conflicting outcome",
+  ])("checks ownership before reclaiming a Bluesky thread (%s)", async (scenario) => {
+    const seeded = await seed(["Root", "Reply"]);
+    const profileId = "did:web:" + crypto.randomUUID() + ".example.test";
+    const root = {
+      uri: "at://" + profileId + "/app.bsky.feed.post/root",
+      cid: "root-cid",
+    };
+    const reply = { uri: root.uri + "2", cid: "reply-cid" };
+    const blueskyTarget = {
+      profileId,
+      postId: scenario === "foreign post" ? "other" : seeded.postId,
+      connectionId:
+        scenario === "foreign connection" ? "other" : seeded.connectionId,
+      segmentCount: 2,
+    };
+    const result = {
+      postId: seeded.postId,
+      platformId: seeded.connectionId,
+      platformPostId: root.uri,
+      platformPostUrl: "https://bsky.app/profile/" + profileId + "/post/root",
+      postedAt: new Date(),
+    };
+    const state = {
+      ...(scenario === "legacy" ? {} : { blueskyTarget }),
+      blueskyReceipts:
+        scenario === "conflicting outcome" ? [root, reply] : [root],
+      ...(scenario === "in-flight" ? { blueskyCreating: true } : {}),
+      ...(scenario === "conflicting outcome"
+        ? {
+            executionOutcome: {
+              status: "PUBLISHED",
+              result: { ...result, platformPostId: reply.uri },
+            },
+          }
+        : {}),
+    };
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE connections SET platform='BLUESKY',profile_id=${profileId} WHERE id=${seeded.connectionId}`;
+        yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
+        yield* sql`INSERT INTO post_targets(id,post_id,connection_id,group_id,settings,status,attempts,retry_safe,updated_at,provider_state)
+ VALUES (${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.groupId},'{"platform":"BLUESKY","values":{}}'::jsonb,'publishing',1,false,now()-interval '1 hour',${JSON.stringify(state)}::jsonb)`;
+      }).pipe(Effect.provide(Pg))
+    );
+    const runner = vi.fn<typeof runPublish>(async (_, context) => {
+      expect(context.providerState).toEqual(state);
+      await context.persistProviderState?.({
+        blueskyTarget,
+        blueskyReceipts: [root, reply],
+      });
+      return { status: "PUBLISHED", result };
+    });
+    await Promise.all([execute(seeded, runner), execute(seeded, runner)]);
+    await execute(seeded, runner);
+    const [row] = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql`SELECT status,attempts,platform_post_id,retry_safe FROM post_targets WHERE id=${seeded.targetId}`;
+      }).pipe(Effect.provide(Pg))
+    );
+    const matched = scenario === "matched";
+    expect(runner).toHaveBeenCalledTimes(matched ? 1 : 0);
+    expect(row).toMatchObject({
+      status: matched ? "published" : "failed",
+      attempts: matched ? 2 : 1,
+      platformPostId: matched ? root.uri : null,
+      retrySafe: false,
+    });
+  });
+
   const blueskyCase = (
     scenario:
       | "expired"
@@ -1387,6 +1465,39 @@ describe("Durable publish outcomes", () => {
       }
     }
     throw new Error("Worker did not wait for the post lock");
+  });
+
+  it.each([
+    "post",
+    "target",
+  ])("defers lease acquisition while a %s writer needs the workspace stats lock", async (resource) => {
+    const seeded = await seed("Contended");
+    const runner = vi
+      .fn<typeof runPublish>()
+      .mockRejectedValue(new Error("Busy target must not publish"));
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            if (resource === "post") {
+              yield* sql`SELECT id FROM posts WHERE id=${seeded.postId} FOR UPDATE`;
+            } else {
+              yield* sql`SELECT id FROM post_targets WHERE id=${seeded.targetId} FOR UPDATE`;
+            }
+            const start = Date.now();
+            const resume = yield* Effect.promise(() => execute(seeded, runner));
+            expect(resume).toBeGreaterThan(start);
+            expect(resume).toBeLessThanOrEqual(Date.now() + 5000);
+            yield* sql`UPDATE post_targets SET provider_state='{}'::jsonb WHERE id=${seeded.targetId}`;
+          })
+        );
+        const [row] =
+          yield* sql`SELECT attempts,status FROM post_targets WHERE id=${seeded.targetId}`;
+        expect(row).toMatchObject({ attempts: 0, status: "pending" });
+      }).pipe(Effect.provide(Pg))
+    );
+    expect(runner).not.toHaveBeenCalled();
   });
 
   it("rechecks provider progress under lock even when attempts have not changed", async () => {

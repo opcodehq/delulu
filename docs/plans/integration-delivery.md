@@ -779,3 +779,9 @@ Six provider regressions and three importer regressions failed before the fix. L
 Before uploading or creating a Pin, the publisher checks the selected section on its board. The lookup follows bookmarks across empty pages, stops on a repeated cursor and shares a 30-second deadline across pages. A removed section cannot silently become a board-only Pin. Confirmed receipts remain recoverable without another section lookup. The legacy importer keeps Pin titles separate from descriptions and stops on malformed explicit destinations.
 
 Local fixtures under `.context/pin-*` cover missing sections, permission loss, rate limits, pagination, mismatched accounts, restored receipts and mixed-platform imports. Live collaborator access and actual Pin placement remain unverified.
+
+### Bluesky receipt ownership and worker concurrency · 2026-12-14
+
+New Bluesky checkpoints include the post, connection, author DID and segment count. Reclaiming an expired job requires a matching partial sequence with no in-flight create. The worker checks a saved execution result against the root receipt. Imports stop on malformed explicit references or language settings. Complete legacy sequences remain readable. Remove legacy handling after older jobs are reconciled.
+
+A competing-worker regression reproduced a deadlock between the workspace stats trigger and the worker’s billing lock. Lease acquisition now skips locked posts and targets and requests a fresh read after one second. It does not increment the target attempt counter while waiting. The local worker suite covers both lock conflicts, concurrent recovery, changed identity and conflicting outcomes. Evidence is in `.context/bs-deadlock-red.log` and `.context/bs-ownership-*`. No deployed database or live Bluesky account was used.

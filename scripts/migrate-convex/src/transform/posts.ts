@@ -93,6 +93,7 @@ const audienceOrDestination = new Map([
   ["YOUTUBE", "YouTube"],
   ["THREADS", "Threads"],
   ["PINTEREST", "Pinterest"],
+  ["BLUESKY", "Bluesky"],
 ]);
 const platformSettingsValue = (
   ctx: TransformContext,

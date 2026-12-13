@@ -1,3 +1,5 @@
+import { z } from "zod";
+import type { ThreadTarget } from "../../thread-checkpoint";
 export interface BlueskyReceipt {
   uri: string;
   cid: string;
@@ -31,26 +33,53 @@ export function isBlueskyReceipt(
   );
 }
 
+const identifier = z.string().regex(/^\S+$/);
+export const blueskyTargetSchema = z.strictObject({
+  postId: identifier,
+  connectionId: identifier,
+  profileId: z.string().regex(validDid),
+  segmentCount: z.number().int().positive(),
+});
+const checkpoint = z.strictObject({
+  blueskyTarget: blueskyTargetSchema.optional(),
+  blueskyReceipts: z
+    .array(z.strictObject({ uri: z.string(), cid: z.string() }))
+    .nonempty(),
+});
+
 export function blueskyCheckpoint(
   state: Record<string, unknown>,
-  did?: string
-): BlueskyReceipt[] | undefined {
-  const receipts = state.blueskyReceipts;
+  target: ThreadTarget
+) {
+  const saved = checkpoint.safeParse(state).data;
   if (
-    state.blueskyCreating !== undefined ||
-    !Array.isArray(receipts) ||
-    !receipts.length
+    !saved ||
+    typeof target.profileId !== "string" ||
+    !validDid.test(target.profileId) ||
+    typeof target.segmentCount !== "number" ||
+    saved.blueskyReceipts.length > target.segmentCount
+  ) {
+    return;
+  }
+  const owner = saved.blueskyTarget;
+  if (
+    "blueskyTarget" in state &&
+    (!owner ||
+      owner.postId !== target.postId ||
+      owner.connectionId !== target.connectionId ||
+      owner.profileId !== target.profileId ||
+      owner.segmentCount !== target.segmentCount)
   ) {
     return;
   }
   const seen = new Set<string>();
-  for (const item of receipts) {
-    if (!isBlueskyReceipt(item, did) || seen.has(item.uri)) {
+  for (const receipt of saved.blueskyReceipts) {
+    if (!isBlueskyReceipt(receipt, target.profileId) || seen.has(receipt.uri)) {
       return;
     }
-    seen.add(item.uri);
+    seen.add(receipt.uri);
   }
-  return receipts;
+  return saved;
 }
 
 export const blueskyPublication = (did: string, root: BlueskyReceipt) => ({

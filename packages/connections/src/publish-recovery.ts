@@ -69,7 +69,12 @@ export function canResumePublish(
     return Boolean(pendingPost(state));
   }
   if (platform === "BLUESKY") {
-    return Boolean(blueskyCheckpoint(state));
+    // Legacy prefixes lack the ownership evidence required for an automatic retry.
+    const saved = target && blueskyCheckpoint(state, target);
+    return Boolean(
+      saved?.blueskyTarget &&
+        saved.blueskyReceipts.length < saved.blueskyTarget.segmentCount
+    );
   }
   if (platform === "INSTAGRAM") {
     return Boolean(instagramCheckpoint(state));
@@ -130,6 +135,20 @@ export function confirmedPublication(
       execution.postId !== target?.postId ||
       execution.platformId !== target?.connectionId ||
       typeof execution.platformPostId !== "string"
+    ) {
+      return;
+    }
+  } else if (
+    execution &&
+    state &&
+    ("blueskyTarget" in state ||
+      "blueskyReceipts" in state ||
+      "blueskyCreating" in state)
+  ) {
+    if (
+      platform !== "BLUESKY" ||
+      execution.postId !== target?.postId ||
+      execution.platformId !== target?.connectionId
     ) {
       return;
     }
@@ -265,10 +284,22 @@ export function confirmedPublication(
     if (typeof profileId !== "string" || !validDid.test(profileId)) {
       return;
     }
-    const receipts = blueskyCheckpoint(state, profileId);
-    return receipts && receipts.length === segmentCount
-      ? blueskyPublication(profileId, receipts[0])
-      : undefined;
+    const { executionOutcome, ...progress } = state;
+    if (executionOutcome && !execution) {
+      return;
+    }
+    const receipts = blueskyCheckpoint(progress, {
+      ...target,
+      segmentCount,
+    })?.blueskyReceipts;
+    if (
+      !receipts ||
+      receipts.length !== segmentCount ||
+      (execution && execution.platformPostId !== receipts[0].uri)
+    ) {
+      return;
+    }
+    return blueskyPublication(profileId, receipts[0]);
   }
   if (platform !== "THREADS" && platform !== "TWITTER") {
     return;

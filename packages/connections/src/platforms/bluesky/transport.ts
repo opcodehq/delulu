@@ -38,7 +38,8 @@ export function openSession(
             const current =
               yield* store.getSocialProviderWithDecryptedTokens(id);
             if (
-              current?.profileId !== did ||
+              current?._id !== id ||
+              current.profileId !== did ||
               current.socialType !== "BLUESKY"
             ) {
               return yield* reconnect();

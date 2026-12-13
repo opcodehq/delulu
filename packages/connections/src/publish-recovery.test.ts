@@ -128,21 +128,103 @@ it("only recovers bounded Page-specific Reel polls", () => {
   }
 });
 
-it("only resumes confirmed Bluesky records between creates", () => {
-  const state = {
-    blueskyReceipts: [
-      { uri: "at://did:plc:alice/app.bsky.feed.post/key", cid: "cid" },
-    ],
-  };
-  for (const reason of ["retryable-error", "expired-lease"] as const) {
-    expect(canResumePublish("BLUESKY", state, reason)).toBe(true);
-    expect(
-      canResumePublish("BLUESKY", { ...state, blueskyCreating: true }, reason)
-    ).toBe(false);
-    expect(canResumePublish("BLUESKY", { blueskyReceipts: [{}] }, reason)).toBe(
+const blueskyTarget = {
+  postId: "post",
+  connectionId: "conn",
+  profileId: "did:plc:alice",
+  segmentCount: 2,
+};
+const blueskyRoot = {
+  uri: "at://did:plc:alice/app.bsky.feed.post/key",
+  cid: "cid",
+};
+const blueskyReply = { ...blueskyRoot, uri: blueskyRoot.uri + "2" };
+const prefix = { blueskyTarget, blueskyReceipts: [blueskyRoot] };
+const complete = {
+  blueskyTarget,
+  blueskyReceipts: [blueskyRoot, blueskyReply],
+};
+const settingsBluesky = { platform: "BLUESKY", values: {} };
+it.each([
+  "expired-lease",
+  "retryable-error",
+] as const)("requires a matching partial Bluesky sequence for %s", (reason) => {
+  expect(canResumePublish("BLUESKY", prefix, reason, blueskyTarget)).toBe(true);
+  expect(canResumePublish("BLUESKY", prefix, reason)).toBe(false);
+  for (const state of [
+    complete,
+    { blueskyReceipts: [blueskyRoot] },
+    { ...prefix, blueskyCreating: true },
+    { ...prefix, foreign: true },
+    { ...prefix, blueskyReceipts: [{}] },
+    { ...prefix, blueskyReceipts: [] },
+  ]) {
+    expect(canResumePublish("BLUESKY", state, reason, blueskyTarget)).toBe(
       false
     );
   }
+});
+it.each([
+  { postId: "other" },
+  { connectionId: "other" },
+  { profileId: "did:plc:bob" },
+  { segmentCount: 3 },
+])("rejects a different Bluesky target %j for lease recovery and confirmation", (patch) => {
+  const target = { ...blueskyTarget, ...patch, username: "alice" };
+  expect(canResumePublish("BLUESKY", prefix, "expired-lease", target)).toBe(
+    false
+  );
+  expect(
+    confirmedPublication(
+      "BLUESKY",
+      settingsBluesky,
+      complete,
+      target.segmentCount,
+      target
+    )
+  ).toBeUndefined();
+});
+it("checks Bluesky worker results against the accepted root and target", () => {
+  const target = { ...blueskyTarget, username: "alice" };
+  const result = {
+    postId: "post",
+    platformId: "conn",
+    platformPostId: blueskyRoot.uri,
+    platformPostUrl: "",
+    postedAt: new Date(),
+  };
+  const state = {
+    ...complete,
+    executionOutcome: { status: "PUBLISHED", result },
+  };
+  expect(
+    confirmedPublication("BLUESKY", settingsBluesky, state, 2, target, result)
+  ).toMatchObject({
+    platformPostId: blueskyRoot.uri,
+    platformPostUrl: "https://bsky.app/profile/did:plc:alice/post/key",
+  });
+  for (const patch of [
+    { platformPostId: blueskyReply.uri },
+    { postId: "other" },
+    { platformId: "other" },
+  ]) {
+    expect(
+      confirmedPublication("BLUESKY", settingsBluesky, state, 2, target, {
+        ...result,
+        ...patch,
+      })
+    ).toBeUndefined();
+  }
+  expect(
+    confirmedPublication(
+      "BLUESKY",
+      settingsBluesky,
+      { ...state, blueskyCreating: true },
+      2,
+      target,
+      result
+    )
+  ).toBeUndefined();
 });
 
 it("recovers an existing YouTube receipt and rejects unusable sessions", () => {

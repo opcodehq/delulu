@@ -4,6 +4,10 @@ To quote a public post or add a reply to a thread, select a Bluesky account in t
 
 The approval dialog links to the source of the selected revision. The link opens the live Bluesky post. Delulu records the exact version using the post URI and content identifier. If the source changes or disappears before the first segment is sent, review the source again. A lookup failure never falls back to a standalone post.
 
+## Recovering an interrupted thread
+
+Delulu records each accepted post and uses the first and most recent receipts as the thread root and parent. For a reply to an existing thread, the original external root stays in place. Automatic recovery requires a matching post, connection, Bluesky account and segment count. If a record creation was interrupted, check the account before retrying. A partial receipt from an older worker without these identifiers also requires review after a lease expires. A complete legacy sequence can still confirm delivery for the recorded author.
+
 ## Hashtags and link cards
 
 Write a hashtag at the start of a segment or after whitespace. Delulu marks Unicode tags such as `#café` and `＃猫` using [Bluesky rich text](https://bsky.network/docs/about-bluesky-content/post-richtext/). Numeric-only tags, oversized tags and punctuation stay in the text. A fragment inside a URL stays part of the link.

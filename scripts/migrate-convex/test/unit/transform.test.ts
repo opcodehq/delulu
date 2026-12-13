@@ -8,10 +8,10 @@ import {
 } from "../../src/transform/pipeline";
 import { buildSnapshotZip } from "../fixtures/builder";
 import {
+  channelSettingsSnapshot,
   legacyTables,
   linkedInSnapshot,
   T,
-  threadsSnapshot,
   tikTokSnapshot,
   titledPostSnapshot,
 } from "../fixtures/legacy-data";
@@ -436,7 +436,9 @@ describe("Threads migration", () => {
   const migrate = async (settings?: unknown, type?: string) =>
     runTransform(
       await parseSnapshotBuffer(
-        Buffer.from(buildSnapshotZip(threadsSnapshot(settings, type)))
+        Buffer.from(
+          buildSnapshotZip(channelSettingsSnapshot("THREADS", settings, type))
+        )
       )
     );
   const valid = {
@@ -463,6 +465,44 @@ describe("Threads migration", () => {
     expect(JSON.parse(target!.settings)).toEqual({
       platform: "THREADS",
       values: settings ?? { replyControl: "everyone" },
+    });
+  });
+});
+
+describe("Bluesky migration", () => {
+  const migrate = async (settings: unknown, type?: string) =>
+    runTransform(
+      await parseSnapshotBuffer(
+        Buffer.from(
+          buildSnapshotZip(channelSettingsSnapshot("BLUESKY", settings, type))
+        )
+      )
+    );
+  const postRef = {
+    uri: "at://did:plc:abcdefghijklmnopqrstuvwx/app.bsky.feed.post/key",
+    cid: "bafyreih2fjxi3rptqdgylg7e5hmjl6mcke7rn2b6cugzlqq3i4zu6rq52q",
+  };
+  const settings = {
+    languages: ["en", "hi"],
+    reference: { kind: "reply", root: postRef, post: postRef },
+  };
+  it.each([
+    [{ ...settings, reference: { kind: "quote", post: postRef } }, "BLUESKY"],
+    [{ ...settings, languages: ["en", "en"] }, "BLUESKY"],
+    [{ ...settings, replyDisabled: "yes" }, "BLUESKY"],
+    [settings, "TWITTER"],
+  ] as const)("does not turn malformed settings into a standalone post (%#)", async (value, type) => {
+    await expect(migrate(value, type)).rejects.toThrow("Bluesky");
+  });
+  it("retains the exact author, thread root, version and languages", async () => {
+    const result = await migrate(settings);
+    const post = postByLegacy(result, "post_alice_scheduled");
+    const target = result.ctx.load.postTargets.find(
+      (row) => row.postId === post?.id
+    );
+    expect(JSON.parse(target!.settings)).toEqual({
+      platform: "BLUESKY",
+      values: settings,
     });
   });
 });

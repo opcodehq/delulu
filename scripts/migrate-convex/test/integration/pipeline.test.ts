@@ -17,9 +17,9 @@ import { checkInvariants } from "../../src/verify/structural";
 import { buildSnapshotZip } from "../fixtures/builder";
 import { withEncryptedTokens } from "../fixtures/encrypt";
 import {
+  channelSettingsSnapshot,
   legacyTables,
   linkedInSnapshot,
-  threadsSnapshot,
   tikTokSnapshot,
   titledPostSnapshot,
 } from "../fixtures/legacy-data";
@@ -193,7 +193,10 @@ describe("migrate-convex integration", () => {
         badThreads,
         buildSnapshotZip(
           await withEncryptedTokens(
-            threadsSnapshot({ replyControl: "mentioned", topicTag: "bad." }),
+            channelSettingsSnapshot("THREADS", {
+              replyControl: "mentioned",
+              topicTag: "bad.",
+            }),
             SECRET
           )
         )

@@ -685,9 +685,13 @@ export function titledPostSnapshot(
   return tables;
 }
 
-export function threadsSnapshot(settings?: unknown, type = "THREADS") {
-  const socialProviderId = "sp_alice_threads";
-  const { tables, scheduled } = channelSnapshot(socialProviderId, "THREADS");
+export function channelSettingsSnapshot(
+  platform: "THREADS" | "BLUESKY",
+  settings?: unknown,
+  type: string = platform
+) {
+  const socialProviderId = "sp_alice_" + platform.toLowerCase();
+  const { tables, scheduled } = channelSnapshot(socialProviderId, platform);
   if (settings !== undefined) {
     scheduled.providerSettings = [{ socialProviderId, type, settings }];
   }
