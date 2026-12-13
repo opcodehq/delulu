@@ -11,8 +11,9 @@ import { isDestinationLink } from "../publishing/destination-link";
 import { GoogleBusinessTargetValues } from "../publishing/google-business";
 import {
   linkedInCardIssue,
+  linkedInContentIssue,
   linkedInPollDurations,
-  linkedInPollIssue,
+  linkedInPostUrn,
 } from "../publishing/linkedin";
 import { PinterestTargetValues } from "../publishing/pinterest";
 import { spotlightLocale } from "../publishing/snapchat";
@@ -131,6 +132,9 @@ export const PlatformSettings = Schema.Union([
           Schema.makeFilter((card) => linkedInCardIssue(card) ?? true)
         )
       ),
+      reshareOf: Schema.optional(
+        Schema.String.check(Schema.isPattern(linkedInPostUrn))
+      ),
       poll: Schema.optional(
         Schema.Struct({
           question: Schema.String,
@@ -140,7 +144,7 @@ export const PlatformSettings = Schema.Union([
       ),
     }).check(
       Schema.makeFilter(
-        (values) => linkedInPollIssue(values.poll, Boolean(values.card)) ?? true
+        (values) => linkedInContentIssue(values)?.message ?? true
       )
     )
   ),

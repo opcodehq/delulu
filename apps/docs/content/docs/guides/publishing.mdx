@@ -25,6 +25,30 @@ or omit the field to leave it unspecified on a new upload.
 [YouTube records these choices separately](https://developers.google.com/youtube/data/reference/rest/v3/videos#paidProductPlacementDetails).
 A resumed upload keeps the metadata sent when the upload started.
 
+## Reshare a LinkedIn post
+
+Choose **Reshare a post** under the LinkedIn account. Paste a post URN or
+its `https://www.linkedin.com/feed/update/urn:li:share:…` link. Open the
+original from the composer or approval dialog to check the source. The post
+text supplies your commentary. Remove attachments, article cards and polls.
+
+For REST and the SDKs, set `reshareOf` to the original `urn:li:share:…` or
+`urn:li:ugcPost:…` ID. Keep the digits as a string. Activity IDs and profile
+URLs cannot identify a source here. `disableResharing` controls whether
+others can repost your new post. LinkedIn decides whether the original can
+be reshared. The resulting receipt identifies your new post.
+
+```json
+{
+  "platform": "LINKEDIN",
+  "values": {
+    "visibility": "PUBLIC",
+    "reshareOf": "urn:li:share:6957408550713184256",
+    "disableResharing": true
+  }
+}
+```
+
 ## Publish a LinkedIn poll
 
 In LinkedIn account settings, choose **Add poll**. Write a question of up to

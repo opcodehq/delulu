@@ -844,14 +844,17 @@ it("pins the resolved Bluesky quote only on matching targets and clears it indep
 it.each([
   "card",
   "poll",
+  "reshareOf",
 ] as const)("MCP limits LinkedIn %s to LinkedIn and preserves a restricted audience on edits", async (field) => {
   const values = {
     visibility: "CONNECTIONS",
     disableResharing: true,
     [field]:
-      field === "poll"
-        ? { question: "Day?", options: ["Mon", "Tue"], duration: "ONE_DAY" }
-        : { uri: "https://example.test/news", title: "News" },
+      field === "reshareOf"
+        ? "urn:li:share:42"
+        : field === "poll"
+          ? { question: "Day?", options: ["Mon", "Tue"], duration: "ONE_DAY" }
+          : { uri: "https://example.test/news", title: "News" },
   };
   const saved = {
     connectionId: linkedin.id,

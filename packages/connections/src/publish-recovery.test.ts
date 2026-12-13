@@ -451,7 +451,25 @@ it("refuses to attribute a confirmed post to another destination or revision tar
     options: ["Monday", "Tuesday"],
     duration: "THREE_DAYS",
   };
+  const reshareOf = "urn:li:ugcPost:567";
   const cases = [
+    {
+      platform: "LINKEDIN",
+      values: { visibility: "PUBLIC", reshareOf },
+      receipt: {
+        organization: false,
+        visibility: "PUBLIC",
+        reshareOf,
+        remoteId: "urn:li:share:42",
+      },
+      changes: [
+        { reshareOf: undefined },
+        { reshareOf: "urn:li:share:567" },
+        { remoteId: reshareOf },
+        { card },
+        { poll },
+      ],
+    },
     {
       platform: "LINKEDIN",
       values: { visibility: "PUBLIC", poll },

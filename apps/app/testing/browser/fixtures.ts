@@ -122,6 +122,9 @@ const revisionPost = (
                 platform,
                 values: {
                   visibility: "CONNECTIONS",
+                  ...(window.fixtureConfig?.linkedinReshare
+                    ? { reshareOf: window.fixtureConfig.linkedinReshare }
+                    : {}),
                   ...(window.fixtureConfig?.linkedinPoll
                     ? {
                         poll: {
@@ -181,7 +184,8 @@ const revisionPost = (
             text: "New draft caption",
             ...(platform === "LINKEDIN" &&
             !window.fixtureConfig?.linkedinCard &&
-            !window.fixtureConfig?.linkedinPoll
+            !window.fixtureConfig?.linkedinPoll &&
+            !window.fixtureConfig?.linkedinReshare
               ? {
                   title: "Quarterly results",
                   media: [
@@ -377,6 +381,7 @@ export interface FixtureConfig
   linkedinPost?: "member" | "organization";
   linkedinCard?: boolean;
   linkedinPoll?: boolean;
+  linkedinReshare?: string;
   revisionPost?: "scheduled" | "published";
   revisionWrites?: unknown[];
   pendingReview?: boolean;

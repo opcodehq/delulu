@@ -39,6 +39,13 @@ const linkedin = z
   .object({
     visibility: z.enum(["PUBLIC", "CONNECTIONS"]).optional(),
     disableResharing: z.boolean().optional(),
+    reshareOf: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        "Original LinkedIn share or ugcPost URN. Use commentary without attachments, a card or a poll. Null removes the reshare."
+      ),
     poll: z
       .strictObject({
         question: z.string(),

@@ -367,6 +367,91 @@
       }
     },
     {
+      "name": "linkedin-reshare",
+      "platform": "LINKEDIN",
+      "connectionId": "connection_linkedin",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "replaced-by-live-run",
+        "content": [
+          {
+            "order": 0,
+            "name": "Reshare",
+            "text": "LinkedIn reshare verification",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "LINKEDIN",
+          "socialProviderId": "replaced-by-live-run",
+          "settings": {
+            "visibility": "PUBLIC",
+            "reshareOf": "urn:li:share:1"
+          }
+        }
+      }
+    },
+    {
+      "name": "linkedin-poll",
+      "platform": "LINKEDIN",
+      "connectionId": "connection_linkedin",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "replaced-by-live-run",
+        "content": [
+          {
+            "order": 0,
+            "name": "Poll",
+            "text": "LinkedIn poll verification",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "LINKEDIN",
+          "socialProviderId": "replaced-by-live-run",
+          "settings": {
+            "visibility": "PUBLIC",
+            "poll": {
+              "question": "Which workshop format would you choose?",
+              "options": ["Demo", "Q&A"],
+              "duration": "ONE_DAY"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "linkedin-article",
+      "platform": "LINKEDIN",
+      "connectionId": "connection_linkedin",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "replaced-by-live-run",
+        "content": [
+          {
+            "order": 0,
+            "name": "Article",
+            "text": "LinkedIn article verification",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "LINKEDIN",
+          "socialProviderId": "replaced-by-live-run",
+          "settings": {
+            "visibility": "PUBLIC",
+            "card": {
+              "title": "Release notes",
+              "uri": "https://example.test/release"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "linkedin-image",
       "platform": "LINKEDIN",
       "connectionId": "connection_linkedin",

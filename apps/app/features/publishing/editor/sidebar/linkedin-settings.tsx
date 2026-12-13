@@ -9,6 +9,7 @@ import { useApiClient } from "@/shell/providers/api-client";
 import { useWorkspace } from "@/shell/providers/workspace";
 import { useResourceAtom } from "@/shell/state/resources";
 import { LinkCardEditor } from "../../link-card";
+import { LinkedInReshareEditor } from "../../linkedin-reshare";
 import { PollEditor } from "../poll-editor";
 
 export function LinkedInSettingsDisplay({
@@ -92,7 +93,19 @@ export function LinkedInSettingsDisplay({
           }
         />
       </div>
-      {!settings.poll && (
+      {!(settings.card || settings.poll) && (
+        <LinkedInReshareEditor
+          onChange={(reshareOf) =>
+            set(providerId, {
+              socialProviderId: providerId,
+              type: "LINKEDIN",
+              settings: { ...settings, reshareOf },
+            })
+          }
+          urn={settings.reshareOf}
+        />
+      )}
+      {settings.reshareOf === undefined && !settings.poll && (
         <LinkCardEditor
           card={settings.card}
           platform="LinkedIn"
@@ -105,7 +118,7 @@ export function LinkedInSettingsDisplay({
           }
         />
       )}
-      {!settings.card && (
+      {settings.reshareOf === undefined && !settings.card && (
         <PollEditor
           onChange={(poll) =>
             set(providerId, {

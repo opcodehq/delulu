@@ -475,3 +475,41 @@ it.each(["post", "edit"])(
     }),
   20_000
 );
+
+it.each(["post", "edit"])(
+  "binds %s retry identity to the LinkedIn reshare source",
+  (action) =>
+    withCoverApi(async ({ run, writes }) => {
+      const args = [
+        ...(action === "edit" ? edit : ["post", "--draft"]),
+        "--to",
+        linkedin,
+        "--linkedin-resharing",
+        "disable",
+        "--linkedin-reshare",
+      ];
+      await expect(run(...args, "urn:li:activity:42")).rejects.toMatchObject({
+        code: 2,
+      });
+      for (const id of ["42", "42", "43"]) {
+        await run(...args, "urn:li:share:" + id);
+      }
+      expect(writes).toHaveLength(2);
+      for (const [index, id] of ["42", "43"].entries()) {
+        expect(writes[index]).toMatchObject({
+          targets: [
+            {
+              settings: {
+                platform: "LINKEDIN",
+                values: {
+                  disableResharing: true,
+                  reshareOf: "urn:li:share:" + id,
+                },
+              },
+            },
+          ],
+        });
+      }
+    }),
+  20_000
+);

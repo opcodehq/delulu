@@ -1850,6 +1850,7 @@ it.each([
   "LINKEDIN_VIDEO",
   "LINKEDIN_CARD",
   "LINKEDIN_POLL",
+  "LINKEDIN_RESHARE",
   "LINKEDIN_RESTART",
   "FARCASTER",
 ])("recovers the original %s post after acceptance without another create", async (scenario) => {
@@ -1871,7 +1872,11 @@ it.each([
           duration: "THREE_DAYS",
         }
       : undefined;
-  const platform = withCover || card || poll ? "LINKEDIN" : scenario;
+  const reshareOf =
+    scenario === "LINKEDIN_RESHARE"
+      ? "urn:li:share:6957408550713184256"
+      : undefined;
+  const platform = scenario === "FARCASTER" ? "FARCASTER" : "LINKEDIN";
   const linkedIn = platform === "LINKEDIN";
   const seeded = await seed(
     linkedIn ? "Confirmed #Release #123" : "Confirmed",
@@ -1899,6 +1904,7 @@ it.each([
           disableResharing: withCover,
           ...(card ? { card } : {}),
           ...(poll ? { poll } : {}),
+          ...(reshareOf ? { reshareOf } : {}),
         }
       : { channelId: "dev" },
   };
@@ -2023,6 +2029,12 @@ it.each([
           description: card.description,
         },
       });
+    }
+    if (reshareOf) {
+      expect(post.mock.calls[0]?.[1]).toHaveProperty("reshareContext", {
+        parent: reshareOf,
+      });
+      expect(post.mock.calls[0]?.[1]).not.toHaveProperty("content");
     }
     if (poll) {
       expect(post.mock.calls[0]?.[1]).toMatchObject({

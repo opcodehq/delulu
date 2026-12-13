@@ -153,6 +153,10 @@ For LinkedIn, pass `"linkedin": {"visibility":"CONNECTIONS","disableResharing":t
 to restrict a member post to connections and prevent reposts. Pages require
 `PUBLIC`. When using `update_post`, send only `"linkedin":{"disableResharing":false}`
 to remove the author's restriction while preserving the audience.
+To [reshare a LinkedIn post](/guides/publishing/#reshare-a-linkedin-post), pass
+`"linkedin":{"reshareOf":"urn:li:share:6957408550713184256"}` with commentary.
+On edit, omit `reshareOf` to preserve the source or pass `null` to remove it.
+
 For a [LinkedIn poll](/guides/publishing/#publish-a-linkedin-poll), pass
 `"linkedin":{"poll":{"question":"Which day?","options":["Monday","Tuesday"],"duration":"THREE_DAYS"}}`.
 On edit, omit the poll to keep it or set `"linkedin":{"poll":null}` to remove it.

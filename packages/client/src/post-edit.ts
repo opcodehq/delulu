@@ -2,8 +2,7 @@ import type { PostView, PostWrite } from "@delulu/contracts";
 import type { LinkCard } from "@delulu/core/publishing/link-card";
 import {
   type LinkedInPoll,
-  linkedInCardIssue,
-  linkedInPollIssue,
+  linkedInContentIssue,
 } from "@delulu/core/publishing/linkedin";
 
 import { pinterestSettingsSchema } from "@delulu/core/publishing/pinterest";
@@ -31,6 +30,7 @@ import { applyThreadsOptions, type ThreadsPostOptions } from "./threads.js";
 export {
   type LinkedInPoll,
   linkedInCardIssue,
+  linkedInContentIssue,
   linkedInPollDurations,
   linkedInPollIssue,
   linkedInPollLimits,
@@ -200,6 +200,7 @@ export interface LinkedInPostOptions {
   readonly disableResharing?: boolean;
   readonly card?: LinkCard | null;
   readonly poll?: LinkedInPoll | null;
+  readonly reshareOf?: string | null;
 }
 
 export function applyLinkedInOptions(
@@ -227,15 +228,28 @@ export function applyLinkedInOptions(
     ) {
       throw new Error("Conflicting LinkedIn visibility settings");
     }
-    const { card: previous, poll: previousPoll, ...rest } = saved ?? {};
-    const { card: supplied, poll: suppliedPoll, ...changes } = options ?? {};
+    const {
+      card: previous,
+      poll: previousPoll,
+      reshareOf: previousSource,
+      ...rest
+    } = saved ?? {};
+    const {
+      card: supplied,
+      poll: suppliedPoll,
+      reshareOf: source,
+      ...changes
+    } = options ?? {};
     const card = supplied === undefined ? previous : supplied;
     const poll = suppliedPoll === undefined ? previousPoll : suppliedPoll;
-    const issue =
-      linkedInPollIssue(poll ?? undefined, Boolean(card)) ??
-      linkedInCardIssue(card ?? undefined);
+    const reshareOf = source === undefined ? previousSource : source;
+    const issue = linkedInContentIssue({
+      poll: poll ?? undefined,
+      card: card ?? undefined,
+      reshareOf: reshareOf ?? undefined,
+    });
     if (issue) {
-      throw new Error(issue);
+      throw new Error(issue.message);
     }
     const visibility = linkedInVisibility(
       options?.visibility ?? privacy ?? saved?.visibility
@@ -249,6 +263,7 @@ export function applyLinkedInOptions(
           ...changes,
           visibility,
           ...(poll ? { poll } : {}),
+          ...(reshareOf ? { reshareOf } : {}),
           ...(card ? { card } : {}),
         },
       },
