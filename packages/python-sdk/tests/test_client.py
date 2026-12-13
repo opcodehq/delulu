@@ -44,6 +44,12 @@ class ClientTests(unittest.TestCase):
         self.server.reply = (200, b'{"data":[]}', {})
         self.client = Client(self.url, token="fixture")
 
+    def test_article_cursor(self):
+        self.server.reply = (200, b'{"data":[],"nextCursor":null}', {})
+        page = self.client.articles_list(workspace_id="ws", cursor="articles:ws:123:abc")
+        self.assertIsNone(page["nextCursor"])
+        self.assertEqual(self.server.calls[0][1], "/v1/workspaces/ws/articles?cursor=articles%3Aws%3A123%3Aabc")
+
     def test_public_contract(self):
         self.assertGreaterEqual(len(Client.operations), 78)
         for name, method in Client.operations.items():

@@ -356,13 +356,22 @@ describe("Wix blog client", () => {
     const remote = {
       draftPost: {
         ...draft("PUBLISHED").draftPost,
+        memberId,
+        excerpt: content.summary,
+        heroImage: content.featuredImage,
         richContent: {
           nodes: [
             {
               type: "PARAGRAPH",
               id: "server-id",
               nodes: [
-                { type: "TEXT", textData: { text: "Body", decorations: [] } },
+                {
+                  type: "TEXT",
+                  textData: {
+                    text: "Body",
+                    decorations: [{ type: "BOLD", fontWeightValue: 700 }],
+                  },
+                },
               ],
             },
           ],
@@ -370,6 +379,54 @@ describe("Wix blog client", () => {
         },
       },
     };
+    for (const change of [
+      { excerpt: "Other" },
+      { memberId: instanceId },
+      {
+        heroImage: { ...content.featuredImage, url: "https://wrong.example/x" },
+      },
+      {
+        richContent: {
+          nodes: [
+            {
+              type: "PARAGRAPH",
+              nodes: [
+                {
+                  type: "TEXT",
+                  textData: {
+                    text: "Body",
+                    decorations: [
+                      {
+                        type: "LINK",
+                        linkData: { link: { url: "https://wrong.example" } },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ]) {
+      const dest = makeWixDestination(
+        fakeCmsHttp(token, { draftPost: { ...remote.draftPost, ...change } })
+          .service,
+        config
+      );
+      expect(
+        (
+          await Effect.runPromise(
+            dest.verify({
+              ...input(),
+              options: { provider: "wix", status: "published" },
+              remoteId: draftId,
+            })
+          )
+        ).matches,
+        JSON.stringify(change)
+      ).toBe(false);
+    }
     const http = fakeCmsHttp(token, remote, token, {
       draftPost: { ...remote.draftPost, status: "UNPUBLISHED" },
     });

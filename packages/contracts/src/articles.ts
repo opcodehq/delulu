@@ -37,7 +37,13 @@ export const ArticlesGroup = HttpApiGroup.make("articles")
   .add(
     HttpApiEndpoint.get("list", "/", {
       params: workspace,
-      success: Schema.Struct({ data: Schema.Array(ArticleView) }),
+      query: {
+        cursor: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+      },
+      success: Schema.Struct({
+        data: Schema.Array(ArticleView),
+        nextCursor: Schema.NullOr(Schema.String),
+      }),
       error: errors,
     }),
     HttpApiEndpoint.post("create", "/", {

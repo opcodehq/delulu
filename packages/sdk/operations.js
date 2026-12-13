@@ -172,7 +172,9 @@ const catalog = {
     "pathParams": [
       "workspaceId"
     ],
-    "queryParams": [],
+    "queryParams": [
+      "cursor"
+    ],
     "headerParams": [],
     "authenticated": true,
     "successResponses": {

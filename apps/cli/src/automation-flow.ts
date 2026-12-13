@@ -1,4 +1,4 @@
-import { resolveContent } from "./content.js";
+import { readJsonObject } from "./content.js";
 import { usageError } from "./runtime.js";
 
 export interface CommonAutomationOptions {
@@ -103,21 +103,5 @@ export const buildCommonAutomation = (
   };
 };
 
-export const readAutomationJson = async (path: string) => {
-  const content = await resolveContent({
-    file: path === "-" ? undefined : path,
-    stdin: path === "-" ? process.stdin : undefined,
-    required: true,
-  });
-  try {
-    const parsed: unknown = JSON.parse(content as string);
-    if (!(parsed && typeof parsed === "object" && !Array.isArray(parsed))) {
-      throw new Error("Expected an object");
-    }
-    return parsed as Record<string, unknown>;
-  } catch (cause) {
-    throw usageError(
-      `Automation JSON is invalid: ${cause instanceof Error ? cause.message : String(cause)}`
-    );
-  }
-};
+export const readAutomationJson = (path: string) =>
+  readJsonObject(path, "Automation");

@@ -293,13 +293,21 @@ export const WordPressOAuthConfig = Context.Reference<{
   defaultValue: () => ({ clientId: "", clientSecret: "", redirectUri: "" }),
 });
 
+const articlePageSize = 100;
+const articleCursorPattern =
+  /^(\d{1,16}):([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/;
+
 export class ArticleService extends Context.Service<
   ArticleService,
   {
     readonly list: (
       auth: AuthContext,
-      workspaceId: string
-    ) => Effect.Effect<{ data: readonly ArticleView[] }, ArticleQuotaError>;
+      workspaceId: string,
+      cursor?: string
+    ) => Effect.Effect<
+      { data: readonly ArticleView[]; nextCursor: string | null },
+      ArticleQuotaError
+    >;
     readonly get: (
       auth: AuthContext,
       workspaceId: string,
@@ -797,15 +805,38 @@ export class ArticleService extends Context.Service<
       });
       const list = Effect.fn("ArticleService.list")(function* (
         auth: AuthContext,
-        workspaceId: string
+        workspaceId: string,
+        cursor?: string
       ) {
         yield* authorize(auth, workspaceId, "posts:read");
-        const rows =
-          yield* sql<ArticleRow>`SELECT a.*, r.content FROM articles a JOIN article_revisions r ON r.id = a.draft_revision_id WHERE a.workspace_id = ${workspaceId} ORDER BY a.updated_at DESC, a.id LIMIT 100`.pipe(
-            Effect.orDie
-          );
-        if (rows.length === 0) {
-          return { data: [] };
+        const prefix = `articles:${workspaceId}:`;
+        const position = cursor?.startsWith(prefix)
+          ? articleCursorPattern.exec(cursor.slice(prefix.length))
+          : null;
+        if (
+          cursor !== undefined &&
+          !(position && Number.isSafeInteger(Number(position[1])))
+        ) {
+          return yield* invalid("Invalid article cursor", "cursor");
+        }
+        // Keep PostgreSQL microseconds even when two edits share a JS millisecond.
+        const boundary = position
+          ? sql`'epoch'::timestamptz + ${position[1]}::double precision * interval '1 microsecond'`
+          : sql``;
+        const before = position
+          ? sql`AND (a.updated_at < ${boundary} OR (a.updated_at = ${boundary} AND a.id > ${position[2]}))`
+          : sql``;
+        const page = yield* sql<ArticleRow & { micros: string }>`
+          SELECT a.*, r.content, (extract(epoch FROM a.updated_at)*1000000)::bigint::text AS micros
+          FROM articles a JOIN article_revisions r ON r.id = a.draft_revision_id
+          WHERE a.workspace_id = ${workspaceId} ${before}
+          ORDER BY a.updated_at DESC, a.id LIMIT ${articlePageSize + 1}`.pipe(
+          Effect.orDie
+        );
+        const rows = page.slice(0, articlePageSize);
+        const last = rows.at(-1);
+        if (!last) {
+          return { data: [], nextCursor: null };
         }
         const ids = rows.map((row) => row.id);
         yield* sql`UPDATE article_publications SET status = 'unknown', error = 'Execution stopped without a confirmed outcome. Check the site before taking further action.', updated_at = now() WHERE workspace_id = ${workspaceId} AND article_id IN ${sql.in(ids)} AND status = 'running' AND updated_at < now() - interval '2 minutes'`.pipe(
@@ -822,6 +853,10 @@ export class ArticleService extends Context.Service<
           grouped.set(publication.articleId, items);
         }
         return {
+          nextCursor:
+            page.length > articlePageSize
+              ? prefix + last.micros + ":" + last.id
+              : null,
           data: yield* Effect.forEach(rows, (row) =>
             Effect.gen(function* () {
               return {
@@ -938,21 +973,6 @@ export class ArticleService extends Context.Service<
         yield* authorize(auth, workspaceId, "posts:write", true);
         yield* requireCmsEnabled();
         const value = yield* decode(ArticlePublicationCommand, input);
-        const now = yield* DateTime.now;
-        const scheduledAt =
-          value.scheduledAt === undefined
-            ? DateTime.toDateUtc(now)
-            : new Date(value.scheduledAt);
-        if (
-          !Number.isFinite(scheduledAt.getTime()) ||
-          (value.scheduledAt !== undefined &&
-            scheduledAt.getTime() <= DateTime.toEpochMillis(now))
-        ) {
-          return yield* invalid(
-            "Choose a future publication time",
-            "scheduledAt"
-          );
-        }
         const fingerprint = yield* hash(
           stableJson({ articleId: id, ...value })
         );
@@ -974,6 +994,22 @@ export class ArticleService extends Context.Service<
                   );
                 }
                 return publicPublication(existing[0]);
+              }
+              // Only new schedules must still be in the future. A lost receipt can be replayed later.
+              const now = yield* DateTime.now;
+              const scheduledAt =
+                value.scheduledAt === undefined
+                  ? DateTime.toDateUtc(now)
+                  : new Date(value.scheduledAt);
+              if (
+                !Number.isFinite(scheduledAt.getTime()) ||
+                (value.scheduledAt !== undefined &&
+                  scheduledAt.getTime() <= DateTime.toEpochMillis(now))
+              ) {
+                return yield* invalid(
+                  "Choose a future publication time",
+                  "scheduledAt"
+                );
               }
               const articles = yield* sql<{
                 draftRevisionId: string;
@@ -1261,12 +1297,26 @@ export class ArticleService extends Context.Service<
             "The remote post does not match this selected revision and publication status"
           );
         }
-        yield* sql`UPDATE article_publications SET status = 'succeeded', remote_id = ${remoteId}, remote_url = ${remote.remoteUrl}, remote_live_id = COALESCE(remote_live_id, ${remote.remoteLiveId}), error = NULL, updated_at = now() WHERE id = ${publicationId} AND status = 'unknown'`.pipe(
-          Effect.orDie
-        );
-        return (yield* readPublications(workspaceId, id)).find(
-          (item) => item.id === publicationId
-        )!;
+        // Provider reads can overlap. Only the review that still owns the
+        // unknown outcome may confirm its chosen remote identity.
+        const [confirmed] = yield* sql<PublicationRow>`
+          UPDATE article_publications AS p
+          SET status = 'succeeded', remote_id = ${remoteId},
+              remote_url = ${remote.remoteUrl},
+              remote_live_id = COALESCE(p.remote_live_id, ${remote.remoteLiveId}),
+              error = NULL, updated_at = now()
+          FROM article_revisions AS r
+          WHERE p.id = ${publicationId} AND p.workspace_id = ${workspaceId}
+            AND p.article_id = ${id} AND p.status = 'unknown'
+            AND p.revision_id = ${publication.revisionId} AND r.id = p.revision_id
+            AND p.remote_id IS NOT DISTINCT FROM ${publication.remoteId}
+          RETURNING p.*, r.revision_number`.pipe(Effect.orDie);
+        if (!confirmed) {
+          return yield* conflict(
+            "This publication changed during verification. Refresh its history before trying again."
+          );
+        }
+        return publicPublication(confirmed);
       });
       const connections = Effect.fn("ArticleService.connections")(function* (
         auth: AuthContext,

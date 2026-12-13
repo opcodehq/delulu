@@ -14,6 +14,7 @@ import {
 } from "@delulu/client";
 import { Command, CommanderError } from "commander";
 import { boundWorkspaceId } from "./api.js";
+import { registerArticleCommands } from "./articles.js";
 import {
   buildCommonAutomation,
   readAutomationJson,
@@ -366,6 +367,8 @@ program
       return presentAccounts(page, global.full);
     })
   );
+
+registerArticleCommands(program, run);
 
 program
   .command("pinterest-destinations <connection-id>")

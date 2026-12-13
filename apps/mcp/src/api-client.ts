@@ -4,6 +4,7 @@
 import {
   type ApiClient,
   applyPublishingOptions,
+  articleCommands,
   type BlueskyCard,
   type BlueskyLink,
   createApiClient,
@@ -94,6 +95,14 @@ export class DeluluApiClient {
       this.run(this.client.me.setup({ params: { workspaceId: resolved } })),
     ]);
     return { instance, setup };
+  }
+
+  async articles(workspaceId?: string) {
+    return articleCommands(
+      this.client,
+      this.run,
+      await this.resolveWorkspaceId(workspaceId)
+    );
   }
 
   // Posts

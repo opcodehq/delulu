@@ -14,6 +14,7 @@ import { makePostgresTypes } from "@delulu/db/postgres-types";
 import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Layer, Redacted } from "effect";
 import { SqlClient } from "effect/sql";
+import { TestClock } from "effect/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgencyService } from "../../src/agency";
 import {
@@ -486,6 +487,7 @@ describe("article revision and CMS publishing", () => {
 
   it("preserves WordPress site IDs and reconciles only the selected author, media and terms", async () => {
     let author = 9;
+    let excerpt = "Old summary";
     const h = harness((request) =>
       Effect.succeed({
         id: 101,
@@ -497,6 +499,7 @@ describe("article revision and CMS publishing", () => {
         slug: "launch",
         link: "https://example.com/launch",
         title: { raw: "First selected title" },
+        excerpt: { raw: excerpt },
         content: {
           raw:
             request.method === "POST"
@@ -555,6 +558,10 @@ describe("article revision and CMS publishing", () => {
           "ConflictError"
         );
         author = 8;
+        expect((yield* reconcile().pipe(Effect.flip))._tag).toBe(
+          "ConflictError"
+        );
+        excerpt = "An article summary";
         expect(yield* reconcile()).toMatchObject({
           status: "succeeded",
           remoteId: "101",
@@ -564,6 +571,73 @@ describe("article revision and CMS publishing", () => {
     );
   });
 
+  it("does not report a second remote identity as reconciled when another review wins", async () => {
+    const both = Promise.withResolvers<void>();
+    let reads = 0;
+    const h = harness((request) => {
+      if (request.method === "POST") {
+        return Effect.fail(
+          new WordPressRequestError({
+            message: "Response lost",
+            outcome: "unknown",
+          })
+        );
+      }
+      return Effect.promise(async () => {
+        if (++reads === 2) {
+          both.resolve();
+        }
+        await both.promise;
+        return {
+          id: request.path.startsWith("posts/101?") ? 101 : 202,
+          link: "https://example.com/story",
+          status: "publish",
+          title: { raw: "First selected title" },
+          excerpt: { raw: "An article summary" },
+          content: {
+            raw: '<h2><strong>Heading</strong></h2>\n<p>A &lt;safe&gt; article<a href="https://example.com/story">Read more</a></p>',
+          },
+        };
+      });
+    });
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const service = yield* ArticleService;
+        const article = yield* service.create(f.auth, f.workspaceId, {
+          content: content(),
+          idempotencyKey: crypto.randomUUID(),
+        });
+        const publication = yield* service.publish(
+          f.auth,
+          f.workspaceId,
+          article.id,
+          command(f.connection.id)
+        );
+        yield* service.executePublication(f.workspaceId, publication.id);
+        const ids = ["101", "202"];
+        const results = yield* Effect.forEach(
+          ids,
+          (id) =>
+            service
+              .reconcile(f.auth, f.workspaceId, article.id, publication.id, id)
+              .pipe(Effect.result),
+          { concurrency: 2 }
+        );
+        const saved = (yield* service.get(f.auth, f.workspaceId, article.id))
+          .publications[0]!;
+        expect(saved.status).toBe("succeeded");
+        expect(ids).toContain(saved.remoteId);
+        results.forEach((result, index) => {
+          expect(result).toMatchObject(
+            ids[index] === saved.remoteId
+              ? { success: { remoteId: saved.remoteId } }
+              : { failure: { _tag: "ConflictError" } }
+          );
+        });
+      })
+    );
+  });
   it("never resends an unknown outcome and reconciles only a matching provider post", async () => {
     const html =
       '<h2><strong>Heading</strong></h2>\n<p>A &lt;safe&gt; article<a href="https://example.com/story">Read more</a></p>';
@@ -583,6 +657,7 @@ describe("article revision and CMS publishing", () => {
               rendered: "First selected title",
             },
             content: { raw: html, rendered: html },
+            excerpt: { raw: "An article summary" },
             status: "publish",
             author: 7,
             date: "2026-12-08T00:00:00",
@@ -898,6 +973,47 @@ describe("article revision and CMS publishing", () => {
         expect(
           (yield* articles.get(f.auth, f.workspaceId, other.id)).publications[0]
         ).toMatchObject({ status: "unknown", remoteId: "101" });
+      })
+    );
+  });
+
+  it("recovers a lost schedule receipt after its due time without accepting a new past schedule", async () => {
+    const h = harness();
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const articles = yield* ArticleService;
+        const draft = yield* articles.create(f.auth, f.workspaceId, {
+          content: content(),
+          idempotencyKey: crypto.randomUUID(),
+        });
+        const due = Date.now() + 3_600_000;
+        const input = command(f.connection.id, {
+          scheduledAt: new Date(due).toISOString(),
+        });
+        const publish = (value: typeof input) =>
+          articles.publish(f.auth, f.workspaceId, draft.id, value);
+        const saved = yield* publish(input);
+        yield* Effect.gen(function* () {
+          yield* TestClock.setTime(due + 1);
+          expect(yield* publish(input)).toEqual(saved);
+          expect(
+            (yield* publish({ ...input, expectedVersion: 2 }).pipe(Effect.flip))
+              ._tag
+          ).toBe("ConflictError");
+          expect(
+            (yield* publish({
+              ...input,
+              idempotencyKey: crypto.randomUUID(),
+            }).pipe(Effect.flip))._tag
+          ).toBe("ValidationError");
+        }).pipe(Effect.provide(TestClock.layer()));
+        expect(
+          (yield* articles.get(f.auth, f.workspaceId, draft.id)).publications
+        ).toHaveLength(1);
+        expect(
+          h.requests.filter((request) => request.method === "POST")
+        ).toHaveLength(0);
       })
     );
   });
@@ -1420,6 +1536,7 @@ describe("Shopify, Wix and Webflow article destinations", () => {
 
   it("keeps Wix draft and live identities, never recreates a checkpointed draft and reconciles a lost publish", async () => {
     let creates = 0;
+    let changedLink = true;
     let publishAttempt = 0;
     const h = harness(undefined, "self_hosted", false, (input) => {
       if (input.url.endsWith("/oauth2/token")) {
@@ -1485,17 +1602,46 @@ describe("Shopify, Wix and Webflow article destinations", () => {
               base: "https://example.wixsite.com/journal",
               path: "/post/x",
             },
+            memberId: wixMemberId,
+            excerpt: "An article summary",
             richContent: {
               nodes: [
                 {
                   type: "HEADING",
-                  nodes: [{ type: "TEXT", textData: { text: "Heading" } }],
+                  headingData: { level: 2 },
+                  nodes: [
+                    {
+                      type: "TEXT",
+                      textData: {
+                        text: "Heading",
+                        decorations: [{ type: "BOLD", fontWeightValue: 700 }],
+                      },
+                    },
+                  ],
                 },
                 {
                   type: "PARAGRAPH",
                   nodes: [
                     { type: "TEXT", textData: { text: "A <safe> article" } },
-                    { type: "TEXT", textData: { text: "Read more" } },
+                    {
+                      type: "TEXT",
+                      textData: {
+                        text: "Read more",
+                        decorations: [
+                          {
+                            type: "LINK",
+                            linkData: {
+                              link: {
+                                target: "BLANK",
+                                url: changedLink
+                                  ? "https://wrong.example"
+                                  : "https://example.com/story",
+                              },
+                            },
+                          },
+                        ],
+                      },
+                    },
                   ],
                 },
               ],
@@ -1630,6 +1776,18 @@ describe("Shopify, Wix and Webflow article destinations", () => {
             .reconcile(f.auth, f.workspaceId, article.id, publication.id, "123")
             .pipe(Effect.flip)).message
         ).toContain("Wix draft post ID");
+        expect(
+          (yield* articles
+            .reconcile(
+              f.auth,
+              f.workspaceId,
+              article.id,
+              publication.id,
+              wixDraft
+            )
+            .pipe(Effect.flip))._tag
+        ).toBe("ConflictError");
+        changedLink = false;
         const reconciled = yield* articles.reconcile(
           f.auth,
           f.workspaceId,
@@ -2049,4 +2207,50 @@ describe("hosted article and CMS account quotas", () => {
       })
     );
   });
+});
+
+it("lists every article once across tied timestamps, boundary edits and workspace changes", async () => {
+  const h = harness();
+  await h.run(
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      const articles = yield* ArticleService;
+      const sql = yield* SqlClient.SqlClient;
+      expect(yield* articles.list(f.auth, f.workspaceId)).toEqual({
+        data: [],
+        nextCursor: null,
+      });
+      yield* sql`WITH created AS (
+   INSERT INTO articles(id,workspace_id,draft_revision_id,draft_version,creation_key,created_by_user_id,updated_at)
+   SELECT gen_random_uuid()::text,${f.workspaceId},gen_random_uuid()::text,1,n::text,${f.auth.userId},
+   '2026-01-01T00:00:00.123456Z'::timestamptz - CASE WHEN n=102 THEN interval '1 microsecond' ELSE interval '0 seconds' END
+   FROM generate_series(1,102) n RETURNING *)
+   INSERT INTO article_revisions(id,article_id,revision_number,content,created_by_user_id)
+   SELECT draft_revision_id,id,1,${JSON.stringify(content())}::jsonb,created_by_user_id FROM created`;
+      const first = yield* articles.list(f.auth, f.workspaceId);
+      expect(first.data).toHaveLength(100);
+      expect(first.nextCursor).toBeTruthy();
+      const cursor = first.nextCursor!;
+      yield* articles.save(f.auth, f.workspaceId, first.data[99]!.id, {
+        expectedVersion: 1,
+        content: content("Moved to front"),
+      });
+      const second = yield* articles.list(f.auth, f.workspaceId, cursor);
+      expect(second.nextCursor).toBeNull();
+      expect(second.data).toHaveLength(2);
+      expect(
+        new Set([...first.data, ...second.data].map((row) => row.id)).size
+      ).toBe(102);
+      expect(
+        (yield* articles
+          .list(f.strangerAuth, f.workspaceId, cursor)
+          .pipe(Effect.flip))._tag
+      ).toBe("ForbiddenError");
+      expect(
+        (yield* articles
+          .list(f.strangerAuth, f.strangerWorkspaceId, cursor)
+          .pipe(Effect.flip))._tag
+      ).toBe("ValidationError");
+    })
+  );
 });

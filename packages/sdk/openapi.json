@@ -2598,6 +2598,15 @@
               "type": "string"
             },
             "required": true
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "required": false
           }
         ],
         "security": [
@@ -3555,10 +3564,21 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "nextCursor": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
-                    "data"
+                    "data",
+                    "nextCursor"
                   ],
                   "additionalProperties": false
                 }

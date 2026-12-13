@@ -9,14 +9,9 @@ const ADMIN_EMAILS = (process.env.NEXT_PUBLIC_ADMIN_EMAILS ?? "")
   .map((email) => email.trim().toLowerCase())
   .filter(Boolean);
 
-type FeatureFlag =
-  | "affiliates"
-  | "twitter"
-  | "analytics"
-  | "googleBusiness"
-  | "snapchat";
+type FeatureFlag = keyof typeof FLAG_CONFIG;
 
-const FLAG_CONFIG: Record<FeatureFlag, { adminOnly: boolean }> = {
+const FLAG_CONFIG = {
   affiliates: { adminOnly: true },
   snapchat: { adminOnly: true },
   twitter: { adminOnly: false },
@@ -28,7 +23,7 @@ const FLAG_CONFIG: Record<FeatureFlag, { adminOnly: boolean }> = {
 
 export function useFeatureFlag(flag: FeatureFlag): boolean {
   const { user } = useUser();
-  const config = FLAG_CONFIG[flag];
+  const config: { adminOnly: boolean } = FLAG_CONFIG[flag];
 
   if (!config) {
     return false;

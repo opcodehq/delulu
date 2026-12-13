@@ -1,8 +1,5 @@
 import type { WixOptions } from "@delulu/core/domain/article";
-import {
-  comparableText,
-  renderArticleRicos,
-} from "@delulu/core/domain/content-renderer";
+import { renderArticleRicos } from "@delulu/core/domain/content-renderer";
 import { Effect, Schema } from "effect";
 import {
   type ArticleDestination,
@@ -68,6 +65,17 @@ const DraftPost = Schema.Struct({
   status: Schema.optional(Schema.String),
   url: Schema.optional(PageUrl),
   richContent: Schema.optional(Schema.Unknown),
+  excerpt: Schema.optional(Schema.String),
+  memberId: Schema.optional(Schema.String),
+  seoSlug: Schema.optional(Schema.String),
+  heroImage: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        url: Schema.String,
+        altText: Schema.optional(Schema.String),
+      })
+    )
+  ),
 });
 const DraftResponse = Schema.Struct({ draftPost: DraftPost });
 const PublishResponse = Schema.Struct({ postId: PostId });
@@ -279,6 +287,34 @@ const draftFields = (
       }),
 });
 
+// Wix assigns node IDs and adds metadata. Compare the authored fields,
+// including ordered children, decorations, link destinations and images.
+function matchesRicos(expected: unknown, actual: unknown): boolean {
+  if (Array.isArray(expected)) {
+    if (actual === undefined && expected.length === 0) {
+      return true;
+    }
+    return (
+      Array.isArray(actual) &&
+      expected.length === actual.length &&
+      expected.every((value, index) => matchesRicos(value, actual[index]))
+    );
+  }
+  if (expected === null || typeof expected !== "object") {
+    return expected === actual;
+  }
+  if (!actual || typeof actual !== "object" || Array.isArray(actual)) {
+    return false;
+  }
+  const remote = actual as Record<string, unknown>;
+  return Object.entries(expected).every(
+    ([key, value]) =>
+      key === "id" ||
+      (key === "paragraphData" && remote[key] === undefined) ||
+      matchesRicos(value, remote[key])
+  );
+}
+
 const asWixOptions = (options: unknown) =>
   (options as { provider?: string }).provider === "wix"
     ? Effect.succeed(options as typeof WixOptions.Type)
@@ -436,20 +472,22 @@ export const makeWixDestination = (
         ),
         Effect.mapError(() => rejected("Wix returned an invalid response"))
       );
-    const expected = renderArticleRicos(
-      input.content.document,
-      input.content.resolveAsset
-    );
+    const settings = yield* settingsOf(input.connection);
+    const expected = draftFields(input.content, options, settings);
     const remote = draft.draftPost;
-    const richContent =
-      typeof remote.richContent === "object" && remote.richContent !== null
-        ? (remote.richContent as { nodes?: unknown })
-        : { nodes: [] };
     return {
       matches:
         remote.id === input.remoteId &&
-        remote.title === input.content.title &&
-        comparableText(richContent) === comparableText(expected) &&
+        remote.title === expected.title &&
+        remote.memberId === expected.memberId &&
+        remote.excerpt === expected.excerpt &&
+        (expected.seoSlug === undefined ||
+          remote.seoSlug === expected.seoSlug) &&
+        (!expected.heroImage ||
+          (remote.heroImage?.url === expected.heroImage.url &&
+            (expected.heroImage.altText === undefined ||
+              remote.heroImage.altText === expected.heroImage.altText))) &&
+        matchesRicos(expected.richContent, remote.richContent) &&
         (options.status === "published"
           ? remote.status === "PUBLISHED"
           : remote.status === "UNPUBLISHED"),
