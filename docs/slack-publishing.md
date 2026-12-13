@@ -11,7 +11,7 @@ Use a Slack app installed by a workspace owner. This flow accepts a bot token fo
 
 The bot posts under its installed identity. Text messages support up to 4,000 characters and 100 formatting spans. Their receipts preserve the exact Slack timestamp as a string. Use a confirmed parent message for a thread reply. Text edits retain the original timestamp. Link previews on new text posts follow the delivery options.
 
-File submissions are limited to 10 MiB total. The adapter uploads each file privately, then shares all files and any accompanying text in a single completion request. A confirmed file delivery records file IDs. File messages cannot be edited or used as thread parents here. Check the channel before manually resolving a missing receipt. Automatic retries require a definite rejection.
+File submissions are limited to 10 MiB total. The adapter uploads each file privately with a distinct file ID, rechecks channel membership, then shares all files and any accompanying text in a single completion request. If access changes during upload, the files stay unshared. A confirmed file delivery records file IDs. File messages cannot be edited or used as thread parents here. Check the channel before manually resolving a missing receipt. See [delivery recovery](channel-delivery-recovery.md) before retrying.
 
 ## Release
 

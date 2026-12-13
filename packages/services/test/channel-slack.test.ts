@@ -100,6 +100,7 @@ it("shares files only on completion and excludes authorization from the upload U
       })
     )
     .mockResolvedValueOnce(new Response("ok"))
+    .mockResolvedValueOnce(info())
     .mockResolvedValueOnce(Response.json({ ok: true, files: [{ id }] }));
   vi.stubGlobal("fetch", fetcher);
   const result = await Effect.runPromise(
@@ -121,10 +122,10 @@ it("shares files only on completion and excludes authorization from the upload U
   );
   expect(result.remoteMessageIds).toEqual([id]);
   expect(fetcher.mock.calls[3][1].headers.authorization).toBeUndefined();
-  expect(fetcher.mock.calls[4][0]).toBe(
+  expect(fetcher.mock.calls[5][0]).toBe(
     "https://slack.com/api/files.completeUploadExternal"
   );
-  expect(fetcher.mock.calls[4][1].body.get("channel_id")).toBe(channel);
+  expect(fetcher.mock.calls[5][1].body.get("channel_id")).toBe(channel);
 });
 it.each([
   [{ ok: false, error: "not_in_channel" }, "rejected"],
@@ -141,4 +142,54 @@ it.each([
     Effect.runPromise(slackAdapter.send(input))
   ).rejects.toMatchObject({ outcome });
   expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  "revoked membership",
+  "duplicate file ID",
+])("never shares an upload after %s", async (reason) => {
+  const file = {
+    id: "image",
+    url: "https://media.test/file",
+    mediaType: "IMAGE",
+    sizeBytes: 4,
+    mimeType: "image/png",
+  };
+  const uploadUrl = "https://files.slack.com/upload/v1/mock";
+  let reads = 0;
+  const fetcher = vi.fn(async (url: string) => {
+    if (url.includes("/conversations.info?")) {
+      return info(++reads === 1 || reason !== "revoked membership");
+    }
+    if (url === file.url) {
+      return new Response("data");
+    }
+    if (url.endsWith("files.getUploadURLExternal")) {
+      return Response.json({
+        ok: true,
+        file_id: "F0123456789",
+        upload_url: uploadUrl,
+      });
+    }
+    if (url === uploadUrl) {
+      return new Response("ok");
+    }
+    throw new Error("No share should be attempted");
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const media =
+    reason === "duplicate file ID" ? [file, { ...file, id: "other" }] : [file];
+  await expect(
+    Effect.runPromise(
+      slackAdapter.send({ ...input, message: { ...input.message, media } })
+    )
+  ).rejects.toMatchObject({ outcome: "rejected" });
+  expect(
+    fetcher.mock.calls.some(([url]) =>
+      url.endsWith("files.completeUploadExternal")
+    )
+  ).toBe(false);
+  expect(fetcher.mock.calls.filter(([url]) => url === uploadUrl)).toHaveLength(
+    1
+  );
 });

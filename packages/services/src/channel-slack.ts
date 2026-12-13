@@ -238,7 +238,12 @@ function validate(message: PreparedChannelMessage) {
   return errors;
 }
 
-const upload = (token: string, item: ChannelMedia, index: number) =>
+const upload = (
+  token: string,
+  item: ChannelMedia,
+  index: number,
+  issued: Set<string>
+) =>
   Effect.gen(function* () {
     const file = yield* Effect.tryPromise({
       try: () => downloadChannelFile(item),
@@ -255,11 +260,13 @@ const upload = (token: string, item: ChannelMedia, index: number) =>
       !(
         id &&
         fileId.test(id) &&
+        !issued.has(id) &&
         url?.startsWith("https://files.slack.com/upload/")
       )
     ) {
       return yield* unavailable();
     }
+    issued.add(id);
     const response = yield* Effect.tryPromise({
       try: () =>
         fetch(url, {
@@ -307,11 +314,14 @@ const write = (input: Send, editId?: string) =>
       if (editId) {
         return yield* rejected("Slack file messages cannot be edited.");
       }
+      const issued = new Set<string>();
       const files = yield* Effect.forEach(
         message.media,
-        (m, i) => upload(token, m, i),
+        (m, i) => upload(token, m, i, issued),
         { concurrency: 1 }
       );
+      // Private uploads may outlast membership. Check again at the share boundary.
+      yield* verifySlackChannel(token, channel);
       const result = yield* request(token, "files.completeUploadExternal", {
         channel_id: channel,
         files: JSON.stringify(files),
