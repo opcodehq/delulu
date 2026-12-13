@@ -8,6 +8,7 @@ import {
 } from "@delulu/client";
 import { Button } from "@delulu/design-system/components/ui/button";
 import { useState } from "react";
+import { ApprovalRecord } from "./approval-record";
 import { formatBudget, sameCampaign } from "./google-budget";
 
 type Campaign = Extract<SearchState, { campaignId: string }>;
@@ -106,24 +107,7 @@ export function GoogleSpendAudit({
                       {row.currency} {formatBudget(row.totalBudgetMicros)} ·{" "}
                       {row.status}
                     </p>
-                    <p>
-                      Approved by {row.approvedBy} on{" "}
-                      {new Date(row.approvedAt).toLocaleString()}
-                    </p>
-                    {row.revokedAt ? (
-                      <p>
-                        Revoked by {row.revokedBy} on{" "}
-                        {new Date(row.revokedAt).toLocaleString()}
-                      </p>
-                    ) : row.usedAt ? (
-                      <p>Used on {new Date(row.usedAt).toLocaleString()}</p>
-                    ) : (
-                      <p>
-                        Approval deadline ·{" "}
-                        {new Date(row.expiresAt).toLocaleString()}
-                      </p>
-                    )}
-                    <p>Approval ID · {row.approvalId}</p>
+                    <ApprovalRecord row={row} />
                   </li>
                 ))
               : page.entries.map((row) => (

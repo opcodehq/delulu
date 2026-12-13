@@ -454,6 +454,16 @@ The three interruption cases reproduced false failures after provider acceptance
 
 The [budget service](../../packages/services/src/meta-advertising-budget.ts) records an owner or admin's review of a paused campaign. Under `campaigns/budget`, `review` reads the saved draft and latest decision. A new `approve` request checks the management grant, account permissions and paused campaign at Meta again. It binds the campaign ID, account, grant, revision, currency and exact lifetime amount in minor units. The decision lasts 15 minutes. Replaying an approval ID preserves its original deadline and any revocation. Use `revoke` with that ID to withdraw it.
 
-The private endpoints and proposed table remain outside the deployed API and migration journal. Budget approval grants no permission to activate delivery. Dashboard controls, ad set and creative review, and live provider verification remain open.
+The private endpoints and proposed table remain outside the deployed API and migration journal. Budget approval grants no permission to activate delivery. Ad set and creative review, production dashboard wiring and live provider verification remain open.
 
 With simulated Meta and disposable PostgreSQL, simultaneous requests produced one approval and one conflict. The suite also covered a changed lifetime budget, active delivery, lost access, revocation, stale retries and expiry. All 109 API and 260 service integration tests passed. The service, client and API unit suites passed 517 tests in separate runs. Local evidence is in `.context/meta-budget-*.log`.
+
+### Meta budget dashboard and audit · private verification
+
+In the management fixture, open **Campaign history** and select **Review budget** on a confirmed paused campaign. Verify the objective, categories, countries, time zone and exact lifetime amount before choosing **Approve lifetime budget**. If the response is lost, review again to retrieve the latest decision. **Revoke approval** withdraws that decision. The dashboard hides actions when the account, grant, revision, campaign or budget differs from the expected values.
+
+**Approval history** reads the private `campaigns/budget/audit` endpoint. It lists up to 25 records at a time in reverse insertion order, including the operator, approval ID, amount and deadline or revocation. The server resolves each cursor within the same workspace, account, grant and revision. The history request makes no calls to Meta. A disconnected account cannot retrieve these records.
+
+Run the Meta API integration suite against disposable PostgreSQL and `pnpm verify:browser meta-advertising.browser.ts google-advertising.browser.ts` for both advertising fixtures. Live campaign delivery stays disabled.
+
+Verification covered 760 unit tests, 109 API and 260 service integration tests, typechecks for all five affected packages and an app production build with local configuration. The build completed with workerd loopback connection errors. The full browser run for the budget controls passed 288 cases with eight existing skips. After adding the audit display, all 38 Meta and Google Ads browser checks passed on desktop and dark mobile. The Meta test rejects a mismatched currency, recovers a lost response with one approval request and pages from revoked to expired records. Local logs and screenshots are under `.context/meta-controls-*` and `.context/meta-audit-*`.

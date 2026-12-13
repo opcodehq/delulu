@@ -166,6 +166,22 @@ export const MetaBudgetDecision = Schema.Struct({
   revokedAt: Schema.NullOr(Schema.NonEmptyString),
   revokedBy: Schema.NullOr(Schema.NonEmptyString),
 });
+export const MetaBudgetAuditRequest = Schema.Struct({
+  ...MetaCampaignKey.fields,
+  after: Schema.optional(MetaAttemptId),
+  limit: Schema.optional(
+    Schema.Int.check(
+      Schema.isGreaterThanOrEqualTo(1),
+      Schema.isLessThanOrEqualTo(25)
+    )
+  ),
+});
+export const MetaBudgetAudit = Schema.Struct({
+  ...MetaCampaignKey.fields,
+  campaignId: budgetTerms.campaignId,
+  entries: Schema.Array(MetaBudgetDecision).check(Schema.isMaxLength(25)),
+  nextCursor: Schema.NullOr(MetaAttemptId),
+});
 export const MetaBudgetReview = Schema.Struct({
   ...MetaCampaignKey.fields,
   campaignId: budgetTerms.campaignId,
@@ -262,6 +278,11 @@ export const MetaCompletion = Schema.Struct({
 // The browser forwards the callback once. Codes and proofs never enter API URLs.
 export const MetaAdsGroup = HttpApiGroup.make("metaAds")
   .add(
+    HttpApiEndpoint.post("auditMetaBudget", "/campaigns/budget/audit", {
+      ...common,
+      payload: MetaBudgetAuditRequest,
+      success: MetaBudgetAudit,
+    }),
     HttpApiEndpoint.post("reviewMetaBudget", "/campaigns/budget/review", {
       ...common,
       payload: MetaCampaignKey,

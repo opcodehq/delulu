@@ -1,5 +1,6 @@
 import type {
   ApproveMetaBudget,
+  MetaBudgetAuditRequest,
   MetaBudgetDecision,
   MetaCampaignKey,
   RevokeMetaBudget,
@@ -19,6 +20,27 @@ type Row = Omit<Decision, "approvedAt" | "expiresAt" | "revokedAt"> & {
   revokedAt: Date | null;
 };
 
+const decisionFields = (
+  sql: SqlClient.SqlClient
+) => sql`SELECT revision,grant_id,account_id,campaign_id,approval_id,currency,lifetime_budget_minor::text AS lifetime_budget_minor,
+ approved_at,approved_by,expires_at,revoked_at,revoked_by,
+ CASE WHEN revoked_at IS NOT NULL THEN 'revoked' WHEN expires_at<=clock_timestamp() THEN 'expired' ELSE 'approved' END AS status
+`;
+const decisionSource = (
+  sql: SqlClient.SqlClient,
+  input: AdvertisingSession,
+  key: Key
+) => sql` FROM meta_ad_budget_approvals WHERE workspace_id=${input.workspaceId} AND revision=${key.revision}
+ AND account_id=${key.accountId} AND grant_id=${key.grantId}
+`;
+function serialize(row: Row): Decision {
+  return {
+    ...row,
+    approvedAt: row.approvedAt.toISOString(),
+    expiresAt: row.expiresAt.toISOString(),
+    revokedAt: row.revokedAt?.toISOString() ?? null,
+  };
+}
 const decision = Effect.fnUntraced(function* (
   input: AdvertisingSession,
   key: Key,
@@ -26,21 +48,44 @@ const decision = Effect.fnUntraced(function* (
 ) {
   const sql = yield* SqlClient.SqlClient;
   const [row] =
-    yield* sql<Row>`SELECT revision,grant_id,account_id,campaign_id,approval_id,currency,lifetime_budget_minor::text AS lifetime_budget_minor,
- approved_at,approved_by,expires_at,revoked_at,revoked_by,
- CASE WHEN revoked_at IS NOT NULL THEN 'revoked' WHEN expires_at<=clock_timestamp() THEN 'expired' ELSE 'approved' END AS status
- FROM meta_ad_budget_approvals WHERE workspace_id=${input.workspaceId} AND revision=${key.revision}
- AND account_id=${key.accountId} AND grant_id=${key.grantId}
+    yield* sql<Row>`${decisionFields(sql)} ${decisionSource(sql, input, key)}
  ${id ? sql`AND approval_id=${id}` : sql``}
  ORDER BY sequence_id DESC LIMIT 1`;
-  return row
-    ? {
-        ...row,
-        approvedAt: row.approvedAt.toISOString(),
-        expiresAt: row.expiresAt.toISOString(),
-        revokedAt: row.revokedAt?.toISOString() ?? null,
+  return row ? serialize(row) : null;
+});
+
+export const auditMetaBudget = Effect.fnUntraced(function* (
+  input: AdvertisingSession,
+  key: typeof MetaBudgetAuditRequest.Type
+) {
+  const sql = yield* SqlClient.SqlClient;
+  return yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const { campaignId } = yield* pausedMetaCampaign(input, key, true);
+      const { revision, accountId, grantId, after, limit = 25 } = key;
+      const source = decisionSource(sql, input, key);
+      let boundary = sql``;
+      if (after) {
+        const [anchor] = yield* sql<{
+          sequenceId: string;
+        }>`SELECT sequence_id::text AS sequence_id ${source} AND approval_id=${after}`;
+        if (!anchor) {
+          return yield* metaError("invalid");
+        }
+        boundary = sql`AND sequence_id<${anchor.sequenceId}::bigint`;
       }
-    : null;
+      const rows =
+        yield* sql<Row>`${decisionFields(sql)} ${source} ${boundary} ORDER BY sequence_id DESC LIMIT ${limit + 1}`;
+      return {
+        campaignId,
+        revision,
+        accountId,
+        grantId,
+        entries: rows.slice(0, limit).map(serialize),
+        nextCursor: rows.length > limit ? rows[limit - 1]!.approvalId : null,
+      };
+    })
+  );
 });
 
 export const reviewMetaBudget = Effect.fnUntraced(function* (

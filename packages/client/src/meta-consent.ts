@@ -1,4 +1,6 @@
 import {
+  type MetaBudgetAudit,
+  type MetaBudgetReview,
   MetaCampaignDraft,
   type MetaCampaignHistory,
   type MetaCampaignPreview,
@@ -26,6 +28,8 @@ import { runEffect } from "./effect.js";
 const dialog = /^\/v[0-9]+\.[0-9]+\/dialog\/oauth$/;
 export const decodeMetaCampaignDraft =
   Schema.decodeUnknownSync(MetaCampaignDraft);
+export type MetaBudgetHistory = typeof MetaBudgetAudit.Type;
+export type BudgetReview = typeof MetaBudgetReview.Type;
 export type MetaHistory = typeof MetaCampaignHistory.Type;
 export type MetaPreview = typeof MetaCampaignPreview.Type;
 export type MetaDelivery = typeof MetaCampaignState.Type;

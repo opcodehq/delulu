@@ -858,6 +858,13 @@ it("binds temporary budget decisions to a freshly checked paused campaign withou
       })
     ).status
   ).toBe(200);
+  const audit = "campaigns/budget/audit";
+  expect(await (await call(audit, key)).json()).toEqual({
+    ...key,
+    campaignId: readback.id,
+    entries: [],
+    nextCursor: null,
+  });
   const before = send.mock.calls.length;
   expect(await (await call(review, key)).json()).toMatchObject({
     campaignId: readback.id,
@@ -957,9 +964,38 @@ it("binds temporary budget decisions to a freshly checked paused campaign withou
   expect(await (await call(review, key)).json()).toMatchObject({
     latest: winner,
   });
+  const beforeHistory = send.mock.calls.length;
+  expect((await call(audit, key, "stranger")).status).toBe(403);
+  expect(
+    (await call(audit, { ...key, after: crypto.randomUUID() })).status
+  ).toBe(422);
+  expect((await call(audit, { ...key, limit: 26 })).status).toBe(400);
+  const first = await (await call(audit, { ...key, limit: 2 })).json();
+  expect(first).toEqual({
+    ...key,
+    campaignId: readback.id,
+    entries: [
+      winner,
+      expect.objectContaining({
+        approvalId: next.approvalId,
+        status: "expired",
+      }),
+    ],
+    nextCursor: next.approvalId,
+  });
+  expect(
+    await (await call(audit, { ...key, after: next.approvalId })).json()
+  ).toEqual({
+    ...key,
+    campaignId: readback.id,
+    entries: [revoked],
+    nextCursor: null,
+  });
+  expect(send).toHaveBeenCalledTimes(beforeHistory);
   for (const [, init] of send.mock.calls.slice(before)) {
     expect(init?.method ?? "GET").toBe("GET");
   }
   expect((await call("disconnect", { accountId, grantId })).status).toBe(200);
+  expect((await call(audit, key)).status).toBe(403);
   expect((await call(review, key)).status).toBe(403);
 });

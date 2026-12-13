@@ -2,6 +2,7 @@ import { MetaConsentApi } from "@delulu/contracts/meta-advertising";
 import {
   acceptMetaCode,
   approveMetaBudget,
+  auditMetaBudget,
   cancelMetaAds,
   completeMetaAds,
   createPausedMetaCampaign,
@@ -31,6 +32,14 @@ export const MetaConsentHandlers = HttpApiBuilder.group(
   "metaAds",
   (handlers) =>
     handlers
+      .handle(
+        "auditMetaBudget",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* auditMetaBudget(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
       .handle(
         "reviewMetaBudget",
         Effect.fnUntraced(function* ({ params, payload }) {
