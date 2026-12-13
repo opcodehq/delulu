@@ -282,7 +282,11 @@ The scheduled revision test saves and reloads both settings snapshots. The [work
 
 Choose **Post languages** in the account options or use `delulu post --to bluesky --bluesky-languages en,hi --draft "Hello"`. API and SDK clients set `{"platform":"BLUESKY","values":{"languages":["en","hi"]}}` on the target settings. MCP accepts `blueskyLanguages` on create and update. Omit the setting to leave the language unspecified on new posts. The composer can clear a saved choice.
 
-The [Bluesky post lexicon](https://github.com/bluesky-social/atproto/blob/main/packages/api/lexicons/app/bsky/feed/post.json) accepts up to three tags. Use distinct language tags with a two- or three-letter primary code. Each segment of a thread receives the same canonical tags. Submission rejects unsupported reply restrictions. Local checks cover validation, revision storage and reload, thread payloads, mixed targets and editor behavior. Verify actual rendering with an authorized account. Quote posts and external link cards remain open.
+The [Bluesky post lexicon](https://github.com/bluesky-social/atproto/blob/main/packages/api/lexicons/app/bsky/feed/post.json) accepts up to three tags. Use distinct language tags with a two- or three-letter primary code. Each segment of a thread receives the same canonical tags. Submission rejects unsupported reply restrictions. Local checks cover validation, revision storage and reload, thread payloads, mixed targets and editor behavior. Verify actual rendering with an authorized account. External link cards remain open.
+
+### Bluesky quotes and outbound replies · local verification
+
+The [publishing guide](../features/bluesky-publishing.md) covers the composer, CLI, MCP, HTTP and SDKs. Authors preview a public post and save its URI, CID and thread root. The publisher compares those references before the first media upload or record creation. Restart tests retain the external root and the last confirmed parent. The approval view uses the selected revision. The public lookup requires an active workspace connection and sends no account credentials upstream. Live rendering and access remain unverified.
 
 ### Google Ads account selection and reporting · local verification
 

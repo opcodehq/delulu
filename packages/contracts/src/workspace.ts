@@ -1,9 +1,11 @@
 import {
+  BlueskyPostRef,
   PlatformSettings,
   ReviewActivityType,
   Scope,
   WorkspaceRole,
 } from "@delulu/core";
+import { parseBlueskyPost } from "@delulu/core/publishing/bluesky";
 import { youtubeRegionPattern } from "@delulu/core/publishing/youtube";
 import { Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api";
@@ -434,6 +436,25 @@ export const ConnectionsGroup = HttpApiGroup.make("connections")
         after: Schema.optional(Schema.String),
       },
       success: ConnectionMediaPage,
+      error: [...domainErrors, ProviderUnavailableErrorResponse],
+    }),
+    HttpApiEndpoint.get("blueskyPost", "/:id/bluesky-post", {
+      params: ResourcePath,
+      query: {
+        link: Schema.String.check(
+          Schema.isMaxLength(1500),
+          Schema.makeFilter(
+            (value) =>
+              !!parseBlueskyPost(value) || "Enter a Bluesky post link or AT URI"
+          )
+        ),
+      },
+      success: Schema.Struct({
+        post: BlueskyPostRef,
+        root: BlueskyPostRef,
+        handle: Schema.String,
+        text: Schema.String,
+      }),
       error: [...domainErrors, ProviderUnavailableErrorResponse],
     }),
     HttpApiEndpoint.get("youtubeCategories", "/:id/youtube-categories", {

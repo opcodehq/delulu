@@ -15,6 +15,7 @@ export {
 export * from "./errors";
 export { blueskyMetadata } from "./platforms/bluesky/constants";
 export { blueskySignedState } from "./platforms/bluesky/oauth";
+export { resolveBlueskyPost } from "./platforms/bluesky/reference";
 export { connectFacebookPage } from "./platforms/facebook/auth";
 export { GRAPH_VERSION as FACEBOOK_GRAPH_VERSION } from "./platforms/facebook/constants";
 export {

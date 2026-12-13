@@ -12,6 +12,7 @@ test.beforeEach(async ({ page }) => {
       team: { role: "approver", publicShareLinks: false },
       revisionPost: "scheduled",
       pendingReview: true,
+      blueskyPost: true,
     };
   });
 });
@@ -57,6 +58,15 @@ test("approval previews the selected publication and submits the viewed revision
   await expect(
     dialog.getByText("New draft caption", { exact: true })
   ).toHaveCount(0);
+  await expect(dialog.getByText("Quoting", { exact: true })).toBeVisible();
+  await expect(
+    dialog.getByRole("link", {
+      name: "at://did:plc:u5cwb2mwiv2bfq53cjufe6yn/app.bsky.feed.post/test",
+    })
+  ).toHaveAttribute(
+    "href",
+    "https://bsky.app/profile/did:plc:u5cwb2mwiv2bfq53cjufe6yn/post/test"
+  );
   await dialog.getByLabel("Comment (optional)").fill("Ready to publish");
   await dialog.getByRole("button", { name: "Approve", exact: true }).click();
   await expect

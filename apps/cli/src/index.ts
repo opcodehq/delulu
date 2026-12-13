@@ -2,11 +2,13 @@
 import { writeFile } from "node:fs/promises";
 import {
   type ApiClient,
+  type BlueskyLink,
   decodeAutomationPatch,
   decodeAutomationWrite,
   insightsCsv,
   makePostEdit,
   makeSimplePostWrite,
+  pinBlueskyPost,
   runEffect,
 } from "@delulu/client";
 import { Command, CommanderError } from "commander";
@@ -1142,7 +1144,33 @@ program
     })
   );
 
-withVideoOptions(program.command("post [caption]"))
+const blueskyLink = (command: {
+  blueskyQuote?: string;
+  blueskyReply?: string;
+  clearBlueskyReference?: boolean;
+}): BlueskyLink | null | undefined => {
+  const {
+    blueskyQuote: quote,
+    blueskyReply: reply,
+    clearBlueskyReference: clear,
+  } = command;
+  if ([quote, reply, clear].filter((value) => value !== undefined).length > 1) {
+    throw usageError("Choose one Bluesky quote, reply or removal");
+  }
+  if (quote !== undefined) {
+    return { kind: "quote", link: quote };
+  }
+  if (reply !== undefined) {
+    return { kind: "reply", link: reply };
+  }
+  return clear ? null : undefined;
+};
+const withPublishingOptions = (command: Command) =>
+  withVideoOptions(command)
+    .option("--bluesky-quote <link>", "Quote a public Bluesky post")
+    .option("--bluesky-reply <link>", "Reply to a public Bluesky post");
+
+withPublishingOptions(program.command("post [caption]"))
   .description("Create a draft, schedule, or publish atomically")
   .option("--file <path>", "Read content from a UTF-8 file")
   .requiredOption(
@@ -1222,12 +1250,14 @@ withVideoOptions(program.command("post [caption]"))
           ? "schedule"
           : "draft";
       const youtube = youtubeOptions(command);
+      const reference = blueskyLink(command);
       const blueskyLanguages = command.blueskyLanguages
         ?.split(",")
         .map((tag: string) => tag.trim());
       const fingerprintValue = {
         workspaceId: id,
         ...(youtube ? { youtube } : {}),
+        ...(reference === undefined ? {} : { reference }),
         ...(blueskyLanguages ? { blueskyLanguages } : {}),
         content: content ?? "",
         ...(command.story ? { story: true } : {}),
@@ -1305,6 +1335,19 @@ withVideoOptions(program.command("post [caption]"))
           },
         };
       }
+      if (reference && !availableAccounts) {
+        availableAccounts = await listAccounts(client, id);
+      }
+      const blueskyReference =
+        reference && availableAccounts
+          ? await pinBlueskyPost(
+              client,
+              runEffect,
+              id,
+              resolveAccounts(availableAccounts, command.to),
+              reference
+            )
+          : undefined;
       let mediaIndex = 0;
       let result: PostFlowResult;
       try {
@@ -1312,6 +1355,7 @@ withVideoOptions(program.command("post [caption]"))
           {
             caption: content ?? "",
             blueskyLanguages,
+            blueskyReference,
             youtube,
             story: Boolean(command.story),
             accountSelectors: command.to,
@@ -1464,8 +1508,9 @@ program
     })
   );
 
-withVideoOptions(program.command("edit <post-id> [caption]"))
+withPublishingOptions(program.command("edit <post-id> [caption]"))
   .description("Edit a draft or scheduled post without publishing it")
+  .option("--clear-bluesky-reference", "Remove a quote or reply from the draft")
   .option("--file <path>", "Read replacement content from a UTF-8 file")
   .option("-t, --to <account>", "Replace target accounts", collect, [])
   .option("-m, --media <source>", "Replace media", collect, [])
@@ -1480,6 +1525,7 @@ withVideoOptions(program.command("edit <post-id> [caption]"))
         throw usageError("Choose only one of --at or --draft");
       }
       const youtube = youtubeOptions(command);
+      const reference = blueskyLink(command);
       const replacement = await resolveContent({
         argument: caption,
         file: command.file,
@@ -1493,6 +1539,7 @@ withVideoOptions(program.command("edit <post-id> [caption]"))
           postId,
           replacement,
           ...(youtube ? { youtube } : {}),
+          ...(reference === undefined ? {} : { reference }),
           to: splitValues(command.to).sort(),
           media: splitValues(command.media),
           privacy: command.privacy,
@@ -1541,6 +1588,13 @@ withVideoOptions(program.command("edit <post-id> [caption]"))
             return account;
           });
       const edit = {
+        blueskyReference: await pinBlueskyPost(
+          client,
+          runEffect,
+          id,
+          selected,
+          reference
+        ),
         connections: selected.map(({ id, platform }) => ({ id, platform })),
         scheduledAt: command.at
           ? isoTimestamp(command.at)

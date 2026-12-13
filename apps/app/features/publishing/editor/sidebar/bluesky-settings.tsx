@@ -3,6 +3,7 @@ import { blueskyLanguageIssue } from "@delulu/core/publishing/bluesky";
 import { Input } from "@delulu/design-system/components/ui/input";
 import { Label } from "@delulu/design-system/components/ui/label";
 import { useStore } from "@/features/publishing/store";
+import { BlueskyReference } from "./bluesky-reference";
 
 export function BlueskySettingsDisplay({ providerId }: { providerId: string }) {
   const stored = useStore((state) => state.providerSettings[providerId]);
@@ -42,6 +43,17 @@ export function BlueskySettingsDisplay({ providerId }: { providerId: string }) {
           {issue}
         </p>
       )}
+      <BlueskyReference
+        onChange={(reference) =>
+          set(providerId, {
+            type: "BLUESKY",
+            socialProviderId: providerId,
+            settings: { ...settings, reference },
+          })
+        }
+        providerId={providerId}
+        value={settings.reference}
+      />
     </div>
   );
 }

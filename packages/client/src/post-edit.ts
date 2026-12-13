@@ -4,8 +4,9 @@ import {
   youtubeRegionPattern,
 } from "@delulu/core/publishing/youtube";
 import {
-  applyBlueskyLanguages,
+  applyBlueskyOptions,
   applyTwitterPostOptions,
+  type BlueskyPostReference,
   makePostGraphWrite,
   type SimplePostConnection,
   type SimplePostSegment,
@@ -87,6 +88,7 @@ interface Edit {
   scheduledAt?: string | null;
   privacy?: string;
   youtube?: YouTubePostOptions;
+  blueskyReference?: BlueskyPostReference | null;
   blueskyLanguages?: readonly string[];
   x?: TwitterPostOptions;
 }
@@ -182,9 +184,10 @@ export function makePostEdit(
     }
   );
   const configured = applyYouTubeOptions(
-    applyBlueskyLanguages(
+    applyBlueskyOptions(
       applyTwitterPostOptions(connections, edit.x),
-      edit.blueskyLanguages
+      edit.blueskyLanguages,
+      edit.blueskyReference
     ),
     edit.youtube,
     edit.privacy

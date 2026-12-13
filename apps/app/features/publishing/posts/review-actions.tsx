@@ -21,6 +21,7 @@ import {
   useResourceAtom,
   useResourceRegistry,
 } from "@/shell/state/resources";
+import { BlueskyPostLink } from "../bluesky-post-link";
 
 interface ReviewActionsProps {
   postId: string;
@@ -171,6 +172,7 @@ export function ReviewActions({
             handleReview(showDialog === "approve" ? "APPROVED" : "REJECTED")
           }
           selectionChanged={selectionChanged}
+          targets={selectedPost.data?.targets}
           type={showDialog}
         />
       </div>
@@ -213,6 +215,7 @@ export function ReviewActions({
           handleReview(showDialog === "approve" ? "APPROVED" : "REJECTED")
         }
         selectionChanged={selectionChanged}
+        targets={selectedPost.data?.targets}
         type={showDialog}
       />
     </>
@@ -227,10 +230,12 @@ function ReviewDialog({
   onConfirm,
   onCommentChange,
   groups,
+  targets,
   selectionChanged,
 }: {
   type: "approve" | "reject" | null;
   groups: PostView["groups"] | undefined;
+  targets: PostView["targets"] | undefined;
   selectionChanged: boolean;
   comment: string;
   isProcessing: boolean;
@@ -254,6 +259,12 @@ function ReviewDialog({
         </DialogHeader>
         <div className="max-h-60 space-y-2 overflow-y-auto rounded-md border p-3">
           <p className="font-medium text-sm">Selected publication</p>
+          {!selectionChanged &&
+            targets?.map(({ id, settings }) =>
+              settings.platform === "BLUESKY" && settings.values.reference ? (
+                <BlueskyPostLink key={id} value={settings.values.reference} />
+              ) : null
+            )}
           {selectionChanged ? (
             <p className="text-destructive text-sm">
               The selected revision changed. Close this dialog and review it

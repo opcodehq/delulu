@@ -349,3 +349,43 @@ test("YouTube category discovery preserves an explicit choice until it is cleare
   await expect(country).toHaveValue("");
   await expect(category).toHaveValue("");
 });
+
+test("Bluesky quotes and replies require a preview and retain a saved choice on lookup failure", async ({
+  page,
+}) => {
+  await page.goto("/post?accounts&bluesky");
+  await chip(page, "Example Sky").click();
+  const settings = await postSettings(page);
+  const options = settings.getByRole("button", { name: "Example Sky options" });
+  await options.click();
+  const field = page.getByLabel("Bluesky post link", { exact: true });
+  const preview = page.getByRole("button", { name: "Preview Bluesky post" });
+  const url = "https://bsky.app/profile/author.example/post/";
+  await field.fill("https://example.com/profile/author.example/post/test");
+  await expect(preview).toBeDisabled();
+  await field.fill(url + "test?share=1");
+  await preview.click();
+  await expect(page.getByText("Summer in the mountains")).toBeVisible();
+  await page.getByRole("button", { name: "Quote post", exact: true }).click();
+  await expect(page.getByText("Quoting", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(field).toHaveCount(0);
+  await options.click();
+  await expect(page.getByText("Quoting", { exact: true })).toBeVisible();
+  await field.fill(url + "missing");
+  await preview.click();
+  await expect(
+    page.getByText(
+      "Couldn’t load this public post. Check the link and try again."
+    )
+  ).toBeVisible();
+  await expect(page.getByText("Quoting", { exact: true })).toBeVisible();
+  await field.fill(url + "test");
+  await preview.click();
+  await page
+    .getByRole("button", { name: "Reply to post", exact: true })
+    .click();
+  await expect(page.getByText("Replying to", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Remove reference" }).click();
+  await expect(page.getByText("Replying to", { exact: true })).toHaveCount(0);
+});

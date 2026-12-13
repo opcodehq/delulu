@@ -19,7 +19,7 @@ const SETTINGS_SUMMARY: Partial<Record<string, string>> = {
   YOUTUBE: "Visibility, audience, disclosure and category",
   SNAPCHAT: "Spotlight language and country",
   THREADS: "Reply audience, topic and preview link",
-  BLUESKY: "Post languages",
+  BLUESKY: "Post languages, quotes and replies",
   FACEBOOK: "Page post, Story, destination link",
   PINTEREST: "Board, section, destination link",
   GOOGLE_BUSINESS: "Post type, button, event or offer details",

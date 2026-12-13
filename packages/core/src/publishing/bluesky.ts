@@ -27,3 +27,32 @@ export function blueskyLanguageIssue(languages: readonly string[] | undefined) {
   }
   return "Enter distinct language tags such as en, hi or pt-BR.";
 }
+
+// Post records use CIDv1 DAG-CBOR with SHA-256 and a DID-based AT URI.
+export const blueskyPostCid = /^bafyrei[a-h][a-z2-7]{50}[aeimquy4]$/;
+export const blueskyPostUri =
+  /^at:\/\/(did:(?:plc:[a-z2-7]{24}|web:[a-zA-Z0-9._:%-]{1,512}))\/app\.bsky\.feed\.post\/(?!\.{1,2}$)([a-zA-Z0-9._:~-]{1,512})$/;
+const postLink =
+  /^https:\/\/bsky\.app\/profile\/([a-zA-Z0-9._:%-]{1,520})\/post\/([a-zA-Z0-9._:~-]{1,512})\/?(?:\?[^\s#]*)?$/;
+const handlePattern =
+  /^(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z](?:[a-z\d-]{0,61}[a-z\d])?$/i;
+
+export function parseBlueskyPost(value: string) {
+  if (value.length > 1500) {
+    return;
+  }
+  const match = blueskyPostUri.exec(value) ?? postLink.exec(value);
+  if (!match || match[2] === "." || match[2] === "..") {
+    return;
+  }
+  const [, actor, key] = match;
+  if (actor.startsWith("did:")) {
+    if (!blueskyPostUri.test(`at://${actor}/app.bsky.feed.post/${key}`)) {
+      return;
+    }
+    return { actor, key };
+  }
+  if (actor.length <= 253 && handlePattern.test(actor)) {
+    return { actor: actor.toLowerCase(), key };
+  }
+}

@@ -514,6 +514,21 @@ export const ConnectionsHandlers = HttpApiBuilder.group(
           });
         })
       )
+      .handle("blueskyPost", ({ params, query }) =>
+        Effect.gen(function* () {
+          const auth = yield* CurrentAuth;
+          const access = yield* workspaces.require({
+            workspaceId: params.workspaceId,
+            auth,
+            scope: "accounts:read",
+          });
+          return yield* connections.getBlueskyPost({
+            workspaceId: access.workspaceId,
+            connectionId: params.id,
+            link: query.link,
+          });
+        })
+      )
       .handle("youtubeCategories", ({ params, query }) =>
         Effect.gen(function* () {
           const auth = yield* CurrentAuth;

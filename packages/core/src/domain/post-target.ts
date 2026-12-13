@@ -1,7 +1,11 @@
 import { Effect, Schema } from "effect";
 import { Model } from "effect/schema";
 import { ConnectionId, PostGroupId, PostId, PostTargetId } from "../kernel/ids";
-import { blueskyLanguageIssue } from "../publishing/bluesky";
+import {
+  blueskyLanguageIssue,
+  blueskyPostCid,
+  blueskyPostUri,
+} from "../publishing/bluesky";
 import { isDestinationLink } from "../publishing/destination-link";
 import { GoogleBusinessTargetValues } from "../publishing/google-business";
 import { PinterestTargetValues } from "../publishing/pinterest";
@@ -35,6 +39,10 @@ const settings = <Platform extends string, Values extends Schema.Top>(
   platform: Platform,
   values: Values
 ) => Schema.Struct({ platform: Schema.Literal(platform), values });
+export const BlueskyPostRef = Schema.Struct({
+  uri: Schema.String.check(Schema.isPattern(blueskyPostUri)),
+  cid: Schema.String.check(Schema.isPattern(blueskyPostCid)),
+});
 export const PlatformSettings = Schema.Union([
   settings(
     "SNAPCHAT",
@@ -46,6 +54,13 @@ export const PlatformSettings = Schema.Union([
     "BLUESKY",
     Schema.Struct({
       replyDisabled: Schema.optional(Schema.Boolean),
+      reference: Schema.optional(
+        Schema.Struct({
+          kind: Schema.Literals(["quote", "reply"]),
+          post: BlueskyPostRef,
+          root: BlueskyPostRef,
+        })
+      ),
       languages: Schema.optional(
         Schema.Array(Schema.String).check(
           Schema.isMinLength(1),

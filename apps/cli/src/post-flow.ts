@@ -1,7 +1,8 @@
 import {
-  applyBlueskyLanguages,
+  applyBlueskyOptions,
   applyTwitterPostOptions,
   applyYouTubeOptions,
+  type BlueskyPostReference,
   type SimplePostConnection,
   storySettings,
   type TwitterPostOptions,
@@ -127,6 +128,7 @@ export interface SubmitPostInput {
   readonly scheduledAt?: string;
   readonly privacy?: string;
   readonly youtube?: YouTubePostOptions;
+  readonly blueskyReference?: BlueskyPostReference | null;
   readonly blueskyLanguages?: readonly string[];
   readonly story?: boolean;
   readonly trialReel?: boolean;
@@ -446,7 +448,11 @@ export const submitPost = async (
   const targets = withTwitterOptions(baseConnections, input.twitter);
   let connections: PostConnectionInput[];
   try {
-    connections = applyBlueskyLanguages(targets, input.blueskyLanguages);
+    connections = applyBlueskyOptions(
+      targets,
+      input.blueskyLanguages,
+      input.blueskyReference
+    );
   } catch (cause) {
     throw new CliError({
       code: "INVALID_BLUESKY_LANGUAGES",
