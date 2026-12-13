@@ -150,7 +150,9 @@ the first post. A preview cannot accompany media on that post. Set `topicTag`
 or `previewLink` to `null` to clear that field on an edit.
 
 For LinkedIn, pass `"linkedin": {"visibility":"CONNECTIONS","disableResharing":true}`
-to restrict a member post to connections and prevent reposts. Pages require
+to restrict a member post to connections and prevent reposts. Use
+`"linkedin":{"visibility":"LOGGED_IN"}` to reach all signed-in LinkedIn members.
+Pages require
 `PUBLIC`. When using `update_post`, send only `"linkedin":{"disableResharing":false}`
 to remove the author's restriction while preserving the audience.
 To [reshare a LinkedIn post](/guides/publishing/#reshare-a-linkedin-post), pass

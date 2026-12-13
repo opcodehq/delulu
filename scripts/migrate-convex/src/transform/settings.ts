@@ -1,3 +1,5 @@
+import { isLinkedInAudience } from "@delulu/core/publishing/linkedin";
+import { TransformFatal } from "./context";
 /**
  * Default `PlatformSettings` per platform. Reproduced from
  * `packages/client/src/post-write.ts` (`settingsFor` is not exported and the
@@ -44,11 +46,13 @@ export const settingsFor = (
           graduationStrategy: "MANUAL",
         },
       };
-    case "LINKEDIN":
-      return {
-        platform: "LINKEDIN",
-        values: { visibility: privacy === "CONNECTIONS" ? privacy : "PUBLIC" },
-      };
+    case "LINKEDIN": {
+      const visibility = privacy ?? "PUBLIC";
+      if (!isLinkedInAudience(visibility)) {
+        throw new TransformFatal("Cannot safely import LinkedIn audience");
+      }
+      return { platform: "LINKEDIN", values: { visibility } };
+    }
     case "PINTEREST":
       return { platform: "PINTEREST", values: {} };
     case "THREADS":

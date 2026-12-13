@@ -517,7 +517,7 @@ PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6ValuesPollOption0
 })
 
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6Values", {
-    'visibility': Literal['PUBLIC', 'CONNECTIONS'],
+    'visibility': Literal['PUBLIC', 'LOGGED_IN', 'CONNECTIONS'],
     'disableResharing': NotRequired[bool | None],
     'card': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1ValuesCardOption0 | None],
     'reshareOf': NotRequired[str | None],

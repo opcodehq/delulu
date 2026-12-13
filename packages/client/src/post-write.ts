@@ -7,6 +7,7 @@ import {
   parseBlueskyPost,
 } from "@delulu/core/publishing/bluesky";
 import { facebookPageAudienceIssue } from "@delulu/core/publishing/facebook";
+import { isLinkedInAudience } from "@delulu/core/publishing/linkedin";
 import {
   parseTwitterPostId,
   twitterPollIssue,
@@ -178,7 +179,7 @@ export function storySettings(platform: string): TargetSettings {
 }
 
 export function linkedInVisibility(value = "PUBLIC") {
-  if (value !== "PUBLIC" && value !== "CONNECTIONS") {
+  if (!isLinkedInAudience(value)) {
     throw new Error("Invalid LinkedIn visibility");
   }
   return value;

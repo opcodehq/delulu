@@ -7,7 +7,7 @@ import {
   type TransformResult,
 } from "../../src/transform/pipeline";
 import { buildSnapshotZip } from "../fixtures/builder";
-import { legacyTables, T } from "../fixtures/legacy-data";
+import { legacyTables, linkedInSnapshot, T } from "../fixtures/legacy-data";
 
 const PUBLISH_JOB_KEY = /^publish-target:post_target_/;
 const POST_ID = /^post_/;
@@ -158,6 +158,34 @@ describe("runTransform (golden fixture)", () => {
   });
 });
 
+describe("LinkedIn migration audiences", () => {
+  const migrate = async (visibility?: string) => {
+    const tables = linkedInSnapshot(visibility);
+    return runTransform(
+      await parseSnapshotBuffer(Buffer.from(buildSnapshotZip(tables)))
+    );
+  };
+  it.each([
+    "CONNECTIONS",
+    "LOGGED_IN",
+  ])("preserves a scheduled %s member post", async (visibility) => {
+    const result = await migrate(visibility);
+    const post = postByLegacy(result, "post_alice_scheduled");
+    const target = result.ctx.load.postTargets.find(
+      (row) => row.postId === post?.id
+    );
+    expect(JSON.parse(target!.settings)).toEqual({
+      platform: "LINKEDIN",
+      values: { visibility, disableResharing: true },
+    });
+  });
+  it.each([
+    "UNKNOWN",
+    undefined,
+  ])("stops before replacing an unsafe LinkedIn audience with public (%#)", async (visibility) => {
+    await expect(migrate(visibility)).rejects.toThrow("LinkedIn");
+  });
+});
 describe("runTransform billing selection", () => {
   it("keeps the active base plan when the user points at an add-on", async () => {
     const tables = structuredClone(legacyTables);

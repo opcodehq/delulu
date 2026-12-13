@@ -739,3 +739,11 @@ Local evidence under `.context/li-poll-*` includes 42 desktop and mobile checks,
 The composer, CLI, MCP and SDKs accept an original LinkedIn share or ugcPost URN with commentary. The composer also accepts a matching feed link. Reviewers can open the original. Reshare permission on the new post stays independent. A changed source invalidates recovery and a create returning the parent ID requires reconciliation.
 
 Evidence under `.context/li-reshare-*` covers 46 desktop and mobile checks, 504 database tests, 524 provider tests, both externally installed SDKs and links across 45 docs pages. The member fixture checked the restricted audience and the Page fixture recovered after acceptance with a single create. Nine manifest tests passed with the live suite disabled. Article, poll and reshare cases require explicit selection. No live provider checks were run.
+
+### Signed-in LinkedIn audiences · 2026-12-14
+
+Member posts can select all signed-in members separately from first-degree connections. The approval dialog shows the selected audience. Restricted Page drafts retain their original visibility and require an explicit change before review or scheduling. The worker resumes member video processing with the same audience and rejects inconsistent create receipts.
+
+The legacy importer previously converted a scheduled target with `LOGGED_IN` to `PUBLIC`. The regression is recorded in `.context/li-audience-red.log`. The importer now preserves the target and stops if it cannot safely interpret LinkedIn settings. An isolated database check verified that a rejected second import left the restricted target and ID intact. This is independent of the deployed migration journal reconciliation.
+
+Evidence under `.context/li-audience-*` covers 50 browser checks, 506 worker, service and HTTP integration tests, 37 importer unit tests and 6 importer database tests, both installed SDKs and links across 45 pages. Live audience enforcement still needs the separately authorized PV04 check.

@@ -10,6 +10,7 @@ import {
 import { isDestinationLink } from "../publishing/destination-link";
 import { GoogleBusinessTargetValues } from "../publishing/google-business";
 import {
+  linkedInAudiences,
   linkedInCardIssue,
   linkedInContentIssue,
   linkedInPollDurations,
@@ -125,7 +126,7 @@ export const PlatformSettings = Schema.Union([
   settings(
     "LINKEDIN",
     Schema.Struct({
-      visibility: Schema.Literals(["PUBLIC", "CONNECTIONS"]),
+      visibility: Schema.Literals(linkedInAudiences),
       disableResharing: Schema.optional(Schema.Boolean),
       card: Schema.optional(
         linkCard.check(

@@ -925,7 +925,10 @@ describe("LinkedIn current API contract", () => {
     );
   });
 
-  it("never widens a restricted Page audience to public", async () => {
+  it.each([
+    "LOGGED_IN",
+    "CONNECTIONS",
+  ] as const)("never widens a %s Page audience to public", async (visibility) => {
     const Store = Layer.succeed(ConnectionStore, {
       getSocialProviderWithDecryptedTokens: () =>
         Effect.succeed({
@@ -951,7 +954,7 @@ describe("LinkedIn current API contract", () => {
               providerSettings: {
                 type: "LINKEDIN",
                 socialProviderId: "page",
-                settings: { visibility: "CONNECTIONS" },
+                settings: { visibility },
               },
               content: [
                 {
@@ -977,6 +980,10 @@ describe("LinkedIn current API contract", () => {
   it.each([
     { headers: {}, data: {} },
     { headers: {}, data: { id: "urn:li:share:22" } },
+    {
+      headers: { "x-restli-id": "urn:li:share:123" },
+      data: { visibility: "LOGGED_IN" },
+    },
     { headers: { "x-restli-id": "urn:li:image:123" }, data: {} },
     { headers: { "x-restli-id": "urn:li:share:123/redirect" }, data: {} },
     {

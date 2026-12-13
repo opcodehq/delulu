@@ -2,6 +2,7 @@
 
 import { BULK_UPLOAD_SCHEDULED } from "@delulu/analytics/events";
 import { useAnalytics } from "@delulu/analytics/posthog/client";
+import type { LinkedInAudience } from "@delulu/core/publishing/linkedin";
 import {
   Alert,
   AlertDescription,
@@ -76,7 +77,7 @@ type PlatformSettingsValue =
     }
   | {
       readonly platform: "LINKEDIN";
-      readonly values: { readonly visibility: "PUBLIC" | "CONNECTIONS" };
+      readonly values: { readonly visibility: LinkedInAudience };
     }
   | {
       readonly platform: "PINTEREST";

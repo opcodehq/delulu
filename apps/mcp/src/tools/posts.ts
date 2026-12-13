@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
+  linkedInAudiences,
   linkedInPollDurations,
   linkedInPollLimits,
   threadsReplyChoices,
@@ -37,7 +38,7 @@ const linkCard = z
   .optional();
 const linkedin = z
   .object({
-    visibility: z.enum(["PUBLIC", "CONNECTIONS"]).optional(),
+    visibility: z.enum(linkedInAudiences).optional(),
     disableResharing: z.boolean().optional(),
     reshareOf: z
       .string()
@@ -67,7 +68,7 @@ const linkedin = z
   .strict()
   .optional()
   .describe(
-    "Apply only to LinkedIn. Connections-only posts require a member account."
+    "Apply only to LinkedIn. LOGGED_IN and CONNECTIONS require a member account. Pages require PUBLIC."
   );
 const youtube = z
   .object({

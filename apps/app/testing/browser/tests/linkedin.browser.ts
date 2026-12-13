@@ -22,8 +22,8 @@ for (const accountType of ["member", "organization"] as const) {
     await expect(title).toHaveValue("Quarterly results");
     await title.fill("Annual results");
     await openOptions(page);
-    const toggle = page.getByRole("switch", { name: "Connections only" });
-    await expect(toggle).toBeChecked();
+    const audience = page.getByRole("combobox", { name: "LinkedIn audience" });
+    await expect(audience).toHaveValue("CONNECTIONS");
     if (accountType === "organization") {
       await expect(page.getByRole("alert")).toContainText("LinkedIn Pages");
     }
@@ -34,26 +34,24 @@ for (const accountType of ["member", "organization"] as const) {
     await expect(reshare).toBeChecked({
       checked: accountType === "organization",
     });
-    await toggle.click();
-    await expect(toggle).not.toBeChecked();
     if (accountType === "organization") {
-      await expect(toggle).toBeDisabled();
+      await expect(
+        audience.locator('option[value="LOGGED_IN"]')
+      ).toBeDisabled();
+    }
+    await audience.selectOption("PUBLIC");
+    await expect(audience).toHaveValue("PUBLIC");
+    if (accountType === "organization") {
+      await expect(audience).toBeDisabled();
     } else {
-      await toggle.click();
-      await expect(toggle).toBeChecked();
+      await audience.selectOption("LOGGED_IN");
+      await expect(
+        page.getByText("Anyone signed in to LinkedIn", { exact: false })
+      ).toBeVisible();
+      await audience.selectOption("CONNECTIONS");
+      await expect(audience).toHaveValue("CONNECTIONS");
     }
-    await page
-      .getByRole("dialog", { name: "Swaraj Bachu Settings" })
-      .getByRole("button", { name: "Close", exact: true })
-      .click();
-    const sheet = page.getByRole("dialog", {
-      name: "Post settings",
-      exact: true,
-    });
-    if (await sheet.isVisible()) {
-      await sheet.getByRole("button", { name: "Close", exact: true }).click();
-    }
-    await page.getByRole("button", { name: "Save draft", exact: true }).click();
+    await saveDraft(page);
     await expect
       .poll(() =>
         page.evaluate(() => window.fixtureConfig?.revisionWrites?.[0])
@@ -340,6 +338,7 @@ test("LinkedIn review shows the original post for a reshare", async ({
       revisionPost: "scheduled",
       linkedinPost: "member",
       linkedinReshare: "urn:li:share:42",
+      linkedinAudience: "LOGGED_IN",
       pendingReview: true,
     };
   });
@@ -349,6 +348,11 @@ test("LinkedIn review shows the original post for a reshare", async ({
   await page.getByRole("button", { name: "Approve", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Approve post" });
   await expect(
+    dialog.getByText(
+      "LinkedIn audience · Signed-in LinkedIn members · Resharing disabled"
+    )
+  ).toBeVisible();
+  await expect(
     dialog.getByRole("link", {
       name: "Original LinkedIn post · urn:li:share:42",
     })
@@ -357,3 +361,53 @@ test("LinkedIn review shows the original post for a reshare", async ({
     "https://www.linkedin.com/feed/update/urn:li:share:42"
   );
 });
+
+for (const accountType of ["member", "organization"] as const) {
+  test(
+    "Signed-in audience survives " +
+      accountType +
+      " draft reload and unrelated changes",
+    async ({ page }) => {
+      await page.addInitScript((linkedinPost) => {
+        window.fixtureConfig = {
+          revisionPost: "scheduled",
+          connections: true,
+          linkedinPost,
+          linkedinAudience: "LOGGED_IN",
+        };
+      }, accountType);
+      await page.goto("/post/post_fixture0001");
+      await expect(
+        page.getByRole("textbox", { name: "Post content" })
+      ).toHaveValue("New draft caption");
+      await openOptions(page);
+      const audience = page.getByRole("combobox", {
+        name: "LinkedIn audience",
+      });
+      await expect(audience).toHaveValue("LOGGED_IN");
+      if (accountType === "organization") {
+        await expect(page.getByRole("alert")).toContainText("LinkedIn Pages");
+      }
+      await page.getByRole("switch", { name: "Disable resharing" }).click();
+      await expect(audience).toHaveValue("LOGGED_IN");
+      await saveDraft(page);
+      await expect
+        .poll(() =>
+          page.evaluate(() => window.fixtureConfig?.revisionWrites?.[0])
+        )
+        .toMatchObject({
+          targets: [
+            {
+              settings: {
+                platform: "LINKEDIN",
+                values: {
+                  visibility: "LOGGED_IN",
+                  disableResharing: accountType === "organization",
+                },
+              },
+            },
+          ],
+        });
+    }
+  );
+}

@@ -2,6 +2,7 @@ import { GOOGLE_BUSINESS_TOPIC_TYPES } from "@delulu/core/publishing/google-busi
 import {
   isLinkedInPage,
   linkedInAudienceIssue,
+  linkedInAudiences,
   linkedInPostUrl,
   linkedInPostUrn,
 } from "@delulu/core/publishing/linkedin";
@@ -31,7 +32,7 @@ const confirmed = z.discriminatedUnion("platform", [
     platform: z.literal("LINKEDIN"),
     remoteId: linkedInPostId,
     organization: z.boolean(),
-    visibility: z.enum(["PUBLIC", "CONNECTIONS"]),
+    visibility: z.enum(linkedInAudiences),
     disableResharing: z.boolean().optional(),
     card: linkedInCardSchema.optional(),
     poll: linkedInPollSchema.optional(),

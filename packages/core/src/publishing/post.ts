@@ -13,7 +13,9 @@ import {
 } from "./google-business";
 import type { LinkCard } from "./link-card";
 import {
+  type LinkedInAudience,
   type LinkedInPoll,
+  linkedInAudiences,
   linkedInCardIssue,
   linkedInContentIssue,
   linkedInPollDurations,
@@ -419,7 +421,7 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
     type: z.literal(SocialTypes.LINKEDIN),
     settings: z
       .object({
-        visibility: z.enum(["PUBLIC", "CONNECTIONS"]),
+        visibility: z.enum(linkedInAudiences),
         disableResharing: z.boolean().optional(),
         card: linkedInCardSchema.optional(),
         poll: linkedInPollSchema.optional(),
@@ -507,7 +509,7 @@ export interface FacebookSettings {
 }
 
 export interface LinkedInSettings {
-  visibility: "PUBLIC" | "CONNECTIONS";
+  visibility: LinkedInAudience;
   disableResharing?: boolean;
   card?: LinkCard;
   poll?: LinkedInPoll;

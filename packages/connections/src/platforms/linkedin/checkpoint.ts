@@ -1,3 +1,4 @@
+import { linkedInAudiences } from "@delulu/core/publishing/linkedin";
 import { z } from "zod";
 import type { ThreadTarget } from "../../thread-checkpoint";
 
@@ -13,7 +14,7 @@ const processing = z.strictObject({
   connectionId: id,
   profileId: id,
   organization: z.boolean(),
-  visibility: z.enum(["PUBLIC", "CONNECTIONS"]),
+  visibility: z.enum(linkedInAudiences),
   disableResharing: z.boolean().optional(),
   videoKey: key,
   coverKey: key.nullable(),

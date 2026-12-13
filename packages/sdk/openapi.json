@@ -13269,6 +13269,7 @@
                                                   "type": "string",
                                                   "enum": [
                                                     "PUBLIC",
+                                                    "LOGGED_IN",
                                                     "CONNECTIONS"
                                                   ]
                                                 },
@@ -14385,6 +14386,7 @@
                                               "type": "string",
                                               "enum": [
                                                 "PUBLIC",
+                                                "LOGGED_IN",
                                                 "CONNECTIONS"
                                               ]
                                             },
@@ -15791,6 +15793,7 @@
                                             "type": "string",
                                             "enum": [
                                               "PUBLIC",
+                                              "LOGGED_IN",
                                               "CONNECTIONS"
                                             ]
                                           },
@@ -16907,6 +16910,7 @@
                                         "type": "string",
                                         "enum": [
                                           "PUBLIC",
+                                          "LOGGED_IN",
                                           "CONNECTIONS"
                                         ]
                                       },
@@ -18200,6 +18204,7 @@
                                       "type": "string",
                                       "enum": [
                                         "PUBLIC",
+                                        "LOGGED_IN",
                                         "CONNECTIONS"
                                       ]
                                     },
@@ -19439,6 +19444,7 @@
                                             "type": "string",
                                             "enum": [
                                               "PUBLIC",
+                                              "LOGGED_IN",
                                               "CONNECTIONS"
                                             ]
                                           },
@@ -20555,6 +20561,7 @@
                                         "type": "string",
                                         "enum": [
                                           "PUBLIC",
+                                          "LOGGED_IN",
                                           "CONNECTIONS"
                                         ]
                                       },
@@ -21936,6 +21943,7 @@
                                                       "type": "string",
                                                       "enum": [
                                                         "PUBLIC",
+                                                        "LOGGED_IN",
                                                         "CONNECTIONS"
                                                       ]
                                                     },
@@ -23052,6 +23060,7 @@
                                                   "type": "string",
                                                   "enum": [
                                                     "PUBLIC",
+                                                    "LOGGED_IN",
                                                     "CONNECTIONS"
                                                   ]
                                                 },
@@ -24406,6 +24415,7 @@
                                         "type": "string",
                                         "enum": [
                                           "PUBLIC",
+                                          "LOGGED_IN",
                                           "CONNECTIONS"
                                         ]
                                       },
@@ -25646,6 +25656,7 @@
                                             "type": "string",
                                             "enum": [
                                               "PUBLIC",
+                                              "LOGGED_IN",
                                               "CONNECTIONS"
                                             ]
                                           },
@@ -26762,6 +26773,7 @@
                                         "type": "string",
                                         "enum": [
                                           "PUBLIC",
+                                          "LOGGED_IN",
                                           "CONNECTIONS"
                                         ]
                                       },
@@ -28121,6 +28133,7 @@
                                             "type": "string",
                                             "enum": [
                                               "PUBLIC",
+                                              "LOGGED_IN",
                                               "CONNECTIONS"
                                             ]
                                           },
@@ -29237,6 +29250,7 @@
                                         "type": "string",
                                         "enum": [
                                           "PUBLIC",
+                                          "LOGGED_IN",
                                           "CONNECTIONS"
                                         ]
                                       },
@@ -30530,6 +30544,7 @@
                                       "type": "string",
                                       "enum": [
                                         "PUBLIC",
+                                        "LOGGED_IN",
                                         "CONNECTIONS"
                                       ]
                                     },
@@ -31709,6 +31724,7 @@
                                     "type": "string",
                                     "enum": [
                                       "PUBLIC",
+                                      "LOGGED_IN",
                                       "CONNECTIONS"
                                     ]
                                   },
@@ -32858,6 +32874,7 @@
                                   "type": "string",
                                   "enum": [
                                     "PUBLIC",
+                                    "LOGGED_IN",
                                     "CONNECTIONS"
                                   ]
                                 },
@@ -33953,6 +33970,7 @@
                                 "type": "string",
                                 "enum": [
                                   "PUBLIC",
+                                  "LOGGED_IN",
                                   "CONNECTIONS"
                                 ]
                               },
@@ -34960,6 +34978,7 @@
                                   "type": "string",
                                   "enum": [
                                     "PUBLIC",
+                                    "LOGGED_IN",
                                     "CONNECTIONS"
                                   ]
                                 },

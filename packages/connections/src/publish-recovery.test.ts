@@ -515,6 +515,7 @@ it("refuses to attribute a confirmed post to another destination or revision tar
         { disableResharing: true },
         { card: { uri: "https://example.test", title: "Different" } },
         { visibility: "PUBLIC" },
+        { visibility: "LOGGED_IN" },
         { remoteId: "urn:li:person:123" },
       ],
     },

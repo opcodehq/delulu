@@ -847,7 +847,7 @@ it.each([
   "reshareOf",
 ] as const)("MCP limits LinkedIn %s to LinkedIn and preserves a restricted audience on edits", async (field) => {
   const values = {
-    visibility: "CONNECTIONS",
+    visibility: field === "poll" ? "LOGGED_IN" : "CONNECTIONS",
     disableResharing: true,
     [field]:
       field === "reshareOf"
@@ -907,7 +907,7 @@ it.each([
     ).toBeFalsy();
     expect(targetSettings(update.mock.calls[1]?.[0])[0]?.settings).toEqual({
       platform: "LINKEDIN",
-      values: { visibility: "CONNECTIONS", disableResharing: true },
+      values: { visibility: values.visibility, disableResharing: true },
     });
     expect(
       (

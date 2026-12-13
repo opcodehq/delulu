@@ -37,12 +37,26 @@ export const isLinkedInPage = (
   accountType === "organization" ||
   profileId.startsWith("urn:li:organization:");
 
+export const linkedInAudiences = [
+  "PUBLIC",
+  "LOGGED_IN",
+  "CONNECTIONS",
+] as const;
+export type LinkedInAudience = (typeof linkedInAudiences)[number];
+export const linkedInAudienceLabels: Record<LinkedInAudience, string> = {
+  PUBLIC: "Anyone",
+  LOGGED_IN: "Signed-in LinkedIn members",
+  CONNECTIONS: "Connections only",
+};
+export function isLinkedInAudience(value: unknown): value is LinkedInAudience {
+  return linkedInAudiences.some((audience) => audience === value);
+}
 export const linkedInAudienceIssue = (
-  visibility: "PUBLIC" | "CONNECTIONS",
+  visibility: LinkedInAudience,
   page: boolean
 ) =>
-  page && visibility === "CONNECTIONS"
-    ? "Connections-only posts require a LinkedIn member"
+  page && visibility !== "PUBLIC"
+    ? "Restricted posts require a LinkedIn member account. LinkedIn Pages can only publish publicly."
     : undefined;
 
 export const linkedInPollDurations = [

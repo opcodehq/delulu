@@ -103,6 +103,15 @@ const platformSettingsValue = (
       return candidate as PlatformSettingsValue;
     }
   }
+  // Never turn an undecodable audience into a public scheduled post.
+  if (platform.toUpperCase() === "LINKEDIN" && entry !== undefined) {
+    throw new TransformFatal(
+      "posts/" +
+        post._id +
+        ": cannot safely import LinkedIn audience for " +
+        providerLegacyId
+    );
+  }
   // 2. TikTok fallback to deprecated tiktokSettings.
   if (
     platform.toUpperCase() === "TIKTOK" &&

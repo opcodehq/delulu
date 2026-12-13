@@ -126,6 +126,22 @@ URL fragments, `C#`, `#123`, and raw mention markup stay literal. Do not paste
 [LinkedIn formatting templates](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/little-text-format?view=li-lms-2026-07)
 into the caption.
 
+## Choose a LinkedIn audience
+
+In the LinkedIn account settings, select **LinkedIn audience**. Check the
+audience for each account in the approval dialog before approving a post.
+
+| Audience | API and SDK `visibility` | Who can see the post |
+| --- | --- | --- |
+| Anyone | `PUBLIC` | Anyone, including people signed out of LinkedIn |
+| Signed-in LinkedIn members | `LOGGED_IN` | All signed-in members, including people outside your network |
+| Connections only | `CONNECTIONS` | Your first-degree connections |
+
+These [LinkedIn visibility values](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/post-api-schema?view=li-lms-2026-07)
+apply to member posts in Delulu. Pages require **Anyone**. A restricted Page
+draft keeps its audience until you change it. To keep the restriction, choose a
+member account before requesting approval or scheduling.
+
 ## Control LinkedIn resharing
 
 To limit a member post to connections and prevent reposts, run

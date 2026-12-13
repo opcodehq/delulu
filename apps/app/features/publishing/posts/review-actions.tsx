@@ -1,7 +1,10 @@
 "use client";
 
 import { invalidateWorkspaceResource } from "@delulu/client";
-import { linkedInPollLabels } from "@delulu/core/publishing/linkedin";
+import {
+  linkedInAudienceLabels,
+  linkedInPollLabels,
+} from "@delulu/core/publishing/linkedin";
 import { Button } from "@delulu/design-system/components/ui/button";
 import {
   Dialog,
@@ -323,7 +326,18 @@ function ReviewDialog({
           <p className="font-medium text-sm">Selected publication</p>
           {!selectionChanged &&
             targets?.map(({ id, settings }) => (
-              <ReviewDestination key={id} settings={settings} />
+              <React.Fragment key={id}>
+                {settings.platform === "LINKEDIN" && (
+                  <p className="text-sm">
+                    LinkedIn audience ·{" "}
+                    {linkedInAudienceLabels[settings.values.visibility]}
+                    {settings.values.disableResharing
+                      ? " · Resharing disabled"
+                      : ""}
+                  </p>
+                )}
+                <ReviewDestination settings={settings} />
+              </React.Fragment>
             ))}
           {selectionChanged ? (
             <p className="text-destructive text-sm">
