@@ -7,8 +7,8 @@ import {
   decodeAutomationPatch,
   decodeAutomationWrite,
   insightsCsv,
+  makeComposerPostWrite,
   makePostEdit,
-  makeSimplePostWrite,
   pinBlueskyPost,
   resolveWorkspaceAccounts,
   runEffect,
@@ -71,6 +71,12 @@ import {
   shutdownTelemetry,
   trackCommand,
 } from "./telemetry.js";
+import {
+  readThread,
+  threadsOptions,
+  validateThreadTargets,
+  withThreadOptions,
+} from "./thread.js";
 import { addMedia } from "./upload.js";
 import { CLI_VERSION } from "./version.js";
 import {
@@ -1283,7 +1289,7 @@ const withPublishingOptions = (command: Command) =>
     .option("--bluesky-quote <link>", "Quote a public Bluesky post")
     .option("--bluesky-reply <link>", "Reply to a public Bluesky post");
 
-withPublishingOptions(program.command("post [caption]"))
+withThreadOptions(withPublishingOptions(program.command("post [caption]")))
   .description("Create a draft, schedule, or publish atomically")
   .option("--file <path>", "Read content from a UTF-8 file")
   .requiredOption(
@@ -1328,12 +1334,16 @@ withPublishingOptions(program.command("post [caption]"))
   .option("--timeout <seconds>", "Publish wait timeout", "360")
   .action((caption, command) =>
     run(async ({ client, workspaceId }) => {
-      const content = await resolveContent({
-        argument: caption,
-        file: command.file,
-        stdin: process.stdin,
-        required: !command.story,
-      });
+      const segments = await readThread(command, caption);
+      const threads = threadsOptions(command);
+      const content = segments
+        ? undefined
+        : await resolveContent({
+            argument: caption,
+            file: command.file,
+            stdin: process.stdin,
+            required: !command.story,
+          });
       const intents = [command.draft, command.now, command.at].filter(
         Boolean
       ).length;
@@ -1373,6 +1383,8 @@ withPublishingOptions(program.command("post [caption]"))
         .map((tag: string) => tag.trim());
       const fingerprintValue = {
         workspaceId: id,
+        ...(threads ? { threads } : {}),
+        ...(segments ? { segments } : {}),
         ...(cover ? { cover } : {}),
         ...(youtube ? { youtube } : {}),
         ...(reference === undefined ? {} : { reference }),
@@ -1486,6 +1498,8 @@ withPublishingOptions(program.command("post [caption]"))
         result = await submitPost(
           {
             caption: content ?? "",
+            segments,
+            threads,
             linkedin,
             pinterest,
             snapchatLocale: command.snapchatLocale,
@@ -1547,15 +1561,19 @@ withPublishingOptions(program.command("post [caption]"))
               return runEffect(
                 client.posts.create({
                   params: { workspaceId: id },
-                  payload: makeSimplePostWrite({
+                  payload: makeComposerPostWrite({
                     defaultGroupId: await submissionGroupId(
                       id,
                       operation.idempotencyKey
                     ),
-                    caption: input.caption,
+                    source: "api",
+                    segments: input.segments ?? [
+                      {
+                        text: input.caption,
+                        media: media ?? input.mediaIds.map((id) => ({ id })),
+                      },
+                    ],
                     connections: input.connections,
-                    media,
-                    mediaIds: input.mediaIds,
                     intent: input.intent,
                     idempotencyKey: input.idempotencyKey,
                     scheduledAt: input.scheduledAt,
@@ -1662,9 +1680,13 @@ program
     })
   );
 
-withPublishingOptions(program.command("edit <post-id> [caption]"))
+withThreadOptions(
+  withPublishingOptions(program.command("edit <post-id> [caption]"))
+)
   .description("Edit a draft or scheduled post without publishing it")
   .option("--clear-cover", "Remove the saved video frame and image")
+  .option("--clear-threads-topic", "Remove the saved Threads topic")
+  .option("--clear-threads-preview", "Remove the saved Threads link preview")
   .option("--clear-pinterest-section", "Remove the saved board section")
   .option("--clear-pinterest-link", "Remove the Pin destination link")
   .option("--clear-bluesky-card", "Remove the Bluesky link card")
@@ -1688,11 +1710,15 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
       const reference = blueskyLink(command);
       const blueskyCard = readBlueskyCard(command);
       const pinterest = pinterestOptions(command);
-      const replacement = await resolveContent({
-        argument: caption,
-        file: command.file,
-        stdin: process.stdin,
-      });
+      const segments = await readThread(command, caption);
+      const threads = threadsOptions(command);
+      const replacement = segments
+        ? undefined
+        : await resolveContent({
+            argument: caption,
+            file: command.file,
+            stdin: process.stdin,
+          });
       const id = await workspaceId();
       const operation = await prepareOperation({
         command: "edit",
@@ -1700,6 +1726,8 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
           workspaceId: id,
           postId,
           replacement,
+          ...(threads ? { threads } : {}),
+          ...(segments ? { segments } : {}),
           ...(cover ? { cover } : {}),
           ...(youtube ? { youtube } : {}),
           ...(reference === undefined ? {} : { reference }),
@@ -1756,9 +1784,13 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
             }
             return account;
           });
+      if (segments) {
+        validateThreadTargets(selected);
+      }
       const edit = {
         snapchatLocale: command.snapchatLocale,
         pinterest,
+        threads,
         blueskyCard,
         blueskyReference: await pinBlueskyPost(
           client,
@@ -1779,11 +1811,23 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
       };
       let payload = makePostEdit(current, {
         ...edit,
-        content: replacement ? [{ text: replacement }] : undefined,
+        content:
+          segments ?? (replacement ? [{ text: replacement }] : undefined),
       });
       if (command.media.length || cover) {
         const segment = current.groups[0]!.segments[0]!;
         const sources: string[] = command.media;
+        if (
+          sources.length &&
+          payload.targets.some(
+            ({ settings }) =>
+              settings.platform === "THREADS" && settings.values.previewLink
+          )
+        ) {
+          throw usageError(
+            "Remove the Threads preview with --clear-threads-preview before adding media"
+          );
+        }
         if (cover) {
           validateCoverTargets(
             cover,

@@ -209,6 +209,14 @@ or `--linkedin-resharing allow` to remove that restriction. Both options work
 on `post` and `edit`. Omitting the resharing flag on an edit preserves the
 saved choice.
 
+Use `--thread-file <path>` or `--thread-file -` with `post` and `edit`
+for an [ordered thread](/guides/publishing/#publish-an-ordered-thread).
+Supply the text and media in the JSON document. For Threads accounts,
+`--threads-replies` accepts `everyone`, `following`, `mentioned` or `followers`.
+Use `--threads-topic <topic>` and `--threads-preview <url>` on the first
+segment. On edits, omit settings to keep them, or use
+`--clear-threads-topic` and `--clear-threads-preview` to remove them.
+
 For a single video, use `--cover-frame` for TikTok, Instagram Reels or Pinterest.
 Use `--cover-image` with a file, HTTPS URL or workspace media ID for LinkedIn, YouTube,
 Instagram Reels or Pinterest. You can supply both when sharing to TikTok

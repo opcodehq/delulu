@@ -19,6 +19,8 @@ import {
   youtubeVisibility,
 } from "./post-write.js";
 
+import { applyThreadsOptions, type ThreadsPostOptions } from "./threads.js";
+
 export function applySnapchatLocale(
   connections: readonly SimplePostConnection[],
   locale: string
@@ -220,6 +222,7 @@ interface PublishingOptions {
   blueskyCard?: BlueskyCard | null;
   blueskyReference?: BlueskyPostReference | null;
   blueskyLanguages?: readonly string[];
+  threads?: ThreadsPostOptions;
   x?: TwitterPostOptions;
 }
 
@@ -241,7 +244,8 @@ export function applyPublishingOptions(
     options.linkedin,
     options.privacy
   );
-  return applyYouTubeOptions(linkedin, options.youtube, options.privacy);
+  const threads = applyThreadsOptions(linkedin, options.threads);
+  return applyYouTubeOptions(threads, options.youtube, options.privacy);
 }
 
 /** Settings-only edits retain the original groups, per-target schedule and draft version. */

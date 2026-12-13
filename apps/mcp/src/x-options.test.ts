@@ -7,6 +7,7 @@ import { DeluluApiClient } from "./api-client.js";
 import { registerPostTools } from "./tools/posts.js";
 
 const workspaceId = "workspace_aaaaaaaaaaaa";
+const threads = { id: "connection_threads00001", platform: "THREADS" };
 const x = { id: "connection_twitter0001", platform: "TWITTER" };
 const linkedin = { id: "connection_linkedin001", platform: "LINKEDIN" };
 
@@ -35,7 +36,16 @@ const fakeApi = (targets: readonly unknown[] = [], draft: object = {}) => {
       blueskyPost,
       list: () =>
         Effect.succeed({
-          data: [x, linkedin, facebook, bluesky, youtube, pinterest, snapchat],
+          data: [
+            threads,
+            x,
+            linkedin,
+            facebook,
+            bluesky,
+            youtube,
+            pinterest,
+            snapchat,
+          ],
           get total() {
             return this.data.length;
           },
@@ -182,6 +192,99 @@ it("sends the same keyed post on reconnect and keeps different workspaces indepe
   expect(requests[2]?.payload.groups[0]?.id).not.toBe(
     requests[0]?.payload.groups[0]?.id
   );
+});
+
+it("MCP scopes Threads controls and clears the preview without losing saved audience or topic", async () => {
+  const values = {
+    replyControl: "mentioned",
+    topicTag: "Nature",
+    previewLink: "https://example.test/story",
+  };
+  const saved = {
+    connectionId: threads.id,
+    groupId: "default",
+    settings: { platform: "THREADS", values },
+  };
+  const { client, create, update } = fakeApi([saved]);
+  const tools = await connectTools(client);
+  try {
+    const args = {
+      workspaceId,
+      content: [
+        { order: 0, name: "First", text: "Hello", media: [] },
+        { order: 1, name: "Next", text: "More", media: [] },
+      ],
+      socialProviderIds: [threads.id, x.id],
+      threads: values,
+    };
+    expect(
+      (await tools.callTool({ name: "create_post", arguments: args })).isError
+    ).toBeFalsy();
+    const targets = targetSettings(create.mock.calls[0]?.[0]);
+    expect(targets[0]?.settings).toEqual(saved.settings);
+    expect(targets[1]?.settings).toEqual({
+      platform: "TWITTER",
+      values: { replyRestriction: "everyone" },
+    });
+    expect(
+      (
+        await tools.callTool({
+          name: "update_post",
+          arguments: {
+            workspaceId,
+            id: "post_aaaaaaaaaaaa",
+            threads: { previewLink: null },
+          },
+        })
+      ).isError
+    ).toBeFalsy();
+    expect(targetSettings(update.mock.calls[0]?.[0])[0]?.settings).toEqual({
+      platform: "THREADS",
+      values: { replyControl: "mentioned", topicTag: "Nature" },
+    });
+    for (const invalid of [
+      { socialProviderIds: [x.id] },
+      { threads: { topicTag: "a.b" } },
+      { threads: { previewLink: "https://user:password@example.test/" } },
+      {
+        content: [
+          { ...args.content[0], media: [{ id: "media_aaaaaaaaaaaa" }] },
+        ],
+      },
+    ]) {
+      expect(
+        (
+          await tools.callTool({
+            name: "create_post",
+            arguments: { ...args, ...invalid },
+          })
+        ).isError
+      ).toBe(true);
+    }
+    expect(create).toHaveBeenCalledTimes(1);
+    const submitted = await tools.callTool({
+      name: "submit_post_for_review",
+      arguments: {
+        ...args,
+        intent: "schedule",
+        scheduledAt: 2_051_222_400,
+        idempotencyKey: "trees-review",
+      },
+    });
+    expect(submitted.isError).toBeFalsy();
+    expect(create.mock.calls[1]?.[0]).toMatchObject({
+      payload: {
+        submitForReview: true,
+        intent: "schedule",
+        groups: [{ segments: [{ text: "Hello" }, { text: "More" }] }],
+      },
+    });
+    expect(targetSettings(create.mock.calls[1]?.[0])[0]?.settings).toEqual(
+      saved.settings
+    );
+  } finally {
+    await tools.close();
+  }
 });
 
 describe("MCP X options", () => {

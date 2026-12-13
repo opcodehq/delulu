@@ -36,6 +36,47 @@ Use `PUBLIC` for Pages. On new posts the flag defaults to false.
 [LinkedIn](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/post-api-schema?view=li-lms-2026-07)
 can still restrict resharing based on the audience or content.
 
+## Publish an ordered thread
+
+Threads, X and Bluesky accept multiple segments. Upload or import your media
+in the current workspace first. Save the following as `thread.json`, replacing
+the example ID with a ready media ID from that workspace.
+
+```json
+{
+  "segments": [
+    { "text": "Three tree species to look for this week" },
+    {
+      "text": "First up, the white oak.",
+      "media": [{ "id": "media_aaaaaaaaaaaa", "altText": "A white oak leaf with rounded lobes" }]
+    }
+  ]
+}
+```
+
+```bash
+delulu post --thread-file thread.json --to threads --draft --threads-replies followers --threads-topic Trees --threads-preview https://example.com/trees
+```
+
+The array sets delivery order. You can repeat `--to` for other accounts
+that support threads. Threads reply controls apply to every segment on Threads.
+The topic and custom preview apply to the first segment only. A preview
+requires a text-only first segment. Later segments can include media.
+
+Supply `--thread-file -` to read JSON from stdin. The file requires at least
+two segments. Each needs a `text` field, which can be empty when media is
+present. Use workspace IDs for attachments. The file cannot trigger local
+uploads or URL imports.
+
+```bash
+delulu edit <post-id> --thread-file revised.json --clear-threads-preview
+```
+
+Keep the segment count unchanged when editing a single content group.
+Omitting `media` preserves attachments at that position. Use `"media": []`
+to remove them. Use the web editor to change the number of segments or
+replace content for multiple groups.
+
 ## Schedule a post
 
 ```bash
