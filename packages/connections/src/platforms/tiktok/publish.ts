@@ -26,7 +26,7 @@ import type {
   PostResult,
   PublishContext,
 } from "../../types";
-import { tikTokCheckpoint } from "./checkpoint";
+import { isTikTokPostId, tikTokCheckpoint } from "./checkpoint";
 import {
   PHOTO_INIT_URL,
   PHOTO_TITLE_LIMIT,
@@ -191,7 +191,7 @@ interface TikTokStatusResponse {
   data?: {
     status?: string;
     fail_reason?: string;
-    publicaly_available_post_id?: Array<string | number>;
+    publicaly_available_post_id?: unknown;
   };
 }
 const getProfile = (
@@ -238,6 +238,25 @@ const initPublish = (
     return publishId;
   });
 
+// A numeric record ID can exceed Number.MAX_SAFE_INTEGER. Keep the original
+// token before Axios turns it into a rounded number. Older runtimes without
+// reviver source support can still accept strings and safe integers.
+function decodeStatus(body: unknown) {
+  if (typeof body !== "string") {
+    return body;
+  }
+  try {
+    return JSON.parse(
+      body,
+      (_key, value: unknown, context?: { source?: string }) =>
+        typeof value === "number" ? (context?.source ?? value) : value
+    );
+  } catch {
+    // Preserve the HTTP status for non-JSON errors such as gateway failures.
+    return body;
+  }
+}
+
 const checkPostStatus = (
   accessToken: string,
   publishId: string
@@ -253,6 +272,7 @@ const checkPostStatus = (
             STATUS_FETCH_URL,
             { publish_id: publishId },
             {
+              transformResponse: decodeStatus,
               headers: {
                 Authorization: `Bearer ${accessToken}`,
                 "Content-Type": "application/json; charset=UTF-8",
@@ -263,15 +283,24 @@ const checkPostStatus = (
       catch: (err) => fromUnknownHttp(PROVIDER, err),
     });
 
-    if (!data.data) {
+    if (!data?.data) {
       return yield* Effect.fail(
         mediaProcessingError(PROVIDER, "Failed to get post status from TikTok")
       );
     }
+    const ids = data.data.publicaly_available_post_id;
+    const first: unknown = Array.isArray(ids) ? ids[0] : undefined;
+    const postId = Number.isSafeInteger(first) ? String(first) : first;
+    if (
+      (ids != null && !Array.isArray(ids)) ||
+      (postId !== undefined && !isTikTokPostId(postId))
+    ) {
+      return yield* ambiguousPublish(PROVIDER);
+    }
     return {
       status: data.data.status ?? "",
       fail_reason: data.data.fail_reason,
-      postId: data.data.publicaly_available_post_id?.[0]?.toString(),
+      postId,
     };
   });
 

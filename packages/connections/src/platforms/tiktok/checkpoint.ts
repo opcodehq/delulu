@@ -1,6 +1,10 @@
 const hasId = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0 && value.trim() === value;
 
+const digits = /^[1-9][0-9]*$/;
+export const isTikTokPostId = (value: unknown): value is string =>
+  typeof value === "string" && digits.test(value);
+
 export function tikTokCheckpoint(state: Record<string, unknown>) {
   const {
     tiktokPublishId: id,
@@ -12,7 +16,7 @@ export function tikTokCheckpoint(state: Record<string, unknown>) {
   }
   if (
     status === "PUBLISH_COMPLETE" &&
-    (postId === undefined || hasId(postId))
+    (postId === undefined || isTikTokPostId(postId))
   ) {
     return { status, id, postId } as const;
   }

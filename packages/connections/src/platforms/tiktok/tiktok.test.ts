@@ -530,6 +530,78 @@ describe("TikTok video request contract", () => {
 });
 
 describe("TikTok outcome classification", () => {
+  it.each([
+    ["7361234567890123456", "7361234567890123456"],
+    ['"7361234567890123457"', "7361234567890123457"],
+    ["123", "123"],
+  ])("preserves the exact TikTok receipt %s through HTTP decoding and replay", async (encoded, expected) => {
+    const persistProviderState = vi.fn().mockResolvedValue(undefined);
+    const post = vi
+      .spyOn(axios, "post")
+      .mockImplementation((url, body, options) =>
+        axios.request({
+          ...options,
+          url,
+          method: "POST",
+          data: body,
+          adapter: async (config) => ({
+            config,
+            headers: { "content-type": "application/json" },
+            status: 200,
+            statusText: "OK",
+            data: `{"data":{"status":"PUBLISH_COMPLETE","publicaly_available_post_id":[${encoded}]}}`,
+          }),
+        })
+      );
+    const result = await publishVideo({
+      overrides: { privacy: "PUBLIC_TO_EVERYONE" },
+      providerState: { tiktokStatus: "INITIATED", tiktokPublishId: "existing" },
+      persistProviderState,
+    });
+    expect(result.platformPostId).toBe(expected);
+    expect(result.platformPostUrl).toBe(
+      `https://www.tiktok.com/@creator/video/${expected}`
+    );
+    const saved = persistProviderState.mock.lastCall?.[0];
+    expect(saved).toEqual({
+      tiktokStatus: "PUBLISH_COMPLETE",
+      tiktokPublishId: "existing",
+      tiktokPublicPostId: expected,
+    });
+    expect((await publishVideo({ providerState: saved })).platformPostId).toBe(
+      expected
+    );
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(
+    [
+      ["../other"],
+      [Number.MAX_SAFE_INTEGER + 1],
+      ["0"],
+      ["123.4"],
+      ["1e12"],
+      [{}],
+    ].map((ids) => ({ ids }))
+  )("never saves an unusable post identity $ids", async ({ ids }) => {
+    const persistProviderState = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(axios, "post").mockResolvedValue({
+      data: {
+        data: { status: "PUBLISH_COMPLETE", publicaly_available_post_id: ids },
+      },
+    });
+    await expect(
+      publishVideo({
+        providerState: {
+          tiktokStatus: "INITIATED",
+          tiktokPublishId: "existing",
+        },
+        persistProviderState,
+      })
+    ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+    expect(persistProviderState).not.toHaveBeenCalled();
+  });
+
   it("classifies documented init rejections as definite failures", () => {
     const rejection = (status: number, code: string) => ({
       response: { status, data: { error: { code, message: code } } },
