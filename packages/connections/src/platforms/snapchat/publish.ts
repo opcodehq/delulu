@@ -12,7 +12,11 @@ import { ConnectionStore } from "../../services/connection-store";
 import { ensureFreshToken } from "../../services/token-service";
 import type { PlatformPublisher, PublishContext } from "../../types";
 import { api, myProfile } from "./auth";
-import { spotlightCheckpoint } from "./checkpoint";
+import {
+  spotlightCheckpoint,
+  spotlightId,
+  spotlightPublication,
+} from "./checkpoint";
 import { snapchatRules } from "./rules";
 import { uploadSpotlight } from "./upload";
 
@@ -20,7 +24,7 @@ const provider = "Snapchat";
 const emptyState = z.object({}).strict().optional();
 const receipt = z.object({
   request_status: z.literal("SUCCESS"),
-  spotlight_id: z.string().regex(/^[A-Za-z0-9_-]+$/),
+  spotlight_id: spotlightId,
 });
 const publish = Effect.fn("Snapchat.publish")(function* ({
   content,
@@ -161,12 +165,21 @@ const publish = Effect.fn("Snapchat.publish")(function* ({
     try: async () => receipt.parse(await response.json()),
     catch: () => ambiguousPublish(provider),
   });
+  // The worker can still persist the confirmed result if checkpointing fails.
+  yield* Effect.tryPromise(() =>
+    persistProviderState({
+      stage: "spotlight_published",
+      profileId: profile.id,
+      connectionId: socialProviderId,
+      postId: content.postId,
+      locale,
+      spotlightId: result.spotlight_id,
+    })
+  ).pipe(Effect.result);
   return {
-    platformPostId: result.spotlight_id,
+    ...spotlightPublication(result.spotlight_id),
     postId: content.postId,
     platformId: account._id,
-    platformPostUrl:
-      "https://www.snapchat.com/spotlight/" + result.spotlight_id,
     postedAt: new Date(),
   };
 });

@@ -179,9 +179,11 @@ const seed = (
 
 describe("Durable publish outcomes", () => {
   it.each([
-    false,
-    true,
-  ])("reuses a finalized Spotlight only before submission (attempted=%s)", async (attempted) => {
+    "ready",
+    "attempted",
+    "confirmed",
+  ] as const)("recovers a Spotlight checkpoint at %s", async (stage) => {
+    const attempted = stage === "attempted";
     const seeded = await seed("Spotlight", true);
     const profileId = crypto.randomUUID();
     const mediaId = crypto.randomUUID();
@@ -233,7 +235,24 @@ describe("Durable publish outcomes", () => {
       );
     vi.stubGlobal("fetch", request);
     try {
-      await execute(seeded, runPublish);
+      if (stage === "confirmed") {
+        await expect(
+          execute(seeded, async (type, ctx, store) => {
+            const outcome = await runPublish(type, ctx, store);
+            expect(outcome.status).toBe("PUBLISHED");
+            throw new Error("Stopped after Spotlight acceptance");
+          })
+        ).rejects.toThrow("Stopped after Spotlight acceptance");
+        await Effect.runPromise(
+          exhaustPublishTarget(
+            seeded.workspaceId,
+            seeded.targetId,
+            "Attempts exhausted"
+          ).pipe(Effect.provide(workerLayer(seeded.workspaceId, false)))
+        );
+      } else {
+        await execute(seeded, runPublish);
+      }
       await execute(seeded, runPublish);
       const [target] = await Effect.runPromise(
         Effect.gen(function* () {

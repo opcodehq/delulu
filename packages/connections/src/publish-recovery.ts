@@ -13,7 +13,10 @@ import {
   confirmedPin,
   pinterestCheckpoint,
 } from "./platforms/pinterest/checkpoint";
-import { spotlightCheckpoint } from "./platforms/snapchat/checkpoint";
+import {
+  confirmedSpotlight,
+  spotlightCheckpoint,
+} from "./platforms/snapchat/checkpoint";
 import {
   tikTokCheckpoint,
   tikTokPublication,
@@ -98,6 +101,11 @@ export function confirmedPublication(
     Array.isArray(settings.values)
   ) {
     return;
+  }
+  if (platform === "SNAPCHAT") {
+    return segmentCount === 1
+      ? confirmedSpotlight(state, settings.values, target)
+      : undefined;
   }
   if (platform === "PINTEREST") {
     return segmentCount === 1

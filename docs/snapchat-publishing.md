@@ -22,7 +22,7 @@ CLI commands `post` and `edit` accept `--snapchat-locale fr_CA`. MCP tools `crea
 
 The worker checks the authorized profile, encrypts the video and uploads the parts. After finalization it saves a media ID bound to the profile, account, post, video, description and locale. For up to one hour after finalization a restarted worker can reuse the upload after rechecking the profile. This is a local recovery limit. Snap may reject a container sooner.
 
-Before sending the Spotlight request the worker replaces that checkpoint with a submission marker. A restart with only that marker requires reconciliation. The worker saves the confirmed publication before finalizing the job. A successful response must include a Spotlight ID. Provider moderation and visibility can still change. If the response is lost, check the account before attempting a new submission. Upload failures may leave an unused container until expiry.
+Before sending the Spotlight request the worker replaces that checkpoint with a submission marker. A restart with only that marker requires reconciliation. A successful response must include a Spotlight ID. The worker records that ID against the approved post, connection, Public Profile and locale before completing the job. If execution stops after this write, a retry can restore the permalink without resubmission. A mismatched or incomplete receipt requires reconciliation. Provider moderation and visibility can still change. If the response is lost, check the account before attempting a new submission. Upload failures may leave an unused container until expiry.
 
 ## Reviewer checks still needed
 

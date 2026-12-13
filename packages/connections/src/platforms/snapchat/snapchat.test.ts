@@ -1,7 +1,7 @@
 import { createDecipheriv } from "node:crypto";
 import { Effect } from "effect";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { canResumePublish } from "../../publish-recovery";
+import { canResumePublish, confirmedPublication } from "../../publish-recovery";
 import { ConnectionStore } from "../../services/connection-store";
 import type { PublishContext } from "../../types";
 import { api, snapchatAuth } from "./auth";
@@ -205,6 +205,35 @@ it("uploads one CBC stream across bounded reads before submitting the exact fina
   expect(save.mock.calls[1]?.[0]).toEqual({
     snapchatAttempt: { profileId: id, mediaId },
   });
+  const state = save.mock.calls[2]?.[0];
+  const settings = { platform: "SNAPCHAT", values: { locale: "fr_CA" } };
+  const target = {
+    profileId: id,
+    connectionId: "account",
+    postId: "post",
+    username: "profile",
+  };
+  const recover = (state: Record<string, unknown>) =>
+    confirmedPublication("SNAPCHAT", settings, state, 1, target);
+  expect(recover(state)).toEqual({
+    platformPostId: "posted-id",
+    platformPostUrl: "https://www.snapchat.com/spotlight/posted-id",
+  });
+  expect(canResumePublish("SNAPCHAT", state, "expired-lease")).toBe(false);
+  expect(recover({ ...state, ...save.mock.calls[1]?.[0] })).toBeUndefined();
+  expect(
+    confirmedPublication("SNAPCHAT", settings, state, 2, target)
+  ).toBeUndefined();
+  for (const change of [
+    { profileId: crypto.randomUUID() },
+    { connectionId: "other" },
+    { postId: "other" },
+    { locale: "en_US" },
+    { spotlightId: "../x" },
+    { spotlightId: "" },
+  ]) {
+    expect(recover({ ...state, ...change })).toBeUndefined();
+  }
 });
 
 it("stops before sending credentials to unrelated media paths", async () => {
