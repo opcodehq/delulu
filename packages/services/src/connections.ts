@@ -51,6 +51,10 @@ import { makePostgresConnectionStore } from "@delulu/db";
 import { Context, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { AutomationKvNamespace } from "./automation-kv";
+import {
+  type BrandReturnSettings,
+  brandConnectionReturns,
+} from "./brand-connection-return";
 import { sha256Hex } from "./crypto";
 import { LifecycleService } from "./lifecycle";
 import { pendingTransfers } from "./pending-connection-transfer";
@@ -64,10 +68,12 @@ const connectionPrincipal = (auth: AuthContext): string =>
 
 export class ConnectionStateConfig extends Context.Service<
   ConnectionStateConfig,
-  { readonly secret: string }
+  { readonly secret: string; readonly brandReturns?: BrandReturnSettings }
 >()("@delulu/services/ConnectionStateConfig") {}
 
 export interface VerifiedConnectionState {
+  readonly platform?: string;
+  readonly brandSnapshot?: string;
   readonly workspaceId: string;
   readonly principal: string;
   readonly nonce: string;
@@ -110,7 +116,9 @@ const decodeText = (value: string): string => {
   );
 };
 const ConnectionStatePayload = Schema.Struct({
-  version: Schema.Literal(2),
+  version: Schema.Literals([2, 3]),
+  brandSnapshot: Schema.optional(Schema.String),
+  platform: Schema.optional(Schema.String),
   includeAutomations: Schema.optional(Schema.Boolean),
   workspaceId: Schema.String,
   principal: Schema.String,
@@ -160,12 +168,15 @@ const equal = (left: string, right: string): boolean => {
 export class ConnectionStateService extends Context.Service<
   ConnectionStateService,
   {
+    readonly brandReturns?: BrandReturnSettings;
     readonly mint: (
       workspaceId: string,
       auth: AuthContext,
       client?: ConnectionClient,
       returnTarget?: ConnectionReturnTarget,
-      includeAutomations?: boolean
+      includeAutomations?: boolean,
+      platform?: string,
+      brandSnapshot?: string
     ) => Effect.Effect<string, ConflictError>;
     readonly verify: (
       state: string
@@ -187,7 +198,9 @@ export class ConnectionStateService extends Context.Service<
         auth: AuthContext,
         client?: ConnectionClient,
         returnTarget?: ConnectionReturnTarget,
-        includeAutomations?: boolean
+        includeAutomations?: boolean,
+        platform?: string,
+        brandSnapshot?: string
       ) =>
         Effect.tryPromise({
           try: async () => {
@@ -197,9 +210,12 @@ export class ConnectionStateService extends Context.Service<
             const principal = connectionPrincipal(auth);
             const nonce = base64Url(crypto.getRandomValues(new Uint8Array(16)));
             const issuedAt = Math.floor(Date.now() / 1000);
+            const version = brandSnapshot ? 3 : 2;
             const payload = encodeText(
               JSON.stringify({
-                version: 2,
+                version,
+                brandSnapshot,
+                platform,
                 workspaceId,
                 principal,
                 nonce,
@@ -209,7 +225,7 @@ export class ConnectionStateService extends Context.Service<
                 ...(returnTarget ? { returnTarget } : {}),
               })
             );
-            const value = `v2.${payload}`;
+            const value = `v${version}.${payload}`;
             return `${value}.${await sign(config.secret, value)}`;
           },
           catch: () =>
@@ -222,7 +238,7 @@ export class ConnectionStateService extends Context.Service<
         Effect.tryPromise({
           try: async () => {
             const parts = state.split(".");
-            if (parts[0] === "v2") {
+            if (parts[0] === "v2" || parts[0] === "v3") {
               if (parts.length !== 3) {
                 throw new Error("bad state");
               }
@@ -235,11 +251,23 @@ export class ConnectionStateService extends Context.Service<
               const payload = Schema.decodeUnknownSync(ConnectionStatePayload)(
                 JSON.parse(decodeText(parts[1] ?? ""))
               );
+              if (
+                parts[0] !== "v" + payload.version ||
+                (payload.version === 3
+                  ? !(payload.brandSnapshot && payload.platform) ||
+                    payload.client ||
+                    payload.returnTarget === "onboarding-connect"
+                  : payload.brandSnapshot !== undefined)
+              ) {
+                throw new Error("Invalid connection return");
+              }
               if (Math.abs(Date.now() / 1000 - payload.issuedAt) > 600) {
                 throw new Error("expired or invalid state");
               }
               return {
                 workspaceId: payload.workspaceId,
+                platform: payload.platform,
+                brandSnapshot: payload.brandSnapshot,
                 principal: payload.principal,
                 nonce: payload.nonce,
                 issuedAt: payload.issuedAt,
@@ -345,6 +373,7 @@ export class ConnectionStateService extends Context.Service<
             }),
         });
       return ConnectionStateService.of({
+        brandReturns: config.brandReturns,
         mint,
         verify,
         mintTransfer,
@@ -573,6 +602,25 @@ export class ConnectionsService extends Context.Service<
       const quota = yield* QuotaGuard;
       const lifecycle = yield* LifecycleService;
       const states = yield* ConnectionStateService;
+      const returns = brandConnectionReturns(sql, states.brandReturns);
+      // Older signed states have no platform. Remove this allowance after
+      // every minting instance has been upgraded for the full ten-minute TTL.
+      const verifyFor = Effect.fnUntraced(function* (
+        state: string,
+        platform: string
+      ) {
+        const verified = yield* states.verify(state);
+        if (
+          verified.platform !== undefined &&
+          verified.platform !== platform.toUpperCase()
+        ) {
+          return yield* new ConflictError({
+            resource: "connection",
+            message: "Connection provider does not match authorization",
+          });
+        }
+        return verified;
+      });
       const cipher = yield* TokenCipher;
       const temporaryStore = yield* AutomationKvNamespace;
       const tokenStore = Layer.succeed(
@@ -886,12 +934,27 @@ export class ConnectionsService extends Context.Service<
         }
         const automations =
           platform.toUpperCase() === "INSTAGRAM" && includeAutomations === true;
+        // Destination pickers keep their central handoff until selection completes.
+        const route =
+          states.brandReturns &&
+          !client &&
+          returnTarget !== "onboarding-connect" &&
+          auth.credential === "session" &&
+          auth.scopes === "full" &&
+          auth.boundWorkspaceId === undefined &&
+          !["FACEBOOK", "GOOGLE_BUSINESS", "LINKEDIN"].includes(
+            platform.toUpperCase()
+          )
+            ? yield* returns.current(workspaceId, auth.userId)
+            : undefined;
         const state = yield* states.mint(
           workspaceId,
           auth,
           client,
           returnTarget,
-          automations
+          automations,
+          platform.toUpperCase(),
+          route?.snapshot
         );
         const url = yield* Effect.tryPromise({
           try: () =>
@@ -923,7 +986,8 @@ export class ConnectionsService extends Context.Service<
           workspaceId: WorkspaceId,
           input: ConnectionUpsertInput,
           principal?: string,
-          subscribeInstagram = false
+          subscribeInstagram = false,
+          brandState?: VerifiedConnectionState
         ) {
           const access = yield* cipher.encrypt(input.accessToken).pipe(
             Effect.mapError(
@@ -954,6 +1018,9 @@ export class ConnectionsService extends Context.Service<
             .withTransaction(
               Effect.gen(function* () {
                 const account = yield* quota.lock(workspaceId);
+                if (brandState) {
+                  yield* returns.validate(brandState);
+                }
                 if (account.kind === "agency") {
                   yield* quota.requireActive(workspaceId);
                 }
@@ -1104,7 +1171,11 @@ export class ConnectionsService extends Context.Service<
                     }),
                 })
               : input.state;
-          const verified = yield* states.verify(signedState);
+          const verified = yield* verifyFor(signedState, input.platform);
+          if (verified.brandSnapshot) {
+            yield* returns.consume(signedState);
+            yield* returns.validate(verified);
+          }
 
           let connection: ReturnType<typeof getConnection>;
           try {
@@ -1120,7 +1191,7 @@ export class ConnectionsService extends Context.Service<
             });
           }
           const attempt = yield* authorizationId(verified.client, signedState);
-          return yield* Effect.tryPromise({
+          const outcome = yield* Effect.tryPromise({
             try: async () => {
               let connected:
                 | {
@@ -1148,7 +1219,8 @@ export class ConnectionsService extends Context.Service<
                         withAttempt(value, attempt),
                         verified.principal,
                         value.socialType === "INSTAGRAM" &&
-                          verified.includeAutomations === true
+                          verified.includeAutomations === true,
+                        verified.brandSnapshot ? verified : undefined
                       )
                     );
                     if (status.status !== "transfer_required") {
@@ -1180,6 +1252,7 @@ export class ConnectionsService extends Context.Service<
                   })
                 : clientResponse;
               return {
+                success: !!connected,
                 verified,
                 response: withConnectionReturnTarget(
                   completedResponse,
@@ -1193,6 +1266,34 @@ export class ConnectionsService extends Context.Service<
                 resource: "connection",
               }),
           });
+          const { response } = outcome;
+          if (
+            verified.brandSnapshot &&
+            outcome.success &&
+            response.status === 302
+          ) {
+            const location = new URL(response.headers.get("location")!);
+            if (
+              location.pathname === "/socials" &&
+              location.searchParams.get("success") === "true" &&
+              !location.searchParams.has("error") &&
+              !location.searchParams.has("notification")
+            ) {
+              const destination = yield* returns.validate(verified);
+              return {
+                verified,
+                response: new Response(null, {
+                  status: 303,
+                  headers: {
+                    location: destination,
+                    "cache-control": "no-store",
+                    "referrer-policy": "no-referrer",
+                  },
+                }),
+              };
+            }
+          }
+          return { verified, response };
         }
       );
       const confirmTransfer = Effect.fn("ConnectionsService.confirmTransfer")(
@@ -1350,7 +1451,7 @@ export class ConnectionsService extends Context.Service<
           pageId: string;
           pageName: string;
         }) {
-          const verified = yield* states.verify(input.state);
+          const verified = yield* verifyFor(input.state, "FACEBOOK");
           return yield* Effect.tryPromise({
             try: () =>
               connectFacebookPage({
@@ -1378,6 +1479,7 @@ export class ConnectionsService extends Context.Service<
       );
       /** Shared second step for grants that can publish to several destinations. */
       const destinationSelection = <Target>(options: {
+        readonly platform: PublishableSocialType;
         readonly name: string;
         readonly list: (input: {
           readonly cipher: TokenCipher["Service"];
@@ -1394,7 +1496,7 @@ export class ConnectionsService extends Context.Service<
       }) => ({
         list: Effect.fn(`ConnectionsService.list${options.name}`)(
           function* (input: { state: string; selectionId: string }) {
-            const verified = yield* states.verify(input.state);
+            const verified = yield* verifyFor(input.state, options.platform);
             return yield* Effect.tryPromise({
               try: () =>
                 options.list({
@@ -1414,7 +1516,7 @@ export class ConnectionsService extends Context.Service<
         ),
         complete: Effect.fn(`ConnectionsService.complete${options.name}`)(
           function* (input: DestinationSelectionInput) {
-            const verified = yield* states.verify(input.state);
+            const verified = yield* verifyFor(input.state, options.platform);
             const attempt = yield* authorizationId(
               verified.client,
               input.state
@@ -1453,6 +1555,7 @@ export class ConnectionsService extends Context.Service<
       });
       const facebook = destinationSelection({
         name: "FacebookPage",
+        platform: "FACEBOOK",
         list: listStoredFacebookPages,
         connect: connectFacebookTarget,
         expired: "Facebook Page selection expired",
@@ -1460,6 +1563,7 @@ export class ConnectionsService extends Context.Service<
       });
       const linkedIn = destinationSelection({
         name: "LinkedIn",
+        platform: "LINKEDIN",
         list: listStoredLinkedInTargets,
         connect: connectLinkedInTarget,
         expired: "LinkedIn account selection expired",
@@ -1467,6 +1571,7 @@ export class ConnectionsService extends Context.Service<
       });
       const googleBusiness = destinationSelection({
         name: "GoogleBusiness",
+        platform: "GOOGLE_BUSINESS",
         list: listStoredGoogleBusinessLocations,
         connect: connectGoogleBusinessLocation,
         expired: "Business Profile location selection expired",

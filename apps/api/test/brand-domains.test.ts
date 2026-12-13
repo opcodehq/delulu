@@ -1,6 +1,11 @@
 import { BrandDomainApi } from "@delulu/contracts/brand-domains";
+import { MemberId, makeId, WorkspaceId } from "@delulu/core";
 import { proposalDatabase } from "@delulu/db/testing/proposal";
-import { AgencyService, IdentityService } from "@delulu/services";
+import {
+  AgencyService,
+  ConnectionsService,
+  IdentityService,
+} from "@delulu/services";
 import { resolveDomain } from "@delulu/services/private-brand-domains";
 import { Effect, Layer, Redacted } from "effect";
 import { HttpRouter, HttpServer } from "effect/http";
@@ -14,6 +19,8 @@ import { advertisingBase, subjects } from "./advertising-fixture";
 
 const { pg, create, drop } = proposalDatabase("brand-domains");
 const base = advertisingBase(pg);
+const brandedLocation =
+  /^https:\/\/login\.agency\.test\/connection\/[a-f0-9]{64}$/;
 const signInPattern = /href="(\/sign-in\/[a-f0-9]+)"/;
 const hostname = "app.studio.test";
 const hostnameId = crypto.randomUUID();
@@ -51,6 +58,15 @@ const createAgency = (name: string, sub: string) =>
     });
     return created.id;
   });
+const bind = (host: string, agency: string, providerId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO brand_domain_claims(id,brand_id,hostname,proof,routing_target,zone_id,provider_id,
+      ownership,routing,hostname_active,certificate_active,checked_at,verified_until)
+      SELECT ${crypto.randomUUID()},id,${host},${crypto.randomUUID()},${operator.target},${operator.zoneId},${providerId},
+      true,true,true,true,now(),now()+interval '5 minutes' FROM brands WHERE agency_id=${agency}`;
+  });
+
 let agencyId: string;
 beforeAll(async () => {
   await Effect.runPromise(create);
@@ -301,20 +317,12 @@ it("isolates concurrent hosts and rejects links from before a transfer", async (
   };
   const visit = (host: string, path = "/") =>
     serveBrandDomain(new Request("https://" + host + path), env, pg);
-  const bind = (host: keyof typeof hostnameIds, agency: string) =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* sql`INSERT INTO brand_domain_claims(id,brand_id,hostname,proof,routing_target,zone_id,provider_id,
-      ownership,routing,hostname_active,certificate_active,checked_at,verified_until)
-      SELECT ${crypto.randomUUID()},id,${host},${crypto.randomUUID()},${operator.target},${operator.zoneId},${hostnameIds[host]},
-      true,true,true,true,now(),now()+interval '5 minutes' FROM brands WHERE agency_id=${agency}`;
-    });
   const destination = await Effect.runPromise(
     Effect.gen(function* () {
       const a = yield* createAgency("North", crypto.randomUUID());
       const b = yield* createAgency("South", crypto.randomUUID());
-      yield* bind(north, a);
-      yield* bind(south, b);
+      yield* bind(north, a, hostnameIds[north]);
+      yield* bind(south, b, hostnameIds[south]);
       return b;
     }).pipe(Effect.provide(base))
   );
@@ -330,7 +338,7 @@ it("isolates concurrent hosts and rejects links from before a transfer", async (
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* sql`UPDATE brand_domain_claims SET verified_until=NULL, revoked_at=now() WHERE hostname=${north}`;
-      yield* bind(north, destination);
+      yield* bind(north, destination, hostnameIds[north]);
     }).pipe(Effect.provide(pg))
   );
   expect((await visit(north, link)).status).toBe(404);
@@ -346,4 +354,139 @@ it("isolates concurrent hosts and rejects links from before a transfer", async (
       )
     ).status
   ).toBe(503);
+});
+
+it("binds one browser OAuth attempt to the workspace and fresh domain without disclosing the account", async () => {
+  const host = "login.agency.test";
+  const workspace = makeId(WorkspaceId);
+  const record = crypto.randomUUID();
+  const settings = {
+    JOBS: {
+      idFromName: (key: string) => key,
+      get: () => ({
+        fetch: async (request: Request) => {
+          expect(request.url).toBe("https://jobs/prepare");
+          expect(request.method).toBe("POST");
+          return new Response(null, { status: 204 });
+        },
+      }),
+    },
+    BRAND_DOMAIN_RECHECKS: JSON.stringify({
+      hostnameIds: { [host]: record },
+      reservedRoots: operator.reservedRoots,
+      zoneId: operator.zoneId,
+      target: operator.target,
+    }),
+    BRAND_CONNECTION_RETURNS: JSON.stringify({ [workspace]: host }),
+    CONNECTION_STATE_SECRET: "fixture-state-secret",
+  };
+  const sub = crypto.randomUUID();
+  const profile = String(Date.now());
+  const send = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      if (url.origin !== "https://graph.threads.net") {
+        throw new Error("unexpected provider");
+      }
+      return url.pathname.endsWith("/me")
+        ? Response.json({ id: profile, username: "private-user" })
+        : Response.json({ access_token: "private-token", expires_in: 3600 });
+    });
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const agency = yield* createAgency("Return Studio", sub);
+      const { user } = yield* (yield* IdentityService).resolve({ sub });
+      yield* sql`INSERT INTO workspaces (id,name,is_personal,billing_owner_user_id,billing_account_id,agency_id)
+      SELECT ${workspace},'Customer',false,NULL,id,${agency} FROM billing_accounts WHERE agency_id=${agency}`;
+      yield* sql`INSERT INTO workspace_members (id,workspace_id,user_id,role) VALUES (${makeId(MemberId)},${workspace},${user.id},'editor')`;
+      yield* bind(host, agency, record);
+      const connections = yield* ConnectionsService;
+      const mint = Effect.fnUntraced(function* (
+        client?: "cli" | "mcp",
+        target?: "onboarding-connect"
+      ) {
+        const grant = yield* connections.mint(
+          workspace,
+          "THREADS",
+          { userId: user.id, credential: "session", scopes: "full" },
+          false,
+          client,
+          target
+        );
+        return new URL(grant.url).searchParams.get("state")!;
+      });
+      const complete = (state: string) =>
+        connections.handleCallback({
+          platform: "threads",
+          state,
+          code: "private-code",
+          error: null,
+          errorReason: null,
+        });
+      for (const state of [
+        yield* mint("cli"),
+        yield* mint("mcp"),
+        yield* mint(undefined, "onboarding-connect"),
+      ]) {
+        expect(state.startsWith("v2.")).toBe(true);
+      }
+      const state = yield* mint();
+      expect(state.startsWith("v3.")).toBe(true);
+      const attempts = yield* Effect.all(
+        [Effect.result(complete(state)), Effect.result(complete(state))],
+        { concurrency: 2 }
+      );
+      expect(attempts.map((a) => a._tag).sort()).toEqual([
+        "Failure",
+        "Success",
+      ]);
+      const completed = attempts.find((a) => a._tag === "Success")!.success;
+      const location = completed.response.headers.get("location")!;
+      expect(location).toMatch(brandedLocation);
+      expect(completed.response.headers.get("referrer-policy")).toBe(
+        "no-referrer"
+      );
+      const page = yield* Effect.promise(() =>
+        serveBrandDomain(
+          new Request(location),
+          { ...settings, APP_BASE_URL: "https://app.platform.test" },
+          pg
+        )
+      );
+      expect(page.status).toBe(200);
+      const body = yield* Effect.promise(() => page.text());
+      expect(body).toContain("Return Studio");
+      expect(body).toContain("Open workspace");
+      expect(body).not.toContain("private-user");
+      expect(send).toHaveBeenCalledTimes(3);
+      expect((yield* Effect.result(complete(state)))._tag).toBe("Failure");
+      const downgraded = yield* mint();
+      yield* sql`UPDATE workspace_members SET role='viewer' WHERE workspace_id=${workspace}`;
+      expect((yield* Effect.result(complete(downgraded)))._tag).toBe("Failure");
+      yield* sql`UPDATE workspace_members SET role='editor' WHERE workspace_id=${workspace}`;
+      const revoked = yield* mint();
+      const racing = yield* mint();
+      const revoke = sql`UPDATE brand_domain_claims SET revoked_at=now(),verified_until=NULL WHERE hostname=${host}`;
+      send.mockImplementationOnce(async () => {
+        await Effect.runPromise(revoke);
+        return Response.json({
+          access_token: "private-token",
+          expires_in: 3600,
+        });
+      });
+      const before =
+        yield* sql`SELECT xmin::text AS revision FROM connections WHERE workspace_id=${workspace}`;
+      expect(before).toHaveLength(1);
+      const cancelled = yield* complete(racing);
+      expect(cancelled.response.headers.get("location")).not.toContain(host);
+      expect(
+        yield* sql`SELECT xmin::text AS revision FROM connections WHERE workspace_id=${workspace}`
+      ).toEqual(before);
+      expect(send).toHaveBeenCalledTimes(6);
+      expect((yield* Effect.result(complete(revoked)))._tag).toBe("Failure");
+      expect(send).toHaveBeenCalledTimes(6);
+    }).pipe(Effect.provide(advertisingBase(pg, subjects, settings)))
+  );
 });

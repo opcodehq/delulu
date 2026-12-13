@@ -23,10 +23,18 @@ const testClerk = (identities: typeof subjects) =>
   );
 export const advertisingBase = (
   pg: ReturnType<typeof makePgLayer>,
-  identities = subjects
+  identities = subjects,
+  overrides: Pick<
+    Env,
+    | "BRAND_CONNECTION_RETURNS"
+    | "BRAND_DOMAIN_RECHECKS"
+    | "CONNECTION_STATE_SECRET"
+    | "JOBS"
+  > = {}
 ) =>
   makeBaseLayer(
     {
+      ...overrides,
       DATABASE_URL:
         process.env.DATABASE_URL ??
         "postgres://delulu:delulu@localhost:5432/delulu",

@@ -1,4 +1,6 @@
 import { Effect, Schema } from "effect";
+import type { DomainRegistry } from "./brand-domains";
+import { sha256Hex } from "./crypto";
 
 const domainBindings = Schema.fromJsonString(
   Schema.Struct({
@@ -16,4 +18,23 @@ export const domainRegistry = (bindings: string) =>
       ...config,
       hostnameIds: new Map(Object.entries(config.hostnameIds)),
     }))
+  );
+
+export const domainSnapshot = (
+  registry: DomainRegistry,
+  hostname: string,
+  claimId: string,
+  brand: { id: string; publicSlug: string; revision: number }
+) =>
+  sha256Hex(
+    JSON.stringify([
+      registry.zoneId,
+      registry.target,
+      registry.hostnameIds.get(hostname),
+      hostname,
+      claimId,
+      brand.id,
+      brand.publicSlug,
+      brand.revision,
+    ])
   );

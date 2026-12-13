@@ -33,3 +33,10 @@ CREATE UNIQUE INDEX brand_domain_verified ON brand_domain_claims(hostname)
   WHERE verified_until IS NOT NULL;
 CREATE INDEX brand_domain_due ON brand_domain_claims(recheck_at, id)
   WHERE recheck_at IS NOT NULL AND revoked_at IS NULL;
+
+-- A successful insert claims one signed OAuth attempt before provider exchange.
+CREATE TABLE brand_connection_receipts (
+  state_hash text PRIMARY KEY,
+  expires_at timestamptz NOT NULL
+);
+CREATE INDEX brand_connection_receipts_expiry ON brand_connection_receipts(expires_at);

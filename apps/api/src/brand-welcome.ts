@@ -5,7 +5,11 @@ import {
 import { escapeHtml } from "@delulu/core/domain/content-renderer";
 
 // The isolated public origin needs no scripts, session cookies or app assets.
-export function welcomePage(brand: BrandPresentation, signIn: string) {
+export function welcomePage(
+  brand: BrandPresentation,
+  signIn: string,
+  returning = false
+) {
   const name = escapeHtml(brand.displayName);
   const links = [
     ["Support", brand.supportUrl],
@@ -39,8 +43,8 @@ nav:empty{display:none}
 </style></head><body><main>
 ${image ? `<picture>${dark ? `<source media="(prefers-color-scheme:dark)" srcset="${escapeHtml(new URL(dark).href.replaceAll(",", "%2C"))}">` : ""}<img alt="" referrerpolicy="no-referrer" src="${escapeHtml(image)}"></picture>` : `<span aria-hidden="true" class="mark">${escapeHtml(Array.from(brand.displayName)[0] ?? "")}</span>`}
 <h1>Welcome to ${name}</h1>
-<p>Sign in to access your workspaces and plan your content.</p>
-<a class="login" href="${escapeHtml(signIn)}">Sign in</a>
+<p>${returning ? "Open your workspace to review your connected accounts." : "Sign in to access your workspaces and plan your content."}</p>
+<a class="login" href="${escapeHtml(signIn)}">${returning ? "Open workspace" : "Sign in"}</a>
 <nav>${links.map(([label, url]) => (url ? `<a href="${escapeHtml(url)}" rel="noreferrer">${label}</a>` : "")).join("")}</nav>
 </main></body></html>`;
 }

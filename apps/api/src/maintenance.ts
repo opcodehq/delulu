@@ -3,11 +3,13 @@ import {
   MaintenanceScheduler,
   WorkspaceFileService,
 } from "@delulu/services";
-import { recheckDomains } from "@delulu/services/private-brand-domains";
+import {
+  domainRegistry,
+  recheckDomains,
+} from "@delulu/services/private-brand-domains";
 import { retireGoogleAdsCredentials } from "@delulu/services/private-google-advertising";
 import { retireMetaCredentials } from "@delulu/services/private-meta-advertising";
 import { Effect, type Layer, Redacted } from "effect";
-import { domainRegistry } from "./brand-registry";
 import type { Env } from "./env";
 
 /** Each task holds its own lease, so one failing task never delays another. */

@@ -1,3 +1,5 @@
+export { domainRegistry, domainSnapshot } from "./brand-registry";
+
 import {
   ConflictError,
   ForbiddenError,
@@ -226,6 +228,9 @@ export const recheckDomains = Effect.fn("BrandDomain.recheck")(function* (
   config: DomainOperator
 ) {
   const sql = yield* SqlClient.SqlClient;
+  yield* sql`DELETE FROM brand_connection_receipts WHERE state_hash IN (
+    SELECT state_hash FROM brand_connection_receipts WHERE expires_at<=now() ORDER BY expires_at LIMIT 1000
+  )`;
   const bindings = JSON.stringify(
     Object.fromEntries(
       [...config.hostnameIds].filter(

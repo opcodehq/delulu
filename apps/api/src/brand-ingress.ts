@@ -1,8 +1,11 @@
 import { BrandPresentation, BrandUrl } from "@delulu/core/domain/brand";
-import { resolveDomainPage } from "@delulu/services/private-brand-domains";
+import {
+  domainRegistry,
+  domainSnapshot,
+  resolveDomainPage,
+} from "@delulu/services/private-brand-domains";
 import { Effect, Schema } from "effect";
 import { makePgLayer } from "./base-layer";
-import { domainRegistry } from "./brand-registry";
 import { welcomePage } from "./brand-welcome";
 import type { Env } from "./env";
 
@@ -17,19 +20,7 @@ const headers = {
 const missing = () => new Response("Page not found", { status: 404, headers });
 const unavailable = () =>
   new Response("Page temporarily unavailable", { status: 503, headers });
-const loginPath = /^\/sign-in\/[a-f0-9]{64}$/;
-
-// This public link identifies a snapshot. It never authorizes a session.
-async function snapshotPath(ids: readonly (string | number)[]) {
-  const bytes = new TextEncoder().encode(JSON.stringify(ids));
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return (
-    "/sign-in/" +
-    Array.from(new Uint8Array(digest), (b) =>
-      b.toString(16).padStart(2, "0")
-    ).join("")
-  );
-}
+const loginPath = /^\/(?:sign-in|connection)\/[a-f0-9]{64}$/;
 
 export async function serveBrandDomain(
   request: Request,
@@ -77,14 +68,15 @@ export async function serveBrandDomain(
       return missing();
     }
     const brand = Schema.decodeUnknownSync(BrandPresentation)(page.brand);
-    const signIn = await snapshotPath([
+    const snapshot = await domainSnapshot(
+      policy,
       url.hostname,
       page.claimId,
-      brand.id,
-      brand.publicSlug,
-      brand.revision,
-    ]);
-    if (url.pathname !== "/") {
+      brand
+    );
+    const signIn = "/sign-in/" + snapshot;
+    const returning = url.pathname === "/connection/" + snapshot;
+    if (url.pathname !== "/" && !returning) {
       if (url.pathname !== signIn) {
         return missing();
       }
@@ -97,7 +89,7 @@ export async function serveBrandDomain(
       });
     }
     return new Response(
-      request.method === "HEAD" ? null : welcomePage(brand, signIn),
+      request.method === "HEAD" ? null : welcomePage(brand, signIn, returning),
       { headers: { ...headers, "content-type": "text/html; charset=utf-8" } }
     );
   } catch {
