@@ -4,7 +4,7 @@ import type {
 } from "@delulu/core/domain/analytics";
 
 export const reportPath =
-  /^\/v1\/workspaces\/workspace_a\/analytics\/connections\/connection_(insta0000001|youtube|tiktok|googlebusiness|x|linkedin|pinterest|threads|facebook)\/insights$/;
+  /^\/v1\/workspaces\/workspace_a\/analytics\/connections\/connection_(insta0000001|youtube|tiktok|googlebusiness|x|linkedin|bluesky|pinterest|threads|facebook)\/insights$/;
 
 const empty = {
   impressions: null,
@@ -62,6 +62,13 @@ const reports: Record<
     ranking:
       "Period engagements on up to 100 recent X posts, excluding reposts",
     totals: { ...empty, impressions: 183, engagements: 19 },
+  },
+  connection_bluesky: {
+    platform: "BLUESKY",
+    timeZone: "UTC",
+    ranking:
+      "Lifetime interactions on up to 25 recent workspace posts per period, using the first post of each thread",
+    totals: { ...empty, engagements: 6 },
   },
   connection_linkedin: {
     platform: "LINKEDIN",
@@ -142,6 +149,20 @@ export function analyticsFixture(id: string, now: string): LiveInsights {
         reach: null,
         engagements: 9,
         receipt: null,
+      },
+    ],
+    BLUESKY: [
+      {
+        id: "at://did:plc:abcdefghijklmnopqrstuvwx/app.bsky.feed.post/first",
+        caption: "Sky update",
+        permalink:
+          "https://bsky.app/profile/did:plc:abcdefghijklmnopqrstuvwx/post/first",
+        mediaType: "POST",
+        publishedAt: now,
+        impressions: null,
+        reach: null,
+        engagements: 6,
+        receipt: { postId: "post_a", targetId: "target_a" },
       },
     ],
     LINKEDIN: [

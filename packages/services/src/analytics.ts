@@ -50,12 +50,20 @@ const decodeJson = <A, I>(
 };
 
 export interface InsightPeriodRequest {
+  readonly deliveries?: readonly { id: string; publishedAt: string }[];
   readonly revision: string;
   readonly workspaceId: string;
   readonly connectionId: string;
   readonly since: string;
   readonly until: string;
 }
+
+const deliveryCacheSuffix = (deliveries: InsightPeriodRequest["deliveries"]) =>
+  deliveries
+    ? Effect.promise(
+        async () => ":" + (await sha256Hex(JSON.stringify(deliveries)))
+      )
+    : Effect.succeed("");
 
 const pacific = new Intl.DateTimeFormat("en-CA", {
   timeZone: "America/Los_Angeles",
@@ -177,6 +185,16 @@ const reports: Readonly<
     ranking:
       "Period engagements on up to 100 recent X posts, excluding reposts",
   },
+  BLUESKY: {
+    timeZone: "UTC",
+    definitions: {
+      ...unavailable,
+      engagements:
+        "Lifetime likes, replies, reposts and quotes grouped by UTC workspace delivery date",
+    },
+    ranking:
+      "Lifetime interactions on up to 25 recent workspace posts per period, using the first post of each thread",
+  },
   LINKEDIN: {
     timeZone: "UTC",
     definitions: {
@@ -217,7 +235,6 @@ export class LiveInsightsProvider extends Context.Service<
     readonly fetchRecentMedia: (
       request: InsightPeriodRequest & {
         readonly limit: number;
-        readonly deliveries?: readonly { id: string; publishedAt: string }[];
       }
     ) => Effect.Effect<readonly InsightMedia[], AnalyticsProviderError>;
   }
@@ -357,7 +374,9 @@ export class AnalyticsService extends Context.Service<
       const loadPeriod = Effect.fn("AnalyticsService.loadPeriod")(function* (
         request: InsightPeriodRequest
       ) {
-        const key = insightPeriodCacheKey(request);
+        const key =
+          insightPeriodCacheKey(request) +
+          (yield* deliveryCacheSuffix(request.deliveries));
         const cachedRaw = yield* cache
           .get(key)
           .pipe(Effect.orElseSucceed(() => null));
@@ -421,13 +440,9 @@ export class AnalyticsService extends Context.Service<
  GROUP BY t.platform_post_id HAVING count(*)=1 AND min(t.posted_at) IS NOT NULL
  ORDER BY min(t.posted_at) DESC,t.platform_post_id LIMIT 5`.pipe(Effect.orDie)
               : undefined;
-          const suffix = deliveries
-            ? ":" +
-              (yield* Effect.promise(() =>
-                sha256Hex(JSON.stringify(deliveries))
-              ))
-            : "";
-          const key = recentMediaCacheKey(request) + suffix;
+          const key =
+            recentMediaCacheKey(request) +
+            (yield* deliveryCacheSuffix(deliveries));
           const cachedRaw = yield* cache
             .get(key)
             .pipe(Effect.orElseSucceed(() => null));
@@ -541,14 +556,37 @@ export class AnalyticsService extends Context.Service<
             input.windowDays,
             report.timeZone === "America/Los_Angeles"
           );
+          // Public Bluesky metrics are keyed by workspace deliveries. The
+          // extra row marks the first incomplete day in a capped period.
+          const readDeliveries = () =>
+            sql<{ id: string; publishedAt: string }>`
+            WITH receipts AS (
+              SELECT t.platform_post_id AS id, min(t.posted_at) AS sent
+              FROM post_targets t JOIN posts p ON p.id=t.post_id
+              WHERE p.workspace_id=${input.workspaceId} AND p.deleted_at IS NULL
+                AND t.connection_id=${input.connectionId} AND t.superseded_at IS NULL
+                AND t.status='published' AND t.platform_post_id IS NOT NULL
+              GROUP BY t.platform_post_id HAVING count(*)=1
+            ), periods AS (
+              SELECT *,row_number() OVER (PARTITION BY sent >= ${since}::timestamp AT TIME ZONE 'UTC' ORDER BY sent DESC,id) AS position
+              FROM receipts WHERE sent >= ${previousSince}::timestamp AT TIME ZONE 'UTC' AND sent < ${until}::timestamp AT TIME ZONE 'UTC'
+            )
+            SELECT id,to_char(sent AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS published_at
+            FROM periods WHERE position<=26 ORDER BY sent DESC,id`.pipe(
+              Effect.orDie
+            );
+          const deliveries =
+            platform === "BLUESKY" ? yield* readDeliveries() : undefined;
           const current = yield* loadPeriod({
             ...input,
+            deliveries: deliveries?.filter((d) => d.publishedAt >= since),
             revision,
             since,
             until,
           });
           const previous = yield* loadPeriod({
             ...input,
+            deliveries: deliveries?.filter((d) => d.publishedAt < since),
             revision,
             since: previousSince,
             until: since,
@@ -589,6 +627,17 @@ export class AnalyticsService extends Context.Service<
               { postId, targetId },
             ])
           );
+          if (
+            deliveries &&
+            JSON.stringify(deliveries) !==
+              JSON.stringify(yield* readDeliveries())
+          ) {
+            return yield* new AnalyticsProviderError({
+              message:
+                "Workspace deliveries changed during reporting. Reload the report.",
+              retryable: true,
+            });
+          }
           if ((yield* currentRevision)[0]?.revision !== revision) {
             return yield* new NotFoundError({
               message: "Connection changed while loading insights",
@@ -644,7 +693,11 @@ export class AnalyticsService extends Context.Service<
               previous.value.totals
             ),
             topPosts: recentMedia.value
-              .filter((item) => platform !== "LINKEDIN" || byMedia.has(item.id))
+              .filter(
+                (item) =>
+                  (platform !== "LINKEDIN" && platform !== "BLUESKY") ||
+                  byMedia.has(item.id)
+              )
               .map((item) => ({
                 ...item,
                 receipt: byMedia.get(item.id) ?? null,

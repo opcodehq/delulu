@@ -10,6 +10,9 @@ const xPath = /^\/2\/(users\/(me|[1-9]\d{0,19}\/tweets)|tweets\/analytics)$/;
 const googleBusinessPath =
   /^\/v1\/locations\/\d+:fetchMultiDailyMetricsTimeSeries$/;
 const destinations = {
+  Bluesky: (url: URL) =>
+    url.origin === "https://public.api.bsky.app" &&
+    url.pathname === "/xrpc/app.bsky.feed.getPosts",
   TikTok: (url: URL) =>
     url.origin === "https://open.tiktokapis.com" &&
     (url.pathname === "/v2/user/info/" || url.pathname === "/v2/video/list/"),
@@ -51,14 +54,16 @@ export const fetchInsightsJson = Effect.fn("LiveInsights.fetchJson")(function* <
 >(
   schema: Schema.Codec<A, I>,
   url: URL,
-  accessToken: string,
+  accessToken: string | null,
   provider: keyof typeof destinations = "Instagram",
   onNotFound?: () => A,
   videoPage?: { cursor: number; max_count: number }
 ) {
   const videoList = provider === "TikTok" && url.pathname === "/v2/video/list/";
   const allowed =
-    destinations[provider](url) && videoList === Boolean(videoPage);
+    destinations[provider](url) &&
+    videoList === Boolean(videoPage) &&
+    (provider === "Bluesky") === (accessToken === null);
   if (!allowed) {
     return yield* providerError(
       "Invalid " + provider + " insights destination",
@@ -66,9 +71,11 @@ export const fetchInsightsJson = Effect.fn("LiveInsights.fetchJson")(function* <
     );
   }
   const headers: Record<string, string> =
-    provider === "LinkedIn" && url.pathname.startsWith("/rest/")
-      ? linkedinHeaders(accessToken)
-      : { Authorization: "Bearer " + accessToken };
+    accessToken === null
+      ? {}
+      : provider === "LinkedIn" && url.pathname.startsWith("/rest/")
+        ? linkedinHeaders(accessToken)
+        : { Authorization: "Bearer " + accessToken };
   if (videoPage) {
     headers["Content-Type"] = "application/json";
   }

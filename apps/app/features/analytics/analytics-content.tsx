@@ -273,6 +273,8 @@ export function AnalyticsContent({
                 " Lifetime views, likes, comments and shares are grouped by video publication date. Older videos have had longer to accumulate interactions. The report covers up to 100 public videos per period."}
               {platform === "TWITTER" &&
                 " Each period covers up to 100 recent posts as of its end. Reposts are excluded. The two periods may cover different posts."}
+              {platform === "BLUESKY" &&
+                " Lifetime likes, replies, reposts and quotes are grouped by workspace delivery date. Each period covers up to 25 recent public posts. Threads count only their first post."}
               {platform === "LINKEDIN" &&
                 " Interactions include reactions or Page likes, comments and shares. Rankings only include posts published through this workspace."}
               {platform === "PINTEREST" &&

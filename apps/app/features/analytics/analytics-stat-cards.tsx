@@ -63,26 +63,31 @@ export function AnalyticsStatCards({
   const threads = platform === "THREADS";
   const usesImpressions = reportsImpressions(platform);
   const tiktok = platform === "TIKTOK";
-  const compact = threads || usesImpressions || tiktok;
+  const bluesky = platform === "BLUESKY";
+  const compact = bluesky || threads || usesImpressions || tiktok;
   const stats = [
-    {
-      label: tiktok
-        ? "Lifetime views"
-        : threads
-          ? "Profile Views"
-          : usesImpressions
-            ? "Impressions"
-            : "Views",
-      value: v(
-        threads ? currentTotals?.profileViews : currentTotals?.impressions
-      ),
-      change:
-        (threads
-          ? percentageChange?.profileViews
-          : percentageChange?.impressions) ?? null,
-      icon: ViewIcon,
-      color: "text-blue-600 dark:text-blue-400",
-    },
+    ...(bluesky
+      ? []
+      : [
+          {
+            label: tiktok
+              ? "Lifetime views"
+              : threads
+                ? "Profile Views"
+                : usesImpressions
+                  ? "Impressions"
+                  : "Views",
+            value: v(
+              threads ? currentTotals?.profileViews : currentTotals?.impressions
+            ),
+            change:
+              (threads
+                ? percentageChange?.profileViews
+                : percentageChange?.impressions) ?? null,
+            icon: ViewIcon,
+            color: "text-blue-600 dark:text-blue-400",
+          },
+        ]),
     ...(compact
       ? []
       : youtube
@@ -117,11 +122,12 @@ export function AnalyticsStatCards({
             },
           ]),
     {
-      label: tiktok
-        ? "Lifetime interactions"
-        : usesImpressions
-          ? "Engagements"
-          : "Interactions",
+      label:
+        tiktok || bluesky
+          ? "Lifetime interactions"
+          : usesImpressions
+            ? "Engagements"
+            : "Interactions",
       value: v(currentTotals?.engagements),
       change: percentageChange?.engagements ?? null,
       icon: Comment01Icon,
@@ -132,7 +138,11 @@ export function AnalyticsStatCards({
   return (
     <>
       {/* Mobile: compact grid */}
-      <div className="grid grid-cols-2 gap-2 md:hidden">
+      <div
+        className={
+          bluesky ? "grid md:hidden" : "grid grid-cols-2 gap-2 md:hidden"
+        }
+      >
         {stats.map((item) => (
           <div
             className="flex items-center gap-2.5 rounded-lg border px-3 py-2.5"
@@ -155,11 +165,13 @@ export function AnalyticsStatCards({
       {/* Desktop: full cards */}
       <div
         className={
-          compact
-            ? "hidden grid-cols-2 gap-2 md:grid"
-            : youtube
-              ? "hidden grid-cols-3 gap-2 md:grid"
-              : "hidden grid-cols-4 gap-2 md:grid"
+          bluesky
+            ? "hidden md:grid"
+            : compact
+              ? "hidden grid-cols-2 gap-2 md:grid"
+              : youtube
+                ? "hidden grid-cols-3 gap-2 md:grid"
+                : "hidden grid-cols-4 gap-2 md:grid"
         }
       >
         {stats.map((item) => (

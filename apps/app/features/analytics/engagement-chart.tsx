@@ -112,8 +112,9 @@ export function EngagementChart({
   const youtube = platform === "YOUTUBE";
   const usesImpressions = reportsImpressions(platform);
   const tiktok = platform === "TIKTOK";
+  const bluesky = platform === "BLUESKY";
   const config =
-    usesImpressions || tiktok
+    bluesky || usesImpressions || tiktok
       ? {
           ...chartConfig,
           impressions: {
@@ -122,7 +123,7 @@ export function EngagementChart({
           },
           engagements: {
             ...chartConfig.engagements,
-            label: tiktok ? "Lifetime interactions" : "Engagements",
+            label: tiktok || bluesky ? "Lifetime interactions" : "Engagements",
           },
         }
       : youtube
@@ -155,6 +156,7 @@ export function EngagementChart({
     (key) =>
       (youtube ||
         tiktok ||
+        bluesky ||
         usesImpressions ||
         platform === "FACEBOOK" ||
         key !== "engagements") &&
@@ -164,7 +166,11 @@ export function EngagementChart({
     <Card>
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
         <CardTitle className="text-lg">
-          {tiktok ? "Videos by publication date" : "Account activity"}
+          {bluesky
+            ? "Posts by delivery date"
+            : tiktok
+              ? "Videos by publication date"
+              : "Account activity"}
         </CardTitle>
         <Tabs
           onValueChange={(v) => setGranularity(v as "daily" | "weekly")}

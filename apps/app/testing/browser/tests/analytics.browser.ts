@@ -136,6 +136,41 @@ test("Facebook distinguishes daily Page engagement from lifetime post reactions"
   await expect(post).toContainText("Reactions 5");
 });
 
+test("Bluesky shows lifetime workspace interactions and the original delivery", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = { connections: true, blueskyPost: true };
+  });
+  await page.goto("/analytics");
+  await page.getByRole("combobox", { name: "Reporting account" }).click();
+  await page.getByRole("option", { name: "Bluesky" }).click();
+  await expect(
+    page.getByText("Lifetime likes, replies, reposts and quotes", {
+      exact: false,
+    })
+  ).toBeVisible();
+  const link = page.getByRole("link", { name: "Sky update" });
+  await expect(link).toHaveAttribute(
+    "href",
+    "https://bsky.app/profile/did:plc:abcdefghijklmnopqrstuvwx/post/first"
+  );
+  await expect(link).toContainText("Interactions 6");
+  await expect(page.getByText("No data available yet")).toHaveCount(0);
+  await page.getByText("View engagement data").click();
+  await expect(
+    page.getByRole("columnheader", { name: "Lifetime interactions" })
+  ).toBeVisible();
+  await expect(
+    page
+      .locator('[data-slot="chart-data"] tbody tr')
+      .first()
+      .getByRole("cell")
+      .last()
+  ).toHaveText("6");
+  await expect(page.getByText("Profile Views", { exact: true })).toHaveCount(0);
+});
+
 test("LinkedIn distinguishes account impressions from workspace delivery rankings", async ({
   page,
 }) => {

@@ -834,3 +834,80 @@ it("requires an actual TikTok video.list grant and caches video totals by public
     }).pipe(Effect.provide(layer))
   );
 });
+
+it("reports public Bluesky interactions only for current workspace receipts and invalidates deleted deliveries", async () => {
+  const did = `did:web:${crypto.randomUUID()}.example.test`;
+  const uri = `at://${did}/app.bsky.feed.post/first`;
+  const request = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = new Request(input, init);
+      const url = new URL(req.url);
+      expect(url.origin + url.pathname).toBe(
+        "https://public.api.bsky.app/xrpc/app.bsky.feed.getPosts"
+      );
+      expect(url.searchParams.getAll("uris")).toEqual([uri]);
+      expect(req.headers.has("authorization")).toBe(false);
+      return Response.json({
+        posts: [
+          {
+            uri,
+            author: { did },
+            record: { $type: "app.bsky.feed.post", text: "Hello" },
+            likeCount: 3,
+            replyCount: 0,
+            repostCount: 2,
+            quoteCount: 1,
+          },
+        ],
+      });
+    }
+  );
+  vi.stubGlobal("fetch", request);
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const owner = yield* (yield* IdentityService).resolve({
+        sub: crypto.randomUUID(),
+      });
+      const workspaceId = owner.personalWorkspace!.id;
+      const analytics = yield* AnalyticsService;
+      const sql = yield* SqlClient.SqlClient;
+      const connectionId = crypto.randomUUID();
+      yield* sql`INSERT INTO connections(id,workspace_id,profile_id,platform,access_token) VALUES(${connectionId},${workspaceId},${did},'BLUESKY','unused')`;
+      const postId = crypto.randomUUID();
+      const targetId = crypto.randomUUID();
+      yield* sql`INSERT INTO posts (id,workspace_id,status,content,created_by_member_id,source)
+    SELECT ${postId},${workspaceId},'published','{"groups":[{"id":"group","isDefault":true,"segments":[]}]}',id,'app'
+    FROM workspace_members WHERE workspace_id=${workspaceId} AND user_id=${owner.user.id}`;
+      yield* sql`INSERT INTO post_targets(id,post_id,connection_id,group_id,status,platform_post_id,posted_at)
+    VALUES (${targetId},${postId},${connectionId},'group','published',${uri},now()-interval '1 day')`;
+      const load = () =>
+        analytics.insights({ workspaceId, connectionId, windowDays: 7 });
+      const report = yield* load();
+      expect(report.reporting.platform).toBe("BLUESKY");
+      expect(report.current.totals).toMatchObject({
+        engagements: 6,
+        impressions: null,
+        reach: null,
+      });
+      expect(report.previous.totals.engagements).toBeNull();
+      expect(report.topPosts).toMatchObject([
+        {
+          id: uri,
+          caption: "Hello",
+          engagements: 6,
+          receipt: { postId, targetId },
+        },
+      ]);
+      yield* load();
+      expect(request).toHaveBeenCalledTimes(1);
+      expireReports();
+      request.mockResolvedValueOnce(new Response(null, { status: 429 }));
+      expect((yield* load()).stale).toBe(true);
+      yield* sql`UPDATE posts SET deleted_at=now() WHERE id=${postId}`;
+      const empty = yield* load();
+      expect(empty.topPosts).toEqual([]);
+      expect(empty.current.totals.engagements).toBeNull();
+      expect(request).toHaveBeenCalledTimes(2);
+    }).pipe(Effect.provide(layer))
+  );
+});
