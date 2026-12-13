@@ -1,4 +1,8 @@
 import { DEFAULT_LINKEDIN_SETTINGS } from "@delulu/core/publishing/constants/settings";
+import {
+  linkedInAudienceLabels,
+  linkedInAudiences,
+} from "@delulu/core/publishing/linkedin";
 import type { PlatformSettings } from "../../types";
 
 export const linkedinSettings: PlatformSettings = {
@@ -10,10 +14,10 @@ export const linkedinSettings: PlatformSettings = {
       key: "visibility",
       label: "Visibility",
       type: "select",
-      options: [
-        { value: "PUBLIC", label: "Anyone" },
-        { value: "CONNECTIONS", label: "Connections only" },
-      ],
+      options: linkedInAudiences.map((value) => ({
+        value,
+        label: linkedInAudienceLabels[value],
+      })),
     },
   ],
 };

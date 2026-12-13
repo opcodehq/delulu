@@ -220,7 +220,10 @@ describe("immutable social revisions", () => {
     );
   });
 
-  it("preserves restricted LinkedIn drafts but never queues them for a Page", async () => {
+  it.each([
+    "CONNECTIONS",
+    "LOGGED_IN",
+  ] as const)("preserves %s LinkedIn drafts but never queues them for a Page", async (visibility) => {
     await Effect.runPromise(
       Effect.gen(function* () {
         const setup = yield* fixture;
@@ -230,7 +233,7 @@ describe("immutable social revisions", () => {
         const settings = {
           platform: "LINKEDIN",
           values: {
-            visibility: "CONNECTIONS",
+            visibility,
             disableResharing: true,
             card: { uri: "https://example.test/news", title: "News" },
           },
@@ -255,6 +258,16 @@ describe("immutable social revisions", () => {
             issues: [{ path: "targets[0].settings.values.visibility" }],
           });
         }
+        expect(prepared).toHaveLength(count);
+        const review = yield* posts
+          .create({ ...setup, value: { ...value, submitForReview: true } })
+          .pipe(Effect.result);
+        expect(review).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            issues: [{ path: "targets[0].settings.values.visibility" }],
+          },
+        });
         expect(prepared).toHaveLength(count);
         const page = yield* posts.create(setup);
         expect(page.targets[0]?.settings).toEqual(target.settings);

@@ -1,6 +1,7 @@
 import type { PostView, PostWrite } from "@delulu/contracts";
 import type { LinkCard } from "@delulu/core/publishing/link-card";
 import {
+  type LinkedInAudience,
   type LinkedInPoll,
   linkedInContentIssue,
 } from "@delulu/core/publishing/linkedin";
@@ -28,6 +29,7 @@ import { applyThreadsOptions, type ThreadsPostOptions } from "./threads.js";
 
 export {
   type LinkedInPoll,
+  linkedInAudiences,
   linkedInCardIssue,
   linkedInContentIssue,
   linkedInPollDurations,
@@ -178,7 +180,7 @@ interface Edit extends PublishingOptions {
 }
 
 export interface LinkedInPostOptions {
-  readonly visibility?: "PUBLIC" | "CONNECTIONS";
+  readonly visibility?: LinkedInAudience;
   readonly disableResharing?: boolean;
   readonly card?: LinkCard | null;
   readonly poll?: LinkedInPoll | null;

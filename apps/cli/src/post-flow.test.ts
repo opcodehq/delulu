@@ -614,7 +614,10 @@ it("applies language tags only to Bluesky and validates them before uploads", as
   );
 });
 
-it("keeps LinkedIn audience and resharing scoped and rejects accidental public fallback before upload", async () => {
+it.each([
+  "CONNECTIONS",
+  "LOGGED_IN",
+] as const)("keeps LinkedIn %s and resharing scoped and rejects accidental public fallback before upload", async (visibility) => {
   const create = vi.fn(async () => post("draft"));
   const addMedia = vi.fn(async () => ({
     id: "media_aaaaaaaaaaaa",
@@ -642,7 +645,7 @@ it("keeps LinkedIn audience and resharing scoped and rejects accidental public f
     submitPost({ ...input, privacy: "CONNECTION" }, adapter)
   ).rejects.toThrow("LinkedIn");
   expect(addMedia).not.toHaveBeenCalled();
-  await submitPost({ ...input, privacy: "CONNECTIONS" }, adapter);
+  await submitPost({ ...input, privacy: visibility }, adapter);
   expect(create).toHaveBeenCalledWith(
     expect.objectContaining({
       connections: [
@@ -651,7 +654,7 @@ it("keeps LinkedIn audience and resharing scoped and rejects accidental public f
           platform: "LINKEDIN",
           settings: {
             platform: "LINKEDIN",
-            values: { visibility: "CONNECTIONS", disableResharing: true },
+            values: { visibility, disableResharing: true },
           },
         },
         { id: "connection_twitter0001", platform: "TWITTER" },

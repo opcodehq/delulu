@@ -28,6 +28,7 @@ import {
 
 // This module is bundled for Node. Tool registrations cannot load raw workspace TypeScript.
 export {
+  linkedInAudiences,
   linkedInPollDurations,
   linkedInPollLimits,
   threadsReplyChoices,

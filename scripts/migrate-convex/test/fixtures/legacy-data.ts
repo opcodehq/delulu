@@ -589,3 +589,44 @@ export const legacyTables: FixtureTables = {
 
 /** Golden fixture as a Convex-export ZIP. */
 export const goldenTables = legacyTables;
+
+export function linkedInSnapshot(visibility?: string) {
+  const tables = structuredClone(legacyTables);
+  const find = (rows: readonly unknown[], id: string) => {
+    const row = rows.find(
+      (value) =>
+        typeof value === "object" &&
+        value !== null &&
+        "_id" in value &&
+        value._id === id
+    );
+    if (!row) {
+      throw new Error("Missing fixture " + id);
+    }
+    return row as Record<string, unknown>;
+  };
+  const socialProviderId = "sp_alice_li";
+  tables.socialProviders = [
+    ...tables.socialProviders,
+    {
+      ...find(tables.socialProviders, "sp_alice_ig"),
+      _id: socialProviderId,
+      socialType: "LINKEDIN",
+      profileId: "li_alice",
+    },
+  ];
+  const scheduled = find(tables.posts, "post_alice_scheduled");
+  scheduled.socialProviderIds = [socialProviderId];
+  if (visibility === undefined) {
+    scheduled.privacyStatus = "PRIVATE";
+  } else {
+    scheduled.providerSettings = [
+      {
+        socialProviderId,
+        type: "LINKEDIN",
+        settings: { visibility, disableResharing: true },
+      },
+    ];
+  }
+  return tables;
+}

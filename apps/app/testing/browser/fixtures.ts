@@ -119,7 +119,8 @@ const revisionPost = (
           ? {
               platform,
               values: {
-                visibility: "CONNECTIONS",
+                visibility:
+                  window.fixtureConfig?.linkedinAudience ?? "CONNECTIONS",
                 ...(window.fixtureConfig?.linkedinReshare
                   ? { reshareOf: window.fixtureConfig.linkedinReshare }
                   : {}),
@@ -374,6 +375,7 @@ export interface FixtureConfig
   pinterestPost?: boolean;
   linkedinPost?: "member" | "organization";
   linkedinCard?: boolean;
+  linkedinAudience?: "CONNECTIONS" | "LOGGED_IN";
   linkedinPoll?: boolean;
   linkedinReshare?: string;
   revisionPost?: "scheduled" | "published";

@@ -1699,9 +1699,12 @@ it.each([
   "LINKEDIN_POLL",
   "LINKEDIN_RESHARE",
   "LINKEDIN_RESTART",
+  "LINKEDIN_MEMBER_RESTART",
   "FARCASTER",
 ])("recovers the original %s post after acceptance without another create", async (scenario) => {
-  const restart = scenario === "LINKEDIN_RESTART";
+  const member = scenario === "LINKEDIN_MEMBER_RESTART";
+  const visibility = member ? "LOGGED_IN" : "PUBLIC";
+  const restart = member || scenario === "LINKEDIN_RESTART";
   const withCover = restart || scenario === "LINKEDIN_VIDEO";
   const card =
     scenario === "LINKEDIN_CARD"
@@ -1733,7 +1736,11 @@ it.each([
     Number.parseInt(crypto.randomUUID().replaceAll("-", "").slice(0, 12), 16) +
     1;
   const signerUuid = crypto.randomUUID();
-  const profileId = linkedIn ? "urn:li:organization:" + fid : String(fid);
+  const profileId = member
+    ? "urn:li:person:" + fid
+    : linkedIn
+      ? "urn:li:organization:" + fid
+      : String(fid);
   const credential = linkedIn
     ? "private-credential"
     : JSON.stringify({
@@ -1747,7 +1754,7 @@ it.each([
     platform,
     values: linkedIn
       ? {
-          visibility: "PUBLIC",
+          visibility,
           disableResharing: withCover,
           ...(card ? { card } : {}),
           ...(poll ? { poll } : {}),
@@ -1758,7 +1765,7 @@ it.each([
   await Effect.runPromise(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* sql`UPDATE connections SET platform=${platform},profile_id=${profileId},access_token=${token.ciphertext},cipher_version='v1',metadata=${JSON.stringify(linkedIn ? { linkedinTargetType: "organization" } : {})}::jsonb WHERE id=${seeded.connectionId}`;
+      yield* sql`UPDATE connections SET platform=${platform},profile_id=${profileId},access_token=${token.ciphertext},cipher_version='v1',metadata=${JSON.stringify(linkedIn ? { linkedinTargetType: member ? "member" : "organization" } : {})}::jsonb WHERE id=${seeded.connectionId}`;
       yield* sql`UPDATE post_targets SET settings=${JSON.stringify(settings)}::jsonb WHERE id=${seeded.targetId}`;
     }).pipe(Effect.provide(Pg))
   );
@@ -1841,8 +1848,8 @@ it.each([
         postId: seeded.postId,
         connectionId: seeded.connectionId,
         profileId,
-        organization: true,
-        visibility: "PUBLIC",
+        organization: !member,
+        visibility,
       };
       await Effect.runPromise(
         Effect.gen(function* () {
@@ -1897,6 +1904,7 @@ it.each([
     }
     if (linkedIn) {
       expect(post.mock.calls.at(-1)?.[1]).toMatchObject({
+        visibility,
         commentary: "Confirmed {hashtag|\\#|Release} \\#123",
       });
     }

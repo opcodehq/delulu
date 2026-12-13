@@ -1,7 +1,13 @@
 "use client";
 
 import { DEFAULT_LINKEDIN_SETTINGS } from "@delulu/core/publishing/constants/settings";
-import { isLinkedInPage } from "@delulu/core/publishing/linkedin";
+import {
+  isLinkedInAudience,
+  isLinkedInPage,
+  linkedInAudienceIssue,
+  linkedInAudienceLabels,
+  linkedInAudiences,
+} from "@delulu/core/publishing/linkedin";
 import { Label } from "@delulu/design-system/components/ui/label";
 import { Switch } from "@delulu/design-system/components/ui/switch";
 import { useStore } from "@/features/publishing/store";
@@ -28,48 +34,62 @@ export function LinkedInSettingsDisplay({
   const set = useStore((state) => state.setProviderSettings);
   const settings =
     stored?.type === "LINKEDIN" ? stored.settings : DEFAULT_LINKEDIN_SETTINGS;
-  const restricted = settings.visibility === "CONNECTIONS";
+
   const page =
     account && isLinkedInPage(account.profileId, account.accountType);
+  const issue = linkedInAudienceIssue(settings.visibility, Boolean(page));
   const id = `linkedin-audience-${providerId}`;
   const reshareId = `linkedin-reshare-${providerId}`;
   return (
     <div className="space-y-5">
-      <div className="flex items-start justify-between gap-4">
-        <div className="space-y-1">
-          <Label htmlFor={id}>Connections only</Label>
-          <p
-            className="text-muted-foreground text-sm"
-            id={`${id}-hint`}
-            role={page && restricted ? "alert" : undefined}
-          >
-            {account
-              ? page
-                ? restricted
-                  ? "LinkedIn Pages can only post publicly. Turn this off to make the post public or choose a member account."
-                  : "LinkedIn Page posts are public."
-                : restricted
-                  ? "Only your LinkedIn connections can see this post."
-                  : "Anyone can see this post."
-              : "Unable to confirm this account’s audience options."}
-          </p>
-        </div>
-        <Switch
-          aria-describedby={`${id}-hint`}
-          checked={restricted}
-          disabled={!account || (page && !restricted)}
+      <div className="space-y-2">
+        <Label htmlFor={id}>LinkedIn audience</Label>
+        <select
+          aria-describedby={id + "-hint"}
+          className="min-h-11 w-full rounded-md border bg-background px-3 text-sm"
+          disabled={!account || (page && !issue)}
           id={id}
-          onCheckedChange={(checked) =>
-            set(providerId, {
-              socialProviderId: providerId,
-              type: "LINKEDIN",
-              settings: {
-                ...settings,
-                visibility: checked ? "CONNECTIONS" : "PUBLIC",
-              },
-            })
-          }
-        />
+          onChange={(event) => {
+            const visibility = event.target.value;
+            if (
+              isLinkedInAudience(visibility) &&
+              !linkedInAudienceIssue(visibility, Boolean(page))
+            ) {
+              set(providerId, {
+                socialProviderId: providerId,
+                type: "LINKEDIN",
+                settings: { ...settings, visibility },
+              });
+            }
+          }}
+          value={settings.visibility}
+        >
+          {linkedInAudiences.map((value) => (
+            <option
+              disabled={Boolean(page) && value !== "PUBLIC"}
+              key={value}
+              value={value}
+            >
+              {linkedInAudienceLabels[value]}
+            </option>
+          ))}
+        </select>
+        <p
+          className="text-muted-foreground text-sm"
+          id={id + "-hint"}
+          role={issue ? "alert" : undefined}
+        >
+          {account
+            ? (issue ??
+              (page
+                ? "LinkedIn Page posts are public."
+                : settings.visibility === "CONNECTIONS"
+                  ? "Only your LinkedIn connections can see this post."
+                  : settings.visibility === "LOGGED_IN"
+                    ? "Anyone signed in to LinkedIn can see this post, including people outside your network."
+                    : "Anyone can see this post."))
+            : "Unable to confirm this account’s audience options."}
+        </p>
       </div>
       <div className="flex items-start justify-between gap-4">
         <div className="space-y-1">

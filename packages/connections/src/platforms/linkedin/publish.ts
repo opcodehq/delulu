@@ -1,4 +1,5 @@
 import {
+  isLinkedInAudience,
   isLinkedInPage,
   linkedInAudienceIssue,
   linkedInContentIssue,
@@ -584,6 +585,8 @@ const createAndPublishPost = (
       response.status !== 201 ||
       !postId ||
       postId === options.reshareOf ||
+      (response.data?.visibility !== undefined &&
+        response.data.visibility !== options.visibility) ||
       (response.data?.reshareContext?.parent !== undefined &&
         response.data.reshareContext.parent !== options.reshareOf) ||
       (response.data?.id !== undefined && response.data.id !== postId) ||
@@ -632,7 +635,7 @@ const publishContent = (
             settings.socialProviderId === profile.id
           ? settings.settings?.visibility
           : undefined;
-    if (visibility !== "PUBLIC" && visibility !== "CONNECTIONS") {
+    if (!isLinkedInAudience(visibility)) {
       return yield* publishRejected(
         PROVIDER,
         "Missing or invalid LinkedIn visibility"

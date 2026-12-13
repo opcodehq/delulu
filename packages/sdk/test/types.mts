@@ -48,7 +48,7 @@ export const uploaded: Promise<Operations["media.complete"]["output"][number]> =
 	});
 
 export const linkedInReshare: Operations["posts.create"]["input"]["body"]["targets"][number]["settings"] = {
- platform:"LINKEDIN",values:{visibility:"PUBLIC",reshareOf:"urn:li:share:42"},
+ platform:"LINKEDIN",values:{visibility:"LOGGED_IN",reshareOf:"urn:li:share:42"},
 };
 
 export const linkedInPoll: Operations["posts.create"]["input"]["body"]["targets"][number]["settings"] = {

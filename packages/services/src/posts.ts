@@ -625,7 +625,7 @@ export class PostService extends Context.Service<
             });
           }
           if (
-            submitting &&
+            (submitting || value.submitForReview) &&
             connection?.platform === "LINKEDIN" &&
             target.settings.platform === "LINKEDIN"
           ) {
