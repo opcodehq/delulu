@@ -11,6 +11,7 @@
 		"operations.js",
 		"operations.d.ts",
 		"transport.js",
+		"upload.js",
 		"openapi.json",
 		"LICENSE",
 		"README.md"

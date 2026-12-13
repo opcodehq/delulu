@@ -54,3 +54,33 @@ The helper raises `ValueError` if the selected revision or target changed. It re
 The local scenario uses separate author, reviewer and reader keys, replays a worker job and checks synthetic provider metrics.
 
 After regenerating the public OpenAPI contract, run `python3 packages/python-sdk/generate.py`. Run `python3 packages/python-sdk/verify.py` with pip, setuptools 68+ and wheel installed to check generation, build a wheel and run the tests against an isolated installation. Add `--api` with the disposable PostgreSQL setup from docs/TESTING.md to run the API integration suite against that installation.
+
+## Upload a file before drafting a post
+
+Use a workspace credential with `media:write`. Configure the exact HTTPS origin of the signed upload service independently, without a trailing slash. The origin can differ from the public media CDN. Loopback HTTP works for development.
+
+```python
+import os
+from pathlib import Path
+from delulu_sdk import upload_media
+
+def save_reservation(media_id: str) -> None:
+    with open("cover.media-id", "x") as checkpoint:
+        checkpoint.write(media_id)
+
+media = upload_media(
+    client,
+    workspace_id=os.environ["DELULU_WORKSPACE_ID"],
+    storage_origin=os.environ["DELULU_STORAGE_ORIGIN"],
+    filename="cover.png",
+    content_type="image/png",
+    data=Path("cover.png").read_bytes(),
+    alt_text="Sun over the mountains",
+    on_reserved=save_reservation,
+)
+print(media["id"])
+```
+
+This helper takes in-memory bytes. It uses the client socket timeout and a separate credential-free storage connection. It refuses redirects and returns only a matching ready record. Use a unique checkpoint path per upload. A failed callback stops the PUT and can leave a pending reservation.
+
+After an interruption, use `client.media_get(workspace_id=workspace_id, id=media_id)` with the saved ID and `posts:read`. Reuse a ready record. If the PUT succeeded but completion was interrupted, call `client.media_complete(workspace_id=workspace_id, body=[{"mediaId": media_id}])`. The helper never retries an ambiguous write.

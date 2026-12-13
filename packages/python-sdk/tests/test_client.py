@@ -14,6 +14,8 @@ class Handler(BaseHTTPRequestHandler):
     def respond(self):
         size = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(size)
+        if self.command == "PUT":
+            self.server.upload_headers = self.headers
         self.server.calls.append((self.command, self.path, self.headers.get("Authorization"), body))
         status, data, headers = self.server.reply
         self.send_response(status)
@@ -25,7 +27,7 @@ class Handler(BaseHTTPRequestHandler):
     do_GET = do_POST = do_PATCH = do_PUT = do_DELETE = respond
 
 
-class ClientTests(unittest.TestCase):
+class LocalServer(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -44,6 +46,8 @@ class ClientTests(unittest.TestCase):
         self.server.reply = (200, b'{"data":[]}', {})
         self.client = Client(self.url, token="fixture")
 
+
+class ClientTests(LocalServer):
     def test_article_cursor(self):
         self.server.reply = (200, b'{"data":[],"nextCursor":null}', {})
         page = self.client.articles_list(workspace_id="ws", cursor="articles:ws:123:abc")
