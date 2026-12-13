@@ -103,7 +103,7 @@ const reports: Readonly<
   FACEBOOK: {
     timeZone: "America/Los_Angeles",
     definitions: {
-      impressions: "Page content views including ads",
+      impressions: "Page content views including Stories and ads",
       engagements: "Page post engagements",
       followersGained: "New follows",
       reach: "Daily unique media viewers",

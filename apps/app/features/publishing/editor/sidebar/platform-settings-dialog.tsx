@@ -13,6 +13,7 @@ import { PinterestSettingsDisplay } from "@/features/publishing/editor/sidebar/p
 import { TikTokSettingsDisplay } from "@/features/publishing/editor/sidebar/tiktok-settings";
 import { YouTubeSettingsDisplay } from "@/features/publishing/editor/sidebar/youtube-settings";
 import { usePost } from "@/features/publishing/store";
+import { BlueskySettingsDisplay } from "./bluesky-settings";
 import { FacebookSettingsDisplay } from "./facebook-settings";
 import { LinkedInSettingsDisplay } from "./linkedin-settings";
 import { SnapchatSettingsDisplay } from "./snapchat-settings";
@@ -54,6 +55,8 @@ export function PlatformSettingsDialog({
         return (
           <InstagramSettingsDisplay isReel={isReel} providerId={socialId} />
         );
+      case "BLUESKY":
+        return <BlueskySettingsDisplay providerId={socialId} />;
       case "FACEBOOK":
         return (
           <FacebookSettingsDisplay providerId={socialId} segments={content} />

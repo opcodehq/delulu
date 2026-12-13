@@ -1,3 +1,4 @@
+import { blueskyLanguageIssue } from "@delulu/core/publishing/bluesky";
 import { Effect } from "effect";
 import {
   ambiguousPublish,
@@ -49,6 +50,17 @@ export const blueskyPublisher: PlatformPublisher = {
           "Reply restrictions cannot be applied to this post"
         );
       }
+      const languages =
+        content.providerSettings?.type === "BLUESKY"
+          ? content.providerSettings.settings.languages
+          : undefined;
+      const issue = blueskyLanguageIssue(languages);
+      if (issue) {
+        return yield* publishRejected(PROVIDER, issue);
+      }
+      const langs = languages
+        ? Intl.getCanonicalLocales([...languages])
+        : undefined;
       for (const segment of segments) {
         const check = blueskyRules.validate(segment);
         if (!check.valid) {
@@ -83,6 +95,7 @@ export const blueskyPublisher: PlatformPublisher = {
             const record = {
               $type: "app.bsky.feed.post",
               text: segment.text,
+              ...(langs ? { langs } : {}),
               createdAt: new Date().toISOString(),
               ...(facets.length ? { facets } : {}),
               ...(embed ? { embed } : {}),

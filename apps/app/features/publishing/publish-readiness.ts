@@ -1,4 +1,5 @@
 import { threadIssue } from "@delulu/connections/catalog";
+import { blueskyLanguageIssue } from "@delulu/core/publishing/bluesky";
 import { facebookStoryIssue } from "@delulu/core/publishing/facebook";
 import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
 import type {
@@ -72,6 +73,12 @@ export function getPublishIssues(
     }
 
     const target = settings[socialId];
+    if (socialType === "BLUESKY" && target?.type === "BLUESKY") {
+      const issue = blueskyLanguageIssue(target.settings.languages);
+      if (issue) {
+        push("languages", issue);
+      }
+    }
     if (socialType === "FACEBOOK" && target?.type === "FACEBOOK") {
       const issue = facebookStoryIssue(target.settings, segments);
       if (issue) {

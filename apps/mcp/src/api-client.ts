@@ -3,6 +3,7 @@
  */
 import {
   type ApiClient,
+  applyBlueskyLanguages,
   applyTwitterPostOptions,
   createApiClient,
   type EffectRunner,
@@ -143,10 +144,11 @@ export class DeluluApiClient {
         data.content[0].text.trim() ||
         data.content[0].media.length !== 1 ||
         data.privacyStatus ||
+        data.blueskyLanguages ||
         data.x)
     ) {
       throw new Error(
-        "A Story requires a selected account and one image or video without text, privacy overrides or X options"
+        "A Story requires a selected account and one image or video without text, privacy overrides, Bluesky languages or X options"
       );
     }
     const payload = makeSimplePostWrite({
@@ -157,7 +159,10 @@ export class DeluluApiClient {
             platform,
             settings: storySettings(platform),
           }))
-        : applyTwitterPostOptions(connections, data.x),
+        : applyBlueskyLanguages(
+            applyTwitterPostOptions(connections, data.x),
+            data.blueskyLanguages
+          ),
       mediaIds: data.content.flatMap((segment) =>
         segment.media.map((media) => media.id)
       ),
@@ -203,13 +208,15 @@ export class DeluluApiClient {
       );
     }
     // Keep each target's saved settings so an edit does not reset them. A new
-    // privacy value rebuilds non-X settings, which is where privacy lives.
+    // privacy value leaves language and X options intact.
     const connections = selected.map((connection): SimplePostConnection => {
       const saved = current.targets.find(
         (target) => target.connectionId === connection.id
       )?.settings;
       return saved &&
-        (data.privacyStatus === undefined || saved.platform === "TWITTER")
+        (data.privacyStatus === undefined ||
+          saved.platform === "TWITTER" ||
+          saved.platform === "BLUESKY")
         ? { id: connection.id, platform: connection.platform, settings: saved }
         : connection;
     });
@@ -229,7 +236,10 @@ export class DeluluApiClient {
         data.content?.flatMap((segment) =>
           segment.media.map((media) => media.id)
         ) ?? currentMediaIds,
-      connections: applyTwitterPostOptions(connections, data.x),
+      connections: applyBlueskyLanguages(
+        applyTwitterPostOptions(connections, data.x),
+        data.blueskyLanguages
+      ),
       scheduledAt:
         data.status === "SAVED"
           ? null
@@ -429,5 +439,6 @@ interface McpPostInput {
   readonly status: "SAVED" | "SCHEDULED";
   readonly scheduledAt?: number;
   readonly privacyStatus?: string;
+  readonly blueskyLanguages?: readonly string[];
   readonly x?: TwitterPostOptions;
 }

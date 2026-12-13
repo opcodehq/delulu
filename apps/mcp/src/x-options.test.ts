@@ -10,13 +10,14 @@ const workspaceId = "workspace_aaaaaaaaaaaa";
 const x = { id: "connection_twitter0001", platform: "TWITTER" };
 const linkedin = { id: "connection_linkedin001", platform: "LINKEDIN" };
 
+const bluesky = { id: "connection_bluesky0001", platform: "BLUESKY" };
 const facebook = { id: "connection_facebook0001", platform: "FACEBOOK" };
 const fakeApi = (targets: readonly unknown[] = []) => {
   const create = vi.fn((request: unknown) => Effect.succeed(request));
   const update = vi.fn((request: unknown) => Effect.succeed(request));
   const api = {
     connections: {
-      list: () => Effect.succeed({ data: [x, linkedin, facebook] }),
+      list: () => Effect.succeed({ data: [x, linkedin, facebook, bluesky] }),
     },
     posts: {
       create,
@@ -199,6 +200,35 @@ it("MCP sends explicit Page Story settings and rejects a mixed feed audience", a
       arguments: { ...args, socialProviderIds: [facebook.id, x.id] },
     });
     expect(rejected.isError).toBe(true);
+    expect(create).toHaveBeenCalledTimes(1);
+  } finally {
+    await mcp.close();
+  }
+});
+
+it("MCP writes Bluesky languages and rejects duplicate tags", async () => {
+  const { client, create } = fakeApi();
+  const mcp = await connectTools(client);
+  try {
+    const args = {
+      workspaceId,
+      blueskyLanguages: ["hi", "en"],
+      socialProviderIds: [bluesky.id],
+      content: [{ order: 0, name: "Greeting", text: "Hello", media: [] }],
+    };
+    const result = await mcp.callTool({ name: "create_post", arguments: args });
+    expect(result.isError).not.toBe(true);
+    expect(targetSettings(create.mock.calls[0][0])).toEqual([
+      {
+        connectionId: bluesky.id,
+        settings: { platform: "BLUESKY", values: { languages: ["hi", "en"] } },
+      },
+    ]);
+    const invalid = await mcp.callTool({
+      name: "create_post",
+      arguments: { ...args, blueskyLanguages: ["en", "EN"] },
+    });
+    expect(invalid.isError).toBe(true);
     expect(create).toHaveBeenCalledTimes(1);
   } finally {
     await mcp.close();

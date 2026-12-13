@@ -244,3 +244,31 @@ test("Facebook Story mode persists on reopening and never silently discards a Pa
   await story.click();
   await expect(link).toBeVisible();
 });
+
+test("Bluesky languages validate duplicates, survive reopening and clear", async ({
+  page,
+}) => {
+  await page.goto("/post?accounts&bluesky");
+  await chip(page, "Example Sky").click();
+  const settings = await postSettings(page);
+  const options = settings.getByRole("button", { name: "Example Sky options" });
+  await options.click();
+  const field = page.getByLabel("Post languages", { exact: true });
+  await field.fill("en, EN");
+  await expect(
+    page.getByText("Enter distinct language tags such as en, hi or pt-BR.", {
+      exact: true,
+    })
+  ).toBeVisible();
+  await field.fill("en,hi,pt-BR");
+  await expect(field).toHaveAttribute("aria-invalid", "false");
+  await page.keyboard.press("Escape");
+  await expect(field).toHaveCount(0);
+  await options.click();
+  await expect(field).toHaveValue("en, hi, pt-BR");
+  await field.clear();
+  await page.keyboard.press("Escape");
+  await expect(field).toHaveCount(0);
+  await options.click();
+  await expect(field).toHaveValue("");
+});

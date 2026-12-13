@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { blueskyLanguageIssue } from "./bluesky";
 import { isDestinationLink } from "./destination-link";
 import {
   type GoogleBusinessSettings,
@@ -395,6 +396,11 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
     type: z.literal(SocialTypes.BLUESKY),
     settings: z.object({
       replyDisabled: z.boolean().optional(),
+      languages: z
+        .array(z.string())
+        .refine((tags) => !blueskyLanguageIssue(tags))
+        .readonly()
+        .optional(),
     }),
   }),
   z.object({
@@ -448,6 +454,7 @@ export interface FarcasterSettings {
 
 export interface BlueskySettings {
   replyDisabled?: boolean;
+  languages?: readonly string[];
 }
 
 // Simple discriminated union for provider settings

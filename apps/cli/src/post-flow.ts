@@ -1,4 +1,5 @@
 import {
+  applyBlueskyLanguages,
   applyTwitterPostOptions,
   type SimplePostConnection,
   storySettings,
@@ -123,6 +124,7 @@ export interface SubmitPostInput {
   readonly idempotencyKey?: string;
   readonly scheduledAt?: string;
   readonly privacy?: string;
+  readonly blueskyLanguages?: readonly string[];
   readonly story?: boolean;
   readonly trialReel?: boolean;
   readonly graduationStrategy?: string;
@@ -438,7 +440,17 @@ export const submitPost = async (
       },
     };
   });
-  const connections = withTwitterOptions(baseConnections, input.twitter);
+  const targets = withTwitterOptions(baseConnections, input.twitter);
+  let connections: PostConnectionInput[];
+  try {
+    connections = applyBlueskyLanguages(targets, input.blueskyLanguages);
+  } catch (cause) {
+    throw new CliError({
+      code: "INVALID_BLUESKY_LANGUAGES",
+      message: cause instanceof Error ? cause.message : String(cause),
+      exitCode: 2,
+    });
+  }
   const media = await Promise.all(
     splitValues(input.mediaSources).map((source) =>
       adapter.addMedia(source, input.altText)

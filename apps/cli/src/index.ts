@@ -1138,6 +1138,10 @@ program
     "--story",
     "Publish one image or video as an Instagram or Facebook Page Story only"
   )
+  .option(
+    "--bluesky-languages <tags>",
+    "Up to three comma-separated Bluesky language tags, e.g. en,hi,pt-BR"
+  )
   .option("--trial-reel", "Publish Instagram video as a Trial Reel")
   .option(
     "--graduation-strategy <strategy>",
@@ -1189,8 +1193,12 @@ program
         : command.at
           ? "schedule"
           : "draft";
+      const blueskyLanguages = command.blueskyLanguages
+        ?.split(",")
+        .map((tag: string) => tag.trim());
       const fingerprintValue = {
         workspaceId: id,
+        ...(blueskyLanguages ? { blueskyLanguages } : {}),
         content: content ?? "",
         ...(command.story ? { story: true } : {}),
         to: splitValues(command.to).sort(),
@@ -1273,6 +1281,7 @@ program
         result = await submitPost(
           {
             caption: content ?? "",
+            blueskyLanguages,
             story: Boolean(command.story),
             accountSelectors: command.to,
             mediaSources: command.media,

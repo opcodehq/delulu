@@ -2,6 +2,14 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { type ClientSource, resolveClient } from "../tool-client.ts";
 
+const blueskyLanguages = z
+  .array(z.string())
+  .min(1)
+  .max(3)
+  .optional()
+  .describe(
+    "One to three distinct language tags for Bluesky posts, such as en or pt-BR"
+  );
 const xOptions = z
   .object({
     quotePost: z
@@ -126,6 +134,7 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
         .describe(
           "Story only on Facebook Pages or Instagram. Use one image or video with empty text. Facebook Stories are public."
         ),
+      blueskyLanguages,
       x: xOptions,
     },
     async (params, extra) => {
@@ -175,6 +184,7 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
         .optional()
         .describe("Updated schedule time (Unix timestamp)"),
       workspaceId: z.string().optional().describe("Workspace ID"),
+      blueskyLanguages,
       x: xOptions,
     },
     async (params, extra) => {

@@ -925,3 +925,42 @@ it("keeps Facebook Story settings in the selected revision and checks the stored
     }).pipe(Effect.provide(App))
   );
 });
+
+it("stores Bluesky languages in the selected revision and rejects unsupported reply restrictions", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const setup = yield* fixture;
+      const sql = yield* SqlClient.SqlClient;
+      const posts = yield* PostService;
+      const target = setup.value.targets[0]!;
+      const settings = {
+        platform: "BLUESKY",
+        values: { languages: ["hi", "en"] },
+      } as const;
+      yield* sql`UPDATE connections SET platform='BLUESKY' WHERE id=${target.connectionId}`;
+      const value = { ...setup.value, targets: [{ ...target, settings }] };
+      const selected = yield* posts.create({ ...setup, value });
+      const reloaded = yield* posts.get(setup.workspaceId, selected.id);
+      expect(reloaded.targets[0]?.settings).toEqual(settings);
+      expect(reloaded.draftTargets[0]?.settings).toEqual(settings);
+      const failure = yield* posts
+        .create({
+          ...setup,
+          value: {
+            ...value,
+            targets: [
+              {
+                ...target,
+                settings: { ...settings, values: { replyDisabled: true } },
+              },
+            ],
+          },
+        })
+        .pipe(Effect.flip);
+      expect(failure).toMatchObject({
+        _tag: "ValidationError",
+        issues: [{ path: "targets[0].settings.values.replyDisabled" }],
+      });
+    }).pipe(Effect.provide(App))
+  );
+});

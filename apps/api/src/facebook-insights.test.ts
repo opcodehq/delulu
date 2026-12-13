@@ -86,3 +86,113 @@ it("retains zero reactions and omits untrusted permalinks and unavailable counts
     "post_reactions_by_type_total"
   );
 });
+
+it("reads 90 Pacific days in adjacent windows and ignores out-of-window revisions", async () => {
+  const request = vi.fn(async (url: URL) => {
+    const start = Number(url.searchParams.get("since")) * 1000;
+    const values = Array.from({ length: 31 }, (_, index) => ({
+      value: index === 0 ? 500 : 1,
+      end_time: new Date(start + index * 86_400_000).toISOString(),
+    }));
+    return Response.json({
+      data: [{ name: "page_media_view", period: "day", values }],
+    });
+  });
+  vi.stubGlobal("fetch", request);
+  const report = await Effect.runPromise(
+    facebookPeriod(page, { since: "2026-05-01", until: "2026-07-30" })
+  );
+  expect(request).toHaveBeenCalledTimes(3);
+  expect(
+    request.mock.calls.map(([url]) =>
+      ["since", "until"].map((key) =>
+        new Date(Number(url.searchParams.get(key)) * 1000)
+          .toISOString()
+          .slice(0, 10)
+      )
+    )
+  ).toEqual([
+    ["2026-05-01", "2026-05-31"],
+    ["2026-05-31", "2026-06-30"],
+    ["2026-06-30", "2026-07-30"],
+  ]);
+  expect(report.totals.impressions).toBe(90);
+  expect(report.points).toHaveLength(90);
+});
+
+it("does not serve a partial report after throttling a later window", async () => {
+  const request = mock([]);
+  request.mockResolvedValueOnce(new Response(null, { status: 429 }));
+  expect(
+    await Effect.runPromise(
+      Effect.result(
+        facebookPeriod(page, { since: "2026-05-01", until: "2026-07-30" })
+      )
+    )
+  ).toMatchObject({ failure: { retryable: true } });
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it("rejects counts that overflow when days are combined", async () => {
+  mock([
+    {
+      name: "page_media_view",
+      period: "day",
+      values: [
+        { ...first, value: Number.MAX_SAFE_INTEGER },
+        { ...second, value: 1 },
+      ],
+    },
+  ]);
+  expect(
+    await Effect.runPromise(Effect.result(facebookPeriod(page, range)))
+  ).toMatchObject({ failure: { retryable: false } });
+});
+
+const feedPost = { id: "123_456", created_time: "2026-05-01T12:00:00Z" };
+it("rejects conflicting duplicates instead of overwriting a ranked post", async () => {
+  mock([feedPost, { ...feedPost, message: "changed" }]);
+  expect(
+    await Effect.runPromise(Effect.result(facebookPosts(page)))
+  ).toMatchObject({ failure: { retryable: false } });
+});
+it("rejects reaction totals beyond safe integer precision", async () => {
+  mock([
+    {
+      ...feedPost,
+      insights: {
+        data: [
+          {
+            name: "post_reactions_by_type_total",
+            period: "lifetime",
+            values: [{ value: { like: Number.MAX_SAFE_INTEGER, love: 1 } }],
+          },
+        ],
+      },
+    },
+  ]);
+  expect(
+    await Effect.runPromise(Effect.result(facebookPosts(page)))
+  ).toMatchObject({ failure: { retryable: false } });
+});
+
+it("deduplicates matching posts and only exports direct Facebook links", async () => {
+  const row = {
+    ...feedPost,
+    permalink_url:
+      "https://www.facebook.com/123/posts/456?access_token=private",
+  };
+  mock([
+    row,
+    row,
+    {
+      ...feedPost,
+      id: "123_789",
+      permalink_url: "https://facebook.com/l.php?u=external",
+    },
+  ]);
+  expect(await Effect.runPromise(facebookPosts(page))).toMatchObject([
+    { id: "123_456", permalink: "https://www.facebook.com/123/posts/456" },
+    { id: "123_789", permalink: null },
+  ]);
+});
