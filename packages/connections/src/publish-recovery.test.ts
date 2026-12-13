@@ -31,6 +31,33 @@ it.each([
   expect(canResumePublish("TIKTOK", state, "retryable-error")).toBe(false);
 });
 
+it("requires matching TikTok ownership before resuming a rejected operation", () => {
+  const target = {
+    postId: "post",
+    connectionId: "conn",
+    profileId: "creator",
+    privacy: "SELF_ONLY",
+  };
+  const state = {
+    tiktokTarget: target,
+    tiktokPublishId,
+    tiktokStatus: "FAILED",
+    tiktokFailReason: "internal",
+  };
+  expect(canResumePublish("TIKTOK", state, "retryable-error", target)).toBe(
+    true
+  );
+  expect(canResumePublish("TIKTOK", state, "expired-lease", target)).toBe(
+    false
+  );
+  expect(canResumePublish("TIKTOK", state, "retryable-error")).toBe(false);
+  expect(
+    canResumePublish("TIKTOK", state, "retryable-error", {
+      ...target,
+      postId: "other",
+    })
+  ).toBe(false);
+});
 it("keeps TikTok public identity separate from pending and private delivery", () => {
   const state = { tiktokStatus: "PUBLISH_COMPLETE", tiktokPublishId };
   const settings = {

@@ -14,6 +14,7 @@ import {
   pinterestCheckpoint,
 } from "./platforms/pinterest/checkpoint";
 import {
+  type TikTokTargetInput,
   tikTokCheckpoint,
   tikTokPublication,
 } from "./platforms/tiktok/checkpoint";
@@ -22,12 +23,13 @@ import {
   confirmedYouTubePublication,
 } from "./platforms/youtube/checkpoint";
 import { recoverPublication } from "./post-receipt";
-import type { PublishableSocialType } from "./types";
+import type { PostResult, PublishableSocialType } from "./types";
 
 export function canResumePublish(
   platform: PublishableSocialType,
   state: Record<string, unknown> | undefined,
-  reason: "expired-lease" | "retryable-error"
+  reason: "expired-lease" | "retryable-error",
+  target?: TikTokTargetInput
 ): boolean {
   if (!state) {
     return false;
@@ -53,15 +55,15 @@ export function canResumePublish(
   if (platform !== "TIKTOK") {
     return false;
   }
-  const checkpoint = tikTokCheckpoint(state);
-  if (!checkpoint || checkpoint.status === "SEND_TO_USER_INBOX") {
+  const checkpoint = tikTokCheckpoint(state, target);
+  if (!checkpoint || checkpoint.tiktokStatus === "SEND_TO_USER_INBOX") {
     return false;
   }
   // A reported transient rejection can start over. A crashed retry may
   // already have submitted a new create before saving its replacement ID.
   return (
-    checkpoint.status !== "FAILED" ||
-    (reason === "retryable-error" && checkpoint.reason === "internal")
+    checkpoint.tiktokStatus !== "FAILED" ||
+    (reason === "retryable-error" && checkpoint.tiktokFailReason === "internal")
   );
 }
 
@@ -84,8 +86,23 @@ export function confirmedPublication(
     terminal?: boolean;
     googleBusinessAccount?: unknown;
     linkedinTargetType?: unknown;
-  }
+  },
+  execution?: PostResult
 ) {
+  // The worker appends its result to the checkpoint. A bound TikTok
+  // receipt must still agree with it before either can confirm delivery.
+  if (execution) {
+    if (!(state && "tiktokTarget" in state)) {
+      return execution;
+    }
+    if (
+      platform !== "TIKTOK" ||
+      execution.postId !== target?.postId ||
+      execution.platformId !== target?.connectionId
+    ) {
+      return;
+    }
+  }
   if (
     !(state && segmentCount && settings) ||
     typeof settings !== "object" ||
@@ -150,23 +167,35 @@ export function confirmedPublication(
     );
   }
   if (platform === "TIKTOK") {
-    const checkpoint = tikTokCheckpoint(state);
+    const { executionOutcome, ...progress } = state;
+    if (executionOutcome && !execution) {
+      return;
+    }
+    const checkpoint = tikTokCheckpoint(progress, {
+      ...target,
+      privacy:
+        "privacy" in settings.values ? settings.values.privacy : undefined,
+    });
     if (
       segmentCount !== 1 ||
-      checkpoint?.status !== "PUBLISH_COMPLETE" ||
+      checkpoint?.tiktokStatus !== "PUBLISH_COMPLETE" ||
       !(
-        checkpoint.postId ||
+        checkpoint.tiktokPublicPostId ||
         ("privacy" in settings.values &&
           settings.values.privacy === "SELF_ONLY")
       )
     ) {
       return;
     }
-    return tikTokPublication(
-      checkpoint.id,
-      checkpoint.postId,
+    const publication = tikTokPublication(
+      checkpoint.tiktokPublishId,
+      checkpoint.tiktokPublicPostId,
       target?.username
     );
+    if (execution && execution.platformPostId !== publication.platformPostId) {
+      return;
+    }
+    return publication;
   }
   if (platform === "BLUESKY") {
     const profileId = target?.profileId;

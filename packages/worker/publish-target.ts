@@ -146,14 +146,16 @@ function savedPublication(
   const saved = state?.executionOutcome as
     | Awaited<ReturnType<PublishRunner>>
     | undefined;
-  if (saved?.status === "PUBLISHED") {
-    return saved;
-  }
+  const execution = saved?.status === "PUBLISHED" ? saved.result : undefined;
   // A failed optional thumbnail write can leave a confirmed upload pending
   // retry. A fresh target has no previous attempt to reconcile.
   const retry = row.status === "pending" && Number(row.attempts) > 0;
   if (
-    !(retry || (row.status === "publishing" && (terminal || row.leaseExpired)))
+    !(
+      execution ||
+      retry ||
+      (row.status === "publishing" && (terminal || row.leaseExpired))
+    )
   ) {
     return;
   }
@@ -170,7 +172,8 @@ function savedPublication(
       postId: row.postId,
       connectionId: row.connectionId,
       terminal,
-    }
+    },
+    execution
   );
   if (result) {
     return { status: "PUBLISHED", result };
@@ -479,11 +482,13 @@ const processProgram = (
           if (parents[0]?.selectedRevisionId !== row.revisionId) {
             return;
           }
+          // Only fail the snapshot already checked above. A checkpoint or
+          // result committed while we waited must survive for reconciliation.
           const failed = yield* sql<{
             id: string;
           }>`UPDATE post_targets SET status = 'failed', error = ${messageText}, retry_safe = ${retrySafe} AND provider_state = '{}'::jsonb
             WHERE id = ${targetId} AND revision_id = ${row.revisionId} AND superseded_at IS NULL
-              AND (provider_state->'executionOutcome'->>'status') IS DISTINCT FROM 'PUBLISHED'
+              AND provider_state = ${JSON.stringify(providerState ?? {})}::jsonb
               AND attempts = ${expectedAttempts} AND (status = 'pending' OR
                 (status = 'publishing' AND (${acquiredLease} OR updated_at < now() - interval '15 minutes'))) RETURNING id`;
           if (!failed[0]) {
@@ -493,6 +498,13 @@ const processProgram = (
         })
       );
     };
+    if (providerState?.executionOutcome) {
+      yield* failBeforePublish(
+        "Saved publication conflicts with the provider receipt. Verify the provider account before retrying.",
+        { retrySafe: false }
+      );
+      return;
+    }
     if (!group) {
       yield* failBeforePublish("Target content group not found");
       return;
@@ -537,6 +549,15 @@ const processProgram = (
         return;
       }
     }
+    const tikTokTarget =
+      settings?.type === "TIKTOK"
+        ? {
+            postId: row.postId,
+            connectionId: row.connectionId,
+            profileId: row.profileId,
+            privacy: settings.settings?.privacy,
+          }
+        : undefined;
     const publishInput: SocialPublishInputType = {
       postId: String(row.postId),
       socialProviderId: String(row.connectionId),
@@ -658,7 +679,12 @@ const processProgram = (
         }
         if (
           target.status === "publishing" &&
-          !canResumePublish(platform, providerState, "expired-lease")
+          !canResumePublish(
+            platform,
+            providerState,
+            "expired-lease",
+            tikTokTarget
+          )
         ) {
           yield* failBeforePublish(
             "Publication outcome is uncertain. Verify the provider account before retrying to avoid a duplicate.",
@@ -714,7 +740,12 @@ const processProgram = (
         providerState: Record<string, unknown>;
       }>`SELECT provider_state FROM post_targets WHERE id = ${targetId}`;
       if (
-        !canResumePublish(platform, states[0]?.providerState, "retryable-error")
+        !canResumePublish(
+          platform,
+          states[0]?.providerState,
+          "retryable-error",
+          tikTokTarget
+        )
       ) {
         outcome = {
           ...outcome,

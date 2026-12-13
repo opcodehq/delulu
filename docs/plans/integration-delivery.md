@@ -467,3 +467,11 @@ In the management fixture, open **Campaign history** and select **Review budget*
 Run the Meta API integration suite against disposable PostgreSQL and `pnpm verify:browser meta-advertising.browser.ts google-advertising.browser.ts` for both advertising fixtures. Live campaign delivery stays disabled.
 
 Verification covered 760 unit tests, 109 API and 260 service integration tests, typechecks for all five affected packages and an app production build with local configuration. The build completed with workerd loopback connection errors. The full browser run for the budget controls passed 288 cases with eight existing skips. After adding the audit display, all 38 Meta and Google Ads browser checks passed on desktop and dark mobile. The Meta test rejects a mismatched currency, recovers a lost response with one approval request and pages from revoked to expired records. Local logs and screenshots are under `.context/meta-controls-*` and `.context/meta-audit-*`.
+
+### TikTok publication identity · private verification
+
+New [TikTok checkpoints](../../packages/connections/src/platforms/tiktok/checkpoint.ts) record the post, connection, creator and privacy setting from initiation through completion. A mismatch prevents polling, restarting or finalizing the operation. An additional saved worker outcome must agree with the bound receipt. The worker checks that the stored progress is unchanged before marking a conflict as failed. Inspect the provider account before retrying an ambiguous delivery.
+
+Older checkpoints lack these four fields and still rely on the original target row. Keep the legacy decoder until those in-flight operations have settled. Do not infer missing historical identities. During rollout, a successful poll writes the new binding. Invalid operation IDs, multiple candidate post IDs and contradictory error or status evidence require reconciliation.
+
+Simulated public and private posts recovered after interruption with a single create and completion each. Before the change, four mismatched targets and two conflicting worker outcomes could resume or report publication. The final run passed 454 provider and five worker unit tests with one existing skip, plus 91 worker and 109 API integration tests on disposable PostgreSQL. Local evidence is in `.context/tt-binding-*.log`. Live creator access and publication remain unverified.
