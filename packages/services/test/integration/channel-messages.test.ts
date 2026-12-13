@@ -62,6 +62,7 @@ type Responder = (
   call: TelegramRequestShape
 ) => Effect.Effect<unknown, TelegramApiError> | undefined;
 
+const botUser = { id: 987_654, is_bot: true };
 let nextMessageId = 100;
 const defaultReply = (call: TelegramRequestShape) => {
   const receipt = {
@@ -79,11 +80,17 @@ const defaultReply = (call: TelegramRequestShape) => {
       return Effect.succeed(
         call.body.chat_id === "@privatechat"
           ? { id: 55, type: "private" }
-          : { id: -1_001_234_567_890, type: "channel", title: "Launch news" }
+          : {
+              id: -1_001_234_567_890,
+              type: "channel",
+              username: "launchnews",
+              title: "Launch news",
+            }
       );
     case "getChatMember":
       return Effect.succeed({
         status: "administrator",
+        user: botUser,
         can_post_messages: true,
       });
     case "sendMediaGroup":
@@ -175,15 +182,22 @@ const harness = (
 
 const forumHarness = () =>
   harness((call) =>
-    call.method === "getChat" && call.body.chat_id === "@launchgroup"
+    call.method === "getChat" &&
+    (call.body.chat_id === "@launchgroup" || call.body.chat_id === -1_005_555)
       ? Effect.succeed({
           id: -1_005_555,
           type: "supergroup",
           title: "Launch group",
           is_forum: true,
+          username: "launchgroup",
+          permissions: {
+            can_send_messages: true,
+            can_send_photos: true,
+            can_send_videos: true,
+          },
         })
       : call.method === "getChatMember" && call.body.chat_id === -1_005_555
-        ? Effect.succeed({ status: "member" })
+        ? Effect.succeed({ status: "member", user: botUser })
         : undefined
   );
 
@@ -253,12 +267,17 @@ describe("channel message delivery", () => {
   it("verifies bot post permission when adding a destination and stores the token encrypted", async () => {
     const h = harness((call) =>
       call.method === "getChatMember" && call.body.chat_id === -100_999
-        ? Effect.succeed({ status: "administrator", can_post_messages: false })
+        ? Effect.succeed({
+            status: "administrator",
+            user: botUser,
+            can_post_messages: false,
+          })
         : call.method === "getChat" && call.body.chat_id === "@readonly"
           ? Effect.succeed({
               id: -100_999,
               type: "channel",
               title: "Read only",
+              username: "readonly",
             })
           : undefined
     );
@@ -759,6 +778,56 @@ describe("channel message delivery", () => {
     );
   });
 
+  it.each([
+    "disconnect",
+    "retry",
+  ])("stops a stale Telegram send after a %s during permission checks", async (scenario) => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let wait = false;
+    const h = harness((call) => {
+      if (wait && call.method === "getChatMember") {
+        wait = false;
+        return Effect.promise(async () => {
+          started.resolve();
+          await release.promise;
+          return {
+            user: botUser,
+            status: "administrator",
+            can_post_messages: true,
+          };
+        });
+      }
+    });
+    await h.run(
+      Effect.gen(function* () {
+        const { service, workspaceId, auth, connection, message, destination } =
+          yield* fixture;
+        const args = [auth, workspaceId, message.id] as const;
+        const id = (yield* service.send(...args, sendCommand([destination.id])))
+          .data[0]!.id;
+        wait = true;
+        const run = service.executeDelivery(workspaceId, id);
+        const first = yield* Effect.forkChild(run);
+        yield* Effect.promise(() => started.promise);
+        if (scenario === "disconnect") {
+          yield* service.disconnect(auth, workspaceId, connection.id);
+        } else {
+          yield* run;
+          yield* service.resolve(...args, id, { outcome: "not_sent" });
+          yield* service.retry(...args, id);
+          yield* run;
+        }
+        release.resolve();
+        yield* Fiber.join(first);
+        expect(h.sends()).toHaveLength(scenario === "disconnect" ? 0 : 1);
+        expect((yield* service.get(...args)).deliveries[0]!.status).toBe(
+          scenario === "disconnect" ? "failed" : "succeeded"
+        );
+      })
+    );
+  });
+
   it("ignores a late receipt when a manually retried attempt already owns the delivery", async () => {
     const firstStarted = Promise.withResolvers<void>();
     const secondStarted = Promise.withResolvers<void>();
@@ -808,6 +877,78 @@ describe("channel message delivery", () => {
           remoteMessageIds: ["702"],
         });
         expect(calls).toBe(2);
+      })
+    );
+  });
+
+  it.each([
+    "revoked",
+    "wrong chat",
+    "wrong bot",
+    "removed",
+    "unavailable",
+    "rate limit",
+  ])("checks Telegram access before a queued send (%s)", async (scenario) => {
+    let changed = false;
+    const h = harness((call) => {
+      if (!changed) {
+        return;
+      }
+      if (call.method === "getChat" && scenario === "wrong chat") {
+        return Effect.succeed({ id: -100_222, type: "channel" });
+      }
+      if (call.method !== "getChatMember") {
+        return;
+      }
+      if (scenario === "unavailable" || scenario === "rate limit") {
+        return Effect.fail(
+          new TelegramApiError(
+            scenario === "rate limit"
+              ? {
+                  status: 429,
+                  reason: "rate_limited",
+                  delivery: "not_sent",
+                  retryAfterMs: 3000,
+                }
+              : { status: 0, reason: "timeout", delivery: "unknown" }
+          )
+        );
+      }
+      return Effect.succeed({
+        status: scenario === "removed" ? "left" : "administrator",
+        user: scenario === "wrong bot" ? { ...botUser, id: 1 } : botUser,
+        can_post_messages: scenario !== "revoked",
+      });
+    });
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const sent = yield* f.service.send(
+          f.auth,
+          f.workspaceId,
+          f.message.id,
+          sendCommand([f.destination.id])
+        );
+        const id = sent.data[0]!.id;
+        changed = true;
+        const next = yield* f.service.executeDelivery(f.workspaceId, id);
+        expect(h.sends()).toHaveLength(0);
+        const delivery = (yield* f.service.get(
+          f.auth,
+          f.workspaceId,
+          f.message.id
+        )).deliveries[0]!;
+        expect(delivery).toMatchObject({
+          status: scenario === "rate limit" ? "queued" : "failed",
+          remoteMessageIds: [],
+        });
+        expect(delivery.error).not.toContain(BOT_TOKEN);
+        if (scenario === "rate limit") {
+          expect(next).toBeGreaterThan(Date.now());
+          changed = false;
+          yield* f.service.executeDelivery(f.workspaceId, id);
+          expect(h.sends()).toHaveLength(1);
+        }
       })
     );
   });
