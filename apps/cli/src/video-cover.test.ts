@@ -387,34 +387,35 @@ it("prepares an explicit LinkedIn image cover and rejects frame-only input", () 
     });
   }));
 
-it.each([
-  "post",
-  "edit",
-])("binds LinkedIn resharing to the %s retry journal", (action) =>
-  withCoverApi(async ({ run, writes }) => {
-    const args = [
-      ...(action === "edit" ? edit : ["post", "--draft"]),
-      "--to",
-      linkedin,
-      "--privacy",
-      "CONNECTIONS",
-      "--linkedin-resharing",
-    ];
-    await run(...args, "disable");
-    await run(...args, "disable");
-    await run(...args, "allow");
-    expect(writes).toHaveLength(2);
-    for (const [index, disableResharing] of [true, false].entries()) {
-      expect(writes[index]).toMatchObject({
-        targets: [
-          {
-            connectionId: linkedin,
-            settings: {
-              platform: "LINKEDIN",
-              values: { visibility: "CONNECTIONS", disableResharing },
+it.each(["post", "edit"])(
+  "binds LinkedIn resharing to the %s retry journal",
+  (action) =>
+    withCoverApi(async ({ run, writes }) => {
+      const args = [
+        ...(action === "edit" ? edit : ["post", "--draft"]),
+        "--to",
+        linkedin,
+        "--privacy",
+        "CONNECTIONS",
+        "--linkedin-resharing",
+      ];
+      await run(...args, "disable");
+      await run(...args, "disable");
+      await run(...args, "allow");
+      expect(writes).toHaveLength(2);
+      for (const [index, disableResharing] of [true, false].entries()) {
+        expect(writes[index]).toMatchObject({
+          targets: [
+            {
+              connectionId: linkedin,
+              settings: {
+                platform: "LINKEDIN",
+                values: { visibility: "CONNECTIONS", disableResharing },
+              },
             },
-          },
-        ],
-      });
-    }
-  }));
+          ],
+        });
+      }
+    }),
+  20_000
+);

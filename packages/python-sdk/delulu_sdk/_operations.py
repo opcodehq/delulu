@@ -556,8 +556,14 @@ PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9 = TypedDict("Pos
     'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9Values,
 })
 
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10ValuesPollOption0 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10ValuesPollOption0", {
+    'options': list[str],
+    'durationMinutes': int,
+})
+
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10Values", {
-    'replyRestriction': Literal['everyone', 'following', 'mentioned'],
+    'replyRestriction': Literal['everyone', 'following', 'mentioned', 'verified', 'subscribers'],
+    'poll': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10ValuesPollOption0 | None],
     'format': NotRequired[Literal['post', 'article'] | None],
     'quoteTweetId': NotRequired[str | None],
     'articleTitle': NotRequired[str | None],

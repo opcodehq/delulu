@@ -288,6 +288,75 @@ it("MCP scopes Threads controls and clears the preview without losing saved audi
 });
 
 describe("MCP X options", () => {
+  it("keeps polls on X targets during review and removes only the poll on edit", async () => {
+    const poll = { options: ["Trees", "Flowers"], durationMinutes: 45 };
+    const values = { replyRestriction: "subscribers", poll };
+    const saved = {
+      connectionId: x.id,
+      groupId: "default",
+      settings: { platform: "TWITTER", values },
+    };
+    const { client, create, update } = fakeApi([saved]);
+    const tools = await connectTools(client);
+    try {
+      const args = {
+        workspaceId,
+        idempotencyKey: "poll-1",
+        intent: "publish_now",
+        socialProviderIds: [x.id, linkedin.id],
+        content: [{ name: "Poll", order: 0, text: "Which?", media: [] }],
+        x: values,
+      };
+      expect(
+        (
+          await tools.callTool({
+            name: "submit_post_for_review",
+            arguments: args,
+          })
+        ).isError
+      ).toBeFalsy();
+      const targets = targetSettings(create.mock.calls[0]?.[0]);
+      expect(targets[0]?.settings).toEqual(saved.settings);
+      expect(targets[1]?.settings).not.toHaveProperty("values.poll");
+      expect(
+        (
+          await tools.callTool({
+            name: "update_post",
+            arguments: {
+              workspaceId,
+              id: "post_aaaaaaaaaaaa",
+              x: { poll: null },
+            },
+          })
+        ).isError
+      ).toBeFalsy();
+      expect(targetSettings(update.mock.calls[0]?.[0])[0]?.settings).toEqual({
+        platform: "TWITTER",
+        values: { replyRestriction: "subscribers" },
+      });
+      for (const bad of [
+        { x: { ...values, quotePost: "123" } },
+        { x: { poll: { ...poll, options: ["one"] } } },
+        {
+          content: [
+            { ...args.content[0], media: [{ id: "media_aaaaaaaaaaaa" }] },
+          ],
+        },
+      ]) {
+        expect(
+          (
+            await tools.callTool({
+              name: "create_post",
+              arguments: { ...args, ...bad },
+            })
+          ).isError
+        ).toBe(true);
+      }
+      expect(create).toHaveBeenCalledTimes(1);
+    } finally {
+      await tools.close();
+    }
+  });
   it("create_post quotes from X targets only", async () => {
     const { client, create } = fakeApi();
     const mcp = await connectTools(client);

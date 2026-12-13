@@ -34,8 +34,64 @@ export function parseTwitterPostId(value: string): string | undefined {
   }
 }
 
+export const twitterReplyChoices = [
+  "everyone",
+  "following",
+  "mentioned",
+  "verified",
+  "subscribers",
+] as const;
+export const xPollLimits = {
+  minChoices: 2,
+  maxChoices: 4,
+  maxLength: 25,
+  minMinutes: 5,
+  maxMinutes: 10_080,
+} as const;
+export const validPollChoice = (value: string) =>
+  Boolean(value.trim()) && [...value].length <= xPollLimits.maxLength;
+export const twitterPollSchema = z
+  .object({
+    options: z
+      .array(z.string().refine(validPollChoice))
+      .min(xPollLimits.minChoices)
+      .max(xPollLimits.maxChoices)
+      .readonly(),
+    durationMinutes: z
+      .number()
+      .int()
+      .min(xPollLimits.minMinutes)
+      .max(xPollLimits.maxMinutes),
+  })
+  .strict();
+export type TwitterPoll = z.infer<typeof twitterPollSchema>;
+
+export function twitterPollIssue(
+  settings: {
+    readonly poll?: TwitterPoll;
+    readonly quoteTweetId?: string;
+    readonly format?: string;
+  },
+  hasMedia: boolean
+) {
+  if (settings.poll === undefined) {
+    return;
+  }
+  if (!twitterPollSchema.safeParse(settings.poll).success) {
+    return "An X poll needs 2–4 choices of 1–25 characters and a duration of 5–10,080 whole minutes";
+  }
+  if (
+    settings.format === "article" ||
+    settings.quoteTweetId?.trim() ||
+    hasMedia
+  ) {
+    return "An X poll cannot share the first post with media, a quote or an Article";
+  }
+}
+
 export const twitterSettingsSchema = z.object({
-  replyRestriction: z.enum(["everyone", "following", "mentioned"]),
+  replyRestriction: z.enum(twitterReplyChoices),
+  poll: twitterPollSchema.optional(),
   format: z.enum(["post", "article"]).optional(),
   quoteTweetId: z
     .string()
@@ -60,6 +116,13 @@ export function validateTwitterContent(
   }[]
 ): string[] {
   const errors: string[] = [];
+  const issue = twitterPollIssue(settings, Boolean(segments[0]?.media?.length));
+  if (issue) {
+    errors.push(issue);
+  }
+  if (!twitterReplyChoices.includes(settings.replyRestriction)) {
+    errors.push("Unknown X reply audience");
+  }
   if (
     settings.quoteTweetId?.trim() &&
     !parseTwitterPostId(settings.quoteTweetId)

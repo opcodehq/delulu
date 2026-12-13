@@ -36,6 +36,35 @@ Use `PUBLIC` for Pages. On new posts the flag defaults to false.
 [LinkedIn](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/post-api-schema?view=li-lms-2026-07)
 can still restrict resharing based on the audience or content.
 
+## Run an X poll
+
+Write the question in the first post. In the X composer choose **Add poll**,
+enter two to four choices and set the duration. **Save poll** attaches it to
+the draft. Reopen the poll to change or remove it.
+
+```bash
+delulu post "Which trail should we feature?" --to twitter --draft --poll-option "Forest" --poll-option "Coast" --poll-minutes 60 --replies verified
+```
+
+For the API or SDKs, set the X target's `settings` to
+
+```json
+{
+  "platform": "TWITTER",
+  "values": {
+    "replyRestriction": "verified",
+    "poll": { "options": ["Forest", "Coast"], "durationMinutes": 60 }
+  }
+}
+```
+
+Each choice needs 1–25 characters. Use a whole number from 5 to 10,080
+minutes. Delulu keeps the poll on the first post and applies the reply
+audience throughout the thread. Keep the first post free of media and
+quotes. Later posts can include media. Remove the poll to switch to an
+Article. Check eligibility for restricted audiences with your X account
+before scheduling. See the [X create-post reference](https://docs.x.com/x-api/posts/create-post).
+
 ## Publish an ordered thread
 
 Threads, X and Bluesky accept multiple segments. Upload or import your media

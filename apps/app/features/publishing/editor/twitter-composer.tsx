@@ -35,6 +35,8 @@ import {
   twitterGroupWrites,
 } from "@/features/publishing/twitter-group";
 
+import { TwitterPollEditor } from "./twitter-poll";
+
 type ReplyRestriction = TwitterSettings["replyRestriction"];
 
 const REPLY_OPTIONS = [
@@ -55,6 +57,18 @@ const REPLY_OPTIONS = [
     short: "Mentions only",
     label: "Only accounts you mention can reply",
     icon: AtIcon,
+  },
+  {
+    value: "verified",
+    short: "Verified",
+    label: "Verified accounts can reply",
+    icon: UserCheck01Icon,
+  },
+  {
+    value: "subscribers",
+    short: "Subscribers",
+    label: "Only subscribers can reply",
+    icon: UserCheck01Icon,
   },
 ] as const satisfies readonly {
   value: ReplyRestriction;
@@ -115,9 +129,11 @@ export function useTwitterComposer(
 export function TwitterComposerBar({
   twitter,
   onFormatChange,
+  canAddPoll,
   actions,
 }: {
   twitter: TwitterComposer;
+  canAddPoll: boolean;
   onFormatChange: (format: "post" | "article") => void;
   /** Extra X actions for layouts without a post toolbar. */
   actions?: ReactNode;
@@ -143,6 +159,7 @@ export function TwitterComposerBar({
         {(["post", "article"] as const).map((format) => (
           <ToggleGroupItem
             className="h-8 rounded-md px-3 text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs [@media(pointer:coarse)]:h-11"
+            disabled={format === "article" && Boolean(twitter.settings.poll)}
             key={format}
             value={format}
           >
@@ -151,6 +168,17 @@ export function TwitterComposerBar({
         ))}
       </ToggleGroup>
       {actions}
+      {!twitter.isArticle && (canAddPoll || twitter.settings.poll) && (
+        <TwitterPollEditor
+          onChange={(poll) => twitter.update({ poll })}
+          poll={twitter.settings.poll}
+        />
+      )}
+      {twitter.settings.poll && !canAddPoll && (
+        <p className="text-destructive text-sm" role="alert">
+          Remove the poll or the first post’s media or quote.
+        </p>
+      )}
       {!twitter.isArticle && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

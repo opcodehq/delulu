@@ -2734,3 +2734,86 @@ VALUES(${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.group
     post.mockRestore();
   }
 });
+
+it.each([
+  false,
+  true,
+])("keeps the original X poll when publishing and replaying a thread (resume=%s)", async (resume) => {
+  const seeded = await seed(["Where?", "Thanks"]);
+  const profileId = crypto.randomUUID();
+  const token = await Effect.runPromise(
+    makeTokenCipher("integration-key").encrypt("test-x-token")
+  );
+  const settings = {
+    platform: "TWITTER",
+    values: {
+      replyRestriction: "verified",
+      poll: { options: ["Forest", "Sea"], durationMinutes: 60 },
+    },
+  };
+  const checkpoint = {
+    threadTarget: {
+      platform: "TWITTER",
+      profileId,
+      postId: seeded.postId,
+      connectionId: seeded.connectionId,
+      segmentCount: 2,
+    },
+    publishedSegmentIds: ["101"],
+  };
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE connections SET platform='TWITTER',profile_id=${profileId},username='writer',access_token=${token.ciphertext},cipher_version='v1' WHERE id=${seeded.connectionId}`;
+      yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
+      yield* sql`INSERT INTO post_targets (id,post_id,connection_id,group_id,settings,status,attempts,retry_safe,updated_at,provider_state)
+ VALUES (${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.groupId},${JSON.stringify(settings)}::jsonb,
+ ${resume ? "publishing" : "pending"},${resume ? 1 : 0},false,now()-interval '1 hour',${JSON.stringify(resume ? checkpoint : {})}::jsonb)`;
+    }).pipe(Effect.provide(Pg))
+  );
+  const writes: unknown[] = [];
+  vi.stubGlobal(
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (
+        request.method !== "POST" ||
+        new URL(request.url).pathname !== "/2/tweets"
+      ) {
+        throw new Error("Unexpected X request");
+      }
+      writes.push(await request.json());
+      return Response.json(
+        { data: { id: !resume && writes.length === 1 ? "101" : "102" } },
+        { status: 201 }
+      );
+    }
+  );
+  try {
+    const result = await interruptAcceptedPublish(seeded);
+    const reply = {
+      text: "Thanks",
+      reply_settings: "verified",
+      reply: { in_reply_to_tweet_id: "101" },
+    };
+    expect(writes).toEqual(
+      resume
+        ? [reply]
+        : [
+            {
+              text: "Where?",
+              reply_settings: "verified",
+              poll: { options: ["Forest", "Sea"], duration_minutes: 60 },
+            },
+            reply,
+          ]
+    );
+    expect(result.target).toMatchObject({
+      status: "published",
+      platformPostId: "101",
+    });
+    expect(result.attempts).toBe(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

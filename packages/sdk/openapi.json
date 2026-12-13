@@ -13484,7 +13484,39 @@
                                                   "enum": [
                                                     "everyone",
                                                     "following",
-                                                    "mentioned"
+                                                    "mentioned",
+                                                    "verified",
+                                                    "subscribers"
+                                                  ]
+                                                },
+                                                "poll": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "object",
+                                                      "properties": {
+                                                        "options": {
+                                                          "type": "array",
+                                                          "items": {
+                                                            "type": "string"
+                                                          },
+                                                          "minItems": 2,
+                                                          "maxItems": 4
+                                                        },
+                                                        "durationMinutes": {
+                                                          "type": "integer",
+                                                          "minimum": 5,
+                                                          "maximum": 10080
+                                                        }
+                                                      },
+                                                      "required": [
+                                                        "options",
+                                                        "durationMinutes"
+                                                      ],
+                                                      "additionalProperties": false
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
                                                   ]
                                                 },
                                                 "format": {
@@ -14479,7 +14511,39 @@
                                               "enum": [
                                                 "everyone",
                                                 "following",
-                                                "mentioned"
+                                                "mentioned",
+                                                "verified",
+                                                "subscribers"
+                                              ]
+                                            },
+                                            "poll": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "options": {
+                                                      "type": "array",
+                                                      "items": {
+                                                        "type": "string"
+                                                      },
+                                                      "minItems": 2,
+                                                      "maxItems": 4
+                                                    },
+                                                    "durationMinutes": {
+                                                      "type": "integer",
+                                                      "minimum": 5,
+                                                      "maximum": 10080
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "options",
+                                                    "durationMinutes"
+                                                  ],
+                                                  "additionalProperties": false
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
                                               ]
                                             },
                                             "format": {
@@ -15764,7 +15828,39 @@
                                             "enum": [
                                               "everyone",
                                               "following",
-                                              "mentioned"
+                                              "mentioned",
+                                              "verified",
+                                              "subscribers"
+                                            ]
+                                          },
+                                          "poll": {
+                                            "anyOf": [
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "options": {
+                                                    "type": "array",
+                                                    "items": {
+                                                      "type": "string"
+                                                    },
+                                                    "minItems": 2,
+                                                    "maxItems": 4
+                                                  },
+                                                  "durationMinutes": {
+                                                    "type": "integer",
+                                                    "minimum": 5,
+                                                    "maximum": 10080
+                                                  }
+                                                },
+                                                "required": [
+                                                  "options",
+                                                  "durationMinutes"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
                                             ]
                                           },
                                           "format": {
@@ -16759,7 +16855,39 @@
                                         "enum": [
                                           "everyone",
                                           "following",
-                                          "mentioned"
+                                          "mentioned",
+                                          "verified",
+                                          "subscribers"
+                                        ]
+                                      },
+                                      "poll": {
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "options": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "string"
+                                                },
+                                                "minItems": 2,
+                                                "maxItems": 4
+                                              },
+                                              "durationMinutes": {
+                                                "type": "integer",
+                                                "minimum": 5,
+                                                "maximum": 10080
+                                              }
+                                            },
+                                            "required": [
+                                              "options",
+                                              "durationMinutes"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
                                         ]
                                       },
                                       "format": {
@@ -17931,7 +18059,39 @@
                                       "enum": [
                                         "everyone",
                                         "following",
-                                        "mentioned"
+                                        "mentioned",
+                                        "verified",
+                                        "subscribers"
+                                      ]
+                                    },
+                                    "poll": {
+                                      "anyOf": [
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "options": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              },
+                                              "minItems": 2,
+                                              "maxItems": 4
+                                            },
+                                            "durationMinutes": {
+                                              "type": "integer",
+                                              "minimum": 5,
+                                              "maximum": 10080
+                                            }
+                                          },
+                                          "required": [
+                                            "options",
+                                            "durationMinutes"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
                                       ]
                                     },
                                     "format": {
@@ -19049,7 +19209,39 @@
                                             "enum": [
                                               "everyone",
                                               "following",
-                                              "mentioned"
+                                              "mentioned",
+                                              "verified",
+                                              "subscribers"
+                                            ]
+                                          },
+                                          "poll": {
+                                            "anyOf": [
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "options": {
+                                                    "type": "array",
+                                                    "items": {
+                                                      "type": "string"
+                                                    },
+                                                    "minItems": 2,
+                                                    "maxItems": 4
+                                                  },
+                                                  "durationMinutes": {
+                                                    "type": "integer",
+                                                    "minimum": 5,
+                                                    "maximum": 10080
+                                                  }
+                                                },
+                                                "required": [
+                                                  "options",
+                                                  "durationMinutes"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
                                             ]
                                           },
                                           "format": {
@@ -20044,7 +20236,39 @@
                                         "enum": [
                                           "everyone",
                                           "following",
-                                          "mentioned"
+                                          "mentioned",
+                                          "verified",
+                                          "subscribers"
+                                        ]
+                                      },
+                                      "poll": {
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "options": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "string"
+                                                },
+                                                "minItems": 2,
+                                                "maxItems": 4
+                                              },
+                                              "durationMinutes": {
+                                                "type": "integer",
+                                                "minimum": 5,
+                                                "maximum": 10080
+                                              }
+                                            },
+                                            "required": [
+                                              "options",
+                                              "durationMinutes"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
                                         ]
                                       },
                                       "format": {
@@ -21304,7 +21528,39 @@
                                                       "enum": [
                                                         "everyone",
                                                         "following",
-                                                        "mentioned"
+                                                        "mentioned",
+                                                        "verified",
+                                                        "subscribers"
+                                                      ]
+                                                    },
+                                                    "poll": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "options": {
+                                                              "type": "array",
+                                                              "items": {
+                                                                "type": "string"
+                                                              },
+                                                              "minItems": 2,
+                                                              "maxItems": 4
+                                                            },
+                                                            "durationMinutes": {
+                                                              "type": "integer",
+                                                              "minimum": 5,
+                                                              "maximum": 10080
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "options",
+                                                            "durationMinutes"
+                                                          ],
+                                                          "additionalProperties": false
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
                                                       ]
                                                     },
                                                     "format": {
@@ -22299,7 +22555,39 @@
                                                   "enum": [
                                                     "everyone",
                                                     "following",
-                                                    "mentioned"
+                                                    "mentioned",
+                                                    "verified",
+                                                    "subscribers"
+                                                  ]
+                                                },
+                                                "poll": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "object",
+                                                      "properties": {
+                                                        "options": {
+                                                          "type": "array",
+                                                          "items": {
+                                                            "type": "string"
+                                                          },
+                                                          "minItems": 2,
+                                                          "maxItems": 4
+                                                        },
+                                                        "durationMinutes": {
+                                                          "type": "integer",
+                                                          "minimum": 5,
+                                                          "maximum": 10080
+                                                        }
+                                                      },
+                                                      "required": [
+                                                        "options",
+                                                        "durationMinutes"
+                                                      ],
+                                                      "additionalProperties": false
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
                                                   ]
                                                 },
                                                 "format": {
@@ -23532,7 +23820,39 @@
                                         "enum": [
                                           "everyone",
                                           "following",
-                                          "mentioned"
+                                          "mentioned",
+                                          "verified",
+                                          "subscribers"
+                                        ]
+                                      },
+                                      "poll": {
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "options": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "string"
+                                                },
+                                                "minItems": 2,
+                                                "maxItems": 4
+                                              },
+                                              "durationMinutes": {
+                                                "type": "integer",
+                                                "minimum": 5,
+                                                "maximum": 10080
+                                              }
+                                            },
+                                            "required": [
+                                              "options",
+                                              "durationMinutes"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
                                         ]
                                       },
                                       "format": {
@@ -24651,7 +24971,39 @@
                                             "enum": [
                                               "everyone",
                                               "following",
-                                              "mentioned"
+                                              "mentioned",
+                                              "verified",
+                                              "subscribers"
+                                            ]
+                                          },
+                                          "poll": {
+                                            "anyOf": [
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "options": {
+                                                    "type": "array",
+                                                    "items": {
+                                                      "type": "string"
+                                                    },
+                                                    "minItems": 2,
+                                                    "maxItems": 4
+                                                  },
+                                                  "durationMinutes": {
+                                                    "type": "integer",
+                                                    "minimum": 5,
+                                                    "maximum": 10080
+                                                  }
+                                                },
+                                                "required": [
+                                                  "options",
+                                                  "durationMinutes"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
                                             ]
                                           },
                                           "format": {
@@ -25646,7 +25998,39 @@
                                         "enum": [
                                           "everyone",
                                           "following",
-                                          "mentioned"
+                                          "mentioned",
+                                          "verified",
+                                          "subscribers"
+                                        ]
+                                      },
+                                      "poll": {
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "options": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "string"
+                                                },
+                                                "minItems": 2,
+                                                "maxItems": 4
+                                              },
+                                              "durationMinutes": {
+                                                "type": "integer",
+                                                "minimum": 5,
+                                                "maximum": 10080
+                                              }
+                                            },
+                                            "required": [
+                                              "options",
+                                              "durationMinutes"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
                                         ]
                                       },
                                       "format": {
@@ -26884,7 +27268,39 @@
                                             "enum": [
                                               "everyone",
                                               "following",
-                                              "mentioned"
+                                              "mentioned",
+                                              "verified",
+                                              "subscribers"
+                                            ]
+                                          },
+                                          "poll": {
+                                            "anyOf": [
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "options": {
+                                                    "type": "array",
+                                                    "items": {
+                                                      "type": "string"
+                                                    },
+                                                    "minItems": 2,
+                                                    "maxItems": 4
+                                                  },
+                                                  "durationMinutes": {
+                                                    "type": "integer",
+                                                    "minimum": 5,
+                                                    "maximum": 10080
+                                                  }
+                                                },
+                                                "required": [
+                                                  "options",
+                                                  "durationMinutes"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
                                             ]
                                           },
                                           "format": {
@@ -27879,7 +28295,39 @@
                                         "enum": [
                                           "everyone",
                                           "following",
-                                          "mentioned"
+                                          "mentioned",
+                                          "verified",
+                                          "subscribers"
+                                        ]
+                                      },
+                                      "poll": {
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "options": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "string"
+                                                },
+                                                "minItems": 2,
+                                                "maxItems": 4
+                                              },
+                                              "durationMinutes": {
+                                                "type": "integer",
+                                                "minimum": 5,
+                                                "maximum": 10080
+                                              }
+                                            },
+                                            "required": [
+                                              "options",
+                                              "durationMinutes"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
                                         ]
                                       },
                                       "format": {
@@ -29051,7 +29499,39 @@
                                       "enum": [
                                         "everyone",
                                         "following",
-                                        "mentioned"
+                                        "mentioned",
+                                        "verified",
+                                        "subscribers"
+                                      ]
+                                    },
+                                    "poll": {
+                                      "anyOf": [
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "options": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              },
+                                              "minItems": 2,
+                                              "maxItems": 4
+                                            },
+                                            "durationMinutes": {
+                                              "type": "integer",
+                                              "minimum": 5,
+                                              "maximum": 10080
+                                            }
+                                          },
+                                          "required": [
+                                            "options",
+                                            "durationMinutes"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
                                       ]
                                     },
                                     "format": {
@@ -30109,7 +30589,39 @@
                                     "enum": [
                                       "everyone",
                                       "following",
-                                      "mentioned"
+                                      "mentioned",
+                                      "verified",
+                                      "subscribers"
+                                    ]
+                                  },
+                                  "poll": {
+                                    "anyOf": [
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "options": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string"
+                                            },
+                                            "minItems": 2,
+                                            "maxItems": 4
+                                          },
+                                          "durationMinutes": {
+                                            "type": "integer",
+                                            "minimum": 5,
+                                            "maximum": 10080
+                                          }
+                                        },
+                                        "required": [
+                                          "options",
+                                          "durationMinutes"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
                                     ]
                                   },
                                   "format": {
@@ -31137,7 +31649,39 @@
                                   "enum": [
                                     "everyone",
                                     "following",
-                                    "mentioned"
+                                    "mentioned",
+                                    "verified",
+                                    "subscribers"
+                                  ]
+                                },
+                                "poll": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "options": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string"
+                                          },
+                                          "minItems": 2,
+                                          "maxItems": 4
+                                        },
+                                        "durationMinutes": {
+                                          "type": "integer",
+                                          "minimum": 5,
+                                          "maximum": 10080
+                                        }
+                                      },
+                                      "required": [
+                                        "options",
+                                        "durationMinutes"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
                                   ]
                                 },
                                 "format": {
@@ -32111,7 +32655,39 @@
                                 "enum": [
                                   "everyone",
                                   "following",
-                                  "mentioned"
+                                  "mentioned",
+                                  "verified",
+                                  "subscribers"
+                                ]
+                              },
+                              "poll": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "options": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "minItems": 2,
+                                        "maxItems": 4
+                                      },
+                                      "durationMinutes": {
+                                        "type": "integer",
+                                        "minimum": 5,
+                                        "maximum": 10080
+                                      }
+                                    },
+                                    "required": [
+                                      "options",
+                                      "durationMinutes"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
                                 ]
                               },
                               "format": {
@@ -32997,7 +33573,39 @@
                                   "enum": [
                                     "everyone",
                                     "following",
-                                    "mentioned"
+                                    "mentioned",
+                                    "verified",
+                                    "subscribers"
+                                  ]
+                                },
+                                "poll": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "options": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string"
+                                          },
+                                          "minItems": 2,
+                                          "maxItems": 4
+                                        },
+                                        "durationMinutes": {
+                                          "type": "integer",
+                                          "minimum": 5,
+                                          "maximum": 10080
+                                        }
+                                      },
+                                      "required": [
+                                        "options",
+                                        "durationMinutes"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
                                   ]
                                 },
                                 "format": {

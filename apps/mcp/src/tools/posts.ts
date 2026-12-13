@@ -1,6 +1,10 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { threadsReplyChoices } from "../api-client.ts";
+import {
+  threadsReplyChoices,
+  twitterReplyChoices,
+  xPollLimits,
+} from "../api-client.ts";
 import { type ClientSource, resolveClient } from "../tool-client.ts";
 
 const snapchatLocale = z
@@ -139,12 +143,30 @@ const threads = z
   );
 const xOptions = z
   .object({
+    poll: z
+      .object({
+        options: z
+          .array(z.string())
+          .min(xPollLimits.minChoices)
+          .max(xPollLimits.maxChoices),
+        durationMinutes: z
+          .number()
+          .int()
+          .min(xPollLimits.minMinutes)
+          .max(xPollLimits.maxMinutes),
+      })
+      .strict()
+      .nullable()
+      .optional()
+      .describe(
+        "Poll on the first X post. Use 2–4 choices of 1–25 characters without media, quotes or Articles. Null removes the saved poll."
+      ),
     quotePost: z
       .string()
       .optional()
       .describe("X post URL or numeric ID to quote from the first post"),
     replyRestriction: z
-      .enum(["everyone", "following", "mentioned"])
+      .enum(twitterReplyChoices)
       .optional()
       .describe("Who can reply to the X post"),
     articleTitle: z

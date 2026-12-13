@@ -16,6 +16,8 @@ import {
   storySettings,
   type ThreadsPostOptions,
   type TwitterPostOptions,
+  twitterPollIssue,
+  twitterReplyChoices,
   type YouTubePostOptions,
 } from "@delulu/client";
 import { CliError } from "./cli-error.js";
@@ -202,24 +204,51 @@ export const validateTrialReelOptions = (input: {
   });
 };
 
-const replyRestrictions = ["everyone", "following", "mentioned"] as const;
-
 /** Parses the X flags of `delulu post` without network access. */
 export const parseTwitterOptions = (input: {
   readonly quote?: string;
   readonly replies?: string;
   readonly article?: string;
+  readonly pollOption?: readonly string[];
+  readonly pollMinutes?: string;
+  readonly clearPoll?: boolean;
 }): TwitterPostOptions | undefined => {
   const replies = input.replies?.trim().toLowerCase();
-  const replyRestriction = replyRestrictions.find((value) => value === replies);
+  const replyRestriction = twitterReplyChoices.find(
+    (value) => value === replies
+  );
   if (replies !== undefined && replyRestriction === undefined) {
     throw new CliError({
       code: "INVALID_X_OPTIONS",
-      message: "--replies must be everyone, following, or mentioned",
+      message: "--replies must be one of " + twitterReplyChoices.join(", "),
+      exitCode: 2,
+    });
+  }
+  const hasPoll =
+    Boolean(input.pollOption?.length) || input.pollMinutes !== undefined;
+  if (hasPoll && input.clearPoll) {
+    throw new CliError({
+      code: "INVALID_X_OPTIONS",
+      message: "Choose a new X poll or --clear-poll",
+      exitCode: 2,
+    });
+  }
+  const poll = hasPoll
+    ? {
+        options: input.pollOption ?? [],
+        durationMinutes: Number(input.pollMinutes),
+      }
+    : undefined;
+  const issue = twitterPollIssue({ poll }, false);
+  if (issue) {
+    throw new CliError({
+      code: "INVALID_X_OPTIONS",
+      message: issue,
       exitCode: 2,
     });
   }
   const options: TwitterPostOptions = {
+    ...(input.clearPoll ? { poll: null } : poll ? { poll } : {}),
     replyRestriction,
     quotePost: input.quote,
     articleTitle: input.article,
@@ -470,6 +499,17 @@ export const submitPost = async (
     };
   });
   const targets = withTwitterOptions(baseConnections, input.twitter);
+  if (
+    input.twitter?.poll &&
+    (splitValues(input.mediaSources).length ||
+      input.segments?.[0]?.media?.length)
+  ) {
+    throw new CliError({
+      code: "INVALID_X_OPTIONS",
+      message: "An X poll needs a first post without media",
+      exitCode: 2,
+    });
+  }
   let connections: PostConnectionInput[];
   try {
     connections = applyBlueskyOptions(targets, input);

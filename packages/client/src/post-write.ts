@@ -7,7 +7,10 @@ import {
   parseBlueskyPost,
 } from "@delulu/core/publishing/bluesky";
 import { facebookPageAudienceIssue } from "@delulu/core/publishing/facebook";
-import { parseTwitterPostId } from "@delulu/core/publishing/twitter";
+import {
+  parseTwitterPostId,
+  twitterPollIssue,
+} from "@delulu/core/publishing/twitter";
 import { Schema } from "effect";
 import type { ApiClient } from "./client.js";
 import type { EffectRunner } from "./effect.js";
@@ -27,6 +30,7 @@ type TwitterTargetValues = Extract<
 
 /** X publishing options shared by the CLI and MCP tools. */
 export interface TwitterPostOptions {
+  readonly poll?: NonNullable<TwitterTargetValues["poll"]> | null;
   readonly replyRestriction?: TwitterTargetValues["replyRestriction"];
   /** X post URL or numeric ID to quote from the first post. */
   readonly quotePost?: string;
@@ -83,6 +87,9 @@ export const applyTwitterPostOptions = <
         : { ...current, quoteTweetId: "", replyRestriction: "everyone" };
     const values: TwitterTargetValues = {
       ...base,
+      ...(options.poll === undefined
+        ? {}
+        : { poll: options.poll ?? undefined }),
       ...(options.replyRestriction === undefined
         ? {}
         : { replyRestriction: options.replyRestriction }),
@@ -91,6 +98,10 @@ export const applyTwitterPostOptions = <
         ? {}
         : { format: "article", articleTitle: options.articleTitle.trim() }),
     };
+    const pollIssue = twitterPollIssue(values, false);
+    if (pollIssue) {
+      throw new Error(pollIssue);
+    }
     if (values.format === "article" && values.quoteTweetId) {
       throw new Error("X Articles cannot quote a post");
     }
@@ -350,6 +361,21 @@ export function makePostGraphWrite(
   validateMedia(input.groups.flatMap((group) => group.segments));
   const targets = input.connections.map((connection) => {
     const target = input.targetFor(connection.id);
+    if (
+      input.source === "api" &&
+      connection.settings?.platform === "TWITTER" &&
+      connection.settings.values.poll
+    ) {
+      const first = input.groups.find((group) => group.id === target.groupId)
+        ?.segments[0];
+      const issue = twitterPollIssue(
+        connection.settings.values,
+        Boolean(first?.media.length)
+      );
+      if (issue) {
+        throw new Error(issue);
+      }
+    }
     if (input.source === "api" && connection.settings?.platform === "THREADS") {
       const first = input.groups.find((group) => group.id === target.groupId)
         ?.segments[0];

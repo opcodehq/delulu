@@ -388,8 +388,9 @@ export function ContentModule({
     ? platformsInDefault.includes(SocialTypes.LINKEDIN)
     : socialType === SocialTypes.LINKEDIN;
   const hasTwitter = twitter.providerIds.length > 0;
+  const canAddPoll = !(showQuote || content[0]?.media.length);
   const quoteButton =
-    hasTwitter && !twitter.isArticle && !showQuote ? (
+    hasTwitter && !twitter.isArticle && !twitter.settings.poll && !showQuote ? (
       <TwitterQuoteButton onClick={() => setQuoteOpen(true)} />
     ) : null;
   const quoteCard = showQuote ? (
@@ -548,6 +549,7 @@ export function ContentModule({
         <div className="mx-auto w-full max-w-[780px]">
           <TwitterComposerBar
             actions={quoteButton}
+            canAddPoll={canAddPoll}
             onFormatChange={changeTwitterFormat}
             twitter={twitter}
           />
@@ -565,6 +567,7 @@ export function ContentModule({
     <div className="mx-auto w-full max-w-[780px]">
       {hasTwitter && (
         <TwitterComposerBar
+          canAddPoll={canAddPoll}
           onFormatChange={changeTwitterFormat}
           twitter={twitter}
         />

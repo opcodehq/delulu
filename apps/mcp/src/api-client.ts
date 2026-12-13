@@ -27,7 +27,11 @@ import {
 } from "@delulu/client";
 
 // This module is bundled for Node. Tool registrations cannot load raw workspace TypeScript.
-export { threadsReplyChoices } from "@delulu/client";
+export {
+  threadsReplyChoices,
+  twitterReplyChoices,
+  xPollLimits,
+} from "@delulu/client";
 
 const TRAILING_SLASH = /\/$/;
 

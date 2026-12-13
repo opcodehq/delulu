@@ -161,6 +161,31 @@ it("preserves thread order, media, per-platform options and retry identity throu
       expect(writes).toHaveLength(3);
       doc = JSON.stringify({ segments: updated });
       await run(...args, "--at", "2035-01-01T00:00:00Z");
+      const pollArgs = [
+        ...args,
+        "--poll-option",
+        "Trees, shrubs",
+        "--poll-option",
+        "Flowers",
+        "--poll-minutes",
+        "60",
+        "--replies",
+        "verified",
+      ];
+      await run(...pollArgs);
+      await run(...pollArgs);
+      expect(writes).toHaveLength(5);
+      expect(writes[4]).toHaveProperty("targets.1.settings.values", {
+        replyRestriction: "verified",
+        poll: { options: ["Trees, shrubs", "Flowers"], durationMinutes: 60 },
+      });
+      await expect(run(...pollArgs.slice(0, -4))).rejects.toMatchObject({
+        code: 2,
+      });
+      await expect(run(...pollArgs, "--quote", "123")).rejects.toMatchObject({
+        code: 2,
+      });
+      expect(writes).toHaveLength(5);
       expect(writes[3]).toMatchObject({
         intent: "schedule",
         targets: [
