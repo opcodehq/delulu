@@ -389,3 +389,38 @@ test("Bluesky quotes and replies require a preview and retain a saved choice on 
   await page.getByRole("button", { name: "Remove reference" }).click();
   await expect(page.getByText("Replying to", { exact: true })).toHaveCount(0);
 });
+
+test("Bluesky link cards validate, reopen and clear", async ({ page }) => {
+  await page.goto("/post?accounts&bluesky");
+  await chip(page, "Example Sky").click();
+  const settings = await postSettings(page);
+  const options = settings.getByRole("button", { name: "Example Sky options" });
+  await options.click();
+  await page.getByRole("button", { name: "Add link card" }).click();
+  const field = page.getByLabel("Card URL", { exact: true });
+  await field.fill("https://user@example.test");
+  await expect(page.getByRole("alert")).toContainText(
+    "Enter a Bluesky card URL"
+  );
+  await page.keyboard.press("Escape");
+  await expect(field).toHaveCount(0);
+  await expect(
+    settings.getByText("Example Sky: Enter a Bluesky card URL")
+  ).toBeVisible();
+  await options.click();
+  const url = "https://example.test/story";
+  await field.fill(url);
+  await page.getByLabel("Card title").fill("Read more");
+  await page.getByLabel("Card description (optional)").fill("Story summary");
+  await page.keyboard.press("Escape");
+  await expect(field).toHaveCount(0);
+  await options.click();
+  await expect(page.getByRole("link", { name: url })).toHaveAttribute(
+    "href",
+    url
+  );
+  await expect(page.getByText("Story summary", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Remove link card" }).click();
+  await expect(field).toHaveCount(0);
+  await expect(page.getByRole("link", { name: url })).toHaveCount(0);
+});

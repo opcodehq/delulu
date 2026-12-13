@@ -940,6 +940,11 @@ it("stores pinned Bluesky references and languages in the selected revision and 
       const settings = {
         platform: "BLUESKY",
         values: {
+          card: {
+            uri: "https://example.test",
+            title: "Test",
+            description: "Summary",
+          },
           languages: ["hi", "en"],
           reference: {
             kind: "reply",
@@ -957,6 +962,28 @@ it("stores pinned Bluesky references and languages in the selected revision and 
       const reloaded = yield* posts.get(setup.workspaceId, selected.id);
       expect(reloaded.targets[0]?.settings).toEqual(settings);
       expect(reloaded.draftTargets[0]?.settings).toEqual(settings);
+      const conflict = yield* posts
+        .create({
+          ...setup,
+          value: {
+            ...value,
+            groups: [
+              {
+                ...value.groups[0]!,
+                segments: [
+                  { text: "Caption", media: [{ id: makeId(MediaId) }] },
+                ],
+              },
+            ],
+          },
+        })
+        .pipe(Effect.flip);
+      expect(conflict).toMatchObject({
+        _tag: "ValidationError",
+        issues: expect.arrayContaining([
+          expect.objectContaining({ path: "targets[0].settings.values.card" }),
+        ]),
+      });
       const failure = yield* posts
         .create({
           ...setup,

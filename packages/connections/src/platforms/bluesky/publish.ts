@@ -1,4 +1,7 @@
-import { blueskyLanguageIssue } from "@delulu/core/publishing/bluesky";
+import {
+  blueskyCardIssue,
+  blueskyLanguageIssue,
+} from "@delulu/core/publishing/bluesky";
 import { blueskyReference } from "@delulu/core/publishing/post";
 import { Effect } from "effect";
 import {
@@ -67,7 +70,10 @@ export const blueskyPublisher: PlatformPublisher = {
         );
       }
       const languages = settings?.languages;
-      const issue = blueskyLanguageIssue(languages);
+      const card = settings?.card;
+      const issue =
+        blueskyLanguageIssue(languages) ??
+        blueskyCardIssue(card, Boolean(segments[0].media.length));
       if (issue) {
         return yield* publishRejected(PROVIDER, issue);
       }
@@ -110,7 +116,17 @@ export const blueskyPublisher: PlatformPublisher = {
               });
             }
             const facets = yield* postFacets(segment.text);
-            const media = yield* mediaEmbed(segment.media, session);
+            const media =
+              card && !previous.length
+                ? {
+                    $type: "app.bsky.embed.external",
+                    external: {
+                      uri: card.uri,
+                      title: card.title,
+                      description: card.description ?? "",
+                    },
+                  }
+                : yield* mediaEmbed(segment.media, session);
             const quote =
               reference?.kind === "quote" && !previous.length
                 ? { $type: "app.bsky.embed.record", record: reference.post }

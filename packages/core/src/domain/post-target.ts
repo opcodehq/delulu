@@ -2,6 +2,7 @@ import { Effect, Schema } from "effect";
 import { Model } from "effect/schema";
 import { ConnectionId, PostGroupId, PostId, PostTargetId } from "../kernel/ids";
 import {
+  blueskyCardIssue,
   blueskyLanguageIssue,
   blueskyPostCid,
   blueskyPostUri,
@@ -53,6 +54,13 @@ export const PlatformSettings = Schema.Union([
   settings(
     "BLUESKY",
     Schema.Struct({
+      card: Schema.optional(
+        Schema.Struct({
+          uri: Schema.String,
+          title: Schema.String,
+          description: Schema.optional(Schema.String),
+        }).check(Schema.makeFilter((card) => blueskyCardIssue(card) ?? true))
+      ),
       replyDisabled: Schema.optional(Schema.Boolean),
       reference: Schema.optional(
         Schema.Struct({

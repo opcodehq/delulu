@@ -110,6 +110,10 @@ const revisionPost = (
           ? {
               platform,
               values: {
+                card: {
+                  uri: "https://example.test/story",
+                  title: "Selected link card",
+                },
                 reference: { kind: "quote", post: skyRecord, root: skyRecord },
               },
             }

@@ -20,6 +20,7 @@ import {
   type WorkspaceId,
   type WorkspaceRole,
 } from "@delulu/core";
+import { blueskyCardIssue } from "@delulu/core/publishing/bluesky";
 import {
   type FacebookStoryMedia,
   facebookLinkIssue,
@@ -561,6 +562,18 @@ export class PostService extends Context.Service<
               path: `targets[${index}].settings.platform`,
               message: "Provider settings do not match the connection platform",
             });
+          }
+          if (submitting && target.settings.platform === "BLUESKY") {
+            const message = blueskyCardIssue(
+              target.settings.values.card,
+              Boolean(segments[0]?.media.length)
+            );
+            if (message) {
+              issues.push({
+                path: `targets[${index}].settings.values.card`,
+                message,
+              });
+            }
           }
           if (
             submitting &&

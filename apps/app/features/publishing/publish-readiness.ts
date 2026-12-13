@@ -1,5 +1,8 @@
 import { threadIssue } from "@delulu/connections/catalog";
-import { blueskyLanguageIssue } from "@delulu/core/publishing/bluesky";
+import {
+  blueskyCardIssue,
+  blueskyLanguageIssue,
+} from "@delulu/core/publishing/bluesky";
 import { facebookStoryIssue } from "@delulu/core/publishing/facebook";
 import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
 import type {
@@ -91,6 +94,13 @@ export function getPublishIssues(
       }
     }
     if (socialType === "BLUESKY" && target?.type === "BLUESKY") {
+      const card = blueskyCardIssue(
+        target.settings.card,
+        Boolean(segments[0]?.media.length)
+      );
+      if (card) {
+        push("preview", card);
+      }
       const issue = blueskyLanguageIssue(target.settings.languages);
       if (issue) {
         push("languages", issue);

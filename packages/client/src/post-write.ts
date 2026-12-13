@@ -1,6 +1,8 @@
 import { PostWrite } from "@delulu/contracts";
 import { MediaId, makeId, PostGroupId } from "@delulu/core";
 import {
+  type BlueskyCard,
+  blueskyCardIssue,
   blueskyLanguageIssue,
   parseBlueskyPost,
 } from "@delulu/core/publishing/bluesky";
@@ -398,21 +400,41 @@ export async function pinBlueskyPost(
   return { kind: input.kind, post, root };
 }
 
+export {
+  type BlueskyCard,
+  blueskyCardIssue,
+} from "@delulu/core/publishing/bluesky";
+
 export function applyBlueskyOptions(
   connections: readonly SimplePostConnection[],
-  languages: readonly string[] | undefined,
-  reference?: BlueskyPostReference | null
+  {
+    blueskyLanguages: languages,
+    blueskyReference: reference,
+    blueskyCard: card,
+  }: {
+    blueskyLanguages?: readonly string[];
+    blueskyReference?: BlueskyPostReference | null;
+    blueskyCard?: BlueskyCard | null;
+  }
 ): SimplePostConnection[] {
-  if (languages === undefined && reference === undefined) {
+  if (
+    languages === undefined &&
+    reference === undefined &&
+    card === undefined
+  ) {
     return [...connections];
   }
-  const issue = blueskyLanguageIssue(languages);
+  const issue =
+    blueskyLanguageIssue(languages) ?? blueskyCardIssue(card ?? undefined);
   if (issue) {
     throw new Error(issue);
   }
   const selected = (item: SimplePostConnection) =>
     item.platform.toUpperCase() === "BLUESKY";
   if (!connections.some(selected)) {
+    if (card) {
+      throw new Error("Link cards require a Bluesky account");
+    }
     throw new Error("Post languages require at least one Bluesky account");
   }
   return connections.map((item) => {
@@ -421,7 +443,8 @@ export function applyBlueskyOptions(
     }
     const saved =
       item.settings?.platform === "BLUESKY" ? item.settings.values : {};
-    const { reference: previous, ...rest } = saved;
+    const { reference: previous, card: previousCard, ...rest } = saved;
+    const nextCard = card === undefined ? previousCard : card;
     const next = reference === undefined ? previous : reference;
     return {
       ...item,
@@ -430,6 +453,7 @@ export function applyBlueskyOptions(
         values: {
           ...rest,
           ...(languages ? { languages } : {}),
+          ...(nextCard ? { card: nextCard } : {}),
           ...(next ? { reference: next } : {}),
         },
       },

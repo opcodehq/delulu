@@ -430,6 +430,12 @@ PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0 = TypedDict("Pos
     'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0Values,
 })
 
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1ValuesCardOption0 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1ValuesCardOption0", {
+    'uri': str,
+    'title': str,
+    'description': NotRequired[str | None],
+})
+
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1ValuesReferenceOption0Post = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1ValuesReferenceOption0Post", {
     'uri': str,
     'cid': str,
@@ -442,6 +448,7 @@ PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1ValuesReferenceOp
 })
 
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1Values", {
+    'card': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1ValuesCardOption0 | None],
     'replyDisabled': NotRequired[bool | None],
     'reference': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1ValuesReferenceOption0 | None],
     'languages': NotRequired[list[str] | None],
