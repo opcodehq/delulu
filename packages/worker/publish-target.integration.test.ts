@@ -1681,7 +1681,9 @@ it.each([
   );
   const settings = {
     platform,
-    values: linkedIn ? { visibility: "PUBLIC" } : { channelId: "dev" },
+    values: linkedIn
+      ? { visibility: "PUBLIC", disableResharing: withCover }
+      : { channelId: "dev" },
   };
   await Effect.runPromise(
     Effect.gen(function* () {
@@ -1765,6 +1767,7 @@ it.each([
         video,
         videoKey: "video.mp4",
         coverKey: "cover.jpg",
+        disableResharing: true,
         postId: seeded.postId,
         connectionId: seeded.connectionId,
         profileId,
@@ -1795,6 +1798,11 @@ it.each([
       completions: 1,
     });
     expect(JSON.stringify(result.target)).not.toContain("private-credential");
+    if (withCover) {
+      expect(post.mock.calls.at(-1)?.[1]).toMatchObject({
+        isReshareDisabledByAuthor: true,
+      });
+    }
     if (restart) {
       expect(request).not.toHaveBeenCalled();
       expect(status).toHaveBeenCalledTimes(1);

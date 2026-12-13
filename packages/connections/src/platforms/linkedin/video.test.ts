@@ -176,6 +176,7 @@ it.each([
   });
   expect(post.mock.calls[2]?.[1]).toMatchObject({
     author: owner,
+    isReshareDisabledByAuthor: false,
     content: { media: { id: video } },
   });
 });
@@ -315,6 +316,7 @@ it("reuses only the finalized upload and fences post creation before sending it"
     { ...processing, coverKey: "changed" },
     { ...processing, videoKey: "another" },
     { ...processing, visibility: "CONNECTIONS" },
+    { ...processing, disableResharing: true },
     { ...processing, remoteId: "ambiguous" },
   ]) {
     await expect(

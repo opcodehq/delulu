@@ -5,6 +5,7 @@ export const linkedinSettings: PlatformSettings = {
   defaults: DEFAULT_LINKEDIN_SETTINGS,
   requiresConfiguration: false,
   fields: [
+    { key: "disableResharing", label: "Disable resharing", type: "boolean" },
     {
       key: "visibility",
       label: "Visibility",

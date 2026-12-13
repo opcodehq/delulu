@@ -165,6 +165,13 @@ export function storySettings(platform: string): TargetSettings {
   }
 }
 
+export function linkedInVisibility(value = "PUBLIC") {
+  if (value !== "PUBLIC" && value !== "CONNECTIONS") {
+    throw new Error("Invalid LinkedIn visibility");
+  }
+  return value;
+}
+
 export function youtubeVisibility(value = "PUBLIC") {
   if (value !== "PRIVATE" && value !== "UNLISTED" && value !== "PUBLIC") {
     throw new Error("YouTube privacy must be PRIVATE, UNLISTED or PUBLIC");
@@ -210,7 +217,7 @@ const settingsFor = (
     case "LINKEDIN":
       return {
         platform: "LINKEDIN",
-        values: { visibility: privacy === "CONNECTIONS" ? privacy : "PUBLIC" },
+        values: { visibility: linkedInVisibility(privacy) },
       } as const;
     case "PINTEREST":
       return { platform: "PINTEREST", values: {} } as const;

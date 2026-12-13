@@ -9,6 +9,7 @@ import {
   type BlueskyLink,
   createApiClient,
   type EffectRunner,
+  type LinkedInPostOptions,
   makeComposerPostWrite,
   makePostEdit,
   type PinterestPostOptions,
@@ -172,6 +173,7 @@ export class DeluluApiClient {
         data.content[0].media?.length !== 1 ||
         data.content[0].media[0]?.thumbnailTimestamp !== undefined ||
         data.content[0].media[0]?.thumbnailMediaId !== undefined ||
+        data.linkedin ||
         data.youtube ||
         data.privacyStatus ||
         data.pinterest ||
@@ -267,6 +269,7 @@ export class DeluluApiClient {
       content: data.content,
       privacy: data.privacyStatus,
       pinterest: data.pinterest,
+      linkedin: data.linkedin,
       youtube: data.youtube,
       blueskyLanguages: data.blueskyLanguages,
       x: data.x,
@@ -522,6 +525,7 @@ export class DeluluApiClient {
 interface McpPostInput {
   readonly content: readonly SimplePostSegment[];
   readonly pinterest?: PinterestPostOptions;
+  readonly linkedin?: LinkedInPostOptions;
   readonly youtube?: YouTubePostOptions;
   readonly socialProviderIds: readonly string[];
   readonly status: "SAVED" | "SCHEDULED";

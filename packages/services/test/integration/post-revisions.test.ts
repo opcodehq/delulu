@@ -145,7 +145,7 @@ describe("immutable social revisions", () => {
         const target = setup.value.targets[0]!;
         const settings = {
           platform: "LINKEDIN",
-          values: { visibility: "CONNECTIONS" },
+          values: { visibility: "CONNECTIONS", disableResharing: true },
         } as const;
         const value = { ...setup.value, targets: [{ ...target, settings }] };
         const member = yield* posts.create({ ...setup, value });

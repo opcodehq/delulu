@@ -503,6 +503,7 @@ PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption4 = TypedDict("Pos
 
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5Values", {
     'visibility': Literal['PUBLIC', 'CONNECTIONS'],
+    'disableResharing': NotRequired[bool | None],
 })
 
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5", {

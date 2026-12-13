@@ -1242,6 +1242,9 @@ function pinterestOptions(command: {
     ? undefined
     : { boardId, boardSectionId, destinationLink };
 }
+const linkedinOptions = (mode?: "allow" | "disable") =>
+  mode === undefined ? undefined : { disableResharing: mode === "disable" };
+
 const withPublishingOptions = (command: Command) =>
   withVideoOptions(command)
     .option("--pinterest-board <id>", "Publish to this Pinterest board")
@@ -1250,6 +1253,12 @@ const withPublishingOptions = (command: Command) =>
       "Choose a section in the selected board"
     )
     .option("--pinterest-link <url>", "Website opened by the Pin")
+    .addOption(
+      new Option(
+        "--linkedin-resharing <mode>",
+        "LinkedIn resharing policy"
+      ).choices(["allow", "disable"])
+    )
     .option(
       "--cover-frame <seconds>",
       "Select a video frame for TikTok, Instagram or Pinterest"
@@ -1351,6 +1360,7 @@ withPublishingOptions(program.command("post [caption]"))
           : "draft";
       const cover = videoCoverOptions(command);
       const youtube = youtubeOptions(command);
+      const linkedin = linkedinOptions(command.linkedinResharing);
       const reference = blueskyLink(command);
       const blueskyCard = readBlueskyCard(command);
       const pinterest = pinterestOptions(command);
@@ -1363,6 +1373,7 @@ withPublishingOptions(program.command("post [caption]"))
         ...(youtube ? { youtube } : {}),
         ...(reference === undefined ? {} : { reference }),
         ...(blueskyCard === undefined ? {} : { blueskyCard }),
+        ...(linkedin ? { linkedin } : {}),
         ...(pinterest ? { pinterest } : {}),
         ...(blueskyLanguages ? { blueskyLanguages } : {}),
         content: content ?? "",
@@ -1468,6 +1479,7 @@ withPublishingOptions(program.command("post [caption]"))
         result = await submitPost(
           {
             caption: content ?? "",
+            linkedin,
             pinterest,
             blueskyCard,
             blueskyLanguages,
@@ -1664,6 +1676,7 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
       }
       const cover = videoCoverOptions(command);
       const youtube = youtubeOptions(command);
+      const linkedin = linkedinOptions(command.linkedinResharing);
       const reference = blueskyLink(command);
       const blueskyCard = readBlueskyCard(command);
       const pinterest = pinterestOptions(command);
@@ -1683,6 +1696,7 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
           ...(youtube ? { youtube } : {}),
           ...(reference === undefined ? {} : { reference }),
           ...(blueskyCard === undefined ? {} : { blueskyCard }),
+          ...(linkedin ? { linkedin } : {}),
           ...(pinterest ? { pinterest } : {}),
           to: splitValues(command.to).sort(),
           media: splitValues(command.media),
@@ -1748,6 +1762,7 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
             ? null
             : undefined,
         privacy: command.privacy,
+        linkedin,
         youtube,
       };
       let payload = makePostEdit(current, {

@@ -29,42 +29,67 @@ export function LinkedInSettingsDisplay({
   const page =
     account && isLinkedInPage(account.profileId, account.accountType);
   const id = `linkedin-audience-${providerId}`;
+  const reshareId = `linkedin-reshare-${providerId}`;
   return (
-    <div className="flex items-start justify-between gap-4">
-      <div className="space-y-1">
-        <Label htmlFor={id}>Connections only</Label>
-        <p
-          className="text-muted-foreground text-sm"
-          id={`${id}-hint`}
-          role={page && restricted ? "alert" : undefined}
-        >
-          {account
-            ? page
-              ? restricted
-                ? "LinkedIn Pages can only post publicly. Turn this off to make the post public or choose a member account."
-                : "LinkedIn Page posts are public."
-              : restricted
-                ? "Only your LinkedIn connections can see this post."
-                : "Anyone can see this post."
-            : "Unable to confirm this account’s audience options."}
-        </p>
+    <div className="space-y-5">
+      <div className="flex items-start justify-between gap-4">
+        <div className="space-y-1">
+          <Label htmlFor={id}>Connections only</Label>
+          <p
+            className="text-muted-foreground text-sm"
+            id={`${id}-hint`}
+            role={page && restricted ? "alert" : undefined}
+          >
+            {account
+              ? page
+                ? restricted
+                  ? "LinkedIn Pages can only post publicly. Turn this off to make the post public or choose a member account."
+                  : "LinkedIn Page posts are public."
+                : restricted
+                  ? "Only your LinkedIn connections can see this post."
+                  : "Anyone can see this post."
+              : "Unable to confirm this account’s audience options."}
+          </p>
+        </div>
+        <Switch
+          aria-describedby={`${id}-hint`}
+          checked={restricted}
+          disabled={!account || (page && !restricted)}
+          id={id}
+          onCheckedChange={(checked) =>
+            set(providerId, {
+              socialProviderId: providerId,
+              type: "LINKEDIN",
+              settings: {
+                ...settings,
+                visibility: checked ? "CONNECTIONS" : "PUBLIC",
+              },
+            })
+          }
+        />
       </div>
-      <Switch
-        aria-describedby={`${id}-hint`}
-        checked={restricted}
-        disabled={!account || (page && !restricted)}
-        id={id}
-        onCheckedChange={(checked) =>
-          set(providerId, {
-            socialProviderId: providerId,
-            type: "LINKEDIN",
-            settings: {
-              ...settings,
-              visibility: checked ? "CONNECTIONS" : "PUBLIC",
-            },
-          })
-        }
-      />
+      <div className="flex items-start justify-between gap-4">
+        <div className="space-y-1">
+          <Label htmlFor={reshareId}>Disable resharing</Label>
+          <p className="text-muted-foreground text-sm" id={`${reshareId}-hint`}>
+            Prevent people from reposting this post on LinkedIn. Your audience
+            settings still apply.
+          </p>
+        </div>
+        <Switch
+          aria-describedby={`${reshareId}-hint`}
+          checked={settings.disableResharing ?? false}
+          disabled={!account}
+          id={reshareId}
+          onCheckedChange={(disableResharing) =>
+            set(providerId, {
+              socialProviderId: providerId,
+              type: "LINKEDIN",
+              settings: { ...settings, disableResharing },
+            })
+          }
+        />
+      </div>
     </div>
   );
 }

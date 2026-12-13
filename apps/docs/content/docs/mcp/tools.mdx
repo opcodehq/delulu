@@ -130,6 +130,11 @@ Create once with explicit intent.
 
 Each content item has `order`, `name`, `text`, optional `tags`, and `media`, where every media item contains a completed workspace media `id`.
 
+For LinkedIn, pass `"linkedin": {"visibility":"CONNECTIONS","disableResharing":true}`
+to restrict a member post to connections and prevent reposts. Pages require
+`PUBLIC`. When using `update_post`, send only `"linkedin":{"disableResharing":false}`
+to remove the author's restriction while preserving the audience.
+
 `intent` controls delivery. The legacy `status` is normalized from intent for compatibility; do not call `publish_post_now` after `create_post` when intent is already `publish_now`.
 
 Choose a unique `idempotencyKey` before the first call, especially when

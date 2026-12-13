@@ -116,7 +116,14 @@ const revisionPost = (
             },
           }
         : platform === "LINKEDIN"
-          ? { platform, values: { visibility: "CONNECTIONS" } }
+          ? {
+              platform,
+              values: {
+                visibility: "CONNECTIONS",
+                disableResharing:
+                  window.fixtureConfig?.linkedinPost === "member",
+              },
+            }
           : platform === "PINTEREST"
             ? {
                 platform: "PINTEREST",

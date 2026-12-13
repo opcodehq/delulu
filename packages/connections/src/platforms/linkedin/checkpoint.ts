@@ -14,6 +14,7 @@ const processing = z.strictObject({
   profileId: id,
   organization: z.boolean(),
   visibility: z.enum(["PUBLIC", "CONNECTIONS"]),
+  disableResharing: z.boolean().optional(),
   videoKey: key,
   coverKey: key.nullable(),
   video: videoUrn,

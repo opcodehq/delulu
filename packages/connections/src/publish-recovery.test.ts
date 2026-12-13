@@ -356,6 +356,7 @@ it("refuses to attribute a confirmed post to another destination or revision tar
       },
       changes: [
         { organization: true },
+        { disableResharing: true },
         { visibility: "PUBLIC" },
         { remoteId: "urn:li:person:123" },
       ],

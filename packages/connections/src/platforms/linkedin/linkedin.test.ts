@@ -734,7 +734,7 @@ describe("LinkedIn current API contract", () => {
           providerSettings: {
             type: "LINKEDIN",
             socialProviderId: "connection_linkedin",
-            settings: { visibility: "CONNECTIONS" },
+            settings: { visibility: "CONNECTIONS", disableResharing: true },
           },
           socialProviderId: "connection_linkedin",
           content: [
@@ -768,6 +768,7 @@ describe("LinkedIn current API contract", () => {
     const payload = post.mock.calls[count][1];
     expect(payload).toMatchObject({
       visibility: "CONNECTIONS",
+      isReshareDisabledByAuthor: true,
       author: "urn:li:person:member_1",
     });
     expect(payload).toHaveProperty(

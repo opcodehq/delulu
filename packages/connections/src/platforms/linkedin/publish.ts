@@ -414,7 +414,8 @@ function buildLinkedInPostData(
   text: string,
   media: LinkedInMediaAsset[],
   contentType: PostContentType,
-  visibility: Visibility
+  visibility: Visibility,
+  disableResharing: boolean
 ) {
   const basePost = {
     author: authorUrn,
@@ -426,7 +427,7 @@ function buildLinkedInPostData(
       thirdPartyDistributionChannels: [],
     },
     lifecycleState: "PUBLISHED",
-    isReshareDisabledByAuthor: false,
+    isReshareDisabledByAuthor: disableResharing,
   };
 
   switch (contentType) {
@@ -488,7 +489,8 @@ const createAndPublishPost = (
   text: string,
   mediaAssets: LinkedInMediaAsset[],
   profile: LinkedInProfile,
-  visibility: Visibility
+  visibility: Visibility,
+  disableResharing: boolean
 ): Effect.Effect<{ id: string }, ConnectionError> =>
   Effect.gen(function* () {
     const authorUrn = ownerUrn(
@@ -515,7 +517,8 @@ const createAndPublishPost = (
       text,
       mediaAssets,
       contentType,
-      visibility
+      visibility,
+      disableResharing
     );
 
     const response = yield* Effect.tryPromise({
@@ -587,6 +590,16 @@ const publishContent = (
         "Missing or invalid LinkedIn visibility"
       );
     }
+    const disableResharing =
+      settings?.type === "LINKEDIN"
+        ? (settings.settings?.disableResharing ?? false)
+        : false;
+    if (typeof disableResharing !== "boolean") {
+      return yield* publishRejected(
+        PROVIDER,
+        "Invalid LinkedIn resharing policy"
+      );
+    }
     const isOrg = isLinkedInPage(profile.profileId, profile.targetType);
     const issue = linkedInAudienceIssue(visibility, isOrg);
     if (issue) {
@@ -637,6 +650,7 @@ const publishContent = (
         (saved.videoKey !== video.bucketKey ||
           saved.coverKey !== coverKey ||
           saved.organization !== isOrg ||
+          (saved.disableResharing ?? false) !== disableResharing ||
           saved.visibility !== visibility)
       ) {
         return yield* ambiguousPublish(PROVIDER);
@@ -661,6 +675,7 @@ const publishContent = (
             profileId: profile.profileId,
             organization: isOrg,
             visibility,
+            disableResharing,
             videoKey: video.bucketKey,
             coverKey,
             video: assetUrn,
@@ -736,7 +751,8 @@ const publishContent = (
       firstContent.text,
       mediaAssets,
       profile,
-      visibility
+      visibility,
+      disableResharing
     );
 
     return {
@@ -747,6 +763,7 @@ const publishContent = (
         profileId: profile.profileId,
         organization: isOrg,
         visibility,
+        disableResharing,
         remoteId: postResponse.id,
       })),
       postId: content.postId,

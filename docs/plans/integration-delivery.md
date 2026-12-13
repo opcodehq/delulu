@@ -665,3 +665,9 @@ Local evidence in `.context/li-*` covers 845 passing package tests with one skip
 A worker with an expired lease can resume a finalized LinkedIn upload while the video processes. The checkpoint binds the video and cover keys, post, connection, author, account type and visibility. A separate marker must be saved before dispatching the create request. An uncertain create requires reconciliation. Partial transfers before finalization still lack restart support.
 
 The provider test simulated losing the lease before creation. The database test seeded an expired processing lease and verified one status check, zero transfers and one post across recovery and receipt replay. Results in `.context/li-resume-*` include 496 passing package tests, one skipped and 103 passing worker integrations.
+
+### LinkedIn audience and resharing · 2026-12-14
+
+Members and Pages can prevent resharing through the composer, CLI, MCP, API and generated clients. The CLI rejects invalid LinkedIn audience selections before media transfer. Draft edits retain omitted settings. Explicit changes to resharing produce distinct retry keys. Recovery matches the saved author restriction on processing and accepted receipts. Earlier revisions without that field retain the previous default.
+
+Local checks in `.context/reshare-*` covered 1,554 passing package tests with one skipped, 492 disposable database tests, 10 desktop and mobile cases, 39 JavaScript SDK tests and 16 Python wheel tests. Nine package type checks, lint, the Workers boundary, builds and links across 45 generated pages passed. The local Next build emitted a workerd loopback warning. Confirm provider enforcement on reviewer accounts before rollout.

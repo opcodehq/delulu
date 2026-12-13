@@ -13,6 +13,16 @@ const pinterest = z
   .describe(
     "One Pinterest target. Use list_pinterest_destinations for IDs. Changing boards clears the old section. Null removes a section or link."
   );
+const linkedin = z
+  .object({
+    visibility: z.enum(["PUBLIC", "CONNECTIONS"]).optional(),
+    disableResharing: z.boolean().optional(),
+  })
+  .strict()
+  .optional()
+  .describe(
+    "Apply only to LinkedIn. Connections-only posts require a member account."
+  );
 const youtube = z
   .object({
     privacy: z.enum(["PUBLIC", "PRIVATE", "UNLISTED"]).optional(),
@@ -236,6 +246,7 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
         "Story only on Facebook Pages or Instagram. Use one image or video with empty text. Facebook Stories are public."
       ),
     pinterest,
+    linkedin,
     youtube,
     blueskyCard,
     blueskyReference,
@@ -319,6 +330,7 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
         .describe("Updated schedule time (Unix timestamp)"),
       workspaceId: z.string().optional().describe("Workspace ID"),
       pinterest,
+      linkedin,
       youtube,
       blueskyCard,
       blueskyReference,

@@ -13243,6 +13243,16 @@
                                                     "PUBLIC",
                                                     "CONNECTIONS"
                                                   ]
+                                                },
+                                                "disableResharing": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "boolean"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
                                                 }
                                               },
                                               "required": [
@@ -14199,6 +14209,16 @@
                                               "enum": [
                                                 "PUBLIC",
                                                 "CONNECTIONS"
+                                              ]
+                                            },
+                                            "disableResharing": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "boolean"
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
                                               ]
                                             }
                                           },
@@ -15447,6 +15467,16 @@
                                               "PUBLIC",
                                               "CONNECTIONS"
                                             ]
+                                          },
+                                          "disableResharing": {
+                                            "anyOf": [
+                                              {
+                                                "type": "boolean"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
                                           }
                                         },
                                         "required": [
@@ -16403,6 +16433,16 @@
                                         "enum": [
                                           "PUBLIC",
                                           "CONNECTIONS"
+                                        ]
+                                      },
+                                      "disableResharing": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
                                         ]
                                       }
                                     },
@@ -17538,6 +17578,16 @@
                                         "PUBLIC",
                                         "CONNECTIONS"
                                       ]
+                                    },
+                                    "disableResharing": {
+                                      "anyOf": [
+                                        {
+                                          "type": "boolean"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
                                     }
                                   },
                                   "required": [
@@ -18618,6 +18668,16 @@
                                               "PUBLIC",
                                               "CONNECTIONS"
                                             ]
+                                          },
+                                          "disableResharing": {
+                                            "anyOf": [
+                                              {
+                                                "type": "boolean"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
                                           }
                                         },
                                         "required": [
@@ -19574,6 +19634,16 @@
                                         "enum": [
                                           "PUBLIC",
                                           "CONNECTIONS"
+                                        ]
+                                      },
+                                      "disableResharing": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
                                         ]
                                       }
                                     },
@@ -20797,6 +20867,16 @@
                                                         "PUBLIC",
                                                         "CONNECTIONS"
                                                       ]
+                                                    },
+                                                    "disableResharing": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "boolean"
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
                                                     }
                                                   },
                                                   "required": [
@@ -21753,6 +21833,16 @@
                                                   "enum": [
                                                     "PUBLIC",
                                                     "CONNECTIONS"
+                                                  ]
+                                                },
+                                                "disableResharing": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "boolean"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
                                                   ]
                                                 }
                                               },
@@ -22949,6 +23039,16 @@
                                           "PUBLIC",
                                           "CONNECTIONS"
                                         ]
+                                      },
+                                      "disableResharing": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -24030,6 +24130,16 @@
                                               "PUBLIC",
                                               "CONNECTIONS"
                                             ]
+                                          },
+                                          "disableResharing": {
+                                            "anyOf": [
+                                              {
+                                                "type": "boolean"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
                                           }
                                         },
                                         "required": [
@@ -24986,6 +25096,16 @@
                                         "enum": [
                                           "PUBLIC",
                                           "CONNECTIONS"
+                                        ]
+                                      },
+                                      "disableResharing": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
                                         ]
                                       }
                                     },
@@ -26187,6 +26307,16 @@
                                               "PUBLIC",
                                               "CONNECTIONS"
                                             ]
+                                          },
+                                          "disableResharing": {
+                                            "anyOf": [
+                                              {
+                                                "type": "boolean"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
                                           }
                                         },
                                         "required": [
@@ -27143,6 +27273,16 @@
                                         "enum": [
                                           "PUBLIC",
                                           "CONNECTIONS"
+                                        ]
+                                      },
+                                      "disableResharing": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
                                         ]
                                       }
                                     },
@@ -28278,6 +28418,16 @@
                                         "PUBLIC",
                                         "CONNECTIONS"
                                       ]
+                                    },
+                                    "disableResharing": {
+                                      "anyOf": [
+                                        {
+                                          "type": "boolean"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
                                     }
                                   },
                                   "required": [
@@ -29298,6 +29448,16 @@
                                       "PUBLIC",
                                       "CONNECTIONS"
                                     ]
+                                  },
+                                  "disableResharing": {
+                                    "anyOf": [
+                                      {
+                                        "type": "boolean"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
                                   }
                                 },
                                 "required": [
@@ -30288,6 +30448,16 @@
                                     "PUBLIC",
                                     "CONNECTIONS"
                                   ]
+                                },
+                                "disableResharing": {
+                                  "anyOf": [
+                                    {
+                                      "type": "boolean"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
                                 }
                               },
                               "required": [
@@ -31224,6 +31394,16 @@
                                   "PUBLIC",
                                   "CONNECTIONS"
                                 ]
+                              },
+                              "disableResharing": {
+                                "anyOf": [
+                                  {
+                                    "type": "boolean"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
                               }
                             },
                             "required": [
@@ -32071,6 +32251,16 @@
                                   "enum": [
                                     "PUBLIC",
                                     "CONNECTIONS"
+                                  ]
+                                },
+                                "disableResharing": {
+                                  "anyOf": [
+                                    {
+                                      "type": "boolean"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
                                   ]
                                 }
                               },

@@ -390,6 +390,7 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
     type: z.literal(SocialTypes.LINKEDIN),
     settings: z.object({
       visibility: z.enum(["PUBLIC", "CONNECTIONS"]),
+      disableResharing: z.boolean().optional(),
     }),
   }),
   z.object({
@@ -474,6 +475,7 @@ export interface FacebookSettings {
 
 export interface LinkedInSettings {
   visibility: "PUBLIC" | "CONNECTIONS";
+  disableResharing?: boolean;
 }
 
 export interface ThreadsSettings {
