@@ -64,6 +64,23 @@ The caller must surface the URL and inspect account/setup status after the callb
 
 ## Media
 
+### `list_media`
+
+List workspace attachments in descending creation order with `posts:read`.
+Use `limit` from 1 to 100 (default 20), a nonnegative `offset` (default 0)
+and an optional `workspaceId`. Pass `nextOffset` as the next request’s
+`offset` until it returns null. If files change during pagination, refresh
+the list and match by ID.
+
+### `get_media`
+
+Pass `mediaId` and optionally `workspaceId` with `posts:read`. Check
+`status` before attaching a file to a post. Use only `ready` IDs. Check
+a `pending` file again later. A `failed` file needs attention before use.
+
+Both read tools return metadata including type, byte count, dimensions,
+duration and alt text. They omit storage keys, file URLs and thumbnails.
+
 ### `import_media`
 
 Import a public HTTPS URL or public Google Drive share URL.

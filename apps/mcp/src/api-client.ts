@@ -389,6 +389,31 @@ export class DeluluApiClient {
     );
   }
 
+  async listMedia(input: {
+    workspaceId?: string;
+    limit: number;
+    offset: number;
+  }) {
+    const workspaceId = await this.resolveWorkspaceId(input.workspaceId);
+    return this.run(
+      this.client.media.list({
+        params: { workspaceId },
+        query: { limit: input.limit, offset: input.offset },
+      })
+    );
+  }
+
+  async getMedia(mediaId: string, requested?: string) {
+    const workspaceId = await this.resolveWorkspaceId(requested);
+    const item = await this.run(
+      this.client.media.get({ params: { workspaceId, id: mediaId } })
+    );
+    if (item.id !== mediaId) {
+      throw new Error("Unexpected media ID in lookup response");
+    }
+    return item;
+  }
+
   async importMedia(input: {
     workspaceId?: string;
     url: string;

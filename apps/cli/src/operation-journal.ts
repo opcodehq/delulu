@@ -10,6 +10,7 @@ interface OperationRecord {
   readonly idempotencyKey: string;
   readonly operationId: string;
   readonly resourceId?: string;
+  readonly stagedUploads?: Readonly<Record<string, string>>;
   readonly uploads?: Readonly<Record<string, string>>;
   readonly createdAt: number;
 }
@@ -165,35 +166,67 @@ export const completeOperation = async (
   }));
 };
 
-export async function prepareLocalUpload(
-  operation: PreparedOperation,
+// Only the first accepted PUT for a slot may become part of the submission.
+// Keep network calls outside the journal lock, including on concurrent retries.
+async function checkpointUpload(
+  operationId: string,
   slot: string,
-  upload: () => Promise<string>
+  mediaId: string,
+  ready: boolean
 ) {
-  const saved = operation.uploads?.[slot];
-  if (saved) {
-    return saved;
-  }
-  const mediaId = await upload();
-  // Never hold the journal lock across a network call. Concurrent retries
-  // must all send the first completed ID for this attachment.
   return updateJournal(async (records) => {
     const current = records.find(
-      (record) => record.operationId === operation.operationId
+      (record) => record.operationId === operationId
     );
     if (!current) {
       throw new Error(
         "Operation expired while uploading media. Check the post before starting a new submission."
       );
     }
-    const value = current.uploads?.[slot] ?? mediaId;
+    const saved = current.uploads?.[slot];
+    if (saved) {
+      return { records, value: saved };
+    }
+    const value = current.stagedUploads?.[slot] ?? mediaId;
+    if (ready && value !== mediaId) {
+      throw new Error("The media reservation changed before completion.");
+    }
+    const stagedUploads = { ...current.stagedUploads };
+    if (ready) {
+      delete stagedUploads[slot];
+    } else {
+      stagedUploads[slot] = value;
+    }
+    const updated = {
+      ...current,
+      stagedUploads,
+      uploads: ready ? { ...current.uploads, [slot]: value } : current.uploads,
+    };
     return {
-      records: records.map((record) =>
-        record === current
-          ? { ...record, uploads: { ...record.uploads, [slot]: value } }
-          : record
-      ),
+      records: records.map((record) => (record === current ? updated : record)),
       value,
     };
   });
+}
+
+export async function prepareLocalUpload(
+  operation: PreparedOperation,
+  slot: string,
+  upload: () => Promise<string>,
+  complete: (mediaId: string) => Promise<void>
+) {
+  const saved = operation.uploads?.[slot];
+  if (saved) {
+    return saved;
+  }
+  const id =
+    operation.stagedUploads?.[slot] ??
+    (await checkpointUpload(
+      operation.operationId,
+      slot,
+      await upload(),
+      false
+    ));
+  await complete(id);
+  return checkpointUpload(operation.operationId, slot, id, true);
 }

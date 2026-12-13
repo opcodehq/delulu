@@ -101,12 +101,16 @@ it("keeps concurrent retries on one attachment ID without dropping other uploads
     fingerprintValue: { caption: "private", file: "private.jpg" },
   };
   const operation = await prepareOperation(input);
+  const complete = vi.fn(async (_id: string) => undefined);
   const [first, second, cover] = await Promise.all([
-    prepareLocalUpload(operation, "media:0", async () => "media_a"),
-    prepareLocalUpload(operation, "media:0", async () => "media_b"),
-    prepareLocalUpload(operation, "cover", async () => "media_c"),
+    prepareLocalUpload(operation, "media:0", async () => "media_a", complete),
+    prepareLocalUpload(operation, "media:0", async () => "media_b", complete),
+    prepareLocalUpload(operation, "cover", async () => "media_c", complete),
   ]);
   expect(first).toBe(second);
+  expect(complete.mock.calls.map(([id]) => id).sort()).toEqual(
+    [first, first, cover].sort()
+  );
   expect(cover).toBe("media_c");
   const replay = await prepareOperation(input);
   expect(replay.uploads).toEqual({ "media:0": first, cover });

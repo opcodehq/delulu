@@ -1660,6 +1660,32 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
       }
     });
   }
+  it("pages a batch with identical creation times in stable media ID order", async () => {
+    const { workspaceId, session } = await paidWorkspace();
+    const path = `/v1/workspaces/${workspaceId}/media`;
+    const files = Array.from({ length: 8 }, (_, i) => ({
+      filename: i + ".png",
+      contentType: "image/png",
+      sizeBytes: 64,
+    }));
+    const upload = await postJson(path + "/uploads", files, session);
+    expect(upload.status).toBe(200);
+    const batch = (await upload.json()) as { mediaId: string }[];
+    const expected = batch
+      .map((item) => item.mediaId)
+      .sort()
+      .reverse();
+    const ids: string[] = [];
+    for (let offset = 0; offset < files.length; offset += 2) {
+      const response = await get(path + "?limit=2&offset=" + offset, session);
+      expect(response.status).toBe(200);
+      const page = (await response.json()) as { data: { id: string }[] };
+      expect(page).toMatchObject({ total: 8, limit: 2, offset });
+      ids.push(...page.data.map((item) => item.id));
+    }
+    expect(ids).toEqual(expected);
+  });
+
   it("limits workspace discovery to the credential binding", async () => {
     const { workspaceId, session } = await paidWorkspace();
     expect(

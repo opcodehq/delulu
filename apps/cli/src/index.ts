@@ -1117,12 +1117,29 @@ program
         forceNew: command.new,
         idempotencyKey: command.idempotencyKey,
       });
+      const mediaId =
+        operation.resourceId ??
+        (await addMedia({
+          client,
+          workspaceId: id,
+          source,
+          altText: command.alt,
+          operation,
+        }));
+
+      const media = await runEffect(
+        client.media.get({ params: { workspaceId: id, id: mediaId } })
+      );
+      if (media.id !== mediaId || media.status !== "ready") {
+        throw new CliError({
+          code: "MEDIA_NOT_READY",
+          message: "Could not confirm ready media for " + mediaId,
+          details: { mediaId, status: media.status },
+          retryable: media.id === mediaId && media.status === "pending",
+          exitCode: 5,
+        });
+      }
       if (operation.resourceId) {
-        const media = await runEffect(
-          client.media.get({
-            params: { workspaceId: id, id: operation.resourceId },
-          })
-        );
         return {
           status: "ok",
           message: "Media already prepared",
@@ -1131,17 +1148,7 @@ program
           next: [`delulu post "Caption" --media ${media.id} --draft`],
         };
       }
-      const mediaId = await addMedia({
-        client,
-        workspaceId: id,
-        source,
-        altText: command.alt,
-        operation,
-      });
       await completeOperation(operation.operationId, mediaId);
-      const media = await runEffect(
-        client.media.get({ params: { workspaceId: id, id: mediaId } })
-      );
       return {
         status: "ok",
         message: "Media ready",

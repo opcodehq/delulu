@@ -641,3 +641,9 @@ Both initial import checks failed before the helpers existed. Local HTTP fixture
 The previous JavaScript workflow failed the new media ID assertion because it submitted only text. Both [installed consumers](../TESTING.md#media-in-both-installed-sdk-scenarios) now recover a completed upload from a truncated response and schedule a separate PNG through the API. The approved attachment reaches the worker with its alt text. Replaying the captured job invokes the simulated publisher once. A reader links the receipt to synthetic Threads insights.
 
 The packed JS workflow and 117 Python-enabled HTTP integration tests passed on disposable PostgreSQL. Both package type checks, 512 API and service unit tests, lint and the Workers boundary passed. See `.context/journey-*`. The test uses a seeded connection, loopback storage, a captured job and simulated provider responses. It leaves real OAuth, storage acceptance, scheduled alarms and live publication unverified.
+
+### CLI upload recovery and hosted MCP media lookup · 2026-12-14
+
+The CLI previously sent the video twice after losing a completion response and labeled pending records ready. It now checkpoints the accepted PUT before completion and verifies the returned ID and status. The [CLI guide](../../apps/docs/content/docs/cli/commands.mdx) covers retry limits. [Hosted MCP](../../apps/docs/content/docs/mcp/tools.mdx) now supports workspace media pages and status checks with `posts:read`. Files created together use their ID to break pagination ties.
+
+The original hosted tool lookup failed and a batch of eight reservations produced unstable page order. Local checks passed 881 tests across the app, MCP, CLI, API and services, 388 disposable PostgreSQL tests, five type checks, lint, the Workers boundary, CLI and MCP builds and documentation link checks. See `.context/media-*`. The grant tests used simulated introspection. A transfer interrupted before its journal checkpoint may still need a new PUT.

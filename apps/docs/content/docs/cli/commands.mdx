@@ -172,6 +172,16 @@ delulu upload <source> \
 ```
 
 An existing media ID is not uploaded again when passed to `post` or `edit`.
+The CLI reports `MEDIA_NOT_READY` when it cannot confirm a ready record.
+
+After a successful local file transfer, the CLI saves the media ID before
+asking the API to complete the upload. If the completion response is lost,
+repeat the same command from the same CLI profile within 24 hours. A retained
+journal entry lets the CLI complete that ID without transferring the file
+again. This applies to post attachments and cover images too. A failed or
+interrupted transfer before the checkpoint can require another upload.
+Use `--new` for an intentional new operation, including a replacement file
+at the same path.
 
 ## `delulu post`
 

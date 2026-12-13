@@ -268,6 +268,7 @@ it("retries a lost post acknowledgment without reuploading the video or its cove
       throw new Error("Missing upload listener");
     }
     const uploads: string[] = [];
+    const completions: string[] = [];
     const writes: unknown[] = [];
     await withCliApi(
       async (request, response) => {
@@ -300,8 +301,10 @@ it("retries a lost post acknowledgment without reuploading the video or its cove
             ])
           );
         } else if (path === root + "media/complete") {
+          const id = JSON.parse(body)[0].mediaId;
+          completions.push(id);
           response.end(
-            JSON.stringify([mediaView(JSON.parse(body)[0].mediaId)])
+            completions.length === 1 ? "[" : JSON.stringify([mediaView(id)])
           );
         } else if (
           path === root + "media/" + video ||
@@ -333,6 +336,11 @@ it("retries a lost post acknowledgment without reuploading the video or its cove
           cover,
         ];
         await expect(run(...args)).rejects.toThrow();
+        expect(writes).toHaveLength(0);
+        expect(completions).toEqual([video]);
+        await expect(run(...args)).rejects.toThrow();
+        expect(completions).toEqual([video, video, image]);
+        expect(uploads).toEqual(["film.mp4", "cover.jpg"]);
         expect(writes).toHaveLength(1);
         await run(...args);
         expect(writes).toEqual([writes[0], writes[0]]);
@@ -353,3 +361,11 @@ it("retries a lost post acknowledgment without reuploading the video or its cove
     storage.close();
   }
 }, 20_000);
+
+it("does not mark pending media ready on first upload or replay", () =>
+  withCoverApi(async ({ run, reads }) => {
+    for (let i = 0; i < 2; i++) {
+      await expect(run("upload", pending)).rejects.toMatchObject({ code: 5 });
+    }
+    expect(reads).toEqual([pending, pending]);
+  }));
