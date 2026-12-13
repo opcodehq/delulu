@@ -32,6 +32,29 @@ delulu post "Watch this" \
 
 Repeat `--media` for multiple items. The post command prepares all media and creates the post atomically with one operation journal entry.
 
+## Choose a video cover
+
+Set cover options on the video's media reference in an API or MCP post segment.
+For a video shared between TikTok and YouTube, include the frame time and a
+separately uploaded image.
+
+```json
+{
+  "id": "media_aaaaaaaaaaaa",
+  "thumbnailTimestamp": 0.75,
+  "thumbnailMediaId": "media_bbbbbbbbbbbb"
+}
+```
+
+`thumbnailTimestamp` is measured in seconds from the start of the video.
+Zero selects the first frame. When the duration is known, select a time
+strictly before the end. Both files must be ready in the same workspace.
+
+TikTok uses the frame time. YouTube uses the uploaded image. Instagram Reels
+and video Pins prefer an explicit image over a frame time. Omit the image ID
+to request a frame on those destinations. An automatically generated preview
+does not override an explicit frame. Leave both fields out for Stories.
+
 ## Verification
 
 The result must report the media as `ready` before it is attached. Use `delulu show <post-id>` to inspect target state after publishing.

@@ -1056,3 +1056,65 @@ it("keeps the YouTube category and disclosures on the scheduled revision when th
     }).pipe(Effect.provide(App))
   );
 });
+
+it("validates cover references against workspace media before scheduling and reloads both cover choices", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const setup = yield* fixture;
+      const other = yield* fixture;
+      const sql = yield* SqlClient.SqlClient;
+      const posts = yield* PostService;
+      const video = makeId(MediaId);
+      const image = makeId(MediaId);
+      const foreign = makeId(MediaId);
+      yield* sql`INSERT INTO media(id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,duration_seconds,status)
+    VALUES (${video},${setup.workspaceId},'cover-video.mp4','https://example.test/video.mp4','video','video/mp4',500,3,'ready'),
+    (${image},${setup.workspaceId},'cover-local.jpg','https://example.test/local.jpg','image','image/jpeg',50,NULL,'ready'),
+    (${foreign},${other.workspaceId},'cover-other.jpg','https://example.test/other.jpg','image','image/jpeg',50,NULL,'ready')`;
+      const submit = (reference: {
+        id: string;
+        thumbnailTimestamp?: number;
+        thumbnailMediaId?: string;
+      }) =>
+        posts.create({
+          ...setup,
+          value: {
+            ...setup.value,
+            groups: [
+              {
+                ...setup.value.groups[0]!,
+                segments: [{ text: "Video", media: [reference] }],
+              },
+            ],
+          },
+        });
+      for (const reference of [
+        { id: video, thumbnailTimestamp: 3 },
+        { id: video, thumbnailTimestamp: -1 },
+        { id: image, thumbnailTimestamp: 0 },
+        { id: video, thumbnailMediaId: foreign },
+        { id: video, thumbnailMediaId: video },
+        { id: video, thumbnailMediaId: makeId(MediaId) },
+      ]) {
+        expect(yield* submit(reference).pipe(Effect.flip)).toMatchObject({
+          _tag: "ValidationError",
+          issues: [{ path: "groups[0].segments[0].media[0]" }],
+        });
+      }
+      const valid = {
+        id: video,
+        thumbnailTimestamp: 0,
+        thumbnailMediaId: image,
+      };
+      const selected = yield* submit(valid);
+      expect(
+        (yield* posts.get(setup.workspaceId, selected.id)).selectedGroups?.[0]
+          ?.segments[0]?.media
+      ).toEqual([valid]);
+      yield* sql`UPDATE media SET deleted_at=now() WHERE id=${image}`;
+      expect(yield* submit(valid).pipe(Effect.flip)).toMatchObject({
+        _tag: "ValidationError",
+      });
+    }).pipe(Effect.provide(App))
+  );
+});

@@ -93,7 +93,10 @@ const Pg = PgClient.layer({
 
 const seed = (
   text: string | string[],
-  withThumbnail: boolean | "story-photo" = false,
+  withThumbnail:
+    | boolean
+    | "story-photo"
+    | { thumbnailTimestamp: number } = false,
   pinterest = false,
   agency = false
 ) =>
@@ -142,11 +145,13 @@ const seed = (
         media:
           withThumbnail === "story-photo"
             ? [{ id: thumbnailMediaId }]
-            : withThumbnail
-              ? [{ id: mediaId, thumbnailMediaId }]
-              : pinterest
-                ? [{ id: mediaId, altText: "A green vase" }]
-                : [],
+            : typeof withThumbnail === "object"
+              ? [{ id: mediaId, ...withThumbnail }]
+              : withThumbnail
+                ? [{ id: mediaId, thumbnailMediaId }]
+                : pinterest
+                  ? [{ id: mediaId, altText: "A green vase" }]
+                  : [],
       }));
       yield* sql`INSERT INTO posts (id, workspace_id, status, content, created_by_member_id, source)
     VALUES (${postId}, ${workspaceId}, 'scheduled', ${JSON.stringify({ groups: [{ id: groupId, isDefault: true, segments }] })}::jsonb, ${memberId}, 'api')`;
@@ -449,6 +454,67 @@ describe("Durable publish outcomes", () => {
         }),
       })
     );
+  });
+
+  it.each([
+    0, 2.75,
+  ])("keeps a selected Pin frame at %s over a generated preview", async (timestamp) => {
+    const seeded = await seed(
+      "video pin",
+      { thumbnailTimestamp: timestamp },
+      true
+    );
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE media SET thumbnails='["https://example.test/preview.jpg"]'::jsonb WHERE id=${seeded.mediaId}`;
+      }).pipe(Effect.provide(Pg))
+    );
+    let video: unknown;
+    await execute(seeded, async (_platform, context) => {
+      video = context.content.content[0]?.media[0];
+      return {
+        status: "PUBLISHED",
+        result: {
+          platformPostId: "pin",
+          platformPostUrl: "https://example.test/pin",
+          platformId: "PINTEREST",
+          postId: seeded.postId,
+          postedAt: new Date(),
+        },
+      };
+    });
+    expect(video).toMatchObject({
+      thumbnailTimestamp: timestamp,
+      thumbnailBucketUrl: undefined,
+    });
+  });
+  it("blocks an out-of-range cover on a previously scheduled video before dispatch", async () => {
+    const seeded = await seed("old pin", { thumbnailTimestamp: 3 }, true);
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE media SET duration_seconds=3 WHERE id=${seeded.mediaId}`;
+      }).pipe(Effect.provide(Pg))
+    );
+    const publish = vi.fn(async () => {
+      throw new Error("Unexpected publish");
+    });
+    await execute(seeded, publish);
+    expect(publish).not.toHaveBeenCalled();
+    const rows = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql`SELECT status,error,attempts FROM post_targets WHERE id=${seeded.targetId}`;
+      }).pipe(Effect.provide(Pg))
+    );
+    expect(rows).toEqual([
+      {
+        status: "failed",
+        error: expect.stringContaining("video frame"),
+        attempts: 0,
+      },
+    ]);
   });
 
   it("passes a post-specific thumbnail image to the publisher", async () => {
