@@ -789,7 +789,6 @@ export class ChannelMessageService extends Context.Service<
         yield* requireEnabled();
         const value = yield* decode(ChannelMessageSend, input);
         yield* requireDistinct(value.destinationIds);
-        const scheduledAt = yield* scheduleTime(value.scheduledAt);
         const fingerprint = yield* requestFingerprint({
           messageId: id,
           operation: "send",
@@ -812,6 +811,8 @@ export class ChannelMessageService extends Context.Service<
               if (replayed) {
                 return replayed;
               }
+              // An existing send still has a receipt after its scheduled time.
+              const scheduledAt = yield* scheduleTime(value.scheduledAt);
               const message = yield* lockedMessage(
                 workspaceId,
                 id,

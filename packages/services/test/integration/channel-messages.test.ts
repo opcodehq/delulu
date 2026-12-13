@@ -12,6 +12,7 @@ import { makePostgresTypes } from "@delulu/db/postgres-types";
 import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Fiber, Layer, Redacted } from "effect";
 import { SqlClient } from "effect/sql";
+import { TestClock } from "effect/testing";
 import { describe, expect, it, vi } from "vitest";
 import { AuthorizationService } from "../../src/authorization";
 import {
@@ -171,6 +172,20 @@ const harness = (
     ) => Effect.runPromise(effect.pipe(Effect.provide(app))),
   };
 };
+
+const forumHarness = () =>
+  harness((call) =>
+    call.method === "getChat" && call.body.chat_id === "@launchgroup"
+      ? Effect.succeed({
+          id: -1_005_555,
+          type: "supergroup",
+          title: "Launch group",
+          is_forum: true,
+        })
+      : call.method === "getChatMember" && call.body.chat_id === -1_005_555
+        ? Effect.succeed({ status: "member" })
+        : undefined
+  );
 
 const fixture = Effect.gen(function* () {
   const identity = yield* IdentityService;
@@ -377,6 +392,60 @@ describe("channel message delivery", () => {
             (intent) => intent.job?.payload._tag === "PublishChannelMessage"
           )
         ).toHaveLength(1);
+      })
+    );
+  });
+
+  it("recovers all scheduled receipts after the deadline without reviving cancelled deliveries", async () => {
+    const h = forumHarness();
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const editor = yield* addMember(f.workspaceId, "editor");
+        const topic = yield* f.service.addDestination(
+          f.auth,
+          f.workspaceId,
+          f.connection.id,
+          { chatId: "@launchgroup", threadId: 7 }
+        );
+        const due = Date.now() + 3_600_000;
+        const input = {
+          ...sendCommand([f.destination.id, topic.id]),
+          scheduledAt: new Date(due).toISOString(),
+        };
+        const send = (value: typeof input, auth = f.auth) =>
+          f.service.send(auth, f.workspaceId, f.message.id, value);
+        const first = yield* send(input);
+        expect(first.data).toHaveLength(2);
+        const cancelled = yield* f.service.cancel(
+          f.auth,
+          f.workspaceId,
+          f.message.id,
+          first.data[0]!.id
+        );
+        const pending = first.data[1]!;
+        const jobs = h.prepared.length;
+        yield* Effect.gen(function* () {
+          yield* TestClock.setTime(due + 1);
+          expect((yield* send(input, editor).pipe(Effect.flip))._tag).toBe(
+            "ForbiddenError"
+          );
+          const replay = yield* send(input);
+          expect(replay.data).toEqual([cancelled, pending]);
+          expect(
+            (yield* send({ ...input, destinationIds: [topic.id] }).pipe(
+              Effect.flip
+            ))._tag
+          ).toBe("ConflictError");
+          expect(
+            (yield* send({
+              ...input,
+              idempotencyKey: crypto.randomUUID(),
+            }).pipe(Effect.flip))._tag
+          ).toBe("ValidationError");
+        }).pipe(Effect.provide(TestClock.layer()));
+        expect(h.prepared).toHaveLength(jobs);
+        expect(h.sends()).toHaveLength(0);
       })
     );
   });
@@ -788,18 +857,7 @@ describe("channel message delivery", () => {
   });
 
   it("sends albums to several destinations, validates limits per destination and edits captions explicitly", async () => {
-    const h = harness((call) =>
-      call.method === "getChat" && call.body.chat_id === "@launchgroup"
-        ? Effect.succeed({
-            id: -1_005_555,
-            type: "supergroup",
-            title: "Launch group",
-            is_forum: true,
-          })
-        : call.method === "getChatMember" && call.body.chat_id === -1_005_555
-          ? Effect.succeed({ status: "member" })
-          : undefined
-    );
+    const h = forumHarness();
     await h.run(
       Effect.gen(function* () {
         const f = yield* fixture;
