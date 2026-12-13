@@ -9,6 +9,14 @@ const client = createClient({
 	baseUrl: "https://example.test",
 	token: () => "key",
 });
+export const uploaded: Promise<Operations["media.complete"]["output"][number]> =
+	uploadMedia(client, {
+		workspaceId: "ws",
+		filename: "file.png",
+		file: new Blob(["image"], { type: "image/png" }),
+		storageOrigin: "https://storage.test",
+	});
+
 export const posts: Promise<Operations["posts.list"]["output"]> =
 	client.request("posts.list", {
 		params: { workspaceId: "workspace" },
@@ -96,10 +104,3 @@ export async function nextArticles() {
 		});
 	}
 }
-export const uploaded: Promise<Operations["media.complete"]["output"][number]> =
-	uploadMedia(client, {
-		workspaceId: "ws",
-		filename: "file.png",
-		file: new Blob(["image"], { type: "image/png" }),
-		storageOrigin: "https://storage.test",
-	});
