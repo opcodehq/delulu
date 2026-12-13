@@ -5,6 +5,7 @@ import { installGoogleAdsApp } from "@delulu/services/private-google-advertising
 import { Effect, Layer, Redacted } from "effect";
 import { HttpRouter, HttpServer } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
+import { SqlClient } from "effect/sql";
 
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { GoogleConsentHandlers } from "../src/google-advertising-handlers";
@@ -531,6 +532,138 @@ it.each([
   expect(
     await ok(base + "history", { ...selection, after: key.revision })
   ).toEqual({ entries: [], nextCursor: null });
+  if (outcome === "accepted") {
+    const spend = base + "spend/";
+    const approvalId = crypto.randomUUID();
+    const terms = {
+      ...key,
+      campaignId,
+      budgetId: "99",
+      currency: draft.currency,
+      totalBudgetMicros: draft.totalBudgetMicros,
+      approvalId,
+    };
+    const approve = { ...terms, action: "APPROVE_SPEND" };
+    const revoke = { ...key, approvalId, action: "REVOKE_SPEND" };
+    const before = send.mock.calls.length;
+    expect(await ok(spend + "review", key)).toMatchObject({
+      draft,
+      latest: null,
+      campaignId,
+      budgetId: "99",
+      loginCustomerId: "11",
+    });
+    expect((await call(spend + "approve", terms)).status).toBe(400);
+    expect(
+      (await call(spend + "approve", { ...approve, activate: true })).status
+    ).toBe(400);
+    expect((await call(spend + "approve", approve, "stranger")).status).toBe(
+      403
+    );
+    for (const patch of [
+      { currency: "EUR" },
+      { totalBudgetMicros: "1" },
+      { campaignId: "999" },
+      { budgetId: "999" },
+    ]) {
+      expect(
+        (await call(spend + "approve", { ...approve, ...patch })).status
+      ).toBe(409);
+    }
+    expect(send).toHaveBeenCalledTimes(before);
+    queue(...verify, {
+      results: [
+        {
+          ...match,
+          campaignBudget: { ...match.campaignBudget, totalAmountMicros: "1" },
+        },
+      ],
+    });
+    expect((await call(spend + "approve", approve)).status).toBe(422);
+    expect(await ok(spend + "review", key)).toMatchObject({ latest: null });
+    queue(...verify, { results: [match] }, { results: targets });
+    const approved = await ok(spend + "approve", approve);
+    expect(approved).toMatchObject({
+      ...terms,
+      status: "approved",
+      revokedAt: null,
+      revokedBy: null,
+    });
+    expect(
+      Date.parse(String(approved.expiresAt)) -
+        Date.parse(String(approved.approvedAt))
+    ).toBe(900_000);
+    const after = send.mock.calls.length;
+    expect(await ok(spend + "approve", approve)).toEqual(approved);
+    expect(
+      (
+        await call(spend + "approve", {
+          ...approve,
+          approvalId: crypto.randomUUID(),
+        })
+      ).status
+    ).toBe(409);
+    expect(await ok(spend + "review", key)).toMatchObject({ latest: approved });
+    expect((await call(spend + "revoke", revoke, "stranger")).status).toBe(403);
+    const revoked = await ok(spend + "revoke", revoke);
+    expect(revoked).toMatchObject({
+      ...terms,
+      status: "revoked",
+      revokedBy: approved.approvedBy,
+    });
+    expect(await ok(spend + "revoke", revoke)).toEqual(revoked);
+    expect(await ok(spend + "approve", approve)).toEqual(revoked);
+    expect(await ok(spend + "review", key)).toMatchObject({ latest: revoked });
+    expect(send).toHaveBeenCalledTimes(after);
+    send.mockImplementation(async (url, init) => {
+      if (String(url).endsWith(":listAccessibleCustomers")) {
+        return Response.json(roots);
+      }
+      const query = JSON.parse(String(init?.body)).query;
+      if (query.includes(" FROM customer_client")) {
+        return Response.json(clients);
+      }
+      if (query.endsWith(" FROM customer")) {
+        return Response.json(
+          String(url).includes("/11/") ? profile : { results: [{ customer }] }
+        );
+      }
+      if (query.includes("FROM campaign_criterion")) {
+        return Response.json({ results: targets });
+      }
+      if (query.includes("FROM campaign WHERE")) {
+        return Response.json({ results: [match] });
+      }
+      throw new Error("Unexpected provider command");
+    });
+    const next = { ...approve, approvalId: crypto.randomUUID() };
+    const [first, second] = await Promise.all([
+      ok(spend + "approve", next),
+      ok(spend + "approve", next),
+    ]);
+    expect(first).toEqual(second);
+    expect(first.status).toBe("approved");
+    expect(await ok(spend + "revoke", revoke)).toEqual(revoked);
+    expect(await ok(spend + "review", key)).toMatchObject({ latest: first });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE google_ad_spend_approvals SET approved_at=approved_at-interval '20 minutes',expires_at=expires_at-interval '20 minutes' WHERE workspace_id=${workspaceId} AND revision=${key.revision}`;
+      }).pipe(Effect.provide(pg))
+    );
+    const expired = await ok(spend + "approve", next);
+    expect(expired).toMatchObject({
+      approvalId: next.approvalId,
+      status: "expired",
+    });
+    const race = await Promise.all(
+      [crypto.randomUUID(), crypto.randomUUID()].map((id) =>
+        call(spend + "approve", { ...approve, approvalId: id })
+      )
+    );
+    expect(race.map((response) => response.status).sort()).toEqual([200, 409]);
+    expect(await ok(base + "status", key)).toEqual(confirmed);
+  }
   expect(
     send.mock.calls.filter(([url]) => String(url).endsWith(":mutate"))
   ).toHaveLength(2);

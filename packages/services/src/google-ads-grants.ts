@@ -28,7 +28,7 @@ interface Selection {
   customerId: string;
   grantId: string;
 }
-interface SavedAccount extends Revision, GoogleAdsRoute {
+export interface SavedAccount extends Revision, GoogleAdsRoute {
   grantId: string;
   currency: string;
   timeZone: string;

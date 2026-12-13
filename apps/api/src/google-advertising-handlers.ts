@@ -2,6 +2,7 @@ import { ProviderUnavailableError } from "@delulu/contracts";
 import { GoogleConsentApi } from "@delulu/contracts/google-advertising";
 import {
   acceptGoogleAdsCode,
+  approveGoogleSpend,
   cancelGoogleAds,
   completeGoogleAds,
   createPausedSearch,
@@ -14,6 +15,8 @@ import {
   previewGoogleSearch,
   readLinkedGoogleAds,
   reconcileSearch,
+  reviewGoogleSpend,
+  revokeGoogleSpend,
   searchHistory,
   searchStatus,
   startGoogleAds,
@@ -37,6 +40,31 @@ export const GoogleConsentHandlers = HttpApiBuilder.group(
             yield* session(params),
             payload
           ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "reviewGoogleSpend",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* reviewGoogleSpend(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
+      .handle(
+        "approveGoogleSpend",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* approveGoogleSpend(
+            yield* session(params),
+            payload
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "revokeGoogleSpend",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* revokeGoogleSpend(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
         })
       )
       .handle(

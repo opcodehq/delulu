@@ -121,13 +121,14 @@ const targets = Schema.Array(positiveInt64).check(
   Schema.isMaxLength(100),
   Schema.makeFilter((ids) => new Set(ids).size === ids.length)
 );
+const currencyCode = Schema.String.check(Schema.isPattern(/^[A-Z]{3}$/));
 export const GoogleSearchDraft = Schema.Struct({
   ...selection,
   name: Schema.NonEmptyString.check(
     Schema.isMaxLength(128),
     Schema.makeFilter((value) => value.trim() === value)
   ),
-  currency: Schema.String.check(Schema.isPattern(/^[A-Z]{3}$/)),
+  currency: currencyCode,
   totalBudgetMicros: positiveInt64,
   start: AdvertisingDay,
   end: AdvertisingDay,
@@ -183,8 +184,59 @@ export const GoogleSearchPreview = Schema.Struct({
   network: Schema.Literal("GOOGLE_SEARCH"),
   validationOnly: Schema.Literal(true),
 });
+const approvalKey = { ...GoogleCampaignKey.fields, approvalId: uuid };
+const spendTerms = {
+  ...approvalKey,
+  campaignId: id,
+  budgetId: id,
+  currency: currencyCode,
+  totalBudgetMicros: positiveInt64,
+};
+export const ApproveGoogleSpend = Schema.Struct({
+  ...spendTerms,
+  action: Schema.Literal("APPROVE_SPEND"),
+});
+export const RevokeGoogleSpend = Schema.Struct({
+  ...approvalKey,
+  action: Schema.Literal("REVOKE_SPEND"),
+});
+export const GoogleSpendApproval = Schema.Struct({
+  ...spendTerms,
+  status: Schema.Literals(["approved", "expired", "revoked"]),
+  approvedAt: Schema.NonEmptyString,
+  approvedBy: Schema.NonEmptyString,
+  expiresAt: Schema.NonEmptyString,
+  revokedAt: Schema.NullOr(Schema.NonEmptyString),
+  revokedBy: Schema.NullOr(Schema.NonEmptyString),
+});
+export const GoogleSpendReview = Schema.Struct({
+  ...GoogleCampaignKey.fields,
+  campaignId: id,
+  budgetId: id,
+  draft: GoogleSearchDraft,
+  providerName: Schema.NonEmptyString,
+  loginCustomerId: Schema.NullOr(id),
+  testAccount: Schema.Boolean,
+  timeZone: Schema.NonEmptyString,
+  latest: Schema.NullOr(GoogleSpendApproval),
+});
 const group = HttpApiGroup.make("googleAds")
   .add(
+    HttpApiEndpoint.post(
+      "reviewGoogleSpend",
+      "/campaigns/search/spend/review",
+      { ...common, payload: GoogleCampaignKey, success: GoogleSpendReview }
+    ),
+    HttpApiEndpoint.post(
+      "approveGoogleSpend",
+      "/campaigns/search/spend/approve",
+      { ...common, payload: ApproveGoogleSpend, success: GoogleSpendApproval }
+    ),
+    HttpApiEndpoint.post(
+      "revokeGoogleSpend",
+      "/campaigns/search/spend/revoke",
+      { ...common, payload: RevokeGoogleSpend, success: GoogleSpendApproval }
+    ),
     HttpApiEndpoint.post(
       "createPausedSearch",
       "/campaigns/search/create-paused",

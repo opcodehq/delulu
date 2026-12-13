@@ -23,6 +23,11 @@ export {
   listGoogleAdsRoots,
 } from "./google-ads-selection";
 export {
+  approveGoogleSpend,
+  reviewGoogleSpend,
+  revokeGoogleSpend,
+} from "./google-ads-spend";
+export {
   installGoogleAdsApp,
   retireGoogleAdsCredentials,
 } from "./google-ads-store";

@@ -289,3 +289,11 @@ The private browser fixture accepts decimal currency amounts with up to six frac
 The schema remains a proposal and the routes stay outside the production API. Verification used simulated replies and disposable PostgreSQL. All 260 service, 184 API, 224 app and 33 client unit tests passed, along with 248 service and 97 HTTP integration tests. The local Next production build passed using example self-host settings with workerd loopback warnings. Google test-account verification, ad groups, ads, spend approval, activation and pause remain open.
 
 The preview browser run passed 256 cases with eight existing skips. An expanded recovery case caught a null first-page cursor. After omitting absent cursors, all 14 Google Ads cases passed on desktop and dark mobile fixtures. The test drops the create response, reloads, looks up the submission and verifies a single creation request across reconciliation.
+
+### Google Search spend decisions · private verification
+
+Use `campaigns/search/spend/review` to read the saved paused campaign and its latest decision. This is a local snapshot. The separate `spend/approve` request requires a signed-in owner or admin, an approval UUID, the exact grant, customer, campaign, budget and revision, the currency and total in millionths, and the explicit `APPROVE_SPEND` action. The service checks the current Google account and reads back the paused campaign and targeting before recording approval. The campaign must still have a future start in the account time zone.
+
+The proposed approval window is 15 minutes. Reusing an ID returns its recorded decision without extending the window. A second approval needs a new ID and the prior decision must have expired or been revoked. The `spend/revoke` operation addresses one approval and records the revoking operator and time. These endpoints cannot activate a campaign or pause one already running. Approval controls in the browser, activation, pause and recovery of status changes remain open.
+
+The private HTTP fixture checks mismatched budgets and currency, changed provider data, access denial, concurrent submissions, expiration and replay after revocation. The tests use disposable PostgreSQL and simulated Google responses. The schema remains outside the migration registry and these endpoints remain outside the production router.

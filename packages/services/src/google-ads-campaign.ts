@@ -36,7 +36,7 @@ export const searchCampaignPlan = Effect.fnUntraced(function* (
   return yield* buildSearchPlan(draft, account, binding);
 });
 
-const checkStart = Effect.fnUntraced(function* (
+export const checkStart = Effect.fnUntraced(function* (
   draft: typeof GoogleSearchDraft.Type,
   account: Account
 ) {

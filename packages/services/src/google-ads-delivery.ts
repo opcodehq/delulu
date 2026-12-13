@@ -21,6 +21,7 @@ import {
   credentialsFor,
   loadAccount,
   recheckAccount,
+  type SavedAccount,
 } from "./google-ads-grants";
 import { confirmPausedSearch } from "./google-ads-reconciliation";
 import { grantBinding } from "./google-ads-store";
@@ -68,18 +69,19 @@ interface RecordRow {
 }
 const effectivePhase = (sql: SqlClient.SqlClient) =>
   sql`CASE WHEN phase='creating' AND requested_at<=clock_timestamp()-interval '60 seconds' THEN 'uncertain' ELSE phase END AS phase`;
-const loadDelivery = Effect.fnUntraced(function* (
+export const loadDelivery = Effect.fnUntraced(function* (
   input: AdvertisingSession,
-  key: Key
+  key: Key,
+  lock = false
 ) {
-  const account = yield* loadAccount(input, key);
+  const account = yield* loadAccount(input, key, lock);
   const sql = yield* SqlClient.SqlClient;
   const [record] =
     yield* sql<RecordRow>`SELECT draft, campaign_id,budget_id,confirmed_at,
    previewed_by=${input.auth.userId} AND validated_at>clock_timestamp()-interval '15 minutes' AS fresh,
    ${effectivePhase(sql)}
    FROM google_ad_campaigns WHERE workspace_id=${input.workspaceId} AND grant_id=${key.grantId}
-   AND customer_id=${key.customerId} AND revision=${key.revision}`;
+   AND customer_id=${key.customerId} AND revision=${key.revision} ${lock ? sql`FOR UPDATE` : sql``}`;
   if (!record) {
     return yield* googleAdsFailure("denied");
   }
@@ -112,20 +114,14 @@ export const searchStatus = Effect.fnUntraced(function* (
   return state(key, (yield* loadDelivery(input, key)).record);
 });
 
-const deliver = Effect.fnUntraced(function* (
-  input: AdvertisingSession,
+export const savedSearchPlan = Effect.fnUntraced(function* (
   key: Key,
-  recover: boolean
+  account: SavedAccount,
+  raw: unknown,
+  allowPast: boolean
 ) {
-  const { account, record } = yield* loadDelivery(input, key);
-  if (record.phase !== (recover ? "uncertain" : "previewed")) {
-    return state(key, record);
-  }
-  if (!(recover || record.fresh)) {
-    return yield* googleAdsFailure("conflict");
-  }
-  const draft = yield* parseSearchDraft(record.draft);
-  const plan = yield* (recover ? buildSearchPlan : searchCampaignPlan)(
+  const draft = yield* parseSearchDraft(raw);
+  const plan = yield* (allowPast ? buildSearchPlan : searchCampaignPlan)(
     draft,
     account,
     grantBinding(account)
@@ -138,6 +134,22 @@ const deliver = Effect.fnUntraced(function* (
   ) {
     return yield* googleAdsFailure("conflict");
   }
+  return plan;
+});
+const deliver = Effect.fnUntraced(function* (
+  input: AdvertisingSession,
+  key: Key,
+  recover: boolean
+) {
+  const { account, record } = yield* loadDelivery(input, key);
+  if (record.phase !== (recover ? "uncertain" : "previewed")) {
+    return state(key, record);
+  }
+  if (!(recover || record.fresh)) {
+    return yield* googleAdsFailure("conflict");
+  }
+  const plan = yield* savedSearchPlan(key, account, record.draft, recover);
+  const { draft } = plan.preview;
   const credentials = yield* credentialsFor(input, account);
   const verified = yield* verifyGoogleAdsCustomer(credentials, account);
   yield* recheckAccount(input, account, verified);

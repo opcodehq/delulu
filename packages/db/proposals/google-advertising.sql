@@ -79,3 +79,28 @@ CREATE TABLE google_ad_campaigns (
 CREATE INDEX google_ad_campaign_history ON google_ad_campaigns
   (workspace_id, grant_id, customer_id, requested_at DESC, revision DESC)
   WHERE requested_at IS NOT NULL;
+
+-- Keep each decision for audit. Retrying a request never extends its expiry
+-- or restores a revoked approval, even after another decision is made.
+CREATE TABLE google_ad_spend_approvals (
+  workspace_id text NOT NULL,
+  revision text NOT NULL,
+  approval_id uuid NOT NULL,
+  grant_id uuid NOT NULL,
+  customer_id text NOT NULL,
+  campaign_id text NOT NULL,
+  budget_id text NOT NULL,
+  currency text NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+  total_budget_micros bigint NOT NULL CHECK (total_budget_micros > 0),
+  approved_by text NOT NULL,
+  approved_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+  expires_at timestamptz NOT NULL DEFAULT statement_timestamp() + interval '15 minutes',
+  revoked_by text,
+  revoked_at timestamptz,
+  PRIMARY KEY (workspace_id,approval_id),
+  FOREIGN KEY (workspace_id,revision) REFERENCES google_ad_campaigns(workspace_id,revision) ON DELETE CASCADE,
+  CHECK (expires_at > approved_at),
+  CHECK ((revoked_by IS NULL) = (revoked_at IS NULL))
+);
+CREATE INDEX google_ad_approval_history ON google_ad_spend_approvals
+  (workspace_id, revision, approved_at DESC, approval_id DESC);
