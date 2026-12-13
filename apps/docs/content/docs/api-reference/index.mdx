@@ -47,6 +47,14 @@ Use `accounts:read` to list active destinations with `GET /v1/workspaces/{worksp
 
 The JavaScript and TypeScript SDKs expose `listWorkspaceAccounts(client, { workspaceId })`. Python exposes `list_workspace_accounts(client, workspace_id=workspace_id)`. Both read all pages and reject repeated IDs, changed totals, unexpected offsets and stalled pages. A workspace can change between pages. Use the selected account’s `id` as the publishing target’s `connectionId` and recheck it if access changes.
 
+## Check a scheduled delivery
+
+Save the post’s `id`, `selectedRevisionId` and each selected target’s `id` when scheduling. With `posts:read`, call `GET /v1/workspaces/{workspaceId}/posts/{id}` and verify the workspace, post, revision and target before using `platformPostId`. A newer draft can differ from the selected revision.
+
+Use `getDeliveryTarget(client, { workspaceId, postId, revisionId, targetId })` in JavaScript or TypeScript. In Python use `get_delivery_target(client, workspace_id=workspace_id, post_id=post_id, revision_id=revision_id, target_id=target_id)`. These helpers read the target without calling analytics.
+
+With both `posts:read` and `stats:read`, use `deliveryReport` or `delivery_report` with the same arguments. A published target can have no matching provider metrics. If reporting fails, check the target before retrying any write.
+
 ## Connection insights
 
 Use a credential with `stats:read` in the connection's workspace.

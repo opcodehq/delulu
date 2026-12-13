@@ -1592,6 +1592,7 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
         "reviews:write",
         "posts:read",
       ]);
+      const observer = await issue("viewer", ["posts:read"]);
       const reader = await issue("viewer", ["posts:read", "stats:read"]);
       const client = installedPostClient(
         get,
@@ -1659,6 +1660,14 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
       expect(calls).toBe(1);
       const provider = threadsInsightsFixture(profile, remoteId);
       try {
+        expect(
+          JSON.parse(await client(observer, "target", submission))
+        ).toEqual({
+          status: "published",
+          targetId,
+          remoteId,
+        });
+        expect(provider).not.toHaveBeenCalled();
         expect(JSON.parse(await client(reader, "receipt", submission))).toEqual(
           {
             status: "published",

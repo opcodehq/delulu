@@ -134,13 +134,6 @@ assert.equal(calls,1);
 			path.join(root, "test/reviewed-post.mjs"),
 			path.join(outside, "reviewed-post.mjs"),
 		);
-		await copyFile(
-			path.join(
-				outside,
-				"node_modules/@delulu/sdk/examples/delivery-report.mjs",
-			),
-			path.join(outside, "delivery-report.mjs"),
-		);
 		const report = path.join(outside, "results.json");
 		const api = spawnSync(
 			"pnpm",

@@ -709,3 +709,9 @@ The account API reads the rows and total in a single PostgreSQL statement per pa
 Both installed SDKs now select the only Threads account after 100 other accounts before uploading media, submitting for review, approving, executing twice with a single simulated publish and matching analytics. The JavaScript package generates its traversal from the same source as the app, CLI and MCP. Both helpers keep an optional authorization filter across requests and fail on inconsistent pages. Account changes between requests that preserve the count can still escape detection.
 
 Local evidence under `.context/page-sdk-*` includes 42 JavaScript SDK tests, 18 installed Python tests, both external consumer flows on disposable PostgreSQL, 119 Python-enabled API integration tests including that flow, 381 client, CLI, MCP and API unit tests and links across 45 docs pages. The packages were installed locally without a registry release or live provider access.
+
+### Delivery checks with posts:read · 2026-12-14
+
+The public SDKs expose `getDeliveryTarget` and `get_delivery_target` to read a selected target without analytics access. Both verify the workspace, post, revision and target. JavaScript and TypeScript consumers can now import `deliveryReport` directly. Both SDKs keep the receipt and omit metrics when multiple ranked entries match.
+
+External JavaScript and Python consumers used a viewer key with only `posts:read` after a simulated publish. They read the published target, got HTTP 403 on the insights request and made zero provider calls before a separate reporting key obtained the match. Local evidence under `.context/target-sdk-*` includes 45 JavaScript and 20 Python SDK tests, 204 API unit tests, 119 database integration tests with the installed Python wheel, the installed JavaScript flow and links across 45 pages. No provider access or package release was needed.

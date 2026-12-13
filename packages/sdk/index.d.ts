@@ -88,3 +88,30 @@ export declare function uploadMedia(
 		readonly onReserved?: (mediaId: string) => void | Promise<void>;
 	},
 ): Promise<Operations["media.complete"]["output"][number]>;
+
+export interface DeliverySelection extends RequestOptions {
+	readonly workspaceId: string;
+	readonly postId: string;
+	readonly revisionId: string;
+	readonly targetId: string;
+}
+export type DeliveryTarget =
+	Operations["posts.get"]["output"]["targets"][number];
+type Insights = Operations["analytics.insights"]["output"];
+export interface DeliveryReport {
+	readonly target: DeliveryTarget;
+	readonly metrics: Insights["topPosts"][number] | null;
+	readonly reporting:
+		| (Insights["reporting"] & Pick<Insights, "cachedAt" | "stale">)
+		| null;
+}
+/** Check the selected delivery using posts:read alone. */
+export declare function getDeliveryTarget(
+	client: DeluluClient,
+	selection: DeliverySelection,
+): Promise<DeliveryTarget>;
+/** Include matching metrics from seven-day insights with stats:read. */
+export declare function deliveryReport(
+	client: DeluluClient,
+	selection: DeliverySelection,
+): Promise<DeliveryReport>;

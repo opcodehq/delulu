@@ -1,5 +1,7 @@
 import {
 	createClient,
+	deliveryReport,
+	getDeliveryTarget,
 	listWorkspaceAccounts,
 	type Operations,
 	operations,
@@ -10,6 +12,26 @@ const client = createClient({
 	baseUrl: "https://example.test",
 	token: () => "key",
 });
+const selection = {
+	workspaceId: "ws",
+	postId: "p",
+	revisionId: "rev",
+	targetId: "t",
+	signal: new AbortController().signal,
+};
+export const target: Promise<
+	Operations["posts.get"]["output"]["targets"][number]
+> = getDeliveryTarget(client, selection);
+export const report = deliveryReport(client, selection).then(
+	({ metrics, reporting }) => ({
+		post: metrics?.receipt?.postId,
+		stale: reporting?.stale,
+		platform: reporting?.platform,
+	}),
+);
+// @ts-expect-error A target alone cannot select an approved revision.
+getDeliveryTarget(client, { workspaceId: "ws", postId: "p", targetId: "t" });
+
 export const accounts: Promise<
 	Operations["connections.list"]["output"]["data"]
 > = listWorkspaceAccounts(client, {

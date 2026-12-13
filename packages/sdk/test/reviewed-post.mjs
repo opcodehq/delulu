@@ -6,11 +6,11 @@ import {
 	createClient,
 	DeluluApiError,
 	DeluluProtocolError,
+	deliveryReport,
+	getDeliveryTarget,
 	listWorkspaceAccounts,
 	uploadMedia,
 } from "@delulu/sdk";
-
-import { deliveryReport } from "./delivery-report.mjs";
 
 const { ORIGIN: baseUrl, KEY: token, WORKSPACE: workspaceId } = process.env;
 assert.equal(new URL(baseUrl).hostname, "127.0.0.1");
@@ -206,7 +206,24 @@ async function receipt({ postId, revisionId, targetId, connectionId }) {
 	return { postId, status: post.status, remoteId: media.id };
 }
 
-const actions = { recover: () => upload(true), submit, approve, receipt };
+async function target({ postId, revisionId, targetId }) {
+	const ids = { workspaceId, postId, revisionId, targetId };
+	const result = await getDeliveryTarget(client, ids);
+	await assert.rejects(deliveryReport(client, ids), status(403));
+	return {
+		status: result.status,
+		targetId: result.id,
+		remoteId: result.platformPostId,
+	};
+}
+
+const actions = {
+	recover: () => upload(true),
+	submit,
+	approve,
+	target,
+	receipt,
+};
 const result = await actions[process.argv[2]](
 	process.env.SUBMISSION && JSON.parse(process.env.SUBMISSION),
 );

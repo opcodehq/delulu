@@ -257,3 +257,8 @@ export function listWorkspaceAccounts(
 		return page;
 	});
 }
+
+export {
+	deliveryReport,
+	getDeliveryTarget,
+} from "./examples/delivery-report.mjs";

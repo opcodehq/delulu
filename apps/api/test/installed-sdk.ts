@@ -106,7 +106,7 @@ export function installedPostClient(
   const python = language === "Python";
   return (
     token: string,
-    action: "recover" | "submit" | "approve" | "receipt",
+    action: "recover" | "submit" | "approve" | "target" | "receipt",
     submission?: string
   ) => {
     const media =

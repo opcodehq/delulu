@@ -72,28 +72,35 @@ After an interruption, use `client.media_get(workspace_id=workspace_id, id=media
 
 ## Follow a scheduled delivery
 
-Save the post ID, selected revision ID and target ID from the scheduling response. Read the delivery with a client that has `posts:read` and `stats:read` for the workspace.
+Save the post ID, selected revision ID and target ID from the scheduling response. Use `get_delivery_target` with `posts:read` to check delivery in one request. Use `delivery_report` with both `posts:read` and `stats:read` to include matching analytics.
 
 ```python
 import os
-from delulu_sdk import Client, delivery_report
+from delulu_sdk import Client, delivery_report, get_delivery_target
 
 client = Client(os.environ["DELULU_API_URL"], token=os.environ["DELULU_TOKEN"])
-result = delivery_report(
-    client,
+selection = dict(
     workspace_id=os.environ["DELULU_WORKSPACE_ID"],
     post_id=os.environ["DELULU_POST_ID"],
     revision_id=os.environ["DELULU_REVISION_ID"],
     target_id=os.environ["DELULU_TARGET_ID"],
 )
-print(result.target["status"], result.target["platformPostId"])
+target = get_delivery_target(client, **selection)
+print(target["status"], target["platformPostId"])
+
+```
+
+For a credential with both scopes, read the target and metrics together using the same selection.
+
+```python
+result = delivery_report(client, **selection)
 if result.reporting is not None:
     print("Cached at", result.reporting["cachedAt"], "Stale", result.reporting["stale"])
 if result.metrics is not None:
     print("Engagements", result.metrics["engagements"])
 ```
 
-The helper raises `ValueError` if the selected revision or target changed. It requests seven-day insights only for a published target with a provider ID. It does not poll. A missing match in the provider ranking yields `metrics=None`. An individual count can be zero or unavailable. An insights request can fail after successful publication. Use `client.posts_get` to check the receipt before considering another write.
+Both helpers raise `ValueError` for a different workspace, post, selected revision or target. The report requests seven-day insights only for a published target with a provider ID. It does not poll. A missing or ambiguous match in the provider ranking yields `metrics=None`. An individual count can be zero or unavailable. An insights request can fail after successful publication. Use `get_delivery_target` to check the receipt before considering another write.
 
 ## Development
 
