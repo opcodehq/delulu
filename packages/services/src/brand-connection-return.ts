@@ -2,7 +2,7 @@ import { ConflictError } from "@delulu/contracts";
 import { roleScopeCeiling, type WorkspaceRole } from "@delulu/core";
 import { Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
-import { resolveDomain } from "./brand-domains";
+import { resolveDomainPage } from "./brand-domains";
 import { domainRegistry, domainSnapshot } from "./brand-registry";
 import { sha256Hex } from "./crypto";
 
@@ -41,7 +41,7 @@ export function brandConnectionReturns(
     }
     const host = hosts[workspaceId]!;
     const registry = yield* domainRegistry(settings.bindings);
-    const binding = yield* resolveDomain(host, registry).pipe(
+    const binding = yield* resolveDomainPage(host, registry).pipe(
       Effect.provideService(SqlClient.SqlClient, sql)
     );
     if (!binding) {
@@ -51,18 +51,15 @@ export function brandConnectionReturns(
       SELECT m.role FROM live_workspace_members m
       JOIN workspaces w ON w.id=m.workspace_id
       JOIN brands b ON b.agency_id=w.agency_id
-      WHERE w.id=${workspaceId} AND m.user_id=${userId} AND b.id=${binding.brandId}
-        AND b.published AND b.revision=${binding.revision}`;
+      WHERE w.id=${workspaceId} AND m.user_id=${userId} AND b.id=${binding.brand.id}
+        AND b.published AND b.revision=${binding.brand.revision}`;
     if (!(member && roleScopeCeiling[member.role].includes("accounts:write"))) {
       return yield* invalid();
     }
     const snapshot = yield* Effect.promise(() =>
-      domainSnapshot(registry, host, binding.claimId, {
-        ...binding,
-        id: binding.brandId,
-      })
+      domainSnapshot(registry, host, binding.claimId, binding.brand)
     );
-    return { host, snapshot };
+    return { host, snapshot, brand: binding.brand };
   }, Effect.mapError(invalid));
   const validate = Effect.fnUntraced(function* (state: {
     workspaceId: string;
@@ -76,7 +73,10 @@ export function brandConnectionReturns(
     if (!route || route.snapshot !== state.brandSnapshot) {
       return yield* invalid();
     }
-    return "https://" + route.host + "/connection/" + route.snapshot;
+    return {
+      brand: route.brand,
+      brandReturn: "https://" + route.host + "/connection/" + route.snapshot,
+    };
   });
   const consume = Effect.fnUntraced(function* (state: string) {
     const hash = yield* Effect.promise(() => sha256Hex(state));

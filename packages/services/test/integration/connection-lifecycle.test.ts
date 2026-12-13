@@ -596,7 +596,8 @@ it("binds encrypted Facebook Page choices to the verified attempt and connects o
         expect(String(request.mock.calls[3]?.[0])).not.toContain("long-token");
         const selectionId = redirect.searchParams.get("selection")!;
         const input = { selectionId, state };
-        const choices = yield* connections.listFacebookPages(input);
+        const { targets: choices } =
+          yield* connections.listFacebookPages(input);
         expect(choices).toEqual([
           {
             id: "54321",

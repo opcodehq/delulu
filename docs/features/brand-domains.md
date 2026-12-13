@@ -57,7 +57,15 @@ For direct browser connections the API checks the workspace's agency, active mem
 
 The API checks the binding again before exchange, during the account save and before issuing a successful redirect. The Worker then re-resolves the fingerprint at `/connection/<fingerprint>`. This public page offers a link back to the workspace. It carries no authorization code, state, account identity or success assertion. The signed-in app remains authoritative for the result. A brand change after the save may prevent the redirect even if the account was connected. Check the central workspace before reconnecting.
 
-CLI, MCP, delegated credentials, onboarding, transfer prompts, errors and the Facebook, LinkedIn and Google Business destination pickers keep their central paths. Provider matching also covers newly minted central states and destination selection. Keep compatibility with previously signed states lacking a provider until all minting instances have been upgraded for a full state lifetime.
+CLI, MCP, delegated credentials, onboarding, transfer prompts and errors keep their central paths. Provider matching also covers newly minted central states and destination selection. Keep compatibility with previously signed states lacking a provider until all minting instances have been upgraded for a full state lifetime.
+
+## Choosing a destination
+
+Facebook Pages, LinkedIn accounts and Google Business locations stay on the central app while the user chooses a destination. Each encrypted selection belongs to the initiating principal and signed attempt. For a configured browser return, the API verifies the workspace and current binding before listing choices. The picker displays the verified brand. Invalid choices leave the attempt available for another selection.
+
+The API checks the binding during the save and commits a separate selection receipt in the same transaction. Competing branded selections cannot save different accounts. After a successful save, the picker compares the final return address with the one received alongside the choices. It navigates with no referrer and sends no account details to the customer host. If the destination changes, the picker stops and tells the user to check Connected Accounts.
+
+The encrypted selection format has changed. During rollout, let existing ten-minute selections finish before switching readers, or have users restart pending authorization. Older unbound choices cannot establish the signed attempt. Saved connections are unaffected.
 
 ## Routing boundary
 
@@ -65,4 +73,4 @@ The registry permits one verified claim per hostname. Pending claims do not rese
 
 Only call `resolveDomain` with an exact hostname from trusted ingress. A null result must not serve another agency. A binding identifies a published brand and its revision, never workspace access. Pin the claim and brand in any additional callback flow and resolve again before redirecting. The owner status response shows historical evidence. It cannot authorize an incoming request.
 
-Production still needs journal reconciliation, provider provisioning and removal, renewal capacity testing, edge route setup, dashboard and sign-in verification with real sessions, destination-picker returns, live callback verification and authorized DNS and certificate tests. Registry revocation alone does not delete an external hostname or certificate.
+Production still needs journal reconciliation, provider provisioning and removal, renewal capacity testing, edge route setup, dashboard and sign-in verification with real sessions, live destination selection and callback verification and authorized DNS and certificate tests. Registry revocation alone does not delete an external hostname or certificate.

@@ -715,9 +715,13 @@ describe("Business Profile OAuth and location selection", () => {
     const scope = {
       cipher,
       userId: "u:user",
+      state: "signed-state",
       selectionId,
       temporaryStore: memory.store,
     };
+    await expect(
+      listStoredGoogleBusinessLocations({ ...scope, state: "another-attempt" })
+    ).rejects.toThrow("expired");
     const listed = await listStoredGoogleBusinessLocations(scope);
     expect(listed.map((item) => item.id)).toEqual([
       "locations/a",

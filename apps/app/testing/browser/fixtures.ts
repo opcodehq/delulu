@@ -351,6 +351,11 @@ export interface FixtureConfig
   agencies?: AgencyView[];
   workspaceBrands?: Record<string, BrandPresentation | null>;
   publicBrands?: BrandPresentation[];
+  destinationBrand?: {
+    brand: BrandPresentation;
+    brandReturn: string;
+    completion?: string;
+  };
   shareBrands?: Record<string, BrandPresentation | null>;
   /** Simulate another administrator committing before the first brand save. */
   agencyConflict?: boolean;
@@ -960,6 +965,8 @@ export function installFixtures() {
       method === "GET"
     ) {
       body = {
+        brand: config.destinationBrand?.brand,
+        brandReturn: config.destinationBrand?.brandReturn,
         targets: [
           { id: "101", name: "Read only", canPublish: false, canAnalyze: true },
           { id: "102", name: "Cafe", canPublish: true, canAnalyze: false },
@@ -981,7 +988,13 @@ export function installFixtures() {
           status: "created",
           name: "Bakery",
           profileId: "103",
-          returnTarget: "onboarding-connect",
+          ...(config.destinationBrand
+            ? {
+                brandReturn:
+                  config.destinationBrand.completion ??
+                  config.destinationBrand.brandReturn,
+              }
+            : { returnTarget: "onboarding-connect" }),
         };
       } else {
         status = 400;
@@ -996,6 +1009,8 @@ export function installFixtures() {
       method === "GET"
     ) {
       body = {
+        brand: config.destinationBrand?.brand,
+        brandReturn: config.destinationBrand?.brandReturn,
         targets: config.googleBusinessTargets ?? [
           {
             id: "locations/verified",
@@ -1008,6 +1023,8 @@ export function installFixtures() {
       };
     } else if (url.pathname === "/v1/connections/linkedin/targets") {
       body = {
+        brand: config.destinationBrand?.brand,
+        brandReturn: config.destinationBrand?.brandReturn,
         targets: config.linkedInTargets ?? [
           { id: "member", name: "Alex Morgan", type: "member" },
           {

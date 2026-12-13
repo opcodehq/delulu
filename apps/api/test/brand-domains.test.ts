@@ -356,8 +356,7 @@ it("isolates concurrent hosts and rejects links from before a transfer", async (
   ).toBe(503);
 });
 
-it("binds one browser OAuth attempt to the workspace and fresh domain without disclosing the account", async () => {
-  const host = "login.agency.test";
+const browserSetup = (host: string) => {
   const workspace = makeId(WorkspaceId);
   const record = crypto.randomUUID();
   const settings = {
@@ -365,8 +364,12 @@ it("binds one browser OAuth attempt to the workspace and fresh domain without di
       idFromName: (key: string) => key,
       get: () => ({
         fetch: async (request: Request) => {
-          expect(request.url).toBe("https://jobs/prepare");
-          expect(request.method).toBe("POST");
+          if (
+            request.url !== "https://jobs/prepare" ||
+            request.method !== "POST"
+          ) {
+            throw new Error("Unexpected job request");
+          }
           return new Response(null, { status: 204 });
         },
       }),
@@ -381,6 +384,23 @@ it("binds one browser OAuth attempt to the workspace and fresh domain without di
     CONNECTION_STATE_SECRET: "fixture-state-secret",
   };
   const sub = crypto.randomUUID();
+  const setup = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const agency = yield* createAgency("Return Studio", sub);
+    const { user } = yield* (yield* IdentityService).resolve({ sub });
+    yield* sql`INSERT INTO workspaces (id,name,is_personal,billing_owner_user_id,billing_account_id,agency_id)
+      SELECT ${workspace},'Customer',false,NULL,id,${agency} FROM billing_accounts WHERE agency_id=${agency}`;
+    yield* sql`INSERT INTO workspace_members (id,workspace_id,user_id,role) VALUES (${makeId(MemberId)},${workspace},${user.id},'editor')`;
+    yield* bind(host, agency, record);
+    const connections = yield* ConnectionsService;
+    return { connections, sql, user };
+  });
+  return { workspace, settings, setup };
+};
+
+it("binds one browser OAuth attempt to the workspace and fresh domain without disclosing the account", async () => {
+  const host = "login.agency.test";
+  const { workspace, settings, setup } = browserSetup(host);
   const profile = String(Date.now());
   const send = vi
     .spyOn(globalThis, "fetch")
@@ -395,14 +415,7 @@ it("binds one browser OAuth attempt to the workspace and fresh domain without di
     });
   await Effect.runPromise(
     Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const agency = yield* createAgency("Return Studio", sub);
-      const { user } = yield* (yield* IdentityService).resolve({ sub });
-      yield* sql`INSERT INTO workspaces (id,name,is_personal,billing_owner_user_id,billing_account_id,agency_id)
-      SELECT ${workspace},'Customer',false,NULL,id,${agency} FROM billing_accounts WHERE agency_id=${agency}`;
-      yield* sql`INSERT INTO workspace_members (id,workspace_id,user_id,role) VALUES (${makeId(MemberId)},${workspace},${user.id},'editor')`;
-      yield* bind(host, agency, record);
-      const connections = yield* ConnectionsService;
+      const { connections, sql, user } = yield* setup;
       const mint = Effect.fnUntraced(function* (
         client?: "cli" | "mcp",
         target?: "onboarding-connect"
@@ -487,6 +500,98 @@ it("binds one browser OAuth attempt to the workspace and fresh domain without di
       expect(send).toHaveBeenCalledTimes(6);
       expect((yield* Effect.result(complete(revoked)))._tag).toBe("Failure");
       expect(send).toHaveBeenCalledTimes(6);
+    }).pipe(Effect.provide(advertisingBase(pg, subjects, settings)))
+  );
+});
+
+it("brands destination choices, permits one valid save and rejects revoked selections", async () => {
+  const host = "pick.agency.test";
+  const { workspace, settings, setup } = browserSetup(host);
+  const send = vi
+    .spyOn(globalThis, "fetch")
+    .mockRejectedValue(new Error("unexpected request"));
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const { connections, sql, user } = yield* setup;
+      const start = Effect.fnUntraced(function* () {
+        send
+          .mockResolvedValueOnce(Response.json({ access_token: "short" }))
+          .mockResolvedValueOnce(Response.json({ access_token: "long" }))
+          .mockResolvedValueOnce(
+            Response.json({
+              data: [
+                {
+                  id: "101",
+                  name: "Bakery",
+                  tasks: ["CREATE_CONTENT"],
+                  access_token: "secret-token",
+                },
+                {
+                  id: "102",
+                  name: "Cafe",
+                  tasks: ["CREATE_CONTENT"],
+                  access_token: "another-token",
+                },
+              ],
+            })
+          );
+        const grant = yield* connections.mint(workspace, "FACEBOOK", {
+          userId: user.id,
+          credential: "session",
+          scopes: "full",
+        });
+        const state = new URL(grant.url).searchParams.get("state")!;
+        expect(state.startsWith("v3.")).toBe(true);
+        const { response } = yield* connections.handleCallback({
+          state,
+          platform: "facebook",
+          code: "fixture",
+          error: null,
+          errorReason: null,
+        });
+        const picker = new URL(response.headers.get("location")!);
+        expect(picker.pathname).toBe("/facebook-page-select");
+        return { state, selectionId: picker.searchParams.get("selection")! };
+      });
+      const first = yield* start();
+      const second = yield* start();
+      const choices = yield* connections.listFacebookPages(first);
+      expect(choices.brand?.displayName).toBe("Return Studio");
+      expect(choices.targets).toHaveLength(2);
+      expect(JSON.stringify(choices)).not.toContain("secret-token");
+      expect(
+        (yield* Effect.result(
+          connections.listFacebookPages({ ...first, state: second.state })
+        ))._tag
+      ).toBe("Failure");
+      const save = (targetId: string) =>
+        connections
+          .completeFacebookPage({ ...first, targetId })
+          .pipe(Effect.result);
+      expect((yield* save("unknown"))._tag).toBe("Failure");
+      const saved = yield* Effect.all([save("101"), save("102")], {
+        concurrency: 2,
+      });
+      expect(saved.map((item) => item._tag).sort()).toEqual([
+        "Failure",
+        "Success",
+      ]);
+      const result = saved.find((item) => item._tag === "Success")!.success;
+      expect(result.brandReturn).toBe(choices.brandReturn);
+      expect(result.brandReturn).toBeDefined();
+      expect(new URL(result.brandReturn!).hostname).toBe(host);
+      yield* sql`UPDATE brand_domain_claims SET revoked_at=now(),verified_until=NULL WHERE hostname=${host}`;
+      expect(
+        (yield* Effect.result(connections.listFacebookPages(second)))._tag
+      ).toBe("Failure");
+      expect(
+        (yield* Effect.result(
+          connections.completeFacebookPage({ ...second, targetId: "102" })
+        ))._tag
+      ).toBe("Failure");
+      expect(
+        yield* sql`SELECT id FROM connections WHERE workspace_id=${workspace}`
+      ).toHaveLength(1);
     }).pipe(Effect.provide(advertisingBase(pg, subjects, settings)))
   );
 });

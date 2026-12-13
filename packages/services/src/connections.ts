@@ -47,6 +47,7 @@ import {
   TokenCipher,
   type WorkspaceId,
 } from "@delulu/core";
+import type { BrandPresentation } from "@delulu/core/domain/brand";
 import { makePostgresConnectionStore } from "@delulu/db";
 import { Context, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
@@ -434,7 +435,13 @@ interface DestinationSelectionInput {
   readonly targetId: string;
 }
 
+interface DestinationChoices<T> {
+  readonly targets: readonly T[];
+  readonly brand?: BrandPresentation;
+  readonly brandReturn?: string;
+}
 type DestinationSelectionResult = ConnectionUpsertResult & {
+  readonly brandReturn?: string;
   readonly name: string;
   readonly profileId: string;
   readonly client?: ConnectionClient;
@@ -575,21 +582,24 @@ export class ConnectionsService extends Context.Service<
     readonly listFacebookPages: (input: {
       state: string;
       selectionId: string;
-    }) => Effect.Effect<readonly FacebookPageChoice[], ConflictError>;
+    }) => Effect.Effect<DestinationChoices<FacebookPageChoice>, ConflictError>;
     readonly completeFacebookPage: (
       input: DestinationSelectionInput
     ) => Effect.Effect<DestinationSelectionResult, ConflictError>;
     readonly listLinkedInTargets: (input: {
       readonly state: string;
       readonly selectionId: string;
-    }) => Effect.Effect<readonly LinkedInTarget[], ConflictError>;
+    }) => Effect.Effect<DestinationChoices<LinkedInTarget>, ConflictError>;
     readonly completeLinkedIn: (
       input: DestinationSelectionInput
     ) => Effect.Effect<DestinationSelectionResult, ConflictError>;
     readonly listGoogleBusinessLocations: (input: {
       readonly state: string;
       readonly selectionId: string;
-    }) => Effect.Effect<readonly GoogleBusinessLocation[], ConflictError>;
+    }) => Effect.Effect<
+      DestinationChoices<GoogleBusinessLocation>,
+      ConflictError
+    >;
     readonly completeGoogleBusiness: (
       input: DestinationSelectionInput
     ) => Effect.Effect<DestinationSelectionResult, ConflictError>;
@@ -941,10 +951,7 @@ export class ConnectionsService extends Context.Service<
           returnTarget !== "onboarding-connect" &&
           auth.credential === "session" &&
           auth.scopes === "full" &&
-          auth.boundWorkspaceId === undefined &&
-          !["FACEBOOK", "GOOGLE_BUSINESS", "LINKEDIN"].includes(
-            platform.toUpperCase()
-          )
+          auth.boundWorkspaceId === undefined
             ? yield* returns.current(workspaceId, auth.userId)
             : undefined;
         const state = yield* states.mint(
@@ -987,7 +994,8 @@ export class ConnectionsService extends Context.Service<
           input: ConnectionUpsertInput,
           principal?: string,
           subscribeInstagram = false,
-          brandState?: VerifiedConnectionState
+          brandState?: VerifiedConnectionState,
+          selectionState?: string
         ) {
           const access = yield* cipher.encrypt(input.accessToken).pipe(
             Effect.mapError(
@@ -1020,6 +1028,10 @@ export class ConnectionsService extends Context.Service<
                 const account = yield* quota.lock(workspaceId);
                 if (brandState) {
                   yield* returns.validate(brandState);
+                  if (selectionState) {
+                    // The receipt commits with the credentials. Failed writes remain retryable.
+                    yield* returns.consume("selection:" + selectionState);
+                  }
                 }
                 if (account.kind === "agency") {
                   yield* quota.requireActive(workspaceId);
@@ -1285,7 +1297,7 @@ export class ConnectionsService extends Context.Service<
                 response: new Response(null, {
                   status: 303,
                   headers: {
-                    location: destination,
+                    location: destination.brandReturn,
                     "cache-control": "no-store",
                     "referrer-policy": "no-referrer",
                   },
@@ -1452,6 +1464,12 @@ export class ConnectionsService extends Context.Service<
           pageName: string;
         }) {
           const verified = yield* verifyFor(input.state, "FACEBOOK");
+          if (verified.brandSnapshot) {
+            return yield* new ConflictError({
+              resource: "connection",
+              message: "Use the Facebook Page selection",
+            });
+          }
           return yield* Effect.tryPromise({
             try: () =>
               connectFacebookPage({
@@ -1497,7 +1515,10 @@ export class ConnectionsService extends Context.Service<
         list: Effect.fn(`ConnectionsService.list${options.name}`)(
           function* (input: { state: string; selectionId: string }) {
             const verified = yield* verifyFor(input.state, options.platform);
-            return yield* Effect.tryPromise({
+            const route = verified.brandSnapshot
+              ? yield* returns.validate(verified)
+              : undefined;
+            const targets = yield* Effect.tryPromise({
               try: () =>
                 options.list({
                   cipher,
@@ -1512,11 +1533,15 @@ export class ConnectionsService extends Context.Service<
                   resource: "connection",
                 }),
             });
+            return { targets, ...route };
           }
         ),
         complete: Effect.fn(`ConnectionsService.complete${options.name}`)(
           function* (input: DestinationSelectionInput) {
             const verified = yield* verifyFor(input.state, options.platform);
+            if (verified.brandSnapshot) {
+              yield* returns.validate(verified);
+            }
             const attempt = yield* authorizationId(
               verified.client,
               input.state
@@ -1535,7 +1560,10 @@ export class ConnectionsService extends Context.Service<
                       upsertFromOAuth(
                         verified.workspaceId as WorkspaceId,
                         withAttempt(value, attempt),
-                        verified.principal
+                        verified.principal,
+                        false,
+                        verified.brandSnapshot ? verified : undefined,
+                        input.state
                       )
                     ),
                 }),
@@ -1545,8 +1573,13 @@ export class ConnectionsService extends Context.Service<
                   resource: "connection",
                 }),
             });
+            const route =
+              verified.brandSnapshot && result.status !== "transfer_required"
+                ? yield* returns.validate(verified)
+                : undefined;
             return {
               ...result,
+              ...(route ? { brandReturn: route.brandReturn } : {}),
               client: verified.client,
               returnTarget: verified.returnTarget,
             };

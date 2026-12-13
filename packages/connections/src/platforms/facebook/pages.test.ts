@@ -44,17 +44,15 @@ it("keeps Page tokens encrypted and retries interrupted persistence without acce
   };
   const selectionId = await storeFacebookPages({
     ...scope,
-    targets: {
-      state: "signed",
-      pages: [
-        {
-          id: "123",
-          name: "Bakery",
-          access_token: "private-token",
-          tasks: ["CREATE_CONTENT"],
-        },
-      ],
-    },
+    state: "signed",
+    targets: [
+      {
+        id: "123",
+        name: "Bakery",
+        access_token: "private-token",
+        tasks: ["CREATE_CONTENT"],
+      },
+    ],
   });
   expect([...cache.values()].join("")).not.toContain("private-token");
   const input = { ...scope, selectionId, state: "signed" };
