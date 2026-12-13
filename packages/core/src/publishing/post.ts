@@ -15,8 +15,10 @@ import type { LinkCard } from "./link-card";
 import {
   type LinkedInPoll,
   linkedInCardIssue,
+  linkedInContentIssue,
   linkedInPollDurations,
   linkedInPollIssue,
+  linkedInPostUrn,
 } from "./linkedin";
 import { pinterestSettingsSchema } from "./pinterest";
 import {
@@ -418,8 +420,9 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
         disableResharing: z.boolean().optional(),
         card: linkedInCardSchema.optional(),
         poll: linkedInPollSchema.optional(),
+        reshareOf: z.string().regex(linkedInPostUrn).optional(),
       })
-      .refine((values) => !(values.poll && values.card)),
+      .refine((values) => !linkedInContentIssue(values)),
   }),
   z.object({
     socialProviderId: z.string(),
@@ -500,6 +503,7 @@ export interface LinkedInSettings {
   disableResharing?: boolean;
   card?: LinkCard;
   poll?: LinkedInPoll;
+  reshareOf?: string;
 }
 
 export interface ThreadsSettings {

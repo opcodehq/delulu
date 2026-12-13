@@ -121,7 +121,7 @@ describe("immutable social revisions", () => {
             card: { uri: "https://example.test/story", title: "News" },
           },
         } as const;
-        const create = (asPoll = false) =>
+        const create = (format: "poll" | "reshare" | "card" = "card") =>
           posts.create({
             ...setup,
             value: {
@@ -129,19 +129,28 @@ describe("immutable social revisions", () => {
               targets: [
                 {
                   ...setup.value.targets[0]!,
-                  settings: asPoll
-                    ? {
-                        platform: "LINKEDIN",
-                        values: {
-                          visibility: "PUBLIC",
-                          poll: {
-                            question: "Which day?",
-                            options: ["Monday", "Tuesday"],
-                            duration: "THREE_DAYS",
+                  settings:
+                    format === "reshare"
+                      ? {
+                          platform: "LINKEDIN",
+                          values: {
+                            visibility: "PUBLIC",
+                            reshareOf: "urn:li:share:42",
                           },
-                        },
-                      }
-                    : settings,
+                        }
+                      : format === "poll"
+                        ? {
+                            platform: "LINKEDIN",
+                            values: {
+                              visibility: "PUBLIC",
+                              poll: {
+                                question: "Which day?",
+                                options: ["Monday", "Tuesday"],
+                                duration: "THREE_DAYS",
+                              },
+                            },
+                          }
+                        : settings,
                 },
               ],
               groups: [
@@ -161,7 +170,13 @@ describe("immutable social revisions", () => {
         });
         expect(prepared.length).toBe(before);
         yield* sql`UPDATE media SET media_type='image',mime_type='image/png',bucket_key='cover.png',url='https://example.test/cover.png' WHERE id=${id}`;
-        expect(yield* create(true).pipe(Effect.result)).toMatchObject({
+        expect(yield* create("reshare").pipe(Effect.result)).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            issues: [{ path: "targets[0].settings.values.reshareOf" }],
+          },
+        });
+        expect(yield* create("poll").pipe(Effect.result)).toMatchObject({
           _tag: "Failure",
           failure: { issues: [{ path: "targets[0].settings.values.poll" }] },
         });

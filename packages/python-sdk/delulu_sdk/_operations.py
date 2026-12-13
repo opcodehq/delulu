@@ -511,6 +511,7 @@ PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5Values = TypedDic
     'visibility': Literal['PUBLIC', 'CONNECTIONS'],
     'disableResharing': NotRequired[bool | None],
     'card': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesCardOption0 | None],
+    'reshareOf': NotRequired[str | None],
     'poll': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5ValuesPollOption0 | None],
 })
 

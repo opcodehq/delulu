@@ -1,8 +1,7 @@
 import {
   isLinkedInPage,
   linkedInAudienceIssue,
-  linkedInCardIssue,
-  linkedInPollIssue,
+  linkedInContentIssue,
 } from "@delulu/core/publishing/linkedin";
 import type { LinkedInSettings } from "@delulu/core/publishing/post";
 import { getValidMediaUrls } from "@delulu/core/publishing/post";
@@ -433,7 +432,7 @@ function buildLinkedInPostData(
   text: string,
   media: LinkedInMediaAsset[],
   contentType: PostContentType,
-  { visibility, disableResharing, card, poll }: LinkedInSettings
+  { visibility, disableResharing, card, poll, reshareOf }: LinkedInSettings
 ) {
   const basePost = {
     author: authorUrn,
@@ -448,6 +447,9 @@ function buildLinkedInPostData(
     isReshareDisabledByAuthor: disableResharing,
   };
 
+  if (reshareOf) {
+    return { ...basePost, reshareContext: { parent: reshareOf } };
+  }
   if (poll) {
     return {
       ...basePost,
@@ -581,6 +583,9 @@ const createAndPublishPost = (
     if (
       response.status !== 201 ||
       !postId ||
+      postId === options.reshareOf ||
+      (response.data?.reshareContext?.parent !== undefined &&
+        response.data.reshareContext.parent !== options.reshareOf) ||
       (response.data?.id !== undefined && response.data.id !== postId) ||
       (response.data?.author !== undefined &&
         response.data.author !== authorUrn)
@@ -644,9 +649,9 @@ const publishContent = (
       );
     }
     const isOrg = isLinkedInPage(profile.profileId, profile.targetType);
-    const issue = linkedInAudienceIssue(visibility, isOrg);
-    if (issue) {
-      return yield* publishRejected(PROVIDER, issue);
+    const audienceIssue = linkedInAudienceIssue(visibility, isOrg);
+    if (audienceIssue) {
+      return yield* publishRejected(PROVIDER, audienceIssue);
     }
     if (
       content.content.length !== 1 ||
@@ -657,16 +662,14 @@ const publishContent = (
         "Expected one post with resolved attachment URLs"
       );
     }
-    const { card, poll } =
+    const { card, poll, reshareOf } =
       settings?.type === "LINKEDIN" ? settings.settings : {};
-    const cardIssue =
-      linkedInPollIssue(
-        poll,
-        Boolean(card),
-        Boolean(firstContent.media?.length)
-      ) ?? linkedInCardIssue(card, firstContent.media);
-    if (cardIssue) {
-      return yield* invalidMedia(PROVIDER, cardIssue);
+    const issue = linkedInContentIssue(
+      { card, poll, reshareOf },
+      firstContent.media
+    );
+    if (issue) {
+      return yield* invalidMedia(PROVIDER, issue.message);
     }
     const check = linkedinRules.validate(firstContent);
     if (!check.valid) {
@@ -805,7 +808,7 @@ const publishContent = (
       firstContent.text,
       mediaAssets,
       profile,
-      { visibility, disableResharing, card, poll }
+      { visibility, disableResharing, card, poll, reshareOf }
     );
 
     return {
@@ -819,6 +822,7 @@ const publishContent = (
         disableResharing,
         ...(card ? { card } : {}),
         ...(poll ? { poll } : {}),
+        ...(reshareOf ? { reshareOf } : {}),
         remoteId: postResponse.id,
       })),
       postId: content.postId,

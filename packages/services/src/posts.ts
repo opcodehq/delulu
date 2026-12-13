@@ -37,9 +37,8 @@ import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
 import {
   isLinkedInPage,
   linkedInAudienceIssue,
-  linkedInCardIssue,
+  linkedInContentIssue,
   linkedInImageLimitIssue,
-  linkedInPollIssue,
 } from "@delulu/core/publishing/linkedin";
 import { PinterestTargetValues } from "@delulu/core/publishing/pinterest";
 import { threadsPreviewIssue } from "@delulu/core/publishing/threads";
@@ -564,7 +563,9 @@ export class PostService extends Context.Service<
           if (
             (submitting || value.submitForReview) &&
             target.settings.platform === "LINKEDIN" &&
-            (target.settings.values.card || target.settings.values.poll)
+            (target.settings.values.card ||
+              target.settings.values.poll ||
+              target.settings.values.reshareOf !== undefined)
           ) {
             const attachments = (segments[0]?.media ?? []).map((ref) => {
               const row = mediaById.get(ref.id);
@@ -573,14 +574,14 @@ export class PostService extends Context.Service<
                 altText: ref.altText ?? row?.altText,
               };
             });
-            const { poll, card } = target.settings.values;
-            const message =
-              linkedInPollIssue(poll, Boolean(card), attachments.length > 0) ??
-              linkedInCardIssue(target.settings.values.card, attachments);
-            if (message) {
+            const issue = linkedInContentIssue(
+              target.settings.values,
+              attachments
+            );
+            if (issue) {
               issues.push({
-                path: `targets[${index}].settings.values.${poll ? "poll" : "card"}`,
-                message,
+                path: "targets[" + index + "].settings.values." + issue.field,
+                message: issue.message,
               });
             }
           }

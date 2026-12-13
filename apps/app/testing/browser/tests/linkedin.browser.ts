@@ -280,3 +280,80 @@ test("LinkedIn review shows the poll choices in order and voting period", async 
   await expect(dialog.locator("ol li")).toHaveText(["Monday", "Tuesday"]);
   await expect(dialog.getByText("Poll duration · 3 days")).toBeVisible();
 });
+
+test("a LinkedIn member replaces a reshare without widening the audience", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = {
+      revisionPost: "scheduled",
+      connections: true,
+      linkedinPost: "member",
+      linkedinReshare: "urn:li:share:42",
+    };
+  });
+  await page.goto("/post/post_fixture0001");
+  await expect(page.getByRole("textbox", { name: "Post content" })).toHaveValue(
+    "New draft caption"
+  );
+  await openOptions(page);
+  const source = page.getByLabel("Original LinkedIn post URN");
+  await expect(source).toHaveValue("urn:li:share:42");
+  await page.getByRole("button", { name: "Remove reshare" }).click();
+  await expect(
+    page.getByRole("button", { name: "Add link card" })
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Reshare a post" }).click();
+  await expect(page.getByRole("button", { name: "Add poll" })).toHaveCount(0);
+  await source.fill("https://other.test/feed/update/urn:li:share:42");
+  await expect(source).toHaveAttribute("aria-invalid", "true");
+  const link = page.getByRole("link", { name: "Original LinkedIn post" });
+  await expect(link).toHaveCount(0);
+  const url = "https://www.linkedin.com/feed/update/urn:li:ugcPost:123";
+  await source.fill(url + "/?tracking=abc");
+  await expect(source).toHaveValue("urn:li:ugcPost:123");
+  await expect(link).toHaveAttribute("href", url);
+  await saveDraft(page);
+  await expect
+    .poll(() => page.evaluate(() => window.fixtureConfig?.revisionWrites?.[0]))
+    .toMatchObject({
+      targets: [
+        {
+          settings: {
+            platform: "LINKEDIN",
+            values: {
+              visibility: "CONNECTIONS",
+              disableResharing: true,
+              reshareOf: "urn:li:ugcPost:123",
+            },
+          },
+        },
+      ],
+    });
+});
+test("LinkedIn review shows the original post for a reshare", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = {
+      team: { role: "approver", publicShareLinks: false },
+      revisionPost: "scheduled",
+      linkedinPost: "member",
+      linkedinReshare: "urn:li:share:42",
+      pendingReview: true,
+    };
+  });
+  await page.goto("/posts");
+  await page.getByRole("combobox").filter({ hasText: "Draft" }).click();
+  await page.getByRole("option", { name: "Review queue" }).click();
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Approve post" });
+  await expect(
+    dialog.getByRole("link", {
+      name: "Original LinkedIn post · urn:li:share:42",
+    })
+  ).toHaveAttribute(
+    "href",
+    "https://www.linkedin.com/feed/update/urn:li:share:42"
+  );
+});

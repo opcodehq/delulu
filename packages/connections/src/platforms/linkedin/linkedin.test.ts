@@ -759,8 +759,17 @@ describe("LinkedIn current API contract", () => {
     [2, "article"],
     [0, "poll"],
     [1, "poll"],
+    [0, "reshare"],
+    [1, "reshare"],
+    [0, "self"],
   ] as const)("checks a member post with %i images and format %s", async (count, format) => {
     const article = format === "article";
+    const reshareOf =
+      format === "reshare"
+        ? "urn:li:ugcPost:456"
+        : format === "self"
+          ? "urn:li:share:103"
+          : undefined;
     const poll =
       format === "poll"
         ? {
@@ -823,6 +832,7 @@ describe("LinkedIn current API contract", () => {
               disableResharing: true,
               ...(article ? { card } : {}),
               ...(poll ? { poll } : {}),
+              ...(reshareOf ? { reshareOf } : {}),
             },
           },
           socialProviderId: "connection_linkedin",
@@ -843,7 +853,12 @@ describe("LinkedIn current API contract", () => {
       })
       .pipe(Effect.provide(Store));
 
-    if (poll && count > 0) {
+    if (format === "self") {
+      await expect(Effect.runPromise(publish)).rejects.toThrow();
+      expect(post).toHaveBeenCalledOnce();
+      return;
+    }
+    if ((poll || reshareOf) && count > 0) {
       await expect(Effect.runPromise(publish)).rejects.toThrow("attachments");
       expect(post).not.toHaveBeenCalled();
       expect(fetch).not.toHaveBeenCalled();
@@ -875,6 +890,12 @@ describe("LinkedIn current API contract", () => {
       author: "urn:li:person:member_1",
       commentary: "Image post {hashtag|\\#|Café\\_2026}, {hashtag|\\#|東京}",
     });
+    if (reshareOf) {
+      expect(payload).toHaveProperty("reshareContext", { parent: reshareOf });
+      expect(payload).not.toHaveProperty("content");
+      expect(post).toHaveBeenCalledOnce();
+      return;
+    }
     if (poll) {
       expect(payload).toHaveProperty("content", {
         poll: {

@@ -105,3 +105,40 @@ export function linkedInPollIssue(
     return "Choose a LinkedIn poll duration of 1, 3, 7 or 14 days.";
   }
 }
+
+export const linkedInPostUrn = /^urn:li:(?:share|ugcPost):[1-9][0-9]{0,19}$/;
+export const linkedInPostUrl = (urn: string) =>
+  "https://www.linkedin.com/feed/update/" + urn;
+
+interface LinkedInContent {
+  readonly reshareOf?: string;
+  readonly card?: LinkCard;
+  readonly poll?: LinkedInPoll;
+}
+export function linkedInContentIssue(
+  { reshareOf, card, poll }: LinkedInContent,
+  media: readonly { mediaType?: string | null; altText?: string | null }[] = []
+) {
+  if (reshareOf !== undefined) {
+    if (typeof reshareOf !== "string" || !linkedInPostUrn.test(reshareOf)) {
+      return {
+        field: "reshareOf",
+        message:
+          "Enter a LinkedIn post URN such as urn:li:share:6957408550713184256.",
+      };
+    }
+    if (media.length || card !== undefined || poll !== undefined) {
+      return {
+        field: "reshareOf",
+        message:
+          "Remove attachments, article cards and polls before resharing a LinkedIn post.",
+      };
+    }
+  }
+  const message =
+    linkedInPollIssue(poll, Boolean(card), media.length > 0) ??
+    linkedInCardIssue(card, media);
+  if (message) {
+    return { field: poll ? "poll" : "card", message };
+  }
+}

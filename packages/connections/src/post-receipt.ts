@@ -2,6 +2,8 @@ import { GOOGLE_BUSINESS_TOPIC_TYPES } from "@delulu/core/publishing/google-busi
 import {
   isLinkedInPage,
   linkedInAudienceIssue,
+  linkedInPostUrl,
+  linkedInPostUrn,
 } from "@delulu/core/publishing/linkedin";
 import {
   linkedInCardSchema,
@@ -14,9 +16,7 @@ import { castHash, castPermalink } from "./platforms/farcaster/cast";
 import { LocalPostName } from "./platforms/google-business/checkpoint";
 import type { PublishContext } from "./types";
 
-export const linkedInPostId = z
-  .string()
-  .regex(/^urn:li:(?:share|ugcPost):[0-9]{1,20}$/);
+export const linkedInPostId = z.string().regex(linkedInPostUrn);
 const id = z.string().regex(/^\S+$/);
 const binding = { postId: id, connectionId: id, profileId: id };
 const confirmed = z.discriminatedUnion("platform", [
@@ -35,6 +35,7 @@ const confirmed = z.discriminatedUnion("platform", [
     disableResharing: z.boolean().optional(),
     card: linkedInCardSchema.optional(),
     poll: linkedInPollSchema.optional(),
+    reshareOf: linkedInPostId.optional(),
   }),
   z.strictObject({
     ...binding,
@@ -82,8 +83,7 @@ function publication(receipt: Receipt) {
     case "LINKEDIN":
       return {
         platformPostId,
-        platformPostUrl:
-          "https://www.linkedin.com/feed/update/" + platformPostId,
+        platformPostUrl: linkedInPostUrl(platformPostId),
       };
     case "FARCASTER":
       return {
@@ -168,6 +168,12 @@ export function recoverPublication(
         .optional()
         .safeParse("card" in values ? values.card : undefined);
       if (
+        ("reshareOf" in values ? values.reshareOf : undefined) !==
+          receipt.reshareOf ||
+        (receipt.reshareOf &&
+          (receipt.poll ||
+            receipt.card ||
+            receipt.remoteId === receipt.reshareOf)) ||
         !poll.success ||
         (poll.data && receipt.card) ||
         poll.data?.question !== receipt.poll?.question ||

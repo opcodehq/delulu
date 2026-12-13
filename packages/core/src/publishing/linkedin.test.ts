@@ -2,7 +2,11 @@ import { Schema } from "effect";
 import { expect, it } from "vitest";
 import { PlatformSettings } from "../domain/post-target";
 import { linkedInCardIssue } from "./linkedin";
-import { linkedInCardSchema, linkedInPollSchema } from "./post";
+import {
+  linkedInCardSchema,
+  linkedInPollSchema,
+  providerSettingSchema,
+} from "./post";
 
 const card = {
   uri: "https://example.test/article?issue=123#top",
@@ -74,4 +78,27 @@ it.each([
   const value = { ...poll, ...patch };
   expect(accepts(value)).toBe(false);
   expect(linkedInPollSchema.safeParse(value).success).toBe(false);
+});
+
+it.each([
+  [{ reshareOf: "urn:li:share:6957408550713184256" }, true],
+  [{ reshareOf: "urn:li:ugcPost:11" }, true],
+  [{ reshareOf: "urn:li:share:0" }, false],
+  [{ reshareOf: "urn:li:activity:11" }, false],
+  [{ reshareOf: "urn:li:share:42?query" }, false],
+  [{ reshareOf: "" }, false],
+  [{ reshareOf: "urn:li:share:42", poll }, false],
+  [{ reshareOf: "urn:li:share:42", card }, false],
+] as const)("checks LinkedIn reshare targets at both boundaries (%#)", (patch, valid) => {
+  const values = { visibility: "PUBLIC", ...patch };
+  expect(Schema.is(PlatformSettings)({ platform: "LINKEDIN", values })).toBe(
+    valid
+  );
+  expect(
+    providerSettingSchema.safeParse({
+      type: "LINKEDIN",
+      socialProviderId: "member",
+      settings: values,
+    }).success
+  ).toBe(valid);
 });

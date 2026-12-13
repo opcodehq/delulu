@@ -13287,6 +13287,16 @@
                                                     }
                                                   ]
                                                 },
+                                                "reshareOf": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
                                                 "poll": {
                                                   "anyOf": [
                                                     {
@@ -14359,6 +14369,16 @@
                                                     "title"
                                                   ],
                                                   "additionalProperties": false
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            },
+                                            "reshareOf": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "string"
                                                 },
                                                 {
                                                   "type": "null"
@@ -15733,6 +15753,16 @@
                                               }
                                             ]
                                           },
+                                          "reshareOf": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
                                           "poll": {
                                             "anyOf": [
                                               {
@@ -16805,6 +16835,16 @@
                                               "title"
                                             ],
                                             "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "reshareOf": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
                                           },
                                           {
                                             "type": "null"
@@ -18066,6 +18106,16 @@
                                         }
                                       ]
                                     },
+                                    "reshareOf": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
                                     "poll": {
                                       "anyOf": [
                                         {
@@ -19267,6 +19317,16 @@
                                               }
                                             ]
                                           },
+                                          "reshareOf": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
                                           "poll": {
                                             "anyOf": [
                                               {
@@ -20339,6 +20399,16 @@
                                               "title"
                                             ],
                                             "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "reshareOf": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
                                           },
                                           {
                                             "type": "null"
@@ -21688,6 +21758,16 @@
                                                         }
                                                       ]
                                                     },
+                                                    "reshareOf": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "string"
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
+                                                    },
                                                     "poll": {
                                                       "anyOf": [
                                                         {
@@ -22760,6 +22840,16 @@
                                                         "title"
                                                       ],
                                                       "additionalProperties": false
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "reshareOf": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string"
                                                     },
                                                     {
                                                       "type": "null"
@@ -24082,6 +24172,16 @@
                                           }
                                         ]
                                       },
+                                      "reshareOf": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
                                       "poll": {
                                         "anyOf": [
                                           {
@@ -25284,6 +25384,16 @@
                                               }
                                             ]
                                           },
+                                          "reshareOf": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
                                           "poll": {
                                             "anyOf": [
                                               {
@@ -26356,6 +26466,16 @@
                                               "title"
                                             ],
                                             "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "reshareOf": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
                                           },
                                           {
                                             "type": "null"
@@ -27683,6 +27803,16 @@
                                               }
                                             ]
                                           },
+                                          "reshareOf": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
                                           "poll": {
                                             "anyOf": [
                                               {
@@ -28755,6 +28885,16 @@
                                               "title"
                                             ],
                                             "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "reshareOf": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
                                           },
                                           {
                                             "type": "null"
@@ -30016,6 +30156,16 @@
                                         }
                                       ]
                                     },
+                                    "reshareOf": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
                                     "poll": {
                                       "anyOf": [
                                         {
@@ -31157,6 +31307,16 @@
                                       }
                                     ]
                                   },
+                                  "reshareOf": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
                                   "poll": {
                                     "anyOf": [
                                       {
@@ -32268,6 +32428,16 @@
                                     }
                                   ]
                                 },
+                                "reshareOf": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
                                 "poll": {
                                   "anyOf": [
                                     {
@@ -33325,6 +33495,16 @@
                                   }
                                 ]
                               },
+                              "reshareOf": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
                               "poll": {
                                 "anyOf": [
                                   {
@@ -34288,6 +34468,16 @@
                                         "title"
                                       ],
                                       "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "reshareOf": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
                                     },
                                     {
                                       "type": "null"

@@ -12,6 +12,7 @@ import {
   TokenCipher,
 } from "@delulu/core";
 import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
+import { linkedInContentIssue } from "@delulu/core/publishing/linkedin";
 import {
   SocialPublishInputSchema,
   type SocialPublishInputType,
@@ -53,6 +54,9 @@ const AVAILABLE_CASES = [
   "instagram-story",
   "instagram-mixed-carousel",
   "linkedin-text",
+  "linkedin-poll",
+  "linkedin-article",
+  "linkedin-reshare",
 ] as const;
 const PDF_URL = /\.pdf(?:$|[?#])/i;
 const PPT_URL = /\.pptx?(?:$|[?#])/i;
@@ -113,12 +117,44 @@ const mediaTypes = (entry: LiveCase) =>
     segment.media.map((media) => media.mediaType)
   );
 
-const assertCaseShape = (entry: LiveCase): void => {
+const assertLinkedInFormat = (entry: LiveCase, forPublication: boolean) => {
+  const provider = entry.content.providerSettings;
+  if (provider && provider.type !== "LINKEDIN") {
+    throw new Error("Expected LinkedIn settings");
+  }
+  const settings = provider?.settings;
+  const issue = linkedInContentIssue(
+    settings ?? {},
+    entry.content.content[0]?.media
+  );
+  if (issue) {
+    throw new Error(issue.message);
+  }
+  if (
+    Boolean(settings?.reshareOf) !== (entry.name === "linkedin-reshare") ||
+    Boolean(settings?.poll) !== (entry.name === "linkedin-poll") ||
+    Boolean(settings?.card) !== (entry.name === "linkedin-article")
+  ) {
+    throw new Error("LinkedIn settings do not match the selected format");
+  }
+  if (
+    forPublication &&
+    (settings?.reshareOf === "urn:li:share:1" ||
+      settings?.card?.uri === "https://example.test/release")
+  ) {
+    throw new Error("Replace the example LinkedIn source before publishing");
+  }
+};
+
+const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
   const types = mediaTypes(entry);
   const segments = entry.content.content.length;
   const expectedPlatform = entry.name.split("-")[0]?.toUpperCase();
   if (entry.platform !== expectedPlatform) {
     throw new Error(`${entry.name} must use ${expectedPlatform}`);
+  }
+  if (entry.platform === "LINKEDIN") {
+    assertLinkedInFormat(entry, forPublication);
   }
   const exact = (type: "IMAGE" | "VIDEO" | "DOCUMENT", count: number) =>
     types.length === count && types.every((value) => value === type);
@@ -156,6 +192,14 @@ const assertCaseShape = (entry: LiveCase): void => {
         return segments === 1 && exact("IMAGE", 1);
       case "twitter-single-text":
         return segments === 1 && types.length === 0;
+      case "linkedin-article":
+        return (
+          segments === 1 &&
+          (types.length === 0 || exact("IMAGE", 1)) &&
+          !!entry.content.content[0]?.text.trim()
+        );
+      case "linkedin-poll":
+      case "linkedin-reshare":
       case "linkedin-text":
         return (
           segments === 1 &&
@@ -324,6 +368,35 @@ describe("live publishing case selection", () => {
       "required media shape"
     );
   });
+  it.each([
+    "linkedin-article",
+    "linkedin-poll",
+    "linkedin-reshare",
+  ] as const)("requires explicit selection and matching settings for %s", async (name) => {
+    Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
+    expect(selectedCaseNames()).not.toContain(name);
+    process.env.DELULU_LIVE_CASES = name;
+    expect(selectedCaseNames()).toEqual([name]);
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === name)!;
+    const text = cases.find((item) => item.name === "linkedin-text")!;
+    expect(() => assertCaseShape({ ...entry, name: "linkedin-text" })).toThrow(
+      "selected format"
+    );
+    expect(() => assertCaseShape({ ...text, name })).toThrow("selected format");
+    if (name !== "linkedin-poll") {
+      expect(() => assertCaseShape(entry, true)).toThrow("Replace the example");
+    }
+    const image = cases.find((item) => item.name === "linkedin-image")!;
+    entry.content.content[0]!.media = image.content.content[0]!.media;
+    if (name === "linkedin-article") {
+      expect(() => assertCaseShape(entry)).not.toThrow();
+    } else {
+      expect(() => assertCaseShape(entry)).toThrow("attachments");
+    }
+  });
   it("deduplicates an explicit subset without adding unselected platforms", () => {
     process.env.DELULU_LIVE_CASES = "linkedin-pdf,tiktok-video,linkedin-pdf";
     expect(selectedCaseNames()).toEqual(["linkedin-pdf", "tiktok-video"]);
@@ -367,7 +440,7 @@ liveDescribe("explicit production-account publishing matrix", () => {
     const names = cases.map((entry) => entry.name).sort();
     expect(names).toEqual([...selected].sort());
     for (const entry of cases) {
-      assertCaseShape(entry);
+      assertCaseShape(entry, true);
     }
     await preflightMedia({ cases });
 

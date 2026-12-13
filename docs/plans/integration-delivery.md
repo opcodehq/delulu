@@ -733,3 +733,9 @@ Evidence under `.context/li-card-*` includes 38 passing desktop and mobile check
 Members and Pages can draft organic polls through the composer, CLI, MCP and SDKs. The approval view shows the question, voting order and duration. Delivery rejects mixed attachments before upload. Recovery compares the saved question, choices in order and duration before attributing a receipt.
 
 Local evidence under `.context/li-poll-*` includes 42 desktop and mobile checks, 503 database tests, 521 provider tests, both installed SDKs and links across 45 docs pages. The simulated Page publish recovered after acceptance with one create. A member fixture verified the restricted audience and resharing controls. Live member and Page verification remains pending under [PV04](launch-provider-acceptance.md).
+
+### LinkedIn reshares · 2026-12-14
+
+The composer, CLI, MCP and SDKs accept an original LinkedIn share or ugcPost URN with commentary. The composer also accepts a matching feed link. Reviewers can open the original. Reshare permission on the new post stays independent. A changed source invalidates recovery and a create returning the parent ID requires reconciliation.
+
+Evidence under `.context/li-reshare-*` covers 46 desktop and mobile checks, 504 database tests, 524 provider tests, both externally installed SDKs and links across 45 docs pages. The member fixture checked the restricted audience and the Page fixture recovered after acceptance with a single create. Nine manifest tests passed with the live suite disabled. Article, poll and reshare cases require explicit selection. No live provider checks were run.

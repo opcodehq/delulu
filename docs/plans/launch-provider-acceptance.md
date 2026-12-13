@@ -37,7 +37,11 @@ The publisher converts standalone hashtags in plain commentary into [LinkedIn ha
 
 [Article cards](https://learn.microsoft.com/en-us/linkedin/marketing/integrations/ads/advertising-targeting/version/article-ads-integrations?view=li-lms-2026-07) use an authored URL, title and optional description. The optional thumbnail uses the selected image and its alt text. A local Page fixture covers acceptance recovery without an image. A member fixture checks the exact image URN and alternative text.
 
-Still open are live checks including article destinations and metadata, hashtag rendering, thumbnail display and reshare enforcement, plus native mentions, polls, creating reshares and signed-in-only visibility.
+[Reshares](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api?view=li-lms-2026-07#reshare-a-post) send the selected source in `reshareContext.parent`. Local fixtures check the original link at approval, the member and Page requests, the new receipt identity and restart after acceptance.
+
+For separately authorized member and Page checks, select `linkedin-article`, `linkedin-poll` or `linkedin-reshare` explicitly in `DELULU_LIVE_CASES`. Use a fresh run ID for each author and source. Replace the example URL and URN with an approved destination and an eligible test post. Verify article metadata and destination with and without a thumbnail. For reshares, compare the original, commentary and new ID, then check whether another eligible account can repost when disabled. All three cases are excluded by default.
+
+Live rendering, access and enforcement remain unverified. Native mentions and signed-in-only visibility still need implementation assessment.
 
 **PV09 Bluesky update · 2026-12-13.** Local checks cover OAuth session handling, thread checkpoints, image and video embeds, alt text, mention resolution, language tags and existing post references. Reply restrictions are rejected. Local fixtures cover Unicode hashtag facets and authored external cards on the first segment. Confirm card and hashtag rendering with provider access. Check actual MP4 processing and display before advertising video support.
 

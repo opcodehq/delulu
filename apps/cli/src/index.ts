@@ -8,9 +8,8 @@ import {
   decodeAutomationWrite,
   insightsCsv,
   type LinkedInPoll,
-  linkedInCardIssue,
+  linkedInContentIssue,
   linkedInPollDurations,
-  linkedInPollIssue,
   makeComposerPostWrite,
   makePostEdit,
   pinBlueskyPost,
@@ -1253,6 +1252,8 @@ function pinterestOptions(command: {
     : { boardId, boardSectionId, destinationLink };
 }
 function linkedinOptions({
+  linkedinReshare: reshareOf,
+  clearLinkedinReshare,
   linkedinResharing: mode,
   linkedinCard: uri,
   linkedinCardTitle: title,
@@ -1263,6 +1264,8 @@ function linkedinOptions({
   linkedinPollDuration: duration,
   clearLinkedinPoll,
 }: {
+  linkedinReshare?: string;
+  clearLinkedinReshare?: boolean;
   linkedinResharing?: "allow" | "disable";
   linkedinCard?: string;
   linkedinCardTitle?: string;
@@ -1275,6 +1278,9 @@ function linkedinOptions({
 }) {
   const hasCard =
     uri !== undefined || title !== undefined || description !== undefined;
+  if (clearLinkedinReshare && reshareOf !== undefined) {
+    throw usageError("Choose a LinkedIn reshare or remove it");
+  }
   if (clear && hasCard) {
     throw usageError("Choose a LinkedIn link card or remove it");
   }
@@ -1290,6 +1296,8 @@ function linkedinOptions({
     ? { question: question ?? "", options, duration }
     : undefined;
   if (
+    reshareOf === undefined &&
+    !clearLinkedinReshare &&
     !(hasCard || clear || hasPoll || clearLinkedinPoll) &&
     mode === undefined
   ) {
@@ -1298,12 +1306,17 @@ function linkedinOptions({
   const card = hasCard
     ? { uri: uri ?? "", title: title ?? "", description }
     : undefined;
-  const issue = linkedInPollIssue(poll, hasCard) ?? linkedInCardIssue(card);
+  const issue = linkedInContentIssue({ card, poll, reshareOf });
   if (issue) {
-    throw usageError(issue);
+    throw usageError(issue.message);
   }
   return {
     ...(mode === undefined ? {} : { disableResharing: mode === "disable" }),
+    ...(clearLinkedinReshare
+      ? { reshareOf: null }
+      : reshareOf
+        ? { reshareOf }
+        : {}),
     ...(clearLinkedinPoll ? { poll: null } : poll ? { poll } : {}),
     ...(clear ? { card: null } : card ? { card } : {}),
   };
@@ -1335,6 +1348,14 @@ const withPublishingOptions = (command: Command) =>
         "--linkedin-poll-duration <duration>",
         "LinkedIn poll duration"
       ).choices(linkedInPollDurations)
+    )
+    .option(
+      "--linkedin-reshare <urn>",
+      "Reshare a LinkedIn share or ugcPost URN with commentary"
+    )
+    .option(
+      "--clear-linkedin-reshare",
+      "Remove the original LinkedIn post reference"
     )
     .option("--clear-linkedin-poll", "Remove the LinkedIn poll")
     .option("--clear-linkedin-card", "Remove the LinkedIn article card")

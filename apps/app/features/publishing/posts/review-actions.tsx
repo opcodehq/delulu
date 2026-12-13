@@ -24,6 +24,7 @@ import {
 } from "@/shell/state/resources";
 import { BlueskyPostLink } from "../bluesky-post-link";
 import { LinkCardPreview } from "../link-card";
+import { LinkedInSource } from "../linkedin-reshare";
 
 interface ReviewActionsProps {
   postId: string;
@@ -240,6 +241,12 @@ function ReviewDestination({
         {destinationLink && <p>Pin link · {destinationLink}</p>}
       </div>
     );
+  }
+  if (
+    settings.platform === "LINKEDIN" &&
+    settings.values.reshareOf !== undefined
+  ) {
+    return <LinkedInSource urn={settings.values.reshareOf} />;
   }
   if (settings.platform === "LINKEDIN" && settings.values.poll) {
     const { question, options, duration } = settings.values.poll;
