@@ -67,6 +67,7 @@ export function publishThread<Segment>(input: {
   segments: readonly Segment[];
   state?: PublishContext["providerState"];
   persist?: PublishContext["persistProviderState"];
+  validatePending?: (segment: Segment) => ConnectionError | undefined;
   publish: (
     segment: Segment,
     parent: string | undefined,
@@ -86,6 +87,17 @@ export function publishThread<Segment>(input: {
       state && threadCheckpoint(threadTarget.platform, state, threadTarget);
     if (!saved && state && Object.keys(state).length) {
       return yield* ambiguousPublish(provider);
+    }
+    // Check the entire remaining sequence before the first public write.
+    if (input.validatePending) {
+      for (const segment of segments.slice(
+        saved?.publishedSegmentIds.length ?? 0
+      )) {
+        const issue = input.validatePending(segment);
+        if (issue) {
+          return yield* issue;
+        }
+      }
     }
     const save = (progress: Record<string, unknown>) =>
       persist

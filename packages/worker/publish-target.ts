@@ -601,6 +601,11 @@ const processProgram = (
       connectionId: row.connectionId,
       profileId: row.profileId,
       segmentCount: group.segments.length,
+      googleBusinessAccount: row.googleBusinessAccount,
+      topicType:
+        settings?.type === "GOOGLE_BUSINESS"
+          ? settings.settings?.topicType
+          : undefined,
       ...(settings?.type === "PINTEREST"
         ? {
             boardId: settings.settings?.boardId,
@@ -664,24 +669,18 @@ const processProgram = (
     const acquired = yield* sql.withTransaction(
       Effect.gen(function* () {
         yield* lockBillingAccount({ workspaceId: String(row.workspaceId) });
-        if (
-          !(
-            (yield* entitlements.isCommunity) ||
-            (yield* workspaceSubscriptionActive(String(row.workspaceId)))
-          )
-        ) {
-          if (row.status === "pending") {
-            yield* failBeforePublish("The workspace subscription is inactive");
-          }
-          return null;
-        }
+        // Billing holds a workspace lock. A concurrent post or target writer
+        // needs that workspace for its stats trigger, so never wait for it
+        // here. Re-read the entire job after releasing the billing locks.
         const parents = yield* sql<{
           selectedRevisionId: string;
           status: string;
         }>`SELECT selected_revision_id, status
-          FROM posts WHERE id = ${row.postId} AND deleted_at IS NULL FOR UPDATE`;
+          FROM posts WHERE id = ${row.postId} AND deleted_at IS NULL FOR UPDATE SKIP LOCKED`;
+        if (!parents[0]) {
+          return "busy" as const;
+        }
         if (
-          !parents[0] ||
           parents[0].selectedRevisionId !== row.revisionId ||
           ["draft", "pending_review", "changes_requested"].includes(
             parents[0].status
@@ -696,12 +695,14 @@ const processProgram = (
           sameProgress: boolean;
         }>`SELECT status, updated_at < now() - interval '15 minutes' AS lease_expired, attempts,
           provider_state=${JSON.stringify(providerState ?? {})}::jsonb AS same_progress FROM post_targets
-          WHERE id = ${targetId} AND superseded_at IS NULL AND revision_id = ${row.revisionId} FOR UPDATE`;
+          WHERE id = ${targetId} AND superseded_at IS NULL AND revision_id = ${row.revisionId} FOR UPDATE SKIP LOCKED`;
         const target = targets[0];
+        if (!target) {
+          return "busy" as const;
+        }
         if (
-          !target ||
-          (target.status !== "pending" &&
-            !(target.status === "publishing" && target.leaseExpired))
+          target.status !== "pending" &&
+          !(target.status === "publishing" && target.leaseExpired)
         ) {
           return target?.status === "publishing" ? false : null;
         }
@@ -709,6 +710,17 @@ const processProgram = (
         // read. Never claim a lease using an older prefix.
         if (!target.sameProgress || target.attempts !== Number(row.attempts)) {
           return false;
+        }
+        if (
+          !(
+            (yield* entitlements.isCommunity) ||
+            (yield* workspaceSubscriptionActive(String(row.workspaceId)))
+          )
+        ) {
+          if (row.status === "pending") {
+            yield* failBeforePublish("The workspace subscription is inactive");
+          }
+          return null;
         }
         if (
           target.status === "publishing" &&
@@ -730,6 +742,9 @@ const processProgram = (
         return target.attempts + 1;
       })
     );
+    if (acquired === "busy") {
+      return Date.now() + 1000;
+    }
     if (acquired === null) {
       return;
     }

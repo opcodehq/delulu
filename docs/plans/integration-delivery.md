@@ -761,3 +761,33 @@ New TikTok targets require an explicit audience. Bulk uploads use one set of set
 Local evidence in `.context/tiktok-*` includes the original public fallback, opt-in regressions, 60 desktop and mobile checks, 531 provider tests, 508 database tests, 51 client tests, 118 CLI tests, 27 MCP tests, 253 app tests and a link check across 45 generated pages. Live publishing stayed disabled. See [PV05](launch-provider-acceptance.md) for outstanding provider checks.
 
 The legacy importer now stops when a TikTok audience is absent or invalid, even if the generic post says public. A malformed per-account setting cannot fall back to an older choice. All 42 importer unit tests and six isolated database tests passed, including unchanged pending delivery after a rejected import.
+
+### YouTube recovery and private verification · 2026-12-14
+
+New upload sessions save the original byte count alongside the post, connection and channel. After a lost response the worker probes YouTube before requesting the source again, honors upload backoff and stops if partial media changes size. Older sessions still need the source size. The importer preserves YouTube titles and tags separately from descriptions and rejects malformed explicit visibility settings.
+
+Local tests in `.context/yt-recovery-*` cover lost responses, restart, private receipt validation, and imports into isolated PostgreSQL. The optional `youtube-private` case stays outside the default matrix. After separate authorization, replace both example media URLs or omit the optional thumbnail, review the disclosures and use a private video. Reuse the same run ID and manifest to check processing on a saved receipt without another upload. No live provider check was run.
+
+### Threads sequence validation · 2026-12-14
+
+The publisher checks every unsent segment before creating the first container. A blank segment, overlong caption or missing or invalid attachment URL stops the sequence. A valid saved receipt lets the publisher skip earlier media and continue from the previous post. Imports preserve reply controls, topic and preview link, reject malformed or mismatched explicit settings and retain the existing default when settings are absent.
+
+Six provider regressions and three importer regressions failed before the fix. Local evidence in `.context/threads-preflight-*` covers 559 provider tests, 508 worker, service and API database tests, 53 importer unit tests and six isolated importer database tests. The failed import left existing pending delivery unchanged. Live access, labels and provider rendering still need authorized verification.
+
+### Pinterest section membership and imported titles · 2026-12-14
+
+Before uploading or creating a Pin, the publisher checks the selected section on its board. The lookup follows bookmarks across empty pages, stops on a repeated cursor and shares a 30-second deadline across pages. A removed section cannot silently become a board-only Pin. Confirmed receipts remain recoverable without another section lookup. The legacy importer keeps Pin titles separate from descriptions and stops on malformed explicit destinations.
+
+Local fixtures under `.context/pin-*` cover missing sections, permission loss, rate limits, pagination, mismatched accounts, restored receipts and mixed-platform imports. Live collaborator access and actual Pin placement remain unverified.
+
+### Bluesky receipt ownership and worker concurrency · 2026-12-14
+
+New Bluesky checkpoints include the post, connection, author DID and segment count. Reclaiming an expired job requires a matching partial sequence with no in-flight create. The worker checks a saved execution result against the root receipt. Imports stop on malformed explicit references or language settings. Complete legacy sequences remain readable. Remove legacy handling after older jobs are reconciled.
+
+A competing-worker regression reproduced a deadlock between the workspace stats trigger and the worker’s billing lock. Lease acquisition now skips locked posts and targets and requests a fresh read after one second. It does not increment the target attempt counter while waiting. The local worker suite covers both lock conflicts, concurrent recovery, changed identity and conflicting outcomes. Evidence is in `.context/bs-deadlock-red.log` and `.context/bs-ownership-*`. No deployed database or live Bluesky account was used.
+
+### Google Business Profile processing and refresh · 2026-12-14
+
+The publisher stops if the connection, provider, managing account or location changes under the token refresh lock. A new post with a missing or malformed photo URL fails before submission. Processing checkpoints bind the post, connection and topic to the account and location in the provider resource name. Earlier checkpoints still permit a read of the exact saved resource. Remove that compatibility path once older processing jobs have drained.
+
+The worker checks the completed receipt against the saved execution result. If the final receipt write failed after a successful poll, the worker can recover a matching saved result without creating another post. Local evidence in `.context/gbp-*` covers updates, events, offers, invalid media, token changes, processing and receipt conflicts. Live location eligibility, project access and grant verification remain outstanding.

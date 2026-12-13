@@ -24,7 +24,8 @@ const refreshWindow = (platform: string) =>
  * on `connection.auth.refreshToken`, so this runs on both tRPC and worker.
  */
 export const ensureFreshCredentials = (
-  socialProviderId: string
+  socialProviderId: string,
+  selected?: SocialProviderTokens
 ): Effect.Effect<
   ReturnType<typeof credentials>,
   ConnectionError,
@@ -34,9 +35,12 @@ export const ensureFreshCredentials = (
     const store = yield* ConnectionStore;
     const loadProvider = () =>
       store.getSocialProviderWithDecryptedTokens(socialProviderId);
-    const provider = yield* loadProvider();
+    const provider = selected ?? (yield* loadProvider());
 
-    if (!provider?.accessToken) {
+    if (
+      !provider?.accessToken ||
+      (selected && selected._id !== socialProviderId)
+    ) {
       return yield* Effect.fail(profileNotFound("token-service"));
     }
 
@@ -63,7 +67,14 @@ export const ensureFreshCredentials = (
       // Another worker may have completed the refresh while this worker waited
       // for the per-connection lock, so always re-read the durable row.
       const current = yield* loadProvider();
-      if (!current?.accessToken) {
+      if (
+        !current?.accessToken ||
+        (selected &&
+          (current._id !== selected._id ||
+            current.socialType !== selected.socialType ||
+            current.profileId !== selected.profileId ||
+            current.googleBusinessAccount !== selected.googleBusinessAccount))
+      ) {
         return yield* Effect.fail(profileNotFound("token-service"));
       }
       const stillNeedsRefresh =

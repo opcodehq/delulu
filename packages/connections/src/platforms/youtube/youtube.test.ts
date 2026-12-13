@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConnectionStore } from "../../services/connection-store";
 import type { PublishContext } from "../../types";
 import { youtubePublisher } from "./publish";
+import { verifyPrivateYouTubeVideo } from "./verification";
 
 const channelResponse = () => Response.json({ items: [{ id: "channel" }] });
 const videoResponse = (id: string) =>
@@ -401,6 +402,13 @@ it.each([
     youtubeVideoId: "saved",
   },
   { youtubeBinding: binding },
+  ...[0, -1, "5", 1.5, 2 ** 31 + 1].map((youtubeUploadSize) => ({
+    youtubeBinding: binding,
+    youtubeUploadUrl: session,
+    youtubeUploadSize,
+  })),
+  { youtubeUploadUrl: session, youtubeUploadSize: 5 },
+  { youtubeVideoId: "saved", youtubeUploadSize: 5, youtubeBinding: binding },
   { youtubeThumbnailComplete: true },
   { youtubeThumbnailError: "lost cover" },
   { youtubeVideoId: "saved", youtubeUploadUrl: session },
@@ -588,11 +596,193 @@ it.each([
   });
   expect(ctx.persistProviderState).toHaveBeenNthCalledWith(1, {
     youtubeUploadUrl: session,
+    youtubeUploadSize: 5,
     youtubeBinding: binding,
   });
   expect(ctx.persistProviderState).toHaveBeenNthCalledWith(2, {
     youtubeVideoId: "confirmed",
     youtubeBinding: binding,
     youtubeThumbnailComplete: true,
+  });
+});
+
+describe("YouTube session recovery with a durable upload size", () => {
+  const saved = {
+    youtubeBinding: binding,
+    youtubeUploadUrl: session,
+    youtubeUploadSize: 5,
+  };
+  const mockSession = (response: Response) => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ access_token: "access" }))
+      .mockResolvedValueOnce(channelResponse())
+      .mockResolvedValueOnce(response)
+      .mockRejectedValue(new Error("media no longer available"));
+    vi.stubGlobal("fetch", fetcher);
+    return fetcher;
+  };
+  it("recovers the receipt when the source URL has expired", async () => {
+    const ctx = context(saved);
+    const fetcher = mockSession(videoResponse("recovered"));
+    expect((await run(ctx)).platformPostId).toBe("recovered");
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(fetcher.mock.calls[2][0]).toBe(session);
+    expect(fetcher.mock.calls[2][1].headers["content-range"]).toBe("bytes */5");
+    expect(ctx.persistProviderState).toHaveBeenCalledWith({
+      youtubeVideoId: "recovered",
+      youtubeThumbnailComplete: true,
+      youtubeBinding: binding,
+    });
+  });
+  it("checks the original size and sends only the remaining bytes", async () => {
+    const fetcher = mockSession(
+      new Response(null, { status: 308, headers: { range: "bytes=0-1" } })
+    );
+    fetcher
+      .mockResolvedValueOnce(
+        new Response("v", {
+          status: 206,
+          headers: {
+            "content-range": "bytes 0-0/5",
+            "content-type": "video/mp4",
+          },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response("deo", {
+          status: 206,
+          headers: { "content-range": "bytes 2-4/5" },
+        })
+      )
+      .mockResolvedValueOnce(videoResponse("done"));
+    expect((await run(context(saved))).platformPostId).toBe("done");
+    expect(fetcher.mock.calls[2][0]).toBe(session);
+    expect(fetcher.mock.calls[5]).toMatchObject([
+      session,
+      {
+        method: "PUT",
+        headers: {
+          "content-range": "bytes 2-4/5",
+          "content-type": "video/mp4",
+        },
+      },
+    ]);
+    expect(fetcher).toHaveBeenCalledTimes(6);
+  });
+  it("does not append bytes from a changed video", async () => {
+    const fetcher = mockSession(
+      new Response(null, { status: 308, headers: { range: "bytes=0-1" } })
+    );
+    fetcher.mockResolvedValueOnce(
+      new Response("v", {
+        status: 206,
+        headers: { "content-range": "bytes 0-0/9" },
+      })
+    );
+    const ctx = context(saved);
+    await expect(run(ctx)).rejects.toMatchObject({
+      code: "INVALID_MEDIA",
+      retryable: false,
+    });
+    expect(fetcher).toHaveBeenCalledTimes(4);
+    expect(ctx.persistProviderState).not.toHaveBeenCalled();
+  });
+  it.each([
+    "120",
+    new Date(Date.now() + 180_000).toUTCString(),
+  ])("defers a partial upload until Retry-After %s", async (delay) => {
+    const fetcher = mockSession(
+      new Response(null, {
+        status: 308,
+        headers: { "retry-after": delay, range: "bytes=0-1" },
+      })
+    );
+    const start = Date.now();
+    const failure = await run(context(saved)).catch((error) => error);
+    expect(failure).toMatchObject({
+      code: "PUBLISH_CONTINUATION",
+      retryable: true,
+    });
+    expect(failure.resumeAt).toBeGreaterThanOrEqual(
+      delay === "120" ? start + 120_000 : Date.parse(delay)
+    );
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+  it("clears the saved size together with an expired session", async () => {
+    const ctx = context({ ...saved, other: "keep" });
+    mockSession(new Response(null, { status: 404 }));
+    await expect(run(ctx)).rejects.toMatchObject({ code: "API_ERROR" });
+    expect(ctx.persistProviderState).toHaveBeenCalledWith({ other: "keep" });
+  });
+});
+
+describe("private YouTube receipt verification", () => {
+  it.each([
+    "processed",
+    "uploaded",
+    "rejected",
+    "wrong channel",
+    "public",
+    "wrong tags",
+    "missing thumbnail",
+    "revoked",
+  ])("checks %s without uploading", async (scenario) => {
+    const input = context().content;
+    input.providerSettings = {
+      type: "YOUTUBE",
+      socialProviderId: "youtube",
+      settings: { privacy: "PRIVATE", madeForKids: false },
+    };
+    const media = input.content[0]?.media[0];
+    if (!media) {
+      throw new Error("missing fixture");
+    }
+    media.thumbnailBucketUrl = "https://media.test/cover.jpg";
+    const fetchVideo = vi.fn().mockResolvedValue(
+      scenario === "revoked"
+        ? new Response(null, { status: 403 })
+        : Response.json({
+            items: [
+              {
+                id: "saved",
+                snippet: {
+                  channelId: scenario === "wrong channel" ? "other" : "channel",
+                  title: "Title",
+                  description: "Caption",
+                  tags: scenario === "wrong tags" ? ["other"] : [],
+                },
+                status: {
+                  uploadStatus: ["uploaded", "rejected"].includes(scenario)
+                    ? scenario
+                    : "processed",
+                  privacyStatus: scenario === "public" ? "public" : "private",
+                  selfDeclaredMadeForKids: false,
+                },
+                contentDetails: {
+                  hasCustomThumbnail: scenario !== "missing thumbnail",
+                },
+              },
+            ],
+          })
+    );
+    vi.stubGlobal("fetch", fetchVideo);
+    const check = verifyPrivateYouTubeVideo(
+      "access",
+      "channel",
+      "saved",
+      input
+    );
+    if (scenario === "processed") {
+      await expect(check).resolves.toBeUndefined();
+    } else if (scenario === "uploaded") {
+      await expect(check).rejects.toThrow("same run ID");
+    } else {
+      await expect(check).rejects.toBeDefined();
+    }
+    expect(fetchVideo).toHaveBeenCalledTimes(1);
+    const url = new URL(fetchVideo.mock.calls[0]?.[0]);
+    expect(url.pathname).toBe("/youtube/v3/videos");
+    expect(url.searchParams.get("id")).toBe("saved");
   });
 });

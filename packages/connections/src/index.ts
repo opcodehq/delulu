@@ -50,6 +50,7 @@ export {
 export { pinterestDestinations } from "./platforms/pinterest/destinations";
 export type { TikTokCreatorInfo } from "./platforms/tiktok/queries";
 export { youtubeCategories } from "./platforms/youtube/categories";
+export { verifyPrivateYouTubeVideo } from "./platforms/youtube/verification";
 export {
   connectionRegistry,
   getAllCharacterLimits,

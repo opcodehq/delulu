@@ -17,9 +17,11 @@ import { checkInvariants } from "../../src/verify/structural";
 import { buildSnapshotZip } from "../fixtures/builder";
 import { withEncryptedTokens } from "../fixtures/encrypt";
 import {
+  channelSettingsSnapshot,
   legacyTables,
   linkedInSnapshot,
   tikTokSnapshot,
+  titledPostSnapshot,
 } from "../fixtures/legacy-data";
 
 const SECRET = "integration-secret";
@@ -171,6 +173,37 @@ describe("migrate-convex integration", () => {
       await expect(
         run(runMigration({ snapshotPath: missing, outputDir: outDir }))
       ).rejects.toThrow("TikTok");
+      expect(await readPending()).toEqual(pending);
+      const unsafe = join(outDir, "bad-youtube.zip");
+      writeFileSync(
+        unsafe,
+        buildSnapshotZip(
+          await withEncryptedTokens(
+            titledPostSnapshot("YOUTUBE", { privacy: "PRIVATE" }),
+            SECRET
+          )
+        )
+      );
+      await expect(
+        run(runMigration({ snapshotPath: unsafe, outputDir: outDir }))
+      ).rejects.toThrow("YouTube");
+      expect(await readPending()).toEqual(pending);
+      const badThreads = join(outDir, "bad-threads.zip");
+      writeFileSync(
+        badThreads,
+        buildSnapshotZip(
+          await withEncryptedTokens(
+            channelSettingsSnapshot("THREADS", {
+              replyControl: "mentioned",
+              topicTag: "bad.",
+            }),
+            SECRET
+          )
+        )
+      );
+      await expect(
+        run(runMigration({ snapshotPath: badThreads, outputDir: outDir }))
+      ).rejects.toThrow("Threads");
       expect(await readPending()).toEqual(pending);
       await expect(importAudience("UNKNOWN")).rejects.toThrow("LinkedIn");
       expect(await readPending()).toEqual(pending);

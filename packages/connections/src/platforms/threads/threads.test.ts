@@ -486,3 +486,65 @@ it("keeps token exchange diagnostics out of callback logs", async () => {
   expect(ctx.upsert).not.toHaveBeenCalled();
   expect(JSON.stringify(log.mock.calls)).not.toContain("private diagnostic");
 });
+
+describe("Threads sequence preflight", () => {
+  it.each([
+    { text: "  ", media: [] },
+    { text: "x".repeat(501), media: [] },
+    ...["", " ", "file:///video", "https://token@example.test/movie"].map(
+      (url) => ({
+        text: "reply",
+        media: [{ mediaType: "VIDEO" as const, url }],
+      })
+    ),
+  ])("rejects invalid pending segment %# before sending the root", async (segment) => {
+    const post = vi
+      .spyOn(axios, "post")
+      .mockRejectedValue(new Error("unexpected provider call"));
+    const persist = vi.fn(async () => undefined);
+    const result = await runPublish(
+      "THREADS",
+      {
+        socialProviderId: "connection_threads",
+        persistProviderState: persist,
+        content: content([{ text: "root", media: [] }, segment]),
+      },
+      Store
+    );
+    expect(post).not.toHaveBeenCalled();
+    expect(persist).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ status: "FAILED", retrySafe: true });
+  });
+  it("does not need expired media from an accepted root to publish a valid reply", async () => {
+    const post = vi
+      .spyOn(axios, "post")
+      .mockResolvedValueOnce({ data: { id: "container" } })
+      .mockResolvedValueOnce({ data: { id: "102" } });
+    vi.spyOn(axios, "get")
+      .mockResolvedValueOnce({ data: { status: "FINISHED" } })
+      .mockResolvedValueOnce({
+        data: { id: "101", permalink: "https://www.threads.net/@a/post/a" },
+      });
+    const result = await runPublish(
+      "THREADS",
+      {
+        socialProviderId: "connection_threads",
+        providerState: { publishedSegmentIds: ["101"] },
+        persistProviderState: async () => undefined,
+        content: content([
+          { text: "root", media: [{ mediaType: "IMAGE", url: "" }] },
+          { text: "reply", media: [] },
+        ]),
+      },
+      Store
+    );
+    expect(result).toMatchObject({
+      status: "PUBLISHED",
+      result: { platformPostId: "101" },
+    });
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(
+      new URL(String(post.mock.calls[0]?.[0])).searchParams.get("reply_to_id")
+    ).toBe("101");
+  });
+});

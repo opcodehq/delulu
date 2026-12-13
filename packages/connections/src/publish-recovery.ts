@@ -7,7 +7,10 @@ import {
   reelCheckpoint,
   storyCheckpoint,
 } from "./platforms/facebook/checkpoint";
-import { pendingPost } from "./platforms/google-business/checkpoint";
+import {
+  type GoogleBusinessTargetInput,
+  pendingPost,
+} from "./platforms/google-business/checkpoint";
 import { instagramCheckpoint } from "./platforms/instagram/checkpoint";
 import { linkedInUpload } from "./platforms/linkedin/checkpoint";
 import {
@@ -29,7 +32,7 @@ import {
   canResumeYouTube,
   confirmedYouTubePublication,
 } from "./platforms/youtube/checkpoint";
-import { recoverPublication } from "./post-receipt";
+import { googlePostLink, recoverPublication } from "./post-receipt";
 import { type ThreadTarget, threadCheckpoint } from "./thread-checkpoint";
 import type { PostResult, PublishableSocialType } from "./types";
 
@@ -39,7 +42,8 @@ export function canResumePublish(
   reason: "expired-lease" | "retryable-error",
   target?: TikTokTargetInput &
     PinterestTargetInput &
-    ThreadTarget & { format?: unknown }
+    ThreadTarget &
+    GoogleBusinessTargetInput & { format?: unknown }
 ): boolean {
   if (!state) {
     return false;
@@ -70,10 +74,15 @@ export function canResumePublish(
     return Boolean(reelCheckpoint(state) || storyCheckpoint(state));
   }
   if (platform === "GOOGLE_BUSINESS") {
-    return Boolean(pendingPost(state));
+    return Boolean(target && pendingPost(state, target));
   }
   if (platform === "BLUESKY") {
-    return Boolean(blueskyCheckpoint(state));
+    // Legacy prefixes lack the ownership evidence required for an automatic retry.
+    const saved = target && blueskyCheckpoint(state, target);
+    return Boolean(
+      saved?.blueskyTarget &&
+        saved.blueskyReceipts.length < saved.blueskyTarget.segmentCount
+    );
   }
   if (platform === "INSTAGRAM") {
     return Boolean(instagramCheckpoint(state));
@@ -140,13 +149,41 @@ export function confirmedPublication(
     (state.stage === "spotlight_published" ||
       "snapchatAttempt" in state ||
       "snapchatReady" in state);
-  if (execution && (pin || spotlight || platform === "SNAPCHAT")) {
+  if (
+    execution &&
+    state &&
+    (state.platform === "GOOGLE_BUSINESS" ||
+      "googleBusinessPost" in state ||
+      "googleBusinessTarget" in state)
+  ) {
+    if (
+      platform !== "GOOGLE_BUSINESS" ||
+      execution.postId !== target?.postId ||
+      execution.platformId !== target?.profileId
+    ) {
+      return;
+    }
+  } else if (execution && (pin || spotlight || platform === "SNAPCHAT")) {
     if (
       (pin && platform !== "PINTEREST") ||
       (spotlight && platform !== "SNAPCHAT") ||
       execution.postId !== target?.postId ||
       execution.platformId !== target?.connectionId ||
       typeof execution.platformPostId !== "string"
+    ) {
+      return;
+    }
+  } else if (
+    execution &&
+    state &&
+    ("blueskyTarget" in state ||
+      "blueskyReceipts" in state ||
+      "blueskyCreating" in state)
+  ) {
+    if (
+      platform !== "BLUESKY" ||
+      execution.postId !== target?.postId ||
+      execution.platformId !== target?.connectionId
     ) {
       return;
     }
@@ -196,6 +233,41 @@ export function confirmedPublication(
     const confirm = platform === "SNAPCHAT" ? confirmedSpotlight : confirmedPin;
     return confirm(receipt, settings.values, target, execution?.platformPostId);
   }
+  if (platform === "GOOGLE_BUSINESS") {
+    const { executionOutcome, ...receipt } = state;
+    if (segmentCount !== 1 || (executionOutcome && !execution)) {
+      return;
+    }
+    if (execution && "googleBusinessPost" in receipt) {
+      // A successful poll can leave the prior checkpoint if saving the
+      // final receipt failed but the worker committed its fenced outcome.
+      const pending = pendingPost(receipt, {
+        ...target,
+        segmentCount,
+        topicType:
+          "topicType" in settings.values
+            ? settings.values.topicType
+            : undefined,
+      });
+      if (!pending || pending.googleBusinessPost !== execution.platformPostId) {
+        return;
+      }
+      return {
+        platformPostId: pending.googleBusinessPost,
+        platformPostUrl: googlePostLink(execution.platformPostUrl),
+      };
+    }
+    const result = recoverPublication(
+      platform,
+      receipt,
+      settings.values,
+      target
+    );
+    if (execution && execution.platformPostId !== result?.platformPostId) {
+      return;
+    }
+    return result;
+  }
   if (platform === "INSTAGRAM") {
     // Keep the optional permalink lookup on ordinary resume. Once retries
     // end the bound media ID is enough to confirm the original publication.
@@ -216,8 +288,7 @@ export function confirmedPublication(
   if (
     platform === "FACEBOOK" ||
     platform === "LINKEDIN" ||
-    platform === "FARCASTER" ||
-    platform === "GOOGLE_BUSINESS"
+    platform === "FARCASTER"
   ) {
     return segmentCount === 1
       ? recoverPublication(platform, state, settings.values, target)
@@ -278,10 +349,22 @@ export function confirmedPublication(
     if (typeof profileId !== "string" || !validDid.test(profileId)) {
       return;
     }
-    const receipts = blueskyCheckpoint(state, profileId);
-    return receipts && receipts.length === segmentCount
-      ? blueskyPublication(profileId, receipts[0])
-      : undefined;
+    const { executionOutcome, ...progress } = state;
+    if (executionOutcome && !execution) {
+      return;
+    }
+    const receipts = blueskyCheckpoint(progress, {
+      ...target,
+      segmentCount,
+    })?.blueskyReceipts;
+    if (
+      !receipts ||
+      receipts.length !== segmentCount ||
+      (execution && execution.platformPostId !== receipts[0].uri)
+    ) {
+      return;
+    }
+    return blueskyPublication(profileId, receipts[0]);
   }
   if (platform !== "THREADS" && platform !== "TWITTER") {
     return;

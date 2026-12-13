@@ -1,5 +1,5 @@
+import { isDestinationLink } from "@delulu/core/publishing/destination-link";
 import {
-  getValidMediaUrls,
   type MediaType,
   providerSettingSchema,
   type ThreadsSettings,
@@ -216,14 +216,7 @@ const processPost = (
   replyToId?: string
 ): Effect.Effect<string, ConnectionError> =>
   Effect.gen(function* () {
-    const validation = threadsRules.validate({
-      text: post_.text,
-      media: post_.media,
-    });
-    if (!validation.valid) {
-      return yield* invalidMedia(PROVIDER, validation.errors.join(". "));
-    }
-    const validMedia = getValidMediaUrls(post_.media) as MediaType[];
+    const validMedia = post_.media;
 
     let container: Container;
     if (validMedia.length > 1) {
@@ -314,6 +307,25 @@ const publishContent = (
         postId: content.postId,
         connectionId: profile.id,
         profileId: profile.profileId,
+      },
+      validatePending: (segment) => {
+        const validation = threadsRules.validate(segment);
+        if (!validation.valid) {
+          return invalidMedia(PROVIDER, validation.errors.join(". "));
+        }
+        if (!(segment.text.trim() || segment.media.length)) {
+          return invalidMedia(PROVIDER, "A Threads post needs text or media");
+        }
+        if (
+          segment.media.some(
+            ({ url }) => !(url?.trim() && isDestinationLink(url))
+          )
+        ) {
+          return invalidMedia(
+            PROVIDER,
+            "Every Threads attachment needs an HTTP or HTTPS URL without credentials"
+          );
+        }
       },
       publish: (segment, parent, beforeCreate) =>
         processPost(segment, profile, settings, beforeCreate, parent),

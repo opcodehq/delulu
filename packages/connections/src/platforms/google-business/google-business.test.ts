@@ -835,3 +835,85 @@ describe("Business Profile OAuth and location selection", () => {
     expect(JSON.stringify(result)).not.toContain(REFRESH);
   });
 });
+
+describe("Business Profile destination changes", () => {
+  it.each([
+    { _id: "another" },
+    { socialType: "YOUTUBE" },
+    { googleBusinessAccount: "accounts/9" },
+    { profileId: "locations/9" },
+  ] as const)("stops when refresh reloads a different destination %j", async (change) => {
+    let locked = false;
+    const store = Layer.succeed(
+      ConnectionStore,
+      ConnectionStore.of({
+        getSocialProviderWithDecryptedTokens: () =>
+          Effect.succeed(locked ? profile(change) : profile({ expiresIn: 0 })),
+        updateSocialProvider: () => Effect.void,
+        withTokenRefreshLock: (_, refresh) => {
+          locked = true;
+          return refresh;
+        },
+      })
+    );
+    const request = vi.fn().mockResolvedValue(created());
+    vi.stubGlobal("fetch", request);
+    expect(
+      await publishOutcome(content({ topicType: "STANDARD" }), store)
+    ).toMatchObject({ status: "FAILED" });
+    expect(locked).toBe(true);
+    expect(request).not.toHaveBeenCalled();
+  });
+  it.each([
+    undefined,
+    " ",
+    "file:///photo",
+    "https://secret@example.test/photo",
+  ])("rejects an invalid photo URL (%#) before creating a text-only update", async (url) => {
+    const request = vi.fn().mockResolvedValue(created());
+    vi.stubGlobal("fetch", request);
+    const input = content(
+      { topicType: "STANDARD" },
+      { media: [{ mediaType: "IMAGE", url }] }
+    );
+    expect(await publishOutcome(input)).toMatchObject({
+      status: "FAILED",
+      retrySafe: true,
+    });
+    expect(request).not.toHaveBeenCalled();
+  });
+  it("saves processing ownership and refuses to attach it to a different post at the same location", async () => {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(created("PROCESSING"))
+      .mockResolvedValueOnce(created());
+    vi.stubGlobal("fetch", request);
+    const persist = vi.fn(async (_state: Record<string, unknown>) => undefined);
+    const input = content({ topicType: "STANDARD" });
+    const ctx = {
+      socialProviderId: "connection_gbp",
+      content: input,
+      persistProviderState: persist,
+    };
+    expect(
+      await runPublish("GOOGLE_BUSINESS", ctx, storeLayer())
+    ).toMatchObject({ status: "CONTINUE" });
+    const state = persist.mock.calls[0]?.[0];
+    expect(state).toMatchObject({
+      googleBusinessTarget: {
+        postId: "post_gbp",
+        connectionId: "connection_gbp",
+        topicType: "STANDARD",
+      },
+    });
+    const other = {
+      ...ctx,
+      content: { ...input, postId: "another" },
+      providerState: state,
+    };
+    expect(
+      await runPublish("GOOGLE_BUSINESS", other, storeLayer())
+    ).toMatchObject({ status: "FAILED", retrySafe: false });
+    expect(request).toHaveBeenCalledOnce();
+  });
+});

@@ -153,6 +153,11 @@ it("binds encrypted login state, PKCE and the same DPoP key to the refreshed acc
       }),
     withTokenRefreshLock: (_, run) => run,
   });
+  const beforeRefresh = forms.length;
+  await expect(
+    Effect.runPromise(openSession(store, "wrong-connection", did, raw))
+  ).rejects.toBeDefined();
+  expect(forms).toHaveLength(beforeRefresh);
   const session = await Effect.runPromise(
     openSession(store, "connection", did, raw)
   );
