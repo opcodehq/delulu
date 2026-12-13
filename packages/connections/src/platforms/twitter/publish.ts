@@ -23,14 +23,11 @@ import {
   profileNotFound,
   publishRejected,
 } from "../../errors";
+import { savePublishProgress } from "../../publish-progress";
 import { inspectMedia, readMediaRange } from "../../remote-media";
 import { ConnectionStore } from "../../services/connection-store";
 import { ensureFreshCredentials } from "../../services/token-service";
-import {
-  isPostId,
-  publishThread,
-  saveThreadProgress,
-} from "../../thread-checkpoint";
+import { isPostId, publishThread } from "../../thread-checkpoint";
 import type {
   PlatformPublisher,
   PostResult,
@@ -499,7 +496,7 @@ const publishTwitterArticle = Effect.fn("publishTwitterArticle")(function* (
     return twitterResult(profile, content.postId, saved.articlePostId);
   }
   const save = (state: Record<string, unknown>, beforePublishTo?: string) =>
-    saveThreadProgress(PROVIDER, persistProviderState, state, beforePublishTo);
+    savePublishProgress(PROVIDER, persistProviderState, state, beforePublishTo);
   let articleId = saved?.articleId;
   if (!articleId) {
     const mediaIds = yield* uploadTweetMedia(segment.media, client);

@@ -5,6 +5,7 @@ import {
   type ConnectionError,
   isDefinitePublishFailure,
 } from "./errors";
+import { savePublishProgress } from "./publish-progress";
 import { publishSegments } from "./segment-checkpoints";
 import type { PublishContext } from "./types";
 
@@ -59,22 +60,6 @@ export function threadCheckpoint(
     return;
   }
   return saved;
-}
-
-/** Only an impending public write requires a live profile. Keep confirmed receipts after disconnect. */
-export function saveThreadProgress(
-  provider: string,
-  persist: NonNullable<PublishContext["persistProviderState"]>,
-  progress: Record<string, unknown>,
-  beforePublishTo?: string
-) {
-  return Effect.tryPromise({
-    try: () =>
-      beforePublishTo === undefined
-        ? persist(progress)
-        : persist(progress, { beforePublishTo }),
-    catch: () => ambiguousPublish(provider),
-  });
 }
 
 export function publishThread<Segment>(input: {
@@ -132,7 +117,7 @@ export function publishThread<Segment>(input: {
           const prefix = { threadTarget, publishedSegmentIds: [...previous] };
           const beforeCreate = persist
             ? Effect.gen(function* () {
-                yield* saveThreadProgress(
+                yield* savePublishProgress(
                   provider,
                   persist,
                   { ...prefix, creatingSegment: true },
@@ -146,7 +131,7 @@ export function publishThread<Segment>(input: {
             .pipe(Effect.result);
           if (result._tag === "Failure") {
             if (persist && marked && isDefinitePublishFailure(result.failure)) {
-              yield* saveThreadProgress(
+              yield* savePublishProgress(
                 provider,
                 persist,
                 previous.length ? prefix : {}

@@ -186,6 +186,68 @@ describe("instagramPublisher.publish (Effect DI)", () => {
       }),
     updateSocialProvider: () => Effect.void,
   });
+  it.each([
+    "provider",
+    "connection",
+    "settings",
+    "content",
+    "segments",
+  ])("rejects mismatched Instagram %s before upload", async (change) => {
+    const post = vi
+      .spyOn(axios, "post")
+      .mockRejectedValue(new Error("unexpected upload"));
+    const store = Layer.succeed(ConnectionStore, {
+      getSocialProviderWithDecryptedTokens: () =>
+        Effect.succeed({
+          _id: change === "connection" ? "other" : "connection_ig",
+          socialType:
+            change === "provider"
+              ? ("FACEBOOK" as const)
+              : ("INSTAGRAM" as const),
+          accessToken: "access",
+          profileId: "profile_1",
+        }),
+      updateSocialProvider: () => Effect.void,
+    });
+    const segment = {
+      order: 0,
+      name: "Image",
+      text: "caption",
+      tags: [],
+      media: [media("IMAGE")],
+    };
+    const failure = await Effect.runPromise(
+      instagramPublisher
+        .publish({
+          socialProviderId: "connection_ig",
+          content: {
+            postId: "post",
+            socialProviderId: change === "content" ? "other" : "connection_ig",
+            providerSettings: {
+              type: "INSTAGRAM",
+              socialProviderId:
+                change === "settings" ? "other" : "connection_ig",
+              settings: {
+                shareToFeed: true,
+                trialReels: false,
+                graduationStrategy: "MANUAL",
+                shareToStory: false,
+              },
+            },
+            content:
+              change === "segments"
+                ? [segment, { ...segment, order: 1 }]
+                : [segment],
+          },
+        })
+        .pipe(Effect.provide(store), Effect.flip)
+    );
+    expect(post).not.toHaveBeenCalled();
+    expect(failure.code).toBe(
+      change === "segments" ? "INVALID_MEDIA" : "PROFILE_NOT_FOUND"
+    );
+  });
+
   const delivery = (
     state: Record<string, unknown>,
     save: (state: Record<string, unknown>) => Promise<void>,

@@ -786,6 +786,14 @@ New Bluesky checkpoints include the post, connection, author DID and segment cou
 
 A competing-worker regression reproduced a deadlock between the workspace stats trigger and the worker’s billing lock. Lease acquisition now skips locked posts and targets and requests a fresh read after one second. It does not increment the target attempt counter while waiting. The local worker suite covers both lock conflicts, concurrent recovery, changed identity and conflicting outcomes. Evidence is in `.context/bs-deadlock-red.log` and `.context/bs-ownership-*`. No deployed database or live Bluesky account was used.
 
+### Instagram and Facebook publishing authorization · 2026-12-14
+
+The worker checks the selected revision, attempt, active connection and profile immediately before Instagram publication, Facebook feed creation, Story submission and Reel finalization. A disconnect during upload or processing stops the public write. A request already sent can still produce a receipt. An interrupted Facebook feed request without a confirmed ID requires reconciliation.
+
+Recovery compares the worker result with the original post, connection, profile and provider receipt. Older Instagram jobs with only a worker result require a valid media ID and matching post and connection. Older Facebook feed results require a Page-qualified post ID. Remove these compatibility paths once jobs from workers without those checkpoints have drained.
+
+All four disconnect regressions reproduced with local PostgreSQL and mocked provider calls. See .context/meta-guard-red.log and .context/meta-verified-* for the worker and provider checks. Live permissions, account eligibility and delivery remain unverified.
+
 ### Threads and X authorization during delivery · 2026-12-14
 
 The worker now checks the active connection, workspace, profile, selected revision and attempt when recording the intent to publish each Threads or X segment, including single posts and the public step of X Articles. Receipts can still be saved after disconnect. A disconnect cannot recall a request already sent. X also checks that a token refresh still belongs to the selected profile.

@@ -176,12 +176,23 @@ const seed = (
     }).pipe(Effect.provide(Pg))
   );
 
+const disconnectDuringUpload = (connectionId: string) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE connections SET disconnected_at=now() WHERE id=${connectionId}`;
+    }).pipe(Effect.provide(Pg))
+  );
+
 describe("Durable publish outcomes", () => {
   it.each([
     "processing",
     "publishing",
     "published",
-  ] as const)("resumes only safe Instagram states after a crash during %s", async (stage) => {
+    "disconnect",
+  ] as const)("resumes only safe Instagram states after a crash during %s", async (scenario) => {
+    const disconnected = scenario === "disconnect";
+    const stage = disconnected ? "processing" : scenario;
     const seeded = await seed("Instagram Reel", true);
     const profileId = crypto.randomUUID();
     const token = await Effect.runPromise(
@@ -223,8 +234,11 @@ describe("Durable publish outcomes", () => {
         .mockResolvedValueOnce({
           data: { id: "existing", status_code: "IN_PROGRESS" },
         })
-        .mockResolvedValueOnce({
-          data: { id: "existing", status_code: "FINISHED" },
+        .mockImplementationOnce(async () => {
+          if (disconnected) {
+            await disconnectDuringUpload(seeded.connectionId);
+          }
+          return { data: { id: "existing", status_code: "FINISHED" } };
         });
     }
     try {
@@ -233,6 +247,24 @@ describe("Durable publish outcomes", () => {
         expect(next).toBeGreaterThan(0);
         expect(post).not.toHaveBeenCalled();
         await execute(seeded, runPublish);
+        if (disconnected) {
+          await execute(seeded, runPublish);
+          expect(post).not.toHaveBeenCalled();
+          const [target] = await Effect.runPromise(
+            Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient;
+              return yield* sql`SELECT status,provider_state FROM post_targets WHERE id=${seeded.targetId}`;
+            }).pipe(Effect.provide(Pg))
+          );
+          expect(target).toMatchObject({
+            status: "failed",
+            providerState: {
+              stage: "instagram_processing",
+              containerId: "existing",
+            },
+          });
+          return;
+        }
         expect(
           new URL(post.mock.calls[0][0]).searchParams.get("creation_id")
         ).toBe("existing");
@@ -425,7 +457,7 @@ describe("Durable publish outcomes", () => {
     const result = {
       platformPostId: "remote-automation",
       platformPostUrl: "https://example.test/remote-automation",
-      platformId: "INSTAGRAM",
+      platformId: seeded.connectionId,
       postId: seeded.postId,
       postedAt: new Date(),
     };
@@ -433,6 +465,7 @@ describe("Durable publish outcomes", () => {
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* sql`UPDATE connections SET platform = 'INSTAGRAM' WHERE id = ${seeded.connectionId}`;
+        yield* sql`UPDATE post_targets SET settings='{"platform":"INSTAGRAM","values":{}}'::jsonb WHERE id=${seeded.targetId}`;
         yield* sql`INSERT INTO automations
             (id, workspace_id, connection_id, platform, category, triggers)
             VALUES (${automationId}, ${seeded.workspaceId}, ${seeded.connectionId}, 'instagram', 'dm', ${JSON.stringify(triggers)}::jsonb)`;
@@ -2347,15 +2380,18 @@ describe("Google Business Profile through the publish pipeline", () => {
 });
 
 it.each([
-  "feed",
-  "story",
-  "reel",
-])("restores a confirmed Facebook %s without a second create", async (kind) => {
+  ["feed", false],
+  ["story", false],
+  ["reel", false],
+  ["feed", true],
+  ["story", true],
+  ["reel", true],
+] as const)("checks Facebook %s authorization and receipt recovery (disconnect=%s)", async (kind, disconnected) => {
   const isStory = kind === "story";
   const reel = kind === "reel";
   const seeded = await seed(
     isStory ? "" : "Post",
-    isStory ? "story-photo" : reel
+    isStory || (disconnected && !reel) ? "story-photo" : reel
   );
   const profileId = String(
     Number.parseInt(crypto.randomUUID().slice(0, 8), 16) + 1
@@ -2402,8 +2438,20 @@ it.each([
         .mockResolvedValueOnce(
           new Response("video", { headers: { "content-length": "5" } })
         )
-        .mockResolvedValueOnce(Response.json({ success: true }))
+        .mockImplementationOnce(async () => {
+          if (disconnected) {
+            await disconnectDuringUpload(seeded.connectionId);
+          }
+          return Response.json({ success: true });
+        })
     );
+  } else if (disconnected) {
+    post
+      .mockImplementationOnce(async () => {
+        await disconnectDuringUpload(seeded.connectionId);
+        return { data: { id: "777" } };
+      })
+      .mockRejectedValue(new Error("Unexpected public write"));
   } else if (isStory) {
     post.mockResolvedValueOnce({ data: { id: "777" } }).mockResolvedValueOnce({
       data: { success: true, post_id: platformPostId },
@@ -2414,6 +2462,24 @@ it.each([
     get.mockRejectedValueOnce(new Error("Link unavailable"));
   }
   try {
+    if (disconnected) {
+      await execute(seeded, runPublish);
+      await execute(seeded, runPublish);
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(post.mock.calls[0]?.[0]).toContain(
+        reel ? "/video_reels" : "/photos"
+      );
+      expect(get).not.toHaveBeenCalled();
+      const [target] = await Effect.runPromise(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          return yield* sql`SELECT status,provider_state,platform_post_id FROM post_targets WHERE id=${seeded.targetId}`;
+        }).pipe(Effect.provide(Pg))
+      );
+      expect(target).toMatchObject({ status: "failed", platformPostId: null });
+      expect(target?.providerState).toEqual({});
+      return;
+    }
     const result = await interruptAcceptedPublish(seeded);
     expect(result).toMatchObject({
       stopped: expect.stringContaining("Interrupted after acceptance"),

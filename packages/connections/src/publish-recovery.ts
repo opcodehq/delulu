@@ -11,7 +11,11 @@ import {
   type GoogleBusinessTargetInput,
   pendingPost,
 } from "./platforms/google-business/checkpoint";
-import { instagramCheckpoint } from "./platforms/instagram/checkpoint";
+import {
+  instagramCheckpoint,
+  instagramId,
+  instagramReceipt,
+} from "./platforms/instagram/checkpoint";
 import { linkedInUpload } from "./platforms/linkedin/checkpoint";
 import {
   confirmedPin,
@@ -28,7 +32,11 @@ import {
   canResumeYouTube,
   confirmedYouTubePublication,
 } from "./platforms/youtube/checkpoint";
-import { googlePostLink, recoverPublication } from "./post-receipt";
+import {
+  facebookExecutionReceipt,
+  googlePostLink,
+  recoverPublication,
+} from "./post-receipt";
 import { type ThreadTarget, threadCheckpoint } from "./thread-checkpoint";
 import type { PostResult, PublishableSocialType } from "./types";
 
@@ -127,6 +135,13 @@ export function confirmedPublication(
   },
   execution?: PostResult
 ) {
+  const metaState =
+    state &&
+    (state.platform === "FACEBOOK" ||
+      "facebookPageId" in state ||
+      state.stage === "facebook_feed_publishing" ||
+      (typeof state.stage === "string" &&
+        state.stage.startsWith("instagram_")));
   // The worker appends its result to the checkpoint. A bound
   // receipt must still agree with it before either can confirm delivery.
   if (
@@ -167,6 +182,19 @@ export function confirmedPublication(
       platform !== "BLUESKY" ||
       execution.postId !== target?.postId ||
       execution.platformId !== target?.connectionId
+    ) {
+      return;
+    }
+  } else if (
+    execution &&
+    (platform === "FACEBOOK" || platform === "INSTAGRAM" || metaState)
+  ) {
+    if (
+      (platform !== "FACEBOOK" && platform !== "INSTAGRAM") ||
+      !target ||
+      execution.postId !== target.postId ||
+      execution.platformId !== target.connectionId ||
+      typeof execution.platformPostId !== "string"
     ) {
       return;
     }
@@ -258,19 +286,46 @@ export function confirmedPublication(
   if (platform === "INSTAGRAM") {
     // Keep the optional permalink lookup on ordinary resume. Once retries
     // end the bound media ID is enough to confirm the original publication.
-    if (segmentCount !== 1 || !target?.terminal) {
+    if (segmentCount !== 1 || !target || !(target.terminal || execution)) {
       return;
     }
-    const saved = instagramCheckpoint(state);
+    const { executionOutcome, ...progress } = state;
+    if (executionOutcome && !execution) {
+      return;
+    }
+    // Before Instagram container checkpoints, a worker could persist just
+    // the confirmed result. Remove once pre-checkpoint jobs have drained.
     if (
-      saved?.stage === "instagram_published" &&
+      execution &&
+      Object.keys(progress).length === 0 &&
+      instagramId.safeParse(execution.platformPostId).success
+    ) {
+      return execution;
+    }
+    const saved = instagramReceipt(progress, execution?.platformPostId);
+    if (
+      saved &&
       saved.profileId === target.profileId &&
       saved.connectionId === target.connectionId &&
       saved.postId === target.postId
     ) {
-      return { platformPostId: saved.mediaId, platformPostUrl: "" };
+      return {
+        platformPostId: saved.mediaId,
+        platformPostUrl: execution?.platformPostUrl ?? "",
+      };
     }
     return;
+  }
+  if (platform === "FACEBOOK" && execution) {
+    const { executionOutcome, ...progress } = state;
+    const receipt = facebookExecutionReceipt(progress, execution);
+    const saved =
+      receipt && segmentCount === 1
+        ? recoverPublication(platform, receipt, settings.values, target)
+        : undefined;
+    return saved?.platformPostId === execution.platformPostId
+      ? execution
+      : undefined;
   }
   if (
     platform === "FACEBOOK" ||
