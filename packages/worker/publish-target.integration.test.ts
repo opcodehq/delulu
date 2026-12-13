@@ -1578,6 +1578,98 @@ describe("Google Business Profile through the publish pipeline", () => {
 });
 
 it.each([
+  "feed",
+  "story",
+  "reel",
+])("restores a confirmed Facebook %s without a second create", async (kind) => {
+  const isStory = kind === "story";
+  const reel = kind === "reel";
+  const seeded = await seed(
+    isStory ? "" : "Post",
+    isStory ? "story-photo" : reel
+  );
+  const profileId = String(
+    Number.parseInt(crypto.randomUUID().slice(0, 8), 16) + 1
+  );
+  const token = await Effect.runPromise(
+    makeTokenCipher("integration-key").encrypt("page-secret")
+  );
+  const settings = {
+    platform: "FACEBOOK",
+    values: { privacy: "PUBLIC", shareToStory: isStory },
+  };
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE connections SET platform='FACEBOOK',profile_id=${profileId},access_token=${token.ciphertext},cipher_version='v1' WHERE id=${seeded.connectionId}`;
+      yield* sql`UPDATE post_targets SET settings=${JSON.stringify(settings)}::jsonb WHERE id=${seeded.targetId}`;
+    }).pipe(Effect.provide(Pg))
+  );
+  const platformPostId = reel ? "123" : profileId + "_456";
+  const post = vi.spyOn(axios, "post");
+  const get = vi.spyOn(axios, "get");
+  if (reel) {
+    post
+      .mockResolvedValueOnce({
+        data: {
+          video_id: "123",
+          upload_url: "https://rupload.facebook.com/video-upload/v23.0/123",
+        },
+      })
+      .mockResolvedValueOnce({ data: { success: true } });
+    get.mockResolvedValueOnce({
+      data: {
+        id: "123",
+        status: {
+          video_status: "ready",
+          publishing_phase: { publish_status: "published" },
+        },
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response("video", { headers: { "content-length": "5" } })
+        )
+        .mockResolvedValueOnce(Response.json({ success: true }))
+    );
+  } else if (isStory) {
+    post.mockResolvedValueOnce({ data: { id: "777" } }).mockResolvedValueOnce({
+      data: { success: true, post_id: platformPostId },
+    });
+    get.mockRejectedValueOnce(new Error("Link unavailable"));
+  } else {
+    post.mockResolvedValueOnce({ data: { id: platformPostId } });
+    get.mockRejectedValueOnce(new Error("Link unavailable"));
+  }
+  try {
+    const result = await interruptAcceptedPublish(seeded);
+    expect(result).toMatchObject({
+      stopped: expect.stringContaining("Interrupted after acceptance"),
+      accepted: { status: "PUBLISHED", result: { platformPostId } },
+      target: {
+        status: "published",
+        platformPostId,
+        platformPostUrl: reel
+          ? "https://www.facebook.com/" + profileId + "/videos/123"
+          : "",
+      },
+      attempts: 1,
+      completions: 1,
+    });
+    expect(JSON.stringify(result.target)).not.toContain("page-secret");
+    expect(post).toHaveBeenCalledTimes(kind === "feed" ? 1 : 2);
+    expect(get).toHaveBeenCalledOnce();
+  } finally {
+    post.mockRestore();
+    get.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
   false,
   true,
 ])("never repeats a Facebook Story after a lost receipt (asset removed: %s)", async (removed) => {

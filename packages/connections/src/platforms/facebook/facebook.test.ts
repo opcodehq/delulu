@@ -149,8 +149,8 @@ it.each([
     .spyOn(axios, "post")
     .mockResolvedValueOnce({
       data: {
-        video_id: "video",
-        upload_url: "https://rupload.facebook.com/video-upload/v23.0/video",
+        video_id: "123",
+        upload_url: "https://rupload.facebook.com/video-upload/v23.0/123",
       },
     })
     .mockResolvedValueOnce({ data: { success: true } });
@@ -169,6 +169,7 @@ it.each([
   } else {
     get.mockResolvedValue({
       data: {
+        id: "123",
         status: {
           video_status: "ready",
           publishing_phase: { status: "complete", publish_status: state },
@@ -184,7 +185,7 @@ it.each([
   if (state === "published") {
     expect(result).toMatchObject({
       _tag: "Success",
-      success: { platformPostId: "video" },
+      success: { platformPostId: "123" },
     });
   } else {
     expect(result).toMatchObject({
@@ -245,6 +246,7 @@ it("checkpoints before finish and recovers a lost acknowledgement by reading onl
     .mockRejectedValueOnce(new Error("offline"))
     .mockResolvedValueOnce({
       data: {
+        id: "123",
         status: {
           video_status: "ready",
           publishing_phase: { publish_status: "published" },
@@ -261,6 +263,11 @@ it("checkpoints before finish and recovers a lost acknowledgement by reading onl
   expect(atFinish).toEqual(checkpoint);
   const receipt = await Effect.runPromise(feed("PUBLIC", reel, saved, persist));
   expect(receipt.platformPostId).toBe("123");
+  expect(saved).toMatchObject({
+    platform: "FACEBOOK",
+    kind: "reel",
+    remoteId: "123",
+  });
   expect(get).toHaveBeenCalledTimes(2);
   expect(get).toHaveBeenCalledWith(
     expect.stringContaining("/123"),
@@ -376,6 +383,17 @@ it("publishes a fresh unpublished photo as a Story only and retains the Story po
     .mockResolvedValueOnce({ data: { data: [listedStory] } });
   const result = await Effect.runPromise(story(photo, {}, save));
   expect(result.platformPostUrl).toBe("https://facebook.com/stories/456");
+  expect(save.mock.calls[1]?.[0]).toEqual({
+    platform: "FACEBOOK",
+    profileId: "page",
+    connectionId: "facebook",
+    postId: "post",
+    kind: "story",
+    remoteId: "456",
+  });
+  expect(save.mock.invocationCallOrder[1]).toBeLessThan(
+    get.mock.invocationCallOrder[0]
+  );
   expect(get).toHaveBeenCalledTimes(1);
   expect(result.platformPostId).toBe("456");
   expect(
@@ -572,4 +590,89 @@ it.each([
     platformPostId: "page_2",
     platformPostUrl: "",
   });
+});
+
+it.each([
+  "999",
+  undefined,
+])("rejects a Reel publication response with video ID %s", async (id) => {
+  const save = vi.fn().mockResolvedValue(undefined);
+  vi.spyOn(axios, "get").mockResolvedValue({
+    data: {
+      id,
+      status: {
+        video_status: "ready",
+        publishing_phase: { publish_status: "published" },
+      },
+    },
+  });
+  expect(
+    await Effect.runPromise(
+      feed("PUBLIC", reel, checkpoint, save).pipe(Effect.flip)
+    )
+  ).toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+  expect(save).not.toHaveBeenCalled();
+});
+it("never accepts a Story from another Page in the create response or the listing", async () => {
+  const post = vi
+    .spyOn(axios, "post")
+    .mockResolvedValueOnce({ data: { id: "123" } })
+    .mockResolvedValueOnce({ data: { success: true, post_id: "88_456" } });
+  const get = vi.spyOn(axios, "get").mockResolvedValue({
+    data: { data: [{ ...listedStory, post_id: "88_456" }] },
+  });
+  const save = vi.fn(async (_state: Record<string, unknown>) => undefined);
+  let state = {};
+  for (let n = 1; n <= 2; n++) {
+    expect(
+      await Effect.runPromise(story(photo, state, save).pipe(Effect.flip))
+    ).toMatchObject({ code: "PUBLISH_CONTINUATION" });
+    state = save.mock.calls.at(-1)![0];
+    expect(state).toMatchObject({
+      facebookStoryMediaId: "123",
+      facebookPolls: n,
+    });
+  }
+  expect(post).toHaveBeenCalledTimes(2);
+  expect(get).toHaveBeenCalledOnce();
+});
+it.each([
+  false,
+  true,
+])("saves the Page post before optional link discovery (storage failed: %s)", async (failed) => {
+  const post = vi
+    .spyOn(axios, "post")
+    .mockResolvedValueOnce({ data: { id: "page_123" } });
+  const save = vi.fn().mockResolvedValue(undefined);
+  if (failed) {
+    save.mockRejectedValueOnce(new Error("lost lease"));
+  }
+  const get = vi.spyOn(axios, "get").mockResolvedValueOnce({
+    data: {
+      id: "page_123",
+      permalink_url: "https://www.facebook.com/page/posts/123",
+    },
+  });
+  const result = await Effect.runPromise(feed("PUBLIC", [], {}, save));
+  expect(save).toHaveBeenCalledWith({
+    platform: "FACEBOOK",
+    profileId: "page",
+    connectionId: "facebook",
+    postId: "post",
+    kind: "feed",
+    remoteId: "page_123",
+  });
+  expect(result.platformPostId).toBe("page_123");
+  expect(post).toHaveBeenCalledOnce();
+  if (failed) {
+    expect(get).not.toHaveBeenCalled();
+    expect(result.platformPostUrl).toBe("");
+  } else {
+    expect(save.mock.invocationCallOrder[0]).toBeLessThan(
+      get.mock.invocationCallOrder[0]
+    );
+    expect(result.platformPostUrl).toBe(
+      "https://www.facebook.com/page/posts/123"
+    );
+  }
 });

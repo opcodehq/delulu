@@ -5,6 +5,7 @@ import {
 } from "@delulu/core/publishing/linkedin";
 import { Effect, Schema } from "effect";
 import { z } from "zod";
+import { facebookMediaId, pagePostId } from "./platforms/facebook/checkpoint";
 import { LocalPostName } from "./platforms/google-business/checkpoint";
 import type { PublishContext } from "./types";
 
@@ -15,6 +16,12 @@ export const castHash = z.string().regex(/^0x[0-9a-f]{40}$/i);
 const id = z.string().regex(/^\S+$/);
 const binding = { postId: id, connectionId: id, profileId: id };
 const confirmed = z.discriminatedUnion("platform", [
+  z.strictObject({
+    ...binding,
+    platform: z.literal("FACEBOOK"),
+    kind: z.enum(["feed", "story", "reel"]),
+    remoteId: id,
+  }),
   z.strictObject({
     ...binding,
     platform: z.literal("LINKEDIN"),
@@ -57,6 +64,14 @@ function googlePostLink(raw: string) {
 function publication(receipt: Receipt) {
   const platformPostId = receipt.remoteId;
   switch (receipt.platform) {
+    case "FACEBOOK":
+      return {
+        platformPostId,
+        platformPostUrl:
+          receipt.kind === "reel"
+            ? `https://www.facebook.com/${receipt.profileId}/videos/${platformPostId}`
+            : "",
+      };
     case "LINKEDIN":
       return {
         platformPostId,
@@ -79,20 +94,28 @@ function publication(receipt: Receipt) {
 
 // Called only after the publisher has verified a final provider response.
 // If this write fails the worker still has its fenced executionOutcome write.
-export function recordPublication(ctx: PublishContext, receipt: Receipt) {
-  const persist = ctx.persistProviderState;
-  const result = publication(receipt);
-  if (!persist) {
-    return Effect.succeed(result);
-  }
-  const state =
-    receipt.platform === "GOOGLE_BUSINESS"
-      ? { ...receipt, searchUrl: result.platformPostUrl }
-      : receipt;
-  return Effect.tryPromise(() => persist(state)).pipe(
-    Effect.result,
-    Effect.as(result)
-  );
+export function recordPublication(
+  ctx: PublishContext,
+  receipt: Receipt,
+  link?: Effect.Effect<string>
+) {
+  return Effect.gen(function* () {
+    const persist = ctx.persistProviderState;
+    const result = publication(receipt);
+    if (persist) {
+      const state =
+        receipt.platform === "GOOGLE_BUSINESS"
+          ? { ...receipt, searchUrl: result.platformPostUrl }
+          : receipt;
+      const saved = yield* Effect.tryPromise(() => persist(state)).pipe(
+        Effect.result
+      );
+      if (saved._tag === "Failure") {
+        return result;
+      }
+    }
+    return link ? { ...result, platformPostUrl: yield* link } : result;
+  });
 }
 
 export function recoverPublication(
@@ -118,6 +141,19 @@ export function recoverPublication(
     return;
   }
   switch (receipt.platform) {
+    case "FACEBOOK": {
+      const story = "shareToStory" in values ? values.shareToStory : false;
+      if (
+        !("privacy" in values) ||
+        values.privacy !== "PUBLIC" ||
+        story !== (receipt.kind === "story") ||
+        !pagePostId(receipt.profileId, receipt.remoteId) ||
+        (receipt.kind === "reel" && !facebookMediaId.test(receipt.remoteId))
+      ) {
+        return;
+      }
+      break;
+    }
     case "LINKEDIN": {
       const page = isLinkedInPage(
         receipt.profileId,

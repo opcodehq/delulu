@@ -121,6 +121,7 @@ export function confirmedPublication(
     return;
   }
   if (
+    platform === "FACEBOOK" ||
     platform === "LINKEDIN" ||
     platform === "FARCASTER" ||
     platform === "GOOGLE_BUSINESS"

@@ -422,3 +422,66 @@ it("refuses to attribute a confirmed post to another destination or revision tar
     }
   }
 });
+
+it.each([
+  "feed",
+  "story",
+  "reel",
+])("binds a final Facebook %s receipt to a public Page target", (kind) => {
+  const target = {
+    postId: "post",
+    connectionId: "connection",
+    profileId: "42",
+    username: "user",
+  };
+  const values = { privacy: "PUBLIC", shareToStory: kind === "story" };
+  const remoteId = kind === "reel" ? "123" : "42_123";
+  const state = {
+    platform: "FACEBOOK",
+    postId: "post",
+    connectionId: "connection",
+    profileId: "42",
+    kind,
+    remoteId,
+  };
+  const read = (change: Record<string, unknown>, settings: object = values) =>
+    confirmedPublication(
+      "FACEBOOK",
+      { platform: "FACEBOOK", values: settings },
+      { ...state, ...change },
+      1,
+      target
+    );
+  expect(read({})?.platformPostId).toBe(remoteId);
+  for (const change of [
+    { postId: "other" },
+    { connectionId: "other" },
+    { profileId: "99" },
+    { remoteId: "99_123" },
+    { remoteId: "invalid" },
+    { kind: "draft" },
+    { facebookPolls: 1 },
+  ]) {
+    expect(read(change)).toBeUndefined();
+  }
+  expect(read({}, { ...values, privacy: "ONLY_ME" })).toBeUndefined();
+  expect(
+    read({}, { ...values, shareToStory: !values.shareToStory })
+  ).toBeUndefined();
+  if (kind === "reel") {
+    expect(read({ remoteId: "42_123" })).toBeUndefined();
+  }
+  for (const partial of [
+    { facebookReelId: "123" },
+    { facebookStoryMediaId: "123", facebookStoryType: "photo" },
+  ]) {
+    const mixed = {
+      ...state,
+      ...partial,
+      facebookPageId: "42",
+      facebookPolls: 1,
+    };
+    expect(canResumePublish("FACEBOOK", mixed, "expired-lease")).toBe(false);
+    expect(read(mixed)).toBeUndefined();
+  }
+});
