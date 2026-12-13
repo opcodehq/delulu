@@ -12,6 +12,7 @@ const linkedin = { id: "connection_linkedin001", platform: "LINKEDIN" };
 
 const bluesky = { id: "connection_bluesky0001", platform: "BLUESKY" };
 const facebook = { id: "connection_facebook0001", platform: "FACEBOOK" };
+const snapchat = { id: "connection_snapchat001", platform: "SNAPCHAT" };
 const pinterest = { id: "connection_pinterest001", platform: "PINTEREST" };
 const youtube = { id: "connection_youtube0001", platform: "YOUTUBE" };
 const skyPost = {
@@ -34,7 +35,7 @@ const fakeApi = (targets: readonly unknown[] = [], draft: object = {}) => {
       blueskyPost,
       list: () =>
         Effect.succeed({
-          data: [x, linkedin, facebook, bluesky, youtube, pinterest],
+          data: [x, linkedin, facebook, bluesky, youtube, pinterest, snapchat],
         }),
     },
     posts: {
@@ -557,6 +558,71 @@ it("binds Pinterest options to one account and never reuses a section across boa
         })
       ).isError
     ).toBe(true);
+    expect(create).toHaveBeenCalledOnce();
+  } finally {
+    await tools.close();
+  }
+});
+
+it("binds Spotlight locale to Snapchat on create and edit", async () => {
+  const settings = { platform: "SNAPCHAT", values: { locale: "fr_CA" } };
+  const { client, create, update } = fakeApi([
+    { connectionId: snapchat.id, groupId: "default", settings },
+  ]);
+  const tools = await connectTools(client);
+  try {
+    const args = {
+      workspaceId,
+      content: [
+        {
+          order: 0,
+          name: "Film",
+          text: "Markets",
+          media: [{ id: "media_aaaaaaaaaaaa" }],
+        },
+      ],
+      socialProviderIds: [linkedin.id, snapchat.id],
+      snapchatLocale: "fr_CA",
+    };
+    expect(
+      (await tools.callTool({ name: "create_post", arguments: args })).isError
+    ).toBeFalsy();
+    expect(targetSettings(create.mock.calls[0]?.[0])).toEqual([
+      {
+        connectionId: linkedin.id,
+        settings: { platform: "LINKEDIN", values: { visibility: "PUBLIC" } },
+      },
+      { connectionId: snapchat.id, settings },
+    ]);
+    expect(
+      (
+        await tools.callTool({
+          name: "update_post",
+          arguments: {
+            workspaceId,
+            id: "post_aaaaaaaaaaaa",
+            snapchatLocale: "en_IN",
+          },
+        })
+      ).isError
+    ).toBeFalsy();
+    expect(targetSettings(update.mock.calls[0]?.[0])[0]?.settings).toEqual({
+      platform: "SNAPCHAT",
+      values: { locale: "en_IN" },
+    });
+    for (const change of [
+      { snapchatLocale: "bad" },
+      { socialProviderIds: [linkedin.id] },
+    ]) {
+      expect(
+        (
+          await tools.callTool({
+            name: "create_post",
+            arguments: { ...args, ...change },
+          })
+        ).isError
+      ).toBe(true);
+    }
     expect(create).toHaveBeenCalledOnce();
   } finally {
     await tools.close();

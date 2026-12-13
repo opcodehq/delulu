@@ -18,7 +18,11 @@ The account picker currently shows Snapchat to administrators. This is a discove
 
 Use one MP4 video, 5 to 300 seconds long, and a description of up to 160 characters. The client defaults to en_US. Set the language and country in channel options or pass `{"platform":"SNAPCHAT","values":{"locale":"fr_CA"}}` as the target settings. The initial implementation limits a file to 280 MiB using 35 bounded 8 MiB reads. The [media API](https://developers.snap.com/marketing-api/Public-Profile-API/ProfileAssetManagement) accepts larger files with larger parts.
 
-The worker validates the authorized profile before uploading. It encrypts the video, uploads parts and finalizes the container, then checkpoints the intended submission before issuing the Spotlight request. A successful response must include a Spotlight ID. Provider moderation and visibility can still change. If the response is lost, check the account before attempting a new submission. Upload failures may leave an unused container until expiry.
+CLI commands `post` and `edit` accept `--snapchat-locale fr_CA`. MCP tools `create_post` and `update_post` accept `snapchatLocale`. This option applies to all selected Snapchat targets. Omit it on edit to preserve saved locales. Reviewers see the locale in the approval dialog.
+
+The worker checks the authorized profile, encrypts the video and uploads the parts. After finalization it saves a media ID bound to the profile, account, post, video, description and locale. For up to one hour after finalization a restarted worker can reuse the upload after rechecking the profile. This is a local recovery limit. Snap may reject a container sooner.
+
+Before sending the Spotlight request the worker replaces that checkpoint with a submission marker. A restart with only that marker requires reconciliation. The worker saves the confirmed publication before finalizing the job. A successful response must include a Spotlight ID. Provider moderation and visibility can still change. If the response is lost, check the account before attempting a new submission. Upload failures may leave an unused container until expiry.
 
 ## Reviewer checks still needed
 

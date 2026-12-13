@@ -1,6 +1,7 @@
 import {
   applyBlueskyOptions,
   applyPinterestOptions,
+  applySnapchatLocale,
   applyTwitterPostOptions,
   applyYouTubeOptions,
   type BlueskyCard,
@@ -130,6 +131,7 @@ export interface SubmitPostInput {
   readonly idempotencyKey?: string;
   readonly scheduledAt?: string;
   readonly privacy?: string;
+  readonly snapchatLocale?: string;
   readonly pinterest?: PinterestPostOptions;
   readonly youtube?: YouTubePostOptions;
   readonly blueskyCard?: BlueskyCard | null;
@@ -368,6 +370,7 @@ export const submitPost = async (
     (input.caption.trim() ||
       input.altText ||
       trialReel ||
+      input.snapchatLocale !== undefined ||
       input.twitter ||
       input.privacy ||
       splitValues(input.mediaSources).length !== 1)
@@ -473,6 +476,17 @@ export const submitPost = async (
       message: cause instanceof Error ? cause.message : String(cause),
       exitCode: 2,
     });
+  }
+  if (input.snapchatLocale !== undefined) {
+    try {
+      connections = applySnapchatLocale(connections, input.snapchatLocale);
+    } catch (cause) {
+      throw new CliError({
+        code: "INVALID_SNAPCHAT_OPTIONS",
+        message: cause instanceof Error ? cause.message : String(cause),
+        exitCode: 2,
+      });
+    }
   }
   if (input.pinterest) {
     try {

@@ -150,6 +150,7 @@ export class DeluluApiClient {
         data.content[0].media?.length !== 1 ||
         data.youtube ||
         data.privacyStatus ||
+        data.snapchatLocale !== undefined ||
         data.pinterest ||
         data.blueskyCard ||
         data.blueskyReference ||
@@ -225,6 +226,7 @@ export class DeluluApiClient {
       ),
       content: data.content,
       privacy: data.privacyStatus,
+      snapchatLocale: data.snapchatLocale,
       pinterest: data.pinterest,
       youtube: data.youtube,
       blueskyLanguages: data.blueskyLanguages,
@@ -447,6 +449,7 @@ export class DeluluApiClient {
 
 interface McpPostInput {
   readonly content: readonly SimplePostSegment[];
+  readonly snapchatLocale?: string;
   readonly pinterest?: PinterestPostOptions;
   readonly youtube?: YouTubePostOptions;
   readonly socialProviderIds: readonly string[];

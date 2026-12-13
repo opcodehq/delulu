@@ -664,3 +664,46 @@ it("rejects invalid YouTube privacy before uploading and keeps disclosure scoped
     })
   );
 });
+
+it("checks Spotlight language before uploading and scopes it to Snapchat", async () => {
+  const create = vi.fn(async () => post("draft"));
+  const addMedia = vi.fn(async () => ({
+    id: "media_aaaaaaaaaaaa",
+    mediaType: "VIDEO",
+  }));
+  const snap = { id: "connection_snapchat001", platform: "SNAPCHAT" };
+  const other = { id: "connection_twitter0001", platform: "TWITTER" };
+  const adapter = adapterFor({
+    create,
+    addMedia,
+    listAccounts: async () => [snap, other],
+  });
+  const input = {
+    caption: "Film",
+    intent: "draft" as const,
+    accountSelectors: ["snapchat", "twitter"],
+    mediaSources: ["video.mp4"],
+    snapchatLocale: "fr_CA",
+  };
+  for (const change of [
+    { snapchatLocale: "fr-ca" },
+    { accountSelectors: ["twitter"] },
+  ]) {
+    await expect(
+      submitPost({ ...input, ...change }, adapter)
+    ).rejects.toMatchObject({ code: "INVALID_SNAPCHAT_OPTIONS" });
+  }
+  expect(addMedia).not.toHaveBeenCalled();
+  await submitPost(input, adapter);
+  expect(create).toHaveBeenCalledWith(
+    expect.objectContaining({
+      connections: [
+        {
+          ...snap,
+          settings: { platform: "SNAPCHAT", values: { locale: "fr_CA" } },
+        },
+        other,
+      ],
+    })
+  );
+});

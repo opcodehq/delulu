@@ -1,5 +1,6 @@
 import type { PostView, PostWrite } from "@delulu/contracts";
 import { pinterestSettingsSchema } from "@delulu/core/publishing/pinterest";
+import { spotlightLocale } from "@delulu/core/publishing/snapchat";
 import {
   youtubeCategoryIdPattern,
   youtubeRegionPattern,
@@ -15,6 +16,23 @@ import {
   type TwitterPostOptions,
   youtubeVisibility,
 } from "./post-write.js";
+
+export function applySnapchatLocale(
+  connections: readonly SimplePostConnection[],
+  locale: string
+): SimplePostConnection[] {
+  if (!spotlightLocale.test(locale)) {
+    throw new Error("Use a Snapchat locale such as fr_CA");
+  }
+  if (!connections.some((c) => c.platform.toUpperCase() === "SNAPCHAT")) {
+    throw new Error("Select a Snapchat account to set the Spotlight locale");
+  }
+  return connections.map((c) =>
+    c.platform.toUpperCase() === "SNAPCHAT"
+      ? { ...c, settings: { platform: "SNAPCHAT", values: { locale } } }
+      : c
+  );
+}
 
 export interface PinterestPostOptions {
   readonly boardId?: string;
@@ -146,6 +164,7 @@ interface Edit extends PublishingOptions {
 
 interface PublishingOptions {
   privacy?: string;
+  snapchatLocale?: string;
   pinterest?: PinterestPostOptions;
   youtube?: YouTubePostOptions;
   blueskyCard?: BlueskyCard | null;
@@ -161,7 +180,11 @@ export function applyPublishingOptions(
   const pins = options.pinterest
     ? applyPinterestOptions(connections, options.pinterest)
     : connections;
-  const twitter = applyTwitterPostOptions(pins, options.x);
+  const localized =
+    options.snapchatLocale === undefined
+      ? pins
+      : applySnapchatLocale(pins, options.snapchatLocale);
+  const twitter = applyTwitterPostOptions(localized, options.x);
   const bluesky = applyBlueskyOptions(twitter, options);
   return applyYouTubeOptions(bluesky, options.youtube, options.privacy);
 }

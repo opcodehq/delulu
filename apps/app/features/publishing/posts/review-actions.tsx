@@ -227,6 +227,13 @@ function ReviewDestination({
 }: {
   settings: PostView["targets"][number]["settings"];
 }) {
+  if (settings.platform === "SNAPCHAT") {
+    return (
+      <p className="font-medium text-sm">
+        Snapchat Spotlight · {settings.values.locale}
+      </p>
+    );
+  }
   if (settings.platform === "PINTEREST") {
     const { boardId, boardSectionId, destinationLink } = settings.values;
     return (

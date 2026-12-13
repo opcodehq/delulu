@@ -1,3 +1,4 @@
+import { providerSettingSchema } from "@delulu/core/publishing/post";
 import { Effect } from "effect";
 import { z } from "zod";
 import {
@@ -11,10 +12,12 @@ import { ConnectionStore } from "../../services/connection-store";
 import { ensureFreshToken } from "../../services/token-service";
 import type { PlatformPublisher, PublishContext } from "../../types";
 import { api, myProfile } from "./auth";
+import { spotlightCheckpoint } from "./checkpoint";
 import { snapchatRules } from "./rules";
 import { uploadSpotlight } from "./upload";
 
 const provider = "Snapchat";
+const emptyState = z.object({}).strict().optional();
 const receipt = z.object({
   request_status: z.literal("SUCCESS"),
   spotlight_id: z.string().regex(/^[A-Za-z0-9_-]+$/),
@@ -25,11 +28,13 @@ const publish = Effect.fn("Snapchat.publish")(function* ({
   providerState,
   persistProviderState,
 }: PublishContext) {
-  if (providerState?.snapchatAttempt !== undefined) {
+  const ready = providerState && spotlightCheckpoint(providerState);
+  if (!(ready || emptyState.safeParse(providerState).success)) {
     return yield* ambiguousPublish(provider);
   }
   const [segment] = content.content;
-  const url = segment?.media[0]?.url;
+  const video = segment?.media[0];
+  const url = video?.url;
   if (!segment || content.content.length !== 1 || !url) {
     return yield* invalidMedia(provider, "One Spotlight video is required");
   }
@@ -37,14 +42,53 @@ const publish = Effect.fn("Snapchat.publish")(function* ({
   if (!checked.valid) {
     return yield* invalidMedia(provider, checked.errors.join(". "));
   }
-  const settings = content.providerSettings;
-  const locale =
-    settings?.type === "SNAPCHAT" ? settings.settings.locale : "en_US";
+  if (!persistProviderState || content.socialProviderId !== socialProviderId) {
+    return yield* publishRejected(
+      provider,
+      "A matching durable Spotlight target is required"
+    );
+  }
+  let locale = "en_US";
+  if (content.providerSettings !== undefined) {
+    const parsed = providerSettingSchema.safeParse(content.providerSettings);
+    if (
+      !parsed.success ||
+      parsed.data.type !== "SNAPCHAT" ||
+      parsed.data.socialProviderId !== socialProviderId
+    ) {
+      return yield* publishRejected(
+        provider,
+        "Invalid Spotlight account or locale"
+      );
+    }
+    locale = parsed.data.settings.locale;
+  }
+  // Presigned download URLs rotate between worker attempts.
+  const identity = JSON.stringify([
+    socialProviderId,
+    content.postId,
+    video.bucketKey,
+    video.bucketUrl ?? url,
+    segment.text,
+    locale,
+  ]);
+  const digest = yield* Effect.promise(() =>
+    crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity))
+  );
+  const fingerprint = Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0")
+  ).join("");
+  if (ready && ready.fingerprint !== fingerprint) {
+    return yield* ambiguousPublish(provider);
+  }
   const store = yield* ConnectionStore;
   const account =
     yield* store.getSocialProviderWithDecryptedTokens(socialProviderId);
   if (account?.socialType !== "SNAPCHAT" || !account.profileId) {
     return yield* profileNotFound(provider);
+  }
+  if (ready && ready.profileId !== account.profileId) {
+    return yield* ambiguousPublish(provider);
   }
   const token = yield* ensureFreshToken(socialProviderId);
   const profile = yield* Effect.tryPromise({
@@ -58,26 +102,40 @@ const publish = Effect.fn("Snapchat.publish")(function* ({
       "Reconnect the selected Snapchat Public Profile"
     );
   }
-  const mediaId = yield* Effect.tryPromise({
-    try: () => uploadSpotlight(profile.id, token, url),
-    catch: () =>
-      publishRejected(
-        provider,
-        "Media upload did not complete. Verify Public Profile permissions and source availability."
-      ),
-  });
+  const mediaId =
+    ready?.mediaId ??
+    (yield* Effect.tryPromise({
+      try: () => uploadSpotlight(profile.id, token, url),
+      catch: () =>
+        publishRejected(
+          provider,
+          "Media upload did not complete. Verify Public Profile permissions and source availability."
+        ),
+    }));
   if (!mediaId) {
     return yield* invalidMedia(provider, "Use an MP4 video up to 280 MiB");
   }
-  if (persistProviderState) {
+  if (!ready) {
     yield* Effect.tryPromise({
       try: () =>
         persistProviderState({
-          snapchatAttempt: { profileId: profile.id, mediaId },
+          snapchatReady: {
+            profileId: profile.id,
+            mediaId,
+            fingerprint,
+            finalizedAt: Date.now(),
+          },
         }),
-      catch: () => publishRejected(provider, "Could not save media receipt"),
+      catch: () => publishRejected(provider, "Could not save finalized media"),
     });
   }
+  yield* Effect.tryPromise({
+    try: () =>
+      persistProviderState({
+        snapchatAttempt: { profileId: profile.id, mediaId },
+      }),
+    catch: () => publishRejected(provider, "Could not save media receipt"),
+  });
   const response = yield* Effect.tryPromise({
     try: () =>
       fetch(api + "/v1/public_profiles/" + profile.id + "/spotlights", {

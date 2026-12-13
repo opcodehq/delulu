@@ -114,25 +114,36 @@ test("a replaced selection disables confirmation until it is reviewed again", as
   ).toEqual([]);
 });
 
-test("approval shows the Pinterest board, section and click-through link", async ({
-  page,
-}) => {
-  await page.addInitScript(() => {
-    window.fixtureConfig = {
-      team: { role: "approver", publicShareLinks: false },
-      revisionPost: "scheduled",
-      pendingReview: true,
-      pinterestPost: true,
-    };
+for (const { platform, lines } of [
+  {
+    platform: "Pinterest",
+    lines: [
+      "Pinterest board 222",
+      "Section 333",
+      "Pin link · https://shop.example.test/vase",
+    ],
+  },
+  { platform: "Snapchat", lines: ["Snapchat Spotlight · fr_CA"] },
+]) {
+  test(`approval shows the ${platform} publishing settings`, async ({
+    page,
+  }) => {
+    await page.addInitScript((provider) => {
+      window.fixtureConfig = {
+        team: { role: "approver", publicShareLinks: false },
+        revisionPost: "scheduled",
+        pendingReview: true,
+        pinterestPost: provider === "Pinterest",
+        snapchatPost: provider === "Snapchat",
+      };
+    }, platform);
+    await page.goto("/posts");
+    await page.getByRole("combobox").filter({ hasText: "Draft" }).click();
+    await page.getByRole("option", { name: REVIEW_QUEUE }).click();
+    await page.getByRole("button", { name: "Approve", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Approve post" });
+    for (const line of lines) {
+      await expect(dialog.getByText(line)).toBeVisible();
+    }
   });
-  await page.goto("/posts");
-  await page.getByRole("combobox").filter({ hasText: "Draft" }).click();
-  await page.getByRole("option", { name: REVIEW_QUEUE }).click();
-  await page.getByRole("button", { name: "Approve", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Approve post" });
-  await expect(dialog.getByText("Pinterest board 222")).toBeVisible();
-  await expect(dialog.getByText("Section 333")).toBeVisible();
-  await expect(
-    dialog.getByText("Pin link · https://shop.example.test/vase")
-  ).toBeVisible();
-});
+}

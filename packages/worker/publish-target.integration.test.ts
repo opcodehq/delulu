@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { runPublish } from "@delulu/connections/worker";
 import {
   AgencyId,
@@ -169,6 +170,87 @@ const seed = (
   );
 
 describe("Durable publish outcomes", () => {
+  it.each([
+    false,
+    true,
+  ])("reuses a finalized Spotlight only before submission (attempted=%s)", async (attempted) => {
+    const seeded = await seed("Spotlight", true);
+    const profileId = crypto.randomUUID();
+    const mediaId = crypto.randomUUID();
+    const token = await Effect.runPromise(
+      makeTokenCipher("integration-key").encrypt("test-snap-token")
+    );
+    const fingerprint = createHash("sha256")
+      .update(
+        JSON.stringify([
+          seeded.connectionId,
+          seeded.postId,
+          "video.mp4",
+          "https://example.test/video.mp4",
+          "Spotlight",
+          "fr_CA",
+        ])
+      )
+      .digest("hex");
+    const checkpoint = attempted
+      ? { snapchatAttempt: { profileId, mediaId } }
+      : {
+          snapchatReady: {
+            profileId,
+            mediaId,
+            fingerprint,
+            finalizedAt: Date.now() - 20 * 60 * 1000,
+          },
+        };
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE connections SET platform='SNAPCHAT',profile_id=${profileId},access_token=${token.ciphertext},expires_at=now()+interval '1 day' WHERE id=${seeded.connectionId}`;
+        yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
+        yield* sql`INSERT INTO post_targets (id,post_id,connection_id,group_id,settings,status,attempts,retry_safe,updated_at,provider_state)
+ VALUES (${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.groupId},
+ '{"platform":"SNAPCHAT","values":{"locale":"fr_CA"}}'::jsonb,'publishing',1,false,now()-interval '20 minutes',${JSON.stringify(checkpoint)}::jsonb)`;
+      }).pipe(Effect.provide(Pg))
+    );
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          request_status: "SUCCESS",
+          public_profile: { id: profileId, display_name: "Test" },
+        })
+      )
+      .mockResolvedValueOnce(
+        Response.json({ request_status: "SUCCESS", spotlight_id: "posted" })
+      );
+    vi.stubGlobal("fetch", request);
+    try {
+      await execute(seeded, runPublish);
+      await execute(seeded, runPublish);
+      const [target] = await Effect.runPromise(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          return yield* sql`SELECT status,retry_safe,platform_post_id,error FROM post_targets WHERE id=${seeded.targetId}`;
+        }).pipe(Effect.provide(Pg))
+      );
+      expect(target).toMatchObject(
+        attempted
+          ? { status: "failed", retrySafe: false, platformPostId: null }
+          : { status: "published", platformPostId: "posted" }
+      );
+      expect(request).toHaveBeenCalledTimes(attempted ? 0 : 2);
+      if (!attempted) {
+        expect(JSON.parse(request.mock.calls[1]?.[1].body)).toEqual({
+          media_id: mediaId,
+          description: "Spotlight",
+          locale: "fr_CA",
+        });
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each([
     "processing",
     "publishing",

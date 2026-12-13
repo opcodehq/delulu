@@ -1,6 +1,7 @@
 import { createDecipheriv } from "node:crypto";
 import { Effect } from "effect";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { canResumePublish } from "../../publish-recovery";
 import { ConnectionStore } from "../../services/connection-store";
 import type { PublishContext } from "../../types";
 import { api, snapchatAuth } from "./auth";
@@ -24,6 +25,7 @@ const token = {
   expires_in: 3600,
 };
 const input: PublishContext = {
+  persistProviderState: async () => undefined,
   socialProviderId: "account",
   content: {
     postId: "post",
@@ -197,10 +199,10 @@ it("uploads one CBC stream across bounded reads before submitting the exact fina
     locale: "fr_CA",
     description: "Hello",
   });
-  expect(save.mock.invocationCallOrder[0]).toBeLessThan(
+  expect(save.mock.invocationCallOrder[1]).toBeLessThan(
     request.mock.invocationCallOrder[8]!
   );
-  expect(save.mock.calls[0]?.[0]).toEqual({
+  expect(save.mock.calls[1]?.[0]).toEqual({
     snapchatAttempt: { profileId: id, mediaId },
   });
 });
@@ -241,7 +243,7 @@ it("never turns a request ID into a Spotlight ID or submits a checkpoint twice",
     failure: { code: "AMBIGUOUS_PUBLISH" },
   });
   expect(
-    await publish({ providerState: save.mock.calls[0]?.[0] })
+    await publish({ providerState: save.mock.calls[1]?.[0] })
   ).toMatchObject({ failure: { code: "AMBIGUOUS_PUBLISH" } });
   expect(request).toHaveBeenCalledTimes(7);
 });
@@ -261,4 +263,96 @@ it("rejects long descriptions, multiple assets and out of range video durations"
   expect(
     snapchatRules.validate({ text: "", media: [video, video] }).valid
   ).toBe(false);
+});
+
+it("recovers a finalized upload only for the same approved Spotlight and authorized profile", async () => {
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(profile))
+    .mockResolvedValueOnce(inspect(20))
+    .mockResolvedValueOnce(Response.json(media))
+    .mockResolvedValueOnce(range(0, 19, 20))
+    .mockResolvedValueOnce(Response.json(ok))
+    .mockResolvedValueOnce(Response.json(ok));
+  vi.stubGlobal("fetch", request);
+  const save = vi
+    .fn()
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error("lost lease"))
+    .mockResolvedValue(undefined);
+  expect(
+    await publish({ providerState: {}, persistProviderState: save })
+  ).toMatchObject({ failure: { code: "PUBLISH_REJECTED" } });
+  expect(request).toHaveBeenCalledTimes(6);
+  const ready = save.mock.calls[0]?.[0];
+  expect(canResumePublish("SNAPCHAT", ready, "expired-lease")).toBe(true);
+  expect(JSON.stringify(ready)).not.toContain(source);
+  const attempt = save.mock.calls[1]?.[0];
+  for (const state of [
+    attempt,
+    { ...ready, ...attempt },
+    { unknown: true },
+    { snapchatReady: { ...ready.snapchatReady, finalizedAt: 1 } },
+  ]) {
+    expect(canResumePublish("SNAPCHAT", state, "retryable-error")).toBe(false);
+    expect(await publish({ providerState: state })).toMatchObject({
+      failure: { code: "AMBIGUOUS_PUBLISH" },
+    });
+  }
+  const segment = input.content.content[0]!;
+  for (const change of [
+    { postId: "other" },
+    { content: [{ ...segment, text: "changed" }] },
+    { content: [{ ...segment, media: [{ ...video, url: source + "2" }] }] },
+    { providerSettings: undefined },
+  ]) {
+    expect(
+      await publish({
+        providerState: ready,
+        content: { ...input.content, ...change },
+      })
+    ).toMatchObject({ failure: { code: "AMBIGUOUS_PUBLISH" } });
+  }
+  expect(request).toHaveBeenCalledTimes(6);
+  request.mockResolvedValueOnce(new Response(null, { status: 403 }));
+  expect(await publish({ providerState: ready })).toMatchObject({
+    failure: { code: "TOKEN_EXPIRED" },
+  });
+  request
+    .mockResolvedValueOnce(Response.json(profile))
+    .mockResolvedValueOnce(Response.json({ ...ok, spotlight_id: "recovered" }));
+  expect(
+    await publish({ providerState: ready, persistProviderState: save })
+  ).toMatchObject({ success: { platformPostId: "recovered" } });
+  expect(request).toHaveBeenCalledTimes(9);
+  expect(JSON.parse(request.mock.calls[8]?.[1].body)).toEqual({
+    media_id: mediaId,
+    locale: "fr_CA",
+    description: "Hello",
+  });
+  expect(save.mock.calls[2]?.[0]).toEqual(attempt);
+});
+
+it("requires durable progress and matching settings before uploading", async () => {
+  const request = vi.fn();
+  vi.stubGlobal("fetch", request);
+  for (const overrides of [
+    { persistProviderState: undefined },
+    { socialProviderId: "other" },
+    {
+      content: {
+        ...input.content,
+        providerSettings: {
+          type: "SNAPCHAT" as const,
+          socialProviderId: "account",
+          settings: { locale: "invalid" },
+        },
+      },
+    },
+  ]) {
+    expect(await publish(overrides)).toMatchObject({
+      failure: { code: "PUBLISH_REJECTED" },
+    });
+  }
+  expect(request).not.toHaveBeenCalled();
 });

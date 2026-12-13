@@ -1250,6 +1250,10 @@ function pinterestOptions(command: {
 }
 const withPublishingOptions = (command: Command) =>
   withVideoOptions(command)
+    .option(
+      "--snapchat-locale <locale>",
+      "Spotlight language and region, such as fr_CA"
+    )
     .option("--pinterest-board <id>", "Publish to this Pinterest board")
     .option(
       "--pinterest-section <id>",
@@ -1360,6 +1364,9 @@ withPublishingOptions(program.command("post [caption]"))
         ...(reference === undefined ? {} : { reference }),
         ...(blueskyCard === undefined ? {} : { blueskyCard }),
         ...(pinterest ? { pinterest } : {}),
+        ...(command.snapchatLocale === undefined
+          ? {}
+          : { snapchatLocale: command.snapchatLocale }),
         ...(blueskyLanguages ? { blueskyLanguages } : {}),
         content: content ?? "",
         ...(command.story ? { story: true } : {}),
@@ -1457,6 +1464,7 @@ withPublishingOptions(program.command("post [caption]"))
           {
             caption: content ?? "",
             pinterest,
+            snapchatLocale: command.snapchatLocale,
             blueskyCard,
             blueskyLanguages,
             blueskyReference,
@@ -1651,6 +1659,9 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
           ...(reference === undefined ? {} : { reference }),
           ...(blueskyCard === undefined ? {} : { blueskyCard }),
           ...(pinterest ? { pinterest } : {}),
+          ...(command.snapchatLocale === undefined
+            ? {}
+            : { snapchatLocale: command.snapchatLocale }),
           to: splitValues(command.to).sort(),
           media: splitValues(command.media),
           privacy: command.privacy,
@@ -1699,6 +1710,7 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
             return account;
           });
       const edit = {
+        snapchatLocale: command.snapchatLocale,
         pinterest,
         blueskyCard,
         blueskyReference: await pinBlueskyPost(
