@@ -785,6 +785,25 @@ export class PostService extends Context.Service<
                   return duplicates[0].id;
                 }
               }
+              // Approval enqueues undated targets immediately. A draft or an
+              // incomplete schedule must never acquire that delivery intent.
+              if (input.value.submitForReview) {
+                const { intent, targets } = input.value;
+                if (
+                  intent === "draft" ||
+                  targets.some((target) =>
+                    intent === "publish_now"
+                      ? target.scheduledAt !== null
+                      : target.scheduledAt === null
+                  )
+                ) {
+                  return yield* new ConflictError({
+                    resource: "review",
+                    message:
+                      "Choose publish_now without a schedule or supply a schedule for every target before requesting approval.",
+                  });
+                }
+              }
               if (!input.postId) {
                 yield* quota.charge({
                   workspaceId: input.workspaceId,
@@ -824,6 +843,13 @@ export class PostService extends Context.Service<
                 input.value.replaceSelectedRevision === true ||
                 previous.status === "draft" ||
                 previous.status === "changes_requested";
+              if (!select && input.value.submitForReview) {
+                return yield* new ConflictError({
+                  resource: "review",
+                  message:
+                    "Replace the selected publication explicitly before submitting the newer draft for approval.",
+                });
+              }
               const oldTargets = select
                 ? yield* assertReplaceablePlan(postId).pipe(
                     Effect.provideService(SqlClient.SqlClient, sql)
@@ -848,7 +874,9 @@ export class PostService extends Context.Service<
               }>`SELECT id FROM post_reviews WHERE post_id = ${postId}`;
               // A previously required review remains required when its selected plan changes.
               const requiresReview =
-                input.actor.role === "editor" || reviews.length > 0;
+                input.value.submitForReview === true ||
+                input.actor.role === "editor" ||
+                reviews.length > 0;
               const publishImmediately =
                 input.value.intent === "publish_now" && !requiresReview;
               const status = requiresReview

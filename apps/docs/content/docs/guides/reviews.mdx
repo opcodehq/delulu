@@ -47,3 +47,20 @@ Confirm both the post state and whether it remains in the pending queue.
 - A viewer cannot create or review posts.
 - A credential also needs `reviews:read` or `reviews:write`; role permission alone is not enough for delegated access.
 - Approval revalidates live membership and post content, so stale review decisions can be rejected.
+
+## Request approval from an integration
+
+Set `submitForReview` to `true` on `posts.create` to require approval even
+when the credential can publish directly. Choose `intent: "schedule"` with
+a timestamp on each target, or `intent: "publish_now"` with all target times
+set to `null` for delivery after approval. Keep drafts separate from submissions.
+
+Save the returned post ID and `selectedRevisionId`. If the response is lost,
+repeat the same body with the same `externalSubmissionId`, group IDs and
+timestamps. Changing the request under that key returns a conflict.
+
+The reviewer should inspect the selected content and send the revision they
+reviewed as `expectedRevisionId` to `reviews.act`. If the selected revision
+has changed, reload it before making a new decision. Replacing an active
+publication through `posts.update` requires `replaceSelectedRevision: true`.
+Include the latest `expectedDraftVersion` to guard against concurrent edits.

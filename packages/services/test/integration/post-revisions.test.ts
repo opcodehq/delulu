@@ -700,6 +700,134 @@ describe("immutable social revisions", () => {
       }).pipe(Effect.provide(App))
     );
   });
+  it.each([
+    "schedule",
+    "publish_now",
+  ] as const)("holds an owner's explicit %s review until the selected revision is approved", async (intent) => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const reviews = yield* ReviewService;
+        const value = {
+          ...setup.value,
+          intent,
+          submitForReview: true,
+          externalSubmissionId: crypto.randomUUID(),
+          targets: setup.value.targets.map((target) => ({
+            ...target,
+            scheduledAt: intent === "schedule" ? target.scheduledAt : null,
+          })),
+        };
+        const first = yield* posts.create({ ...setup, value });
+        const target = first.targets[0]!;
+        const deliveries = () =>
+          prepared.filter(
+            (entry) =>
+              entry.key === "publish-target:" + target.id && entry.job !== null
+          );
+        expect(deliveries()).toHaveLength(0);
+        expect(first.status).toBe("pending_review");
+        const retry = yield* posts.create({ ...setup, value });
+        expect(retry.id).toBe(first.id);
+        const direct = yield* posts
+          .publishNow({
+            workspaceId: setup.workspaceId,
+            postId: first.id,
+            actor: setup.actor,
+          })
+          .pipe(Effect.result);
+        expect(direct._tag).toBe("Failure");
+        expect(deliveries()).toHaveLength(0);
+        const review = yield* reviews.getForPost(setup.workspaceId, first.id);
+        expect(review).toMatchObject({
+          status: "pending",
+          revisionId: first.selectedRevisionId,
+        });
+        const action = {
+          workspaceId: setup.workspaceId,
+          postId: first.id,
+          memberId: setup.actor.memberId,
+          role: setup.actor.role,
+          action: {
+            action: "approve" as const,
+            expectedRevisionId: first.selectedRevisionId!,
+          },
+        };
+        yield* reviews.act(action);
+        expect((yield* reviews.act(action).pipe(Effect.result))._tag).toBe(
+          "Failure"
+        );
+        expect(deliveries()).toHaveLength(1);
+        expect((yield* posts.create({ ...setup, value })).id).toBe(first.id);
+        expect(deliveries()).toHaveLength(1);
+      }).pipe(Effect.provide(App))
+    );
+  });
+  it("holds dated bulk submissions and rejects ambiguous review delivery instructions", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const scheduled = { ...setup.value, submitForReview: true };
+        const undated = scheduled.targets.map((target) => ({
+          ...target,
+          scheduledAt: null,
+        }));
+        for (const value of [
+          { ...scheduled, intent: "draft" as const },
+          { ...scheduled, intent: "publish_now" as const },
+          { ...scheduled, targets: undated },
+          { ...scheduled, targets: undated, intent: undefined },
+        ]) {
+          const result = yield* posts
+            .create({ ...setup, value })
+            .pipe(Effect.result);
+          expect(result).toMatchObject({
+            _tag: "Failure",
+            failure: { _tag: "ConflictError", resource: "review" },
+          });
+        }
+        const bulk = yield* posts.create({
+          ...setup,
+          value: { ...scheduled, intent: undefined },
+        });
+        expect(bulk.status).toBe("pending_review");
+      }).pipe(Effect.provide(App))
+    );
+  });
+  it("does not silently ignore a review request on an unselected edit or replace an active schedule", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const first = yield* posts.create(setup);
+        const value = {
+          ...setup.value,
+          submitForReview: true,
+          expectedDraftVersion: first.draftVersion,
+        };
+        const result = yield* posts
+          .update({ ...setup, postId: first.id, value })
+          .pipe(Effect.result);
+        expect(result._tag).toBe("Failure");
+        expect(
+          (yield* posts.get(setup.workspaceId, first.id)).draftVersion
+        ).toBe(first.draftVersion);
+        const next = yield* posts.update({
+          ...setup,
+          postId: first.id,
+          value: { ...value, replaceSelectedRevision: true },
+        });
+        expect(next.status).toBe("pending_review");
+        expect(next.selectedRevisionId).not.toBe(first.selectedRevisionId);
+        const intents = prepared.filter(
+          (entry) => entry.key === "publish-target:" + first.targets[0]!.id
+        );
+        expect(intents.at(-1)?.job).toBeNull();
+      }).pipe(Effect.provide(App))
+    );
+  });
   it("reviews the selected snapshot and requires renewed approval on explicit replacement", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {
