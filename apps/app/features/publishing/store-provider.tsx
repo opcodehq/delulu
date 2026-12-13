@@ -17,7 +17,7 @@ export function StoreProvider({ children }: StoreProviderProps) {
   const { workspaceId } = useWorkspace();
 
   const connections = useResourceAtom({
-    ...resources.connections.list(workspaceId ?? "", { limit: 100 }),
+    ...resources.connections.all(workspaceId ?? ""),
     enabled: workspaceId !== null,
   });
 

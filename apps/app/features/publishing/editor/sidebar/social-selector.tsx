@@ -103,7 +103,7 @@ export default function SocialSelector() {
   const { workspaceId } = useWorkspace();
   const { resources } = useApiClient();
   const socialProviders = useResourceAtom({
-    ...resources.connections.list(workspaceId ?? "", { limit: 100 }),
+    ...resources.connections.all(workspaceId ?? ""),
     enabled: Boolean(workspaceId),
   });
   const accounts = socialProviders.data?.data ?? [];

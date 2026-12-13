@@ -98,7 +98,7 @@ vi.mock("@/shell/providers/api-client", () => ({
           mutationKey: ["confirmTransfer"],
           effect: vi.fn(),
         }),
-        list: () => ({ queryKey: ["connections"], effect: vi.fn() }),
+        all: () => ({ queryKey: ["connections"], effect: vi.fn() }),
         mint: () => ({ mutationKey: ["mint"], effect: vi.fn() }),
         remove: () => ({ mutationKey: ["remove"], effect: vi.fn() }),
       },

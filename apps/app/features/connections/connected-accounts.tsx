@@ -83,7 +83,7 @@ export default function ConnectedAccounts() {
   const accounts = useResourceAtom({
     suspense: false,
     throwOnError: false,
-    ...resources.connections.list(workspaceId ?? "", { limit: 100 }),
+    ...resources.connections.all(workspaceId ?? ""),
     enabled: Boolean(workspaceId),
     // Token health changes out-of-band: a connect/disconnect completes on the
     // provider (a full-page OAuth round-trip) and the background refresh worker

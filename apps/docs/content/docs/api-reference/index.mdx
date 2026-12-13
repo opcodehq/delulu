@@ -51,6 +51,13 @@ GET /v1/workspaces/{workspaceId}/analytics/connections/{connectionId}/insights?w
 
 The SDK operation is `analytics.insights`. Request 1 to 90 completed days. The default is 30. Each period includes `since` and excludes `until`. Compare `current` with `previous` using the same number of days. Read `reporting.timeZone` and `reporting.definitions` before combining accounts.
 
+Each item in `topPosts` includes the platform post ID in `id`. When exactly one
+active delivery in this workspace matches that ID and connection, `receipt.postId`
+and `receipt.targetId` identify the workspace post and its publishing target.
+Otherwise `receipt` is `null`. A public permalink and a matching workspace receipt
+are independent. The dashboard shows **Delivery receipt** even when the provider
+omits the public link. Opening the workspace post may show a newer draft.
+
 | Platform | Reporting day | How top posts are ranked |
 | --- | --- | --- |
 | Facebook Pages | Pacific time | Lifetime reactions across up to 10 recently published Page posts |

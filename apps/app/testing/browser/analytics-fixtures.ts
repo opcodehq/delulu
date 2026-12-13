@@ -119,13 +119,37 @@ export function analyticsFixture(id: string, now: string): LiveInsights {
     ],
   };
   const posts: Record<string, LiveInsights["topPosts"]> = {
+    INSTAGRAM: [
+      {
+        id: "1789",
+        caption: "Studio tour",
+        mediaType: "VIDEO",
+        publishedAt: now,
+        permalink: null,
+        impressions: 0,
+        reach: null,
+        engagements: 4,
+        receipt: { postId: "post_fixture0001", targetId: "target_fixture0001" },
+      },
+      {
+        id: "1790",
+        caption: "Unlinked photo",
+        mediaType: "IMAGE",
+        publishedAt: now,
+        permalink: null,
+        impressions: 1,
+        reach: 0,
+        engagements: 0,
+        receipt: null,
+      },
+    ],
     YOUTUBE: [
       {
         id: "report",
         caption: "A channel update",
         permalink: "https://www.youtube.com/watch?v=report",
         mediaType: "VIDEO",
-        publishedAt: now,
+        publishedAt: "2026-10-02T01:30:00Z",
         impressions: 12,
         reach: null,
         engagements: 2,
