@@ -6,16 +6,6 @@ import {
   UserId,
 } from "@delulu/core";
 import { makePostgresTypes } from "@delulu/db/postgres-types";
-import {
-  ApiKeyVerifier,
-  AsTokenService,
-  AuthConfig,
-  deriveChallengeS256,
-  generateApiKey,
-  IdentityService,
-  MembershipService,
-  OAuthFlowService,
-} from "@delulu/services";
 import { PgClient } from "@effect/sql-pg";
 import {
   Effect,
@@ -26,6 +16,16 @@ import {
 } from "effect";
 import { SqlClient } from "effect/sql";
 import { beforeAll, describe, expect, it } from "vitest";
+import {
+  ApiKeyVerifier,
+  AsTokenService,
+  AuthConfig,
+  deriveChallengeS256,
+  generateApiKey,
+  IdentityService,
+  MembershipService,
+  OAuthFlowService,
+} from "../../src/index";
 
 const ISSUER = "https://api.delulu.test";
 const RESOURCE = "https://api.delulu.test";
@@ -236,7 +236,6 @@ describe("OAuth 2.1 authorization-code flow", () => {
     const program = Effect.gen(function* () {
       const identity = yield* IdentityService;
       const flow = yield* OAuthFlowService;
-      const tokens = yield* AsTokenService;
       const resolved = yield* identity.resolve({ sub });
 
       const challenge = yield* Effect.promise(() =>
@@ -261,7 +260,7 @@ describe("OAuth 2.1 authorization-code flow", () => {
         redirectUri,
         codeVerifier: verifier,
       });
-      const claims = yield* tokens.verifyAccessToken(first.access_token);
+      const claims = yield* flow.verifyAccessToken(first.access_token);
 
       const rotated = yield* flow.refresh({
         refreshToken: first.refresh_token,
@@ -301,6 +300,83 @@ describe("OAuth 2.1 authorization-code flow", () => {
     expect(result.afterFamilyRevoke.error).toBe("invalid_grant");
   });
 
+  it("serializes code exchange and refresh and isolates independent authorizations", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const identity = yield* IdentityService;
+        const flow = yield* OAuthFlowService;
+        const owner = yield* identity.resolve({
+          sub: `clerk_${crypto.randomUUID()}`,
+        });
+        const codeVerifier = "verifier-1234567890-abcdefghijklmnop";
+        const codeChallenge = yield* Effect.promise(() =>
+          deriveChallengeS256(codeVerifier)
+        );
+        const clientId = "delulu-cli";
+        const redirectUri = "http://127.0.0.1:54321/callback";
+        const issue = () =>
+          flow.issueCode({
+            clientId,
+            userId: owner.user.id,
+            redirectUri,
+            scopes: ["posts:read"],
+            codeChallenge,
+            codeChallengeMethod: "S256",
+            resource: RESOURCE,
+            workspaceId: null,
+          });
+        const exchange = (code: string) =>
+          flow.exchangeCode({ code, clientId, redirectUri, codeVerifier });
+        const code = (yield* issue()).code;
+        const attempts = yield* Effect.all(
+          [Effect.result(exchange(code)), Effect.result(exchange(code))],
+          { concurrency: 2 }
+        );
+        const successes = attempts.flatMap((result) =>
+          result._tag === "Success" ? [result.success] : []
+        );
+        expect(successes).toHaveLength(1);
+        const independent = yield* exchange((yield* issue()).code);
+        const rotate = () =>
+          flow.refresh({ clientId, refreshToken: successes[0].refresh_token });
+        const rotations = yield* Effect.all(
+          [Effect.result(rotate()), Effect.result(rotate())],
+          { concurrency: 2 }
+        );
+        const rotated = rotations.flatMap((result) =>
+          result._tag === "Success" ? [result.success] : []
+        );
+        expect(rotated).toHaveLength(1);
+        expect(
+          (yield* Effect.result(
+            flow.verifyAccessToken(rotated[0].access_token)
+          ))._tag
+        ).toBe("Failure");
+        yield* flow.verifyAccessToken(independent.access_token);
+        expect(
+          (yield* Effect.result(
+            flow.refresh({ clientId, refreshToken: rotated[0].refresh_token })
+          ))._tag
+        ).toBe("Failure");
+        const active = yield* flow.refresh({
+          clientId,
+          refreshToken: independent.refresh_token,
+        });
+        yield* flow.verifyAccessToken(active.access_token);
+        yield* flow.revoke(independent.refresh_token);
+        yield* flow.revoke(independent.refresh_token);
+        expect(
+          (yield* Effect.result(flow.verifyAccessToken(active.access_token)))
+            ._tag
+        ).toBe("Failure");
+        expect(
+          (yield* Effect.result(
+            flow.refresh({ clientId, refreshToken: active.refresh_token })
+          ))._tag
+        ).toBe("Failure");
+      }).pipe(Effect.provide(AppLayer))
+    );
+  });
   it("rejects an unregistered redirect_uri", async () => {
     const sub = `clerk_${crypto.randomUUID()}`;
     const program = Effect.gen(function* () {

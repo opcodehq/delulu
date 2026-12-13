@@ -2,11 +2,11 @@ import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { makeId, UserId, WorkspaceId } from "@delulu/core";
 import { makePostgresTypes } from "@delulu/db/postgres-types";
+import { executeSqlScript } from "@delulu/db/sql-script";
 import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Redacted } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect, it } from "vitest";
-import { executeSqlScript } from "../../../db/src/sql-script";
 
 const Pg = PgClient.layer({
   types: makePostgresTypes(),

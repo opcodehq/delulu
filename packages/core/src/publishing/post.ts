@@ -1,7 +1,27 @@
 import { z } from "zod";
+import {
+  type BlueskyCard,
+  blueskyCardIssue,
+  blueskyLanguageIssue,
+  blueskyPostCid,
+  blueskyPostUri,
+} from "./bluesky";
+import { isDestinationLink } from "./destination-link";
+import {
+  type GoogleBusinessSettings,
+  googleBusinessSettingsSchema,
+} from "./google-business";
 import { pinterestSettingsSchema } from "./pinterest";
+import {
+  threadsPreviewIssue,
+  threadsReplyChoices,
+  threadsTopicIssue,
+} from "./threads";
 import { type TwitterSettings, twitterSettingsSchema } from "./twitter";
 
+import { youtubeCategoryIdPattern, youtubeRegionPattern } from "./youtube";
+
+export type { GoogleBusinessSettings } from "./google-business";
 export type { TwitterSettings } from "./twitter";
 
 export const videoTypes = ["MP4", "MOV", "MKV", "WEBM"];
@@ -34,6 +54,7 @@ export const SocialTypes = {
   PINTEREST: "PINTEREST",
   FARCASTER: "FARCASTER",
   BLUESKY: "BLUESKY",
+  GOOGLE_BUSINESS: "GOOGLE_BUSINESS",
 } as const;
 
 export type SocialType = (typeof SocialTypes)[keyof typeof SocialTypes];
@@ -50,6 +71,7 @@ export const SocialTypeSchema = z.enum([
   "PINTEREST",
   "FARCASTER",
   "BLUESKY",
+  "GOOGLE_BUSINESS",
 ]);
 
 // Implement it later, once basic features are one
@@ -272,6 +294,8 @@ export const tikTokSettingsSchema = z
     allowDuet: z.boolean().default(true),
     allowStitch: z.boolean().default(true),
     promotionContent: z.enum(promotionContentValues).default("NONE"),
+    /** Label the post as AI-generated content (`is_aigc`). */
+    isAigc: z.boolean().optional(),
   })
   .refine(
     (data) => {
@@ -311,6 +335,15 @@ export const instagramSettingsSchema = z.object({
 export type InstagramSettings = z.infer<typeof instagramSettingsSchema>;
 
 // Zod schema for provider settings (must be before SocialPublishInputSchema)
+export const blueskyPostRef = z.object({
+  uri: z.string().regex(blueskyPostUri),
+  cid: z.string().regex(blueskyPostCid),
+});
+export const blueskyReference = z.object({
+  kind: z.enum(["quote", "reply"]),
+  post: blueskyPostRef,
+  root: blueskyPostRef,
+});
 export const providerSettingSchema = z.discriminatedUnion("type", [
   z.object({
     socialProviderId: z.string(),
@@ -324,6 +357,13 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
       privacy: z.enum(["PUBLIC", "PRIVATE", "UNLISTED"]),
       madeForKids: z.boolean(),
       ageRestriction: z.boolean().optional(),
+      containsSyntheticMedia: z.boolean().optional(),
+      category: z
+        .object({
+          id: z.string().regex(youtubeCategoryIdPattern),
+          regionCode: z.string().regex(youtubeRegionPattern),
+        })
+        .optional(),
     }),
   }),
   z.object({
@@ -336,6 +376,8 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
     type: z.literal(SocialTypes.FACEBOOK),
     settings: z.object({
       privacy: z.enum(["PUBLIC", "FRIENDS", "ONLY_ME"]),
+      shareToStory: z.boolean().optional(),
+      destinationLink: z.string().refine(isDestinationLink).optional(),
     }),
   }),
   z.object({
@@ -354,7 +396,15 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
     socialProviderId: z.string(),
     type: z.literal(SocialTypes.THREADS),
     settings: z.object({
-      replyControl: z.enum(["everyone", "following", "mentioned"]),
+      replyControl: z.enum(threadsReplyChoices),
+      topicTag: z
+        .string()
+        .refine((value) => !threadsTopicIssue(value))
+        .optional(),
+      previewLink: z
+        .string()
+        .refine((value) => !threadsPreviewIssue(value))
+        .optional(),
     }),
   }),
   z.object({
@@ -374,7 +424,26 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
     type: z.literal(SocialTypes.BLUESKY),
     settings: z.object({
       replyDisabled: z.boolean().optional(),
+      card: z
+        .object({
+          uri: z.string(),
+          title: z.string(),
+          description: z.string().optional(),
+        })
+        .refine((card) => !blueskyCardIssue(card))
+        .optional(),
+      reference: blueskyReference.optional(),
+      languages: z
+        .array(z.string())
+        .refine((tags) => !blueskyLanguageIssue(tags))
+        .readonly()
+        .optional(),
     }),
+  }),
+  z.object({
+    socialProviderId: z.string(),
+    type: z.literal(SocialTypes.GOOGLE_BUSINESS),
+    settings: googleBusinessSettingsSchema,
   }),
   z.object({
     socialProviderId: z.string(),
@@ -393,9 +462,13 @@ export interface YouTubeSettings {
   privacy: "PUBLIC" | "PRIVATE" | "UNLISTED";
   madeForKids: boolean;
   ageRestriction?: boolean;
+  containsSyntheticMedia?: boolean;
+  category?: { id: string; regionCode: string };
 }
 
 export interface FacebookSettings {
+  shareToStory?: boolean;
+  destinationLink?: string;
   privacy: "PUBLIC" | "FRIENDS" | "ONLY_ME";
 }
 
@@ -404,7 +477,9 @@ export interface LinkedInSettings {
 }
 
 export interface ThreadsSettings {
-  replyControl: "everyone" | "following" | "mentioned";
+  replyControl: (typeof threadsReplyChoices)[number];
+  topicTag?: string;
+  previewLink?: string;
 }
 
 export interface PinterestSettings {
@@ -418,7 +493,10 @@ export interface FarcasterSettings {
 }
 
 export interface BlueskySettings {
+  card?: BlueskyCard;
+  reference?: z.infer<typeof blueskyReference>;
   replyDisabled?: boolean;
+  languages?: readonly string[];
 }
 
 // Simple discriminated union for provider settings
@@ -472,6 +550,11 @@ export type ProviderSetting =
       socialProviderId: string;
       type: typeof SocialTypes.BLUESKY;
       settings: BlueskySettings;
+    }
+  | {
+      socialProviderId: string;
+      type: typeof SocialTypes.GOOGLE_BUSINESS;
+      settings: GoogleBusinessSettings;
     }
   | {
       socialProviderId: string;

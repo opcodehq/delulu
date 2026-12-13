@@ -1,4 +1,5 @@
 import { UnauthorizedError } from "@delulu/contracts";
+import { MemberId, makeId, WorkspaceId } from "@delulu/core";
 import { makePostgresTypes } from "@delulu/db/postgres-types";
 import {
   SORTED_TEST_PRODUCT_ID,
@@ -7,17 +8,17 @@ import {
 import {
   ClerkAdminService,
   ClerkTokenVerifier,
-  ConnectionStateConfig,
-  ConnectionStateService,
+  ConnectionsService,
   deriveChallengeS256,
   RateLimiterService,
 } from "@delulu/services";
 import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Layer, Redacted } from "effect";
 import { SqlClient } from "effect/sql";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { buildWebHandler } from "../src/app";
 import { makeBaseLayer } from "../src/base-layer";
+import { verifyPythonAccess } from "./python-sdk";
 
 const ISSUER = "http://localhost:8787";
 const DEV_SUB = `clerk_e2e_${crypto.randomUUID()}`;
@@ -36,15 +37,7 @@ const TestPg = PgClient.layer({
   transformResultNames: EffectString.snakeToCamel,
   transformJson: true,
 });
-const ConnectionState = ConnectionStateService.layer.pipe(
-  Layer.provide(
-    Layer.succeed(
-      ConnectionStateConfig,
-      ConnectionStateConfig.of({ secret: "e2e-connection-state-secret" })
-    )
-  )
-);
-
+let base: ReturnType<typeof makeBaseLayer>;
 const toPem = (der: ArrayBuffer): string => {
   const bytes = new Uint8Array(der);
   let binary = "";
@@ -94,7 +87,7 @@ beforeAll(async () => {
       updateUserPublicMetadata: () => Effect.void,
     })
   );
-  const base = makeBaseLayer(
+  base = makeBaseLayer(
     {
       DATABASE_URL,
       JOBS: {
@@ -106,6 +99,7 @@ beforeAll(async () => {
       APP_BASE_URL: "http://localhost:3000",
       AS_SIGNING_KEY: toPem(pkcs8),
       AS_SIGNING_KID: "e2e-kid",
+      ENCRYPTION_SECRET: "e2e-encryption-secret",
       CONNECTION_STATE_SECRET: "e2e-connection-state-secret",
       META_APP_SECRET: "e2e-meta-secret",
       META_VERIFY_TOKEN: "e2e-meta-verify",
@@ -632,6 +626,7 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     };
     const sourceWorkspaceId = source.personalWorkspace?.id ?? "";
     const destinationWorkspaceId = destination.personalWorkspace?.id ?? "";
+    const profileId = crypto.randomUUID();
     const connectionId = `connection_${crypto.randomUUID()}`;
     expect(sourceWorkspaceId).toBeTruthy();
     expect(destinationWorkspaceId).toBeTruthy();
@@ -645,7 +640,7 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
             ${connectionId},
             ${sourceWorkspaceId},
             'INSTAGRAM',
-            ${`profile_${crypto.randomUUID()}`},
+            ${profileId},
             'opaque',
             'v1'
           )`;
@@ -653,14 +648,17 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     );
     const transferToken = await Effect.runPromise(
       Effect.gen(function* () {
-        const states = yield* ConnectionStateService;
-        return yield* states.mintTransfer({
-          connectionId,
-          sourceWorkspaceId,
-          destinationWorkspaceId,
-          principal: `u:${destination.user.id}`,
-        });
-      }).pipe(Effect.provide(ConnectionState))
+        const connections = yield* ConnectionsService;
+        const result = yield* connections.upsertFromOAuth(
+          destinationWorkspaceId as WorkspaceId,
+          { socialType: "INSTAGRAM", profileId, accessToken: "new-credential" },
+          `u:${destination.user.id}`
+        );
+        if (result.status !== "transfer_required" || !result.transferToken) {
+          throw new Error("Missing staged credentials");
+        }
+        return result.transferToken;
+      }).pipe(Effect.provide(base))
     );
 
     if (disconnected) {
@@ -836,6 +834,29 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     });
   });
 
+  it("requests Instagram automation access only when selected", async () => {
+    const token = `test-token:ig_${crypto.randomUUID()}`;
+    const memberships = await get("/v1/me/workspaces", token);
+    const { data } = (await memberships.json()) as {
+      data: { workspaceId: string }[];
+    };
+    const workspaceId = data[0].workspaceId;
+    const automationMint = await postJson(
+      `/v1/workspaces/${workspaceId}/connections/connect/instagram`,
+      { includeAutomations: true },
+      token
+    );
+    expect(automationMint.status).toBe(200);
+    const automationBody = (await automationMint.json()) as { url: string };
+    expect(
+      new URL(automationBody.url).searchParams.get("scope")?.split(",")
+    ).toEqual(
+      expect.arrayContaining([
+        "instagram_business_manage_comments",
+        "instagram_business_manage_messages",
+      ])
+    );
+  });
   it("serves the M2 workspace admin, API-key, media, and connection-mint contracts", async () => {
     const memberships = await get("/v1/me/workspaces", "dev-token");
     const membershipBody = (await memberships.json()) as {
@@ -857,6 +878,9 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     expect(mint.status).toBe(200);
     const mintBody = (await mint.json()) as { url: string };
     expect(mintBody.url).toContain("state=");
+    expect(new URL(mintBody.url).searchParams.get("scope")?.split(",")).toEqual(
+      ["instagram_business_basic", "instagram_business_content_publish"]
+    );
     expect(
       (
         await patchJson(
@@ -1032,6 +1056,30 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     expect(body.error.code).toBe("UnauthorizedError");
   });
 
+  it("serves public Bluesky metadata using only the configured API origin", async () => {
+    vi.stubEnv("BLUESKY_API_ORIGIN", "https://api.example.com");
+    try {
+      const result = await get("/oauth/bluesky-client.json");
+      expect(result.status).toBe(200);
+      expect(await result.json()).toMatchObject({
+        client_id: "https://api.example.com/oauth/bluesky-client.json",
+        redirect_uris: [
+          "https://api.example.com/v1/connections/callback/bluesky",
+        ],
+        dpop_bound_access_tokens: true,
+        token_endpoint_auth_method: "none",
+      });
+      const invalid = await get(
+        "/v1/connections/callback/bluesky?code=code&state=unknown&iss=https://bsky.social"
+      );
+      expect(invalid.headers.get("location")).toBe(
+        "http://localhost:3000/connection-result?error=invalid_state"
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("keeps social OAuth callbacks public but rejects unsigned state", async () => {
     const res = await get(
       "/v1/connections/callback/instagram?code=fake&state=unsigned"
@@ -1172,6 +1220,17 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
       workspaceId,
     });
 
+    const revoked = await postForm("/oauth/revoke", {
+      token: tokenBody.access_token,
+    });
+    expect(revoked.status).toBe(200);
+    expect(
+      await (
+        await postForm("/oauth/introspect", { token: tokenBody.access_token })
+      ).json()
+    ).toEqual({ active: false });
+    expect((await get("/v1/me", tokenBody.access_token)).status).toBe(401);
+
     const replay = await postForm("/oauth/token", {
       grant_type: "urn:ietf:params:oauth:grant-type:device_code",
       device_code: device.device_code,
@@ -1183,7 +1242,7 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     });
   });
 
-  it("runs the full OAuth code→token→refresh flow and accepts the AS token", async () => {
+  it("invalidates API access and introspection for both generations after refresh reuse", async () => {
     const verifier = "e2e-verifier-abcdefghijklmnopqrstuvwxyz";
     const challenge = await deriveChallengeS256(verifier);
     const redirectUri = "http://127.0.0.1:5555/callback";
@@ -1199,7 +1258,7 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
         resource: ISSUER,
         state: "xyz",
       },
-      "dev-token"
+      `test-token:oauth_${crypto.randomUUID()}`
     );
     expect(finalizeRes.status).toBe(200);
     const { redirect_to } = (await finalizeRes.json()) as {
@@ -1222,10 +1281,8 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     };
     expect(tokens.access_token).toBeTruthy();
 
-    // The AS-issued token authenticates through the middleware's oauth path.
-    // (Uses a fresh window so the earlier 429 test does not bleed in.)
     const meRes = await get("/v1/me", tokens.access_token);
-    expect([200, 429]).toContain(meRes.status);
+    expect(meRes.status).toBe(200);
 
     const refreshRes = await postForm("/oauth/token", {
       grant_type: "refresh_token",
@@ -1233,6 +1290,20 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
       client_id: "delulu-cli",
     });
     expect(refreshRes.status).toBe(200);
+
+    const rotated = (await refreshRes.json()) as { access_token: string };
+    const introspect = async (token: string) => {
+      const response = await postForm("/oauth/introspect", { token });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      return response.json();
+    };
+    expect(await introspect(rotated.access_token)).toMatchObject({
+      active: true,
+      scopes: ["posts:read"],
+      aud: ISSUER,
+    });
+    expect((await get("/v1/me", rotated.access_token)).status).toBe(200);
 
     // Reusing the now-rotated refresh token is rejected.
     const reuseRes = await postForm("/oauth/token", {
@@ -1243,10 +1314,53 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
     expect(reuseRes.status).toBe(400);
     const reuseBody = (await reuseRes.json()) as { error: string };
     expect(reuseBody.error).toBe("invalid_grant");
+    for (const token of [tokens.access_token, rotated.access_token]) {
+      expect(await introspect(token)).toEqual({ active: false });
+      expect((await get("/v1/me", token)).status).toBe(401);
+    }
   });
 });
 
 describe("account API request admission", () => {
+  it("limits workspace discovery to the credential binding", async () => {
+    const session = `test-token:bound_${crypto.randomUUID()}`;
+    const { user } = (await (await get("/v1/me", session)).json()) as {
+      user: { id: string };
+    };
+    const workspaceId = makeId(WorkspaceId);
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO subscriptions(id,billing_owner_user_id,plan,status,provider_subscription_id,current_period_start,current_period_end)
+VALUES(${crypto.randomUUID()},${user.id},'ECHO','active',${crypto.randomUUID()},now(),now()+interval '1 month')`;
+        yield* sql`INSERT INTO workspaces(id,name,billing_owner_user_id) VALUES(${workspaceId},'Other workspace',${user.id})`;
+        yield* sql`INSERT INTO workspace_members(id,workspace_id,user_id,role) VALUES(${makeId(MemberId)},${workspaceId},${user.id},'owner')`;
+      }).pipe(Effect.provide(TestPg))
+    );
+    expect(
+      await (await get("/v1/me/workspaces", session)).json()
+    ).toMatchObject({ total: 2 });
+    const created = await postJson(
+      `/v1/workspaces/${workspaceId}/api-keys`,
+      { name: "Bound workspace", role: "owner", scopes: ["accounts:read"] },
+      session
+    );
+    expect(created.status).toBe(200);
+    const { token } = (await created.json()) as { token: string };
+    expect(await (await get("/v1/me/workspaces", token)).json()).toMatchObject({
+      data: [{ workspaceId }],
+      total: 1,
+      limit: 1,
+    });
+    expect(await (await get("/v1/me", token)).json()).toMatchObject({
+      personalWorkspace: null,
+    });
+    if (process.env.DELULU_TEST_PYTHON_SDK) {
+      expect(await verifyPythonAccess(get, workspaceId, token)).toBe(
+        "verified"
+      );
+    }
+  });
   it("admits one actual concurrent API request at the remaining monthly boundary", async () => {
     const sessionToken = `test-token:api-budget-${crypto.randomUUID()}`;
     const me = (await (await get("/v1/me", sessionToken)).json()) as {
@@ -1297,4 +1411,261 @@ describe("account API request admission", () => {
       (await get(`/v1/workspaces/${workspaceId}/posts`, sessionToken)).status
     ).toBe(200);
   });
+});
+
+it("lists assignable YouTube categories only for an active workspace connection", async () => {
+  const token = "test-token:categories_" + crypto.randomUUID();
+  const owner = (await (await get("/v1/me", token)).json()) as {
+    personalWorkspace: { id: WorkspaceId };
+  };
+  const workspaceId = owner.personalWorkspace.id;
+  const id = await Effect.runPromise(
+    Effect.gen(function* () {
+      const service = yield* ConnectionsService;
+      yield* service.upsertFromOAuth(workspaceId, {
+        socialType: "YOUTUBE",
+        profileId: crypto.randomUUID(),
+        accessToken: "fixture-access",
+        refreshToken: "fixture-refresh",
+        expiresIn: Date.now() + 86_400_000,
+      });
+      return (yield* service.list(workspaceId, 10, 0)).data[0]!.id;
+    }).pipe(Effect.provide(base))
+  );
+  const path = "/v1/workspaces/" + workspaceId + "/connections/" + id;
+  const url = path + "/youtube-categories?regionCode=";
+  const fixture = {
+    id: "27",
+    snippet: { title: "Education", assignable: true },
+  };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      Response.json({
+        items: [
+          fixture,
+          { id: "99", snippet: { title: "Restricted", assignable: false } },
+        ],
+      })
+    )
+    .mockResolvedValueOnce(Response.json({ items: [fixture, fixture] }))
+    .mockRejectedValue(new Error("unexpected request"));
+  try {
+    expect((await get(url + "US")).status).toBe(401);
+    expect((await get(url + "us", token)).status).toBe(400);
+    expect([403, 404]).toContain(
+      (await get(url + "US", "test-token:other_" + crypto.randomUUID())).status
+    );
+    expect(fetcher).not.toHaveBeenCalled();
+    const response = await get(url + "US", token);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual([{ id: "27", title: "Education" }]);
+    const [endpoint, init] = fetcher.mock.calls[0]!;
+    const request = new URL(String(endpoint));
+    expect(request.origin + request.pathname).toBe(
+      "https://www.googleapis.com/youtube/v3/videoCategories"
+    );
+    expect(request.searchParams.get("regionCode")).toBe("US");
+    expect(request.searchParams.has("access_token")).toBe(false);
+    expect(init?.redirect).toBe("error");
+    expect(new Headers(init?.headers).get("authorization")).toBe(
+      "Bearer fixture-access"
+    );
+    expect((await get(url + "US", token)).status).toBe(503);
+    expect(
+      (
+        await handler(
+          new Request(ISSUER + path, {
+            method: "DELETE",
+            headers: { authorization: "Bearer " + token },
+          })
+        )
+      ).status
+    ).toBe(200);
+    expect((await get(url + "US", token)).status).toBe(404);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  } finally {
+    fetcher.mockRestore();
+  }
+});
+
+it("pins the matching public Bluesky post and root without sending workspace credentials", async () => {
+  const token = "test-token:bluesky_" + crypto.randomUUID();
+  const owner = (await (await get("/v1/me", token)).json()) as {
+    personalWorkspace: { id: WorkspaceId };
+  };
+  const workspaceId = owner.personalWorkspace.id;
+  const id = await Effect.runPromise(
+    Effect.gen(function* () {
+      const service = yield* ConnectionsService;
+      const created = yield* service.upsertFromOAuth(workspaceId, {
+        socialType: "BLUESKY",
+        profileId: `did:web:${crypto.randomUUID()}.example`,
+        accessToken: "never-forward",
+        refreshToken: "never-refresh",
+        expiresIn: Date.now() + 86_400_000,
+      });
+      expect(created.status).toBe("created");
+      return (yield* service.list(workspaceId, 10, 0)).data[0]!.id;
+    }).pipe(Effect.provide(base))
+  );
+  const path = `/v1/workspaces/${workspaceId}/connections/${id}`;
+  const lookup = (link: string) =>
+    path + "/bluesky-post?link=" + encodeURIComponent(link);
+  const did = "did:plc:u5cwb2mwiv2bfq53cjufe6yn";
+  const post = {
+    uri: `at://${did}/app.bsky.feed.post/3k43tv4rft22g`,
+    cid: "bafyreig2fjxi3rptqdgylg7e5hmjl6mcke7rn2b6cugzlqq3i4zu6rq52q",
+  };
+  const root = { ...post, uri: post.uri.replace("3k43tv4rft22g", "original") };
+  const handle = "author.example";
+  const url = lookup(
+    "https://bsky.app/profile/author.example/post/3k43tv4rft22g"
+  );
+  const record = {
+    $type: "app.bsky.feed.post",
+    text: "Summer",
+    reply: { root },
+  };
+  const response = (name: string) =>
+    Response.json({
+      posts: [{ ...post, author: { did, handle: name }, record }],
+    });
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({ did }))
+    .mockResolvedValueOnce(response(handle))
+    .mockResolvedValueOnce(Response.json({ did }))
+    .mockResolvedValueOnce(response("changed.example"))
+    .mockRejectedValue(new Error("unexpected lookup"));
+  try {
+    expect((await get(url)).status).toBe(401);
+    expect([403, 404]).toContain(
+      (await get(url, "test-token:other_" + crypto.randomUUID())).status
+    );
+    for (const link of [
+      "https://bsky.app.evil.test/profile/author.example/post/test",
+      "https://bsky.app/profile/author.example/post/..",
+      "at://did:plc:other/app.bsky.feed.like/test",
+    ]) {
+      expect((await get(lookup(link), token)).status).toBe(400);
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+    const found = await get(url, token);
+    expect(found.status).toBe(200);
+    expect(await found.json()).toEqual({ post, root, handle, text: "Summer" });
+    expect((await get(url, token)).status).toBe(503);
+    for (const [endpoint, init] of fetcher.mock.calls) {
+      const request = new URL(String(endpoint));
+      expect(request.origin).toBe("https://public.api.bsky.app");
+      expect(init?.redirect).toBe("error");
+      expect(new Headers(init?.headers).has("authorization")).toBe(false);
+    }
+    expect(
+      new URL(String(fetcher.mock.calls[1]?.[0])).searchParams.get("uris")
+    ).toBe(post.uri);
+    const removed = await handler(
+      new Request(ISSUER + path, {
+        method: "DELETE",
+        headers: { authorization: "Bearer " + token },
+      })
+    );
+    expect(removed.ok).toBe(true);
+    expect((await get(url, token)).status).toBe(404);
+    expect(fetcher).toHaveBeenCalledTimes(4);
+  } finally {
+    fetcher.mockRestore();
+  }
+});
+
+it("paginates Pinterest boards and sections only for an active workspace connection", async () => {
+  const token = "test-token:boards_" + crypto.randomUUID();
+  const owner = (await (await get("/v1/me", token)).json()) as {
+    personalWorkspace: { id: WorkspaceId };
+  };
+  const workspaceId = owner.personalWorkspace.id;
+  const id = await Effect.runPromise(
+    Effect.gen(function* () {
+      const service = yield* ConnectionsService;
+      yield* service.upsertFromOAuth(workspaceId, {
+        socialType: "PINTEREST",
+        profileId: crypto.randomUUID(),
+        accessToken: "fixture-access",
+        refreshToken: "fixture-refresh",
+        expiresIn: Date.now() + 86_400_000,
+      });
+      return (yield* service.list(workspaceId, 10, 0)).data[0]!.id;
+    }).pipe(Effect.provide(base))
+  );
+  const path = "/v1/workspaces/" + workspaceId + "/connections/" + id;
+  const url = path + "/pinterest-destinations";
+  const board = { id: "123", name: "Summer" };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      Response.json({
+        items: [
+          { ...board, owner: { username: "private" } },
+          { id: "555", name: "Promotions", is_ads_only: true },
+        ],
+        bookmark: "a+/=",
+      })
+    )
+    .mockResolvedValueOnce(Response.json({ items: [], bookmark: null }))
+    .mockResolvedValueOnce(
+      Response.json({ items: [{ id: "789", name: "Travel" }] })
+    )
+    .mockResolvedValueOnce(Response.json({ items: [board, board] }))
+    .mockResolvedValueOnce(Response.json({ items: [], bookmark: "again" }))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockRejectedValue(new Error("unexpected request"));
+  try {
+    expect((await get(url)).status).toBe(401);
+    expect((await get(url + "?boardId=bad", token)).status).toBe(400);
+    expect([403, 404]).toContain(
+      (await get(url, "test-token:other_" + crypto.randomUUID())).status
+    );
+    expect(fetcher).not.toHaveBeenCalled();
+    const boards = await get(url, token);
+    expect(boards.status).toBe(200);
+    expect(await boards.json()).toEqual({ items: [board], bookmark: "a+/=" });
+    expect(
+      await (await get(url + "?bookmark=a%2B%2F%3D", token)).json()
+    ).toEqual({ items: [], bookmark: null });
+    expect(await (await get(url + "?boardId=123", token)).json()).toEqual({
+      items: [{ id: "789", name: "Travel" }],
+      bookmark: null,
+    });
+    const [endpoint, init] = fetcher.mock.calls[0]!;
+    expect(String(endpoint)).toBe(
+      "https://api.pinterest.com/v5/boards?page_size=50"
+    );
+    expect(init?.redirect).toBe("error");
+    expect(new Headers(init?.headers).get("authorization")).toBe(
+      "Bearer fixture-access"
+    );
+    expect(
+      new URL(String(fetcher.mock.calls[1]![0])).searchParams.get("bookmark")
+    ).toBe("a+/=");
+    expect(String(fetcher.mock.calls[2]![0])).toBe(
+      "https://api.pinterest.com/v5/boards/123/sections?page_size=50"
+    );
+    expect((await get(url, token)).status).toBe(503);
+    expect((await get(url + "?bookmark=again", token)).status).toBe(503);
+    expect((await get(url, token)).status).toBe(503);
+    expect(
+      (
+        await handler(
+          new Request(ISSUER + path, {
+            method: "DELETE",
+            headers: { authorization: "Bearer " + token },
+          })
+        )
+      ).status
+    ).toBe(200);
+    expect((await get(url, token)).status).toBe(404);
+    expect(fetcher).toHaveBeenCalledTimes(6);
+  } finally {
+    fetcher.mockRestore();
+  }
 });

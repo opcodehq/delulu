@@ -5,7 +5,10 @@ import { Effect, String as EffectString, Layer, Redacted } from "effect";
 import { SqlClient } from "effect/sql";
 import { describe, expect, it } from "vitest";
 import { AnalyticsService, LiveInsightsProvider } from "../../src/analytics";
-import { makeMemoryAnalyticsCacheLayer } from "../../src/analytics-cache";
+import {
+  makeAnalyticsCacheLayer,
+  makeMemoryAnalyticsCacheLayer,
+} from "../../src/analytics-cache";
 import { JobService } from "../../src/jobs";
 
 const Jobs = Layer.succeed(
@@ -38,6 +41,8 @@ const Pg = PgClient.layer({
 const Provider = Layer.succeed(
   LiveInsightsProvider,
   LiveInsightsProvider.of({
+    xAnalyticsEnabled: false,
+    refreshGrant: () => Effect.die("Unexpected grant refresh"),
     fetchPeriod: () =>
       Effect.fail(
         new AnalyticsProviderError({
@@ -450,4 +455,143 @@ describe("M4 analytics and billing services", () => {
     ).toHaveLength(1);
     expect(["accepted", "cancelled"]).toContain(result.status);
   });
+});
+
+it("isolates warm insights across disconnect, reconnect, expiry and an in-flight credential change", async () => {
+  const cache = new Map<string, string>();
+  let calls = 0;
+  let mediaCalls = 0;
+  let changeDuringRead = false;
+  let failure: AnalyticsProviderError | null = null;
+  const service = AnalyticsService.layer.pipe(
+    Layer.provide([
+      makeAnalyticsCacheLayer({
+        get: async (key) => cache.get(key) ?? null,
+        put: async (key, value) => {
+          cache.set(key, value);
+        },
+      }),
+      Layer.effect(
+        LiveInsightsProvider,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          return LiveInsightsProvider.of({
+            xAnalyticsEnabled: false,
+            refreshGrant: () => Effect.die("Unexpected grant refresh"),
+            fetchPeriod: ({ since, until }) =>
+              Effect.succeed({
+                since,
+                until,
+                points: [],
+                totals: {
+                  impressions: ++calls,
+                  reach: 0,
+                  profileViews: 0,
+                  followersGained: 0,
+                  engagements: 0,
+                },
+              }),
+            fetchRecentMedia: ({ connectionId }) =>
+              Effect.gen(function* () {
+                mediaCalls++;
+                if (failure) {
+                  return yield* failure;
+                }
+                if (changeDuringRead) {
+                  yield* sql`UPDATE connections SET access_token='changed' WHERE id=${connectionId}`.pipe(
+                    Effect.orDie
+                  );
+                }
+                return ["missing", "confirmed"].map((id) => ({
+                  id,
+                  caption: null,
+                  mediaType: "IMAGE",
+                  permalink: null,
+                  publishedAt: "2026-01-01T00:00:00Z",
+                  impressions: 0,
+                  reach: null,
+                  engagements: id === "confirmed" ? 0 : null,
+                }));
+              }),
+          });
+        })
+      ),
+    ])
+  );
+  const layer = Layer.mergeAll(IdentityService.layer, service).pipe(
+    Layer.provideMerge(Pg)
+  );
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const identity = yield* IdentityService;
+      const owner = yield* identity.resolve({ sub: crypto.randomUUID() });
+      const workspaceId = owner.personalWorkspace!.id;
+      const analytics = yield* AnalyticsService;
+      const sql = yield* SqlClient.SqlClient;
+      const connectionId = crypto.randomUUID();
+      yield* sql`INSERT INTO connections(id,workspace_id,profile_id,platform,access_token) VALUES(${connectionId},${workspaceId},${connectionId},'INSTAGRAM','unused')`;
+      const load = () =>
+        analytics.insights({ workspaceId, connectionId, windowDays: 7 });
+      const denied = () =>
+        load().pipe(
+          Effect.result,
+          Effect.map((result) =>
+            expect(result).toMatchObject({
+              _tag: "Failure",
+              failure: { _tag: "NotFoundError" },
+            })
+          )
+        );
+      expect((yield* load()).current.totals.impressions).toBe(1);
+      expect((yield* load()).current.totals.impressions).toBe(1);
+      expect(calls).toBe(2);
+      const postId = crypto.randomUUID();
+      const targetId = crypto.randomUUID();
+      yield* sql`INSERT INTO posts (id,workspace_id,status,content,created_by_member_id,source)
+        SELECT ${postId},${workspaceId},'published','{"groups":[{"id":"group","isDefault":true,"segments":[]}]}',id,'app'
+        FROM workspace_members WHERE workspace_id=${workspaceId} AND user_id=${owner.user.id}`;
+      yield* sql`INSERT INTO post_targets(id,post_id,connection_id,group_id,status,platform_post_id,posted_at)
+        VALUES (${targetId},${postId},${connectionId},'group','published','confirmed',now())`;
+      expect((yield* load()).topPosts).toMatchObject([
+        { id: "confirmed", engagements: 0, receipt: { postId, targetId } },
+        { id: "missing", engagements: null, receipt: null },
+      ]);
+      yield* sql`UPDATE posts SET deleted_at=now() WHERE id=${postId}`;
+      expect((yield* load()).topPosts[0]?.receipt).toBeNull();
+      expect(calls).toBe(2);
+      yield* sql`UPDATE connections SET disconnected_at=now() WHERE id=${connectionId}`;
+      yield* denied();
+      yield* sql`UPDATE connections SET disconnected_at=NULL,expires_at=now()-interval '1 hour' WHERE id=${connectionId}`;
+      yield* denied();
+      yield* sql`UPDATE connections SET expires_at=NULL WHERE id=${connectionId}`;
+      expect((yield* load()).current.totals.impressions).toBe(3);
+      yield* analytics.insights({ workspaceId, connectionId, windowDays: 14 });
+      expect(mediaCalls).toBe(2);
+      for (const [key, entry] of cache) {
+        cache.set(
+          key,
+          JSON.stringify({
+            ...JSON.parse(entry),
+            cachedAt: new Date(Date.now() - 7_200_000).toISOString(),
+          })
+        );
+      }
+      failure = new AnalyticsProviderError({
+        message: "rate limited",
+        retryable: true,
+      });
+      expect((yield* load()).stale).toBe(true);
+      failure = new AnalyticsProviderError({
+        message: "revoked",
+        retryable: false,
+      });
+      expect(yield* load().pipe(Effect.result)).toMatchObject({
+        _tag: "Failure",
+        failure: { message: "revoked" },
+      });
+      failure = null;
+      changeDuringRead = true;
+      yield* denied();
+    }).pipe(Effect.provide(layer))
+  );
 });

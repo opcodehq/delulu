@@ -42,6 +42,8 @@ import { useMediaUrl } from "@/features/publishing/use-media-url";
 
 interface MediaFile {
   id: string;
+  // Keep the optimistic preview mounted when the upload receives its server ID.
+  previewKey?: string;
   file?: File;
   mediaType: "IMAGE" | "VIDEO" | "DOCUMENT";
   previewUrl: string;
@@ -90,8 +92,9 @@ interface MediaUploaderProps {
    * `toolbar`: action row under a text editor, media grid above it.
    * `tile`: a single tall drop zone for video-first layouts.
    * `cover`: one wide image slot, used for Article covers.
+   * `actions`: add controls alongside an existing video preview.
    */
-  variant?: "toolbar" | "tile" | "cover";
+  variant?: "toolbar" | "tile" | "cover" | "actions";
   /** Overrides the tile's call to action, e.g. when a shared platform needs video. */
   tileLabel?: string;
   extraActions?: React.ReactNode;
@@ -533,6 +536,7 @@ export function MediaUploader({
                 item.id === mediaFile.id
                   ? {
                       ...item,
+                      previewKey: item.id,
                       id: uploadResult.mediaId ?? item.id,
                       bucketKey: uploadResult.bucketKey,
                       url: uploadResult.url,
@@ -684,7 +688,7 @@ export function MediaUploader({
     onDrop: handleDrop,
   };
 
-  const mediaGrid = mediaFiles.length > 0 && (
+  const mediaGrid = variant !== "actions" && mediaFiles.length > 0 && (
     <motion.div
       animate={{ opacity: 1, height: "auto" }}
       className={cn(
@@ -700,7 +704,7 @@ export function MediaUploader({
         {mediaFiles.map((media) => (
           <MediaPreview
             getPreviewAspectRatio={getPreviewAspectRatio}
-            key={media.id}
+            key={media.previewKey ?? media.id}
             media={media}
             onRemove={removeFile}
           />
@@ -772,7 +776,7 @@ export function MediaUploader({
             {mediaFiles.map((media) => (
               <MediaPreview
                 getPreviewAspectRatio={() => "aspect-[5/2] w-full"}
-                key={media.id}
+                key={media.previewKey ?? media.id}
                 media={media}
                 onRemove={removeFile}
               />

@@ -1,0 +1,198 @@
+import type {
+  InsightTotals,
+  LiveInsights,
+} from "@delulu/core/domain/analytics";
+
+export const reportPath =
+  /^\/v1\/workspaces\/workspace_a\/analytics\/connections\/connection_(insta0000001|youtube|tiktok|googlebusiness|x|linkedin|pinterest|threads|facebook)\/insights$/;
+
+const empty = {
+  impressions: null,
+  engagements: null,
+  reach: null,
+  profileViews: null,
+  followersGained: null,
+};
+const reports: Record<
+  string,
+  { platform: string; timeZone: string; ranking: string; totals: InsightTotals }
+> = {
+  connection_insta0000001: {
+    platform: "INSTAGRAM",
+    timeZone: "UTC",
+    ranking: "Lifetime interactions among the 50 most recent posts",
+    totals: {
+      impressions: 4,
+      reach: 3,
+      engagements: 2,
+      profileViews: 0,
+      followersGained: 0,
+    },
+  },
+  connection_threads: {
+    platform: "THREADS",
+    timeZone: "America/Los_Angeles",
+    ranking: "Lifetime interactions among the 10 most recent posts",
+    totals: { ...empty, profileViews: 17, engagements: 2 },
+  },
+  connection_youtube: {
+    platform: "YOUTUBE",
+    timeZone: "America/Los_Angeles",
+    ranking:
+      "Interactions among the 50 most viewed videos in the selected period",
+    totals: { ...empty, impressions: 12, engagements: 2, followersGained: 0 },
+  },
+  connection_googlebusiness: {
+    platform: "GOOGLE_BUSINESS",
+    timeZone: "UTC",
+    ranking:
+      "Post rankings are unavailable for Google Business Profile locations",
+    totals: { ...empty, impressions: 452, engagements: 85 },
+  },
+  connection_tiktok: {
+    platform: "TIKTOK",
+    timeZone: "UTC",
+    ranking:
+      "Lifetime interactions on up to 100 public videos published during the period",
+    totals: { ...empty, impressions: 452, engagements: 85 },
+  },
+  connection_x: {
+    platform: "TWITTER",
+    timeZone: "UTC",
+    ranking:
+      "Period engagements on up to 100 recent X posts, excluding reposts",
+    totals: { ...empty, impressions: 183, engagements: 19 },
+  },
+  connection_linkedin: {
+    platform: "LINKEDIN",
+    timeZone: "UTC",
+    ranking:
+      "Lifetime interactions on the five most recent posts published through this workspace",
+    totals: { ...empty, impressions: 34, engagements: 8 },
+  },
+  connection_pinterest: {
+    platform: "PINTEREST",
+    timeZone: "UTC",
+    ranking: "Top 10 Pins by organic engagements in the selected period",
+    totals: { ...empty, impressions: 26, engagements: 0 },
+  },
+  connection_facebook: {
+    platform: "FACEBOOK",
+    timeZone: "America/Los_Angeles",
+    ranking: "Lifetime reactions among the 10 most recent published Page posts",
+    totals: {
+      ...empty,
+      impressions: 37,
+      engagements: 12,
+      profileViews: 3,
+      followersGained: 2,
+    },
+  },
+};
+
+export function analyticsFixture(id: string, now: string): LiveInsights {
+  const { platform, timeZone, ranking, totals } = reports[id]!;
+  const period = {
+    since: "2026-10-02",
+    until: "2026-10-03",
+    totals,
+    points: [
+      {
+        date: "2026-10-02",
+        ...totals,
+        engagements: platform === "THREADS" ? null : totals.engagements,
+      },
+    ],
+  };
+  const posts: Record<string, LiveInsights["topPosts"]> = {
+    YOUTUBE: [
+      {
+        id: "report",
+        caption: "A channel update",
+        permalink: "https://www.youtube.com/watch?v=report",
+        mediaType: "VIDEO",
+        publishedAt: now,
+        impressions: 12,
+        reach: null,
+        engagements: 2,
+        receipt: null,
+      },
+    ],
+    TIKTOK: [
+      {
+        id: "987",
+        caption: "Video update",
+        permalink: "https://www.tiktok.com/@example/video/987",
+        mediaType: "VIDEO",
+        publishedAt: now,
+        impressions: 100,
+        reach: null,
+        engagements: 7,
+        receipt: null,
+      },
+    ],
+    TWITTER: [
+      {
+        id: "123",
+        caption: "Team update",
+        permalink: "https://x.com/i/status/123",
+        mediaType: "POST",
+        publishedAt: now,
+        impressions: 40,
+        reach: null,
+        engagements: 9,
+        receipt: null,
+      },
+    ],
+    LINKEDIN: [
+      {
+        id: "urn:li:share:123",
+        caption: null,
+        permalink: "https://www.linkedin.com/feed/update/urn:li:share:123/",
+        mediaType: "POST",
+        publishedAt: now,
+        impressions: 21,
+        reach: null,
+        engagements: 6,
+        receipt: { postId: "post_a", targetId: "target_a" },
+      },
+    ],
+    FACEBOOK: [
+      {
+        id: "103_456",
+        caption: "Bakery launch",
+        permalink: "https://www.facebook.com/103/posts/456",
+        mediaType: "POST",
+        publishedAt: now,
+        impressions: 18,
+        reach: 7,
+        engagements: 5,
+        receipt: null,
+      },
+    ],
+  };
+  return {
+    reporting: {
+      platform,
+      timeZone,
+      interval: "day",
+      unit: "count",
+      endExclusive: true,
+      maxWindowDays: 90,
+      freshSeconds: 3600,
+      definitions: {},
+      ranking,
+    },
+    current: period,
+    previous: {
+      ...period,
+      since: "2026-10-01",
+      until: "2026-10-02",
+      points: [],
+    },
+    percentageChange: { ...empty, impressions: 0, engagements: 0 },
+    cachedAt: now,
+    stale: false,
+    topPosts: posts[platform] ?? [],
+  };
+}

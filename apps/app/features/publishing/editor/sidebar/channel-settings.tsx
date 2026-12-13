@@ -13,10 +13,15 @@ import {
 } from "@/features/publishing/store";
 
 const SETTINGS_SUMMARY: Partial<Record<string, string>> = {
-  INSTAGRAM: "Trial Reel, comment automation",
+  LINKEDIN: "Post audience",
+  INSTAGRAM: "Story, feed sharing, Trial Reel, comment automation",
   TIKTOK: "Privacy, interactions, content disclosure",
-  YOUTUBE: "Visibility, made for kids",
+  YOUTUBE: "Visibility, audience, disclosure and category",
+  THREADS: "Reply audience, topic and preview link",
+  BLUESKY: "Post languages, quotes and replies",
+  FACEBOOK: "Page post, Story, destination link",
   PINTEREST: "Board, section, destination link",
+  GOOGLE_BUSINESS: "Post type, button, event or offer details",
 };
 
 /** Selected accounts that expose platform-specific publish options. */

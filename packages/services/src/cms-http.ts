@@ -1,4 +1,5 @@
 import { Context, Effect, Layer, Schema } from "effect";
+import { readBoundedJson } from "./bounded-json";
 
 /**
  * A provider request failure. `rejected` means the provider confirmed it did not
@@ -17,37 +18,8 @@ export class CmsRequestError extends Schema.TaggedError<CmsRequestError>()(
 export const maxCmsResponseBytes = 2 * 1024 * 1024;
 export const cmsRequestTimeoutMs = 20_000;
 
-/** Reads a bounded JSON response body. */
-export const readCmsJson = async (response: Response): Promise<unknown> => {
-  if (!response.body) {
-    throw new Error("Empty response");
-  }
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const chunk = await reader.read();
-      if (chunk.done) {
-        break;
-      }
-      size += chunk.value.byteLength;
-      if (size > maxCmsResponseBytes) {
-        throw new Error("Response limit exceeded");
-      }
-      chunks.push(chunk.value);
-    }
-  } finally {
-    await reader.cancel();
-  }
-  const combined = new Uint8Array(size);
-  let position = 0;
-  for (const chunk of chunks) {
-    combined.set(chunk, position);
-    position += chunk.byteLength;
-  }
-  return JSON.parse(new TextDecoder().decode(combined));
-};
+export const readCmsJson = (response: Response) =>
+  readBoundedJson(response, maxCmsResponseBytes);
 
 /** Statuses that confirm the provider did not apply a write. Everything else is uncertain. */
 export const isConfirmedRejection = (status: number): boolean =>

@@ -21,6 +21,7 @@ import {
   useResourceAtom,
   useResourceRegistry,
 } from "@/shell/state/resources";
+import { BlueskyCardPreview, BlueskyPostLink } from "../bluesky-post-link";
 
 interface ReviewActionsProps {
   postId: string;
@@ -171,6 +172,7 @@ export function ReviewActions({
             handleReview(showDialog === "approve" ? "APPROVED" : "REJECTED")
           }
           selectionChanged={selectionChanged}
+          targets={selectedPost.data?.targets}
           type={showDialog}
         />
       </div>
@@ -213,10 +215,40 @@ export function ReviewActions({
           handleReview(showDialog === "approve" ? "APPROVED" : "REJECTED")
         }
         selectionChanged={selectionChanged}
+        targets={selectedPost.data?.targets}
         type={showDialog}
       />
     </>
   );
+}
+
+function ReviewDestination({
+  settings,
+}: {
+  settings: PostView["targets"][number]["settings"];
+}) {
+  if (settings.platform === "PINTEREST") {
+    const { boardId, boardSectionId, destinationLink } = settings.values;
+    return (
+      <div className="space-y-1 text-sm [overflow-wrap:anywhere]">
+        <p className="font-medium">
+          Pinterest board {boardId || "not selected"}
+        </p>
+        {boardSectionId && <p>Section {boardSectionId}</p>}
+        {destinationLink && <p>Pin link · {destinationLink}</p>}
+      </div>
+    );
+  }
+  if (settings.platform === "BLUESKY") {
+    const { reference, card } = settings.values;
+    return (
+      <>
+        {reference && <BlueskyPostLink value={reference} />}
+        {card && <BlueskyCardPreview card={card} />}
+      </>
+    );
+  }
+  return null;
 }
 
 function ReviewDialog({
@@ -227,10 +259,12 @@ function ReviewDialog({
   onConfirm,
   onCommentChange,
   groups,
+  targets,
   selectionChanged,
 }: {
   type: "approve" | "reject" | null;
   groups: PostView["groups"] | undefined;
+  targets: PostView["targets"] | undefined;
   selectionChanged: boolean;
   comment: string;
   isProcessing: boolean;
@@ -254,6 +288,10 @@ function ReviewDialog({
         </DialogHeader>
         <div className="max-h-60 space-y-2 overflow-y-auto rounded-md border p-3">
           <p className="font-medium text-sm">Selected publication</p>
+          {!selectionChanged &&
+            targets?.map(({ id, settings }) => (
+              <ReviewDestination key={id} settings={settings} />
+            ))}
           {selectionChanged ? (
             <p className="text-destructive text-sm">
               The selected revision changed. Close this dialog and review it

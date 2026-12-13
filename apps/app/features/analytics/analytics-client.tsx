@@ -1,5 +1,6 @@
 "use client";
 
+import { listConnectionMetadata } from "@delulu/connections/catalog";
 import { useState } from "react";
 import { AnalyticsContent } from "@/features/analytics/analytics-content";
 import { OperationsError } from "@/features/workspace/query-state";
@@ -7,6 +8,12 @@ import { FeatureGate } from "@/shell/feature-gate";
 import { useApiClient } from "@/shell/providers/api-client";
 import { useWorkspaceSelection } from "@/shell/providers/workspace";
 import { useResourceAtom } from "@/shell/state/resources";
+
+const reportingPlatforms = new Set<string>(
+  listConnectionMetadata()
+    .filter(({ meta }) => meta.capabilities.analytics)
+    .map(({ id }) => id)
+);
 
 export function AnalyticsClient() {
   const { resources } = useApiClient();
@@ -21,18 +28,22 @@ export function AnalyticsClient() {
     queryKey: accountOptions.queryKey!,
     enabled: !!workspace.workspaceId,
   });
-  const instagramAccounts =
-    accounts.data?.data.filter(
-      (account) => account.platform.toLowerCase() === "instagram"
+  const reportingAccounts =
+    accounts.data?.data.filter((account) =>
+      reportingPlatforms.has(account.platform.toUpperCase())
     ) ?? [];
   const [requestedProviderId, setSelectedProviderId] = useState("");
   const [days, setDays] = useState(30);
 
-  const selectedProviderId = instagramAccounts.some(
+  const selectedProviderId = reportingAccounts.some(
     (account) => account.id === requestedProviderId
   )
     ? requestedProviderId
-    : (instagramAccounts[0]?.id ?? "");
+    : (reportingAccounts.find(
+        (account) => account.platform.toUpperCase() !== "TWITTER"
+      )?.id ??
+      reportingAccounts[0]?.id ??
+      "");
 
   const insightOptions = resources.analytics.insights(
     workspaceId,
@@ -68,7 +79,7 @@ export function AnalyticsClient() {
       flag="analytics"
     >
       <AnalyticsContent
-        accounts={instagramAccounts}
+        accounts={reportingAccounts}
         days={days}
         error={insights.error}
         insights={insights.data ?? null}
@@ -84,6 +95,7 @@ export function AnalyticsClient() {
           await insights.refetch();
         }}
         selectedProviderId={selectedProviderId}
+        workspaceId={workspaceId}
       />
     </FeatureGate>
   );

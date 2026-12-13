@@ -1,4 +1,8 @@
 import { DEFAULT_THREADS_SETTINGS } from "@delulu/core/publishing/constants/settings";
+import {
+  threadsReplyChoices,
+  threadsReplyLabels,
+} from "@delulu/core/publishing/threads";
 import type { PlatformSettings } from "../../types";
 
 export const threadsSettings: PlatformSettings = {
@@ -9,11 +13,12 @@ export const threadsSettings: PlatformSettings = {
       key: "replyControl",
       label: "Who can reply",
       type: "select",
-      options: [
-        { value: "everyone", label: "Everyone" },
-        { value: "following", label: "Profiles you follow" },
-        { value: "mentioned", label: "Mentioned only" },
-      ],
+      options: threadsReplyChoices.map((value) => ({
+        value,
+        label: threadsReplyLabels[value],
+      })),
     },
+    { key: "topicTag", label: "Topic", type: "text" },
+    { key: "previewLink", label: "Preview link", type: "text" },
   ],
 };

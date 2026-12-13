@@ -642,6 +642,7 @@ describe("LinkedIn current API contract", () => {
                 order: 0,
                 name: "Document",
                 text: "Document post",
+                title: "  Quarterly results  ",
                 tags: [],
                 media: [
                   {
@@ -661,9 +662,16 @@ describe("LinkedIn current API contract", () => {
       "https://api.linkedin.com/rest/documents/urn%3Ali%3Adocument%3Adoc_1"
     );
     expect(post.mock.calls[1]?.[0]).toBe("https://api.linkedin.com/rest/posts");
+    expect(post.mock.calls[1]?.[1]).toMatchObject({
+      content: {
+        media: { title: "Quarterly results", id: "urn:li:document:doc_1" },
+      },
+    });
   });
 
-  it("publishes an image using the current Posts API media shape", async () => {
+  it.each([
+    1, 2, 20, 21,
+  ])("keeps the audience and descriptions on a %i-image post", async (count) => {
     const Store = Layer.succeed(ConnectionStore, {
       getSocialProviderWithDecryptedTokens: () =>
         Effect.succeed({
@@ -684,55 +692,120 @@ describe("LinkedIn current API contract", () => {
           : new Response("media", { headers: { "content-length": "5" } })
       )
     );
-    const post = vi
-      .spyOn(axios, "post")
-      .mockResolvedValueOnce({
+    const post = vi.spyOn(axios, "post");
+    for (let n = 1; n <= count; n++) {
+      post.mockResolvedValueOnce({
         data: {
           value: {
-            uploadUrl: "https://uploads.linkedin.test/image",
-            image: "urn:li:image:image_1",
+            uploadUrl: `https://uploads.linkedin.test/image${n}`,
+            image: `urn:li:image:image_${n}`,
           },
         },
-      })
-      .mockResolvedValueOnce({
-        headers: { "x-restli-id": "urn:li:share:image_post" },
-        data: {},
       });
-
-    await Effect.runPromise(
-      linkedinPublisher
-        .publish({
-          socialProviderId: "connection_linkedin",
-          content: {
-            postId: "post_image",
-            socialProviderId: "connection_linkedin",
-            content: [
-              {
-                order: 0,
-                name: "Image",
-                text: "Image post",
-                tags: [],
-                media: [
-                  {
-                    mediaType: "IMAGE",
-                    url: "https://media.example.test/image.jpg",
-                    altText: "Product image",
-                  },
-                ],
-              },
-            ],
-          },
-        })
-        .pipe(Effect.provide(Store))
-    );
-
-    expect(post.mock.calls[1]?.[1]).toMatchObject({
-      content: {
-        media: { id: "urn:li:image:image_1" },
-      },
+    }
+    post.mockResolvedValueOnce({
+      headers: { "x-restli-id": "urn:li:share:image_post" },
+      data: {},
     });
+    const publish = linkedinPublisher
+      .publish({
+        socialProviderId: "connection_linkedin",
+        content: {
+          postId: "post_image",
+          providerSettings: {
+            type: "LINKEDIN",
+            socialProviderId: "connection_linkedin",
+            settings: { visibility: "CONNECTIONS" },
+          },
+          socialProviderId: "connection_linkedin",
+          content: [
+            {
+              order: 0,
+              name: "Image",
+              text: "Image post",
+              tags: [],
+              media: Array.from({ length: count }, (_, i) => ({
+                mediaType: "IMAGE" as const,
+                url: `https://media.example.test/${i}.jpg`,
+                altText: i === 1 ? undefined : `Photo ${i + 1}`,
+              })),
+            },
+          ],
+        },
+      })
+      .pipe(Effect.provide(Store));
+
+    if (count > 20) {
+      await expect(Effect.runPromise(publish)).rejects.toThrow("at most 20");
+      expect(post).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+      return;
+    }
+    await Effect.runPromise(publish);
+    const images = Array.from({ length: count }, (_, i) => ({
+      id: `urn:li:image:image_${i + 1}`,
+      ...(i === 1 ? {} : { altText: `Photo ${i + 1}` }),
+    }));
+    const payload = post.mock.calls[count][1];
+    expect(payload).toMatchObject({
+      visibility: "CONNECTIONS",
+      author: "urn:li:person:member_1",
+    });
+    expect(payload).toHaveProperty(
+      "content",
+      count === 1 ? { media: images[0] } : { multiImage: { images } }
+    );
   });
 
+  it("never widens a restricted Page audience to public", async () => {
+    const Store = Layer.succeed(ConnectionStore, {
+      getSocialProviderWithDecryptedTokens: () =>
+        Effect.succeed({
+          _id: "page",
+          socialType: "LINKEDIN" as const,
+          profileId: "123",
+          linkedinTargetType: "organization" as const,
+          accessToken: "current",
+        }),
+      updateSocialProvider: () => Effect.void,
+    });
+    const post = vi
+      .spyOn(axios, "post")
+      .mockRejectedValue(new Error("unexpected request"));
+    await expect(
+      Effect.runPromise(
+        linkedinPublisher
+          .publish({
+            socialProviderId: "page",
+            content: {
+              postId: "restricted",
+              socialProviderId: "page",
+              providerSettings: {
+                type: "LINKEDIN",
+                socialProviderId: "page",
+                settings: { visibility: "CONNECTIONS" },
+              },
+              content: [
+                {
+                  order: 0,
+                  name: "post",
+                  text: "Private",
+                  tags: [],
+                  media: [
+                    {
+                      mediaType: "IMAGE",
+                      url: "https://media.test/picture.jpg",
+                    },
+                  ],
+                },
+              ],
+            },
+          })
+          .pipe(Effect.provide(Store))
+      )
+    ).rejects.toMatchObject({ code: "PUBLISH_REJECTED" });
+    expect(post).not.toHaveBeenCalled();
+  });
   it("rejects a create response that has no durable post ID", async () => {
     const Store = Layer.succeed(ConnectionStore, {
       getSocialProviderWithDecryptedTokens: () =>
@@ -768,6 +841,21 @@ describe("LinkedIn current API contract", () => {
           })
           .pipe(Effect.provide(Store))
       )
-    ).rejects.toMatchObject({ code: "PUBLISH_REJECTED" });
+    ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
   });
+});
+
+it("keeps member reporting opt-in and gated on app approval", () => {
+  const scope = (includeInsights: boolean) =>
+    new URL(
+      String(linkedinAuth.getConnectUrl({ includeInsights }))
+    ).searchParams
+      .get("scope")
+      ?.split(" ");
+  vi.stubEnv("LINKEDIN_MEMBER_ANALYTICS_ENABLED", "false");
+  expect(scope(true)).not.toContain("r_member_postAnalytics");
+  vi.stubEnv("LINKEDIN_MEMBER_ANALYTICS_ENABLED", "true");
+  expect(scope(false)).not.toContain("r_member_postAnalytics");
+  expect(scope(true)).toContain("r_member_postAnalytics");
+  expect(scope(true)).toContain("rw_organization_admin");
 });

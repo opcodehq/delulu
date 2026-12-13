@@ -1,0 +1,42 @@
+---
+title: Use the Python SDK
+description: Install the client from source and list posts in one workspace.
+---
+
+The SDK requires Python 3.11 or newer. Until a registry release is available,
+install from the repository root in a virtual environment.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install ./packages/python-sdk
+```
+
+## Read workspace posts
+
+Set `DELULU_API_URL` to the HTTPS API origin and `DELULU_WORKSPACE_ID` to your
+workspace ID. Supply a workspace key or delegated token with `posts:read` as
+`DELULU_TOKEN` through your server's secret manager.
+
+```python
+import os
+from delulu_sdk import Client
+
+client = Client(os.environ["DELULU_API_URL"], token=lambda: os.environ["DELULU_TOKEN"])
+workspace = os.environ["DELULU_WORKSPACE_ID"]
+page = client.posts_list(workspace_id=workspace, limit="20")
+for post in page["data"]:
+    print(post["id"])
+```
+
+The client reads the token before each authenticated call. Use
+`Client.operations` to look up a Python method by its REST operation ID.
+Method arguments use snake case. JSON fields keep their API names.
+
+## Handle failures
+
+On an `ApiError`, record the status and request ID without logging the token.
+A 403 warrants checking the workspace binding and scopes. For a 429, inspect
+`retry_after` before requesting another page. The SDK never retries writes
+automatically. If `ProtocolError.may_have_succeeded` is true, check the saved
+resource before submitting again.

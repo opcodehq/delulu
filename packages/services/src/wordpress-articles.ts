@@ -9,7 +9,42 @@ import type {
 import { CmsRequestError } from "./cms-http";
 import type { WordPressHttp } from "./wordpress-http";
 
+const fields = {
+  slug: Schema.optional(Schema.String),
+  author: Schema.optional(Schema.Number),
+  featured_media: Schema.optional(Schema.Number),
+  categories: Schema.optional(Schema.Array(Schema.Number)),
+  tags: Schema.optional(Schema.Array(Schema.Number)),
+};
+const sameTerms = (
+  wanted: readonly number[] | undefined,
+  reported: readonly number[] | undefined
+) => {
+  if (wanted === undefined) {
+    return true;
+  }
+  if (reported === undefined) {
+    return false;
+  }
+  const ids = new Set(reported);
+  return ids.size === new Set(wanted).size && wanted.every((id) => ids.has(id));
+};
+function matchesOptions(
+  options: typeof WordPressOptions.Type,
+  post: typeof Receipt.Type
+) {
+  return (
+    post.status === options.status &&
+    (options.slug === undefined || post.slug === options.slug) &&
+    (options.authorId === undefined || post.author === options.authorId) &&
+    (options.featuredMediaId === undefined ||
+      post.featured_media === options.featuredMediaId) &&
+    sameTerms(options.categories, post.categories) &&
+    sameTerms(options.tags, post.tags)
+  );
+}
 const Receipt = Schema.Struct({
+  ...fields,
   id: Schema.Number.check(
     Schema.isInt(),
     Schema.isGreaterThan(0),
@@ -19,10 +54,12 @@ const Receipt = Schema.Struct({
   status: Schema.String,
 });
 const RemotePost = Schema.Struct({
+  ...fields,
   id: Schema.Number,
   link: ContentUrl,
   title: Schema.Struct({ raw: Schema.String }),
   content: Schema.Struct({ raw: Schema.String }),
+  excerpt: Schema.Struct({ raw: Schema.String }),
   status: Schema.String,
 });
 const remoteIdPattern = /^[1-9]\d*$/;
@@ -46,6 +83,7 @@ export const makeWordPressDestination = (
   validate: () => null,
   publish: Effect.fnUntraced(function* (input: DestinationPublishInput) {
     const options = yield* wordpressOptions(input.options);
+    const { authorId, featuredMediaId, ...postOptions } = options;
     const receipt = yield* http
       .request({
         siteUrl: input.connection.siteUrl,
@@ -60,7 +98,11 @@ export const makeWordPressDestination = (
           title: input.content.title,
           content: input.content.html,
           excerpt: input.content.summary ?? "",
-          ...options,
+          ...postOptions,
+          ...(authorId === undefined ? {} : { author: authorId }),
+          ...(featuredMediaId === undefined
+            ? {}
+            : { featured_media: featuredMediaId }),
         },
       })
       .pipe(
@@ -81,7 +123,7 @@ export const makeWordPressDestination = (
       remoteId: String(receipt.id),
       remoteUrl: receipt.link ?? null,
       remoteLiveId: null,
-      statusMatches: receipt.status === options.status,
+      statusMatches: matchesOptions(options, receipt),
     };
   }),
   verify: Effect.fnUntraced(function* (input: DestinationVerifyInput) {
@@ -112,7 +154,8 @@ export const makeWordPressDestination = (
         String(remote.id) === input.remoteId &&
         remote.title.raw === input.content.title &&
         remote.content.raw === input.content.html &&
-        remote.status === options.status,
+        remote.excerpt.raw === (input.content.summary ?? "") &&
+        matchesOptions(options, remote),
       remoteUrl: remote.link,
       remoteLiveId: null,
     };

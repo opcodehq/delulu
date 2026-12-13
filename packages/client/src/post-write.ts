@@ -1,7 +1,16 @@
 import { PostWrite } from "@delulu/contracts";
 import { MediaId, makeId, PostGroupId } from "@delulu/core";
+import {
+  type BlueskyCard,
+  blueskyCardIssue,
+  blueskyLanguageIssue,
+  parseBlueskyPost,
+} from "@delulu/core/publishing/bluesky";
+import { facebookPageAudienceIssue } from "@delulu/core/publishing/facebook";
 import { parseTwitterPostId } from "@delulu/core/publishing/twitter";
 import { Schema } from "effect";
+import type { ApiClient } from "./client.js";
+import type { EffectRunner } from "./effect.js";
 
 export interface SimplePostConnection {
   readonly id: string;
@@ -132,20 +141,60 @@ export interface SimplePostInput {
   readonly privacy?: string;
 }
 
-const settingsFor = (platform: string, privacy?: string) => {
+export function storySettings(platform: string): TargetSettings {
   switch (platform.toUpperCase()) {
-    case "BLUESKY":
-      return { platform: "BLUESKY", values: {} } as const;
     case "FACEBOOK":
       return {
         platform: "FACEBOOK",
+        values: { privacy: "PUBLIC", shareToStory: true },
+      };
+    case "INSTAGRAM":
+      return {
+        platform: "INSTAGRAM",
         values: {
-          privacy:
-            privacy === "FRIENDS" || privacy === "ONLY_ME" ? privacy : "PUBLIC",
+          shareToFeed: false,
+          shareToStory: true,
+          trialReels: false,
+          graduationStrategy: "MANUAL",
         },
+      };
+    default:
+      throw new Error("Stories require Instagram or Facebook Page targets");
+  }
+}
+
+export function youtubeVisibility(value = "PUBLIC") {
+  if (value !== "PRIVATE" && value !== "UNLISTED" && value !== "PUBLIC") {
+    throw new Error("YouTube privacy must be PRIVATE, UNLISTED or PUBLIC");
+  }
+  return value;
+}
+
+const settingsFor = (
+  platform: string,
+  input: Pick<ComposerPostInput, "intent" | "scheduledAt" | "privacy">
+) => {
+  const { privacy } = input;
+  switch (platform.toUpperCase()) {
+    case "BLUESKY":
+      return { platform: "BLUESKY", values: {} } as const;
+    case "FACEBOOK": {
+      const issue = facebookPageAudienceIssue(privacy ?? "PUBLIC", input);
+      if (issue) {
+        throw new Error(issue);
+      }
+      return {
+        platform: "FACEBOOK",
+        values: { privacy: privacy ?? "PUBLIC" },
       } as const;
+    }
     case "FARCASTER":
       return { platform: "FARCASTER", values: {} } as const;
+    case "GOOGLE_BUSINESS":
+      return {
+        platform: "GOOGLE_BUSINESS",
+        values: { topicType: "STANDARD" },
+      } as const;
     case "INSTAGRAM":
       return {
         platform: "INSTAGRAM",
@@ -193,10 +242,7 @@ const settingsFor = (platform: string, privacy?: string) => {
       return {
         platform: "YOUTUBE",
         values: {
-          privacy:
-            privacy === "PRIVATE" || privacy === "UNLISTED"
-              ? privacy
-              : "PUBLIC",
+          privacy: youtubeVisibility(privacy),
           madeForKids: false,
         },
       } as const;
@@ -242,12 +288,6 @@ const makeGroup = (
 export const makeComposerPostWrite = (
   input: ComposerPostInput
 ): typeof PostWrite.Type => {
-  const allSegments = [
-    ...input.segments,
-    ...input.connections.flatMap((connection) => connection.segments ?? []),
-  ];
-  validateMedia(allSegments);
-
   const defaultGroup = makeGroup(input.segments, true);
   const customGroups = new Map(
     input.connections.flatMap((connection) =>
@@ -257,20 +297,50 @@ export const makeComposerPostWrite = (
     )
   );
 
-  return Schema.decodeUnknownSync(PostWrite)({
+  return makePostGraphWrite({
+    ...input,
     groups: [defaultGroup, ...customGroups.values()],
-    targets: input.connections.map((connection) => ({
-      connectionId: connection.id,
-      groupId: customGroups.get(connection.id)?.id ?? defaultGroup.id,
-      settings:
-        connection.settings ?? settingsFor(connection.platform, input.privacy),
+    targetFor: (id) => ({
+      groupId: customGroups.get(id)?.id ?? defaultGroup.id,
       scheduledAt: input.scheduledAt ?? null,
-    })),
-    intent: input.intent,
-    externalSubmissionId: input.idempotencyKey,
-    source: input.source ?? "app",
+    }),
   });
 };
+
+interface PostGraphWrite extends Omit<ComposerPostInput, "segments"> {
+  readonly groups: (typeof PostWrite.Type)["groups"];
+  readonly expectedDraftVersion?: number;
+  readonly replaceSelectedRevision?: boolean;
+  readonly targetFor: (id: string) => {
+    groupId: string;
+    scheduledAt: string | null;
+  };
+}
+
+export function makePostGraphWrite(
+  input: PostGraphWrite
+): typeof PostWrite.Type {
+  validateMedia(input.groups.flatMap((group) => group.segments));
+  return Schema.decodeUnknownSync(PostWrite)({
+    groups: input.groups,
+    targets: input.connections.map((connection) => ({
+      connectionId: connection.id,
+      ...input.targetFor(connection.id),
+      settings: connection.settings ?? settingsFor(connection.platform, input),
+    })),
+    intent: input.intent,
+    ...(input.expectedDraftVersion === undefined
+      ? {}
+      : { expectedDraftVersion: input.expectedDraftVersion }),
+    ...(input.replaceSelectedRevision === undefined
+      ? {}
+      : { replaceSelectedRevision: input.replaceSelectedRevision }),
+    ...(input.idempotencyKey === undefined
+      ? {}
+      : { externalSubmissionId: input.idempotencyKey }),
+    source: input.source ?? "app",
+  });
+}
 
 export const makeSimplePostWrite = (
   input: SimplePostInput
@@ -287,3 +357,104 @@ export const makeSimplePostWrite = (
     privacy: input.privacy,
   });
 };
+
+export type BlueskyPostReference = NonNullable<
+  Extract<TargetSettings, { platform: "BLUESKY" }>["values"]["reference"]
+>;
+export interface BlueskyLink {
+  readonly kind: "reply" | "quote";
+  readonly link: string;
+}
+
+export async function pinBlueskyPost(
+  client: ApiClient,
+  run: EffectRunner["run"],
+  workspaceId: string,
+  connections: readonly { id: string; platform: string }[],
+  input?: BlueskyLink | null
+): Promise<BlueskyPostReference | null | undefined> {
+  if (input === undefined) {
+    return;
+  }
+  const account = connections.find(
+    (c) => c.platform.toUpperCase() === "BLUESKY"
+  );
+  if (!account) {
+    throw new Error("A Bluesky reference requires a Bluesky target");
+  }
+  if (input === null) {
+    return null;
+  }
+  const link = input.link.trim().split("?")[0] ?? "";
+  if (!parseBlueskyPost(link)) {
+    throw new Error("Enter a Bluesky post link or AT URI");
+  }
+  const { post, root } = await run(
+    client.connections.blueskyPost({
+      params: { workspaceId, id: account.id },
+      query: { link },
+    })
+  );
+  return { kind: input.kind, post, root };
+}
+
+export {
+  type BlueskyCard,
+  blueskyCardIssue,
+} from "@delulu/core/publishing/bluesky";
+
+export function applyBlueskyOptions(
+  connections: readonly SimplePostConnection[],
+  {
+    blueskyLanguages: languages,
+    blueskyReference: reference,
+    blueskyCard: card,
+  }: {
+    blueskyLanguages?: readonly string[];
+    blueskyReference?: BlueskyPostReference | null;
+    blueskyCard?: BlueskyCard | null;
+  }
+): SimplePostConnection[] {
+  if (
+    languages === undefined &&
+    reference === undefined &&
+    card === undefined
+  ) {
+    return [...connections];
+  }
+  const issue =
+    blueskyLanguageIssue(languages) ?? blueskyCardIssue(card ?? undefined);
+  if (issue) {
+    throw new Error(issue);
+  }
+  const selected = (item: SimplePostConnection) =>
+    item.platform.toUpperCase() === "BLUESKY";
+  if (!connections.some(selected)) {
+    if (card) {
+      throw new Error("Link cards require a Bluesky account");
+    }
+    throw new Error("Post languages require at least one Bluesky account");
+  }
+  return connections.map((item) => {
+    if (!selected(item)) {
+      return item;
+    }
+    const saved =
+      item.settings?.platform === "BLUESKY" ? item.settings.values : {};
+    const { reference: previous, card: previousCard, ...rest } = saved;
+    const nextCard = card === undefined ? previousCard : card;
+    const next = reference === undefined ? previous : reference;
+    return {
+      ...item,
+      settings: {
+        platform: "BLUESKY",
+        values: {
+          ...rest,
+          ...(languages ? { languages } : {}),
+          ...(nextCard ? { card: nextCard } : {}),
+          ...(next ? { reference: next } : {}),
+        },
+      },
+    };
+  });
+}

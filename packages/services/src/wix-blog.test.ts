@@ -208,6 +208,36 @@ describe("Wix blog client", () => {
     expect(receipt.remoteLiveId).toBe(postId);
   });
 
+  it("never checkpoints or publishes a malformed draft ID and rejects invalid live IDs", async () => {
+    const invalid = fakeCmsHttp(token, {
+      draftPost: { id: "", status: "UNPUBLISHED" },
+    });
+    const ids: string[] = [];
+    const result = await run(
+      makeWixDestination(invalid.service, config).publish(
+        input({
+          checkpoint: (id) =>
+            Effect.sync(() => {
+              ids.push(id);
+            }),
+        })
+      )
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { outcome: "unknown" },
+    });
+    expect(ids).toEqual([]);
+    expect(invalid.requests).toHaveLength(2);
+    const lost = fakeCmsHttp(token, draft("UNPUBLISHED"), { postId: "" });
+    expect(
+      await run(makeWixDestination(lost.service, config).publish(input()))
+    ).toMatchObject({
+      _tag: "Failure",
+      failure: { outcome: "unknown" },
+    });
+  });
+
   it("distinguishes a rejected publish step, a lost publish response and a failed token", async () => {
     const rejected = await run(
       makeWixDestination(
@@ -326,13 +356,22 @@ describe("Wix blog client", () => {
     const remote = {
       draftPost: {
         ...draft("PUBLISHED").draftPost,
+        memberId,
+        excerpt: content.summary,
+        heroImage: content.featuredImage,
         richContent: {
           nodes: [
             {
               type: "PARAGRAPH",
               id: "server-id",
               nodes: [
-                { type: "TEXT", textData: { text: "Body", decorations: [] } },
+                {
+                  type: "TEXT",
+                  textData: {
+                    text: "Body",
+                    decorations: [{ type: "BOLD", fontWeightValue: 700 }],
+                  },
+                },
               ],
             },
           ],
@@ -340,6 +379,54 @@ describe("Wix blog client", () => {
         },
       },
     };
+    for (const change of [
+      { excerpt: "Other" },
+      { memberId: instanceId },
+      {
+        heroImage: { ...content.featuredImage, url: "https://wrong.example/x" },
+      },
+      {
+        richContent: {
+          nodes: [
+            {
+              type: "PARAGRAPH",
+              nodes: [
+                {
+                  type: "TEXT",
+                  textData: {
+                    text: "Body",
+                    decorations: [
+                      {
+                        type: "LINK",
+                        linkData: { link: { url: "https://wrong.example" } },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ]) {
+      const dest = makeWixDestination(
+        fakeCmsHttp(token, { draftPost: { ...remote.draftPost, ...change } })
+          .service,
+        config
+      );
+      expect(
+        (
+          await Effect.runPromise(
+            dest.verify({
+              ...input(),
+              options: { provider: "wix", status: "published" },
+              remoteId: draftId,
+            })
+          )
+        ).matches,
+        JSON.stringify(change)
+      ).toBe(false);
+    }
     const http = fakeCmsHttp(token, remote, token, {
       draftPost: { ...remote.draftPost, status: "UNPUBLISHED" },
     });

@@ -6,7 +6,7 @@ export const pinterestMeta: PlatformMeta = {
   editor: "normal",
   capabilities: {
     publish: true,
-    analytics: false,
+    analytics: true,
     supportsDM: false,
     multiStepConnect: false,
     supportsThreads: false,

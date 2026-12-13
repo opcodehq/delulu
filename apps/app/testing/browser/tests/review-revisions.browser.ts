@@ -12,6 +12,7 @@ test.beforeEach(async ({ page }) => {
       team: { role: "approver", publicShareLinks: false },
       revisionPost: "scheduled",
       pendingReview: true,
+      blueskyPost: true,
     };
   });
 });
@@ -57,6 +58,19 @@ test("approval previews the selected publication and submits the viewed revision
   await expect(
     dialog.getByText("New draft caption", { exact: true })
   ).toHaveCount(0);
+  await expect(dialog.getByText("Selected link card")).toBeVisible();
+  await expect(
+    dialog.getByRole("link", { name: "https://example.test/story" })
+  ).toHaveAttribute("href", "https://example.test/story");
+  await expect(dialog.getByText("Quoting", { exact: true })).toBeVisible();
+  await expect(
+    dialog.getByRole("link", {
+      name: "at://did:plc:u5cwb2mwiv2bfq53cjufe6yn/app.bsky.feed.post/test",
+    })
+  ).toHaveAttribute(
+    "href",
+    "https://bsky.app/profile/did:plc:u5cwb2mwiv2bfq53cjufe6yn/post/test"
+  );
   await dialog.getByLabel("Comment (optional)").fill("Ready to publish");
   await dialog.getByRole("button", { name: "Approve", exact: true }).click();
   await expect
@@ -98,4 +112,27 @@ test("a replaced selection disables confirmation until it is reviewed again", as
   expect(
     await page.evaluate(() => window.fixtureConfig?.reviewWrites ?? [])
   ).toEqual([]);
+});
+
+test("approval shows the Pinterest board, section and click-through link", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = {
+      team: { role: "approver", publicShareLinks: false },
+      revisionPost: "scheduled",
+      pendingReview: true,
+      pinterestPost: true,
+    };
+  });
+  await page.goto("/posts");
+  await page.getByRole("combobox").filter({ hasText: "Draft" }).click();
+  await page.getByRole("option", { name: REVIEW_QUEUE }).click();
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Approve post" });
+  await expect(dialog.getByText("Pinterest board 222")).toBeVisible();
+  await expect(dialog.getByText("Section 333")).toBeVisible();
+  await expect(
+    dialog.getByText("Pin link · https://shop.example.test/vase")
+  ).toBeVisible();
 });

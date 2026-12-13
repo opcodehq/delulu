@@ -40,14 +40,18 @@ export class AsTokenService extends Context.Service<
   AsTokenService,
   {
     readonly issueAccessToken: (input: {
+      readonly familyId: string;
       readonly sub: string;
       readonly scopes: readonly Scope[];
       readonly resource: string;
       readonly workspaceId?: string | null;
     }) => Effect.Effect<IssuedAccessToken>;
-    readonly verifyAccessToken: (
+    readonly verifySignedToken: (
       token: string
-    ) => Effect.Effect<AccessTokenClaims, UnauthorizedError>;
+    ) => Effect.Effect<
+      AccessTokenClaims & { readonly familyId: string },
+      UnauthorizedError
+    >;
     readonly jwks: () => Effect.Effect<{
       readonly keys: readonly JsonWebKey[];
     }>;
@@ -99,6 +103,7 @@ export class AsTokenService extends Context.Service<
       };
 
       const issueAccessToken = (input: {
+        readonly familyId: string;
         readonly sub: string;
         readonly scopes: readonly Scope[];
         readonly resource: string;
@@ -113,6 +118,7 @@ export class AsTokenService extends Context.Service<
               {
                 iss: config.asIssuer,
                 sub: input.sub,
+                fid: input.familyId,
                 // RFC 8707: when the client requests no specific resource, the
                 // token is audience-bound to our own API so it verifies here.
                 aud: input.resource || config.apiResource,
@@ -130,7 +136,7 @@ export class AsTokenService extends Context.Service<
           } satisfies IssuedAccessToken;
         });
 
-      const verifyAccessToken = (token: string) =>
+      const verifySignedToken = (token: string) =>
         Effect.gen(function* () {
           const parsed = parseJwt(token);
           if (parsed === null || parsed.header.alg !== "ES256") {
@@ -167,8 +173,17 @@ export class AsTokenService extends Context.Service<
               })
             );
           }
+          const familyId = parsed.claims.fid;
+          if (typeof familyId !== "string" || !familyId) {
+            return yield* Effect.fail(
+              new UnauthorizedError({
+                message: "Refresh authorization to continue",
+              })
+            );
+          }
           return {
             sub,
+            familyId,
             scopes: parseScopes(
               typeof parsed.claims.scope === "string"
                 ? parsed.claims.scope
@@ -177,14 +192,14 @@ export class AsTokenService extends Context.Service<
             aud: config.apiResource,
             workspaceId:
               typeof parsed.claims.wid === "string" ? parsed.claims.wid : null,
-          } satisfies AccessTokenClaims;
+          } satisfies AccessTokenClaims & { familyId: string };
         });
 
       const jwks = () => Effect.succeed(jwksDoc);
 
       return AsTokenService.of({
         issueAccessToken,
-        verifyAccessToken,
+        verifySignedToken,
         jwks,
       });
     })

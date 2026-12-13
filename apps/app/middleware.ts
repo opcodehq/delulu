@@ -39,7 +39,11 @@ const agentConnectionRoute = createRouteMatcher([
 /** OAuth consent must stay reachable for signed-in users pre-onboarding. */
 const oauthConsentRoute = createRouteMatcher(["/oauth/consent(.*)"]);
 const connectionResultRoute = createRouteMatcher(["/connection-result(.*)"]);
-const linkedInSelectionRoute = createRouteMatcher(["/linkedin-account-select"]);
+const destinationSelectionRoute = createRouteMatcher([
+  "/facebook-page-select",
+  "/linkedin-account-select",
+  "/google-business-location-select",
+]);
 const maintenanceRoute = createRouteMatcher(["/maintenance(.*)"]);
 const maintenanceBypassRoutes = createRouteMatcher([
   "/api(.*)",
@@ -85,8 +89,6 @@ const middleware: (
   // Get auth state
   const { userId, redirectToSignIn, sessionClaims } = await auth();
 
-  console.log("userId", userId, req.url);
-
   // Allow access to public routes regardless of auth status
   if (publicRoutes(req)) {
     return withGeoCookie(NextResponse.next());
@@ -106,7 +108,7 @@ const middleware: (
       oauthConsentRoute(req) ||
       agentConnectionRoute(req) ||
       connectionResultRoute(req) ||
-      linkedInSelectionRoute(req))
+      destinationSelectionRoute(req))
   ) {
     return withGeoCookie(NextResponse.next());
   }
@@ -126,8 +128,6 @@ const middleware: (
     const onboardingUrl = new URL("/onboarding", req.url);
     return withGeoCookie(NextResponse.redirect(onboardingUrl));
   }
-
-  console.log("continuing with security headers");
 
   // For all other routes, continue with security headers
   return withGeoCookie(NextResponse.next());

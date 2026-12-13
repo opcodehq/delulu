@@ -108,9 +108,11 @@ describe("article HTTP contracts", () => {
     expect(await stale.json()).toMatchObject({
       error: { code: "ConflictError", details: { resource: "article" } },
     });
+    expect((await call(path + "?cursor=invalid", "owner")).status).toBe(422);
     const listed = await call(path, "owner");
     expect(await listed.json()).toMatchObject({
       data: [{ id: article.id, draftVersion: 2 }],
+      nextCursor: null,
     });
   });
 

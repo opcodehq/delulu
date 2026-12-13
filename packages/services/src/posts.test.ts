@@ -58,6 +58,30 @@ describe("decodePostTargetSettingsForView", () => {
   });
 });
 
+describe("decodePostTargetSettingsForView for Google Business Profile", () => {
+  it("drops only unusable values and falls back to an update", () => {
+    expect(
+      decodePostTargetSettingsForView({
+        platform: "GOOGLE_BUSINESS",
+        values: {
+          topicType: "PRODUCT",
+          callToActionType: "LEARN_MORE",
+          callToActionUrl: "javascript:alert(1)",
+          eventStart: "2026-02-30T10:00",
+          languageCode: "en-US",
+        },
+      })
+    ).toEqual({
+      platform: "GOOGLE_BUSINESS",
+      values: {
+        topicType: "STANDARD",
+        callToActionType: "LEARN_MORE",
+        languageCode: "en-US",
+      },
+    });
+  });
+});
+
 describe("postRequiresTarget", () => {
   it("allows writing before an account is selected when saving a draft", () => {
     expect(postRequiresTarget("draft")).toBe(false);

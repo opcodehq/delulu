@@ -1,0 +1,70 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+import { withCliApi } from "./cli-fixture.js";
+
+it("exports insights for the selected workspace and window without losing nulls", async () => {
+  const calls: string[] = [];
+  const totals = {
+    impressions: 0,
+    reach: null,
+    profileViews: null,
+    followersGained: 0,
+    engagements: 0,
+  };
+  const period = {
+    since: "2026-05-02",
+    until: "2026-05-03",
+    totals,
+    points: [],
+  };
+  await withCliApi(
+    (request, response) => {
+      calls.push(request.url ?? "");
+      response.setHeader("Content-Type", "application/json");
+      response.end(
+        JSON.stringify({
+          reporting: {
+            platform: "YOUTUBE",
+            timeZone: "America/Los_Angeles",
+            interval: "day",
+            unit: "count",
+            endExclusive: true,
+            maxWindowDays: 90,
+            freshSeconds: 3600,
+            definitions: { impressions: "Views" },
+            ranking: "Top videos",
+          },
+          current: period,
+          previous: { ...period, since: "2026-05-01", until: "2026-05-02" },
+          percentageChange: totals,
+          topPosts: [],
+          stale: true,
+          cachedAt: "2026-05-03T00:00:00Z",
+        })
+      );
+    },
+    async (invoke, home) => {
+      const run = (...args: string[]) =>
+        invoke("insights", "channel", "--days", "1", ...args);
+      const { stdout } = await run();
+      expect(calls).toEqual([
+        "/v1/workspaces/ws/analytics/connections/channel/insights?windowDays=1",
+      ]);
+      expect(JSON.parse(stdout)).toMatchObject({
+        status: "ok",
+        summary: { timeZone: "America/Los_Angeles", stale: true },
+        data: { current: { totals } },
+      });
+      const file = join(home, "insights.csv");
+      await run("--csv", file);
+      const csv = await readFile(file, "utf8");
+      expect(csv).toContain(
+        "ws,channel,YOUTUBE,America/Los_Angeles,true,2026-05-03T00:00:00Z,current,total,2026-05-02,2026-05-03,,0,0,,0,"
+      );
+      expect(csv).toContain(",previous,total,2026-05-01,2026-05-02,");
+      await expect(run("--csv", file)).rejects.toThrow();
+      expect(await readFile(file, "utf8")).toBe(csv);
+    }
+  );
+}, 10_000);

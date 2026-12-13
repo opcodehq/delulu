@@ -8,24 +8,19 @@ import {
 } from "@delulu/design-system/components/ui/card";
 import { Icon } from "@delulu/design-system/providers/icon";
 import {
-  DocumentAttachmentIcon,
+  Comment01Icon,
   UserMultipleIcon,
   ViewIcon,
   WifiConnected01Icon,
 } from "@delulu/icons";
+import { reportsImpressions } from "./metric-labels";
 
-interface Totals {
-  impressions: number;
-  reach: number;
-  followersGained: number;
-  profileViews: number;
-  engagements: number;
-}
+type Totals = import("@delulu/core/domain/analytics").InsightTotals;
 
 interface AnalyticsStatCardsProps {
+  platform: string;
   currentTotals: Totals | undefined;
   percentageChange: Totals | undefined;
-  postsTracked: number;
   isLoading: boolean;
 }
 
@@ -39,13 +34,6 @@ function formatNumber(n: number): string {
   return String(n);
 }
 
-function calcChange(current: number, previous: number): number | null {
-  if (previous === 0) {
-    return current > 0 ? 100 : null;
-  }
-  return Math.round(((current - previous) / previous) * 100);
-}
-
 function ChangeIndicator({ change }: { change: number | null }) {
   if (change === null) {
     return null;
@@ -56,47 +44,87 @@ function ChangeIndicator({ change }: { change: number | null }) {
       className={`font-medium text-xs ${isPositive ? "text-green-600 dark:text-green-400" : "text-red-600 dark:text-red-400"}`}
     >
       {isPositive ? "+" : ""}
-      {change}%
+      {Number(change.toFixed(1))}%
     </span>
   );
 }
 
 export function AnalyticsStatCards({
+  platform,
   currentTotals,
   percentageChange,
-  postsTracked,
   isLoading,
 }: AnalyticsStatCardsProps) {
-  const v = (n: number | undefined) =>
-    isLoading || n === undefined ? "..." : formatNumber(n);
+  const v = (n: number | null | undefined) =>
+    isLoading || n === undefined ? "..." : n === null ? "—" : formatNumber(n);
 
+  const youtube = platform === "YOUTUBE";
+  const facebook = platform === "FACEBOOK";
+  const threads = platform === "THREADS";
+  const usesImpressions = reportsImpressions(platform);
+  const tiktok = platform === "TIKTOK";
+  const compact = threads || usesImpressions || tiktok;
   const stats = [
     {
-      label: "Views",
-      value: v(currentTotals?.impressions),
-      change: percentageChange?.impressions ?? null,
+      label: tiktok
+        ? "Lifetime views"
+        : threads
+          ? "Profile Views"
+          : usesImpressions
+            ? "Impressions"
+            : "Views",
+      value: v(
+        threads ? currentTotals?.profileViews : currentTotals?.impressions
+      ),
+      change:
+        (threads
+          ? percentageChange?.profileViews
+          : percentageChange?.impressions) ?? null,
       icon: ViewIcon,
       color: "text-blue-600 dark:text-blue-400",
     },
+    ...(compact
+      ? []
+      : youtube
+        ? [
+            {
+              label: "Subscribers gained",
+              value: v(currentTotals?.followersGained),
+              change: percentageChange?.followersGained ?? null,
+              icon: UserMultipleIcon,
+              color: "text-blue-600 dark:text-blue-400",
+            },
+          ]
+        : [
+            {
+              label: facebook ? "New follows" : "Reach",
+              value: v(
+                facebook ? currentTotals?.followersGained : currentTotals?.reach
+              ),
+              change:
+                (facebook
+                  ? percentageChange?.followersGained
+                  : percentageChange?.reach) ?? null,
+              icon: facebook ? UserMultipleIcon : WifiConnected01Icon,
+              color: "text-purple-600 dark:text-purple-400",
+            },
+            {
+              label: "Profile Views",
+              value: v(currentTotals?.profileViews),
+              change: percentageChange?.profileViews ?? null,
+              icon: UserMultipleIcon,
+              color: "text-orange-600 dark:text-orange-400",
+            },
+          ]),
     {
-      label: "Reach",
-      value: v(currentTotals?.reach),
-      change: percentageChange?.reach ?? null,
-      icon: WifiConnected01Icon,
-      color: "text-purple-600 dark:text-purple-400",
-    },
-    {
-      label: "Profile Views",
-      value: v(currentTotals?.profileViews),
-      change: percentageChange?.profileViews ?? null,
-      icon: UserMultipleIcon,
-      color: "text-orange-600 dark:text-orange-400",
-    },
-    {
-      label: "Posts Tracked",
-      value: isLoading ? "..." : String(postsTracked),
-      change: null,
-      icon: DocumentAttachmentIcon,
+      label: tiktok
+        ? "Lifetime interactions"
+        : usesImpressions
+          ? "Engagements"
+          : "Interactions",
+      value: v(currentTotals?.engagements),
+      change: percentageChange?.engagements ?? null,
+      icon: Comment01Icon,
       color: "text-muted-foreground",
     },
   ];
@@ -125,7 +153,15 @@ export function AnalyticsStatCards({
       </div>
 
       {/* Desktop: full cards */}
-      <div className="hidden grid-cols-4 gap-2 md:grid">
+      <div
+        className={
+          compact
+            ? "hidden grid-cols-2 gap-2 md:grid"
+            : youtube
+              ? "hidden grid-cols-3 gap-2 md:grid"
+              : "hidden grid-cols-4 gap-2 md:grid"
+        }
+      >
         {stats.map((item) => (
           <Card key={item.label}>
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">

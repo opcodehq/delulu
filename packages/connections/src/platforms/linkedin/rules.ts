@@ -1,15 +1,19 @@
+import {
+  LINKEDIN_MAX_IMAGES,
+  linkedInImageLimitIssue,
+} from "@delulu/core/publishing/linkedin";
 import { getValidMediaUrls } from "@delulu/core/publishing/post";
 import type {
   PlatformRules,
   ValidateInput,
   ValidationResult,
 } from "../../types";
-import { CHARACTER_LIMIT, MAX_IMAGES } from "./constants";
+import { CHARACTER_LIMIT } from "./constants";
 
 /**
  * LinkedIn rules — the LINKEDIN slice of the old `platform-rules.ts`, plus the
  * publish-time mutual-exclusion the provider enforced by branching on media
- * type. A post is one of: up to 4 images (multi-image), a single video, or a
+ * type. A post is one of: up to 20 images (multi-image), a single video, or a
  * single document — the three are mutually exclusive.
  */
 export const linkedinRules: PlatformRules = {
@@ -20,7 +24,7 @@ export const linkedinRules: PlatformRules = {
     requiresEither: false,
     allowsMultipleImages: true,
     allowsMultipleVideos: false,
-    maxImages: MAX_IMAGES,
+    maxImages: LINKEDIN_MAX_IMAGES,
   },
   validate(input: ValidateInput): ValidationResult {
     const errors: string[] = [];
@@ -40,8 +44,9 @@ export const linkedinRules: PlatformRules = {
     if (documents.length > 1) {
       errors.push("LinkedIn supports only one document per post");
     }
-    if (images.length > MAX_IMAGES) {
-      errors.push(`LinkedIn supports at most ${MAX_IMAGES} images`);
+    const imageIssue = linkedInImageLimitIssue(images.length);
+    if (imageIssue) {
+      errors.push(imageIssue);
     }
 
     // Mutually exclusive media types.
