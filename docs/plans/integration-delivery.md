@@ -341,6 +341,12 @@ The proposed approval window is 15 minutes. Reusing an ID returns its recorded d
 
 The private HTTP fixture checks mismatched budgets and currency, changed provider data, access denial, concurrent submissions, expiration and replay after revocation. The tests use disposable PostgreSQL and simulated Google responses. The schema remains outside the migration registry and these endpoints remain outside the production router.
 
+### Google Search spend history · private verification
+
+Under a submitted campaign, choose **Approval history** or **Activation and pause history**. Each shows records for the selected customer, grant, revision, campaign and budget. The private `campaigns/search/spend/audit` request takes the campaign key, a `kind` of `approvals` or `changes`, an optional limit of 1–25 and the previous page’s `nextCursor` as `after`. Pages start with the newest request. Use the first page again to refresh.
+
+Approval records include the exact amount, currency, operator, deadline and any revocation or consumption. Change records link each activation to its approval and show who requested and confirmed it. A missing confirmation leaves the provider outcome unknown. These reads use local records and require the current grant and workspace access. They issue no Google requests. Use **Check status at Google** for an uncertain change.
+
 ### Google Search activation and pause · private verification
 
 In the Google Ads fixture, open submitted campaigns and choose **Review spend** for a paused campaign. **Approve total spend** and **Activate campaign** are separate actions. Only the operator who approved the exact terms can activate. The private API rechecks account access, targeting, schedule and budget, then consumes the approval and records the change in one database transaction before sending a [status-only update](https://developers.google.com/google-ads/api/rest/common/mutate). The [provider status](https://developers.google.com/google-ads/api/reference/rpc/v26/CampaignStatusEnum.CampaignStatus) is read back before confirmation. Activation alone cannot establish policy eligibility or delivery.
