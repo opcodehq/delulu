@@ -10,7 +10,7 @@ import {
 import type { ChannelMessageContent } from "@delulu/core/domain/content";
 import { makePostgresTypes } from "@delulu/db/postgres-types";
 import { PgClient } from "@effect/sql-pg";
-import { Effect, String as EffectString, Layer, Redacted } from "effect";
+import { Effect, String as EffectString, Fiber, Layer, Redacted } from "effect";
 import { SqlClient } from "effect/sql";
 import { describe, expect, it } from "vitest";
 import { AuthorizationService } from "../../src/authorization";
@@ -63,6 +63,10 @@ type Responder = (
 
 let nextMessageId = 100;
 const defaultReply = (call: TelegramRequestShape) => {
+  const receipt = {
+    chat: { id: call.body.chat_id },
+    message_thread_id: call.body.message_thread_id,
+  };
   switch (call.method) {
     case "getMe":
       return Effect.succeed({
@@ -83,14 +87,14 @@ const defaultReply = (call: TelegramRequestShape) => {
       });
     case "sendMediaGroup":
       return Effect.succeed([
-        { message_id: nextMessageId++ },
-        { message_id: nextMessageId++ },
+        { ...receipt, media_group_id: "album", message_id: nextMessageId++ },
+        { ...receipt, media_group_id: "album", message_id: nextMessageId++ },
       ]);
     case "editMessageText":
     case "editMessageCaption":
-      return Effect.succeed(true);
+      return Effect.succeed({ ...receipt, message_id: call.body.message_id });
     default:
-      return Effect.succeed({ message_id: nextMessageId++ });
+      return Effect.succeed({ ...receipt, message_id: nextMessageId++ });
   }
 };
 
@@ -589,6 +593,152 @@ describe("channel message delivery", () => {
             (intent) => intent.job?.payload._tag === "PublishChannelMessage"
           )
         ).toHaveLength(2);
+      })
+    );
+  });
+
+  it.each([
+    "unknown",
+    "succeeded",
+  ] as const)("blocks a failed edit retry after a later edit is %s", async (outcome) => {
+    let count = 0;
+    const h = harness((call) => {
+      if (call.method !== "editMessageText") {
+        return;
+      }
+      count++;
+      if (count === 1 || (count === 2 && outcome === "unknown")) {
+        return Effect.fail(
+          new TelegramApiError({
+            status: count === 1 ? 403 : 0,
+            delivery: count === 1 ? "not_sent" : "unknown",
+            reason: count === 1 ? "rejected" : "network",
+            description: "Unconfirmed edit",
+          })
+        );
+      }
+    });
+    await h.run(
+      Effect.gen(function* () {
+        const { service, auth, workspaceId, message, destination } =
+          yield* fixture;
+        const args = [auth, workspaceId, message.id] as const;
+        const sent = yield* service.send(
+          ...args,
+          sendCommand([destination.id])
+        );
+        yield* service.executeDelivery(workspaceId, sent.data[0]!.id);
+        const edit = (version: number) =>
+          service.edit(...args, {
+            expectedVersion: version,
+            destinationIds: [destination.id],
+            idempotencyKey: crypto.randomUUID(),
+          });
+        const save = (version: number) =>
+          service.save(...args, {
+            expectedVersion: version,
+            content: content("Version " + (version + 1)),
+          });
+        yield* save(1);
+        const first = (yield* edit(2)).data[0]!;
+        yield* service.executeDelivery(workspaceId, first.id);
+        yield* save(2);
+        const second = (yield* edit(3)).data[0]!;
+        yield* service.executeDelivery(workspaceId, second.id);
+        const view = yield* service.get(...args);
+        expect(view.deliveries.find((d) => d.id === first.id)?.status).toBe(
+          "failed"
+        );
+        expect(view.deliveries.find((d) => d.id === second.id)?.status).toBe(
+          outcome
+        );
+        yield* save(3);
+        if (outcome === "unknown") {
+          expect((yield* edit(4).pipe(Effect.result))._tag).toBe("Failure");
+          expect(
+            (yield* service.retry(...args, first.id).pipe(Effect.result))._tag
+          ).toBe("Failure");
+          yield* service.resolve(...args, second.id, {
+            outcome: "sent",
+            remoteMessageId: second.remoteMessageIds[0]!,
+          });
+        }
+        const stale = yield* service.retry(...args, first.id).pipe(Effect.flip);
+        expect(stale._tag).toBe("ConflictError");
+        // A retry queued by a pre-upgrade worker must also stop at execution.
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE channel_message_deliveries SET status='queued' WHERE id=${first.id}`;
+        yield* service.executeDelivery(workspaceId, first.id);
+        expect(count).toBe(2);
+        expect(
+          (yield* service.get(...args)).deliveries.find(
+            (d) => d.id === first.id
+          )
+        ).toMatchObject({
+          status: "failed",
+          error: expect.stringContaining("newer revision"),
+        });
+        const latest = (yield* edit(4)).data[0]!;
+        yield* service.executeDelivery(workspaceId, latest.id);
+        expect(count).toBe(3);
+        expect(
+          (yield* service.get(...args)).deliveries.find(
+            (d) => d.id === latest.id
+          )?.status
+        ).toBe("succeeded");
+      })
+    );
+  });
+
+  it("ignores a late receipt when a manually retried attempt already owns the delivery", async () => {
+    const firstStarted = Promise.withResolvers<void>();
+    const secondStarted = Promise.withResolvers<void>();
+    const firstReply = Promise.withResolvers<number>();
+    const secondReply = Promise.withResolvers<number>();
+    let calls = 0;
+    const h = harness((call) => {
+      if (call.method !== "sendMessage") {
+        return;
+      }
+      const first = ++calls === 1;
+      return Effect.promise(async () => {
+        (first ? firstStarted : secondStarted).resolve();
+        const id = await (first ? firstReply : secondReply).promise;
+        return { message_id: id, chat: { id: call.body.chat_id } };
+      });
+    });
+    await h.run(
+      Effect.gen(function* () {
+        const { service, auth, workspaceId, message, destination } =
+          yield* fixture;
+        const args = [auth, workspaceId, message.id] as const;
+        const sent = yield* service.send(
+          ...args,
+          sendCommand([destination.id])
+        );
+        const id = sent.data[0]!.id;
+        const run = service.executeDelivery(workspaceId, id);
+        const first = yield* Effect.forkChild(run);
+        yield* Effect.promise(() => firstStarted.promise);
+        yield* run;
+        yield* service.resolve(...args, id, { outcome: "not_sent" });
+        yield* service.retry(...args, id);
+        const second = yield* Effect.forkChild(run);
+        yield* Effect.promise(() => secondStarted.promise);
+        firstReply.resolve(701);
+        yield* Fiber.join(first);
+        const pending = (yield* service.get(...args)).deliveries[0]!;
+        secondReply.resolve(702);
+        yield* Fiber.join(second);
+        expect(pending).toMatchObject({
+          status: "running",
+          remoteMessageIds: [],
+        });
+        expect((yield* service.get(...args)).deliveries[0]).toMatchObject({
+          status: "succeeded",
+          remoteMessageIds: ["702"],
+        });
+        expect(calls).toBe(2);
       })
     );
   });

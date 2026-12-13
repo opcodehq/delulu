@@ -14,6 +14,7 @@ import { Context, Effect, Layer, Schema } from "effect";
 import {
   type ChannelDeliveryAdapter,
   ChannelDeliveryError,
+  type ChannelDestinationTarget,
   type ChannelMedia,
   type PreparedChannelMessage,
 } from "./channel-delivery";
@@ -230,6 +231,51 @@ export const telegramMessageUrl = (chatId: string, messageId: string) =>
     ? `https://t.me/c/${chatId.slice(4)}/${messageId}`
     : null;
 
+// Non-inline Bot API calls return the actual messages, including their chat.
+function confirmedMessages(
+  result: unknown,
+  destination: ChannelDestinationTarget,
+  count: number
+) {
+  const album = count > 1;
+  const ids = telegramMessageIds(result);
+  if (
+    !ids ||
+    ids.length !== count ||
+    new Set(ids).size !== count ||
+    Array.isArray(result) !== album
+  ) {
+    return null;
+  }
+  const messages = (Array.isArray(result) ? result : [result]) as {
+    chat?: { id?: number };
+    message_thread_id?: number;
+    media_group_id?: string;
+  }[];
+  const group = messages[0]?.media_group_id;
+  if (album && !(typeof group === "string" && group.length > 0)) {
+    return null;
+  }
+  return messages.every(
+    (m) =>
+      Number.isSafeInteger(m.chat?.id) &&
+      String(m.chat?.id) === destination.remoteChatId &&
+      (destination.remoteThreadId === null ||
+        (Number.isSafeInteger(m.message_thread_id) &&
+          String(m.message_thread_id) === destination.remoteThreadId)) &&
+      (!album || m.media_group_id === group)
+  )
+    ? ids
+    : null;
+}
+
+const unconfirmed = () =>
+  new ChannelDeliveryError({
+    message:
+      "Telegram returned an unconfirmed receipt. Check the destination before taking further action.",
+    outcome: "unknown",
+  });
+
 export const makeTelegramAdapter = (
   api: TelegramBotApi["Service"]
 ): ChannelDeliveryAdapter => ({
@@ -267,7 +313,11 @@ export const makeTelegramAdapter = (
       .pipe(
         Effect.mapError(failure),
         Effect.flatMap((result) => {
-          const ids = telegramMessageIds(result);
+          const ids = confirmedMessages(
+            result,
+            destination,
+            Math.max(1, message.media.length)
+          );
           return ids
             ? Effect.succeed({
                 remoteMessageIds: ids,
@@ -276,13 +326,7 @@ export const makeTelegramAdapter = (
                   ids[0]!
                 ),
               })
-            : Effect.fail(
-                new ChannelDeliveryError({
-                  message:
-                    "Telegram accepted the request without a usable receipt. Check the destination before taking further action.",
-                  outcome: "unknown",
-                })
-              );
+            : Effect.fail(unconfirmed());
         })
       ),
   edit: ({ credentials, destination, message, remoteMessageIds, options }) =>
@@ -299,7 +343,11 @@ export const makeTelegramAdapter = (
         })
       )
       .pipe(
-        Effect.asVoid,
+        Effect.flatMap((result) =>
+          confirmedMessages(result, destination, 1)?.[0] === remoteMessageIds[0]
+            ? Effect.void
+            : Effect.fail(unconfirmed())
+        ),
         Effect.catchTag("TelegramApiError", (error) =>
           isNotModified(error) ? Effect.void : Effect.fail(failure(error))
         )
