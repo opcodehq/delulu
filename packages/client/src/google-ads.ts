@@ -1,0 +1,178 @@
+import { nonce } from "@delulu/contracts/advertising";
+import {
+  type GoogleAdsAccount,
+  type GoogleAdsAssets,
+  type GoogleAdsLinked,
+  type GoogleAdsReport,
+  GoogleAdsRoute,
+  type GoogleAdsStatus,
+  GoogleConsentApi,
+} from "@delulu/contracts/google-advertising";
+import { Effect, Schema } from "effect";
+import { FetchHttpClient } from "effect/http";
+import { HttpApiClient } from "effect/http-api";
+import {
+  type AdvertisingBrowserContext,
+  consentSession,
+} from "./advertising-session.js";
+import { type ApiClientConfig, authenticationClient } from "./client.js";
+import { runEffect } from "./effect.js";
+
+export type GoogleAdAccount = typeof GoogleAdsAccount.Type;
+export type GoogleAdStatus = typeof GoogleAdsStatus.Type;
+export type GoogleAdLinks = typeof GoogleAdsLinked.Type;
+export type GoogleAdMetrics = typeof GoogleAdsReport.Type;
+export type GoogleAdInventory = typeof GoogleAdsAssets.Type;
+export function createGoogleAdsClient({ baseUrl, getToken }: ApiClientConfig) {
+  return Effect.runSync(
+    HttpApiClient.make(GoogleConsentApi, { baseUrl }).pipe(
+      Effect.provide(authenticationClient(getToken)),
+      Effect.provide(FetchHttpClient.layer)
+    )
+  ).googleAds;
+}
+
+function validateLink(url: string, redirectUri: string) {
+  const target = new URL(url);
+  const query = target.searchParams;
+  const expected = {
+    redirect_uri: redirectUri,
+    response_type: "code",
+    scope: "https://www.googleapis.com/auth/adwords",
+    access_type: "offline",
+    prompt: "consent",
+    include_granted_scopes: "false",
+    code_challenge_method: "S256",
+  };
+  const state = query.get("state");
+  const keys = [
+    ...Object.keys(expected),
+    "state",
+    "client_id",
+    "code_challenge",
+  ];
+  if (
+    target.origin !== "https://accounts.google.com" ||
+    target.pathname !== "/o/oauth2/v2/auth" ||
+    target.username ||
+    target.password ||
+    target.hash ||
+    query.size !== keys.length ||
+    keys.some((name) => query.getAll(name).length !== 1) ||
+    Object.entries(expected).some(
+      ([name, value]) => query.get(name) !== value
+    ) ||
+    !query.get("client_id") ||
+    !Schema.is(nonce)(state) ||
+    !Schema.is(nonce)(query.get("code_challenge"))
+  ) {
+    throw new Error("Invalid Google Ads authorization link.");
+  }
+  return state;
+}
+
+export function googleAdsConsent(
+  client: ReturnType<typeof createGoogleAdsClient>,
+  context: AdvertisingBrowserContext,
+  storage: Storage
+) {
+  const tab = consentSession("google", context, storage, GoogleAdsRoute);
+  const params = { workspaceId: context.workspaceId };
+  const proof = () => tab.proof(tab.requireAttempt());
+  function resolve(
+    item: ReturnType<typeof tab.requireAttempt>,
+    status: GoogleAdStatus
+  ) {
+    const { selection } = tab.current(item);
+    if (
+      status.phase === "completed" &&
+      (!selection ||
+        selection.customerId !== status.receipt.customerId ||
+        selection.loginCustomerId !== status.receipt.loginCustomerId)
+    ) {
+      throw new Error("The saved account does not match the selection.");
+    }
+    if (
+      ["completed", "cancelled", "expired", "uncertain"].includes(status.phase)
+    ) {
+      tab.clear();
+    }
+    return status;
+  }
+  async function cancel() {
+    const item = tab.requireAttempt();
+    return resolve(
+      item,
+      await runEffect(client.cancel({ params, payload: tab.proof(item) }))
+    );
+  }
+  return {
+    async start(redirectUri: string) {
+      if (tab.load()) {
+        throw new Error("Cancel the current attempt first.");
+      }
+      const { attemptId, proof, url } = await runEffect(
+        client.start({ params, payload: {} })
+      );
+      const state = validateLink(url, redirectUri);
+      if (tab.load()) {
+        throw new Error("The connection changed.");
+      }
+      tab.save({ attemptId, proof, state, submitted: false });
+      return url;
+    },
+    async recover(query?: URLSearchParams) {
+      const item = tab.load();
+      if (!(item || query)) {
+        return null;
+      }
+      const pending = item ?? tab.requireAttempt();
+      const action = query ? tab.callback(query) : null;
+      if (action?.cancel) {
+        return cancel();
+      }
+      const status = action
+        ? await runEffect(client.callback({ params, payload: action.payload }))
+        : await runEffect(
+            client.status({ params, payload: tab.proof(pending) })
+          );
+      return resolve(pending, status);
+    },
+    roots: () => runEffect(client.roots({ params, payload: proof() })),
+    inspect: (rootId: string) =>
+      runEffect(client.inspect({ params, payload: { ...proof(), rootId } })),
+    clients: (rootId: string, cursor?: string) =>
+      runEffect(
+        client.clients({
+          params,
+          payload: { ...proof(), rootId, ...(cursor ? { cursor } : {}) },
+        })
+      ),
+    selection: () => tab.load()?.selection,
+    async complete(route: typeof GoogleAdsRoute.Type) {
+      const item = tab.requireAttempt();
+      const selection = {
+        customerId: route.customerId,
+        loginCustomerId: route.loginCustomerId,
+      };
+      if (
+        item.selection &&
+        (item.selection.customerId !== selection.customerId ||
+          item.selection.loginCustomerId !== selection.loginCustomerId)
+      ) {
+        throw new Error("Recover the saved selection first.");
+      }
+      tab.save({ ...item, selection });
+      return resolve(
+        item,
+        await runEffect(
+          client.complete({
+            params,
+            payload: { ...tab.proof(item), ...selection },
+          })
+        )
+      );
+    },
+    cancel,
+  };
+}

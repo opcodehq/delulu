@@ -1,30 +1,50 @@
 "use client";
 
 import {
+  type createGoogleAdsClient,
   type createMetaConsentClient,
-  type LinkedMetaPage,
   runEffect,
 } from "@delulu/client";
 import { Button } from "@delulu/design-system/components/ui/button";
 import { useState } from "react";
 
-import { MetaReport } from "./meta-report";
+import { AdvertisingReport } from "./advertising-report";
 
-type Account = LinkedMetaPage["accounts"][number];
-export function MetaLinkedAccounts({
-  client,
+export type AdConnection =
+  | { provider: "Meta"; client: ReturnType<typeof createMetaConsentClient> }
+  | {
+      provider: "Google Ads";
+      client: ReturnType<typeof createGoogleAdsClient>;
+    };
+export interface SavedAccount {
+  id: string;
+  grantId: string;
+  name: string;
+  currency: string;
+  timeZone: string;
+  access: "connected" | "retired" | "expired";
+  expiresAt: string | null;
+  route?: string;
+}
+interface SavedPage {
+  accounts: readonly SavedAccount[];
+  nextCursor: string | null;
+}
+
+export function LinkedAccounts({
+  connection,
   workspaceId,
 }: {
-  client: ReturnType<typeof createMetaConsentClient>;
+  connection: AdConnection;
   workspaceId: string;
 }) {
   const [report, setReport] = useState<string>();
-  const [page, setPage] = useState<LinkedMetaPage>();
-  const [confirm, setConfirm] = useState<Account>();
+  const [page, setPage] = useState<SavedPage>();
+  const [confirm, setConfirm] = useState<SavedAccount>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const params = { workspaceId };
-  async function review(after?: string, remove?: Account) {
+  async function review(after?: string, remove?: SavedAccount) {
     if (busy) {
       return;
     }
@@ -34,23 +54,48 @@ export function MetaLinkedAccounts({
     setMessage("");
     try {
       if (remove) {
-        const { disconnected } = await runEffect(
-          client.disconnect({
-            params,
-            payload: { accountId: remove.id, grantId: remove.grantId },
-          })
-        );
+        const { disconnected } =
+          connection.provider === "Meta"
+            ? await runEffect(
+                connection.client.disconnect({
+                  params,
+                  payload: { accountId: remove.id, grantId: remove.grantId },
+                })
+              )
+            : await runEffect(
+                connection.client.disconnect({
+                  params,
+                  payload: { customerId: remove.id, grantId: remove.grantId },
+                })
+              );
         setMessage(
           disconnected
             ? "Account disconnected."
             : "The connection changed. Review the current accounts."
         );
       }
-      setPage(
-        await runEffect(
-          client.linked({ params, payload: after ? { after } : {} })
-        )
-      );
+      const payload = after ? { after } : {};
+      if (connection.provider === "Meta") {
+        setPage(await runEffect(connection.client.linked({ params, payload })));
+      } else {
+        const page = await runEffect(
+          connection.client.linked({ params, payload })
+        );
+        setPage({
+          nextCursor: page.nextCursor,
+          accounts: page.accounts.map((item) => ({
+            ...item,
+            id: item.customerId,
+            name: item.name || "Google Ads account",
+            expiresAt: item.refreshExpiresAt,
+            route:
+              (item.testAccount ? "Test account · " : "") +
+              (item.loginCustomerId
+                ? "Manager " + item.loginCustomerId
+                : "Direct access"),
+          })),
+        });
+      }
     } catch {
       setPage(undefined);
       setMessage(
@@ -80,10 +125,13 @@ export function MetaLinkedAccounts({
                 {item.name} · {item.id}
               </p>
               <p className="text-muted-foreground text-sm">
+                {item.route && item.route + " · "}
                 {item.currency} · {item.timeZone} ·{" "}
                 {item.access === "connected"
-                  ? "Authorization expires " +
-                    new Date(item.expiresAt).toLocaleString()
+                  ? item.expiresAt
+                    ? "Authorization expires " +
+                      new Date(item.expiresAt).toLocaleString()
+                    : "Connected"
                   : item.access === "expired"
                     ? "Authorization expired"
                     : "App retired"}
@@ -102,9 +150,9 @@ export function MetaLinkedAccounts({
                     {report === item.id ? "Close report" : "View report"}
                   </Button>
                   {report === item.id && (
-                    <MetaReport
+                    <AdvertisingReport
                       account={item}
-                      client={client}
+                      connection={connection}
                       workspaceId={workspaceId}
                     />
                   )}
@@ -114,7 +162,8 @@ export function MetaLinkedAccounts({
                 <>
                   <p>
                     Disconnect {item.name} from this workspace? This leaves your
-                    campaigns running and keeps your permissions at Meta.
+                    campaigns running and keeps your permissions at{" "}
+                    {connection.provider}.
                   </p>
                   <div className="flex flex-wrap gap-2">
                     <Button

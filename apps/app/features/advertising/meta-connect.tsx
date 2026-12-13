@@ -8,7 +8,8 @@ import {
 } from "@delulu/client";
 import { Button } from "@delulu/design-system/components/ui/button";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MetaLinkedAccounts } from "./meta-linked-accounts";
+import { LinkedAccounts } from "./linked-accounts";
+import { takeAdvertisingCallback } from "./take-callback";
 
 type Props = MetaBrowserContext & {
   client: ReturnType<typeof createMetaConsentClient>;
@@ -99,16 +100,7 @@ function ConnectionForm({
       return;
     }
     started.current = true;
-    const query = new URLSearchParams(window.location.search);
-    const callback = ["code", "error", "state"].some((name) => query.has(name));
-    if (callback) {
-      window.history.replaceState(
-        window.history.state,
-        "",
-        window.location.pathname
-      );
-    }
-    restore(callback ? query : undefined);
+    restore(takeAdvertisingCallback());
   }, [restore]);
 
   const active =
@@ -265,7 +257,10 @@ function ConnectionForm({
         </p>
       )}
       {!(active || busy) && (
-        <MetaLinkedAccounts client={client} workspaceId={workspaceId} />
+        <LinkedAccounts
+          connection={{ provider: "Meta", client }}
+          workspaceId={workspaceId}
+        />
       )}
     </main>
   );

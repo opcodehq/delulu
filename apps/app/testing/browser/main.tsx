@@ -31,6 +31,7 @@ import { PublicBrandPreview } from "@/testing/browser/brand-preview";
 import { ControlPreview } from "@/testing/browser/control-preview";
 import { DmPreview } from "@/testing/browser/dm-preview";
 import { installFixtures, pending, requests } from "@/testing/browser/fixtures";
+import { GoogleAdsPreview } from "@/testing/browser/google-ads-preview";
 import { MetaPreview } from "@/testing/browser/meta-preview";
 import { navigate, usePathname } from "@/testing/browser/navigation";
 import { TwitterEditorFixture } from "@/testing/browser/twitter-preview";
@@ -78,7 +79,9 @@ function App() {
         }}
         searchParams={location.search}
       >
-        {route === "/__meta" ? (
+        {route === "/__google-ads" ? (
+          <GoogleAdsPreview />
+        ) : route === "/__meta" ? (
           <MetaPreview />
         ) : route.startsWith("/b/") ? (
           <PublicBrandPreview key={route} slug={route.slice(3)} />
