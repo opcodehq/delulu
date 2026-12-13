@@ -8,6 +8,7 @@ import {
   publishRejected,
   tokenExpired,
 } from "../../errors";
+import { castHash, recordPublication } from "../../post-receipt";
 import { ConnectionStore } from "../../services/connection-store";
 import type { PlatformPublisher, PublishContext } from "../../types";
 import { signerCredentials, verifyFarcasterSigner } from "./auth";
@@ -17,7 +18,7 @@ import { farcasterRules } from "./rules";
 const receipt = z.object({
   success: z.literal(true),
   cast: z.object({
-    hash: z.string().regex(/^0x[0-9a-f]{40}$/i),
+    hash: castHash,
     author: z.object({ fid: z.number().int().positive().safe() }),
   }),
 });
@@ -32,10 +33,23 @@ async function castKey(postId: string, target: string) {
   ).join("");
 }
 
-const publish = Effect.fn("Farcaster.publish")(function* ({
-  content,
-  socialProviderId,
-}: PublishContext) {
+const publish = Effect.fn("Farcaster.publish")(function* (ctx: PublishContext) {
+  const { content, socialProviderId } = ctx;
+  if (Object.keys(ctx.providerState ?? {}).length) {
+    return yield* ambiguousPublish(PROVIDER);
+  }
+  const settings = content.providerSettings;
+  if (
+    content.socialProviderId !== socialProviderId ||
+    (settings &&
+      (settings.type !== "FARCASTER" ||
+        settings.socialProviderId !== socialProviderId))
+  ) {
+    return yield* publishRejected(
+      PROVIDER,
+      "Select the matching Farcaster account"
+    );
+  }
   const [cast] = content.content;
   if (!cast || content.content.length !== 1) {
     return yield* invalidMedia(PROVIDER, "Provide one cast");
@@ -47,7 +61,11 @@ const publish = Effect.fn("Farcaster.publish")(function* ({
   const store = yield* ConnectionStore;
   const profile =
     yield* store.getSocialProviderWithDecryptedTokens(socialProviderId);
-  if (!profile?.profileId || profile.socialType !== "FARCASTER") {
+  if (
+    !profile?.profileId ||
+    profile.socialType !== "FARCASTER" ||
+    profile._id !== socialProviderId
+  ) {
     return yield* profileNotFound(PROVIDER);
   }
   const credentials = yield* Effect.try({
@@ -65,7 +83,6 @@ const publish = Effect.fn("Farcaster.publish")(function* ({
       "Reconnect the approved signer for this Farcaster account"
     );
   }
-  const settings = content.providerSettings;
   const channel =
     settings?.type === "FARCASTER"
       ? settings.settings.channelId?.trim()
@@ -115,11 +132,16 @@ const publish = Effect.fn("Farcaster.publish")(function* ({
     return yield* ambiguousPublish(PROVIDER);
   }
   return {
-    platformPostId: result.cast.hash,
+    ...(yield* recordPublication(ctx, {
+      platform: "FARCASTER",
+      postId: content.postId,
+      connectionId: socialProviderId,
+      profileId: fid,
+      channelId: channel || null,
+      remoteId: result.cast.hash,
+    })),
     postId: content.postId,
     platformId: profile._id,
-    platformPostUrl:
-      "https://farcaster.xyz/~/conversations/" + result.cast.hash,
     postedAt: new Date(),
   };
 });

@@ -435,3 +435,43 @@ Local checks passed 45 shared client, 98 CLI, 19 MCP, 243 app and 108 API integr
 A worker interruption after saving provider progress but before committing its execution outcome reproduced two incorrect failures at exhaustion. Pinterest now saves a confirmed Pin ID with the post, connection, board and section for both image and video creates. A matching receipt restores the permalink. Instagram still attempts its permalink lookup during normal recovery. At exhaustion a confirmed media ID bound to the post, connection and profile can finish the target without a permalink. An unknown create still requires reconciliation.
 
 Verification passed 419 provider tests, five worker unit tests with one skip and 74 disposable PostgreSQL worker cases. The interrupted jobs each emitted one completion and did not repeat the provider create. Both package type checks and the Workers boundary check passed. Provider calls used fixtures.
+
+### LinkedIn, Google Business Profile and Farcaster recovery · 2026-12-13
+
+The worker can now finish a confirmed publication after a crash between the provider receipt and the worker outcome. The selected revision's target supplies the original post, connection and profile. LinkedIn also checks member or Page identity and audience. Google requires a live local post under the selected account and location with a matching topic type. Farcaster requires the signer’s FID and selected channel. A pending Google status cannot contain final receipt fields.
+
+[LinkedIn's Posts API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api) documents the 201 response and the post identifier in `x-restli-id`. The publisher checks for a share or UGC post URN compatible with reporting. Conflicting body identifiers or authors, missing headers and uncertain responses require reconciliation. A response lost before either durable write still needs account inspection.
+
+All three interruption fixtures reproduced failed deliveries before the change. Repeat runs against disposable PostgreSQL recovered the same IDs and permalinks with one provider create and one completion each. Local verification passed 426 connection tests, five worker unit tests with one skip, 77 worker integrations, 108 API integrations, both type checks and the Workers boundary check. Providers were simulated. No production credentials, schema changes or approval submissions were involved.
+
+### Facebook Page receipt recovery · 2026-12-13
+
+The worker saves confirmed feed and Story IDs before optional permalink discovery. A confirmed Reel requires the requested video ID in the status response. A Page-qualified Story ID from another Page cannot confirm delivery, including during a read-only status check. Final receipts must match the selected post, connection, Page and public destination. Mixed final and polling state fails closed. A recovered feed or Story can have an empty link if the worker stopped before saving its enriched result.
+
+The three interruption cases reproduced false failures after provider acceptance. The corrected runs restored each ID with one completion and no repeated create. Local checks passed 434 provider tests, five worker unit tests with one skip, 80 worker integrations, 108 API integrations, both type checks and the Workers boundary check. Live Page, Story and Reel checks still require an authorized test account.
+
+### Meta lifetime budget decisions · private API verification
+
+The [budget service](../../packages/services/src/meta-advertising-budget.ts) records an owner or admin's review of a paused campaign. Under `campaigns/budget`, `review` reads the saved draft and latest decision. A new `approve` request checks the management grant, account permissions and paused campaign at Meta again. It binds the campaign ID, account, grant, revision, currency and exact lifetime amount in minor units. The decision lasts 15 minutes. Replaying an approval ID preserves its original deadline and any revocation. Use `revoke` with that ID to withdraw it.
+
+The private endpoints and proposed table remain outside the deployed API and migration journal. Budget approval grants no permission to activate delivery. Ad set and creative review, production dashboard wiring and live provider verification remain open.
+
+With simulated Meta and disposable PostgreSQL, simultaneous requests produced one approval and one conflict. The suite also covered a changed lifetime budget, active delivery, lost access, revocation, stale retries and expiry. All 109 API and 260 service integration tests passed. The service, client and API unit suites passed 517 tests in separate runs. Local evidence is in `.context/meta-budget-*.log`.
+
+### Meta budget dashboard and audit · private verification
+
+In the management fixture, open **Campaign history** and select **Review budget** on a confirmed paused campaign. Verify the objective, categories, countries, time zone and exact lifetime amount before choosing **Approve lifetime budget**. If the response is lost, review again to retrieve the latest decision. **Revoke approval** withdraws that decision. The dashboard hides actions when the account, grant, revision, campaign or budget differs from the expected values.
+
+**Approval history** reads the private `campaigns/budget/audit` endpoint. It lists up to 25 records at a time in reverse insertion order, including the operator, approval ID, amount and deadline or revocation. The server resolves each cursor within the same workspace, account, grant and revision. The history request makes no calls to Meta. A disconnected account cannot retrieve these records.
+
+Run the Meta API integration suite against disposable PostgreSQL and `pnpm verify:browser meta-advertising.browser.ts google-advertising.browser.ts` for both advertising fixtures. Live campaign delivery stays disabled.
+
+Verification covered 760 unit tests, 109 API and 260 service integration tests, typechecks for all five affected packages and an app production build with local configuration. The build completed with workerd loopback connection errors. The full browser run for the budget controls passed 288 cases with eight existing skips. After adding the audit display, all 38 Meta and Google Ads browser checks passed on desktop and dark mobile. The Meta test rejects a mismatched currency, recovers a lost response with one approval request and pages from revoked to expired records. Local logs and screenshots are under `.context/meta-controls-*` and `.context/meta-audit-*`.
+
+### TikTok publication identity · private verification
+
+New [TikTok checkpoints](../../packages/connections/src/platforms/tiktok/checkpoint.ts) record the post, connection, creator and privacy setting from initiation through completion. A mismatch prevents polling, restarting or finalizing the operation. An additional saved worker outcome must agree with the bound receipt. The worker checks that the stored progress is unchanged before marking a conflict as failed. Inspect the provider account before retrying an ambiguous delivery.
+
+Older checkpoints lack these four fields and still rely on the original target row. Keep the legacy decoder until those in-flight operations have settled. Do not infer missing historical identities. During rollout, a successful poll writes the new binding. Invalid operation IDs, multiple candidate post IDs and contradictory error or status evidence require reconciliation.
+
+Simulated public and private posts recovered after interruption with a single create and completion each. Before the change, four mismatched targets and two conflicting worker outcomes could resume or report publication. The final run passed 454 provider and five worker unit tests with one existing skip, plus 91 worker and 109 API integration tests on disposable PostgreSQL. Local evidence is in `.context/tt-binding-*.log`. Live creator access and publication remain unverified.

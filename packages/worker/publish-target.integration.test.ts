@@ -797,6 +797,68 @@ describe("Durable publish outcomes", () => {
     { status: "REEL", id: "", resume: false },
     { status: "INITIATED", id: "publish_existing", resume: true },
     {
+      status: "INITIATED",
+      id: "wrong-post",
+      resume: false,
+      bound: { postId: "other" },
+    },
+    {
+      status: "PUBLISH_COMPLETE",
+      id: "wrong-grant",
+      resume: false,
+      bound: { connectionId: "other" },
+      publicPostId: "9843",
+    },
+    {
+      status: "PUBLISH_COMPLETE",
+      id: "wrong-privacy",
+      resume: false,
+      bound: { privacy: "PUBLIC_TO_EVERYONE" },
+      exhausted: true,
+    },
+    {
+      status: "PUBLISH_COMPLETE",
+      id: "wrong-creator",
+      resume: false,
+      bound: { profileId: "other" },
+      exhausted: true,
+      publicPostId: "12345",
+    },
+    {
+      status: "PUBLISH_COMPLETE",
+      id: "bound-public",
+      resume: false,
+      bound: {},
+      complete: true,
+      publicPostId: "12345",
+    },
+    {
+      status: "PUBLISH_COMPLETE",
+      id: "saved-other-target",
+      resume: false,
+      bound: { postId: "other" },
+      savedId: "12345",
+      publicPostId: "12345",
+    },
+    {
+      status: "PUBLISH_COMPLETE",
+      id: "saved-other-id",
+      resume: false,
+      bound: {},
+      savedId: "999",
+      publicPostId: "12345",
+    },
+    {
+      status: "PUBLISH_COMPLETE",
+      id: "saved-match",
+      resume: false,
+      complete: true,
+      bound: {},
+      savedId: "12345",
+      publicPostId: "12345",
+    },
+    { status: "INITIATED", id: "bound-pending", resume: true, bound: {} },
+    {
       status: "PUBLISH_COMPLETE",
       id: "private",
       resume: false,
@@ -835,8 +897,11 @@ describe("Durable publish outcomes", () => {
     exhausted,
     publicPostId,
     awaitingPublicId,
+    savedId,
+    bound,
   }) => {
     const seeded = await seed("recover video", true);
+    const profileId = crypto.randomUUID();
     const expectedPlatform = status === "REEL" ? "FACEBOOK" : "TIKTOK";
     const privacy =
       status === "REEL"
@@ -848,6 +913,31 @@ describe("Durable publish outcomes", () => {
       status === "REEL"
         ? { facebookPageId: "page", facebookReelId: id, facebookPolls: 1 }
         : {
+            ...(bound
+              ? {
+                  tiktokTarget: {
+                    profileId,
+                    connectionId: seeded.connectionId,
+                    postId: seeded.postId,
+                    privacy,
+                    ...bound,
+                  },
+                }
+              : {}),
+            ...(savedId
+              ? {
+                  executionOutcome: {
+                    status: "PUBLISHED",
+                    result: {
+                      platformPostId: savedId,
+                      postId: seeded.postId,
+                      platformId: seeded.connectionId,
+                      platformPostUrl:
+                        "https://www.tiktok.com/@creator/video/" + savedId,
+                    },
+                  },
+                }
+              : {}),
             tiktokStatus: status,
             tiktokPublishId: id,
             tiktokPublicPostId: publicPostId,
@@ -855,7 +945,7 @@ describe("Durable publish outcomes", () => {
     await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* sql`UPDATE connections SET platform = ${expectedPlatform}, username='creator' WHERE id = ${seeded.connectionId}`;
+        yield* sql`UPDATE connections SET platform = ${expectedPlatform}, username='creator',profile_id=${profileId} WHERE id = ${seeded.connectionId}`;
         yield* sql`DELETE FROM post_targets WHERE id = ${seeded.targetId}`;
         yield* sql`INSERT INTO post_targets
           (id, post_id, connection_id, group_id, settings, status, attempts, retry_safe, updated_at, provider_state)
@@ -1333,6 +1423,197 @@ describe("Durable publish outcomes", () => {
   });
 });
 
+async function interruptAcceptedPublish(
+  seeded: Awaited<ReturnType<typeof seed>>
+) {
+  const before = followups.length;
+  let accepted: Awaited<ReturnType<typeof runPublish>> | undefined;
+  const runner = vi.fn<typeof runPublish>(async (type, ctx, store) => {
+    accepted = await runPublish(type, ctx, store);
+    throw new Error("Interrupted after acceptance");
+  });
+  const stopped = await execute(seeded, runner, true).catch((cause: unknown) =>
+    String(cause)
+  );
+  await Effect.runPromise(
+    exhaustPublishTarget(
+      seeded.workspaceId,
+      seeded.targetId,
+      "Attempts exhausted"
+    ).pipe(Effect.provide(workerLayer(seeded.workspaceId, true)))
+  );
+  await execute(seeded, runner, true);
+  const [target] = await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql`SELECT status, platform_post_id, platform_post_url,provider_state FROM post_targets WHERE id=${seeded.targetId}`;
+    }).pipe(Effect.provide(Pg))
+  );
+  return {
+    stopped,
+    accepted,
+    target,
+    attempts: runner.mock.calls.length,
+    completions: followups.length - before,
+  };
+}
+
+it.each([
+  "SELF_ONLY",
+  "PUBLIC_TO_EVERYONE",
+])("restores the original TikTok %s receipt after worker interruption", async (privacy) => {
+  const seeded = await seed("TikTok clip", { thumbnailTimestamp: 0 });
+  const profileId = crypto.randomUUID();
+  const token = await Effect.runPromise(
+    makeTokenCipher("integration-key").encrypt("test-tiktok")
+  );
+  const settings = {
+    platform: "TIKTOK",
+    values: {
+      privacy,
+      allowComments: false,
+      allowDuet: false,
+      allowStitch: false,
+      promotionContent: "NONE",
+    },
+  };
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE connections SET platform='TIKTOK',username='creator',profile_id=${profileId},access_token=${token.ciphertext},cipher_version='v1',expires_at=now()+interval '12 hours' WHERE id=${seeded.connectionId}`;
+      yield* sql`UPDATE post_targets SET settings=${JSON.stringify(settings)}::jsonb WHERE id=${seeded.targetId}`;
+    }).pipe(Effect.provide(Pg))
+  );
+  const creator = vi.fn().mockResolvedValueOnce(
+    Response.json({
+      data: {
+        creator_username: "creator",
+        privacy_level_options: [privacy],
+        max_video_post_duration_sec: 600,
+      },
+      error: { code: "ok" },
+    })
+  );
+  vi.stubGlobal("fetch", creator);
+  const publicPostId =
+    privacy === "SELF_ONLY" ? undefined : "7361234567890123456";
+  const post = vi
+    .spyOn(axios, "post")
+    .mockRejectedValue(new Error("Unexpected TikTok request"))
+    .mockResolvedValueOnce({
+      data: { data: { publish_id: "operation" }, error: { code: "ok" } },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        data: {
+          status: "PUBLISH_COMPLETE",
+          publicaly_available_post_id: publicPostId ? [publicPostId] : [],
+        },
+        error: { code: "ok" },
+      },
+    });
+  try {
+    const result = await interruptAcceptedPublish(seeded);
+    const platformPostId = publicPostId ?? "operation";
+    expect(result).toMatchObject({
+      stopped: expect.stringContaining("Interrupted after acceptance"),
+      accepted: { status: "PUBLISHED", result: { platformPostId } },
+      target: {
+        status: "published",
+        platformPostId,
+        providerState: {
+          tiktokTarget: {
+            connectionId: seeded.connectionId,
+            postId: seeded.postId,
+            profileId,
+            privacy,
+          },
+        },
+      },
+      attempts: 1,
+      completions: 1,
+    });
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(creator).toHaveBeenCalledTimes(1);
+  } finally {
+    post.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  "LINKEDIN",
+  "FARCASTER",
+])("recovers the original %s post after acceptance without another create", async (platform) => {
+  const seeded = await seed("Confirmed");
+  const linkedIn = platform === "LINKEDIN";
+  const fid =
+    Number.parseInt(crypto.randomUUID().replaceAll("-", "").slice(0, 12), 16) +
+    1;
+  const signerUuid = crypto.randomUUID();
+  const profileId = linkedIn ? "urn:li:organization:" + fid : String(fid);
+  const credential = linkedIn
+    ? "private-credential"
+    : JSON.stringify({
+        signerUuid,
+        apiKey: "private-credential",
+      });
+  const token = await Effect.runPromise(
+    makeTokenCipher("integration-key").encrypt(credential)
+  );
+  const settings = {
+    platform,
+    values: linkedIn ? { visibility: "PUBLIC" } : { channelId: "dev" },
+  };
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE connections SET platform=${platform},profile_id=${profileId},access_token=${token.ciphertext},cipher_version='v1',metadata=${JSON.stringify(linkedIn ? { linkedinTargetType: "organization" } : {})}::jsonb WHERE id=${seeded.connectionId}`;
+      yield* sql`UPDATE post_targets SET settings=${JSON.stringify(settings)}::jsonb WHERE id=${seeded.targetId}`;
+    }).pipe(Effect.provide(Pg))
+  );
+  const hash = "0x" + "a".repeat(40);
+  const urn = "urn:li:ugcPost:68447855235931240";
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({
+        signer_uuid: signerUuid,
+        status: "approved",
+        fid,
+      })
+    )
+    .mockResolvedValueOnce(
+      Response.json({ success: true, cast: { hash, author: { fid } } })
+    );
+  vi.stubGlobal("fetch", request);
+  const post = vi.spyOn(axios, "post").mockResolvedValue({
+    status: 201,
+    headers: { "x-restli-id": urn },
+    data: { author: profileId },
+  });
+  try {
+    const result = await interruptAcceptedPublish(seeded);
+    const platformPostId = linkedIn ? urn : hash;
+    const platformPostUrl = linkedIn
+      ? "https://www.linkedin.com/feed/update/" + urn
+      : "https://farcaster.xyz/~/conversations/" + hash;
+    expect(result).toMatchObject({
+      stopped: expect.stringContaining("Interrupted after acceptance"),
+      accepted: { status: "PUBLISHED", result: { platformPostId } },
+      target: { status: "published", platformPostId, platformPostUrl },
+      attempts: 1,
+      completions: 1,
+    });
+    expect(JSON.stringify(result.target)).not.toContain("private-credential");
+    expect(post).toHaveBeenCalledTimes(linkedIn ? 1 : 0);
+    expect(request).toHaveBeenCalledTimes(linkedIn ? 0 : 2);
+  } finally {
+    post.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
 describe("Google Business Profile through the publish pipeline", () => {
   const ACCESS = "ya29.integration-access";
   const offer = {
@@ -1428,6 +1709,30 @@ describe("Google Business Profile through the publish pipeline", () => {
       status: "published",
       platformPostId: `accounts/987/${seeded.location}/localPosts/555`,
     });
+  });
+
+  it("recovers a live offer after acceptance without a second create", async () => {
+    const seeded = await seedLocation();
+    const name = `accounts/987/${seeded.location}/localPosts/555`;
+    const searchUrl = "https://local.google.com/place?lpsid=555";
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ name, state: "LIVE", searchUrl }));
+    vi.stubGlobal("fetch", request);
+    const result = await interruptAcceptedPublish(seeded);
+    expect(result).toMatchObject({
+      stopped: expect.stringContaining("Interrupted after acceptance"),
+      accepted: { status: "PUBLISHED", result: { platformPostId: name } },
+      target: {
+        status: "published",
+        platformPostId: name,
+        platformPostUrl: searchUrl,
+      },
+      attempts: 1,
+      completions: 1,
+    });
+    expect(JSON.stringify(result.target)).not.toContain(ACCESS);
+    expect(request).toHaveBeenCalledOnce();
   });
 
   it("recovers processing offers across worker invocations using only the saved post", async () => {
@@ -1544,6 +1849,98 @@ describe("Google Business Profile through the publish pipeline", () => {
       retrySafe: true,
     });
   });
+});
+
+it.each([
+  "feed",
+  "story",
+  "reel",
+])("restores a confirmed Facebook %s without a second create", async (kind) => {
+  const isStory = kind === "story";
+  const reel = kind === "reel";
+  const seeded = await seed(
+    isStory ? "" : "Post",
+    isStory ? "story-photo" : reel
+  );
+  const profileId = String(
+    Number.parseInt(crypto.randomUUID().slice(0, 8), 16) + 1
+  );
+  const token = await Effect.runPromise(
+    makeTokenCipher("integration-key").encrypt("page-secret")
+  );
+  const settings = {
+    platform: "FACEBOOK",
+    values: { privacy: "PUBLIC", shareToStory: isStory },
+  };
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE connections SET platform='FACEBOOK',profile_id=${profileId},access_token=${token.ciphertext},cipher_version='v1' WHERE id=${seeded.connectionId}`;
+      yield* sql`UPDATE post_targets SET settings=${JSON.stringify(settings)}::jsonb WHERE id=${seeded.targetId}`;
+    }).pipe(Effect.provide(Pg))
+  );
+  const platformPostId = reel ? "123" : profileId + "_456";
+  const post = vi.spyOn(axios, "post");
+  const get = vi.spyOn(axios, "get");
+  if (reel) {
+    post
+      .mockResolvedValueOnce({
+        data: {
+          video_id: "123",
+          upload_url: "https://rupload.facebook.com/video-upload/v23.0/123",
+        },
+      })
+      .mockResolvedValueOnce({ data: { success: true } });
+    get.mockResolvedValueOnce({
+      data: {
+        id: "123",
+        status: {
+          video_status: "ready",
+          publishing_phase: { publish_status: "published" },
+        },
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response("video", { headers: { "content-length": "5" } })
+        )
+        .mockResolvedValueOnce(Response.json({ success: true }))
+    );
+  } else if (isStory) {
+    post.mockResolvedValueOnce({ data: { id: "777" } }).mockResolvedValueOnce({
+      data: { success: true, post_id: platformPostId },
+    });
+    get.mockRejectedValueOnce(new Error("Link unavailable"));
+  } else {
+    post.mockResolvedValueOnce({ data: { id: platformPostId } });
+    get.mockRejectedValueOnce(new Error("Link unavailable"));
+  }
+  try {
+    const result = await interruptAcceptedPublish(seeded);
+    expect(result).toMatchObject({
+      stopped: expect.stringContaining("Interrupted after acceptance"),
+      accepted: { status: "PUBLISHED", result: { platformPostId } },
+      target: {
+        status: "published",
+        platformPostId,
+        platformPostUrl: reel
+          ? "https://www.facebook.com/" + profileId + "/videos/123"
+          : "",
+      },
+      attempts: 1,
+      completions: 1,
+    });
+    expect(JSON.stringify(result.target)).not.toContain("page-secret");
+    expect(post).toHaveBeenCalledTimes(kind === "feed" ? 1 : 2);
+    expect(get).toHaveBeenCalledOnce();
+  } finally {
+    post.mockRestore();
+    get.mockRestore();
+    vi.unstubAllGlobals();
+  }
 });
 
 it.each([

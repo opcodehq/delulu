@@ -108,3 +108,11 @@ export const cleanupEvidence = Effect.fnUntraced(function* (
   const [again] = yield* schedule();
   return { disabled, first, lease, again };
 });
+
+export function signal() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}

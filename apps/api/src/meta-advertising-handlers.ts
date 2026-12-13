@@ -1,6 +1,8 @@
 import { MetaConsentApi } from "@delulu/contracts/meta-advertising";
 import {
   acceptMetaCode,
+  approveMetaBudget,
+  auditMetaBudget,
   cancelMetaAds,
   completeMetaAds,
   createPausedMetaCampaign,
@@ -15,6 +17,8 @@ import {
   previewMetaCampaign,
   reconcileMetaCampaign,
   resumeMetaAds,
+  reviewMetaBudget,
+  revokeMetaBudget,
   startMetaAds,
 } from "@delulu/services/private-meta-advertising";
 import { Effect, Layer } from "effect";
@@ -28,6 +32,38 @@ export const MetaConsentHandlers = HttpApiBuilder.group(
   "metaAds",
   (handlers) =>
     handlers
+      .handle(
+        "auditMetaBudget",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* auditMetaBudget(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
+      .handle(
+        "reviewMetaBudget",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* reviewMetaBudget(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
+      .handle(
+        "approveMetaBudget",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* approveMetaBudget(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
+      .handle(
+        "revokeMetaBudget",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* revokeMetaBudget(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
       .handle(
         "metaCampaignHistory",
         Effect.fnUntraced(function* ({ params, payload }) {
