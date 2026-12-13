@@ -18,8 +18,10 @@ export const ChannelMessageHandlers = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const messages = yield* ChannelMessageService;
     return handlers
-      .handle("list", ({ params }) =>
-        withAuth((auth) => messages.list(auth, params.workspaceId))
+      .handle("list", ({ params, query }) =>
+        withAuth((auth) =>
+          messages.list(auth, params.workspaceId, query.cursor)
+        )
       )
       .handle("get", ({ params }) =>
         withAuth((auth) => messages.get(auth, params.workspaceId, params.id))
