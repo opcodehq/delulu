@@ -10,7 +10,6 @@ import {
 import { GoogleBusinessSettingsDisplay } from "@/features/publishing/editor/sidebar/google-business-settings";
 import { InstagramSettingsDisplay } from "@/features/publishing/editor/sidebar/instagram-settings";
 import { PinterestSettingsDisplay } from "@/features/publishing/editor/sidebar/pinterest-settings";
-import { TikTokSettingsDisplay } from "@/features/publishing/editor/sidebar/tiktok-settings";
 import { YouTubeSettingsDisplay } from "@/features/publishing/editor/sidebar/youtube-settings";
 import { usePost } from "@/features/publishing/store";
 import { BlueskySettingsDisplay } from "./bluesky-settings";
@@ -40,15 +39,8 @@ export function PlatformSettingsDialog({
     )?.content ?? post.content;
   const media = content[0]?.media;
   const isReel = media?.length === 1 && media[0]?.mediaType === "VIDEO";
-  const hasVideo = content.some((content) =>
-    content.media?.some((media) => media.mediaType === "VIDEO")
-  );
   const renderSettings = () => {
     switch (platform) {
-      case "TIKTOK":
-        return (
-          <TikTokSettingsDisplay hasVideo={hasVideo} providerId={socialId} />
-        );
       case "LINKEDIN":
         return <LinkedInSettingsDisplay providerId={socialId} />;
       case "INSTAGRAM":

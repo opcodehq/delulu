@@ -634,8 +634,25 @@ PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption4 = TypedDict("Pos
     'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption4Values,
 })
 
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5ValuesMentionsOption0Item = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5ValuesMentionsOption0Item", {
+    'start': int,
+    'name': str,
+    'urn': str,
+})
+
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5ValuesPollOption0 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5ValuesPollOption0", {
+    'question': str,
+    'options': list[str],
+    'duration': Literal['ONE_DAY', 'THREE_DAYS', 'SEVEN_DAYS', 'FOURTEEN_DAYS'],
+})
+
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5Values", {
-    'visibility': Literal['PUBLIC', 'CONNECTIONS'],
+    'visibility': Literal['PUBLIC', 'LOGGED_IN', 'CONNECTIONS'],
+    'disableResharing': NotRequired[bool | None],
+    'card': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesCardOption0 | None],
+    'mentions': NotRequired[list[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5ValuesMentionsOption0Item] | None],
+    'reshareOf': NotRequired[str | None],
+    'poll': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5ValuesPollOption0 | None],
 })
 
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5", {
@@ -679,8 +696,14 @@ PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption8 = TypedDict("Pos
     'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption8Values,
 })
 
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9ValuesPollOption0 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9ValuesPollOption0", {
+    'options': list[str],
+    'durationMinutes': int,
+})
+
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9Values", {
-    'replyRestriction': Literal['everyone', 'following', 'mentioned'],
+    'replyRestriction': Literal['everyone', 'following', 'mentioned', 'verified', 'subscribers'],
+    'poll': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9ValuesPollOption0 | None],
     'format': NotRequired[Literal['post', 'article'] | None],
     'quoteTweetId': NotRequired[str | None],
     'articleTitle': NotRequired[str | None],
@@ -701,6 +724,7 @@ PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10Values = TypedDi
     'madeForKids': bool,
     'ageRestriction': NotRequired[bool | None],
     'containsSyntheticMedia': NotRequired[bool | None],
+    'hasPaidProductPlacement': NotRequired[bool | None],
     'category': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10ValuesCategoryOption0 | None],
 })
 
@@ -871,6 +895,7 @@ ShareLinksGetResponseOption0 = TypedDict("ShareLinksGetResponseOption0", {
     'id': str,
     'postId': str,
     'token': str,
+    'reviewUrl': NotRequired[str | None],
     'access': Literal['anyone', 'workspace'],
     'expiresAt': str,
     'expired': bool,
@@ -920,6 +945,7 @@ ShareLinksViewResponseChannelsItem = TypedDict("ShareLinksViewResponseChannelsIt
 })
 
 ShareLinksViewResponse = TypedDict("ShareLinksViewResponse", {
+    'brand': NotRequired[PublicBrandsGetResponse | None],
     'workspaceName': str,
     'postId': str,
     'postStatus': str,
@@ -1331,6 +1357,42 @@ AutomationsInboxResponse = TypedDict("AutomationsInboxResponse", {
     'offset': float | Literal['Infinity', '-Infinity', 'NaN'],
 })
 
+WorkspaceWebhooksEventsResponseDataItem = TypedDict("WorkspaceWebhooksEventsResponseDataItem", {
+    'id': str,
+    'type': Literal['post.completed', 'analytics.completed'],
+    'timestamp': str,
+})
+
+WorkspaceWebhooksEventsResponse = TypedDict("WorkspaceWebhooksEventsResponse", {
+    'data': list[WorkspaceWebhooksEventsResponseDataItem],
+    'nextCursor': str | None,
+})
+
+WorkspaceWebhooksAttemptsResponseDataItem = TypedDict("WorkspaceWebhooksAttemptsResponseDataItem", {
+    'id': str,
+    'endpointId': str,
+    'timestamp': str,
+    'status': Literal['succeeded', 'pending', 'failed', 'sending'],
+    'trigger': Literal['scheduled', 'manual'],
+    'httpStatus': int | None,
+    'durationMs': int,
+})
+
+WorkspaceWebhooksAttemptsResponse = TypedDict("WorkspaceWebhooksAttemptsResponse", {
+    'data': list[WorkspaceWebhooksAttemptsResponseDataItem],
+    'nextCursor': str | None,
+})
+
+WorkspaceWebhooksReplayBody = TypedDict("WorkspaceWebhooksReplayBody", {
+    'attemptId': str,
+})
+
+WorkspaceWebhooksReplayResponse = TypedDict("WorkspaceWebhooksReplayResponse", {
+    'accepted': Literal[True],
+    'eventId': str,
+    'attemptId': str,
+})
+
 class Client(Transport):
     """Synchronous client for the public Delulu API."""
 
@@ -1405,6 +1467,7 @@ class Client(Transport):
         'shareLinks.comments': 'share_links_comments',
         'shareLinks.view': 'share_links_view',
         'shareLinks.comment': 'share_links_comment',
+        'publicShares.brand': 'public_shares_brand',
         'publicShares.view': 'public_shares_view',
         'publicShares.comment': 'public_shares_comment',
         'media.list': 'media_list',
@@ -1432,6 +1495,9 @@ class Client(Transport):
         'automations.remove': 'automations_remove',
         'automations.runs': 'automations_runs',
         'automations.inbox': 'automations_inbox',
+        'workspaceWebhooks.events': 'workspace_webhooks_events',
+        'workspaceWebhooks.attempts': 'workspace_webhooks_attempts',
+        'workspaceWebhooks.replay': 'workspace_webhooks_replay',
     })
 
     def agencies_list(self) -> AgenciesListResponse:
@@ -1784,6 +1850,11 @@ class Client(Transport):
         return self._request('POST', '/v1/shares/{token}/comments', authenticated=True,
                              params={'token': token}, query={}, body=body)
 
+    def public_shares_brand(self, *, token: str) -> PublicBrandsGetResponse:
+        """publicShares.brand"""
+        return self._request('GET', '/v1/public/shares/{token}/brand', authenticated=False,
+                             params={'token': token}, query={})
+
     def public_shares_view(self, *, token: str) -> ShareLinksViewResponse:
         """publicShares.view"""
         return self._request('GET', '/v1/public/shares/{token}', authenticated=False,
@@ -1918,3 +1989,18 @@ class Client(Transport):
         """automations.inbox"""
         return self._request('GET', '/v1/workspaces/{workspaceId}/automations/{platform}/{category}/inbox', authenticated=True,
                              params={'workspaceId': workspace_id, 'platform': platform, 'category': category}, query={'limit': limit, 'offset': offset})
+
+    def workspace_webhooks_events(self, *, workspace_id: str, event_type: Literal['post.completed', 'analytics.completed'], cursor: str | None = None) -> WorkspaceWebhooksEventsResponse:
+        """workspaceWebhooks.events"""
+        return self._request('GET', '/v1/workspaces/{workspaceId}/webhooks/{eventType}/events', authenticated=True,
+                             params={'workspaceId': workspace_id, 'eventType': event_type}, query={'cursor': cursor})
+
+    def workspace_webhooks_attempts(self, *, workspace_id: str, event_type: Literal['post.completed', 'analytics.completed'], event_id: str, cursor: str | None = None) -> WorkspaceWebhooksAttemptsResponse:
+        """workspaceWebhooks.attempts"""
+        return self._request('GET', '/v1/workspaces/{workspaceId}/webhooks/{eventType}/events/{eventId}/attempts', authenticated=True,
+                             params={'workspaceId': workspace_id, 'eventType': event_type, 'eventId': event_id}, query={'cursor': cursor})
+
+    def workspace_webhooks_replay(self, *, workspace_id: str, event_type: Literal['post.completed', 'analytics.completed'], event_id: str, body: WorkspaceWebhooksReplayBody) -> WorkspaceWebhooksReplayResponse:
+        """workspaceWebhooks.replay"""
+        return self._request('POST', '/v1/workspaces/{workspaceId}/webhooks/{eventType}/events/{eventId}/replay', authenticated=True,
+                             params={'workspaceId': workspace_id, 'eventType': event_type, 'eventId': event_id}, query={}, body=body)

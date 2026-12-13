@@ -103,3 +103,26 @@ CREATE INDEX meta_campaign_expiry ON meta_ad_campaigns(validated_at)
 -- A reconnect must not turn an unresolved submission into a new write.
 CREATE UNIQUE INDEX meta_campaign_unresolved ON meta_ad_campaigns(workspace_id,account_id,(draft - 'grantId'))
   WHERE phase IN ('creating','uncertain');
+
+-- Local budget review only. No delivery or activation authority.
+CREATE TABLE meta_ad_budget_approvals (
+  workspace_id text NOT NULL,
+  revision text NOT NULL,
+  approval_id uuid NOT NULL,
+  sequence_id bigint GENERATED ALWAYS AS IDENTITY,
+  account_id text NOT NULL,
+  grant_id uuid NOT NULL,
+  campaign_id text NOT NULL,
+  currency text NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+  lifetime_budget_minor bigint NOT NULL CHECK (lifetime_budget_minor > 0),
+  approved_by text NOT NULL,
+  approved_at timestamptz NOT NULL,
+  expires_at timestamptz NOT NULL,
+  revoked_by text,
+  revoked_at timestamptz,
+  PRIMARY KEY(workspace_id,approval_id),
+  FOREIGN KEY(workspace_id,revision) REFERENCES meta_ad_campaigns(workspace_id,revision) ON DELETE CASCADE,
+  CHECK (expires_at = approved_at + interval '15 minutes'),
+  CHECK ((revoked_at IS NULL) = (revoked_by IS NULL))
+);
+CREATE INDEX meta_budget_latest ON meta_ad_budget_approvals(workspace_id,revision,sequence_id DESC);

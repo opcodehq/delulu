@@ -163,11 +163,12 @@ export const linkedinAuth: PlatformAuth = {
         metadata: { linkedinTargetType: "member" },
       } as const;
 
-      if (!ctx.tokenCipher) {
+      if (!(ctx.tokenCipher && ctx.state)) {
         throw new Error("LinkedIn target encryption is unavailable");
       }
       const selectionId = await storeLinkedInTargets({
         cipher: ctx.tokenCipher,
+        state: ctx.state,
         userId: ctx.userId,
         temporaryStore: ctx.temporaryStore,
         targets: [
@@ -192,7 +193,7 @@ export const linkedinAuth: PlatformAuth = {
       });
 
       return callbackRedirect(
-        `/linkedin-account-select?selection=${encodeURIComponent(selectionId)}&state=${encodeURIComponent(ctx.state ?? "")}${pageDiscoveryFailed ? "&pages=unavailable" : ""}`
+        `/linkedin-account-select?selection=${encodeURIComponent(selectionId)}&state=${encodeURIComponent(ctx.state)}${pageDiscoveryFailed ? "&pages=unavailable" : ""}`
       );
     } catch (error) {
       console.error("LinkedIn callback error:", error);

@@ -22,7 +22,10 @@ import {
 } from "@delulu/design-system/components/ui/tabs";
 import { useId, useState } from "react";
 import type { InsightPoint } from "@/features/analytics/analytics-content";
-import { reportsImpressions } from "./metric-labels";
+import {
+  reportsDeliveryInteractions,
+  reportsImpressions,
+} from "./metric-labels";
 
 const { CartesianGrid, Area, AreaChart, XAxis, YAxis } = RechartsPrimitive;
 
@@ -112,8 +115,9 @@ export function EngagementChart({
   const youtube = platform === "YOUTUBE";
   const usesImpressions = reportsImpressions(platform);
   const tiktok = platform === "TIKTOK";
+  const byDelivery = reportsDeliveryInteractions(platform);
   const config =
-    usesImpressions || tiktok
+    byDelivery || usesImpressions || tiktok
       ? {
           ...chartConfig,
           impressions: {
@@ -122,7 +126,8 @@ export function EngagementChart({
           },
           engagements: {
             ...chartConfig.engagements,
-            label: tiktok ? "Lifetime interactions" : "Engagements",
+            label:
+              tiktok || byDelivery ? "Lifetime interactions" : "Engagements",
           },
         }
       : youtube
@@ -155,6 +160,7 @@ export function EngagementChart({
     (key) =>
       (youtube ||
         tiktok ||
+        byDelivery ||
         usesImpressions ||
         platform === "FACEBOOK" ||
         key !== "engagements") &&
@@ -164,7 +170,11 @@ export function EngagementChart({
     <Card>
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
         <CardTitle className="text-lg">
-          {tiktok ? "Videos by publication date" : "Account activity"}
+          {byDelivery
+            ? "Posts by delivery date"
+            : tiktok
+              ? "Videos by publication date"
+              : "Account activity"}
         </CardTitle>
         <Tabs
           onValueChange={(v) => setGranularity(v as "daily" | "weekly")}

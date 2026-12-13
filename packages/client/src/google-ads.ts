@@ -2,10 +2,13 @@ import { nonce } from "@delulu/contracts/advertising";
 import {
   type GoogleAdsAccount,
   type GoogleAdsAssets,
+  type GoogleAdsCampaigns,
+  type GoogleAdsDeliverySettings,
   type GoogleAdsLinked,
   type GoogleAdsReport,
   GoogleAdsRoute,
   type GoogleAdsStatus,
+  type GoogleAuditPage,
   type GoogleCampaignState,
   GoogleConsentApi,
   GoogleSearchAdGroup,
@@ -25,6 +28,7 @@ import {
 import { type ApiClientConfig, authenticationClient } from "./client.js";
 import { runEffect } from "./effect.js";
 
+export type SpendAudit = typeof GoogleAuditPage.Type;
 export type SpendReview = typeof GoogleSpendReview.Type;
 export type SearchHistory = typeof GoogleSearchHistory.Type;
 export type SearchState = typeof GoogleCampaignState.Type;
@@ -34,6 +38,8 @@ export type GoogleAdAccount = typeof GoogleAdsAccount.Type;
 export type GoogleAdStatus = typeof GoogleAdsStatus.Type;
 export type GoogleAdLinks = typeof GoogleAdsLinked.Type;
 export type GoogleAdMetrics = typeof GoogleAdsReport.Type;
+export type GoogleDeliveryInventory = typeof GoogleAdsDeliverySettings.Type;
+export type GoogleCampaignInventory = typeof GoogleAdsCampaigns.Type;
 export type GoogleAdInventory = typeof GoogleAdsAssets.Type;
 export function createGoogleAdsClient({ baseUrl, getToken }: ApiClientConfig) {
   return Effect.runSync(

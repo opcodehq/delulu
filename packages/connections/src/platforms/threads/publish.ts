@@ -1,5 +1,5 @@
+import { isDestinationLink } from "@delulu/core/publishing/destination-link";
 import {
-  getValidMediaUrls,
   type MediaType,
   providerSettingSchema,
   type ThreadsSettings,
@@ -18,12 +18,11 @@ import {
 } from "../../errors";
 import {
   type Container,
-  isSegmentId,
   postContainer,
   REQUEST_TIMEOUT,
 } from "../../meta-container";
-import { publishSegments } from "../../segment-checkpoints";
 import { ConnectionStore } from "../../services/connection-store";
+import { publishThread } from "../../thread-checkpoint";
 import type {
   PlatformPublisher,
   PostResult,
@@ -74,7 +73,11 @@ const getProfile = (
     const store = yield* ConnectionStore;
     const profile =
       yield* store.getSocialProviderWithDecryptedTokens(socialProviderId);
-    if (!(profile?.accessToken && profile.profileId)) {
+    if (
+      !(profile?.accessToken && profile.profileId) ||
+      profile._id !== socialProviderId ||
+      profile.socialType !== "THREADS"
+    ) {
       return yield* Effect.fail(profileNotFound(PROVIDER));
     }
     return {
@@ -209,17 +212,11 @@ const processPost = (
   post_: { text: string; media: MediaType[] },
   profile: ThreadsProfile,
   settings: ThreadsSettings,
+  beforeCreate: Effect.Effect<void, ConnectionError>,
   replyToId?: string
 ): Effect.Effect<string, ConnectionError> =>
   Effect.gen(function* () {
-    const validation = threadsRules.validate({
-      text: post_.text,
-      media: post_.media,
-    });
-    if (!validation.valid) {
-      return yield* invalidMedia(PROVIDER, validation.errors.join(". "));
-    }
-    const validMedia = getValidMediaUrls(post_.media) as MediaType[];
+    const validMedia = post_.media;
 
     let container: Container;
     if (validMedia.length > 1) {
@@ -256,6 +253,7 @@ const processPost = (
       );
     }
     yield* waitForProcessing(container.id, profile.accessToken);
+    yield* beforeCreate;
     const published = yield* publishContainer(container.id, profile);
     return published.id;
   });
@@ -277,10 +275,11 @@ const publishContent = (
     const parsed =
       saved === undefined ? undefined : providerSettingSchema.safeParse(saved);
     if (
-      parsed &&
-      (!parsed.success ||
-        parsed.data.type !== "THREADS" ||
-        parsed.data.socialProviderId !== ctx.socialProviderId)
+      content.socialProviderId !== ctx.socialProviderId ||
+      (parsed &&
+        (!parsed.success ||
+          parsed.data.type !== "THREADS" ||
+          parsed.data.socialProviderId !== ctx.socialProviderId))
     ) {
       return yield* invalidMedia(
         PROVIDER,
@@ -298,16 +297,38 @@ const publishContent = (
     if (issue) {
       return yield* invalidMedia(PROVIDER, issue);
     }
-    const ids = yield* publishSegments({
+    const ids = yield* publishThread({
       provider: PROVIDER,
       segments: posts,
-      stored: ctx.providerState?.publishedSegmentIds,
-      isReceipt: isSegmentId,
-      persist: persistProviderState
-        ? (publishedSegmentIds) => persistProviderState({ publishedSegmentIds })
-        : undefined,
-      publish: (segment, previous) =>
-        processPost(segment, profile, settings, previous.at(-1)),
+      state: ctx.providerState,
+      persist: persistProviderState,
+      target: {
+        platform: "THREADS",
+        postId: content.postId,
+        connectionId: profile.id,
+        profileId: profile.profileId,
+      },
+      validatePending: (segment) => {
+        const validation = threadsRules.validate(segment);
+        if (!validation.valid) {
+          return invalidMedia(PROVIDER, validation.errors.join(". "));
+        }
+        if (!(segment.text.trim() || segment.media.length)) {
+          return invalidMedia(PROVIDER, "A Threads post needs text or media");
+        }
+        if (
+          segment.media.some(
+            ({ url }) => !(url?.trim() && isDestinationLink(url))
+          )
+        ) {
+          return invalidMedia(
+            PROVIDER,
+            "Every Threads attachment needs an HTTP or HTTPS URL without credentials"
+          );
+        }
+      },
+      publish: (segment, parent, beforeCreate) =>
+        processPost(segment, profile, settings, beforeCreate, parent),
     });
     const firstPostId = ids[0];
     if (!firstPostId) {

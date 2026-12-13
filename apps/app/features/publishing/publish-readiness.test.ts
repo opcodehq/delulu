@@ -76,12 +76,28 @@ describe("getPublishIssues", () => {
     ]);
   });
 
-  it("accepts a video for video-first platforms", () => {
+  it("requires an audience for the selected TikTok account even with a valid video", () => {
+    const video = post([
+      segment("", [{ mediaType: "VIDEO", bucketKey: "video.mp4" }]),
+    ]);
+    const selected = [provider("tt", SocialTypes.TIKTOK)];
+    expect(getPublishIssues(selected, video)).toMatchObject([
+      { id: "tt:privacy" },
+    ]);
     expect(
-      getPublishIssues(
-        [provider("tt", SocialTypes.TIKTOK)],
-        post([segment("", [{ mediaType: "VIDEO", bucketKey: "video.mp4" }])])
-      )
+      getPublishIssues(selected, video, {
+        tt: {
+          socialProviderId: "tt",
+          type: "TIKTOK",
+          settings: {
+            privacy: "SELF_ONLY",
+            allowComments: false,
+            allowStitch: false,
+            allowDuet: false,
+            promotionContent: "NONE",
+          },
+        },
+      })
     ).toEqual([]);
   });
 
@@ -133,4 +149,69 @@ it("checks the selected Instagram Story separately from the default caption", ()
       settings
     )
   ).toEqual([]);
+});
+
+it("blocks a LinkedIn mention after a caption edit shifts the name", () => {
+  const check = (text: string) =>
+    getPublishIssues(
+      [provider("li", SocialTypes.LINKEDIN)],
+      post([segment(text)]),
+      {
+        li: {
+          type: SocialTypes.LINKEDIN,
+          socialProviderId: "li",
+          settings: {
+            visibility: "PUBLIC",
+            mentions: [{ start: 3, name: "Jane", urn: "urn:li:person:ABC" }],
+          },
+        },
+      }
+    );
+  expect(check("Hi Jane")).toEqual([]);
+  expect(check("Hey Jane")).toMatchObject([{ id: "li:mentions" }]);
+});
+it("requires media removal before a LinkedIn poll can publish", () => {
+  const issues = getPublishIssues(
+    [provider("li", SocialTypes.LINKEDIN)],
+    post([segment("Read", [{ mediaType: "IMAGE", bucketKey: "cover.jpg" }])]),
+    {
+      li: {
+        type: SocialTypes.LINKEDIN,
+        socialProviderId: "li",
+        settings: {
+          visibility: "PUBLIC",
+          poll: {
+            question: "Day?",
+            options: ["Mon", "Tue"],
+            duration: "ONE_DAY",
+          },
+        },
+      },
+    }
+  );
+  expect(issues).toMatchObject([{ id: "li:poll" }]);
+});
+it("allows an optional LinkedIn card image but blocks video and extra images", () => {
+  const check = (media: FullPostType["content"][number]["media"]) =>
+    getPublishIssues(
+      [provider("li", SocialTypes.LINKEDIN)],
+      post([segment("Read", media)]),
+      {
+        li: {
+          type: SocialTypes.LINKEDIN,
+          socialProviderId: "li",
+          settings: {
+            visibility: "PUBLIC",
+            card: { uri: "https://example.test/", title: "News" },
+          },
+        },
+      }
+    );
+  const image = { mediaType: "IMAGE", bucketKey: "cover.jpg" } as const;
+  expect(check([])).toEqual([]);
+  expect(check([image])).toEqual([]);
+  expect(check([image, image])).toMatchObject([{ id: "li:card" }]);
+  expect(check([{ mediaType: "VIDEO", bucketKey: "intro.mp4" }])).toMatchObject(
+    [{ id: "li:card" }]
+  );
 });

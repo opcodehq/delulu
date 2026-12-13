@@ -22,6 +22,12 @@ vi.mock("./transport", () => ({
 }));
 
 const did = "did:plc:abcdefghijklmnopqrstuvwx";
+const targetFor = (segmentCount: number) => ({
+  postId: "post",
+  connectionId: "bsky",
+  profileId: did,
+  segmentCount,
+});
 const ref = (n: number) => ({
   uri: `at://${did}/app.bsky.feed.post/key${n}`,
   cid: `cid${n}`,
@@ -76,9 +82,26 @@ it("keeps the first root and the immediately preceding parent after a restart", 
     record: { text: "three", reply: { root: ref(1), parent: ref(2) } },
   });
   expect(ctx.persistProviderState).toHaveBeenLastCalledWith({
+    blueskyTarget: targetFor(3),
     blueskyReceipts: [ref(1), ref(2), ref(3)],
   });
 });
+it("rejects a repeated record URI before checkpointing another segment", async () => {
+  const ctx = context("one", "two", "three");
+  ctx.providerState = { blueskyReceipts: [ref(1)] };
+  createRecord.mockResolvedValue({ data: { ...ref(1), cid: "changed" } });
+  await expect(run(ctx)).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+  expect(createRecord).toHaveBeenCalledTimes(1);
+  expect(ctx.persistProviderState).toHaveBeenLastCalledWith({
+    blueskyTarget: targetFor(3),
+    blueskyCreating: true,
+    blueskyReceipts: [ref(1)],
+  });
+  ctx.providerState = { blueskyReceipts: [ref(1), ref(1)] };
+  await expect(run(ctx)).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+  expect(createRecord).toHaveBeenCalledTimes(1);
+});
+
 it("never repeats a create after a lost response", async () => {
   const ctx = context("one", "two");
   ctx.persistProviderState = async (state) => {
@@ -253,7 +276,10 @@ it("retains confirmed segments when the next media request fails", async () => {
       )
   );
   await expect(run(ctx)).rejects.toMatchObject({ retryable: true });
-  expect(ctx.providerState).toEqual({ blueskyReceipts: [ref(1)] });
+  expect(ctx.providerState).toEqual({
+    blueskyTarget: targetFor(2),
+    blueskyReceipts: [ref(1)],
+  });
   await run(ctx);
   expect(post).toHaveBeenCalledTimes(2);
   expect(post.mock.calls[1][1]).toMatchObject({
@@ -509,5 +535,29 @@ it.each([
     settings: { card: value },
   };
   await expect(run(ctx)).rejects.toMatchObject({ code: "PUBLISH_REJECTED" });
+  expect(createRecord).not.toHaveBeenCalled();
+});
+
+it("rejects a stale checkpoint for a different post on the same profile", async () => {
+  const ctx = context("one", "two");
+  ctx.providerState = {
+    blueskyTarget: { ...targetFor(2), postId: "other" },
+    blueskyReceipts: [ref(1)],
+  };
+  createRecord.mockResolvedValue({ data: ref(2) });
+  await expect(run(ctx)).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+  expect(createRecord).not.toHaveBeenCalled();
+});
+it.each([
+  "content",
+  "connection",
+])("refuses a mismatched Bluesky %s before publishing", async (mismatch) => {
+  const ctx = context("one");
+  if (mismatch === "connection") {
+    ctx.socialProviderId = "other";
+  }
+  ctx.content.socialProviderId = "other";
+  createRecord.mockResolvedValue({ data: ref(1) });
+  await expect(run(ctx)).rejects.toBeDefined();
   expect(createRecord).not.toHaveBeenCalled();
 });

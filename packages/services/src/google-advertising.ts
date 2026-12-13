@@ -29,6 +29,7 @@ export {
 } from "./google-ads-selection";
 export {
   approveGoogleSpend,
+  auditGoogleSpend,
   reviewGoogleSpend,
   revokeGoogleSpend,
 } from "./google-ads-spend";

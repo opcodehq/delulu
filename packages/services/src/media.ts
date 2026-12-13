@@ -206,7 +206,7 @@ export class MediaService extends Context.Service<
           Record<string, unknown>
         >`SELECT id, bucket_key, url, media_type, mime_type,
           size_bytes::text, width, height, duration_seconds, thumbnails, alt_text, status, created_at
-          FROM media WHERE workspace_id = ${workspaceId} AND deleted_at IS NULL ORDER BY created_at DESC
+          FROM media WHERE workspace_id = ${workspaceId} AND deleted_at IS NULL ORDER BY created_at DESC, id COLLATE "C" DESC
           LIMIT ${limit} OFFSET ${offset}`.pipe(Effect.orDie);
         const totals = yield* sql<{
           count: string;

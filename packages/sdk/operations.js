@@ -964,6 +964,19 @@ const catalog = {
       "200": "json"
     }
   },
+  "publicShares.brand": {
+    "method": "GET",
+    "path": "/v1/public/shares/{token}/brand",
+    "pathParams": [
+      "token"
+    ],
+    "queryParams": [],
+    "headerParams": [],
+    "authenticated": false,
+    "successResponses": {
+      "200": "json"
+    }
+  },
   "publicShares.view": {
     "method": "GET",
     "path": "/v1/public/shares/{token}",
@@ -1367,6 +1380,54 @@ const catalog = {
       "limit",
       "offset"
     ],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
+  "workspaceWebhooks.events": {
+    "method": "GET",
+    "path": "/v1/workspaces/{workspaceId}/webhooks/{eventType}/events",
+    "pathParams": [
+      "workspaceId",
+      "eventType"
+    ],
+    "queryParams": [
+      "cursor"
+    ],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
+  "workspaceWebhooks.attempts": {
+    "method": "GET",
+    "path": "/v1/workspaces/{workspaceId}/webhooks/{eventType}/events/{eventId}/attempts",
+    "pathParams": [
+      "workspaceId",
+      "eventType",
+      "eventId"
+    ],
+    "queryParams": [
+      "cursor"
+    ],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
+  "workspaceWebhooks.replay": {
+    "method": "POST",
+    "path": "/v1/workspaces/{workspaceId}/webhooks/{eventType}/events/{eventId}/replay",
+    "pathParams": [
+      "workspaceId",
+      "eventType",
+      "eventId"
+    ],
+    "queryParams": [],
     "headerParams": [],
     "authenticated": true,
     "successResponses": {

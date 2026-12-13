@@ -6,23 +6,36 @@ import { Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import { makeBaseLayer, type makePgLayer } from "../src/base-layer";
 import type { Env } from "../src/env";
-import { advertisingMaintenance } from "../src/maintenance";
+import { integrationMaintenance } from "../src/maintenance";
 export const subjects = {
   owner: `ads_owner_${crypto.randomUUID()}`,
   stranger: `ads_stranger_${crypto.randomUUID()}`,
 };
-const clerk = Layer.succeed(
-  ClerkTokenVerifier,
-  ClerkTokenVerifier.of({
-    verify: (token) =>
-      token === "owner" || token === "stranger"
-        ? Effect.succeed({ sub: subjects[token] })
-        : Effect.fail(new UnauthorizedError({ message: "Invalid session" })),
-  })
-);
-export const advertisingBase = (pg: ReturnType<typeof makePgLayer>) =>
+const testClerk = (identities: typeof subjects) =>
+  Layer.succeed(
+    ClerkTokenVerifier,
+    ClerkTokenVerifier.of({
+      verify: (token) =>
+        token === "owner" || token === "stranger"
+          ? Effect.succeed({ sub: identities[token] })
+          : Effect.fail(new UnauthorizedError({ message: "Invalid session" })),
+    })
+  );
+export const advertisingBase = (
+  pg: ReturnType<typeof makePgLayer>,
+  identities = subjects,
+  overrides: Pick<
+    Env,
+    | "BRAND_REVIEW_HOSTS"
+    | "BRAND_CONNECTION_RETURNS"
+    | "BRAND_DOMAIN_RECHECKS"
+    | "CONNECTION_STATE_SECRET"
+    | "JOBS"
+  > = {}
+) =>
   makeBaseLayer(
     {
+      ...overrides,
       DATABASE_URL:
         process.env.DATABASE_URL ??
         "postgres://delulu:delulu@localhost:5432/delulu",
@@ -34,7 +47,7 @@ export const advertisingBase = (pg: ReturnType<typeof makePgLayer>) =>
         .toString(),
     } as unknown as Env,
     {
-      clerk,
+      clerk: testClerk(identities),
       pg,
       rateLimiter: RateLimiterService.inMemoryLayer({ sessionPerMinute: 200 }),
     }
@@ -91,16 +104,24 @@ export const cleanupEvidence = Effect.fnUntraced(function* (
     sql<{
       lastCompletedAt: Date;
     }>`SELECT last_completed_at FROM maintenance_schedules WHERE job_key=${key}`;
-  yield* advertisingMaintenance({});
+  yield* integrationMaintenance({});
   const disabled = yield* read();
   const options =
     provider === "meta"
       ? { META_ADS_CLEANUP: "true" }
       : { GOOGLE_ADS_CLEANUP: "true" };
-  yield* advertisingMaintenance(options);
+  yield* integrationMaintenance(options);
   const first = yield* read();
   const [lease] = yield* schedule();
-  yield* advertisingMaintenance(options);
+  yield* integrationMaintenance(options);
   const [again] = yield* schedule();
   return { disabled, first, lease, again };
 });
+
+export function signal() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}

@@ -11,6 +11,20 @@ import {
   type GoogleBusinessSettings,
   googleBusinessSettingsSchema,
 } from "./google-business";
+import type { LinkCard } from "./link-card";
+import {
+  type LinkedInAudience,
+  type LinkedInMention,
+  type LinkedInPoll,
+  linkedInAudiences,
+  linkedInCardIssue,
+  linkedInContentIssue,
+  linkedInMentionIssue,
+  linkedInMentionUrn,
+  linkedInPollDurations,
+  linkedInPollIssue,
+  linkedInPostUrn,
+} from "./linkedin";
 import { pinterestSettingsSchema } from "./pinterest";
 import {
   threadsPreviewIssue,
@@ -23,6 +37,33 @@ import { youtubeCategoryIdPattern, youtubeRegionPattern } from "./youtube";
 
 export type { GoogleBusinessSettings } from "./google-business";
 export type { TwitterSettings } from "./twitter";
+
+export const linkedInMentionsSchema = z
+  .array(
+    z.strictObject({
+      start: z.number().int().nonnegative(),
+      name: z.string().min(1),
+      urn: z.string().regex(linkedInMentionUrn),
+    })
+  )
+  .min(1)
+  .readonly()
+  .refine((items) => !linkedInMentionIssue(items));
+export const linkedInPollSchema = z
+  .strictObject({
+    question: z.string(),
+    options: z.array(z.string()).readonly(),
+    duration: z.enum(linkedInPollDurations),
+  })
+  .refine((poll) => !linkedInPollIssue(poll));
+const linkCardSchema = z.object({
+  uri: z.string(),
+  title: z.string(),
+  description: z.string().optional(),
+});
+export const linkedInCardSchema = linkCardSchema.refine(
+  (card) => !linkedInCardIssue(card)
+);
 
 export const videoTypes = ["MP4", "MOV", "MKV", "WEBM"];
 export const allowedImageTypes = ["JPEG", "GIF", "PNG", "HEIC", "WEBP"];
@@ -261,7 +302,7 @@ export type TiktokPrivacyLevels =
   (typeof tikTokPrivacyLevels)[keyof typeof tikTokPrivacyLevels];
 
 // Extract values as readonly tuple for Zod enum
-const tikTokPrivacyValues = [
+export const tikTokPrivacyValues = [
   tikTokPrivacyLevels.SELF_ONLY,
   tikTokPrivacyLevels.MUTUAL_FOLLOW_FRIENDS,
   tikTokPrivacyLevels.PUBLIC_TO_EVERYONE,
@@ -279,7 +320,7 @@ export type PromotionContentType =
   (typeof promotionContentTypes)[keyof typeof promotionContentTypes];
 
 // Extract values as readonly tuple for Zod enum
-const promotionContentValues = [
+export const promotionContentValues = [
   promotionContentTypes.NONE,
   promotionContentTypes.SELF,
   promotionContentTypes.PAID,
@@ -290,9 +331,9 @@ const promotionContentValues = [
 export const tikTokSettingsSchema = z
   .object({
     privacy: z.enum(tikTokPrivacyValues),
-    allowComments: z.boolean().default(true),
-    allowDuet: z.boolean().default(true),
-    allowStitch: z.boolean().default(true),
+    allowComments: z.boolean().default(false),
+    allowDuet: z.boolean().default(false),
+    allowStitch: z.boolean().default(false),
     promotionContent: z.enum(promotionContentValues).default("NONE"),
     /** Label the post as AI-generated content (`is_aigc`). */
     isAigc: z.boolean().optional(),
@@ -358,6 +399,7 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
       madeForKids: z.boolean(),
       ageRestriction: z.boolean().optional(),
       containsSyntheticMedia: z.boolean().optional(),
+      hasPaidProductPlacement: z.boolean().optional(),
       category: z
         .object({
           id: z.string().regex(youtubeCategoryIdPattern),
@@ -388,9 +430,16 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
   z.object({
     socialProviderId: z.string(),
     type: z.literal(SocialTypes.LINKEDIN),
-    settings: z.object({
-      visibility: z.enum(["PUBLIC", "CONNECTIONS"]),
-    }),
+    settings: z
+      .object({
+        visibility: z.enum(linkedInAudiences),
+        disableResharing: z.boolean().optional(),
+        card: linkedInCardSchema.optional(),
+        poll: linkedInPollSchema.optional(),
+        mentions: linkedInMentionsSchema.optional(),
+        reshareOf: z.string().regex(linkedInPostUrn).optional(),
+      })
+      .refine((values) => !linkedInContentIssue(values)),
   }),
   z.object({
     socialProviderId: z.string(),
@@ -424,14 +473,7 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
     type: z.literal(SocialTypes.BLUESKY),
     settings: z.object({
       replyDisabled: z.boolean().optional(),
-      card: z
-        .object({
-          uri: z.string(),
-          title: z.string(),
-          description: z.string().optional(),
-        })
-        .refine((card) => !blueskyCardIssue(card))
-        .optional(),
+      card: linkCardSchema.refine((card) => !blueskyCardIssue(card)).optional(),
       reference: blueskyReference.optional(),
       languages: z
         .array(z.string())
@@ -463,6 +505,7 @@ export interface YouTubeSettings {
   madeForKids: boolean;
   ageRestriction?: boolean;
   containsSyntheticMedia?: boolean;
+  hasPaidProductPlacement?: boolean;
   category?: { id: string; regionCode: string };
 }
 
@@ -473,7 +516,12 @@ export interface FacebookSettings {
 }
 
 export interface LinkedInSettings {
-  visibility: "PUBLIC" | "CONNECTIONS";
+  visibility: LinkedInAudience;
+  disableResharing?: boolean;
+  card?: LinkCard;
+  poll?: LinkedInPoll;
+  mentions?: readonly LinkedInMention[];
+  reshareOf?: string;
 }
 
 export interface ThreadsSettings {

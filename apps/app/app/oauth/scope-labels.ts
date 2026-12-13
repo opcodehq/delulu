@@ -13,6 +13,9 @@ export const SCOPE_LABELS: Record<string, string> = {
   "reviews:write": "Approve or reject posts",
   "members:read": "View workspace members",
   "members:write": "Manage workspace members",
+  "webhooks:read": "View webhook events and delivery attempts",
+  "webhooks:write":
+    "Replay failed webhook deliveries to their original endpoints",
   "apikeys:write": "Create and revoke API keys",
 };
 

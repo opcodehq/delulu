@@ -70,14 +70,81 @@ const campaignReadback = Schema.Struct({
   special_ad_categories: Schema.Array(Schema.String),
   special_ad_category_country: Schema.optional(Schema.Array(Schema.String)),
 });
-const creativePage = Schema.Struct({
+const optionalText = Schema.optional(Schema.NullOr(Schema.String));
+const deliverySettings = {
+  id: digits,
+  name: optionalText,
+  status: Schema.NonEmptyString,
+  effective_status: Schema.NonEmptyString,
+  daily_budget: Schema.optional(Schema.NullOr(AdvertisingCount)),
+  lifetime_budget: Schema.optional(Schema.NullOr(AdvertisingCount)),
+};
+const campaignPage = Schema.Struct({
   data: Schema.Array(
     Schema.Struct({
       account_id: digits,
+      ...deliverySettings,
+      objective: optionalText,
+      buying_type: optionalText,
+      bid_strategy: optionalText,
+    })
+  ).check(Schema.isMaxLength(25)),
+  paging,
+});
+const adSetPage = Schema.Struct({
+  data: Schema.Array(
+    Schema.Struct({
+      account_id: digits,
+      campaign_id: digits,
+      ...deliverySettings,
+      optimization_goal: optionalText,
+      billing_event: optionalText,
+      targeting: Schema.optional(
+        Schema.NullOr(
+          Schema.Struct({
+            geo_locations: Schema.optional(
+              Schema.Struct({
+                countries: Schema.optional(
+                  Schema.Array(
+                    Schema.String.check(Schema.isPattern(/^[A-Z]{2}$/))
+                  )
+                ),
+              })
+            ),
+            publisher_platforms: Schema.optional(
+              Schema.Array(Schema.NonEmptyString)
+            ),
+          })
+        )
+      ),
+    })
+  ).check(Schema.isMaxLength(25)),
+  paging,
+});
+const creativeFields = "account_id,id,name,status,object_type";
+const creative = Schema.Struct({
+  account_id: digits,
+  id: digits,
+  name: optionalText,
+  status: optionalText,
+  object_type: optionalText,
+});
+export type MetaCreative = typeof creative.Type;
+const creativePage = Schema.Struct({
+  data: Schema.Array(creative).check(Schema.isMaxLength(25)),
+  paging,
+});
+const adPage = Schema.Struct({
+  data: Schema.Array(
+    Schema.Struct({
+      account_id: digits,
+      campaign_id: digits,
+      adset_id: digits,
       id: digits,
-      name: Schema.optional(Schema.NullOr(Schema.String)),
-      status: Schema.optional(Schema.NullOr(Schema.String)),
-      object_type: Schema.optional(Schema.NullOr(Schema.String)),
+      name: optionalText,
+      status: Schema.NonEmptyString,
+      effective_status: Schema.NonEmptyString,
+      creative: Schema.optional(Schema.NullOr(creative)),
     })
   ).check(Schema.isMaxLength(25)),
   paging,
@@ -277,6 +344,21 @@ export const metaAccounts = Effect.fnUntraced(function* (
       schema
     );
   };
+  const inventory = <S extends Schema.Decoder<unknown, never>>(
+    edge: "campaigns" | "ads" | "adsets" | "adcreatives",
+    fields: string,
+    schema: S
+  ) =>
+    Effect.fnUntraced(function* (accountId: string, after?: string) {
+      if (!Schema.is(MetaAccountId)(accountId)) {
+        return yield* metaError("invalid");
+      }
+      return yield* read(
+        accountId + "/" + edge,
+        { fields, limit: "25", ...(after ? { after } : {}) },
+        schema
+      );
+    });
   const submit = Effect.fnUntraced(function* (
     draft: typeof MetaCampaignDraft.Type,
     validate: boolean
@@ -375,20 +457,24 @@ export const metaAccounts = Effect.fnUntraced(function* (
       }
       return { accounts, next };
     }),
-    creatives: Effect.fnUntraced(function* (accountId: string, after?: string) {
-      if (!Schema.is(MetaAccountId)(accountId)) {
-        return yield* metaError("invalid");
-      }
-      return yield* read(
-        accountId + "/adcreatives",
-        {
-          fields: "account_id,id,name,status,object_type",
-          limit: "25",
-          ...(after ? { after } : {}),
-        },
-        creativePage
-      );
-    }),
+    campaigns: inventory(
+      "campaigns",
+      "account_id,id,name,status,effective_status,daily_budget,lifetime_budget,objective,buying_type,bid_strategy",
+      campaignPage
+    ),
+    adSets: inventory(
+      "adsets",
+      "account_id,campaign_id,id,name,status,effective_status,daily_budget,lifetime_budget,optimization_goal,billing_event,targeting",
+      adSetPage
+    ),
+    creatives: inventory("adcreatives", creativeFields, creativePage),
+    ads: inventory(
+      "ads",
+      "account_id,campaign_id,adset_id,id,name,status,effective_status,creative{" +
+        creativeFields +
+        "}",
+      adPage
+    ),
     insights: Effect.fnUntraced(function* (
       query: typeof MetaReportRequest.Type,
       after?: string

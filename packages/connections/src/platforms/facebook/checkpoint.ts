@@ -1,37 +1,47 @@
+import { z } from "zod";
 import { POLL_MAX_ATTEMPTS } from "./constants";
 
-const digits = /^[1-9][0-9]*$/;
-function pageCheckpoint(state: Record<string, unknown>, mediaId: unknown) {
-  const { facebookPageId: pageId, facebookPolls: polls } = state;
-  if (
-    typeof pageId === "string" &&
-    pageId.trim() &&
-    typeof mediaId === "string" &&
-    digits.test(mediaId) &&
-    typeof polls === "number" &&
-    Number.isInteger(polls) &&
-    polls >= 0 &&
-    polls < POLL_MAX_ATTEMPTS
-  ) {
-    return { pageId, mediaId, polls };
-  }
+export const facebookMediaId = /^[1-9][0-9]*$/;
+const postId = /^(?:[a-zA-Z0-9]+_)?[1-9][0-9]*$/;
+export function pagePostId(pageId: string, value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    postId.test(value) &&
+    (!value.includes("_") || value.startsWith(pageId + "_"))
+  );
 }
+const poll = {
+  facebookPageId: z.string().regex(/^\S+$/),
+  facebookPolls: z.number().int().min(0).lt(POLL_MAX_ATTEMPTS),
+};
+const reel = z.strictObject({
+  ...poll,
+  facebookReelId: z.string().regex(facebookMediaId),
+});
+const story = z.strictObject({
+  ...poll,
+  facebookStoryMediaId: z.string().regex(facebookMediaId),
+  facebookStoryType: z.enum(["photo", "video"]),
+});
+
 export function reelCheckpoint(state: Record<string, unknown>) {
-  if ("facebookStoryMediaId" in state || "facebookStoryType" in state) {
-    return;
-  }
-  const saved = pageCheckpoint(state, state.facebookReelId);
+  const saved = reel.safeParse(state).data;
   if (saved) {
-    return { pageId: saved.pageId, videoId: saved.mediaId, polls: saved.polls };
+    return {
+      pageId: saved.facebookPageId,
+      videoId: saved.facebookReelId,
+      polls: saved.facebookPolls,
+    };
   }
 }
 export function storyCheckpoint(state: Record<string, unknown>) {
-  const kind = state.facebookStoryType;
-  if ("facebookReelId" in state || !(kind === "photo" || kind === "video")) {
-    return;
-  }
-  const saved = pageCheckpoint(state, state.facebookStoryMediaId);
+  const saved = story.safeParse(state).data;
   if (saved) {
-    return { ...saved, kind };
+    return {
+      pageId: saved.facebookPageId,
+      mediaId: saved.facebookStoryMediaId,
+      kind: saved.facebookStoryType,
+      polls: saved.facebookPolls,
+    };
   }
 }

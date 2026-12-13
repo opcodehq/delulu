@@ -1,9 +1,10 @@
+import { spawnSync } from "node:child_process";
 import { NodeServices } from "@effect/platform-node";
 import { PgClient, PgMigrator } from "@effect/sql-pg";
 import { Effect, Layer, Redacted } from "effect";
 import { type Migrator, SqlClient } from "effect/sql";
 import { expect, it } from "vitest";
-import { runMigrations } from "../../src/migrations";
+import { runMigrations, sqlMigrationLoader } from "../../src/migrations";
 import { makePostgresTypes } from "../../src/postgres-types";
 
 const baseUrl =
@@ -343,4 +344,87 @@ it("rejects a missing known step below the journal head before running later SQL
         ).toEqual([{ skipped: null, later: null }]);
       })
     );
+  }));
+
+it("reports missing or divergent journals without creating or changing history", async () =>
+  isolatedDatabase(async (url) => {
+    const status = () => {
+      const processResult = spawnSync(
+        process.execPath,
+        ["--import", "tsx", "src/migrate.ts", "status"],
+        {
+          cwd: new URL("../../", import.meta.url),
+          env: { ...process.env, DATABASE_URL: url },
+          encoding: "utf8",
+          timeout: 8000,
+        }
+      );
+      if (processResult.error) {
+        throw processResult.error;
+      }
+      return {
+        code: processResult.status,
+        output: processResult.stdout + processResult.stderr,
+      };
+    };
+    const absent = status();
+    expect(absent.output).toContain("No visible migration journal");
+    expect(absent.code).toBe(1);
+    await withDatabase(
+      url,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        expect(
+          yield* sql`SELECT to_regclass('effect_sql_migrations') AS journal`
+        ).toEqual([{ journal: null }]);
+        yield* sql`CREATE TABLE effect_sql_migrations (migration_id integer PRIMARY KEY,name text NOT NULL,created_at timestamptz DEFAULT now())`;
+        yield* sql`INSERT INTO effect_sql_migrations VALUES (1,'initial_schema')`;
+      })
+    );
+    const prefix = status();
+    expect(prefix.output).toContain("Pending 0002 auth");
+    expect(prefix.code).toBe(0);
+    await withDatabase(
+      url,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO effect_sql_migrations VALUES (3,'other_history'),(9999,'later_release')`;
+      })
+    );
+    const divergent = status();
+    expect(divergent.output).toContain("Missing migration 2");
+    expect(divergent.output).toContain("other_history");
+    expect(divergent.output).toContain("domain_services");
+    expect(divergent.output).toContain("Unknown 9999 later_release");
+    expect(divergent.code).toBe(1);
+    const rows = await withDatabase(
+      url,
+      Effect.flatMap(
+        SqlClient.SqlClient,
+        (sql) =>
+          sql`SELECT migration_id,name FROM effect_sql_migrations ORDER BY migration_id`
+      )
+    );
+    expect(rows).toEqual([
+      { migration_id: 1, name: "initial_schema" },
+      { migration_id: 3, name: "other_history" },
+      { migration_id: 9999, name: "later_release" },
+    ]);
+    await withDatabase(
+      url,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const migrations = yield* sqlMigrationLoader;
+        yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id=3`;
+        for (const [id, name] of migrations) {
+          if (id !== 1) {
+            yield* sql`INSERT INTO effect_sql_migrations (migration_id,name) VALUES (${id},${name})`;
+          }
+        }
+      })
+    );
+    const newer = status();
+    expect(newer.output).toContain("Unknown 9999 later_release");
+    expect(newer.output).not.toContain("Missing migration");
+    expect(newer.code).toBe(1);
   }));

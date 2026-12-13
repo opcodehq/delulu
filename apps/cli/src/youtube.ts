@@ -10,6 +10,12 @@ export const withVideoOptions = (command: Command) =>
     )
     .addOption(
       new Option(
+        "--youtube-paid-placement <choice>",
+        "Declare paid product placement or clear the declaration with default"
+      ).choices(["true", "false", "default"])
+    )
+    .addOption(
+      new Option(
         "--youtube-made-for-kids <boolean>",
         "Set the YouTube audience declaration"
       ).choices(["true", "false"])
@@ -23,15 +29,22 @@ export const withVideoOptions = (command: Command) =>
 
 export function youtubeOptions(command: {
   youtubeCategory?: string;
+  youtubePaidPlacement?: string;
   youtubeMadeForKids?: string;
   youtubeSyntheticMedia?: string;
 }): YouTubePostOptions | undefined {
   const {
     youtubeCategory: category,
+    youtubePaidPlacement: placement,
     youtubeMadeForKids: kids,
     youtubeSyntheticMedia: synthetic,
   } = command;
-  if (category === undefined && kids === undefined && synthetic === undefined) {
+  if (
+    category === undefined &&
+    kids === undefined &&
+    synthetic === undefined &&
+    placement === undefined
+  ) {
     return;
   }
   const [regionCode, id, ...extra] = category?.split(":") ?? [];
@@ -47,6 +60,12 @@ export function youtubeOptions(command: {
     });
   }
   return {
+    ...(placement === undefined
+      ? {}
+      : {
+          hasPaidProductPlacement:
+            placement === "default" ? null : placement === "true",
+        }),
     ...(kids === undefined ? {} : { madeForKids: kids === "true" }),
     ...(synthetic === undefined
       ? {}

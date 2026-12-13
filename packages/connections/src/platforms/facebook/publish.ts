@@ -16,13 +16,14 @@ import {
   PublishContinuation,
   profileNotFound,
 } from "../../errors";
+import { recordPublication } from "../../post-receipt";
 import { ConnectionStore } from "../../services/connection-store";
 import type {
   PlatformPublisher,
   PostResult,
   PublishContext,
 } from "../../types";
-import { reelCheckpoint } from "./checkpoint";
+import { pagePostId, reelCheckpoint } from "./checkpoint";
 import { POLL_INTERVAL_MS, POLL_MAX_ATTEMPTS, PROVIDER } from "./constants";
 import { facebookPermalink } from "./permalink";
 import { facebookRules } from "./rules";
@@ -62,7 +63,14 @@ const getProfile = (
     const store = yield* ConnectionStore;
     const profile =
       yield* store.getSocialProviderWithDecryptedTokens(socialProviderId);
-    if (!(profile?.accessToken && profile.profileId)) {
+    if (
+      !(
+        profile?.accessToken &&
+        profile.profileId &&
+        profile._id === socialProviderId &&
+        profile.socialType === "FACEBOOK"
+      )
+    ) {
       return yield* Effect.fail(profileNotFound(PROVIDER));
     }
     return {
@@ -110,7 +118,7 @@ const publishReel = (
 const checkVideoStatus = (
   videoId: string,
   profile: FacebookProfile
-): Effect.Effect<FacebookVideoStatus, ConnectionError> =>
+): Effect.Effect<FacebookVideoStatus | undefined, ConnectionError> =>
   Effect.tryPromise({
     try: () =>
       axios
@@ -120,7 +128,11 @@ const checkVideoStatus = (
             fields: "status,id,title,description,updated_time",
           },
         })
-        .then((r) => r.data.status as FacebookVideoStatus),
+        .then((r) =>
+          r.data?.id === videoId
+            ? (r.data.status as FacebookVideoStatus)
+            : undefined
+        ),
     catch: (e) => fromUnknownHttp(PROVIDER, e),
   });
 
@@ -259,7 +271,6 @@ const processReelMedia = (
 
 // ── Feed post ────────────────────────────────────────────────────────────────
 
-const feedId = /^(?:[a-zA-Z0-9]+_)?[1-9][0-9]*$/;
 const createFeedPost = (
   profile: FacebookProfile,
   message: string,
@@ -314,9 +325,17 @@ const publishContent = (
   Effect.gen(function* () {
     const { content } = ctx;
     const firstContent = content.content[0];
-    if (!firstContent) {
+    if (
+      content.socialProviderId !== profile.id ||
+      (content.providerSettings &&
+        (content.providerSettings.type !== "FACEBOOK" ||
+          content.providerSettings.socialProviderId !== profile.id))
+    ) {
+      return yield* profileNotFound(PROVIDER);
+    }
+    if (!firstContent || content.content.length !== 1) {
       return yield* Effect.fail(
-        invalidMedia(PROVIDER, "No content to publish")
+        invalidMedia(PROVIDER, "Expected one Facebook post")
       );
     }
 
@@ -378,10 +397,16 @@ const publishContent = (
         ctx
       );
       return {
-        platformPostId: videoId,
+        ...(yield* recordPublication(ctx, {
+          platform: "FACEBOOK",
+          kind: "reel",
+          postId: content.postId,
+          profileId: profile.profileId,
+          connectionId: profile.id,
+          remoteId: videoId,
+        })),
         postId: content.postId,
         platformId: profile.id,
-        platformPostUrl: `https://www.facebook.com/${profile.profileId}/videos/${videoId}`,
         postedAt: new Date(),
       } satisfies PostResult;
     }
@@ -397,25 +422,32 @@ const publishContent = (
       mediaIds,
       destinationLink
     );
-    if (
-      typeof postResponse?.id !== "string" ||
-      !feedId.test(postResponse.id) ||
-      (postResponse.id.includes("_") &&
-        !postResponse.id.startsWith(profile.profileId + "_"))
-    ) {
-      return yield* Effect.fail(ambiguousPublish(PROVIDER));
+    if (!pagePostId(profile.profileId, postResponse?.id)) {
+      return yield* ambiguousPublish(PROVIDER);
     }
-    const postDetails = yield* getPostDetails(postResponse.id, profile).pipe(
-      Effect.option
+    const link = getPostDetails(postResponse.id, profile).pipe(
+      Effect.map((details) =>
+        details?.id === postResponse.id
+          ? (facebookPermalink(details.permalink_url, "post") ?? "")
+          : ""
+      ),
+      Effect.orElseSucceed(() => "")
     );
     return {
-      platformPostId: postResponse.id,
+      ...(yield* recordPublication(
+        ctx,
+        {
+          platform: "FACEBOOK",
+          kind: "feed",
+          postId: content.postId,
+          profileId: profile.profileId,
+          connectionId: profile.id,
+          remoteId: postResponse.id,
+        },
+        link
+      )),
       postId: content.postId,
       platformId: profile.id,
-      platformPostUrl:
-        postDetails._tag === "Some" && postDetails.value?.id === postResponse.id
-          ? (facebookPermalink(postDetails.value.permalink_url, "post") ?? "")
-          : "",
       postedAt: new Date(),
     } satisfies PostResult;
   });

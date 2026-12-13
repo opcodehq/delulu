@@ -242,7 +242,8 @@ const upload = (
   token: string,
   item: ChannelMedia,
   index: number,
-  issued: Set<string>
+  issued: Set<string>,
+  beforeWrite: Send["beforeWrite"]
 ) =>
   Effect.gen(function* () {
     const file = yield* Effect.tryPromise({
@@ -267,6 +268,7 @@ const upload = (
       return yield* unavailable();
     }
     issued.add(id);
+    yield* beforeWrite;
     const response = yield* Effect.tryPromise({
       try: () =>
         fetch(url, {
@@ -317,11 +319,12 @@ const write = (input: Send, editId?: string) =>
       const issued = new Set<string>();
       const files = yield* Effect.forEach(
         message.media,
-        (m, i) => upload(token, m, i, issued),
+        (m, i) => upload(token, m, i, issued, input.beforeWrite),
         { concurrency: 1 }
       );
       // Private uploads may outlast membership. Check again at the share boundary.
       yield* verifySlackChannel(token, channel);
+      yield* input.beforeWrite;
       const result = yield* request(token, "files.completeUploadExternal", {
         channel_id: channel,
         files: JSON.stringify(files),
@@ -340,6 +343,7 @@ const write = (input: Send, editId?: string) =>
       .replaceAll("&", "&amp;")
       .replaceAll("<", "&lt;")
       .replaceAll(">", "&gt;");
+    yield* input.beforeWrite;
     const result = yield* request(
       token,
       editId ? "chat.update" : "chat.postMessage",

@@ -32,11 +32,12 @@ import { formatChannelText } from "@delulu/core/domain/channel-message-format";
 import { ChannelMessageContent } from "@delulu/core/domain/content";
 import { Context, DateTime, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
-import type {
-  ChannelDeliveryAdapter,
-  ChannelDestinationTarget,
-  ChannelMedia,
-  PreparedChannelMessage,
+import {
+  type ChannelDeliveryAdapter,
+  ChannelDeliveryError,
+  type ChannelDestinationTarget,
+  type ChannelMedia,
+  type PreparedChannelMessage,
 } from "./channel-delivery";
 import { discordAdapter, verifyDiscordWebhook } from "./channel-discord";
 import {
@@ -52,6 +53,7 @@ import {
   telegramMessageUrl,
   verifyTelegramBot,
   verifyTelegramDestination,
+  verifyTelegramSend,
 } from "./channel-telegram";
 import { EntitlementPolicy } from "./entitlements";
 import { JobService } from "./jobs";
@@ -124,6 +126,7 @@ interface DestinationRow {
   verifiedAt: Date;
 }
 type EligibleDestination = DestinationRow & {
+  accountId: string;
   encryptedCredentials: string;
   cipherVersion: "v1";
 };
@@ -532,7 +535,7 @@ export class ChannelMessageService extends Context.Service<
         workspaceId: string,
         ids: readonly string[]
       ) =>
-        sql<EligibleDestination>`SELECT d.id, d.connection_id, c.provider, d.kind, d.remote_chat_id, d.remote_thread_id, d.title, d.can_edit, d.verified_at, c.encrypted_credentials, c.cipher_version FROM channel_destinations d JOIN channel_connections c ON c.id = d.connection_id WHERE d.workspace_id = ${workspaceId} AND d.id IN ${sql.in(ids)} AND d.disconnected_at IS NULL AND c.disconnected_at IS NULL`.pipe(
+        sql<EligibleDestination>`SELECT d.id, d.connection_id, c.provider, d.kind, d.remote_chat_id, d.remote_thread_id, d.title, d.can_edit, d.verified_at, c.account_id, c.encrypted_credentials, c.cipher_version FROM channel_destinations d JOIN channel_connections c ON c.id = d.connection_id WHERE d.workspace_id = ${workspaceId} AND d.id IN ${sql.in(ids)} AND d.disconnected_at IS NULL AND c.disconnected_at IS NULL`.pipe(
           Effect.orDie
         );
 
@@ -1558,19 +1561,20 @@ export class ChannelMessageService extends Context.Service<
             Effect.orDie,
             Effect.asVoid
           );
+        const checkPublisher = authorize(
+          {
+            // A manual retry is authorized by the operator who requeued it.
+            userId: claim.resolvedByUserId ?? claim.createdByUserId,
+            credential: "session",
+            scopes: "full",
+          },
+          workspaceId,
+          "posts:write",
+          true
+        );
         const prepared = yield* Effect.gen(function* () {
           yield* requireEnabled();
-          yield* authorize(
-            {
-              // A manual retry is authorized by the operator who requeued it.
-              userId: claim.resolvedByUserId ?? claim.createdByUserId,
-              credential: "session",
-              scopes: "full",
-            },
-            workspaceId,
-            "posts:write",
-            true
-          );
+          yield* checkPublisher;
           const destination = (yield* eligibleDestinations(workspaceId, [
             claim.destinationId,
           ]))[0];
@@ -1633,9 +1637,42 @@ export class ChannelMessageService extends Context.Service<
         }
         const { destination, message, adapter, replyToRemoteId, credentials } =
           prepared.success;
+        const beforeWrite = Effect.gen(function* () {
+          yield* checkPublisher.pipe(
+            Effect.mapError(
+              () =>
+                new ChannelDeliveryError({
+                  outcome: "rejected",
+                  message:
+                    "Publisher access changed before publishing. No write was made.",
+                })
+            )
+          );
+          // Provider checks and file downloads may outlive a disconnect or manual retry.
+          // Recheck the grant and attempt without holding locks across HTTP.
+          const active =
+            yield* sql`SELECT 1 FROM channel_message_deliveries delivery
+            JOIN channel_destinations d ON d.id=delivery.destination_id AND d.workspace_id=delivery.workspace_id
+            JOIN channel_connections c ON c.id=d.connection_id AND c.workspace_id=d.workspace_id
+            WHERE delivery.id=${deliveryId} AND delivery.workspace_id=${workspaceId}
+              AND delivery.attempts=${claim.attempts} AND delivery.status='running'
+              AND d.id=${destination.id} AND d.disconnected_at IS NULL
+              AND c.id=${destination.connectionId} AND c.disconnected_at IS NULL
+              AND c.encrypted_credentials=${destination.encryptedCredentials}`.pipe(
+              Effect.orDie
+            );
+          if (!active.length) {
+            return yield* new ChannelDeliveryError({
+              outcome: "rejected",
+              message:
+                "Delivery or channel authorization changed before publishing. No write was made.",
+            });
+          }
+        });
         if (claim.operation === "edit") {
           const result = yield* adapter
             .edit({
+              beforeWrite,
               credentials,
               destination,
               message,
@@ -1651,15 +1688,24 @@ export class ChannelMessageService extends Context.Service<
               );
           return null;
         }
-        const result = yield* adapter
-          .send({
+        const result = yield* Effect.gen(function* () {
+          if (destination.provider === "telegram") {
+            yield* verifyTelegramSend(
+              telegramApi,
+              credentials,
+              destination,
+              message.media
+            );
+          }
+          return yield* adapter.send({
+            beforeWrite,
             credentials,
             destination,
             message,
             options: claim.options,
             replyToRemoteId,
-          })
-          .pipe(Effect.result);
+          });
+        }).pipe(Effect.result);
         if (result._tag === "Success") {
           yield* sql`UPDATE channel_message_deliveries SET status = 'succeeded', remote_message_ids = ${[...result.success.remoteMessageIds]}::text[], remote_url = ${result.success.remoteUrl}, error = NULL, updated_at = now() WHERE ${owned} AND status IN ('running','unknown')`.pipe(
             Effect.orDie

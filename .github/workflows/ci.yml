@@ -66,8 +66,6 @@ jobs:
       - run: pnpm test
       - name: Check browser connection bundle boundary
         run: pnpm exec tsx --test scripts/check-browser-connections.test.ts
-      - name: Verify the public SDK package outside the workspace
-        run: pnpm --filter @delulu/sdk test:package
 
   browser:
     needs: setup
@@ -113,6 +111,8 @@ jobs:
       - run: pnpm pg:migrate
       - run: pnpm --filter=@delulu/db test:integration
       - run: pnpm --filter=@delulu/services test:integration
+      - name: Verify the installed JavaScript SDK and reviewed scheduling
+        run: pnpm --filter @delulu/sdk test:package --api
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

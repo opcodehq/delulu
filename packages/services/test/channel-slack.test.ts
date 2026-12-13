@@ -1,6 +1,7 @@
 import { parseChannelMarkdown } from "@delulu/core/domain/channel-message-format";
 import { Effect } from "effect";
 import { afterEach, expect, it, vi } from "vitest";
+import { ChannelDeliveryError } from "../src/channel-delivery";
 import {
   slackAdapter,
   verifySlackBot,
@@ -22,6 +23,7 @@ const info = (member = true) =>
     },
   });
 const input = {
+  beforeWrite: Effect.void,
   credentials,
   destination: {
     kind: "channel" as const,
@@ -147,6 +149,8 @@ it.each([
 it.each([
   "revoked membership",
   "duplicate file ID",
+  "disconnect before upload",
+  "disconnect before share",
 ])("never shares an upload after %s", async (reason) => {
   const file = {
     id: "image",
@@ -181,7 +185,26 @@ it.each([
     reason === "duplicate file ID" ? [file, { ...file, id: "other" }] : [file];
   await expect(
     Effect.runPromise(
-      slackAdapter.send({ ...input, message: { ...input.message, media } })
+      slackAdapter.send({
+        ...input,
+        beforeWrite: Effect.suspend(() => {
+          const revoked =
+            (reason === "disconnect before upload" &&
+              fetcher.mock.calls.some(([url]) =>
+                url.endsWith("files.getUploadURLExternal")
+              )) ||
+            (reason === "disconnect before share" && reads === 2);
+          return revoked
+            ? Effect.fail(
+                new ChannelDeliveryError({
+                  outcome: "rejected",
+                  message: "Disconnected",
+                })
+              )
+            : Effect.void;
+        }),
+        message: { ...input.message, media },
+      })
     )
   ).rejects.toMatchObject({ outcome: "rejected" });
   expect(
@@ -190,6 +213,26 @@ it.each([
     )
   ).toBe(false);
   expect(fetcher.mock.calls.filter(([url]) => url === uploadUrl)).toHaveLength(
-    1
+    reason === "disconnect before upload" ? 0 : 1
   );
+});
+
+it("rechecks local authorization after membership lookup for Slack edits", async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(info());
+  vi.stubGlobal("fetch", fetcher);
+  const error = new ChannelDeliveryError({
+    outcome: "rejected",
+    message: "Disconnected",
+  });
+  const result = await Effect.runPromise(
+    slackAdapter
+      .edit({
+        ...input,
+        remoteMessageIds: [ts],
+        beforeWrite: Effect.fail(error),
+      })
+      .pipe(Effect.flip)
+  );
+  expect(result).toBe(error);
+  expect(fetcher).toHaveBeenCalledTimes(1);
 });

@@ -1,6 +1,6 @@
 # YouTube publishing from the CLI and MCP
 
-Use a connected YouTube channel and a completed workspace video. These examples create a private draft. Replace the example IDs with your own. Set the audience and synthetic media declarations to match the video.
+Use a connected YouTube channel and a completed workspace video. These examples create a private draft. Replace the example IDs with your own. Set the audience, synthetic media and paid product placement declarations to match the video. These examples assume paid product placement. Use `false` to declare none. To clear the declaration before upload, use `--youtube-paid-placement default` or pass `null` for `youtube.hasPaidProductPlacement` on MCP edits.
 
 ## CLI
 
@@ -10,7 +10,7 @@ delulu youtube-categories connection_aaaaaaaaaaaa US
 delulu post "A day at the beach" --draft --to connection_aaaaaaaaaaaa \
   --media media_aaaaaaaaaaaa --privacy PRIVATE \
   --youtube-category US:27 --youtube-made-for-kids false \
-  --youtube-synthetic-media false
+  --youtube-synthetic-media false --youtube-paid-placement true
 ```
 
 Choose an ID from the returned categories. The country selects the list to browse. It has no effect on viewer location or visibility. Omitting the category on creation uses the YouTube default. The publisher checks the category again before starting a new upload.
@@ -46,6 +46,7 @@ Pass these arguments to `create_post` with the appropriate account, media and po
     "privacy": "PRIVATE",
     "madeForKids": false,
     "containsSyntheticMedia": false,
+    "hasPaidProductPlacement": true,
     "category": {"regionCode": "US", "id": "27"}
   }
 }

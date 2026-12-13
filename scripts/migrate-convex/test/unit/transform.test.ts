@@ -7,7 +7,14 @@ import {
   type TransformResult,
 } from "../../src/transform/pipeline";
 import { buildSnapshotZip } from "../fixtures/builder";
-import { legacyTables, T } from "../fixtures/legacy-data";
+import {
+  channelSettingsSnapshot,
+  legacyTables,
+  linkedInSnapshot,
+  T,
+  tikTokSnapshot,
+  titledPostSnapshot,
+} from "../fixtures/legacy-data";
 
 const PUBLISH_JOB_KEY = /^publish-target:post_target_/;
 const POST_ID = /^post_/;
@@ -158,6 +165,34 @@ describe("runTransform (golden fixture)", () => {
   });
 });
 
+describe("LinkedIn migration audiences", () => {
+  const migrate = async (visibility?: string) => {
+    const tables = linkedInSnapshot(visibility);
+    return runTransform(
+      await parseSnapshotBuffer(Buffer.from(buildSnapshotZip(tables)))
+    );
+  };
+  it.each([
+    "CONNECTIONS",
+    "LOGGED_IN",
+  ])("preserves a scheduled %s member post", async (visibility) => {
+    const result = await migrate(visibility);
+    const post = postByLegacy(result, "post_alice_scheduled");
+    const target = result.ctx.load.postTargets.find(
+      (row) => row.postId === post?.id
+    );
+    expect(JSON.parse(target!.settings)).toEqual({
+      platform: "LINKEDIN",
+      values: { visibility, disableResharing: true },
+    });
+  });
+  it.each([
+    "UNKNOWN",
+    undefined,
+  ])("stops before replacing an unsafe LinkedIn audience with public (%#)", async (visibility) => {
+    await expect(migrate(visibility)).rejects.toThrow("LinkedIn");
+  });
+});
 describe("runTransform billing selection", () => {
   it("keeps the active base plan when the user points at an add-on", async () => {
     const tables = structuredClone(legacyTables);
@@ -272,5 +307,202 @@ describe("runTransform fatal invariants", () => {
       Buffer.from(buildSnapshotZip(broken))
     );
     await expect(runTransform(snapshot)).rejects.toThrow(COLLISION);
+  });
+});
+
+describe("TikTok import consent", () => {
+  const values = {
+    privacy: "SELF_ONLY",
+    allowComments: true,
+    allowDuet: false,
+    allowStitch: false,
+    promotionContent: "NONE",
+  };
+  const migrate = async (settings?: unknown, legacy?: unknown) =>
+    runTransform(
+      await parseSnapshotBuffer(
+        Buffer.from(buildSnapshotZip(tikTokSnapshot(settings, legacy)))
+      )
+    );
+  it.each([
+    [undefined, undefined],
+    [{ ...values, privacy: "BAD" }, values],
+    [{ ...values, promotionContent: "PAID" }, undefined],
+    [undefined, { ...values, promotionContent: "PAID" }],
+  ])("rejects ambiguous audience or disclosure before creating a public job (%#)", async (settings, legacy) => {
+    await expect(migrate(settings, legacy)).rejects.toThrow("TikTok");
+  });
+  it("preserves creator settings over older defaults", async () => {
+    const settings = {
+      ...values,
+      privacy: "FOLLOWER_OF_CREATOR",
+      isAigc: true,
+      allowStitch: true,
+    };
+    const result = await migrate(settings, values);
+    const post = postByLegacy(result, "post_alice_scheduled");
+    const target = result.ctx.load.postTargets.find(
+      (row) => row.postId === post?.id
+    );
+    expect(JSON.parse(target!.settings)).toEqual({
+      platform: "TIKTOK",
+      values: settings,
+    });
+  });
+});
+
+describe.each(["YOUTUBE", "PINTEREST"] as const)("%s migration", (platform) => {
+  const pin = platform === "PINTEREST";
+  const settings = {
+    privacy: "PRIVATE",
+    madeForKids: true,
+    hasPaidProductPlacement: false,
+    containsSyntheticMedia: true,
+    category: { id: "27", regionCode: "US" },
+  };
+  const migrate = async (tables: typeof legacyTables) =>
+    runTransform(
+      await parseSnapshotBuffer(Buffer.from(buildSnapshotZip(tables)))
+    );
+  it.each([
+    "single",
+    "mixed",
+    "custom",
+  ] as const)("preserves %s title, tags and disclosures without changing other captions", async (mode) => {
+    const values = pin
+      ? {
+          boardId: "222",
+          boardSectionId: "333",
+          destinationLink: "https://example.test/film",
+        }
+      : settings;
+    const result = await migrate(titledPostSnapshot(platform, values, mode));
+    const post = postByLegacy(result, "post_alice_scheduled")!;
+    const targets = result.ctx.load.postTargets.filter(
+      (row) => row.postId === post.id
+    );
+    const groups = JSON.parse(post.content).groups as {
+      id: string;
+      isDefault: boolean;
+      segments: unknown[];
+    }[];
+    const selected = targets.find(
+      (row) => JSON.parse(row.settings).platform === platform
+    )!;
+    expect(JSON.parse(selected.settings).values).toEqual(values);
+    expect(groups.find((g) => g.id === selected.groupId)).toMatchObject({
+      isDefault: mode === "single",
+      segments: [
+        {
+          title: mode === "custom" ? "Custom film" : "My film",
+          tags: ["film", "ocean waves"],
+          text: "Description",
+        },
+      ],
+    });
+    if (mode !== "single") {
+      const ig = targets.find(
+        (row) => JSON.parse(row.settings).platform === "INSTAGRAM"
+      )!;
+      expect(groups.find((g) => g.id === ig.groupId)?.segments).toEqual([
+        { text: "My film\n\nDescription", media: [] },
+      ]);
+    }
+  });
+  if (pin) {
+    it.each([
+      { boardId: "other" },
+      { boardId: "222", boardSectionId: "bad" },
+      { boardId: "222", destinationLink: "file:///local" },
+    ])("rejects invalid explicit Pinterest destinations (%#)", async (values) => {
+      await expect(
+        migrate(titledPostSnapshot(platform, values))
+      ).rejects.toThrow("Pinterest");
+    });
+    return;
+  }
+  it.each([
+    { ...settings, privacy: "BAD" },
+    { ...settings, category: { id: "oops", regionCode: "US" } },
+    { privacy: "UNLISTED" },
+  ])("never replaces invalid per-channel choices with public defaults (%#)", async (values) => {
+    await expect(migrate(titledPostSnapshot(platform, values))).rejects.toThrow(
+      "YouTube"
+    );
+  });
+});
+
+describe("Threads migration", () => {
+  const migrate = async (settings?: unknown, type?: string) =>
+    runTransform(
+      await parseSnapshotBuffer(
+        Buffer.from(
+          buildSnapshotZip(channelSettingsSnapshot("THREADS", settings, type))
+        )
+      )
+    );
+  const valid = {
+    replyControl: "mentioned",
+    topicTag: "New work",
+    previewLink: "https://example.test/news",
+  };
+  it.each([
+    [{ replyControl: "unknown" }, "THREADS"],
+    [{ ...valid, topicTag: "bad." }, "THREADS"],
+    [valid, "INSTAGRAM"],
+  ] as const)("rejects ambiguous Threads settings before broadening replies (%#)", async (settings, type) => {
+    await expect(migrate(settings, type)).rejects.toThrow("Threads");
+  });
+  it.each([
+    valid,
+    undefined,
+  ])("preserves explicit controls and defaults only absent settings (%#)", async (settings) => {
+    const result = await migrate(settings);
+    const post = postByLegacy(result, "post_alice_scheduled");
+    const target = result.ctx.load.postTargets.find(
+      (row) => row.postId === post?.id
+    );
+    expect(JSON.parse(target!.settings)).toEqual({
+      platform: "THREADS",
+      values: settings ?? { replyControl: "everyone" },
+    });
+  });
+});
+
+describe("Bluesky migration", () => {
+  const migrate = async (settings: unknown, type?: string) =>
+    runTransform(
+      await parseSnapshotBuffer(
+        Buffer.from(
+          buildSnapshotZip(channelSettingsSnapshot("BLUESKY", settings, type))
+        )
+      )
+    );
+  const postRef = {
+    uri: "at://did:plc:abcdefghijklmnopqrstuvwx/app.bsky.feed.post/key",
+    cid: "bafyreih2fjxi3rptqdgylg7e5hmjl6mcke7rn2b6cugzlqq3i4zu6rq52q",
+  };
+  const settings = {
+    languages: ["en", "hi"],
+    reference: { kind: "reply", root: postRef, post: postRef },
+  };
+  it.each([
+    [{ ...settings, reference: { kind: "quote", post: postRef } }, "BLUESKY"],
+    [{ ...settings, languages: ["en", "en"] }, "BLUESKY"],
+    [{ ...settings, replyDisabled: "yes" }, "BLUESKY"],
+    [settings, "TWITTER"],
+  ] as const)("does not turn malformed settings into a standalone post (%#)", async (value, type) => {
+    await expect(migrate(value, type)).rejects.toThrow("Bluesky");
+  });
+  it("retains the exact author, thread root, version and languages", async () => {
+    const result = await migrate(settings);
+    const post = postByLegacy(result, "post_alice_scheduled");
+    const target = result.ctx.load.postTargets.find(
+      (row) => row.postId === post?.id
+    );
+    expect(JSON.parse(target!.settings)).toEqual({
+      platform: "BLUESKY",
+      values: settings,
+    });
   });
 });

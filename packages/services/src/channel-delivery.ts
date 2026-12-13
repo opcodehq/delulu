@@ -40,6 +40,15 @@ export class ChannelDeliveryError extends Schema.TaggedError<ChannelDeliveryErro
   }
 ) {}
 
+interface ChannelWriteInput {
+  readonly credentials: string;
+  readonly destination: ChannelDestinationTarget;
+  readonly message: PreparedChannelMessage;
+  readonly options: ChannelSendOptions;
+  /** Run after provider reads and immediately before the visible mutation. */
+  readonly beforeWrite: Effect.Effect<void, ChannelDeliveryError>;
+}
+
 /**
  * What a channel provider must implement to take part in channel-message
  * delivery. Each operation
@@ -58,24 +67,20 @@ export interface ChannelDeliveryAdapter {
     next: PreparedChannelMessage,
     destination: ChannelDestinationTarget
   ) => readonly string[];
-  readonly send: (input: {
-    readonly credentials: string;
-    readonly destination: ChannelDestinationTarget;
-    readonly message: PreparedChannelMessage;
-    readonly options: ChannelSendOptions;
-    readonly replyToRemoteId: string | null;
-  }) => Effect.Effect<
+  readonly send: (
+    input: ChannelWriteInput & {
+      readonly replyToRemoteId: string | null;
+    }
+  ) => Effect.Effect<
     {
       readonly remoteMessageIds: readonly string[];
       readonly remoteUrl: string | null;
     },
     ChannelDeliveryError
   >;
-  readonly edit: (input: {
-    readonly credentials: string;
-    readonly destination: ChannelDestinationTarget;
-    readonly message: PreparedChannelMessage;
-    readonly remoteMessageIds: readonly string[];
-    readonly options: ChannelSendOptions;
-  }) => Effect.Effect<void, ChannelDeliveryError>;
+  readonly edit: (
+    input: ChannelWriteInput & {
+      readonly remoteMessageIds: readonly string[];
+    }
+  ) => Effect.Effect<void, ChannelDeliveryError>;
 }

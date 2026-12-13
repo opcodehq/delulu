@@ -224,6 +224,12 @@ test("review, cancel and disconnect only the selected advertising grant", async 
   });
   await page.goto("/__meta");
   await page.getByRole("button", { name: "Review saved accounts" }).click();
+  await expect(
+    page.getByText("North Studio", { exact: false }).first()
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Campaign history" })
+  ).toHaveCount(0);
   await page.getByRole("button", { name: "Next accounts" }).click();
   await expect(
     page.getByText("Authorization expired", { exact: false })
@@ -301,11 +307,114 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
     since: "2026-02-01",
     until: "2026-02-28",
   };
+  let wrongAccount = true;
   const requests: unknown[] = [];
   await page.route(fixtureOrigin + apiPath + "*", async (route) => {
     const request = route.request();
     if (request.url().endsWith("/linked")) {
       return route.fulfill({ json: { accounts: [saved], nextCursor: null } });
+    }
+    if (request.url().endsWith("/ads")) {
+      const payload = request.postDataJSON();
+      expect(payload).toEqual({
+        accountId: account.id,
+        grantId,
+        ...(payload.cursor ? { cursor: "ads-2" } : {}),
+      });
+      const accountId = wrongAccount ? "act_999999" : account.id;
+      wrongAccount = false;
+      const ad = {
+        id: "88",
+        campaignId: "22",
+        adSetId: "44",
+        name: "Launch trailer",
+        status: "ACTIVE",
+        effectiveStatus: "ADSET_PAUSED",
+      };
+      return route.fulfill({
+        json: {
+          accountId,
+          fetchedAt: "2026-03-01T00:00:00Z",
+          ads: payload.cursor
+            ? [{ ...ad, id: "89", name: null, creative: null }]
+            : [
+                {
+                  ...ad,
+                  creative: {
+                    id: "99",
+                    name: "Studio opening",
+                    status: "ACTIVE",
+                    objectType: "VIDEO",
+                  },
+                },
+              ],
+          nextCursor: payload.cursor ? null : "ads-2",
+        },
+      });
+    }
+    if (request.url().endsWith("/campaigns")) {
+      const payload = request.postDataJSON();
+      expect(payload).toEqual({
+        accountId: account.id,
+        grantId,
+        ...(payload.cursor ? { cursor: "campaigns-2" } : {}),
+      });
+      return route.fulfill({
+        json: {
+          accountId: account.id,
+          currency: "USD",
+          fetchedAt: "2026-03-01T00:00:00Z",
+          nextCursor: payload.cursor ? null : "campaigns-2",
+          campaigns: payload.cursor
+            ? []
+            : [
+                {
+                  id: "22",
+                  name: "Summer sale",
+                  objective: "OUTCOME_SALES",
+                  status: "ACTIVE",
+                  effectiveStatus: "WITH_ISSUES",
+                  dailyBudgetMinor: "0",
+                  lifetimeBudgetMinor: null,
+                  buyingType: "AUCTION",
+                  bidStrategy: "LOWEST_COST_WITHOUT_CAP",
+                },
+              ],
+        },
+      });
+    }
+    if (request.url().endsWith("/ad-sets")) {
+      const payload = request.postDataJSON();
+      expect(payload).toEqual({
+        accountId: account.id,
+        grantId,
+        ...(payload.cursor ? { cursor: "sets-page-2" } : {}),
+      });
+      return route.fulfill({
+        json: {
+          accountId: account.id,
+          currency: "USD",
+          fetchedAt: "2026-03-01T00:00:00Z",
+          nextCursor: payload.cursor ? null : "sets-page-2",
+          adSets: payload.cursor
+            ? []
+            : [
+                {
+                  id: "44",
+                  campaignId: "22",
+                  name: "Opening week",
+                  status: "ACTIVE",
+                  effectiveStatus: "CAMPAIGN_PAUSED",
+                  dailyBudgetMinor: "0",
+                  lifetimeBudgetMinor: "12345678901234567890",
+                  billingEvent: "IMPRESSIONS",
+                  optimizationGoal: "REACH",
+                  countries: ["US", "CA"],
+                  publisherPlatforms: null,
+                },
+              ],
+        },
+      });
     }
     if (request.url().endsWith("/creatives")) {
       expect(request.postDataJSON()).toEqual({
@@ -337,7 +446,7 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
         currency: "USD",
         timeZone: saved.timeZone,
         level: "campaign",
-        since: query.since,
+        since: requests.length === 1 ? "2026-01-31" : query.since,
         until: query.until,
         fetchedAt: "2026-03-01T00:00:00Z",
         rows: payload.cursor
@@ -376,7 +485,10 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
   await expect(run).toBeDisabled();
   await report.getByLabel("Start date").fill("2026-02-01");
   await report.getByRole("combobox", { name: "Report level" }).click();
-  await page.getByRole("option", { name: "Campaign" }).click();
+  await page.getByRole("option", { name: "Campaign", exact: true }).click();
+  await run.click();
+  await expect(report.getByRole("alert")).toBeVisible();
+  await expect(report.getByText("USD 123456789012345678.90")).toHaveCount(0);
   await run.click();
   await expect(report.getByText("USD 123456789012345678.90")).toBeVisible();
   await expect(report.getByText("0", { exact: true })).toBeVisible();
@@ -386,13 +498,71 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
   await expect(
     report.getByText("Meta returned no rows for these dates.")
   ).toBeVisible();
-  expect(requests).toEqual([query, { ...query, cursor: "opaque" }]);
+  expect(requests).toEqual([query, query, { ...query, cursor: "opaque" }]);
   await report.getByRole("combobox", { name: "Report level" }).click();
   await page.getByRole("option", { name: "Creative library" }).click();
   await expect(report.getByLabel("Start date")).toHaveCount(0);
   await report.getByRole("button", { name: "Load creatives" }).click();
   await expect(report.getByText("Studio opening · 99")).toBeVisible();
   await expect(report.getByText("VIDEO · ACTIVE")).toBeVisible();
+  await report.getByRole("combobox", { name: "Report level" }).click();
+  await page.getByRole("option", { name: "Campaign settings" }).click();
+  await expect(report.getByLabel("Start date")).toHaveCount(0);
+  await report.getByRole("button", { name: "Load campaigns" }).click();
+  for (const value of [
+    "Summer sale · 22",
+    "OUTCOME_SALES",
+    "WITH_ISSUES",
+    "0",
+    "Unavailable",
+    "AUCTION",
+    "LOWEST_COST_WITHOUT_CAP",
+  ]) {
+    await expect(report.getByText(value, { exact: true })).toBeVisible();
+  }
+  await report.getByRole("button", { name: "Next results" }).click();
+  await expect(report.getByText("Meta returned no campaigns.")).toBeVisible();
+  await expect(report.getByText("Summer sale · 22")).toHaveCount(0);
+  await report.getByRole("combobox", { name: "Report level" }).click();
+  await page.getByRole("option", { name: "Ad set settings" }).click();
+  await expect(report.getByLabel("Start date")).toHaveCount(0);
+  await report.getByRole("button", { name: "Load ad sets" }).click();
+  await expect(report.getByText("Opening week · 44")).toBeVisible();
+  for (const value of [
+    "CAMPAIGN_PAUSED",
+    "ACTIVE",
+    "0",
+    "12345678901234567890",
+    "US, CA",
+    "Unavailable",
+  ]) {
+    await expect(report.getByText(value, { exact: true })).toBeVisible();
+  }
+  await report.getByRole("button", { name: "Next results" }).click();
+  await expect(report.getByText("Meta returned no ad sets.")).toBeVisible();
+  await expect(report.getByText("Opening week · 44")).toHaveCount(0);
+  await report.getByRole("combobox", { name: "Report level" }).click();
+  await page.getByRole("option", { name: "Ad settings", exact: true }).click();
+  await expect(report.getByLabel("Start date")).toHaveCount(0);
+  const loadAds = report.getByRole("button", { name: "Load ads", exact: true });
+  await loadAds.click();
+  await expect(report.getByRole("alert")).toBeVisible();
+  await expect(report.getByText("Launch trailer · 88")).toHaveCount(0);
+  await loadAds.click();
+  await expect(report.getByRole("alert")).toHaveCount(0);
+  for (const value of [
+    "Launch trailer · 88",
+    "Campaign 22 · Ad set 44",
+    "ADSET_PAUSED",
+    "Studio opening · 99",
+    "VIDEO · ACTIVE",
+  ]) {
+    await expect(report.getByText(value, { exact: true })).toBeVisible();
+  }
+  await report.getByRole("button", { name: "Next results" }).click();
+  await expect(report.getByText("Ad · 89")).toBeVisible();
+  await expect(report.getByText("Creative unavailable")).toBeVisible();
+  await expect(report.getByText("Studio opening · 99")).toHaveCount(0);
   await expect(report.getByText("Spend", { exact: true })).toHaveCount(0);
 });
 
@@ -549,4 +719,218 @@ test("management validates only the current draft for the selected account", asy
     page.getByText("Campaign 888 was confirmed paused")
   ).toBeVisible();
   expect(submissions).toHaveLength(1);
+});
+
+test("reviewing a paused Meta budget recovers a lost decision without repeating approval", async ({
+  page,
+}, testInfo) => {
+  const grantId = "28a94236-04b1-4109-89bf-ab7bd9656d3f";
+  const key = { grantId, accountId: account.id, revision: "a".repeat(64) };
+  const campaignId = "888";
+  const terms = {
+    ...key,
+    campaignId,
+    currency: "USD",
+    lifetimeBudgetMinor: "9007199254740993",
+  };
+  const name = "Studio " + "A".repeat(101);
+  const draft = {
+    grantId,
+    accountId: account.id,
+    name,
+    currency: terms.currency,
+    lifetimeBudgetMinor: terms.lifetimeBudgetMinor,
+    objective: "OUTCOME_TRAFFIC",
+    categories: ["HOUSING"],
+    categoryCountries: ["CA", "US"],
+  };
+  const review = { ...key, campaignId, draft, timeZone: "UTC" };
+  const origin = fixtureOrigin + apiPath;
+  await page.route(origin + "linked", (route) =>
+    route.fulfill({
+      json: {
+        accounts: [
+          {
+            ...account,
+            grantId,
+            access: "connected",
+            mode: "manage",
+            expiresAt: "2027-01-01T00:00:00Z",
+          },
+        ],
+        nextCursor: null,
+      },
+    })
+  );
+  await page.route(origin + "campaigns/history", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            name,
+            currency: terms.currency,
+            lifetimeBudgetMinor: terms.lifetimeBudgetMinor,
+            requestedAt: "2026-12-13T04:30:00Z",
+            state: {
+              ...key,
+              campaignId,
+              phase: "paused",
+              confirmedAt: "2026-12-13T04:31:00Z",
+            },
+          },
+        ],
+        nextCursor: null,
+      },
+    })
+  );
+  const budget = origin + "campaigns/budget/";
+  let reads = 0;
+  let writes = 0;
+  let approvalId = "";
+  await page.route(budget + "review", (route) => {
+    expect(route.request().postDataJSON()).toEqual(key);
+    reads++;
+    const latest = approvalId
+      ? {
+          ...terms,
+          approvalId,
+          approvedAt: new Date().toISOString(),
+          expiresAt: new Date(Date.now() + 900_000).toISOString(),
+          approvedBy: "owner",
+          revokedAt: null,
+          revokedBy: null,
+          status: "approved",
+        }
+      : null;
+    return route.fulfill({
+      json: {
+        ...review,
+        ...(reads === 1 ? { campaignId: "999" } : {}),
+        latest,
+      },
+    });
+  });
+  await page.route(budget + "approve", (route) => {
+    const payload = route.request().postDataJSON();
+    approvalId = payload.approvalId;
+    expect(payload).toEqual({
+      ...terms,
+      approvalId: expect.any(String),
+      action: "APPROVE_BUDGET",
+    });
+    writes++;
+    return route.fulfill({ status: 503, json: {} });
+  });
+  await page.route(budget + "revoke", (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      ...key,
+      approvalId,
+      action: "REVOKE_BUDGET",
+    });
+    return route.fulfill({
+      json: {
+        ...terms,
+        approvalId,
+        approvedAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 900_000).toISOString(),
+        approvedBy: "owner",
+        revokedAt: new Date().toISOString(),
+        revokedBy: "owner",
+        status: "revoked",
+      },
+    });
+  });
+  await page.goto("/__meta");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("Review saved accounts").click();
+  await button("Campaign history").click();
+  const open = button("Review budget");
+  const approve = button("Approve lifetime budget");
+  await open.click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Review the budget again"
+  );
+  await expect(approve).toHaveCount(0);
+  await open.focus();
+  await open.press("Enter");
+  await expect(approve).toBeVisible();
+  await expect(
+    page.getByText("9007199254740993 USD minor units", { exact: false }).first()
+  ).toBeVisible();
+  await expect(page.getByText("doesn’t activate")).toBeVisible();
+  expect((await approve.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth
+    )
+  ).toBe(true);
+  if (process.env.DELULU_BUDGET_SCREENSHOT) {
+    await page.screenshot({
+      path:
+        process.env.DELULU_BUDGET_SCREENSHOT +
+        "-" +
+        testInfo.project.name +
+        ".png",
+      fullPage: true,
+    });
+  }
+  await approve.click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Review the budget again"
+  );
+  await expect(approve).toHaveCount(0);
+  await open.click();
+  await expect(page.getByText("Approved until")).toBeVisible();
+  await expect(approve).toHaveCount(0);
+  await button("Revoke approval").click();
+  await expect(page.getByText("Approval revoked.")).toBeVisible();
+  await expect(approve).toBeVisible();
+  const history = button("Approval history");
+  let pages = 0;
+  await page.route(budget + "audit", (route) => {
+    const request = route.request().postDataJSON();
+    pages++;
+    expect(request).toEqual(pages === 3 ? { ...key, after: approvalId } : key);
+    const entry = {
+      ...terms,
+      approvalId,
+      status: "revoked",
+      approvedBy: "owner",
+      approvedAt: "2026-12-13T05:00:00Z",
+      expiresAt: "2026-12-13T05:15:00Z",
+      revokedBy: "reviewer",
+      revokedAt: "2026-12-13T05:01:00Z",
+    };
+    const older = {
+      ...entry,
+      approvalId: attemptId,
+      status: "expired",
+      approvedAt: "2026-12-13T04:32:00Z",
+      expiresAt: "2026-12-13T04:47:00Z",
+      revokedBy: null,
+      revokedAt: null,
+    };
+    const row =
+      pages === 1 ? { ...entry, currency: "EUR" } : pages === 2 ? entry : older;
+    return route.fulfill({
+      json: {
+        ...key,
+        campaignId,
+        entries: [row],
+        nextCursor: pages === 2 ? approvalId : null,
+      },
+    });
+  });
+  await history.click();
+  await expect(page.getByRole("alert")).toContainText("approval history");
+  await expect(page.getByText("Revoked by reviewer")).toHaveCount(0);
+  await history.click();
+  await expect(page.getByText("Revoked by reviewer")).toBeVisible();
+  await button("Older approvals").click();
+  await expect(page.getByText("minor units · expired")).toBeVisible();
+  await expect(button("Older approvals")).toHaveCount(0);
+  await button("Hide history").click();
+  await expect(page.getByText("minor units · expired")).toHaveCount(0);
+  expect(writes).toBe(1);
 });

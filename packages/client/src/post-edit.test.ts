@@ -94,3 +94,56 @@ it("rejects accidental segment loss and invalid replacement media", () => {
     })
   ).toThrow("not ready");
 });
+
+it("replaces the previous image when a frame is explicitly selected", () => {
+  const edit = makePostEdit(current, {
+    connections,
+    content: [
+      { text: "Film", media: [{ id: media[0]!.id, thumbnailTimestamp: 0 }] },
+    ],
+  });
+  expect(edit.groups[0]?.segments[0]?.media).toEqual([
+    { id: media[0]!.id, altText: "Waves", thumbnailTimestamp: 0 },
+  ]);
+});
+
+it("preserves TikTok consent and disclosures across edits and guards new targets", () => {
+  const values = {
+    privacy: "SELF_ONLY",
+    allowDuet: false,
+    allowStitch: true,
+    allowComments: true,
+    isAigc: true,
+    promotionContent: "SELF",
+  } as const;
+  const target = {
+    ...current.draftTargets[0],
+    settings: { platform: "TIKTOK", values },
+  } as const;
+  const draft = { ...current, draftTargets: [target] };
+  const accounts = [{ id: "channel", platform: "TIKTOK" }];
+  const edit = makePostEdit(draft, {
+    connections: accounts,
+    tiktok: { allowStitch: false },
+  });
+  expect(edit.targets).toEqual([
+    {
+      ...target,
+      settings: {
+        platform: "TIKTOK",
+        values: { ...values, allowStitch: false },
+      },
+    },
+  ]);
+  expect(() =>
+    makePostEdit(draft, {
+      connections: accounts,
+      tiktok: { promotionContent: "PAID" },
+    })
+  ).toThrow("Paid partnerships");
+  expect(() =>
+    makePostEdit(draft, {
+      connections: [...accounts, { id: "other", platform: "TIKTOK" }],
+    })
+  ).toThrow("TikTok privacy");
+});

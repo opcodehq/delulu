@@ -44,10 +44,13 @@ Articles cannot be combined with quotes, threads or reply restrictions.
 Incomplete Article drafts can be saved; scheduling/publishing requires a title
 and body. Provider access still depends on the connected X account and API app.
 
-The worker uses the installed X SDK's Article draft and publish endpoints. It
-saves the draft ID in durable target state before publishing, and reuses that ID
-on a resumed attempt. Unknown write outcomes and failed progress persistence
-stop automatic retries. No live provider calls are made by local tests.
+The worker validates the full Article body separately from the 280-character
+post limit. It stores the draft ID with the post, connection and X profile. If
+the worker stops before marking the draft for publication, a replacement can
+publish that same draft. Once dispatch starts, an uncertain result requires
+checking the X account. A confirmed post ID completes delivery without another
+publish call. Older drafts without ownership information cannot resume
+automatically after the worker lease expires.
 
 ## Verification
 

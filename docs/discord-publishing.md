@@ -10,6 +10,8 @@ Use an incoming webhook created for the intended server channel. Anyone with the
 
 The same flow is available under `/v1/workspaces/{workspaceId}`. Send `{"webhookUrl":"<secret>"}` to `POST /channel-connections/discord`, then `{"chatId":"<channel ID>"}` to `POST /channel-connections/{id}/destinations`. Use the returned destination ID in the channel message delivery request. Keep snowflakes as strings.
 
+After checking the webhook, the worker rechecks the publisher’s workspace access, the connection and the current delivery attempt before sending or editing. Disconnecting cannot recall a request already sent to Discord.
+
 The adapter disables mention notifications on both sends and edits. It accepts up to 2,000 characters after formatting, with at most ten files totaling 10 MiB. Delivery uses one webhook write with confirmation requested. Sends and edits check [attachment IDs and byte counts](https://docs.discord.com/developers/resources/message#attachment-object) against the selected revision. See [recovery instructions](channel-delivery-recovery.md). A missing or mismatched receipt, timeout or server error requires checking the channel before resolving the delivery. Never retry an unknown send without checking.
 
 This version covers incoming webhooks in ordinary channels. Replies, forum topics, polls, custom embeds, bot installation and announcement crossposting remain outside this adapter. A webhook can move between its last verification and execution. Restrict access to webhook management and avoid moving webhooks while posts are scheduled.

@@ -18,6 +18,7 @@ it("lists categories and edits a private video without replacing its selected re
       privacy: "PRIVATE",
       madeForKids: true,
       containsSyntheticMedia: true,
+      hasPaidProductPlacement: true,
     },
   };
   const scheduledAt = "2032-05-02T12:00:00Z";
@@ -125,6 +126,8 @@ it("lists categories and edits a private video without replacing its selected re
         "US:27",
         "--youtube-made-for-kids",
         "true",
+        "--youtube-paid-placement",
+        "false",
         "--youtube-synthetic-media",
         "false"
       );
@@ -147,6 +150,7 @@ it("lists categories and edits a private video without replacing its selected re
                   privacy: "PRIVATE",
                   madeForKids: true,
                   containsSyntheticMedia: false,
+                  hasPaidProductPlacement: false,
                   category: { id: "27", regionCode: "US" },
                 },
               },
@@ -186,6 +190,11 @@ it("lists categories and edits a private video without replacing its selected re
         ],
       });
       expect(JSON.stringify(writes[1])).not.toContain("category");
+      await run(...args, "default", "--youtube-paid-placement", "default");
+      expect(writes).toHaveLength(3);
+      expect(JSON.stringify(writes[2])).not.toContain(
+        "hasPaidProductPlacement"
+      );
     },
     ([command]) => (command === "post" ? "Film" : "")
   );

@@ -23,7 +23,8 @@ const page = z.object({
 
 export async function pinterestDestinations(
   token: string,
-  query: z.infer<typeof querySchema>
+  query: z.infer<typeof querySchema>,
+  deadline?: AbortSignal
 ) {
   const parsed = querySchema.safeParse(query);
   if (!parsed.success) {
@@ -40,7 +41,9 @@ export async function pinterestDestinations(
   const response = await fetch(url.toString(), {
     headers: { authorization: "Bearer " + token },
     redirect: "error",
-    signal: AbortSignal.timeout(15_000),
+    signal: deadline
+      ? AbortSignal.any([deadline, AbortSignal.timeout(15_000)])
+      : AbortSignal.timeout(15_000),
   });
   if (!response.ok) {
     await response.body?.cancel();
@@ -60,4 +63,33 @@ export async function pinterestDestinations(
       .map(({ id, name }) => ({ id, name })),
     bookmark: data.bookmark ?? null,
   };
+}
+
+export async function hasPinterestSection(
+  token: string,
+  boardId: string,
+  sectionId: string
+) {
+  const deadline = AbortSignal.timeout(30_000);
+  const seen = new Set<string>();
+  let bookmark: string | undefined;
+  for (;;) {
+    deadline.throwIfAborted();
+    const result = await pinterestDestinations(
+      token,
+      { boardId, bookmark },
+      deadline
+    );
+    if (result.items.some((item) => item.id === sectionId)) {
+      return true;
+    }
+    if (!result.bookmark) {
+      return false;
+    }
+    if (seen.has(result.bookmark)) {
+      throw networkError(PROVIDER, "section pagination");
+    }
+    bookmark = result.bookmark;
+    seen.add(bookmark);
+  }
 }

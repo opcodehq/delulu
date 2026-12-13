@@ -197,6 +197,7 @@ const write = (input: Omit<Send, "replyToRemoteId">, editId?: string) =>
         "Discord webhook destination changed. Reconnect the channel."
       );
     }
+    yield* input.beforeWrite;
     const response = yield* Effect.tryPromise({
       try: () =>
         fetch(credentials + (editId ? "/messages/" + editId : "?wait=true"), {

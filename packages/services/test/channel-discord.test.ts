@@ -1,6 +1,7 @@
 import { parseChannelMarkdown } from "@delulu/core/domain/channel-message-format";
 import { Effect } from "effect";
 import { afterEach, expect, it, vi } from "vitest";
+import { ChannelDeliveryError } from "../src/channel-delivery";
 import { discordAdapter, verifyDiscordWebhook } from "../src/channel-discord";
 
 const id = "123456789012345678";
@@ -22,6 +23,7 @@ const hook = () =>
 const receipt = () =>
   Response.json({ id: remote, channel_id: channel, webhook_id: id });
 const input = {
+  beforeWrite: Effect.void,
   credentials,
   destination: {
     kind: "channel" as const,
@@ -202,4 +204,25 @@ it.each([
   expect(
     fetcher.mock.calls.filter(([url]) => url.endsWith("?wait=true"))
   ).toHaveLength(1);
+});
+
+it("stops an edit when the delivery loses authorization before writing", async () => {
+  const request = vi.fn().mockResolvedValueOnce(hook());
+  vi.stubGlobal("fetch", request);
+  const provider = discordAdapter;
+  const error = new ChannelDeliveryError({
+    outcome: "rejected",
+    message: "Access revoked",
+  });
+  const result = await Effect.runPromise(
+    provider
+      .edit({
+        ...input,
+        remoteMessageIds: [remote],
+        beforeWrite: Effect.fail(error),
+      })
+      .pipe(Effect.flip)
+  );
+  expect(result).toBe(error);
+  expect(request).toHaveBeenCalledTimes(1);
 });

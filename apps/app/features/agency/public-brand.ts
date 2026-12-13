@@ -16,5 +16,11 @@ export async function loadPublicBrand(slug: string) {
   if (!response.ok) {
     throw new Error("Could not load brand page");
   }
-  return Schema.decodeUnknownPromise(BrandPresentation)(await response.json());
+  const brand = await Schema.decodeUnknownPromise(BrandPresentation)(
+    await response.json()
+  );
+  if (brand.publicSlug !== slug) {
+    throw new Error("Could not load brand page");
+  }
+  return brand;
 }

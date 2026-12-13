@@ -295,63 +295,82 @@ export const makeTelegramAdapter = (
     }
     return [...issues, ...textIssues(next, sent.media.length > 0)];
   },
-  send: ({ credentials, destination, message, options, replyToRemoteId }) =>
-    api
-      .request(
-        credentials,
-        buildTelegramSend({
-          chatId: destination.remoteChatId,
-          threadId: destination.remoteThreadId,
-          text: message.formatted.text,
-          entities: telegramEntities(message.formatted.spans),
-          attachments: attachments(message),
-          disableLinkPreview: options.disableLinkPreview,
-          silent: options.silent,
-          replyToMessageId: replyToRemoteId,
-        })
-      )
-      .pipe(
-        Effect.mapError(failure),
-        Effect.flatMap((result) => {
-          const ids = confirmedMessages(
-            result,
-            destination,
-            Math.max(1, message.media.length)
-          );
-          return ids
-            ? Effect.succeed({
-                remoteMessageIds: ids,
-                remoteUrl: telegramMessageUrl(
-                  destination.remoteChatId,
-                  ids[0]!
-                ),
-              })
-            : Effect.fail(unconfirmed());
-        })
-      ),
-  edit: ({ credentials, destination, message, remoteMessageIds, options }) =>
-    api
-      .request(
-        credentials,
-        buildTelegramEdit({
-          chatId: destination.remoteChatId,
-          messageId: remoteMessageIds[0]!,
-          text: message.formatted.text,
-          entities: telegramEntities(message.formatted.spans),
-          hasMedia: message.media.length > 0,
-          disableLinkPreview: options.disableLinkPreview,
-        })
-      )
-      .pipe(
-        Effect.flatMap((result) =>
-          confirmedMessages(result, destination, 1)?.[0] === remoteMessageIds[0]
-            ? Effect.void
-            : Effect.fail(unconfirmed())
-        ),
-        Effect.catchTag("TelegramApiError", (error) =>
-          isNotModified(error) ? Effect.void : Effect.fail(failure(error))
+  send: ({
+    beforeWrite,
+    credentials,
+    destination,
+    message,
+    options,
+    replyToRemoteId,
+  }) =>
+    Effect.andThen(beforeWrite, () =>
+      api
+        .request(
+          credentials,
+          buildTelegramSend({
+            chatId: destination.remoteChatId,
+            threadId: destination.remoteThreadId,
+            text: message.formatted.text,
+            entities: telegramEntities(message.formatted.spans),
+            attachments: attachments(message),
+            disableLinkPreview: options.disableLinkPreview,
+            silent: options.silent,
+            replyToMessageId: replyToRemoteId,
+          })
         )
-      ),
+        .pipe(
+          Effect.mapError(failure),
+          Effect.flatMap((result) => {
+            const ids = confirmedMessages(
+              result,
+              destination,
+              Math.max(1, message.media.length)
+            );
+            return ids
+              ? Effect.succeed({
+                  remoteMessageIds: ids,
+                  remoteUrl: telegramMessageUrl(
+                    destination.remoteChatId,
+                    ids[0]!
+                  ),
+                })
+              : Effect.fail(unconfirmed());
+          })
+        )
+    ),
+  edit: ({
+    beforeWrite,
+    credentials,
+    destination,
+    message,
+    remoteMessageIds,
+    options,
+  }) =>
+    Effect.andThen(beforeWrite, () =>
+      api
+        .request(
+          credentials,
+          buildTelegramEdit({
+            chatId: destination.remoteChatId,
+            messageId: remoteMessageIds[0]!,
+            text: message.formatted.text,
+            entities: telegramEntities(message.formatted.spans),
+            hasMedia: message.media.length > 0,
+            disableLinkPreview: options.disableLinkPreview,
+          })
+        )
+        .pipe(
+          Effect.flatMap((result) =>
+            confirmedMessages(result, destination, 1)?.[0] ===
+            remoteMessageIds[0]
+              ? Effect.void
+              : Effect.fail(unconfirmed())
+          ),
+          Effect.catchTag("TelegramApiError", (error) =>
+            isNotModified(error) ? Effect.void : Effect.fail(failure(error))
+          )
+        )
+    ),
 });
 
 const Bot = Schema.Struct({
@@ -359,24 +378,32 @@ const Bot = Schema.Struct({
   is_bot: Schema.Literal(true),
   username: Schema.String,
 });
+const sendPermissions = {
+  can_send_messages: Schema.optional(Schema.Boolean),
+  can_send_photos: Schema.optional(Schema.Boolean),
+  can_send_videos: Schema.optional(Schema.Boolean),
+  can_send_documents: Schema.optional(Schema.Boolean),
+};
 const Chat = Schema.Struct({
+  username: Schema.optional(Schema.String),
+  active_usernames: Schema.optional(Schema.Array(Schema.String)),
   id: Schema.Number,
   type: Schema.Literals(["private", "group", "supergroup", "channel"]),
   title: Schema.optional(Schema.String),
   is_forum: Schema.optional(Schema.Boolean),
-  permissions: Schema.optional(
-    Schema.Struct({ can_send_messages: Schema.optional(Schema.Boolean) })
-  ),
+  permissions: Schema.optional(Schema.Struct(sendPermissions)),
 });
 const Member = Schema.Struct({
   status: Schema.String,
+  user: Schema.Struct({ id: Schema.Number, is_bot: Schema.Literal(true) }),
+  is_member: Schema.optional(Schema.Boolean),
   can_post_messages: Schema.optional(Schema.Boolean),
-  can_send_messages: Schema.optional(Schema.Boolean),
+  ...sendPermissions,
 });
 
 export type TelegramVerifyError =
   | { readonly _tag: "invalid"; readonly message: string }
-  | { readonly _tag: "unavailable" };
+  | { readonly _tag: "unavailable"; readonly retryAfterMs?: number };
 
 const decodeReply =
   <S extends Schema.Decoder<unknown, never>>(schema: S) =>
@@ -385,15 +412,17 @@ const decodeReply =
       Effect.mapError((): TelegramVerifyError => ({ _tag: "unavailable" }))
     );
 const verifyFailure = (error: TelegramApiError): TelegramVerifyError =>
-  error.delivery === "not_sent"
-    ? {
-        _tag: "invalid",
-        message:
-          error.status === 401 || error.reason === "invalid_token"
-            ? "Telegram rejected this bot token"
-            : `Telegram could not find this chat for the bot${error.description ? ` (${error.description})` : ""}. Add the bot to the chat first.`,
-      }
-    : { _tag: "unavailable" };
+  error.reason === "rate_limited"
+    ? { _tag: "unavailable", retryAfterMs: error.retryAfterMs }
+    : error.delivery === "not_sent"
+      ? {
+          _tag: "invalid",
+          message:
+            error.status === 401 || error.reason === "invalid_token"
+              ? "Telegram rejected this bot token"
+              : `Telegram could not find this chat for the bot${error.description ? ` (${error.description})` : ""}. Add the bot to the chat first.`,
+        }
+      : { _tag: "unavailable" };
 
 /** Confirm the token belongs to a bot and return its identity. */
 export const verifyTelegramBot = (
@@ -403,10 +432,14 @@ export const verifyTelegramBot = (
   api.request(token, { method: "getMe", body: {} }).pipe(
     Effect.mapError(verifyFailure),
     Effect.flatMap(decodeReply(Bot)),
-    Effect.map((bot) => ({
-      accountId: String(bot.id),
-      name: `@${bot.username}`,
-    }))
+    Effect.flatMap((bot) =>
+      Number.isSafeInteger(bot.id) && bot.id > 0
+        ? Effect.succeed({
+            accountId: String(bot.id),
+            name: "@" + bot.username,
+          })
+        : Effect.fail({ _tag: "unavailable" } as const)
+    )
   );
 
 /**
@@ -420,18 +453,39 @@ export const verifyTelegramDestination = Effect.fnUntraced(function* (
     readonly botId: string;
     readonly chatId: string;
     readonly threadId: number | undefined;
+    readonly media?: readonly ChannelMedia[];
   }
 ) {
-  const chatParam = numericChatId.test(input.chatId)
-    ? Number(input.chatId)
-    : input.chatId;
-  const chat = yield* api
-    .request(input.token, { method: "getChat", body: { chat_id: chatParam } })
-    .pipe(Effect.mapError(verifyFailure), Effect.flatMap(decodeReply(Chat)));
   const invalid = (message: string): TelegramVerifyError => ({
     _tag: "invalid",
     message,
   });
+  const chatParam = numericChatId.test(input.chatId)
+    ? Number(input.chatId)
+    : input.chatId;
+  if (
+    (typeof chatParam === "number" && !Number.isSafeInteger(chatParam)) ||
+    !Number.isSafeInteger(Number(input.botId)) ||
+    Number(input.botId) <= 0
+  ) {
+    return yield* Effect.fail(
+      invalid("Invalid Telegram chat or bot identifier")
+    );
+  }
+  const chat = yield* api
+    .request(input.token, { method: "getChat", body: { chat_id: chatParam } })
+    .pipe(Effect.mapError(verifyFailure), Effect.flatMap(decodeReply(Chat)));
+  const matches =
+    typeof chatParam === "number"
+      ? chat.id === chatParam
+      : [chat.username, ...(chat.active_usernames ?? [])].some(
+          (name) => name && "@" + name.toLowerCase() === chatParam.toLowerCase()
+        );
+  if (!(Number.isSafeInteger(chat.id) && matches)) {
+    return yield* Effect.fail(
+      invalid("Telegram returned a different chat. Verify the destination.")
+    );
+  }
   if (chat.type === "private") {
     return yield* Effect.fail(
       invalid("Choose a channel or group, not a private chat")
@@ -451,6 +505,11 @@ export const verifyTelegramDestination = Effect.fnUntraced(function* (
       body: { chat_id: chat.id, user_id: Number(input.botId) },
     })
     .pipe(Effect.mapError(verifyFailure), Effect.flatMap(decodeReply(Member)));
+  if (String(member.user.id) !== input.botId) {
+    return yield* Effect.fail(
+      invalid("Telegram returned permissions for a different bot")
+    );
+  }
   if (chat.type === "channel") {
     if (
       !(member.status === "administrator" && member.can_post_messages === true)
@@ -461,18 +520,34 @@ export const verifyTelegramDestination = Effect.fnUntraced(function* (
         )
       );
     }
-  } else if (
-    !(
-      member.status === "administrator" ||
-      member.status === "creator" ||
-      (member.status === "member" &&
-        chat.permissions?.can_send_messages !== false) ||
-      (member.status === "restricted" && member.can_send_messages === true)
-    )
-  ) {
-    return yield* Effect.fail(
-      invalid("The bot is not allowed to send messages in this group")
-    );
+  } else if (member.status !== "administrator" && member.status !== "creator") {
+    const permissions =
+      member.status === "member"
+        ? chat.permissions
+        : member.status === "restricted" && member.is_member
+          ? member
+          : undefined;
+    if (!permissions?.can_send_messages) {
+      return yield* Effect.fail(
+        invalid("The bot is not allowed to send messages in this group")
+      );
+    }
+    for (const media of input.media ?? []) {
+      const kind = attachmentKind(media);
+      const allowed =
+        kind === "photo"
+          ? permissions.can_send_photos
+          : kind === "video"
+            ? permissions.can_send_videos
+            : kind === "document" && permissions.can_send_documents;
+      if (!allowed) {
+        return yield* Effect.fail(
+          invalid(
+            "The bot cannot send the selected attachment type in this group"
+          )
+        );
+      }
+    }
   }
   return {
     kind:
@@ -488,4 +563,46 @@ export const verifyTelegramDestination = Effect.fnUntraced(function* (
     // Bots may edit their own messages in channels, groups and topics.
     canEdit: true,
   };
+});
+
+/** Scheduled permissions can change after connection. These are reads only. */
+export const verifyTelegramSend = Effect.fnUntraced(function* (
+  api: TelegramBotApi["Service"],
+  token: string,
+  destination: ChannelDestinationTarget & { accountId: string },
+  media: readonly ChannelMedia[]
+) {
+  const verified = yield* verifyTelegramDestination(api, {
+    token,
+    botId: destination.accountId,
+    chatId: destination.remoteChatId,
+    threadId:
+      destination.remoteThreadId === null
+        ? undefined
+        : Number(destination.remoteThreadId),
+    media,
+  }).pipe(
+    Effect.mapError(
+      (error) =>
+        new ChannelDeliveryError({
+          outcome: "rejected",
+          message:
+            error._tag === "invalid"
+              ? error.message
+              : "Telegram permissions could not be verified. Nothing was sent.",
+          ...(error._tag === "unavailable" && error.retryAfterMs !== undefined
+            ? { retryAfterMs: error.retryAfterMs }
+            : {}),
+        })
+    )
+  );
+  if (
+    verified.kind !== destination.kind ||
+    verified.remoteThreadId !== destination.remoteThreadId
+  ) {
+    return yield* new ChannelDeliveryError({
+      outcome: "rejected",
+      message: "The Telegram destination changed. Verify it before sending.",
+    });
+  }
 });

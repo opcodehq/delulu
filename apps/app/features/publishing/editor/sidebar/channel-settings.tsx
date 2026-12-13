@@ -11,6 +11,7 @@ import {
   useAutomationConfig,
   useSelectedSocialProviders,
 } from "@/features/publishing/store";
+import { TikTokSettingsDisplay } from "./tiktok-settings";
 
 const SETTINGS_SUMMARY: Partial<Record<string, string>> = {
   LINKEDIN: "Post audience",
@@ -49,15 +50,17 @@ export function ChannelSettings() {
 function ChannelSettingsRow({ provider }: { provider: SocialProviderType }) {
   const [isOpen, setIsOpen] = useState(false);
   const automationConfig = useAutomationConfig(provider.socialId);
+  const inline = provider.socialType === "TIKTOK";
   const hasAutomation =
     provider.socialType === "INSTAGRAM" && Boolean(automationConfig);
 
   return (
     <li>
       <Button
+        aria-expanded={inline ? isOpen : undefined}
         aria-label={`${provider.name} options`}
         className="h-auto min-h-11 w-full justify-start gap-3 px-2 py-2 text-left"
-        onClick={() => setIsOpen(true)}
+        onClick={() => setIsOpen((open) => !open)}
         variant="ghost"
       >
         <ChannelMark platform={provider.socialType} />
@@ -80,13 +83,17 @@ function ChannelSettingsRow({ provider }: { provider: SocialProviderType }) {
           size={16}
         />
       </Button>
-      <PlatformSettingsDialog
-        isOpen={isOpen}
-        onClose={() => setIsOpen(false)}
-        platform={provider.socialType}
-        platformName={provider.name}
-        socialId={provider.socialId}
-      />
+      {inline ? (
+        isOpen && <TikTokSettingsDisplay providerId={provider.socialId} />
+      ) : (
+        <PlatformSettingsDialog
+          isOpen={isOpen}
+          onClose={() => setIsOpen(false)}
+          platform={provider.socialType}
+          platformName={provider.name}
+          socialId={provider.socialId}
+        />
+      )}
     </li>
   );
 }

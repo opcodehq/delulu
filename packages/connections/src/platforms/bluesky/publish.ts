@@ -16,7 +16,14 @@ import {
 import { publishSegments } from "../../segment-checkpoints";
 import { ConnectionStore } from "../../services/connection-store";
 import type { PlatformPublisher } from "../../types";
-import { type BlueskyReceipt, isBlueskyReceipt, validDid } from "./checkpoint";
+import {
+  type BlueskyReceipt,
+  blueskyCheckpoint,
+  blueskyPublication,
+  blueskyTargetSchema,
+  isBlueskyReceipt,
+  validDid,
+} from "./checkpoint";
 import { PROVIDER } from "./constants";
 import { postFacets } from "./facets";
 import { mediaEmbed } from "./media";
@@ -35,7 +42,11 @@ export const blueskyPublisher: PlatformPublisher = {
       );
       const token = profile?.accessToken;
       const did = profile?.profileId;
-      if (!(token && did && validDid.test(did))) {
+      if (
+        !(token && did && validDid.test(did)) ||
+        profile?._id !== ctx.socialProviderId ||
+        profile.socialType !== "BLUESKY"
+      ) {
         return yield* profileNotFound(PROVIDER);
       }
       const {
@@ -49,9 +60,10 @@ export const blueskyPublisher: PlatformPublisher = {
       }
       const target = content.providerSettings;
       if (
-        target &&
-        (target.type !== "BLUESKY" ||
-          target.socialProviderId !== ctx.socialProviderId)
+        content.socialProviderId !== ctx.socialProviderId ||
+        (target &&
+          (target.type !== "BLUESKY" ||
+            target.socialProviderId !== ctx.socialProviderId))
       ) {
         return yield* publishRejected(PROVIDER, "Invalid Bluesky target");
       }
@@ -86,9 +98,15 @@ export const blueskyPublisher: PlatformPublisher = {
           return yield* invalidMedia(PROVIDER, check.errors.join(". "));
         }
       }
+      const blueskyTarget = blueskyTargetSchema.safeParse({
+        postId: content.postId,
+        connectionId: ctx.socialProviderId,
+        profileId: did,
+        segmentCount: segments.length,
+      }).data;
       if (
-        state.blueskyCreating !== undefined ||
-        (Object.keys(state).length && !Array.isArray(state.blueskyReceipts))
+        !blueskyTarget ||
+        (Object.keys(state).length && !blueskyCheckpoint(state, blueskyTarget))
       ) {
         return yield* ambiguousPublish(PROVIDER);
       }
@@ -105,7 +123,7 @@ export const blueskyPublisher: PlatformPublisher = {
         isReceipt: (value): value is BlueskyReceipt =>
           isBlueskyReceipt(value, did),
         persist: save
-          ? (blueskyReceipts) => save({ blueskyReceipts })
+          ? (blueskyReceipts) => save({ blueskyTarget, blueskyReceipts })
           : undefined,
         publish: (segment, previous) =>
           Effect.gen(function* () {
@@ -156,6 +174,7 @@ export const blueskyPublisher: PlatformPublisher = {
               yield* Effect.tryPromise({
                 try: () =>
                   save({
+                    blueskyTarget,
                     blueskyCreating: true,
                     blueskyReceipts: [...previous],
                   }),
@@ -185,16 +204,17 @@ export const blueskyPublisher: PlatformPublisher = {
               },
               catch: (error) => fromUnknownCreate(PROVIDER, error),
             });
-            if (!isBlueskyReceipt(data, did)) {
+            if (
+              !isBlueskyReceipt(data, did) ||
+              previous.some((receipt) => receipt.uri === data.uri)
+            ) {
               return yield* ambiguousPublish(PROVIDER);
             }
             return { uri: data.uri, cid: data.cid };
           }),
       });
-      const root = receipts[0];
       return {
-        platformPostId: root.uri,
-        platformPostUrl: `https://bsky.app/profile/${did}/post/${root.uri.split("/").at(-1)}`,
+        ...blueskyPublication(did, receipts[0]),
         platformId: ctx.socialProviderId,
         postId: content.postId,
         postedAt: new Date(),

@@ -6,7 +6,7 @@ export const blueskyMeta: PlatformMeta = {
   editor: "normal",
   capabilities: {
     publish: true,
-    analytics: false,
+    analytics: true,
     supportsDM: false,
     multiStepConnect: false,
     // The provider publishes each content item sequentially as a reply,

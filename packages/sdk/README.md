@@ -26,6 +26,69 @@ Actual streamed responses are bounded to 8 MiB by default (`maxResponseBytes` is
 
 This package is prepared for distribution and has not been published. Evaluate locally with `npm pack --ignore-scripts` and install the resulting archive. Generation is build-only: `pnpm --filter @delulu/sdk generate`. Every API group needs an explicit public/private classification; new or stale groups fail generation. Run `test`, `typecheck` and `test:package` before release.
 
+## Choose a publishing account
+
+`listWorkspaceAccounts` reads all pages with `accounts:read`. Pass `authorizationId` to restrict the result to one authorization or `signal` to cancel. Use the connection ID selected by the user. Multiple accounts can share a platform.
+
+```js
+import { listWorkspaceAccounts } from "@delulu/sdk";
+
+const accounts = await listWorkspaceAccounts(client, {
+  workspaceId: process.env.DELULU_WORKSPACE_ID,
+});
+const destination = accounts.find(({ id }) => id === process.env.DELULU_CONNECTION_ID);
+if (!destination) throw new Error("Select an active account");
+```
+
+A changing total, repeated ID, stalled page or unexpected offset fails the lookup. Start a fresh lookup after checking the error. Each page has its own database snapshot, so changes that preserve the count can still go undetected.
+
+## Upload a file before drafting a post
+
+Use a workspace credential with `media:write`. Configure the exact HTTPS origin of the signed upload service independently, without a trailing slash. The origin can differ from the public media CDN. Loopback HTTP is supported for development.
+
+```js
+import { openAsBlob } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { uploadMedia } from "@delulu/sdk";
+
+const media = await uploadMedia(client, {
+  workspaceId: process.env.DELULU_WORKSPACE_ID,
+  storageOrigin: process.env.DELULU_STORAGE_ORIGIN,
+  filename: "cover.png",
+  file: await openAsBlob("cover.png", { type: "image/png" }),
+  altText: "Sun over the mountains",
+  onReserved: (id) => writeFile("cover.media-id", id, { flag: "wx" }),
+});
+console.log(media.id);
+```
+
+The helper accepts a typed Blob or File and an optional AbortSignal in `signal`. It uses global Fetch for storage, omits credentials and refuses redirects. Browsers need storage CORS for PUT with Content-Type and If-None-Match. The API client handles reservation and completion. The returned media ID is ready to attach to a draft.
+
+Use a unique checkpoint path per upload. The optional callback runs before the PUT. A failed callback stops the transfer and can leave a pending reservation. After an interruption, use `media.get` with the saved ID and `posts:read`. Reuse a ready record. If the upload succeeded but completion was interrupted, call `media.complete` with that same ID. The helper never retries an ambiguous write.
+
+## Follow a delivery into provider reporting
+
+Save the workspace ID, post ID, selected revision ID and each target ID when scheduling. After a publishing notification, read the selected target with `posts:read`. This makes one API request and requires no analytics access.
+
+```ts
+import { getDeliveryTarget } from "@delulu/sdk";
+
+const selection = { workspaceId, postId, revisionId, targetId };
+const target = await getDeliveryTarget(client, selection);
+console.log(target.status, target.platformPostId);
+```
+
+For a client with both `posts:read` and `stats:read`, use the same selection to include seven-day insights. Either helper accepts an optional `signal` in the selection.
+
+```ts
+import { deliveryReport } from "@delulu/sdk";
+
+const result = await deliveryReport(client, selection);
+console.log(result.target.status, result.metrics?.impressions ?? "unavailable");
+```
+
+Both helpers reject a different workspace, post, selected revision or target. Reporting runs only for a published target with a provider ID. Missing or ambiguous matches leave `metrics` null and preserve the receipt on `target`. Check `reporting?.stale` and `reporting?.cachedAt` before displaying cached values. Analytics access can fail after successful publication. Use `getDeliveryTarget` to check the outcome before considering another write.
+
 ## Instagram authorization
 
 Request publishing access with an empty body. Set `includeInsights` for analytics. Existing integrations that rely on comment and message automations must set `includeAutomations: true` on connect and reconnect. Both options are independent. The returned URL starts consent and does not prove that the account granted all permissions.

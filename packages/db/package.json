@@ -16,6 +16,10 @@
       "import": "./src/sql-script.ts",
       "types": "./src/sql-script.ts"
     },
+    "./testing/proposal": {
+      "import": "./test/proposal.ts",
+      "types": "./test/proposal.ts"
+    },
     "./testing/meta-advertising": {
       "import": "./test/meta-advertising.ts",
       "types": "./test/meta-advertising.ts"
