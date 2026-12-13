@@ -5,6 +5,7 @@ import {
   claimDomain,
   type DomainOperator,
   domainStatus,
+  listDomains,
   refreshDomain,
   revokeDomain,
 } from "@delulu/services/private-brand-domains";
@@ -32,6 +33,16 @@ export function brandDomainHandlers(operator: DomainOperator) {
   });
   return HttpApiBuilder.group(BrandDomainApi, "brandDomains", (handlers) =>
     handlers
+      .handle(
+        "list",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          const page = yield* listDomains(
+            yield* owner(params.agencyId),
+            payload.after
+          ).pipe(Effect.catchTag("SqlError", Effect.die));
+          return { ...page, items: page.items.map(view) };
+        })
+      )
       .handle(
         "claim",
         Effect.fnUntraced(function* ({ params, payload }) {

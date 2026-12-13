@@ -24,6 +24,7 @@ const claim = Schema.Struct({
   verifiedUntil: Schema.NullOr(Schema.NonEmptyString),
   revokedAt: Schema.NullOr(Schema.NonEmptyString),
 });
+export type DomainClaim = typeof claim.Type;
 const common = {
   params: { agencyId: Schema.NonEmptyString },
   success: claim,
@@ -37,6 +38,15 @@ const common = {
 const byId = { ...common, payload: Schema.Struct({ id: uuid }) };
 const domains = HttpApiGroup.make("brandDomains")
   .add(
+    HttpApiEndpoint.post("list", "/list", {
+      ...common,
+      payload: Schema.Struct({ after: Schema.optional(uuid) }),
+      success: Schema.Struct({
+        agencyId: Schema.NonEmptyString,
+        items: Schema.Array(claim).check(Schema.isMaxLength(10)),
+        nextCursor: Schema.NullOr(uuid),
+      }),
+    }),
     HttpApiEndpoint.post("claim", "/claim", {
       ...common,
       payload: Schema.Struct({

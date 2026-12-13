@@ -4,10 +4,11 @@ The [private API](../../packages/contracts/src/brand-domains.ts) exercises claim
 
 ## Owner workflow
 
-Use a full first-party session belonging to the agency owner. All four calls use POST under `/v1/agencies/:agencyId/brand/domains`.
+Use a full first-party session belonging to the agency owner. All five calls use POST under `/v1/agencies/:agencyId/brand/domains`.
 
 | Operation | Body | Result |
 | --- | --- | --- |
+| `list` | `{}` or `{"after":"<last claim UUID>"}` | Up to ten open claims ordered by hostname, the agency ID and a nullable next cursor. Restart with `{}` if the cursor claim was revoked. |
 | `claim` | `{"hostname":"app.studio.example"}` | The claim ID, unique proof, TXT record name and CNAME target. Repeating the request returns the same open challenge. |
 | `status` | `{"id":"<claim UUID>"}` | Last observation and timestamps. Reads do not contact the provider. |
 | `refresh` | `{"id":"<claim UUID>"}` | Fresh checks of ownership, routing, provider hostname and certificate. |
@@ -17,10 +18,16 @@ The initial implementation accepts a dedicated ASCII subdomain with at least thr
 
 The [DNS reader](https://developers.cloudflare.com/1.1.1.1/encryption/dns-over-https/make-api-requests/dns-json/) checks exact record owners. The [custom hostname lookup](https://developers.cloudflare.com/api/resources/custom_hostnames/methods/get/) must return the configured ID and hostname. [Cloudflare readiness](https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/domain-support/hostname-validation/) requires active hostname and SSL states alongside correct routing. `checkFailed` indicates unavailable or invalid evidence. A completed failed refresh clears eligibility. An interrupted refresh cannot extend the last successful check.
 
+## Owner dashboard
+
+In a controlled environment with the private handler installed, set `DELULU_BRAND_DOMAINS=true` on the app server to show Custom domains on the Agency page. Leave it unset on public deployments. The switch only exposes the controls. It cannot register the API, install the schema or provision a hostname.
+
+The owner can add a hostname, copy DNS records, check each verification result and confirm revocation. If a response is lost, reload the list to inspect the saved state before trying again. Switching agencies clears the previous agency's records and cancels pending requests.
+
 ## Routing boundary
 
 The registry permits one verified claim per hostname. Pending claims do not reserve it. A successful check lasts five minutes from the start of verification. Changes to the configured zone, record ID or target invalidate the previous binding. A newer check, loss of owner access or revocation prevents a delayed response from authorizing a claim.
 
 Only call `resolveDomain` with an exact hostname from trusted ingress. A null result must not serve another agency. A binding identifies a published brand and its revision, never workspace access. Persist the claim and brand IDs with any future callback transaction and resolve again before redirecting. The owner status response shows historical evidence. It cannot authorize an incoming request.
 
-Production still needs journal reconciliation, provider provisioning and removal, automated rechecks, trusted ingress, the owner dashboard, sign-in and callback integration, and authorized DNS and certificate tests. Registry revocation alone does not delete an external hostname or certificate.
+Production still needs journal reconciliation, provider provisioning and removal, automated rechecks, trusted ingress, dashboard verification with real sessions, sign-in and callback integration, and authorized DNS and certificate tests. Registry revocation alone does not delete an external hostname or certificate.

@@ -96,6 +96,40 @@ export const claimDomain = Effect.fn("BrandDomain.claim")(function* (
   );
 });
 
+export const listDomains = Effect.fn("BrandDomain.list")(function* (
+  owner: Owner,
+  after?: string
+) {
+  const sql = yield* SqlClient.SqlClient;
+  return yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const brandId = yield* authorize(owner);
+      let boundary = sql``;
+      if (after !== undefined) {
+        if (!uuid(after)) {
+          return yield* missing();
+        }
+        const [anchor] = yield* sql<{
+          hostname: string;
+        }>`SELECT hostname FROM brand_domain_claims
+        WHERE brand_id=${brandId} AND id=${after} AND revoked_at IS NULL FOR SHARE`;
+        if (!anchor) {
+          return yield* missing();
+        }
+        boundary = sql`AND hostname>${anchor.hostname}`;
+      }
+      const rows =
+        yield* sql<Claim>`SELECT ${fields(sql)} FROM brand_domain_claims
+      WHERE brand_id=${brandId} AND revoked_at IS NULL ${boundary} ORDER BY hostname LIMIT 11`;
+      return {
+        agencyId: owner.agencyId,
+        items: rows.slice(0, 10),
+        nextCursor: rows.length > 10 ? rows[9]!.id : null,
+      };
+    })
+  );
+});
+
 export const domainStatus = Effect.fn("BrandDomain.status")(function* (
   owner: Owner,
   id: string

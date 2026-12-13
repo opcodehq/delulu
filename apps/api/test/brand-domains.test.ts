@@ -97,6 +97,14 @@ it("protects domain enrollment and uses only operator-configured checks", async 
     verifiedUntil: null,
   });
   const id = { id: claim.id };
+  expect((await call("list", {}, "stranger")).status).toBe(403);
+  const list = await call("list", {});
+  expect(list.headers.get("cache-control")).toBe("no-store");
+  expect(await list.json()).toEqual({
+    agencyId,
+    items: [claim],
+    nextCursor: null,
+  });
   expect(
     (await call("refresh", { ...id, hostnameId, ownership: true })).status
   ).toBe(400);
@@ -156,5 +164,31 @@ it("protects domain enrollment and uses only operator-configured checks", async 
     revokedAt: expect.any(String),
     verifiedUntil: null,
   });
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(await (await call("list", {})).json()).toEqual({
+    agencyId,
+    items: [],
+    nextCursor: null,
+  });
+  expect((await call("list", { after: claim.id })).status).toBe(404);
+  for (let i = 0; i < 11; i++) {
+    expect(
+      (await call("claim", { hostname: "app" + i + ".studio.test" })).status
+    ).toBe(200);
+  }
+  const first = (await (await call("list", {})).json()) as {
+    items: { id: string }[];
+    nextCursor: string;
+  };
+  expect(first.items).toHaveLength(10);
+  expect(first.nextCursor).toBe(first.items.at(-1)?.id);
+  const second = (await (
+    await call("list", { after: first.nextCursor })
+  ).json()) as typeof first;
+  expect(second.items).toHaveLength(1);
+  expect(second.nextCursor).toBeNull();
+  expect(
+    new Set([...first.items, ...second.items].map((item) => item.id)).size
+  ).toBe(11);
   expect(send).toHaveBeenCalledTimes(3);
 });
