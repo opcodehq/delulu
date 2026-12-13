@@ -34,7 +34,15 @@ Repeat `--media` for multiple items. The post command prepares all media and cre
 
 ## Choose a video cover
 
-Set cover options on the video's media reference in an API or MCP post segment.
+Choose a frame for a Reel, then replace it with an image or remove the cover.
+
+```bash
+delulu post "Launch" --to instagram --media ./launch.mp4 --cover-frame 0.75 --draft
+delulu edit <post-id> --cover-image ./cover.jpg
+delulu edit <post-id> --clear-cover
+```
+
+In an API or MCP post segment, set cover options on the video attachment.
 For a video shared between TikTok and YouTube, include the frame time and a
 separately uploaded image.
 
@@ -54,6 +62,12 @@ TikTok uses the frame time. YouTube uses the uploaded image. Instagram Reels
 and video Pins prefer an explicit image over a frame time. Omit the image ID
 to request a frame on those destinations. An automatically generated preview
 does not override an explicit frame. Leave both fields out for Stories.
+
+When editing the same attachment with MCP, omit both fields to keep its cover.
+Supplying either field replaces the entire selection. To remove the cover,
+send `{"id":"media_aaaaaaaaaaaa","clearCover":true}` in the media list
+of `update_post`. The MCP tool removes the cover fields before submitting
+the edit to the API.
 
 ## Verification
 

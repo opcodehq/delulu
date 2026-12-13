@@ -12,6 +12,7 @@ import {
   makeComposerPostWrite,
   makePostEdit,
   type PinterestPostOptions,
+  type PostSegmentEdit,
   pinBlueskyPost,
   runEffect,
   type SimplePostSegment,
@@ -157,6 +158,8 @@ export class DeluluApiClient {
         data.content.length !== 1 ||
         data.content[0].text.trim() ||
         data.content[0].media?.length !== 1 ||
+        data.content[0].media[0]?.thumbnailTimestamp !== undefined ||
+        data.content[0].media[0]?.thumbnailMediaId !== undefined ||
         data.youtube ||
         data.privacyStatus ||
         data.pinterest ||
@@ -203,7 +206,10 @@ export class DeluluApiClient {
 
   async updatePost(
     id: string,
-    data: Partial<McpPostInput> & { workspaceId?: string }
+    data: Partial<Omit<McpPostInput, "content">> & {
+      content?: readonly PostSegmentEdit[];
+      workspaceId?: string;
+    }
   ) {
     const workspaceId = await this.resolveWorkspaceId(data.workspaceId);
     const current = await this.run(

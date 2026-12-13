@@ -42,7 +42,7 @@ export const uploadLocalMedia = async (input: {
           filename: basename(input.path),
           contentType,
           sizeBytes: file.size,
-          altText: input.altText,
+          ...(input.altText === undefined ? {} : { altText: input.altText }),
         },
       ],
     })
@@ -67,4 +67,39 @@ export const uploadLocalMedia = async (input: {
     })
   );
   return completed[0];
+};
+
+export const addMedia = async (input: {
+  readonly client: ApiClient;
+  readonly workspaceId: string;
+  readonly source: string;
+  readonly altText?: string;
+  readonly idempotencyKey?: string;
+}) => {
+  if (input.source.startsWith("media_")) {
+    return input.source;
+  }
+  if (input.source.startsWith("https://")) {
+    const imported = await runEffect(
+      input.client.media.import({
+        params: { workspaceId: input.workspaceId },
+        payload: {
+          url: input.source,
+          ...(input.altText === undefined ? {} : { altText: input.altText }),
+          ...(input.idempotencyKey === undefined
+            ? {}
+            : { idempotencyKey: input.idempotencyKey }),
+        },
+      })
+    );
+    return imported.id;
+  }
+  return (
+    await uploadLocalMedia({
+      client: input.client,
+      workspaceId: input.workspaceId,
+      path: input.source,
+      altText: input.altText,
+    })
+  ).id;
 };

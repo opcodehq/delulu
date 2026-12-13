@@ -94,3 +94,15 @@ it("rejects accidental segment loss and invalid replacement media", () => {
     })
   ).toThrow("not ready");
 });
+
+it("replaces the previous image when a frame is explicitly selected", () => {
+  const edit = makePostEdit(current, {
+    connections,
+    content: [
+      { text: "Film", media: [{ id: media[0]!.id, thumbnailTimestamp: 0 }] },
+    ],
+  });
+  expect(edit.groups[0]?.segments[0]?.media).toEqual([
+    { id: media[0]!.id, altText: "Waves", thumbnailTimestamp: 0 },
+  ]);
+});

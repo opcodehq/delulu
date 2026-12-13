@@ -69,8 +69,13 @@ import {
   shutdownTelemetry,
   trackCommand,
 } from "./telemetry.js";
-import { uploadLocalMedia } from "./upload.js";
+import { addMedia } from "./upload.js";
 import { CLI_VERSION } from "./version.js";
+import {
+  prepareVideoCover,
+  validateCoverTargets,
+  videoCoverOptions,
+} from "./video-cover.js";
 import { withVideoOptions, youtubeOptions } from "./youtube.js";
 
 const program = new Command();
@@ -111,39 +116,6 @@ const automationScope = (workspaceId: string) => ({
   platform: "instagram" as const,
   category: "dm",
 });
-
-const addMedia = async (input: {
-  readonly client: ApiClient;
-  readonly workspaceId: string;
-  readonly source: string;
-  readonly altText?: string;
-  readonly idempotencyKey?: string;
-}) => {
-  if (input.source.startsWith("media_")) {
-    return input.source;
-  }
-  if (input.source.startsWith("https://")) {
-    const imported = await runEffect(
-      input.client.media.import({
-        params: { workspaceId: input.workspaceId },
-        payload: {
-          url: input.source,
-          altText: input.altText,
-          idempotencyKey: input.idempotencyKey,
-        },
-      })
-    );
-    return imported.id;
-  }
-  return (
-    await uploadLocalMedia({
-      client: input.client,
-      workspaceId: input.workspaceId,
-      path: input.source,
-      altText: input.altText,
-    })
-  ).id;
-};
 
 const requireConfirmation = (confirmed: boolean, command: string) => {
   if (!confirmed) {
@@ -1260,6 +1232,14 @@ const withPublishingOptions = (command: Command) =>
     )
     .option("--pinterest-link <url>", "Website opened by the Pin")
     .option(
+      "--cover-frame <seconds>",
+      "Select a video frame for TikTok, Instagram or Pinterest"
+    )
+    .option(
+      "--cover-image <source>",
+      "Use a cover image from a local file, HTTPS URL or workspace media ID"
+    )
+    .option(
       "--bluesky-card <url>",
       "Attach a Bluesky link card to the first post"
     )
@@ -1350,6 +1330,7 @@ withPublishingOptions(program.command("post [caption]"))
         : command.at
           ? "schedule"
           : "draft";
+      const cover = videoCoverOptions(command);
       const youtube = youtubeOptions(command);
       const reference = blueskyLink(command);
       const blueskyCard = readBlueskyCard(command);
@@ -1359,6 +1340,7 @@ withPublishingOptions(program.command("post [caption]"))
         .map((tag: string) => tag.trim());
       const fingerprintValue = {
         workspaceId: id,
+        ...(cover ? { cover } : {}),
         ...(youtube ? { youtube } : {}),
         ...(reference === undefined ? {} : { reference }),
         ...(blueskyCard === undefined ? {} : { blueskyCard }),
@@ -1400,8 +1382,16 @@ withPublishingOptions(program.command("post [caption]"))
       let existingTrialReelMedia:
         | { readonly id: string; readonly mediaType: string }
         | undefined;
-      if (command.trialReel) {
+      if (cover) {
         availableAccounts = await listAccounts(client, id);
+        validateCoverTargets(
+          cover,
+          resolveAccounts(availableAccounts, command.to),
+          splitValues(command.media).length
+        );
+      }
+      if (command.trialReel) {
+        availableAccounts ??= await listAccounts(client, id);
         validateTrialReelTargets(
           true,
           resolveAccounts(availableAccounts, command.to)
@@ -1502,13 +1492,25 @@ withPublishingOptions(program.command("post [caption]"))
               );
               return { id: media.id, mediaType: media.mediaType };
             },
-            create: (input) =>
-              runEffect(
+            create: async (input) => {
+              const media = cover
+                ? [
+                    await prepareVideoCover(
+                      client,
+                      id,
+                      input.mediaIds[0]!,
+                      cover,
+                      operation.idempotencyKey
+                    ),
+                  ]
+                : undefined;
+              return runEffect(
                 client.posts.create({
                   params: { workspaceId: id },
                   payload: makeSimplePostWrite({
                     caption: input.caption,
                     connections: input.connections,
+                    media,
                     mediaIds: input.mediaIds,
                     intent: input.intent,
                     idempotencyKey: input.idempotencyKey,
@@ -1516,7 +1518,8 @@ withPublishingOptions(program.command("post [caption]"))
                     privacy: input.privacy,
                   }),
                 })
-              ),
+              );
+            },
             get: (postId) =>
               runEffect(
                 client.posts.get({ params: { workspaceId: id, id: postId } })
@@ -1617,6 +1620,7 @@ program
 
 withPublishingOptions(program.command("edit <post-id> [caption]"))
   .description("Edit a draft or scheduled post without publishing it")
+  .option("--clear-cover", "Remove the saved video frame and image")
   .option("--clear-pinterest-section", "Remove the saved board section")
   .option("--clear-pinterest-link", "Remove the Pin destination link")
   .option("--clear-bluesky-card", "Remove the Bluesky link card")
@@ -1634,6 +1638,7 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
       if (command.at && command.draft) {
         throw usageError("Choose only one of --at or --draft");
       }
+      const cover = videoCoverOptions(command);
       const youtube = youtubeOptions(command);
       const reference = blueskyLink(command);
       const blueskyCard = readBlueskyCard(command);
@@ -1650,6 +1655,7 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
           workspaceId: id,
           postId,
           replacement,
+          ...(cover ? { cover } : {}),
           ...(youtube ? { youtube } : {}),
           ...(reference === undefined ? {} : { reference }),
           ...(blueskyCard === undefined ? {} : { blueskyCard }),
@@ -1676,7 +1682,7 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
         client.posts.get({ params: { workspaceId: id, id: postId } })
       );
       if (
-        (replacement || command.media.length) &&
+        (replacement || command.media.length || cover) &&
         (current.groups.length !== 1 ||
           current.groups[0]?.segments.length !== 1)
       ) {
@@ -1724,24 +1730,57 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
         ...edit,
         content: replacement ? [{ text: replacement }] : undefined,
       });
-      if (command.media.length) {
-        const media = await Promise.all(
-          command.media.map(async (source: string, index: number) => ({
-            id: await addMedia({
-              client,
-              workspaceId: id,
-              source,
-              altText: command.alt,
-              idempotencyKey: `${operation.idempotencyKey}:media:${index}`,
-            }),
-          }))
-        );
+      if (command.media.length || cover) {
+        const segment = current.groups[0]!.segments[0]!;
+        const sources: string[] = command.media;
+        if (cover) {
+          validateCoverTargets(
+            cover,
+            selected,
+            command.media.length ? sources.length : segment.media.length
+          );
+          if (
+            !cover.clear &&
+            payload.targets.some(
+              ({ settings }) =>
+                (settings.platform === "INSTAGRAM" ||
+                  settings.platform === "FACEBOOK") &&
+                settings.values.shareToStory
+            )
+          ) {
+            throw usageError("Stories cannot have a custom cover");
+          }
+        }
+        const media = command.media.length
+          ? await Promise.all(
+              sources.map(async (source: string, index: number) => ({
+                id: await addMedia({
+                  client,
+                  workspaceId: id,
+                  source,
+                  altText: command.alt,
+                  idempotencyKey: `${operation.idempotencyKey}:media:${index}`,
+                }),
+              }))
+            )
+          : segment.media;
+        const attachments = cover
+          ? [
+              await prepareVideoCover(
+                client,
+                id,
+                media[0]!.id,
+                cover,
+                operation.idempotencyKey
+              ),
+            ]
+          : media;
         payload = makePostEdit(current, {
           ...edit,
           content: [
             {
-              text: replacement || current.groups[0]!.segments[0]!.text,
-              media,
+              text: replacement || segment.text,
+              media: attachments,
             },
           ],
         });

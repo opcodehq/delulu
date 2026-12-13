@@ -260,6 +260,77 @@ it("MCP writes Bluesky languages and rejects duplicate tags", async () => {
   }
 });
 
+it("updates, preserves and removes a video cover through the scoped post tool", async () => {
+  const video = "media_aaaaaaaaaaaa";
+  const image = "media_bbbbbbbbbbbb";
+  const { client, update } = fakeApi(
+    [
+      {
+        connectionId: youtube.id,
+        groupId: "default",
+        scheduledAt: null,
+        settings: {
+          platform: "YOUTUBE",
+          values: { privacy: "PRIVATE", madeForKids: true },
+        },
+      },
+    ],
+    {
+      groups: [
+        {
+          id: "default",
+          isDefault: true,
+          segments: [
+            {
+              text: "Film",
+              media: [{ id: video, thumbnailMediaId: image, altText: "Sun" }],
+            },
+          ],
+        },
+      ],
+    }
+  );
+  const mcp = await connectTools(client);
+  try {
+    const edit = (fields: object) =>
+      mcp.callTool({
+        name: "update_post",
+        arguments: {
+          workspaceId,
+          id: "post_aaaaaaaaaaaa",
+          content: [
+            {
+              name: "Video",
+              order: 0,
+              text: "Film",
+              media: [{ id: video, ...fields }],
+            },
+          ],
+        },
+      });
+    for (const [fields, expected] of [
+      [{}, { thumbnailMediaId: image }],
+      [{ thumbnailTimestamp: 0 }, { thumbnailTimestamp: 0 }],
+      [{ clearCover: true }, {}],
+    ] as const) {
+      expect((await edit(fields)).isError).toBeFalsy();
+      const { payload } = update.mock.calls.at(-1)![0] as {
+        payload: { groups: { segments: { media: unknown[] }[] }[] };
+      };
+      expect(payload.groups[0]!.segments[0]!.media).toEqual([
+        { id: video, altText: "Sun", ...expected },
+      ]);
+    }
+    expect(
+      (await edit({ clearCover: true, thumbnailTimestamp: 0 })).isError
+    ).toBe(true);
+    expect((await edit({ thumbnailTimestamp: -1 })).isError).toBe(true);
+    expect(update).toHaveBeenCalledTimes(3);
+  } finally {
+    await mcp.close();
+  }
+});
+
 it("edits the current YouTube draft without flattening custom content or resetting disclosure", async () => {
   const values = {
     privacy: "PRIVATE",

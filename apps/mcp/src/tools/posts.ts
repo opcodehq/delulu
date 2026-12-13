@@ -30,21 +30,46 @@ const youtube = z
   .strict()
   .optional()
   .describe("Apply only to selected YouTube channels");
-const content = z
+const attachment = z
+  .object({
+    id: z.string().describe("Completed workspace media ID"),
+    altText: z.string().optional(),
+    thumbnailMediaId: z
+      .string()
+      .optional()
+      .describe(
+        "Ready cover image ID in the same workspace. Include the frame too when sharing a video with TikTok."
+      ),
+    thumbnailTimestamp: z
+      .number()
+      .nonnegative()
+      .optional()
+      .describe(
+        "Video frame time in seconds, including zero. Selecting a cover replaces the prior image and frame."
+      ),
+  })
+  .strict();
+const segment = z.object({
+  order: z.number(),
+  name: z.string(),
+  text: z.string(),
+  title: z.string().optional(),
+  tags: z.array(z.string()).optional(),
+  media: z.array(attachment).optional(),
+});
+const content = z.array(segment).min(1).describe("Segments in delivery order.");
+const editedContent = z
   .array(
-    z.object({
-      order: z.number(),
-      name: z.string(),
-      text: z.string(),
-      title: z.string().optional(),
-      tags: z.array(z.string()).optional(),
+    segment.extend({
       media: z
         .array(
-          z.object({
-            id: z.string().describe("Completed workspace media ID"),
-            altText: z.string().optional(),
-            thumbnailMediaId: z.string().optional(),
-            thumbnailTimestamp: z.number().optional(),
+          attachment.extend({
+            clearCover: z
+              .boolean()
+              .optional()
+              .describe(
+                "Remove the saved cover image and frame. Omit all cover fields to preserve them."
+              ),
           })
         )
         .optional(),
@@ -218,7 +243,7 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
     "Edit the latest draft. Only explicit scheduling or moving to SAVED replaces a selected revision.",
     {
       id: z.string().describe("Post ID"),
-      content: content.optional(),
+      content: editedContent.optional(),
       status: z
         .enum(["SAVED", "SCHEDULED"])
         .optional()
