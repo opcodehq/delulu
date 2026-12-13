@@ -3,6 +3,7 @@ import {
   type GoogleAdInventory,
   type GoogleAdMetrics,
   type GoogleCampaignInventory,
+  type GoogleDeliveryInventory,
   type MetaAdInventory,
   type MetaAdReport,
   type MetaAdSetInventory,
@@ -21,7 +22,7 @@ import {
   SelectValue,
 } from "@delulu/design-system/components/ui/select";
 import { useState } from "react";
-import { formatBudget } from "./google-budget";
+import { GoogleInventory } from "./google-inventory";
 import type { AdConnection, SavedAccount } from "./linked-accounts";
 
 const labels = {
@@ -31,6 +32,7 @@ const labels = {
   adset: "Ad set",
   adSets: "Ad set settings",
   adGroup: "Ad group",
+  adGroups: "Ad group settings",
   ad: "Ad",
   ads: "Ad settings",
   creatives: "Creative library",
@@ -51,6 +53,11 @@ function lastWeek(timeZone: string) {
 }
 
 const inventoryLabels = {
+  adGroups: {
+    button: "Load ad groups",
+    description:
+      "Current group bids and campaign status. A bid can differ from the price paid per click.",
+  },
   campaigns: {
     button: "Load campaigns",
     description:
@@ -59,7 +66,7 @@ const inventoryLabels = {
   ads: {
     button: "Load ads",
     description:
-      "Current ad delivery settings and the creative assigned to each ad.",
+      "Current ad settings and the status of the parent ad group or ad set.",
   },
   adSets: {
     button: "Load ad sets",
@@ -178,70 +185,6 @@ function DeliverySettings({
   );
 }
 
-function GoogleCampaignSettings({
-  inventory,
-  offset,
-  pageSize,
-}: {
-  inventory: GoogleCampaignInventory;
-  offset: number;
-  pageSize: number;
-}) {
-  const amount = (micros: string | null) =>
-    micros === null
-      ? "Unavailable"
-      : inventory.account.currency + " " + formatBudget(micros);
-  return (
-    <>
-      <p className="text-muted-foreground text-sm">
-        Retrieved {new Date(inventory.fetchedAt).toLocaleString()}
-      </p>
-      {!inventory.campaigns.length && <p>Google Ads returned no campaigns.</p>}
-      {inventory.campaigns
-        .slice(offset, offset + pageSize)
-        .map(({ id, name, status, channel, biddingStrategy, budget }) => (
-          <article className="space-y-2 border-t pt-3" key={id}>
-            <h3 className="break-words font-medium">
-              {name || "Campaign"} · {id}
-            </h3>
-            <p className="break-words text-sm">
-              {budget
-                ? (budget.shared === null
-                    ? "Budget"
-                    : budget.shared
-                      ? "Shared budget"
-                      : "Individual budget") +
-                  " · " +
-                  budget.id
-                : "Budget unavailable"}
-            </p>
-            <dl className="grid grid-cols-2 gap-3 text-sm">
-              {[
-                ["Status", status],
-                ["Channel", channel],
-                ["Bidding strategy", biddingStrategy],
-                ...(budget
-                  ? [
-                      ["Budget period", budget.period],
-                      ["Daily budget", amount(budget.amountMicros)],
-                      ["Total budget", amount(budget.totalAmountMicros)],
-                    ]
-                  : []),
-              ].map(([label, value]) => (
-                <div key={label}>
-                  <dt>{label}</dt>
-                  <dd className="break-words font-medium tabular-nums">
-                    {value ?? "Unavailable"}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </article>
-        ))}
-    </>
-  );
-}
-
 export function AdvertisingReport({
   account,
   connection,
@@ -261,12 +204,17 @@ export function AdvertisingReport({
     | MetaCreativeLibrary
     | GoogleAdMetrics
     | GoogleCampaignInventory
+    | GoogleDeliveryInventory
     | GoogleAdInventory
   >();
   const [offset, setOffset] = useState(0);
   const page = result && "rows" in result ? result : undefined;
   const googleSettings =
-    result && "campaigns" in result && "account" in result ? result : undefined;
+    result &&
+    ("campaigns" in result || "items" in result) &&
+    "account" in result
+      ? result
+      : undefined;
   const settings =
     result &&
     !("account" in result) &&
@@ -284,15 +232,21 @@ export function AdvertisingReport({
   const total =
     page?.rows.length ??
     creatives?.length ??
-    googleSettings?.campaigns.length ??
-    0;
+    (googleSettings
+      ? "campaigns" in googleSettings
+        ? googleSettings.campaigns.length
+        : googleSettings.items.length
+      : 0);
   const pageSize = 25;
   const excluded =
-    connection.provider === "Meta" ? ["adGroup"] : ["adset", "adSets", "ads"];
+    connection.provider === "Meta"
+      ? ["adGroup", "adGroups"]
+      : ["adset", "adSets"];
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const inventoryLabel =
     level === "campaigns" ||
+    level === "adGroups" ||
     level === "ads" ||
     level === "adSets" ||
     level === "creatives"
@@ -325,7 +279,11 @@ export function AdvertisingReport({
         grantId: account.grantId,
         ...(cursor ? { cursor } : {}),
       };
-      if (connection.provider === "Meta" && level !== "adGroup") {
+      if (
+        connection.provider === "Meta" &&
+        level !== "adGroup" &&
+        level !== "adGroups"
+      ) {
         const payload = { ...selection, accountId: account.id };
         const request = { params, payload };
         const data =
@@ -356,21 +314,29 @@ export function AdvertisingReport({
       } else if (
         connection.provider === "Google Ads" &&
         level !== "adset" &&
-        level !== "ads" &&
         level !== "adSets"
       ) {
         const payload = { ...selection, customerId: account.id };
         const data =
-          level === "campaigns"
-            ? await runEffect(connection.client.campaigns({ params, payload }))
-            : level === "creatives"
-              ? await runEffect(connection.client.assets({ params, payload }))
-              : await runEffect(
-                  connection.client.report({
-                    params,
-                    payload: { ...payload, level, ...range },
-                  })
-                );
+          level === "ads" || level === "adGroups"
+            ? await runEffect(
+                connection.client.deliverySettings({
+                  params,
+                  payload: { ...payload, kind: level },
+                })
+              )
+            : level === "campaigns"
+              ? await runEffect(
+                  connection.client.campaigns({ params, payload })
+                )
+              : level === "creatives"
+                ? await runEffect(connection.client.assets({ params, payload }))
+                : await runEffect(
+                    connection.client.report({
+                      params,
+                      payload: { ...payload, level, ...range },
+                    })
+                  );
         const current = data.account;
         if (
           current.customerId !== account.id ||
@@ -378,6 +344,7 @@ export function AdvertisingReport({
           current.currency !== account.currency ||
           current.timeZone !== account.timeZone ||
           current.testAccount !== account.testAccount ||
+          ("items" in data && data.kind !== level) ||
           current.manager ||
           current.status !== "ENABLED" ||
           ("rows" in data && !matchesRange(data))
@@ -472,7 +439,7 @@ export function AdvertisingReport({
       )}
       {result && "ads" in result && <AdSettings inventory={result} />}
       {googleSettings && (
-        <GoogleCampaignSettings
+        <GoogleInventory
           inventory={googleSettings}
           offset={offset}
           pageSize={pageSize}

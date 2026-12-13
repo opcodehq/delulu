@@ -72,6 +72,7 @@ async function setup(
   );
   let saved = false;
   const overrides = [...mismatches];
+  let wrongKind = true;
   await page.route(api + "*", async (request) => {
     const req = request.request();
     const op = req.url().slice(api.length);
@@ -213,6 +214,48 @@ async function setup(
             ],
           },
         });
+      case "delivery-settings": {
+        const kind = body.kind;
+        expect(["ads", "adGroups"]).toContain(kind);
+        expect(body).toEqual({
+          kind,
+          customerId: "22",
+          grantId,
+          ...(body.cursor ? { cursor: "next-" + kind } : {}),
+        });
+        const returned = wrongKind ? "ads" : kind;
+        wrongKind = false;
+        const ad =
+          returned === "ads"
+            ? {
+                id: "55",
+                name: "Autumn ad",
+                status: "ENABLED",
+                type: "RESPONSIVE_SEARCH_AD",
+                approvalStatus: null,
+                reviewStatus: "REVIEW_IN_PROGRESS",
+              }
+            : null;
+        const item = {
+          campaignId: "13",
+          campaignStatus: "PAUSED",
+          groupId: "44",
+          groupName: "Autumn group",
+          groupStatus: "ENABLED",
+          groupType: "SEARCH_STANDARD",
+          cpcBidMicros: "0",
+          ad,
+        };
+        return request.fulfill({
+          json: {
+            account,
+            fetchedAt: Date.now(),
+            kind: returned,
+            nextCursor: body.cursor ? null : "next-" + returned,
+            items: body.cursor ? [] : [item],
+          },
+        });
+      }
       case "campaigns":
         expect(body).toEqual({
           customerId: "22",
@@ -294,7 +337,7 @@ test("recovers lost callback and completion responses, verifies the manager rout
   await button("Review saved accounts").click();
   await button("View report").click();
   await page.getByRole("combobox", { name: "Report level" }).click();
-  await page.getByRole("option", { name: "Ad group" }).click();
+  await page.getByRole("option", { name: "Ad group", exact: true }).click();
   const panel = page.getByRole("region", {
     name: "Reporting for North Studio",
   });
@@ -333,6 +376,42 @@ test("recovers lost callback and completion responses, verifies the manager rout
     panel.getByText("Google Ads returned no campaigns.")
   ).toBeVisible();
   await expect(panel.getByText("Autumn launch · 13")).toHaveCount(0);
+  await panel.getByRole("combobox", { name: "Report level" }).click();
+  await page.getByRole("option", { name: "Ad group settings" }).click();
+  await expect(panel.getByLabel("Start date")).toHaveCount(0);
+  await button("Load ad groups").click();
+  await expect(panel.getByRole("alert")).toBeVisible();
+  await expect(panel.getByText("Autumn ad · 55")).toHaveCount(0);
+  await button("Load ad groups").click();
+  for (const value of [
+    "Autumn group · 44",
+    "Campaign 13",
+    "PAUSED",
+    "ENABLED",
+    "SEARCH_STANDARD",
+    "USD 0.000000",
+  ]) {
+    await expect(panel.getByText(value, { exact: true })).toBeVisible();
+  }
+  await button("Next results").click();
+  await expect(
+    panel.getByText("Google Ads returned no ad groups.")
+  ).toBeVisible();
+  await panel.getByRole("combobox", { name: "Report level" }).click();
+  await page.getByRole("option", { name: "Ad settings", exact: true }).click();
+  await button("Load ads").click();
+  for (const value of [
+    "Autumn ad · 55",
+    "Campaign 13 · Autumn group · 44",
+    "PAUSED",
+    "RESPONSIVE_SEARCH_AD",
+    "REVIEW_IN_PROGRESS",
+    "Unavailable",
+  ]) {
+    await expect(panel.getByText(value, { exact: true })).toBeVisible();
+  }
+  await button("Next results").click();
+  await expect(panel.getByText("Google Ads returned no ads.")).toBeVisible();
   await button("Disconnect North Studio").click();
   await button("Confirm disconnect").click();
   await expect(page.getByText("No saved ad accounts.")).toBeVisible();

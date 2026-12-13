@@ -519,3 +519,43 @@ it("pages submitted campaigns with tied timestamps and excludes previews", async
   });
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it("binds Google delivery cursors to the inventory kind and checks grant removal", async () => {
+  const { input, receipt, fetch } = await link();
+  for (const response of [
+    roots,
+    profile,
+    { nextPageToken: "remote-token" },
+    roots,
+    profile,
+    {},
+  ]) {
+    fetch.mockResolvedValueOnce(Response.json(response));
+  }
+  const first = await run(readLinkedGoogleAds(input, receipt, "adGroups"));
+  expect(first).toMatchObject({ kind: "adGroups", items: [] });
+  expect(first.nextCursor).toBeTruthy();
+  expect(JSON.stringify(first)).not.toContain("remote-token");
+  for (const other of ["campaigns", "ads", "assets"] as const) {
+    await run(
+      Effect.flip(readLinkedGoogleAds(input, receipt, other, first.nextCursor!))
+    );
+  }
+  expect(fetch).toHaveBeenCalledTimes(3);
+  const last = await run(
+    readLinkedGoogleAds(input, receipt, "adGroups", first.nextCursor!)
+  );
+  expect(last).toMatchObject({ items: [], nextCursor: null });
+  const body = JSON.parse(String(fetch.mock.calls[5]?.[1]?.body));
+  expect(body.pageToken).toBe("remote-token");
+  expect(body.query).toContain("FROM ad_group ORDER BY ad_group.id");
+  await run(disconnectGoogleAds(input, receipt));
+  expect(
+    await run(
+      Effect.flip(
+        readLinkedGoogleAds(input, receipt, "adGroups", first.nextCursor!)
+      )
+    )
+  ).toMatchObject({ reason: "denied" });
+  expect(fetch).toHaveBeenCalledTimes(6);
+});

@@ -3,6 +3,7 @@ import {
   type GoogleAdsAccount,
   type GoogleAdsAssets,
   type GoogleAdsCampaigns,
+  type GoogleAdsDeliverySettings,
   type GoogleAdsLinked,
   type GoogleAdsReport,
   GoogleAdsRoute,
@@ -37,6 +38,7 @@ export type GoogleAdAccount = typeof GoogleAdsAccount.Type;
 export type GoogleAdStatus = typeof GoogleAdsStatus.Type;
 export type GoogleAdLinks = typeof GoogleAdsLinked.Type;
 export type GoogleAdMetrics = typeof GoogleAdsReport.Type;
+export type GoogleDeliveryInventory = typeof GoogleAdsDeliverySettings.Type;
 export type GoogleCampaignInventory = typeof GoogleAdsCampaigns.Type;
 export type GoogleAdInventory = typeof GoogleAdsAssets.Type;
 export function createGoogleAdsClient({ baseUrl, getToken }: ApiClientConfig) {

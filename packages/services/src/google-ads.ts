@@ -281,7 +281,12 @@ export const verifyGoogleAdsCustomer = Effect.fn("GoogleAds.verify")(function* (
 });
 
 // Keep account verification and the subsequent read on the same login route.
-export function readGoogleAdsPage<S extends Schema.Decoder<unknown, never>>(
+export function readGoogleAdsPage<
+  S extends Schema.Decoder<
+    { readonly nextPageToken?: string | undefined },
+    never
+  >,
+>(
   credentials: GoogleAdsCredentials,
   route: GoogleAdsRoute,
   schema: S,
@@ -289,8 +294,14 @@ export function readGoogleAdsPage<S extends Schema.Decoder<unknown, never>>(
   pageToken?: string
 ) {
   return Effect.gen(function* () {
+    if (pageToken !== undefined && !Schema.is(googlePageToken)(pageToken)) {
+      return yield* googleAdsFailure("invalid");
+    }
     const account = yield* verifyGoogleAdsCustomer(credentials, route);
     const page = yield* search(credentials, account, schema, query, pageToken);
+    if (page.nextPageToken && page.nextPageToken === pageToken) {
+      return yield* googleAdsFailure("invalid");
+    }
     return { account, page };
   });
 }

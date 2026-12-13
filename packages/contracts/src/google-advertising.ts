@@ -84,6 +84,36 @@ export const GoogleAdsAssets = Schema.Struct({
   ).check(Schema.isMaxLength(10_000)),
 });
 const count = Schema.NullOr(AdvertisingCount);
+const deliveryKind = Schema.Literals(["adGroups", "ads"]);
+export const GoogleAdsDeliverySettings = Schema.Struct({
+  ...page,
+  kind: deliveryKind,
+  items: Schema.Array(
+    Schema.Struct({
+      campaignId: id,
+      campaignStatus: Schema.NonEmptyString,
+      groupId: id,
+      groupName: label,
+      groupStatus: Schema.NonEmptyString,
+      groupType: Schema.NonEmptyString,
+      cpcBidMicros: count,
+      ad: Schema.NullOr(
+        Schema.Struct({
+          id,
+          name: label,
+          type: Schema.NonEmptyString,
+          status: Schema.NonEmptyString,
+          approvalStatus: label,
+          reviewStatus: label,
+        })
+      ),
+    })
+  ).check(Schema.isMaxLength(10_000)),
+}).check(
+  Schema.makeFilter((value) =>
+    value.items.every((item) => (item.ad !== null) === (value.kind === "ads"))
+  )
+);
 export const GoogleAdsCampaigns = Schema.Struct({
   ...page,
   campaigns: Schema.Array(
@@ -509,6 +539,11 @@ const group = HttpApiGroup.make("googleAds")
       ...common,
       payload: report,
       success: GoogleAdsReport,
+    }),
+    HttpApiEndpoint.post("deliverySettings", "/delivery-settings", {
+      ...common,
+      payload: Schema.Struct({ ...request, kind: deliveryKind }),
+      success: GoogleAdsDeliverySettings,
     }),
     HttpApiEndpoint.post("campaigns", "/campaigns", {
       ...common,

@@ -10,6 +10,7 @@ import { issueGoogleAdsToken } from "./google-ads-oauth";
 import {
   googleAdsAssets,
   googleAdsCampaigns,
+  googleAdsDeliverySettings,
   googleAdsReport,
   reportQuery,
 } from "./google-ads-reports";
@@ -186,10 +187,12 @@ type Report = Omit<typeof reportQuery.Type, "pageToken">;
 export const readLinkedGoogleAds = Effect.fnUntraced(function* (
   input: AdvertisingSession,
   selection: Selection,
-  report: Report | "assets" | "campaigns",
+  report: Report | "assets" | "campaigns" | "ads" | "adGroups",
   cursor?: string
 ) {
   if (
+    report !== "ads" &&
+    report !== "adGroups" &&
     report !== "assets" &&
     report !== "campaigns" &&
     !Schema.is(reportQuery)(report)
@@ -207,11 +210,13 @@ export const readLinkedGoogleAds = Effect.fnUntraced(function* (
   const pageToken = yield* readCursor(key, cursor);
   const credentials = yield* credentialsFor(input, row);
   const { nextPageToken, ...page } =
-    report === "campaigns"
-      ? yield* googleAdsCampaigns(credentials, row, pageToken)
-      : report === "assets"
-        ? yield* googleAdsAssets(credentials, row, pageToken)
-        : yield* googleAdsReport(credentials, row, { ...report, pageToken });
+    report === "adGroups" || report === "ads"
+      ? yield* googleAdsDeliverySettings(credentials, row, report, pageToken)
+      : report === "campaigns"
+        ? yield* googleAdsCampaigns(credentials, row, pageToken)
+        : report === "assets"
+          ? yield* googleAdsAssets(credentials, row, pageToken)
+          : yield* googleAdsReport(credentials, row, { ...report, pageToken });
   const nextCursor = nextPageToken
     ? yield* seal({ key, after: nextPageToken })
     : null;

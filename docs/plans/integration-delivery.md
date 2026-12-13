@@ -607,3 +607,13 @@ The view shows [campaign status, channel and bidding strategy](https://developer
 The first HTTP test returned 404. The first desktop check showed that a report with a different manager could appear under the selected customer. The dashboard now checks the customer, manager, account type, status, currency and time zone before displaying Google data. Both Meta and Google dated reports must match the requested level and date range. Before release, compare shared and individual budgets with an authorized test account and check pagination and grant removal. No real account or ad delivery was used.
 
 Local verification passed 794 unit tests, 385 isolated PostgreSQL integration tests, 38 desktop and mobile browser checks, five type checks, lint, the Workers boundary and the Next production build with example settings and local workerd loopback warnings. Evidence is in `.context/gsettings-*.log`.
+
+### Google Ads ad groups and ads · private verification
+
+In the linked customer report, select **Ad group settings** or **Ad settings**. The private `POST /v1/workspaces/:workspaceId/advertising/google/delivery-settings` endpoint takes `customerId`, `grantId`, `kind` (`adGroups` or `ads`) and an optional cursor. The two views have independent cursors. Both use the stored manager route and reject conflicting campaign, group or ad identities. A single ad can appear in multiple groups. Its assignment is identified by the group and ad IDs together.
+
+Compare campaign and group status before interpreting the [ad status and policy review](https://developers.google.com/google-ads/api/fields/v26/ad_group_ad). An enabled ad can have a paused parent. A configured [CPC bid](https://developers.google.com/google-ads/api/fields/v26/ad_group#ad_group.cpc_bid_micros) applies to manual CPC bidding. Use the dated report for spend. Missing bids and policy fields remain unavailable.
+
+The first HTTP test returned 404. Simulated provider tests cover account and grant boundaries, parent mismatches, repeated cursors, duplicates, ad reuse and recovery from a response for the wrong view. Check the queries, omitted fields, manager access, policy results and pagination against an authorized Google Ads test account before enabling the route. No campaigns were changed.
+
+Local verification passed 802 unit tests, 386 disposable PostgreSQL integration tests, 38 browser checks on desktop and mobile, five type checks, lint, the Workers boundary and the Next production build with local workerd loopback warnings. See `.context/gdelivery-*.log`.

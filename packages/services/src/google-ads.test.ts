@@ -8,6 +8,7 @@ import {
 import {
   googleAdsAssets,
   googleAdsCampaigns,
+  googleAdsDeliverySettings,
   googleAdsReport,
 } from "./google-ads-reports";
 
@@ -379,5 +380,100 @@ it.each([
   fixture(roots, profile, response);
   expect(
     await run(Effect.flip(googleAdsCampaigns(credentials, direct, "repeat")))
+  ).toMatchObject({ reason: "invalid" });
+});
+
+function placement(groupId: string, adId: string) {
+  const campaign = {
+    id: "13",
+    status: "PAUSED",
+    resourceName: "customers/22/campaigns/13",
+  };
+  const adGroup = {
+    id: groupId,
+    resourceName: "customers/22/adGroups/" + groupId,
+    status: "ENABLED",
+    type: "SEARCH_STANDARD",
+    campaign: campaign.resourceName,
+  };
+  return {
+    campaign,
+    adGroup,
+    adGroupAd: {
+      adGroup: adGroup.resourceName,
+      resourceName: "customers/22/adGroupAds/" + groupId + "~" + adId,
+      status: "ENABLED",
+      ad: { id: adId, type: "RESPONSIVE_SEARCH_AD" },
+    },
+  };
+}
+const assignment = placement("44", "55");
+it("allows one Google ad in separate groups and preserves missing review data", async () => {
+  const send = fixture(roots, profile, {
+    results: [assignment, placement("45", "55")],
+  });
+  const result = await run(
+    googleAdsDeliverySettings(credentials, direct, "ads")
+  );
+  expect(result.items).toMatchObject([
+    {
+      groupId: "44",
+      cpcBidMicros: null,
+      ad: { id: "55", approvalStatus: null, reviewStatus: null },
+    },
+    { groupId: "45", ad: { id: "55" } },
+  ]);
+  const query = JSON.parse(String(send.mock.calls[2]?.[1]?.body)).query;
+  expect(query).toContain(
+    "FROM ad_group_ad ORDER BY ad_group.id, ad_group_ad.ad.id"
+  );
+  expect(query).not.toContain("metrics.");
+});
+it.each([
+  { results: [assignment, assignment] },
+  {
+    results: [
+      {
+        ...assignment,
+        campaign: {
+          ...assignment.campaign,
+          resourceName: "customers/99/campaigns/13",
+        },
+      },
+    ],
+  },
+  {
+    results: [
+      {
+        ...assignment,
+        adGroup: {
+          ...assignment.adGroup,
+          campaign: "customers/22/campaigns/14",
+        },
+      },
+    ],
+  },
+  { results: [{ ...assignment, adGroupAd: placement("45", "55").adGroupAd }] },
+  {
+    results: [
+      {
+        ...assignment,
+        adGroupAd: {
+          ...assignment.adGroupAd,
+          resourceName: "customers/99/adGroupAds/44~55",
+        },
+      },
+    ],
+  },
+  { results: [{ ...assignment, adGroupAd: undefined }] },
+  { nextPageToken: "repeat" },
+])("rejects invalid Google ad assignments %j", async (page) => {
+  fixture(roots, profile, page);
+  expect(
+    await run(
+      Effect.flip(
+        googleAdsDeliverySettings(credentials, direct, "ads", "repeat")
+      )
+    )
   ).toMatchObject({ reason: "invalid" });
 });
