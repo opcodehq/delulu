@@ -26,6 +26,8 @@ import {
   acceptMetaCode,
   cancelMetaAds,
   completeMetaAds,
+  disconnectMetaAccount,
+  listLinkedMetaAccounts,
   listMetaAccounts,
   metaAdsStatus,
   resumeMetaAds,
@@ -589,6 +591,7 @@ describe("private Meta advertising consent", () => {
     const accountIds = Array.from({ length: 25 }, (_, i) => "act_" + (i + 1));
     const request = { accountIds, completionId: crypto.randomUUID() };
     await run(completeMetaAds(input, request));
+    const old = (await run(listLinkedMetaAccounts(input))).accounts[0]!;
     const next = await run(startMetaAds(input));
     const second = { ...input, attemptId: next.attemptId, proof: next.proof };
     await run(
@@ -604,6 +607,14 @@ describe("private Meta advertising consent", () => {
     const result = await run(
       completeMetaAds(second, { accountIds, completionId: crypto.randomUUID() })
     );
+    expect(
+      await run(
+        disconnectMetaAccount(input, {
+          accountId: old.id,
+          grantId: old.grantId,
+        })
+      )
+    ).toEqual({ disconnected: false });
     expect(result.accountIds).toHaveLength(25);
     await run(
       Effect.gen(function* () {
@@ -656,4 +667,60 @@ describe("private Meta advertising consent", () => {
       reason: "invalid",
     });
   });
+});
+
+it("paginates linked accounts and drops only the last grant reference on disconnect", async () => {
+  const { input, send } = await selecting();
+  send
+    .mockResolvedValueOnce(Response.json(account("1")))
+    .mockResolvedValueOnce(inspect());
+  await run(
+    completeMetaAds(input, {
+      accountIds: ["act_1"],
+      completionId: crypto.randomUUID(),
+    })
+  );
+  const grantId = (await run(listLinkedMetaAccounts(input))).accounts[0]!
+    .grantId;
+  await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO meta_ad_accounts(workspace_id,account_id,grant_id,name,currency,time_zone,account_status)
+ SELECT ${input.workspaceId},'act_'||n,${grantId},'Name','USD','UTC',1 FROM generate_series(2,26) n`;
+    })
+  );
+  const page = await run(listLinkedMetaAccounts(input));
+  expect(page.accounts).toHaveLength(25);
+  const last = await run(listLinkedMetaAccounts(input, page.nextCursor!));
+  expect(last.nextCursor).toBeNull();
+  const all = [...page.accounts, ...last.accounts];
+  expect(new Set(all.map((row) => row.id)).size).toBe(26);
+  for (const row of page.accounts) {
+    expect(
+      await run(disconnectMetaAccount(input, { accountId: row.id, grantId }))
+    ).toEqual({ disconnected: true });
+  }
+  expect((await run(listLinkedMetaAccounts(input))).accounts).toEqual(
+    last.accounts
+  );
+  await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE meta_ad_grants SET expires_at=now()-interval '1 hour' WHERE id=${grantId}`;
+      expect((yield* listLinkedMetaAccounts(input)).accounts[0]?.access).toBe(
+        "expired"
+      );
+      yield* installMetaRevision(input.workspaceId, { ...app, appId: "444" });
+      expect((yield* listLinkedMetaAccounts(input)).accounts[0]?.access).toBe(
+        "retired"
+      );
+      yield* disconnectMetaAccount(input, {
+        accountId: last.accounts[0]!.id,
+        grantId,
+      });
+      expect(
+        yield* sql`SELECT id FROM meta_ad_grants WHERE id=${grantId}`
+      ).toHaveLength(0);
+    })
+  );
 });

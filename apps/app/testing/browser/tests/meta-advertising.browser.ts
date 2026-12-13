@@ -108,7 +108,7 @@ test("recovers a lost callback and a lost completion without replaying the code 
   await page.reload();
   await expect(page.getByText("act_42", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Connect selected (1)" }).click();
-  await expect(page.getByText("Your ad accounts are connected.")).toBeVisible();
+  await expect(page.getByText("Account selection saved.")).toBeVisible();
   expect(commands).toHaveLength(2);
   expect(commands[0]).toEqual(commands[1]);
   expect(commands[0]).toMatchObject({ accountIds: ["act_42"] });
@@ -173,4 +173,99 @@ test("rejects duplicate state and refuses to recover across sessions", async ({
     page.getByRole("button", { name: "Continue with Meta" })
   ).toBeEnabled();
   expect(calls).toEqual(["start"]);
+});
+
+test("review, cancel and disconnect only the selected advertising grant", async ({
+  page,
+}) => {
+  const grantId = "28a94236-04b1-4109-89bf-ab7bd9656d3f";
+  const saved = {
+    ...account,
+    grantId,
+    access: "connected",
+    expiresAt: "2027-01-01T00:00:00Z",
+  };
+  const removed: unknown[] = [];
+  await page.route(fixtureOrigin + apiPath + "*", async (route) => {
+    const request = route.request();
+    expect(request.headers().authorization).toBe("Bearer fixture");
+    if (request.url().endsWith("/disconnect")) {
+      removed.push(request.postDataJSON());
+      return route.fulfill({ json: { disconnected: true } });
+    }
+    expect(request.url()).toBe(fixtureOrigin + apiPath + "linked");
+    const second = request.postDataJSON().after === "act_42";
+    return route.fulfill({
+      json: second
+        ? {
+            accounts: [
+              {
+                ...saved,
+                id: "act_77",
+                name: "East Studio",
+                access: "expired",
+              },
+            ],
+            nextCursor: null,
+          }
+        : { accounts: [saved], nextCursor: removed.length ? null : "act_42" },
+    });
+  });
+  await page.goto("/__meta");
+  await page.getByRole("button", { name: "Review saved accounts" }).click();
+  await page.getByRole("button", { name: "Next accounts" }).click();
+  await expect(
+    page.getByText("Authorization expired", { exact: false })
+  ).toBeVisible();
+  const disconnect = page.getByRole("button", {
+    name: "Disconnect East Studio",
+  });
+  await disconnect.click();
+  await page.getByRole("button", { name: "Keep account" }).click();
+  expect(removed).toHaveLength(0);
+  await disconnect.click();
+  await page.getByRole("button", { name: "Confirm disconnect" }).click();
+  await expect(page.getByText("Account disconnected.")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Disconnect North Studio" })
+  ).toBeVisible();
+  expect(removed).toEqual([{ accountId: "act_77", grantId }]);
+});
+
+test("a lost disconnect response requires a fresh account list without repeating removal", async ({
+  page,
+}) => {
+  let removals = 0;
+  await page.route(fixtureOrigin + apiPath + "*", async (route) => {
+    if (route.request().url().endsWith("/disconnect")) {
+      removals++;
+      return route.abort();
+    }
+    return route.fulfill({
+      json: {
+        accounts: removals
+          ? []
+          : [
+              {
+                ...account,
+                grantId: "28a94236-04b1-4109-89bf-ab7bd9656d3f",
+                access: "retired",
+                expiresAt: "2027-01-01T00:00:00Z",
+              },
+            ],
+        nextCursor: null,
+      },
+    });
+  });
+  await page.goto("/__meta");
+  const review = page.getByRole("button", { name: "Review saved accounts" });
+  await review.click();
+  await page.getByRole("button", { name: "Disconnect North Studio" }).click();
+  await page.getByRole("button", { name: "Confirm disconnect" }).click();
+  await expect(
+    page.getByText("Couldn’t verify these connections.", { exact: false })
+  ).toBeVisible();
+  await review.click();
+  await expect(page.getByText("No saved ad accounts.")).toBeVisible();
+  expect(removals).toBe(1);
 });

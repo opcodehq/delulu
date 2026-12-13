@@ -54,16 +54,30 @@ export const MetaPageRequest = Schema.Struct({
   ...attempt,
   cursor: Schema.optional(cursor),
 });
-export const MetaPage = Schema.Struct({
+const MetaAccount = Schema.Struct({
+  id: MetaAccountId,
+  name: Schema.NonEmptyString,
+  status: Schema.Int,
+  currency: Schema.NonEmptyString,
+  timeZone: Schema.NonEmptyString,
+});
+export const MetaDisconnect = Schema.Struct({
+  accountId: MetaAccountId,
+  grantId: MetaAttemptId,
+});
+export const MetaLinkedPage = Schema.Struct({
   accounts: Schema.Array(
     Schema.Struct({
-      id: MetaAccountId,
-      name: Schema.NonEmptyString,
-      status: Schema.Int,
-      currency: Schema.NonEmptyString,
-      timeZone: Schema.NonEmptyString,
+      ...MetaAccount.fields,
+      grantId: MetaAttemptId,
+      expiresAt: Schema.NonEmptyString,
+      access: Schema.Literals(["connected", "retired", "expired"]),
     })
   ).check(Schema.isMaxLength(25)),
+  nextCursor: Schema.NullOr(MetaAccountId),
+});
+export const MetaPage = Schema.Struct({
+  accounts: Schema.Array(MetaAccount).check(Schema.isMaxLength(25)),
   nextCursor: Schema.NullOr(cursor),
 });
 export const MetaCompletion = Schema.Struct({
@@ -83,6 +97,16 @@ const common = {
 // The browser forwards the callback once. Codes and proofs never enter API URLs.
 export const MetaAdsGroup = HttpApiGroup.make("metaAds")
   .add(
+    HttpApiEndpoint.post("linked", "/linked", {
+      ...common,
+      payload: Schema.Struct({ after: Schema.optional(MetaAccountId) }),
+      success: MetaLinkedPage,
+    }),
+    HttpApiEndpoint.post("disconnect", "/disconnect", {
+      ...common,
+      payload: MetaDisconnect,
+      success: Schema.Struct({ disconnected: Schema.Boolean }),
+    }),
     HttpApiEndpoint.post("start", "/start", {
       ...common,
       payload: Schema.Struct({}),

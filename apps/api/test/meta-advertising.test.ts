@@ -221,6 +221,41 @@ it("resumes interrupted inspection and recovers an exact completed receipt witho
     receipt,
   });
   expect((await call("cancel", attempt)).status).toBe(409);
+  expect((await call("linked", {}, "stranger")).status).toBe(403);
+  const linked = await call("linked", {});
+  expect(linked.headers.get("cache-control")).toBe("no-store");
+  const page = (await linked.json()) as { accounts: { grantId: string }[] };
+  expect(page).toEqual({
+    accounts: [
+      {
+        id: "act_42",
+        name: "Test account",
+        currency: "USD",
+        status: 1,
+        timeZone: "UTC",
+        grantId: expect.any(String),
+        expiresAt: expect.any(String),
+        access: "connected",
+      },
+    ],
+    nextCursor: null,
+  });
+  const remove = { accountId: "act_42", grantId: page.accounts[0]!.grantId };
+  expect((await call("disconnect", remove, "stranger")).status).toBe(403);
+  expect(
+    (await call("disconnect", { accountId: remove.accountId })).status
+  ).toBe(400);
+  expect(await (await call("disconnect", remove)).json()).toEqual({
+    disconnected: true,
+  });
+  expect(await (await call("disconnect", remove)).json()).toEqual({
+    disconnected: false,
+  });
+  expect(await (await call("complete", command)).json()).toEqual(receipt);
+  expect(await (await call("linked", {})).json()).toEqual({
+    accounts: [],
+    nextCursor: null,
+  });
   expect(send).toHaveBeenCalledTimes(6);
 });
 it("keeps uncertain issuance terminal after the claim window closes", async () => {

@@ -23,6 +23,10 @@ import {
   seal,
   unseal,
 } from "./meta-advertising-attempt-store";
+import {
+  lockMetaGrants,
+  removeUnusedMetaGrants,
+} from "./meta-advertising-grants";
 
 export const startMetaAds = Effect.fnUntraced(function* (input: MetaSession) {
   const sql = yield* SqlClient.SqlClient;
@@ -318,7 +322,7 @@ export const completeMetaAds = Effect.fnUntraced(function* (
       }
       yield* requirePhase(current, "selecting", row);
       // Reconnecting overlapping accounts must not leave an orphaned credential.
-      yield* sql`SELECT pg_advisory_xact_lock(hashtextextended(${"meta-ads:" + row.workspaceId},0))`;
+      yield* lockMetaGrants(row.workspaceId);
       const existing =
         yield* sql`SELECT id FROM meta_ad_attempts WHERE workspace_id=${row.workspaceId} AND completion_id=${receipt.completionId}`;
       if (existing.length) {
@@ -332,8 +336,7 @@ export const completeMetaAds = Effect.fnUntraced(function* (
         ON CONFLICT(workspace_id,account_id) DO UPDATE SET grant_id=excluded.grant_id,name=excluded.name,
           currency=excluded.currency,time_zone=excluded.time_zone,account_status=excluded.account_status`;
       }
-      yield* sql`DELETE FROM meta_ad_grants g WHERE workspace_id=${row.workspaceId}
-        AND NOT EXISTS(SELECT 1 FROM meta_ad_accounts a WHERE a.workspace_id=g.workspace_id AND a.grant_id=g.id)`;
+      yield* removeUnusedMetaGrants(row.workspaceId);
       const changed =
         yield* sql`UPDATE meta_ad_attempts SET phase='completed',completion_id=${receipt.completionId},
       receipt=${JSON.stringify(receipt)}::jsonb,encrypted_token=NULL,token_deadline=NULL
@@ -351,3 +354,8 @@ export {
   installMetaRevision,
   retireMetaAttempts,
 } from "./meta-advertising-attempt-store";
+
+export {
+  disconnectMetaAccount,
+  listLinkedMetaAccounts,
+} from "./meta-advertising-grants";

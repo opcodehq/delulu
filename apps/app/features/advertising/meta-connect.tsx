@@ -8,6 +8,7 @@ import {
 } from "@delulu/client";
 import { Button } from "@delulu/design-system/components/ui/button";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { MetaLinkedAccounts } from "./meta-linked-accounts";
 
 type Props = MetaBrowserContext & {
   client: ReturnType<typeof createMetaConsentClient>;
@@ -22,7 +23,7 @@ const messages = {
   cancelled: "Connection cancelled.",
   uncertain: "Meta did not confirm the exchange. Start a new connection.",
   expired: "Authorization expired. Start a new connection.",
-  completed: "Your ad accounts are connected.",
+  completed: "Account selection saved.",
 };
 export function MetaConnect(props: Props) {
   return (
@@ -262,6 +263,9 @@ function ConnectionForm({
         <p aria-live="polite" className="text-muted-foreground text-sm">
           Checking connection…
         </p>
+      )}
+      {!(active || busy) && (
+        <MetaLinkedAccounts client={client} workspaceId={workspaceId} />
       )}
     </main>
   );

@@ -1,5 +1,6 @@
 import {
   MetaConsentApi,
+  type MetaLinkedPage,
   type MetaPage,
   MetaProof,
   MetaReceipt,
@@ -21,6 +22,7 @@ const pending = Schema.Struct({
 type Pending = typeof pending.Type;
 export type MetaSelection = typeof MetaReceipt.Type;
 export type MetaAccountsPage = typeof MetaPage.Type;
+export type LinkedMetaPage = typeof MetaLinkedPage.Type;
 export type MetaAuthorization = typeof MetaStatus.Type;
 export interface MetaBrowserContext {
   workspaceId: string;

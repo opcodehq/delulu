@@ -13,6 +13,8 @@ import {
   acceptMetaCode,
   cancelMetaAds,
   completeMetaAds,
+  disconnectMetaAccount,
+  listLinkedMetaAccounts,
   listMetaAccounts,
   metaAdsStatus,
   resumeMetaAds,
@@ -79,6 +81,24 @@ export const MetaConsentHandlers = HttpApiBuilder.group(
   "metaAds",
   (handlers) =>
     handlers
+      .handle(
+        "linked",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* listLinkedMetaAccounts(
+            yield* session(params),
+            payload.after
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "disconnect",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* disconnectMetaAccount(
+            yield* session(params),
+            payload
+          ).pipe(Effect.mapError(failure));
+        })
+      )
       .handle(
         "start",
         Effect.fnUntraced(function* ({ params }) {
