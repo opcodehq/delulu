@@ -24,6 +24,31 @@ Methods use snake case and keyword-only arguments. JSON bodies and responses ret
 
 The default socket timeout is 30 seconds and the response limit is 8 MiB. Configure `timeout` in seconds and `max_response_bytes` in bytes. There are no automatic retries or redirects. Inspect `ApiError.status`, `code`, `request_id` and `retry_after` on rejection. When `ProtocolError.may_have_succeeded` is true, check the remote state before repeating a write.
 
+## Follow a scheduled delivery
+
+Save the post ID, selected revision ID and target ID from the scheduling response. Read the delivery with a client that has `posts:read` and `stats:read` for the workspace.
+
+```python
+import os
+from delulu_sdk import Client, delivery_report
+
+client = Client(os.environ["DELULU_API_URL"], token=os.environ["DELULU_TOKEN"])
+result = delivery_report(
+    client,
+    workspace_id=os.environ["DELULU_WORKSPACE_ID"],
+    post_id=os.environ["DELULU_POST_ID"],
+    revision_id=os.environ["DELULU_REVISION_ID"],
+    target_id=os.environ["DELULU_TARGET_ID"],
+)
+print(result.target["status"], result.target["platformPostId"])
+if result.reporting is not None:
+    print("Cached at", result.reporting["cachedAt"], "Stale", result.reporting["stale"])
+if result.metrics is not None:
+    print("Engagements", result.metrics["engagements"])
+```
+
+The helper raises `ValueError` if the selected revision or target changed. It requests seven-day insights only for a published target with a provider ID. It does not poll. A missing match in the provider ranking yields `metrics=None`. An individual count can be zero or unavailable. An insights request can fail after successful publication. Use `client.posts_get` to check the receipt before considering another write.
+
 ## Development
 
-After regenerating the public OpenAPI contract, run `python3 packages/python-sdk/generate.py`. Run `python3 packages/python-sdk/verify.py` with pip, setuptools 68+ and wheel installed to check generation, build a wheel and run the tests against an isolated installation. Add `--api` with the disposable PostgreSQL setup from docs/TESTING.md to run the API integration suite against that installation.
+After regenerating the public OpenAPI contract, run `python3 packages/python-sdk/generate.py`. Run `python3 packages/python-sdk/verify.py` with pip, setuptools 68+ and wheel installed to check generation, build a wheel and run the tests against an isolated installation. Add `--api` with the disposable PostgreSQL setup from docs/TESTING.md to run the API integration suite against that installation. The local scenario uses separate author, reviewer and reader keys, replays a worker job and checks synthetic provider metrics.

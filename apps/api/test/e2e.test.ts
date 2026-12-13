@@ -1360,8 +1360,14 @@ VALUES(${crypto.randomUUID()},${user.id},'ECHO','active',${crypto.randomUUID()},
     return { workspaceId, session };
   }
 
-  if (process.env.DELULU_TEST_JS_SDK) {
-    it("schedules a reviewed post through the installed JavaScript SDK", async () => {
+  for (const [language, installed] of [
+    ["JavaScript", process.env.DELULU_TEST_JS_SDK],
+    ["Python", process.env.DELULU_TEST_PYTHON_SDK],
+  ] as const) {
+    if (!installed) {
+      continue;
+    }
+    it(`schedules a reviewed post through the installed ${language} SDK`, async () => {
       const { workspaceId, session } = await paidWorkspace();
       const profile = String(Date.now());
       const remoteId = profile + "1";
@@ -1389,7 +1395,13 @@ VALUES(${crypto.randomUUID()},${user.id},'ECHO','active',${crypto.randomUUID()},
         "posts:read",
       ]);
       const reader = await issue("viewer", ["posts:read", "stats:read"]);
-      const client = installedPostClient(get, postJson, workspaceId);
+      const client = installedPostClient(
+        get,
+        postJson,
+        workspaceId,
+        language,
+        installed
+      );
       const submission = await client(author, "submit");
       const { postId, targetId, scheduledAt, connectionId } =
         JSON.parse(submission);

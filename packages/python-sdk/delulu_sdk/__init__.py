@@ -2,5 +2,6 @@
 
 from ._operations import Client
 from ._transport import ApiError, ProtocolError
+from .delivery import DeliveryReport, DeliveryReporting, delivery_report
 
-__all__ = ["ApiError", "Client", "ProtocolError"]
+__all__ = ["ApiError", "Client", "DeliveryReport", "DeliveryReporting", "ProtocolError", "delivery_report"]

@@ -70,11 +70,14 @@ export async function runConsumer(input: {
   }
 }
 
-export function installedPostClient(get: Get, post: Post, workspaceId: string) {
-  const installed = process.env.DELULU_TEST_JS_SDK;
-  if (!installed) {
-    throw new Error("Missing JS test installation");
-  }
+export function installedPostClient(
+  get: Get,
+  post: Post,
+  workspaceId: string,
+  language: "JavaScript" | "Python",
+  installed: string
+) {
+  const python = language === "Python";
   return (
     token: string,
     action: "submit" | "approve" | "receipt",
@@ -87,7 +90,9 @@ export function installedPostClient(get: Get, post: Post, workspaceId: string) {
       installed,
       token,
       submission,
-      command: process.execPath,
-      args: ["reviewed-post.mjs", action],
+      command: python ? "python3" : process.execPath,
+      args: python
+        ? ["-I", "reviewed_post.py", action]
+        : ["reviewed-post.mjs", action],
     });
 }
