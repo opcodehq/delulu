@@ -99,12 +99,14 @@ const platformSettingsValue = (
   const entry = post.providerSettings?.find(
     (s) => s.socialProviderId === providerLegacyId
   );
-  if (
-    platform === "YOUTUBE" &&
-    entry &&
-    entry.type.toUpperCase() !== "YOUTUBE"
-  ) {
-    throw new TransformFatal("Mismatched YouTube provider settings");
+  const provider =
+    platform === "YOUTUBE"
+      ? "YouTube"
+      : platform === "THREADS"
+        ? "Threads"
+        : undefined;
+  if (provider && entry && entry.type.toUpperCase() !== platform) {
+    throw new TransformFatal("Mismatched " + provider + " provider settings");
   }
   if (platform.toUpperCase() === "TIKTOK") {
     if (entry !== undefined) {
@@ -129,9 +131,11 @@ const platformSettingsValue = (
     }
   }
   // Never turn an undecodable audience into a public scheduled post.
-  if (platform === "YOUTUBE" && entry !== undefined) {
+  if (provider && entry !== undefined) {
     throw new TransformFatal(
-      "Cannot safely import YouTube settings for " +
+      "Cannot safely import " +
+        provider +
+        " settings for " +
         providerLegacyId +
         " on post " +
         post._id

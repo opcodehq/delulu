@@ -11,6 +11,7 @@ import {
   legacyTables,
   linkedInSnapshot,
   T,
+  threadsSnapshot,
   tikTokSnapshot,
   youtubeSnapshot,
 } from "../fixtures/legacy-data";
@@ -406,5 +407,40 @@ describe("YouTube migration", () => {
     { privacy: "UNLISTED" },
   ])("never replaces invalid per-channel choices with public defaults (%#)", async (values) => {
     await expect(migrate(youtubeSnapshot(values))).rejects.toThrow("YouTube");
+  });
+});
+
+describe("Threads migration", () => {
+  const migrate = async (settings?: unknown, type?: string) =>
+    runTransform(
+      await parseSnapshotBuffer(
+        Buffer.from(buildSnapshotZip(threadsSnapshot(settings, type)))
+      )
+    );
+  const valid = {
+    replyControl: "mentioned",
+    topicTag: "New work",
+    previewLink: "https://example.test/news",
+  };
+  it.each([
+    [{ replyControl: "unknown" }, "THREADS"],
+    [{ ...valid, topicTag: "bad." }, "THREADS"],
+    [valid, "INSTAGRAM"],
+  ] as const)("rejects ambiguous Threads settings before broadening replies (%#)", async (settings, type) => {
+    await expect(migrate(settings, type)).rejects.toThrow("Threads");
+  });
+  it.each([
+    valid,
+    undefined,
+  ])("preserves explicit controls and defaults only absent settings (%#)", async (settings) => {
+    const result = await migrate(settings);
+    const post = postByLegacy(result, "post_alice_scheduled");
+    const target = result.ctx.load.postTargets.find(
+      (row) => row.postId === post?.id
+    );
+    expect(JSON.parse(target!.settings)).toEqual({
+      platform: "THREADS",
+      values: settings ?? { replyControl: "everyone" },
+    });
   });
 });

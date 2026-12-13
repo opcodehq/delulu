@@ -767,3 +767,9 @@ The legacy importer now stops when a TikTok audience is absent or invalid, even 
 New upload sessions save the original byte count alongside the post, connection and channel. After a lost response the worker probes YouTube before requesting the source again, honors upload backoff and stops if partial media changes size. Older sessions still need the source size. The importer preserves YouTube titles and tags separately from descriptions and rejects malformed explicit visibility settings.
 
 Local tests in `.context/yt-recovery-*` cover lost responses, restart, private receipt validation, and imports into isolated PostgreSQL. The optional `youtube-private` case stays outside the default matrix. After separate authorization, replace both example media URLs or omit the optional thumbnail, review the disclosures and use a private video. Reuse the same run ID and manifest to check processing on a saved receipt without another upload. No live provider check was run.
+
+### Threads sequence validation · 2026-12-14
+
+The publisher checks every unsent segment before creating the first container. A blank segment, overlong caption or missing or invalid attachment URL stops the sequence. A valid saved receipt lets the publisher skip earlier media and continue from the previous post. Imports preserve reply controls, topic and preview link, reject malformed or mismatched explicit settings and retain the existing default when settings are absent.
+
+Six provider regressions and three importer regressions failed before the fix. Local evidence in `.context/threads-preflight-*` covers 559 provider tests, 508 worker, service and API database tests, 53 importer unit tests and six isolated importer database tests. The failed import left existing pending delivery unchanged. Live access, labels and provider rendering still need authorized verification.

@@ -19,6 +19,7 @@ import { withEncryptedTokens } from "../fixtures/encrypt";
 import {
   legacyTables,
   linkedInSnapshot,
+  threadsSnapshot,
   tikTokSnapshot,
   youtubeSnapshot,
 } from "../fixtures/legacy-data";
@@ -186,6 +187,20 @@ describe("migrate-convex integration", () => {
       await expect(
         run(runMigration({ snapshotPath: unsafe, outputDir: outDir }))
       ).rejects.toThrow("YouTube");
+      expect(await readPending()).toEqual(pending);
+      const badThreads = join(outDir, "bad-threads.zip");
+      writeFileSync(
+        badThreads,
+        buildSnapshotZip(
+          await withEncryptedTokens(
+            threadsSnapshot({ replyControl: "mentioned", topicTag: "bad." }),
+            SECRET
+          )
+        )
+      );
+      await expect(
+        run(runMigration({ snapshotPath: badThreads, outputDir: outDir }))
+      ).rejects.toThrow("Threads");
       expect(await readPending()).toEqual(pending);
       await expect(importAudience("UNKNOWN")).rejects.toThrow("LinkedIn");
       expect(await readPending()).toEqual(pending);

@@ -682,3 +682,12 @@ export function youtubeSnapshot(
   }
   return tables;
 }
+
+export function threadsSnapshot(settings?: unknown, type = "THREADS") {
+  const socialProviderId = "sp_alice_threads";
+  const { tables, scheduled } = channelSnapshot(socialProviderId, "THREADS");
+  if (settings !== undefined) {
+    scheduled.providerSettings = [{ socialProviderId, type, settings }];
+  }
+  return tables;
+}
