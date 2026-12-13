@@ -69,8 +69,10 @@ function WorkspaceChannelMessages({ workspaceId }: { workspaceId: string }) {
   const { client, resources } = useApiClient();
   const registry = useResourceRegistry();
   const permissions = usePermissions();
+  const [pages, setPages] = useState<string[]>([]);
+  const [savedMessage, setSavedMessage] = useState<ChannelMessageView>();
   const messages = useResourceAtom({
-    ...resources.channelMessages.list(workspaceId),
+    ...resources.channelMessages.list(workspaceId, pages.at(-1)),
     suspense: false,
     throwOnError: false,
     retry: 0,
@@ -93,7 +95,7 @@ function WorkspaceChannelMessages({ workspaceId }: { workspaceId: string }) {
   const [isNew, setIsNew] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [remoteId, setRemoteId] = useState("");
+  const [remoteIds, setRemoteIds] = useState<Record<string, string>>({});
   const refresh = () =>
     registry.invalidateResources({
       queryKey: workspaceKeys.resource(workspaceId, "channel-messages"),
@@ -110,8 +112,26 @@ function WorkspaceChannelMessages({ workspaceId }: { workspaceId: string }) {
       setBusy(false);
     }
   };
-  const all = messages.data?.data ?? [];
-  const selected = all.find((item) => item.id === selectedId);
+  const page = messages.data?.data ?? [];
+  const current = page.find((item) => item.id === selectedId);
+  // The mutation response is authoritative while an older list is still cached.
+  const pendingSave =
+    savedMessage &&
+    savedMessage.id === selectedId &&
+    (!current || current.draftVersion < savedMessage.draftVersion)
+      ? savedMessage
+      : undefined;
+  const selected = pendingSave ?? current;
+  const all = pendingSave
+    ? [pendingSave, ...page.filter((row) => row.id !== pendingSave.id)]
+    : page;
+  const next = messages.data?.nextCursor;
+  const changePage = (stack: string[]) => {
+    setSelectedId(null);
+    setSavedMessage(undefined);
+    setIsNew(false);
+    setPages(stack);
+  };
   const available = destinations.data?.available ?? false;
   const destinationList = destinations.data?.destinations ?? [];
   const titleOf = (id: string) =>
@@ -140,8 +160,8 @@ function WorkspaceChannelMessages({ workspaceId }: { workspaceId: string }) {
       | { outcome: "sent"; remoteMessageId: string }
       | { outcome: "not_sent" }
   ) =>
-    perform(() =>
-      runEffect(
+    perform(async () => {
+      await runEffect(
         client.channelMessages.resolve({
           params: {
             workspaceId,
@@ -150,8 +170,13 @@ function WorkspaceChannelMessages({ workspaceId }: { workspaceId: string }) {
           },
           payload,
         })
-      )
-    );
+      );
+      setRemoteIds((current) => {
+        const remaining = { ...current };
+        delete remaining[delivery.id];
+        return remaining;
+      });
+    });
   return (
     <div className="space-y-6">
       {error && (
@@ -198,7 +223,33 @@ function WorkspaceChannelMessages({ workspaceId }: { workspaceId: string }) {
               ))}
             </select>
           </label>
-          {all.length === 0 && <p>No channel messages yet.</p>}
+          {all.length === 0 && (
+            <p>
+              {pages.length ? "No older messages." : "No channel messages yet."}
+            </p>
+          )}
+          {(pages.length > 0 || next) && (
+            <nav aria-label="Message pages" className="flex flex-wrap gap-2">
+              {pages.length > 0 && (
+                <Button
+                  className="min-h-11"
+                  onClick={() => changePage(pages.slice(0, -1))}
+                  variant="outline"
+                >
+                  Newer messages
+                </Button>
+              )}
+              {next && (
+                <Button
+                  className="min-h-11"
+                  onClick={() => changePage([...pages, next])}
+                  variant="outline"
+                >
+                  Older messages
+                </Button>
+              )}
+            </nav>
+          )}
           {permissions.canCreate && (
             <Button
               className="min-h-11"
@@ -222,9 +273,11 @@ function WorkspaceChannelMessages({ workspaceId }: { workspaceId: string }) {
           message={selected}
           messages={all}
           onSaved={async (saved) => {
-            await refresh();
+            setSavedMessage(saved);
             setSelectedId(saved.id);
             setIsNew(false);
+            setPages([]);
+            await refresh();
           }}
           workspaceId={workspaceId}
         />
@@ -288,6 +341,38 @@ function WorkspaceChannelMessages({ workspaceId }: { workspaceId: string }) {
                     )}
                     {delivery.status === "unknown" && (
                       <div className="space-y-2">
+                        {delivery.selectedContent && (
+                          <div className="space-y-1 rounded-md bg-muted p-3 text-sm [overflow-wrap:anywhere]">
+                            <p className="font-medium">
+                              Selected revision {delivery.revisionNumber} ·{" "}
+                              {delivery.selectedContent.format === "markdown"
+                                ? "Markdown"
+                                : "Plain text"}
+                            </p>
+                            <p className="whitespace-pre-wrap">
+                              {delivery.selectedContent.text}
+                            </p>
+                            {delivery.selectedContent.replyToMessageId && (
+                              <p>
+                                Reply to{" "}
+                                {delivery.selectedContent.replyToMessageId}
+                              </p>
+                            )}
+                            {delivery.selectedContent.media.map(
+                              (ref, index) => {
+                                const file = readyMedia.find(
+                                  (item) => item.id === ref.id
+                                );
+                                return (
+                                  <p key={ref.id}>
+                                    Attachment {index + 1} ·{" "}
+                                    {file?.url.split("/").at(-1)} {ref.id}
+                                  </p>
+                                );
+                              }
+                            )}
+                          </div>
+                        )}
                         <p>
                           Check the destination. This will not be sent again
                           automatically.
@@ -305,9 +390,12 @@ function WorkspaceChannelMessages({ workspaceId }: { workspaceId: string }) {
                                 id={`${delivery.id}-remote`}
                                 inputMode="numeric"
                                 onChange={(event) =>
-                                  setRemoteId(event.target.value.trim())
+                                  setRemoteIds({
+                                    ...remoteIds,
+                                    [delivery.id]: event.target.value.trim(),
+                                  })
                                 }
-                                value={remoteId}
+                                value={remoteIds[delivery.id] ?? ""}
                               />
                             </label>
                           )}
@@ -317,13 +405,15 @@ function WorkspaceChannelMessages({ workspaceId }: { workspaceId: string }) {
                             disabled={
                               busy ||
                               (delivery.remoteMessageIds.length === 0 &&
-                                !remoteId)
+                                !remoteIds[delivery.id])
                             }
                             onClick={() =>
                               resolve(delivery, {
                                 outcome: "sent",
                                 remoteMessageId:
-                                  delivery.remoteMessageIds[0] ?? remoteId,
+                                  delivery.remoteMessageIds[0] ??
+                                  remoteIds[delivery.id] ??
+                                  "",
                               })
                             }
                             variant="outline"
@@ -602,6 +692,14 @@ function MessageEditor({
                 value={content.replyToMessageId ?? ""}
               >
                 <option value="">No reply</option>
+                {content.replyToMessageId &&
+                  !messages.some(
+                    (item) => item.id === content.replyToMessageId
+                  ) && (
+                    <option value={content.replyToMessageId}>
+                      Saved reply · {content.replyToMessageId}
+                    </option>
+                  )}
                 {messages
                   .filter((item) => item.id !== message?.id)
                   .map((item) => (

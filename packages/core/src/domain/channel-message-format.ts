@@ -51,62 +51,72 @@ const isUrl = (value: string): boolean => {
   }
 };
 
-/** Index of the closing delimiter, skipping escapes and code spans. */
-const findClose = (
-  input: string,
-  from: number,
-  end: number,
-  delimiter: string,
-  wordBoundary: boolean
-): number => {
-  let index = from;
-  while (index < end) {
-    const char = input[index]!;
-    if (char === "\\") {
-      index += 2;
-      continue;
-    }
-    if (char === "`" && delimiter !== "`") {
-      const close = input.indexOf("`", index + 1);
-      if (close !== -1 && close < end) {
-        index = close + 1;
-        continue;
+// Pair labels in one pass, including nested labels and escaped punctuation.
+function indexLabels(input: string) {
+  const stack: number[] = [];
+  const labels = new Map<number, number>();
+  const urlEnds = new Map<number, number>();
+  let nextEnd = input.length;
+  for (let i = 0; i < input.length; i++) {
+    if (input[i] === "\\") {
+      i++;
+    } else if (input[i] === "[") {
+      stack.push(i);
+    } else if (input[i] === "]") {
+      const open = stack.pop();
+      if (open !== undefined) {
+        labels.set(open, i);
       }
     }
-    if (
-      index > from &&
-      input.startsWith(delimiter, index) &&
-      index + delimiter.length <= end &&
-      !(
-        wordBoundary &&
-        wordCharacter.test(input[index + delimiter.length] ?? "")
-      ) &&
-      input[index - 1] !== " "
-    ) {
-      return index;
-    }
-    index++;
   }
-  return -1;
-};
+  for (let i = input.length - 1; i >= 0; i--) {
+    if (input[i] === ")") {
+      nextEnd = i;
+    }
+    if (input[i] === "(" && input[i - 1] === "]") {
+      urlEnds.set(i - 1, nextEnd);
+    }
+  }
+  return { labels, urlEnds };
+}
 
-const findLabelClose = (input: string, from: number, end: number): number => {
-  let depth = 0;
-  for (let index = from; index < end; index++) {
-    const char = input[index];
-    if (char === "\\") {
-      index++;
-    } else if (char === "[") {
-      depth++;
-    } else if (char === "]") {
-      if (depth === 0) {
-        return index;
+// A delimiter may have thousands of openers but no closer. Reuse the
+// suffix result inside each parsing scope, where code and escapes can
+// change which closing markers are reachable.
+function closingMarkers(input: string, start: number, end: number) {
+  const cache = new Map<string, Int32Array>();
+  return (from: number, delimiter: string, boundary: boolean) => {
+    let closes = cache.get(delimiter);
+    if (!closes) {
+      closes = new Int32Array(end - start + 2).fill(-1);
+      let tick = end;
+      for (let i = end - 1; i >= start; i--) {
+        const offset = i - start;
+        const char = input[i];
+        if (char === "\\") {
+          closes[offset] = closes[offset + 2]!;
+        } else if (char === "`") {
+          closes[offset] = closes[(tick === end ? i : tick) + 1 - start]!;
+          tick = i;
+        } else if (
+          input.startsWith(delimiter, i) &&
+          i + delimiter.length <= end &&
+          input[i - 1] !== " " &&
+          !(boundary && wordCharacter.test(input[i + delimiter.length] ?? ""))
+        ) {
+          closes[offset] = i;
+        } else {
+          closes[offset] = closes[offset + 1]!;
+        }
       }
-      depth--;
+      cache.set(delimiter, closes);
     }
-  }
-  return -1;
-};
+    const offset = from - start;
+    return closes[offset] === from
+      ? closes[offset + 1]!
+      : (closes[offset] ?? -1);
+  };
+}
 
 const emphasis = [
   ["**", "bold", false],
@@ -118,7 +128,9 @@ const emphasis = [
 export const parseChannelMarkdown = (input: string): FormattedChannelText => {
   let text = "";
   const spans: ChannelFormatSpan[] = [];
+  const links = input.includes("[") ? indexLabels(input) : undefined;
   const parse = (start: number, end: number, inLink: boolean) => {
+    const findClose = closingMarkers(input, start, end);
     let index = start;
     while (index < end) {
       const char = input[index]!;
@@ -171,14 +183,15 @@ export const parseChannelMarkdown = (input: string): FormattedChannelText => {
         }
       }
       if (char === "[" && !inLink) {
-        const labelEnd = findLabelClose(input, index + 1, end);
-        if (labelEnd > index + 1 && input[labelEnd + 1] === "(") {
-          const urlEnd = input.indexOf(")", labelEnd + 2);
-          const url =
-            urlEnd !== -1 && urlEnd < end
-              ? input.slice(labelEnd + 2, urlEnd)
-              : "";
-          if (isUrl(url)) {
+        const labelEnd = links?.labels.get(index) ?? -1;
+        if (
+          labelEnd > index + 1 &&
+          labelEnd < end &&
+          input[labelEnd + 1] === "("
+        ) {
+          const urlEnd = links?.urlEnds.get(labelEnd) ?? end;
+          const url = urlEnd < end ? input.slice(labelEnd + 2, urlEnd) : "";
+          if (url && isUrl(url)) {
             const offset = text.length;
             parse(index + 1, labelEnd, true);
             if (text.length > offset) {
@@ -202,13 +215,7 @@ export const parseChannelMarkdown = (input: string): FormattedChannelText => {
       );
       if (marker) {
         const [delimiter, type, boundary] = marker;
-        const close = findClose(
-          input,
-          index + delimiter.length,
-          end,
-          delimiter,
-          boundary
-        );
+        const close = findClose(index + delimiter.length, delimiter, boundary);
         if (close !== -1) {
           const offset = text.length;
           parse(index + delimiter.length, close, inLink);

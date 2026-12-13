@@ -201,7 +201,7 @@ const sendCommand = (destinationIds: string[], expectedVersion = 1) => ({
 });
 const addMember = Effect.fn("test.addMember")(function* (
   workspaceId: string,
-  role: "approver" | "viewer" | "editor"
+  role: "approver" | "viewer" | "editor" | "admin"
 ) {
   const identity = yield* IdentityService;
   const user = yield* identity.resolve({ sub: crypto.randomUUID() });
@@ -1000,4 +1000,105 @@ describe("channel message delivery", () => {
       })
     );
   });
+});
+
+it.each([
+  false,
+  true,
+])("checks the requesting administrator at retry execution (revoked=%s)", async (revoked) => {
+  const h = harness();
+  await h.run(
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      const admin = yield* addMember(f.workspaceId, "admin");
+      const sender = revoked ? f.auth : admin;
+      const retrying = revoked ? admin : f.auth;
+      const sent = yield* f.service.send(
+        sender,
+        f.workspaceId,
+        f.message.id,
+        sendCommand([f.destination.id])
+      );
+      const id = sent.data[0]!.id;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE channel_message_deliveries SET status='failed',attempts=1 WHERE id=${id}`;
+      const revoke = () =>
+        sql`DELETE FROM workspace_members WHERE workspace_id=${f.workspaceId} AND user_id=${admin.userId}`;
+      if (!revoked) {
+        yield* revoke();
+      }
+      yield* f.service.retry(retrying, f.workspaceId, f.message.id, id);
+      if (revoked) {
+        yield* revoke();
+      }
+      yield* f.service.executeDelivery(f.workspaceId, id);
+      expect(h.sends()).toHaveLength(revoked ? 0 : 1);
+      expect(
+        (yield* f.service.get(f.auth, f.workspaceId, f.message.id))
+          .deliveries[0]?.status
+      ).toBe(revoked ? "failed" : "succeeded");
+    })
+  );
+});
+it("returns only the unknown delivery's selected content after the draft changes", async () => {
+  const h = harness();
+  await h.run(
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      const sent = yield* f.service.send(
+        f.auth,
+        f.workspaceId,
+        f.message.id,
+        sendCommand([f.destination.id])
+      );
+      yield* f.service.save(f.auth, f.workspaceId, f.message.id, {
+        expectedVersion: 1,
+        content: { ...content(), text: "Different draft" },
+      });
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE channel_message_deliveries SET status='unknown' WHERE id=${sent.data[0]!.id}`;
+      const message = yield* f.service.get(f.auth, f.workspaceId, f.message.id);
+      expect(message.content.text).toBe("Different draft");
+      expect(message.deliveries[0]).toMatchObject({
+        revisionNumber: 1,
+        selectedContent: content(),
+      });
+    })
+  );
+});
+
+it("pages past 100 messages with tied timestamps and a moved boundary, isolated by workspace", async () => {
+  const h = harness();
+  await h.run(
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`WITH created AS (
+ INSERT INTO channel_messages(id,workspace_id,draft_revision_id,draft_version,creation_key,created_by_user_id,updated_at)
+ SELECT gen_random_uuid()::text,${f.workspaceId},gen_random_uuid()::text,1,n::text,${f.auth.userId},'2024-05-10T00:00:00.123456Z' FROM generate_series(1,101) n
+ RETURNING *)
+ INSERT INTO channel_message_revisions(id,message_id,revision_number,content,created_by_user_id)
+ SELECT draft_revision_id,id,1,${JSON.stringify(content())}::jsonb,created_by_user_id FROM created`;
+      const first = yield* f.service.list(f.auth, f.workspaceId);
+      expect(first.data).toHaveLength(100);
+      expect(first.nextCursor).toBeTruthy();
+      yield* sql`UPDATE channel_messages SET updated_at=now() WHERE id=${first.data[99]!.id}`;
+      const second = yield* f.service.list(
+        f.auth,
+        f.workspaceId,
+        first.nextCursor!
+      );
+      expect(second.data).toHaveLength(2);
+      expect(second.nextCursor).toBeNull();
+      expect(
+        new Set([...first.data, ...second.data].map((row) => row.id)).size
+      ).toBe(102);
+      const other = yield* fixture;
+      expect(
+        (yield* f.service
+          .list(other.auth, other.workspaceId, first.nextCursor!)
+          .pipe(Effect.flip))._tag
+      ).toBe("ValidationError");
+    })
+  );
 });
