@@ -25,6 +25,7 @@ import type {
   PostResult,
   PublishContext,
 } from "../../types";
+import { linkedInUpload } from "./checkpoint";
 import {
   linkedinHeaders,
   MAX_DOCUMENT_BYTES,
@@ -551,8 +552,16 @@ const publishContent = (
 ): Effect.Effect<PostResult, ConnectionError> =>
   Effect.gen(function* () {
     const { content } = ctx;
+    const target = {
+      postId: content.postId,
+      connectionId: profile.id,
+      profileId: profile.profileId,
+      segmentCount: content.content.length,
+    };
+    const saved = linkedInUpload(ctx.providerState, target);
     if (
-      Object.keys(ctx.providerState ?? {}).length ||
+      (Object.keys(ctx.providerState ?? {}).length &&
+        !(saved && ctx.persistProviderState)) ||
       content.socialProviderId !== profile.id
     ) {
       return yield* ambiguousPublish(PROVIDER);
@@ -607,6 +616,9 @@ const publishContent = (
       (media) => media.mediaType === "DOCUMENT" && media.url
     );
 
+    if (saved && !videoMedia.length) {
+      return yield* ambiguousPublish(PROVIDER);
+    }
     let mediaAssets: LinkedInMediaAsset[];
 
     if (videoMedia.length > 0) {
@@ -619,19 +631,61 @@ const publishContent = (
           "Missing selected thumbnail image"
         );
       }
-      const assetUrn = yield* uploadVideoToLinkedIn(
-        video.url as string,
-        video.thumbnailBucketKey ? video.thumbnailBucketUrl : undefined,
-        profile.profileId,
-        profile.accessToken,
-        isOrg
-      );
-      // Wait for video processing to complete before proceeding.
+      const coverKey = video.thumbnailBucketKey ?? null;
+      if (
+        saved &&
+        (saved.videoKey !== video.bucketKey ||
+          saved.coverKey !== coverKey ||
+          saved.organization !== isOrg ||
+          saved.visibility !== visibility)
+      ) {
+        return yield* ambiguousPublish(PROVIDER);
+      }
+      const assetUrn =
+        saved?.video ??
+        (yield* uploadVideoToLinkedIn(
+          video.url as string,
+          video.thumbnailBucketKey ? video.thumbnailBucketUrl : undefined,
+          profile.profileId,
+          profile.accessToken,
+          isOrg
+        ));
+      const persist = ctx.persistProviderState;
+      const state =
+        saved ??
+        linkedInUpload(
+          {
+            stage: "linkedin_processing",
+            postId: content.postId,
+            connectionId: profile.id,
+            profileId: profile.profileId,
+            organization: isOrg,
+            visibility,
+            videoKey: video.bucketKey,
+            coverKey,
+            video: assetUrn,
+          },
+          target
+        );
+      const save = (value: Record<string, unknown>) =>
+        persist
+          ? Effect.tryPromise({
+              try: () => persist(value),
+              catch: () => ambiguousPublish(PROVIDER),
+            })
+          : Effect.void;
+      if (state && !saved) {
+        yield* save(state);
+      }
       yield* waitForVideoProcessing(
         assetUrn,
         ownerUrn(profile.profileId, isOrg),
         profile.accessToken
       );
+      // A lost create response must never resume from the processing checkpoint.
+      if (state) {
+        yield* save({ ...state, stage: "linkedin_creating" });
+      }
       mediaAssets = [
         {
           assetUrn,

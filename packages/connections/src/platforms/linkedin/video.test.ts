@@ -1,7 +1,9 @@
 import axios from "axios";
 import { Effect, Layer } from "effect";
 import { afterEach, expect, it, vi } from "vitest";
+import { canResumePublish } from "../../publish-recovery";
 import { ConnectionStore } from "../../services/connection-store";
+import type { PublishContext } from "../../types";
 import { linkedinPublisher } from "./publish";
 import { uploadVideoParts } from "./video";
 
@@ -106,10 +108,16 @@ function setup({
       status: "AVAILABLE",
     },
   });
-  const run = () =>
+  const run = (
+    progress: Pick<
+      PublishContext,
+      "providerState" | "persistProviderState"
+    > = {}
+  ) =>
     Effect.runPromise(
       linkedinPublisher
         .publish({
+          ...progress,
           socialProviderId: "conn",
           content: {
             postId: "post",
@@ -123,6 +131,7 @@ function setup({
                 media: [
                   {
                     mediaType: "VIDEO",
+                    bucketKey: "clip.mp4",
                     url: source,
                     thumbnailBucketUrl: cover,
                     thumbnailBucketKey: custom ? "key.jpg" : undefined,
@@ -266,4 +275,56 @@ it.each([
     )
   ).rejects.toThrow();
   expect(read).not.toHaveBeenCalled();
+});
+
+const target = {
+  postId: "post",
+  connectionId: "conn",
+  profileId: "person123",
+  segmentCount: 1,
+};
+it("reuses only the finalized upload and fences post creation before sending it", async () => {
+  const { run, post, put } = setup();
+  const states: Record<string, unknown>[] = [];
+  const persistProviderState = async (value: Record<string, unknown>) => {
+    states.push(value);
+    if (value.stage === "linkedin_creating") {
+      throw new Error("lease lost");
+    }
+  };
+  await expect(run({ persistProviderState })).rejects.toThrow();
+  expect(post).toHaveBeenCalledTimes(2);
+  expect(states.map((s) => s.stage)).toEqual([
+    "linkedin_processing",
+    "linkedin_creating",
+  ]);
+  const [processing, creating] = states;
+  expect(JSON.stringify(states)).not.toContain("https:");
+  for (const reason of ["expired-lease", "retryable-error"] as const) {
+    expect(canResumePublish("LINKEDIN", processing, reason, target)).toBe(true);
+    expect(canResumePublish("LINKEDIN", creating, reason, target)).toBe(false);
+    expect(
+      canResumePublish("LINKEDIN", processing, reason, {
+        ...target,
+        profileId: "other",
+      })
+    ).toBe(false);
+  }
+  for (const state of [
+    creating,
+    { ...processing, coverKey: "changed" },
+    { ...processing, videoKey: "another" },
+    { ...processing, visibility: "CONNECTIONS" },
+    { ...processing, remoteId: "ambiguous" },
+  ]) {
+    await expect(
+      run({ providerState: state, persistProviderState })
+    ).rejects.toThrow();
+  }
+  expect(post).toHaveBeenCalledTimes(2);
+  const persist = vi.fn(async (_state: Record<string, unknown>) => undefined);
+  await run({ providerState: processing, persistProviderState: persist });
+  expect(persist.mock.calls[0]?.[0]).toEqual(creating);
+  expect(post).toHaveBeenCalledTimes(3);
+  expect(put).toHaveBeenCalledTimes(2);
 });

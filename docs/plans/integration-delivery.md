@@ -659,3 +659,9 @@ Local checks covered the full HTTP document’s paths and components, Scalar exc
 Members and Pages can attach a workspace cover through the composer or CLI. For a shared TikTok and LinkedIn video, TikTok receives the frame time and LinkedIn receives the selected image. Delulu checks the image against its 8 MiB read limit before sending video parts. The publisher checks part ranges, preserves the provider’s part order and confirms the processed video ID and owner before creating a post.
 
 Local evidence in `.context/li-*` covers 845 passing package tests with one skipped, 102 disposable PostgreSQL worker tests, 10 desktop and mobile browser cases, four type checks, the Workers boundary and links across 45 generated pages. Recovery after acceptance reused the receipt without another upload or post. Live grants and thumbnail display still need verification for both author types.
+
+### LinkedIn processing recovery · 2026-12-14
+
+A worker with an expired lease can resume a finalized LinkedIn upload while the video processes. The checkpoint binds the video and cover keys, post, connection, author, account type and visibility. A separate marker must be saved before dispatching the create request. An uncertain create requires reconciliation. Partial transfers before finalization still lack restart support.
+
+The provider test simulated losing the lease before creation. The database test seeded an expired processing lease and verified one status check, zero transfers and one post across recovery and receipt replay. Results in `.context/li-resume-*` include 496 passing package tests, one skipped and 103 passing worker integrations.

@@ -1657,9 +1657,11 @@ it.each([
 it.each([
   "LINKEDIN",
   "LINKEDIN_VIDEO",
+  "LINKEDIN_RESTART",
   "FARCASTER",
 ])("recovers the original %s post after acceptance without another create", async (scenario) => {
-  const withCover = scenario === "LINKEDIN_VIDEO";
+  const restart = scenario === "LINKEDIN_RESTART";
+  const withCover = restart || scenario === "LINKEDIN_VIDEO";
   const platform = withCover ? "LINKEDIN" : scenario;
   const seeded = await seed("Confirmed", withCover);
   const linkedIn = platform === "LINKEDIN";
@@ -1711,7 +1713,7 @@ it.each([
   const video = "urn:li:video:abc123";
   const storage = "https://www.linkedin.com/dms-uploads/abc123/";
   const status = vi.spyOn(axios, "get");
-  if (withCover) {
+  if (withCover && !restart) {
     const size = 80 * 1024;
     const videoSource = () =>
       new Response(new Uint8Array(size), {
@@ -1750,11 +1752,36 @@ it.each([
         },
       })
       .mockResolvedValueOnce({ data: {} });
+  }
+  if (withCover) {
     status.mockResolvedValue({
       data: { id: video, owner: profileId, status: "AVAILABLE" },
     });
   }
   try {
+    if (restart) {
+      const checkpoint = {
+        stage: "linkedin_processing",
+        video,
+        videoKey: "video.mp4",
+        coverKey: "cover.jpg",
+        postId: seeded.postId,
+        connectionId: seeded.connectionId,
+        profileId,
+        organization: true,
+        visibility: "PUBLIC",
+      };
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
+          yield* sql`INSERT INTO post_targets
+          (id,post_id,connection_id,group_id,settings,status,attempts,retry_safe,updated_at,provider_state)
+          VALUES (${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.groupId},${JSON.stringify(settings)}::jsonb,
+            'publishing',1,false,now()-interval '1 hour',${JSON.stringify(checkpoint)}::jsonb)`;
+        }).pipe(Effect.provide(Pg))
+      );
+    }
     const result = await interruptAcceptedPublish(seeded);
     const platformPostId = linkedIn ? urn : hash;
     const platformPostUrl = linkedIn
@@ -1768,7 +1795,15 @@ it.each([
       completions: 1,
     });
     expect(JSON.stringify(result.target)).not.toContain("private-credential");
-    if (withCover) {
+    if (restart) {
+      expect(request).not.toHaveBeenCalled();
+      expect(status).toHaveBeenCalledTimes(1);
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(post.mock.calls[0]?.[1]).toMatchObject({
+        author: profileId,
+        content: { media: { id: video } },
+      });
+    } else if (withCover) {
       expect(post).toHaveBeenCalledTimes(3);
       expect(post.mock.calls[0]?.[1]).toMatchObject({
         initializeUploadRequest: { owner: profileId, uploadThumbnail: true },

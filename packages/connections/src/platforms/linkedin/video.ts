@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { apiError, invalidMedia, mediaProcessingError } from "../../errors";
 import { inspectMedia, readMediaRange } from "../../remote-media";
+import { videoUrn } from "./checkpoint";
 import { PROVIDER, VIDEO_CHUNK_BYTES } from "./constants";
 
 const MAX_COVER_BYTES = 8 * 1024 * 1024;
@@ -22,7 +23,7 @@ const uploadUrl = z
     );
   });
 const registration = z.object({
-  video: z.string().regex(/^urn:li:video:[A-Za-z0-9_-]+$/),
+  video: videoUrn,
   uploadToken: z.string(),
   uploadInstructions: z
     .array(
