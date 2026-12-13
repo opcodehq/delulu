@@ -19,6 +19,8 @@ import {
 } from "./analytics-cache";
 
 import { sha256Hex } from "./crypto";
+import { JobService } from "./jobs";
+import { WorkspaceWebhookConfig } from "./workspace-webhooks";
 
 const EDGE_STATS_TTL_SECONDS = 30;
 const INSIGHTS_FRESH_SECONDS = 60 * 60;
@@ -256,6 +258,7 @@ export class AnalyticsService extends Context.Service<
       const sql = yield* SqlClient.SqlClient;
       const cache = yield* AnalyticsCache;
       const provider = yield* LiveInsightsProvider;
+      const jobs = yield* JobService;
 
       const findStats = SqlSchema.findOneOption({
         Request: Schema.String,
@@ -371,14 +374,14 @@ export class AnalyticsService extends Context.Service<
           DateTime.toEpochMillis(now) - DateTime.toEpochMillis(cachedAt) <
             INSIGHTS_FRESH_SECONDS * 1000;
         if (fresh) {
-          return { ...cached, stale: false };
+          return { ...cached, stale: false, write: undefined };
         }
 
         const fetched = yield* provider
           .fetchPeriod(request)
           .pipe(Effect.result);
         if (fetched._tag === "Success") {
-          const next = {
+          const next: typeof CachedInsightPeriod.Type = {
             ...("period" in fetched.success
               ? {
                   value: fetched.success.period,
@@ -387,13 +390,16 @@ export class AnalyticsService extends Context.Service<
               : { value: fetched.success }),
             cachedAt: DateTime.formatIso(now),
           };
-          yield* cache
-            .put(key, JSON.stringify(next), INSIGHTS_STALE_RETENTION_SECONDS)
-            .pipe(Effect.ignore);
-          return { ...next, stale: false };
+          return {
+            ...next,
+            stale: false,
+            write: cache
+              .put(key, JSON.stringify(next), INSIGHTS_STALE_RETENTION_SECONDS)
+              .pipe(Effect.ignore),
+          };
         }
         if (cached && fetched.failure.retryable) {
-          return { ...cached, stale: true };
+          return { ...cached, stale: true, write: undefined };
         }
         return yield* fetched.failure;
       });
@@ -438,7 +444,7 @@ export class AnalyticsService extends Context.Service<
             DateTime.toEpochMillis(now) - DateTime.toEpochMillis(cachedAt) <
               INSIGHTS_FRESH_SECONDS * 1000
           ) {
-            return { ...cached, stale: false };
+            return { ...cached, stale: false, write: undefined };
           }
           const fetched = yield* provider
             .fetchRecentMedia({ ...request, limit: 50, deliveries })
@@ -448,13 +454,20 @@ export class AnalyticsService extends Context.Service<
               value: rankMedia(fetched.success),
               cachedAt: DateTime.formatIso(now),
             };
-            yield* cache
-              .put(key, JSON.stringify(next), INSIGHTS_STALE_RETENTION_SECONDS)
-              .pipe(Effect.ignore);
-            return { ...next, stale: false };
+            return {
+              ...next,
+              stale: false,
+              write: cache
+                .put(
+                  key,
+                  JSON.stringify(next),
+                  INSIGHTS_STALE_RETENTION_SECONDS
+                )
+                .pipe(Effect.ignore),
+            };
           }
           if (cached && fetched.failure.retryable) {
-            return { ...cached, stale: true };
+            return { ...cached, stale: true, write: undefined };
           }
           return yield* fetched.failure;
         }
@@ -546,6 +559,7 @@ export class AnalyticsService extends Context.Service<
                 value: current.media,
                 cachedAt: current.cachedAt,
                 stale: current.stale,
+                write: undefined,
               }
             : yield* loadRecentMedia({
                 platform: connection.platform,
@@ -581,6 +595,38 @@ export class AnalyticsService extends Context.Service<
               resource: "connection",
             });
           }
+          const stale = current.stale || previous.stale || recentMedia.stale;
+          const writes = [current.write, previous.write, recentMedia.write];
+          // Prepare before warming the cache so a failed enqueue can be retried.
+          if (
+            !stale &&
+            writes.some(Boolean) &&
+            (yield* WorkspaceWebhookConfig).analyticsWorkspaceIds?.has(
+              input.workspaceId
+            )
+          ) {
+            const completed = yield* DateTime.now;
+            yield* jobs.enqueue({
+              workspaceId: input.workspaceId,
+              payload: {
+                _tag: "DeliverAnalyticsCompletion",
+                connectionId: input.connectionId,
+                revision,
+                windowDays: input.windowDays,
+                since,
+                until,
+                occurredAt: DateTime.formatIso(completed),
+              },
+              runAt: DateTime.toDateUtc(completed),
+              idempotencyKey: `analytics-completed:${input.workspaceId}:${crypto.randomUUID()}`,
+              maxAttempts: 12,
+            });
+          }
+          for (const write of writes) {
+            if (write) {
+              yield* write;
+            }
+          }
           return {
             reporting: {
               platform: connection.platform,
@@ -603,7 +649,7 @@ export class AnalyticsService extends Context.Service<
                 ...item,
                 receipt: byMedia.get(item.id) ?? null,
               })),
-            stale: current.stale || previous.stale || recentMedia.stale,
+            stale,
             cachedAt: [
               current.cachedAt,
               previous.cachedAt,

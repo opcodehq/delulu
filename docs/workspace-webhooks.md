@@ -29,6 +29,33 @@ type to every scheduler and executor before enrolling any workspace.
    stores one record. Rotate the endpoint secret and confirm that verification
    with the retired secret fails after the transition.
 
+## Analytics refreshes
+
+Enroll analytics independently with `DELULU_ANALYTICS_WEBHOOK_WORKSPACES`
+on producers and executors. Use the same comma-separated ID format and token
+as above. Configure `analytics.completed` in Svix and review **every endpoint**
+on that workspace's application before enrollment. Restrict subscriptions
+to the authorized event types, including endpoints that previously received
+all events. Post enrollment alone leaves analytics disabled.
+
+A successful insights request that refreshed at least one report component
+and served no stale data queues one version 1 event. Fully cached reads,
+operational counts and denied requests are silent. The envelope contains
+`id`, `type`, `workspaceId`, `version`, `occurredAt` and `data`. The only data
+fields are `connectionId`, `windowDays`, `since` and `until`. The dates use the
+reporting time zone and exclude the end date. Retrieve metrics through the
+authenticated insights API. Avoid triggering a refresh on every notification.
+Concurrent provider fetches can complete independently. Deduplicate retries
+by event ID. Set `DELULU_ACCEPT_ANALYTICS=true` on the example receiver
+to accept signed analytics events alongside post completions.
+
+The scheduler must acknowledge preparation before the request warms the
+cache. If preparation fails, retry the request. Dispatch skips removed
+enrollments, deleted workspaces and changed, disconnected or expired
+connections. In an authorized test workspace, verify a fresh report followed
+by a cached read produces one notification. Check the receiver can handle
+both event types before enabling them together.
+
 ## Failure handling
 
 A durable job makes up to 12 attempts to submit the same application event ID

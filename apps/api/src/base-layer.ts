@@ -241,7 +241,7 @@ export const makeBaseLayer = (
     : makeMemoryAnalyticsCacheLayer();
   const LiveInsights = LiveInsightsProviderLive.pipe(Layer.provide(Cipher));
   const Analytics = AnalyticsService.layer.pipe(
-    Layer.provide([AnalyticsCache, LiveInsights])
+    Layer.provide([AnalyticsCache, LiveInsights, Jobs])
   );
   const Billing = BillingService.layer;
   const BillingTransfers = BillingOwnerTransfers.layer;
@@ -399,6 +399,12 @@ export const makeBaseLayer = (
     Authorization,
     Jobs,
     Layer.succeed(WorkspaceWebhookConfig, {
+      analyticsWorkspaceIds: new Set(
+        (env.DELULU_ANALYTICS_WEBHOOK_WORKSPACES ?? "")
+          .split(",")
+          .map((id) => id.trim())
+          .filter(Boolean)
+      ),
       workspaceIds: new Set(
         (env.DELULU_WEBHOOK_WORKSPACES ?? "")
           .split(",")

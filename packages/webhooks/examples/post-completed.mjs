@@ -3,7 +3,12 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { Webhook } from "svix";
 
-export function completionServer({ workspaceId, secret, database }) {
+export function completionServer({
+  workspaceId,
+  secret,
+  database,
+  analytics = false,
+}) {
   if (!(workspaceId && secret)) {
     throw new Error(
       "Set DELULU_WORKSPACE_ID, DELULU_ENDPOINT_SECRET and DELULU_RECEIPT_DB"
@@ -44,7 +49,8 @@ export function completionServer({ workspaceId, secret, database }) {
         return finish(403);
       }
       if (
-        event.type !== "post.completed" ||
+        (event.type !== "post.completed" &&
+          !(analytics && event.type === "analytics.completed")) ||
         event.version !== 1 ||
         typeof event.id !== "string" ||
         !event.id
@@ -70,5 +76,6 @@ if (
     workspaceId: process.env.DELULU_WORKSPACE_ID,
     secret: process.env.DELULU_ENDPOINT_SECRET,
     database: process.env.DELULU_RECEIPT_DB,
+    analytics: process.env.DELULU_ACCEPT_ANALYTICS === "true",
   }).listen(8789, "127.0.0.1");
 }

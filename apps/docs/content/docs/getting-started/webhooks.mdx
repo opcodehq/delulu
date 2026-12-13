@@ -1,10 +1,10 @@
 ---
-title: Receive post completion events
+title: Receive post and analytics completion events
 description: Verify a signed event and deduplicate deliveries in a local Node.js receiver.
 ---
 
-This preview requires operator enrollment for each workspace. It covers social
-post publishing through the target worker. Article publication and analytics
+This preview requires operator enrollment for each workspace. Social post
+publishing and analytics refreshes have separate subscriptions. Article publication and analytics
 exports have separate lifecycles.
 
 ## Event contract
@@ -37,6 +37,35 @@ The event omits post content, media, credentials and provider errors. Read the
 post using a scoped credential before acting on an older event. Delivery order
 can differ from publication order.
 
+## Analytics refreshes
+
+An `analytics.completed` event means a request refreshed provider insights.
+The report includes fresh data for both periods and the recent media list.
+Fully cached reads, stale fallbacks and failed requests produce no event.
+Multiple concurrent refreshes can produce distinct event IDs for the same
+date range.
+
+```json
+{
+  "id": "evt_job_report",
+  "type": "analytics.completed",
+  "version": 1,
+  "workspaceId": "workspace_example",
+  "occurredAt": "2026-12-12T12:00:00.000Z",
+  "data": {
+    "connectionId": "connection_example",
+    "windowDays": 7,
+    "since": "2026-12-05",
+    "until": "2026-12-12"
+  }
+}
+```
+
+The dates use the report time zone. The range includes `since` and excludes
+`until`. Use an authorized insights request to retrieve metrics. The event
+contains no metric values. Delivery can be skipped if the connection changes
+before dispatch.
+
 ## Try the receiver locally
 
 From the repository root with workspace dependencies installed and Node.js
@@ -52,6 +81,7 @@ SQLite receipt after replay and restart. It needs no provider credentials.
 For the example listener, set `DELULU_WORKSPACE_ID` to the enrolled workspace,
 `DELULU_ENDPOINT_SECRET` to its endpoint signing secret and
 `DELULU_RECEIPT_DB` to a private writable SQLite path outside the checkout.
+Set `DELULU_ACCEPT_ANALYTICS=true` to also accept analytics events.
 Keep the delivery service's API token on the sending server.
 
 ```sh

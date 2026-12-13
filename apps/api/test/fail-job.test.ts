@@ -122,6 +122,91 @@ describe("exhausted publish jobs", () => {
     async () => undefined
   );
 
+  it("isolates analytics delivery and drops events after reconnect", async () => {
+    const { workspaceId } = await setup();
+    const other = await setup();
+    const connection = await run(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return (yield* sql<{
+          connectionId: string;
+          revision: string;
+        }>`SELECT id AS connection_id,xmin::text AS revision FROM connections WHERE workspace_id=${workspaceId} LIMIT 1`)[0]!;
+      })
+    );
+    const layer = makeBaseLayer({
+      ...env,
+      DELULU_ANALYTICS_WEBHOOK_WORKSPACES: [
+        workspaceId,
+        other.workspaceId,
+      ].join(","),
+      DELULU_WEBHOOK_SVIX_TOKEN: "testsk_fixture.eu.example",
+    });
+    const data = {
+      connectionId: connection.connectionId,
+      windowDays: 7,
+      since: "2026-01-01",
+      until: "2026-01-08",
+    };
+    const occurredAt = "2026-01-08T12:00:00.000Z";
+    const job = {
+      id: makeId(JobId),
+      workspaceId,
+      runAt: Date.now(),
+      maxAttempts: 12,
+      payload: {
+        _tag: "DeliverAnalyticsCompletion" as const,
+        ...data,
+        revision: connection.revision,
+        occurredAt,
+      },
+    };
+    const eventId = "evt_" + job.id;
+    const eventType = "analytics.completed";
+    const send = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValue(new Error("Unexpected request"));
+    try {
+      await executeJob(job, webhooks([workspaceId]).layer);
+      await executeJob({ ...job, workspaceId: other.workspaceId }, layer);
+      expect(send).not.toHaveBeenCalled();
+      send
+        .mockResolvedValueOnce(new Response(null, { status: 503 }))
+        .mockResolvedValueOnce(
+          Response.json({ id: "msg_fixture", eventId, eventType })
+        );
+      await expect(executeJob(job, layer)).rejects.toThrow();
+      await executeJob(job, layer);
+      for (const [url, init] of send.mock.calls) {
+        expect(url).toBe(
+          `https://api.eu.svix.com/api/v1/app/${workspaceId}/msg`
+        );
+        expect(JSON.parse(String(init?.body))).toEqual({
+          eventId,
+          eventType,
+          payload: {
+            id: eventId,
+            type: eventType,
+            version: 1,
+            workspaceId,
+            occurredAt,
+            data,
+          },
+        });
+      }
+      await run(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`UPDATE connections SET access_token='changed' WHERE id=${connection.connectionId}`;
+        })
+      );
+      await executeJob(job, layer);
+      expect(send).toHaveBeenCalledTimes(2);
+    } finally {
+      send.mockRestore();
+    }
+  });
+
   it("rolls back a terminal status if the scheduler cannot acknowledge its event", async () => {
     const seeded = await setup();
     const { intents, layer } = webhooks([seeded.workspaceId], true);
