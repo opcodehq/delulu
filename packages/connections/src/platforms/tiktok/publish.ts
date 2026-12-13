@@ -26,7 +26,11 @@ import type {
   PostResult,
   PublishContext,
 } from "../../types";
-import { isTikTokPostId, tikTokCheckpoint } from "./checkpoint";
+import {
+  isTikTokPostId,
+  tikTokCheckpoint,
+  tikTokPublication,
+} from "./checkpoint";
 import {
   PHOTO_INIT_URL,
   PHOTO_TITLE_LIMIT,
@@ -419,12 +423,9 @@ const publishContent = (
       (storedPostId !== undefined || tiktokSettings.privacy === "SELF_ONLY")
     ) {
       return {
-        platformPostId: storedPostId ?? checkpoint.id,
+        ...tikTokPublication(checkpoint.id, storedPostId, profile.username),
         postId: content.postId,
         platformId: profile.id,
-        platformPostUrl: storedPostId
-          ? `https://www.tiktok.com/@${profile.username}/video/${storedPostId}`
-          : "",
         postedAt: new Date(),
       } satisfies PostResult;
     }
@@ -558,12 +559,9 @@ const publishContent = (
     }
 
     return {
-      platformPostId: publicPostId ?? publishId,
+      ...tikTokPublication(publishId, publicPostId, profile.username),
       postId: content.postId,
       platformId: profile.id,
-      platformPostUrl: publicPostId
-        ? `https://www.tiktok.com/@${profile.username}/video/${publicPostId}`
-        : "",
       postedAt: new Date(),
     } satisfies PostResult;
   });

@@ -10,7 +10,10 @@ import {
 import { isPendingPost } from "./platforms/google-business/checkpoint";
 import { instagramCheckpoint } from "./platforms/instagram/checkpoint";
 import { pinterestCheckpoint } from "./platforms/pinterest/checkpoint";
-import { tikTokCheckpoint } from "./platforms/tiktok/checkpoint";
+import {
+  tikTokCheckpoint,
+  tikTokPublication,
+} from "./platforms/tiktok/checkpoint";
 import { canResumeYouTube } from "./platforms/youtube/checkpoint";
 import type { PublishableSocialType } from "./types";
 
@@ -59,14 +62,14 @@ const decimalId = /^[1-9][0-9]*$/;
 const isPostId = (id: unknown): id is string =>
   typeof id === "string" && decimalId.test(id);
 
-// A segment prefix cannot prove whether the next create went through. Only
-// the full ordered set, or an Article's published post ID, closes the target.
-export function confirmedThreadPublication(
+// Only a complete receipt can bypass the publisher. An accepted segment
+// prefix or a public post still awaiting its identity needs separate handling.
+export function confirmedPublication(
   platform: string,
   settings: unknown,
   state: Record<string, unknown> | undefined,
   segmentCount: number,
-  profileId?: unknown
+  account?: { profileId: unknown; username: unknown }
 ) {
   if (
     !(state && segmentCount && settings) ||
@@ -80,7 +83,27 @@ export function confirmedThreadPublication(
   ) {
     return;
   }
+  if (platform === "TIKTOK") {
+    const checkpoint = tikTokCheckpoint(state);
+    if (
+      segmentCount !== 1 ||
+      checkpoint?.status !== "PUBLISH_COMPLETE" ||
+      !(
+        checkpoint.postId ||
+        ("privacy" in settings.values &&
+          settings.values.privacy === "SELF_ONLY")
+      )
+    ) {
+      return;
+    }
+    return tikTokPublication(
+      checkpoint.id,
+      checkpoint.postId,
+      account?.username
+    );
+  }
   if (platform === "BLUESKY") {
+    const profileId = account?.profileId;
     if (typeof profileId !== "string" || !validDid.test(profileId)) {
       return;
     }

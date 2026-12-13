@@ -30,3 +30,21 @@ export function tikTokCheckpoint(state: Record<string, unknown>) {
     return { status, id, reason: state.tiktokFailReason } as const;
   }
 }
+
+const usernamePattern = /^[a-zA-Z0-9._]+$/;
+
+export function tikTokPublication(
+  publishId: string,
+  publicPostId: string | null | undefined,
+  username: unknown
+) {
+  return {
+    platformPostId: publicPostId ?? publishId,
+    platformPostUrl:
+      publicPostId &&
+      typeof username === "string" &&
+      usernamePattern.test(username)
+        ? `https://www.tiktok.com/@${username}/video/${publicPostId}`
+        : "",
+  };
+}
