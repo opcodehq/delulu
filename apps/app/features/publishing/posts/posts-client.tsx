@@ -111,7 +111,7 @@ export default function PostsClient() {
   const connectionsQuery = useResourceAtom({
     suspense: false,
     throwOnError: false,
-    ...resources.connections.list(workspaceId ?? "", { limit: 100 }),
+    ...resources.connections.all(workspaceId ?? ""),
     enabled: Boolean(workspaceId) && canViewAccounts,
     staleTime: 60_000,
   });

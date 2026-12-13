@@ -38,22 +38,26 @@ function makeHandler(reconcileDefect = false) {
       completeFacebook: complete,
       completeFacebookPage: complete,
       listFacebookPages: () =>
-        Effect.succeed([
-          { id: "123", name: "Store", canPublish: true, canAnalyze: true },
-        ]),
+        Effect.succeed({
+          targets: [
+            { id: "123", name: "Store", canPublish: true, canAnalyze: true },
+          ],
+        }),
       completeLinkedIn: complete,
       completeGoogleBusiness: complete,
       listGoogleBusinessLocations: (input: { selectionId: string }) =>
         input.selectionId === "expired"
           ? Effect.fail({ _tag: "ConflictError" })
-          : Effect.succeed([
-              {
-                id: "locations/1",
-                account: "accounts/1",
-                title: "Bakery",
-                eligible: true,
-              },
-            ]),
+          : Effect.succeed({
+              targets: [
+                {
+                  id: "locations/1",
+                  account: "accounts/1",
+                  title: "Bakery",
+                  eligible: true,
+                },
+              ],
+            }),
     } as unknown as ConnectionsService["Service"]),
     Layer.succeed(ConnectionStateService, {
       verify: () =>

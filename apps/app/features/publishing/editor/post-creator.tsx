@@ -72,7 +72,7 @@ export function PostCreator({ postId }: PostCreatorProps = {}) {
     enabled: Boolean(workspaceId && postId),
   });
   const connectionData = useResourceAtom({
-    ...resources.connections.list(workspaceId ?? "", { limit: 100 }),
+    ...resources.connections.all(workspaceId ?? ""),
     enabled: Boolean(workspaceId && postId),
   });
   const mediaIds = useMemo(

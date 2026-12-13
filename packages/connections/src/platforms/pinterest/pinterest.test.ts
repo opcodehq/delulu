@@ -1,7 +1,7 @@
 import type { SocialPublishInputType } from "@delulu/core/publishing/post";
 import axios from "axios";
 import { Effect, Layer } from "effect";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConnectionStore } from "../../services/connection-store";
 import { pinterestPublisher } from "./publish";
 
@@ -54,6 +54,26 @@ const publish = (value = content()) =>
       .pipe(Effect.provide(Store))
   );
 
+const sectionResponse = () =>
+  Response.json({ items: [{ id: "333", name: "Home" }], bookmark: null });
+function stubPinFetch(
+  other?: (url: string, init: RequestInit) => Promise<Response>
+) {
+  const lookup = vi.fn(async (url: string, init: RequestInit) => {
+    if (new URL(url).pathname === "/v5/boards/222/sections") {
+      return sectionResponse();
+    }
+    if (other) {
+      return other(url, init);
+    }
+    throw new Error("Unexpected request");
+  });
+  vi.stubGlobal("fetch", lookup);
+  return lookup;
+}
+beforeEach(() => {
+  stubPinFetch();
+});
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -99,6 +119,7 @@ describe("Pinterest selected destination", () => {
       settings: { boardId: "222" },
     };
     await publish(value);
+    expect(fetch).not.toHaveBeenCalled();
     expect(post.mock.calls[0]?.[1]).not.toHaveProperty("link");
   });
 
@@ -173,6 +194,7 @@ const pinVideo = () => {
     {
       mediaType: "VIDEO",
       url: "https://media.example.test/video.mp4",
+      bucketKey: "video.mp4",
       thumbnailTimestamp: 2.7,
       altText: "Spinning vase",
     },
@@ -181,8 +203,14 @@ const pinVideo = () => {
 };
 const progress = {
   pinterestMediaId: "123",
-  pinterestBoardId: "222",
-  pinterestConnectionId: "connection_pinterest",
+  pinterestTarget: {
+    postId: "post-pin",
+    connectionId: "connection_pinterest",
+    profileId: "profile-pinterest",
+    boardId: "222",
+    boardSectionId: "333",
+    videoKey: "video.mp4",
+  },
   pinterestPolls: 1,
 };
 const videoRun = (
@@ -244,7 +272,7 @@ it("streams a signed upload once, resumes processing and closes recovery before 
       headers: { "content-length": "5", "content-type": "video/mp4" },
     });
   });
-  vi.stubGlobal("fetch", fetcher);
+  stubPinFetch(fetcher);
   await expect(videoRun(saved, persist)).rejects.toMatchObject({
     code: "PUBLISH_CONTINUATION",
   });
@@ -285,7 +313,17 @@ it("prefers an authored cover and records a confirmed video Pin", async () => {
   const post = vi
     .spyOn(axios, "post")
     .mockResolvedValue({ data: { id: "555" } });
-  const result = await videoRun(progress, vi.fn(), value);
+  const persist = vi.fn().mockResolvedValue(undefined);
+  const result = await videoRun(progress, persist, value);
+  expect(persist).toHaveBeenLastCalledWith({
+    stage: "pinterest_published",
+    profileId: "profile-pinterest",
+    pinId: "555",
+    postId: value.postId,
+    connectionId: "connection_pinterest",
+    boardId: "222",
+    boardSectionId: "333",
+  });
   expect(result.platformPostId).toBe("555");
   expect(post.mock.calls[0]?.[1]).toHaveProperty("media_source", {
     source_type: "video_id",
@@ -363,7 +401,7 @@ it.each([
           : { "content-length": reason === "truncated" ? "6" : "4" },
     });
   });
-  vi.stubGlobal("fetch", fetcher);
+  stubPinFetch(fetcher);
   const save = vi.fn();
   await expect(videoRun({}, save)).rejects.toBeDefined();
   expect(save).not.toHaveBeenCalled();
@@ -374,16 +412,74 @@ it.each([
 });
 
 it.each([
-  { pinterestConnectionId: "other" },
-  { pinterestBoardId: "999" },
+  { connectionId: "other" },
+  { boardId: "999" },
+  { boardSectionId: null },
+  { profileId: "other" },
+  { postId: "other" },
+  { videoKey: "another.mp4" },
 ])("rejects video progress for a different destination %j", async (change) => {
-  vi.spyOn(axios, "get").mockResolvedValue({ data: { id: "222" } });
+  const get = vi.spyOn(axios, "get").mockResolvedValue({ data: { id: "222" } });
   const post = vi
     .spyOn(axios, "post")
     .mockRejectedValue(new Error("unexpected"));
   await expect(
-    videoRun({ ...progress, ...change }, vi.fn())
+    videoRun(
+      {
+        ...progress,
+        pinterestTarget: { ...progress.pinterestTarget, ...change },
+      },
+      vi.fn()
+    )
   ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+  expect(get).not.toHaveBeenCalled();
+  expect(post).not.toHaveBeenCalled();
+});
+
+it("matches upload ownership against the token reloaded inside the refresh lock", async () => {
+  let locked = false;
+  const store = Layer.succeed(
+    ConnectionStore,
+    ConnectionStore.of({
+      getSocialProviderWithDecryptedTokens: () =>
+        Effect.succeed({
+          _id: "connection_pinterest",
+          socialType: "PINTEREST",
+          profileId: locked ? "new-profile" : "profile-pinterest",
+          accessToken: locked ? "new-token" : "expired",
+          refreshToken: "renew",
+          expiresIn: locked ? Date.now() + 86_400_000 : 0,
+        }),
+      updateSocialProvider: () => Effect.void,
+      withTokenRefreshLock: <A, E>(
+        _id: string,
+        refresh: Effect.Effect<A, E>
+      ) => {
+        locked = true;
+        return refresh;
+      },
+    })
+  );
+  const get = vi
+    .spyOn(axios, "get")
+    .mockRejectedValue(new Error("Unexpected lookup"));
+  const post = vi
+    .spyOn(axios, "post")
+    .mockRejectedValue(new Error("Unexpected create"));
+  await expect(
+    Effect.runPromise(
+      pinterestPublisher
+        .publish({
+          socialProviderId: "connection_pinterest",
+          content: pinVideo(),
+          providerState: progress,
+          persistProviderState: vi.fn(),
+        })
+        .pipe(Effect.provide(store))
+    )
+  ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+  expect(locked).toBe(true);
+  expect(get).not.toHaveBeenCalled();
   expect(post).not.toHaveBeenCalled();
 });
 
@@ -398,6 +494,7 @@ it("refreshes under the connection lock before a scheduled Pin reads the board",
           _id: "connection_pinterest",
           socialType: "PINTEREST",
           accessToken: "expired",
+          profileId: "profile-pinterest",
           refreshToken: "renew",
           expiresIn: 0,
         }),
@@ -411,15 +508,12 @@ it("refreshes under the connection lock before a scheduled Pin reads the board",
       },
     })
   );
-  vi.stubGlobal(
-    "fetch",
-    vi.fn().mockResolvedValueOnce(
-      Response.json({
-        access_token: "fresh",
-        refresh_token: "rotated",
-        expires_in: 86_400,
-      })
-    )
+  const requests = stubPinFetch(async () =>
+    Response.json({
+      access_token: "fresh",
+      refresh_token: "rotated",
+      expires_in: 86_400,
+    })
   );
   const get = vi.spyOn(axios, "get").mockResolvedValue({ data: { id: "222" } });
   vi.spyOn(axios, "post").mockResolvedValue({ data: { id: "555" } });
@@ -428,6 +522,9 @@ it("refreshes under the connection lock before a scheduled Pin reads the board",
       .publish({ socialProviderId: "connection_pinterest", content: content() })
       .pipe(Effect.provide(store))
   );
+  expect(requests.mock.calls.at(-1)?.[1]).toMatchObject({
+    headers: { authorization: "Bearer fresh" },
+  });
   expect(lock).toHaveBeenCalledTimes(1);
   expect(update).toHaveBeenCalledWith(
     expect.objectContaining({ accessToken: "fresh", refreshToken: "rotated" })
@@ -476,4 +573,112 @@ it("rejects an ad-only board even when its ID was entered manually", async () =>
     .mockResolvedValue({ data: { id: "555" } });
   await expect(publish()).rejects.toMatchObject({ code: "PUBLISH_REJECTED" });
   expect(post).not.toHaveBeenCalled();
+});
+
+it("keeps the confirmed Pin identity available for the worker when checkpoint storage fails", async () => {
+  vi.spyOn(axios, "get").mockResolvedValue({ data: { id: "222" } });
+  const post = vi
+    .spyOn(axios, "post")
+    .mockResolvedValue({ data: { id: "444" } });
+  const save = vi
+    .fn()
+    .mockRejectedValue(new Error("Lost checkpoint acknowledgement"));
+  const result = await videoRun({}, save, content());
+  expect(result.platformPostId).toBe("444");
+  expect(post).toHaveBeenCalledOnce();
+  expect(save).toHaveBeenCalledOnce();
+  expect(save).toHaveBeenCalledWith({
+    stage: "pinterest_published",
+    profileId: "profile-pinterest",
+    pinId: "444",
+    postId: "post-pin",
+    connectionId: "connection_pinterest",
+    boardId: "222",
+    boardSectionId: "333",
+  });
+});
+
+describe("Pinterest section membership", () => {
+  it.each([
+    "gone",
+    "ad-only",
+    "revoked",
+    "limited",
+    "cycle",
+    "broken",
+  ])("stops before video registration for a %s section lookup", async (scenario) => {
+    vi.spyOn(axios, "get").mockResolvedValue({ data: { id: "222" } });
+    const post = vi
+      .spyOn(axios, "post")
+      .mockRejectedValue(new Error("unexpected upload"));
+    let pages = 0;
+    const lookup = vi.fn(async () => {
+      pages++;
+      if (scenario === "revoked" || scenario === "limited") {
+        return new Response(null, {
+          status: scenario === "revoked" ? 403 : 429,
+        });
+      }
+      if (scenario === "broken") {
+        return Response.json({});
+      }
+      return Response.json({
+        items:
+          scenario === "ad-only"
+            ? [{ id: "333", name: "Hidden", is_ads_only: true }]
+            : [],
+        bookmark: scenario === "cycle" ? (pages % 2 ? "next" : "first") : null,
+      });
+    });
+    vi.stubGlobal("fetch", lookup);
+    await expect(publish(pinVideo())).rejects.toMatchObject({
+      code: (
+        {
+          gone: "PUBLISH_REJECTED",
+          "ad-only": "PUBLISH_REJECTED",
+          revoked: "API_ERROR",
+          limited: "RATE_LIMITED",
+          cycle: "NETWORK_ERROR",
+          broken: "NETWORK_ERROR",
+        } as Record<string, string>
+      )[scenario],
+      retryable: ["limited", "cycle", "broken"].includes(scenario),
+    });
+    expect(post).not.toHaveBeenCalled();
+    expect(lookup).toHaveBeenCalledTimes(scenario === "cycle" ? 3 : 1);
+  });
+  it("finds the selected section past an empty page using the original opaque bookmark", async () => {
+    vi.spyOn(axios, "get").mockResolvedValue({ data: { id: "222" } });
+    const post = vi.spyOn(axios, "post").mockResolvedValue({
+      data: { id: "444", board_id: "222", board_section_id: "333" },
+    });
+    const lookup = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ items: [], bookmark: "a+b/c=" }))
+      .mockResolvedValueOnce(
+        Response.json({ items: [{ id: "333", name: "Home" }], bookmark: null })
+      );
+    vi.stubGlobal("fetch", lookup);
+    await publish();
+    expect(lookup).toHaveBeenCalledTimes(2);
+    const url = new URL(lookup.mock.calls[1]?.[0]);
+    expect(url.pathname).toBe("/v5/boards/222/sections");
+    expect(url.searchParams.get("bookmark")).toBe("a+b/c=");
+    expect(lookup.mock.calls[1]?.[1]).toMatchObject({
+      redirect: "error",
+      headers: { authorization: "Bearer private-access" },
+    });
+    expect(post).toHaveBeenCalledOnce();
+  });
+  it("rejects a different content connection before making requests", async () => {
+    const input = content();
+    input.socialProviderId = "different";
+    const get = vi
+      .spyOn(axios, "get")
+      .mockRejectedValue(new Error("unexpected lookup"));
+    await expect(publish(input)).rejects.toMatchObject({
+      code: "PUBLISH_REJECTED",
+    });
+    expect(get).not.toHaveBeenCalled();
+  });
 });

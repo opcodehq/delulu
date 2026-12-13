@@ -28,6 +28,15 @@ const manager = {
 };
 const receipt = { ...route, grantId };
 
+const mismatches = [
+  { status: "SUSPENDED" },
+  { loginCustomerId: null },
+  { customerId: "888" },
+  { currency: "CAD" },
+  { testAccount: false },
+  { timeZone: "Asia/Kolkata" },
+];
+
 async function setup(
   page: Page,
   mode: "recover" | "direct" | "denied" | "badLink" | "wrongReceipt" = "recover"
@@ -62,6 +71,8 @@ async function setup(
     })
   );
   let saved = false;
+  const overrides = [...mismatches];
+  let wrongKind = true;
   await page.route(api + "*", async (request) => {
     const req = request.request();
     const op = req.url().slice(api.length);
@@ -180,7 +191,7 @@ async function setup(
         expect(body).not.toHaveProperty("loginCustomerId");
         return request.fulfill({
           json: {
-            account,
+            account: { ...account, ...overrides.shift() },
             level: body.level,
             since: body.since,
             until: body.until,
@@ -201,6 +212,79 @@ async function setup(
                 impressions: null,
               },
             ],
+          },
+        });
+      case "delivery-settings": {
+        const kind = body.kind;
+        expect(["ads", "adGroups"]).toContain(kind);
+        expect(body).toEqual({
+          kind,
+          customerId: "22",
+          grantId,
+          ...(body.cursor ? { cursor: "next-" + kind } : {}),
+        });
+        const returned = wrongKind ? "ads" : kind;
+        wrongKind = false;
+        const ad =
+          returned === "ads"
+            ? {
+                id: "55",
+                name: "Autumn ad",
+                status: "ENABLED",
+                type: "RESPONSIVE_SEARCH_AD",
+                approvalStatus: null,
+                reviewStatus: "REVIEW_IN_PROGRESS",
+              }
+            : null;
+        const item = {
+          campaignId: "13",
+          campaignStatus: "PAUSED",
+          groupId: "44",
+          groupName: "Autumn group",
+          groupStatus: "ENABLED",
+          groupType: "SEARCH_STANDARD",
+          cpcBidMicros: "0",
+          ad,
+        };
+        return request.fulfill({
+          json: {
+            account,
+            fetchedAt: Date.now(),
+            kind: returned,
+            nextCursor: body.cursor ? null : "next-" + returned,
+            items: body.cursor ? [] : [item],
+          },
+        });
+      }
+      case "campaigns":
+        expect(body).toEqual({
+          customerId: "22",
+          grantId,
+          ...(body.cursor ? { cursor: "settings-page-2" } : {}),
+        });
+        return request.fulfill({
+          json: {
+            account,
+            fetchedAt: Date.now(),
+            nextCursor: body.cursor ? null : "settings-page-2",
+            campaigns: body.cursor
+              ? []
+              : [
+                  {
+                    id: "13",
+                    name: "Autumn launch",
+                    status: "PAUSED",
+                    channel: "SEARCH",
+                    biddingStrategy: "MANUAL_CPC",
+                    budget: {
+                      id: "66",
+                      period: "DAILY",
+                      amountMicros: "9007199254740993",
+                      totalAmountMicros: null,
+                      shared: true,
+                    },
+                  },
+                ],
           },
         });
       case "assets":
@@ -253,14 +337,81 @@ test("recovers lost callback and completion responses, verifies the manager rout
   await button("Review saved accounts").click();
   await button("View report").click();
   await page.getByRole("combobox", { name: "Report level" }).click();
-  await page.getByRole("option", { name: "Ad group" }).click();
+  await page.getByRole("option", { name: "Ad group", exact: true }).click();
+  const panel = page.getByRole("region", {
+    name: "Reporting for North Studio",
+  });
+  for (const mismatch of mismatches) {
+    await button("Run report").click();
+    await expect(
+      panel.getByRole("alert"),
+      JSON.stringify(mismatch)
+    ).toBeVisible();
+    await expect(panel.getByText("USD 0.000000")).toHaveCount(0);
+  }
   await button("Run report").click();
+  await expect(panel.getByRole("alert")).toHaveCount(0);
   await expect(page.getByText("USD 0.000000")).toBeVisible();
   await expect(page.getByText("Unavailable", { exact: true })).toBeVisible();
   await page.getByRole("combobox", { name: "Report level" }).click();
   await page.getByRole("option", { name: "Creative library" }).click();
   await button("Load creatives").click();
   await expect(page.getByText("Cover · 99")).toBeVisible();
+  await panel.getByRole("combobox", { name: "Report level" }).click();
+  await page.getByRole("option", { name: "Campaign settings" }).click();
+  await expect(panel.getByLabel("Start date")).toHaveCount(0);
+  await button("Load campaigns").click();
+  for (const label of [
+    "Autumn launch · 13",
+    "SEARCH",
+    "PAUSED",
+    "MANUAL_CPC",
+    "Shared budget · 66",
+    "USD 9007199254.740993",
+  ]) {
+    await expect(panel.getByText(label, { exact: true })).toBeVisible();
+  }
+  await button("Next results").click();
+  await expect(
+    panel.getByText("Google Ads returned no campaigns.")
+  ).toBeVisible();
+  await expect(panel.getByText("Autumn launch · 13")).toHaveCount(0);
+  await panel.getByRole("combobox", { name: "Report level" }).click();
+  await page.getByRole("option", { name: "Ad group settings" }).click();
+  await expect(panel.getByLabel("Start date")).toHaveCount(0);
+  await button("Load ad groups").click();
+  await expect(panel.getByRole("alert")).toBeVisible();
+  await expect(panel.getByText("Autumn ad · 55")).toHaveCount(0);
+  await button("Load ad groups").click();
+  for (const value of [
+    "Autumn group · 44",
+    "Campaign 13",
+    "PAUSED",
+    "ENABLED",
+    "SEARCH_STANDARD",
+    "USD 0.000000",
+  ]) {
+    await expect(panel.getByText(value, { exact: true })).toBeVisible();
+  }
+  await button("Next results").click();
+  await expect(
+    panel.getByText("Google Ads returned no ad groups.")
+  ).toBeVisible();
+  await panel.getByRole("combobox", { name: "Report level" }).click();
+  await page.getByRole("option", { name: "Ad settings", exact: true }).click();
+  await button("Load ads").click();
+  for (const value of [
+    "Autumn ad · 55",
+    "Campaign 13 · Autumn group · 44",
+    "PAUSED",
+    "RESPONSIVE_SEARCH_AD",
+    "REVIEW_IN_PROGRESS",
+    "Unavailable",
+  ]) {
+    await expect(panel.getByText(value, { exact: true })).toBeVisible();
+  }
+  await button("Next results").click();
+  await expect(panel.getByText("Google Ads returned no ads.")).toBeVisible();
   await button("Disconnect North Studio").click();
   await button("Confirm disconnect").click();
   await expect(page.getByText("No saved ad accounts.")).toBeVisible();
@@ -600,6 +751,57 @@ test("separates approval from activation, recovers an uncertain activation and p
     expiresAt: "2096-03-30T00:15:00Z",
     usedAt: null,
   };
+  const previous = "11111111-1111-4111-8111-111111111111";
+  let wrongCampaign = true;
+  await page.route(base + "spend/audit", (request) => {
+    const { kind, after, ...scope } = request.request().postDataJSON();
+    expect(scope).toEqual(key);
+    if (kind === "changes") {
+      expect(after).toBeUndefined();
+      return request.fulfill({
+        json: {
+          ...terms,
+          kind,
+          entries: [
+            {
+              changeId: previous,
+              approvalId: previous,
+              desiredStatus: "ENABLED",
+              requestedBy: "operator",
+              requestedAt: confirmedAt,
+              confirmedAt: null,
+              confirmedBy: null,
+            },
+          ],
+          nextCursor: null,
+        },
+      });
+    }
+    expect(kind).toBe("approvals");
+    if (after) {
+      expect(after).toBe(previous);
+      return request.fulfill({
+        json: { ...terms, kind, entries: [], nextCursor: null },
+      });
+    }
+    return request.fulfill({
+      json: {
+        ...terms,
+        kind,
+        entries: [
+          {
+            ...decision,
+            campaignId: wrongCampaign ? "44" : terms.campaignId,
+            approvalId: previous,
+            status: "revoked",
+            revokedAt: confirmedAt,
+            revokedBy: "operator",
+          },
+        ],
+        nextCursor: previous,
+      },
+    });
+  });
   await page.route(base + "spend/approve", (request) => {
     const body = request.request().postDataJSON();
     expect(body.approvalId).not.toBe(approvalId);
@@ -665,6 +867,25 @@ test("separates approval from activation, recovers an uncertain activation and p
   await button("Review saved accounts").click();
   await page.getByText("Preview a Search campaign").click();
   await button("View submitted campaigns").click();
+  await button("Approval history").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("alert")).toContainText(
+    "Couldn’t verify this campaign’s history"
+  );
+  await expect(page.getByText("Revoked by operator")).toHaveCount(0);
+  wrongCampaign = false;
+  await button("Approval history").click();
+  await expect(page.getByText("USD 120.000001 · revoked")).toBeVisible();
+  await expect(page.getByText("Revoked by operator")).toBeVisible();
+  await button("Older records").click();
+  await expect(page.getByText("No records for this campaign.")).toBeVisible();
+  await button("Activation and pause history").click();
+  await expect(
+    page.getByText("Activation requested by operator")
+  ).toBeVisible();
+  await expect(page.getByText("No confirmation recorded")).toBeVisible();
+  await button("Hide history").click();
+  await expect(page.getByText("No confirmation recorded")).toHaveCount(0);
   await button("Review spend").click();
   await expect(page.getByRole("alert")).toContainText(
     "Couldn’t verify this decision"

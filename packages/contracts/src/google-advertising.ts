@@ -84,6 +84,57 @@ export const GoogleAdsAssets = Schema.Struct({
   ).check(Schema.isMaxLength(10_000)),
 });
 const count = Schema.NullOr(AdvertisingCount);
+const deliveryKind = Schema.Literals(["adGroups", "ads"]);
+export const GoogleAdsDeliverySettings = Schema.Struct({
+  ...page,
+  kind: deliveryKind,
+  items: Schema.Array(
+    Schema.Struct({
+      campaignId: id,
+      campaignStatus: Schema.NonEmptyString,
+      groupId: id,
+      groupName: label,
+      groupStatus: Schema.NonEmptyString,
+      groupType: Schema.NonEmptyString,
+      cpcBidMicros: count,
+      ad: Schema.NullOr(
+        Schema.Struct({
+          id,
+          name: label,
+          type: Schema.NonEmptyString,
+          status: Schema.NonEmptyString,
+          approvalStatus: label,
+          reviewStatus: label,
+        })
+      ),
+    })
+  ).check(Schema.isMaxLength(10_000)),
+}).check(
+  Schema.makeFilter((value) =>
+    value.items.every((item) => (item.ad !== null) === (value.kind === "ads"))
+  )
+);
+export const GoogleAdsCampaigns = Schema.Struct({
+  ...page,
+  campaigns: Schema.Array(
+    Schema.Struct({
+      id,
+      name: label,
+      status: Schema.NonEmptyString,
+      channel: Schema.NonEmptyString,
+      biddingStrategy: label,
+      budget: Schema.NullOr(
+        Schema.Struct({
+          id,
+          period: label,
+          amountMicros: count,
+          totalAmountMicros: count,
+          shared: Schema.NullOr(Schema.Boolean),
+        })
+      ),
+    })
+  ).check(Schema.isMaxLength(10_000)),
+});
 export const GoogleAdsReport = Schema.Struct({
   ...page,
   ...googleReportRange,
@@ -298,6 +349,46 @@ export const GoogleSpendApproval = Schema.Struct({
   revokedAt: Schema.NullOr(Schema.NonEmptyString),
   revokedBy: Schema.NullOr(Schema.NonEmptyString),
 });
+export const GoogleAuditRequest = Schema.Struct({
+  ...GoogleCampaignKey.fields,
+  kind: Schema.Literals(["approvals", "changes"]),
+  after: Schema.optional(uuid),
+  limit: Schema.optional(
+    Schema.Int.check(
+      Schema.isGreaterThanOrEqualTo(1),
+      Schema.isLessThanOrEqualTo(25)
+    )
+  ),
+});
+const auditedCampaign = {
+  ...GoogleCampaignKey.fields,
+  campaignId: id,
+  budgetId: id,
+};
+export const GoogleAuditPage = Schema.Union([
+  Schema.Struct({
+    ...auditedCampaign,
+    kind: Schema.Literal("approvals"),
+    entries: Schema.Array(GoogleSpendApproval).check(Schema.isMaxLength(25)),
+    nextCursor: Schema.NullOr(uuid),
+  }),
+  Schema.Struct({
+    ...auditedCampaign,
+    kind: Schema.Literal("changes"),
+    entries: Schema.Array(
+      Schema.Struct({
+        changeId: uuid,
+        approvalId: Schema.NullOr(uuid),
+        desiredStatus: Schema.Literals(["PAUSED", "ENABLED"]),
+        requestedBy: Schema.NonEmptyString,
+        requestedAt: Schema.NonEmptyString,
+        confirmedBy: Schema.NullOr(Schema.NonEmptyString),
+        confirmedAt: Schema.NullOr(Schema.NonEmptyString),
+      })
+    ).check(Schema.isMaxLength(25)),
+    nextCursor: Schema.NullOr(uuid),
+  }),
+]);
 export const GoogleSpendReview = Schema.Struct({
   ...GoogleCampaignKey.fields,
   campaignId: id,
@@ -339,6 +430,11 @@ const group = HttpApiGroup.make("googleAds")
       "/campaigns/search/change/reconcile",
       { ...common, payload: GoogleSearchChange, success: GoogleCampaignState }
     ),
+    HttpApiEndpoint.post("auditGoogleSpend", "/campaigns/search/spend/audit", {
+      ...common,
+      payload: GoogleAuditRequest,
+      success: GoogleAuditPage,
+    }),
     HttpApiEndpoint.post(
       "reviewGoogleSpend",
       "/campaigns/search/spend/review",
@@ -443,6 +539,16 @@ const group = HttpApiGroup.make("googleAds")
       ...common,
       payload: report,
       success: GoogleAdsReport,
+    }),
+    HttpApiEndpoint.post("deliverySettings", "/delivery-settings", {
+      ...common,
+      payload: Schema.Struct({ ...request, kind: deliveryKind }),
+      success: GoogleAdsDeliverySettings,
+    }),
+    HttpApiEndpoint.post("campaigns", "/campaigns", {
+      ...common,
+      payload: Schema.Struct(request),
+      success: GoogleAdsCampaigns,
     }),
     HttpApiEndpoint.post("assets", "/assets", {
       ...common,

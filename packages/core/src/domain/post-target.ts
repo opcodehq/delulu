@@ -9,13 +9,26 @@ import {
 } from "../publishing/bluesky";
 import { isDestinationLink } from "../publishing/destination-link";
 import { GoogleBusinessTargetValues } from "../publishing/google-business";
+import {
+  linkedInAudiences,
+  linkedInCardIssue,
+  linkedInContentIssue,
+  linkedInMentionUrn,
+  linkedInPollDurations,
+  linkedInPostUrn,
+} from "../publishing/linkedin";
 import { PinterestTargetValues } from "../publishing/pinterest";
 import {
   threadsPreviewIssue,
   threadsReplyChoices,
   threadsTopicIssue,
 } from "../publishing/threads";
-import { parseTwitterPostId } from "../publishing/twitter";
+import {
+  parseTwitterPostId,
+  twitterReplyChoices,
+  validPollChoice,
+  xPollLimits,
+} from "../publishing/twitter";
 import {
   youtubeCategoryIdPattern,
   youtubeRegionPattern,
@@ -43,16 +56,19 @@ export const BlueskyPostRef = Schema.Struct({
   uri: Schema.String.check(Schema.isPattern(blueskyPostUri)),
   cid: Schema.String.check(Schema.isPattern(blueskyPostCid)),
 });
+const linkCard = Schema.Struct({
+  uri: Schema.String,
+  title: Schema.String,
+  description: Schema.optional(Schema.String),
+});
 export const PlatformSettings = Schema.Union([
   settings(
     "BLUESKY",
     Schema.Struct({
       card: Schema.optional(
-        Schema.Struct({
-          uri: Schema.String,
-          title: Schema.String,
-          description: Schema.optional(Schema.String),
-        }).check(Schema.makeFilter((card) => blueskyCardIssue(card) ?? true))
+        linkCard.check(
+          Schema.makeFilter((card) => blueskyCardIssue(card) ?? true)
+        )
       ),
       replyDisabled: Schema.optional(Schema.Boolean),
       reference: Schema.optional(
@@ -103,7 +119,38 @@ export const PlatformSettings = Schema.Union([
   ),
   settings(
     "LINKEDIN",
-    Schema.Struct({ visibility: Schema.Literals(["PUBLIC", "CONNECTIONS"]) })
+    Schema.Struct({
+      visibility: Schema.Literals(linkedInAudiences),
+      disableResharing: Schema.optional(Schema.Boolean),
+      card: Schema.optional(
+        linkCard.check(
+          Schema.makeFilter((card) => linkedInCardIssue(card) ?? true)
+        )
+      ),
+      mentions: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            start: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+            name: Schema.String.check(Schema.isMinLength(1)),
+            urn: Schema.String.check(Schema.isPattern(linkedInMentionUrn)),
+          })
+        ).check(Schema.isMinLength(1))
+      ),
+      reshareOf: Schema.optional(
+        Schema.String.check(Schema.isPattern(linkedInPostUrn))
+      ),
+      poll: Schema.optional(
+        Schema.Struct({
+          question: Schema.String,
+          options: Schema.Array(Schema.String),
+          duration: Schema.Literals(linkedInPollDurations),
+        })
+      ),
+    }).check(
+      Schema.makeFilter(
+        (values) => linkedInContentIssue(values)?.message ?? true
+      )
+    )
   ),
   settings("PINTEREST", PinterestTargetValues),
   settings(
@@ -141,7 +188,29 @@ export const PlatformSettings = Schema.Union([
   settings(
     "TWITTER",
     Schema.Struct({
-      replyRestriction: Schema.Literals(["everyone", "following", "mentioned"]),
+      replyRestriction: Schema.Literals(twitterReplyChoices),
+      poll: Schema.optional(
+        Schema.Struct({
+          options: Schema.Array(
+            Schema.String.check(
+              Schema.makeFilter(
+                (value) =>
+                  validPollChoice(value) ||
+                  "Enter a poll choice of 1–25 characters"
+              )
+            )
+          ).check(
+            Schema.isMinLength(xPollLimits.minChoices),
+            Schema.isMaxLength(xPollLimits.maxChoices)
+          ),
+          durationMinutes: Schema.Int.check(
+            Schema.isBetween({
+              minimum: xPollLimits.minMinutes,
+              maximum: xPollLimits.maxMinutes,
+            })
+          ),
+        })
+      ),
       format: Schema.optional(Schema.Literals(["post", "article"])),
       quoteTweetId: Schema.optional(
         Schema.String.check(
@@ -165,6 +234,7 @@ export const PlatformSettings = Schema.Union([
       madeForKids: Schema.Boolean,
       ageRestriction: Schema.optional(Schema.Boolean),
       containsSyntheticMedia: Schema.optional(Schema.Boolean),
+      hasPaidProductPlacement: Schema.optional(Schema.Boolean),
       category: Schema.optional(
         Schema.Struct({
           id: Schema.String.check(Schema.isPattern(youtubeCategoryIdPattern)),

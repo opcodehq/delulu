@@ -21,7 +21,9 @@ export function BrandEntry({ brand }: { readonly brand: BrandPresentation }) {
             </p>
           </div>
           <Button asChild className="min-h-11 w-full">
-            <Link href="/sign-in">Sign in</Link>
+            <Link href={`/b/${brand.publicSlug}/sign-in`} prefetch={false}>
+              Sign in
+            </Link>
           </Button>
           <BrandLinks />
         </section>

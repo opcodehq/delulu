@@ -1,4 +1,5 @@
 import { Api } from "@delulu/contracts";
+import { publicApi } from "@delulu/contracts/public-api";
 import type { TokenCipher } from "@delulu/core";
 import type {
   AccountBillingWebhookService,
@@ -56,9 +57,14 @@ import type {
   WorkspaceAccessService,
   WorkspaceFileService,
 } from "@delulu/services";
-import { Layer } from "effect";
-import { HttpMiddleware, HttpRouter, HttpServer } from "effect/http";
-import { HttpApiBuilder, HttpApiScalar } from "effect/http-api";
+import { Effect, Function as Fn, Layer } from "effect";
+import {
+  HttpMiddleware,
+  HttpRouter,
+  HttpServer,
+  HttpServerResponse,
+} from "effect/http";
+import { HttpApiBuilder, HttpApiScalar, OpenApi } from "effect/http-api";
 import type { SqlClient } from "effect/sql";
 import { AgencyCancellationHandlersLive } from "./agency-cancellation-handlers";
 import { AgencyCustomerHandlersLive } from "./agency-customer-handlers";
@@ -96,6 +102,7 @@ import {
 } from "./share-link-handlers";
 import { TranscriptionHandlers } from "./transcription-handlers";
 import { WebhookRoutes } from "./webhook-routes";
+import { WorkspaceWebhookHandlers } from "./workspace-webhook-handlers";
 
 /** Everything the assembled routes need a per-request environment to provide. */
 export type AppServices =
@@ -169,9 +176,7 @@ export const buildWebHandler = (
   base: Layer.Layer<AppServices>,
   options: WebHandlerOptions = { allowedOrigins: [] }
 ) => {
-  const ApiRoutes = HttpApiBuilder.layer(Api, {
-    openapiPath: "/openapi.json",
-  }).pipe(
+  const ApiRoutes = HttpApiBuilder.layer(Api).pipe(
     Layer.provide([
       HealthHandlers,
       InstanceHandlers,
@@ -202,10 +207,22 @@ export const buildWebHandler = (
       AgentChannelHandlers,
       AgentComputerHandlers,
       WorkspaceFileHandlers,
+      WorkspaceWebhookHandlers,
     ])
   );
 
-  const DocsRoute = HttpApiScalar.layer(Api, { path: "/docs" });
+  const published = publicApi();
+  const document = Fn.memoize((api: typeof published) =>
+    HttpServerResponse.jsonUnsafe(OpenApi.fromApi(api))
+  );
+  const DocsRoute = Layer.merge(
+    HttpApiScalar.layer(published, { path: "/docs" }),
+    HttpRouter.add(
+      "GET",
+      "/openapi.json",
+      Effect.sync(() => document(published))
+    )
+  );
   const CorsMiddleware = HttpRouter.middleware(
     HttpMiddleware.cors({
       allowedOrigins: (origin) => options.allowedOrigins.includes(origin),

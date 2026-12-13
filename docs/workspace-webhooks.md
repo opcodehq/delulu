@@ -29,6 +29,33 @@ type to every scheduler and executor before enrolling any workspace.
    stores one record. Rotate the endpoint secret and confirm that verification
    with the retired secret fails after the transition.
 
+## Analytics refreshes
+
+Enroll analytics independently with `DELULU_ANALYTICS_WEBHOOK_WORKSPACES`
+on producers and executors. Use the same comma-separated ID format and token
+as above. Configure `analytics.completed` in Svix and review **every endpoint**
+on that workspace's application before enrollment. Restrict subscriptions
+to the authorized event types, including endpoints that previously received
+all events. Post enrollment alone leaves analytics disabled.
+
+A successful insights request that refreshed at least one report component
+and served no stale data queues one version 1 event. Fully cached reads,
+operational counts and denied requests are silent. The envelope contains
+`id`, `type`, `workspaceId`, `version`, `occurredAt` and `data`. The only data
+fields are `connectionId`, `windowDays`, `since` and `until`. The dates use the
+reporting time zone and exclude the end date. Retrieve metrics through the
+authenticated insights API. Avoid triggering a refresh on every notification.
+Concurrent provider fetches can complete independently. Deduplicate retries
+by event ID. Set `DELULU_ACCEPT_ANALYTICS=true` on the example receiver
+to accept signed analytics events alongside post completions.
+
+The scheduler must acknowledge preparation before the request warms the
+cache. If preparation fails, retry the request. Dispatch skips removed
+enrollments, deleted workspaces and changed, disconnected or expired
+connections. In an authorized test workspace, verify a fresh report followed
+by a cached read produces one notification. Check the receiver can handle
+both event types before enabling them together.
+
 ## Failure handling
 
 A durable job makes up to 12 attempts to submit the same application event ID
@@ -39,8 +66,20 @@ succeeded. Check endpoint delivery attempts independently in Svix.
 
 Use the scheduler job ID to look up `evt_<jobId>` in the correct application.
 For ambiguous failures investigate the existing message before retrying. A
-replay must keep the original application event ID. There is currently no
-self-service Delulu portal or automatic recovery for exhausted handoffs.
+replay must keep the original application event ID. Workspace members with `webhooks:read` can
+inspect accepted events and delivery metadata at
+`GET /v1/workspaces/{workspaceId}/webhooks/{eventType}/events` and
+`GET .../events/{eventId}/attempts`. Both lists accept a cursor. Attempt
+inspection and replay require a retained version 1 payload matching the event
+and workspace. Investigate exhausted pre-acceptance handoffs separately.
+
+An admin or owner with `webhooks:write` can submit `{"attemptId":"atmpt_..."}`
+to `POST .../events/{eventId}/replay`. The API checks the original failed
+attempt, current endpoint URL, subscription and source before requesting a
+resend with a stable key per attempt. Avoid editing the endpoint during replay.
+The endpoint check and provider resend are separate requests. A later success
+does not invalidate an older failure. Check the receiver and the full log first,
+and keep receiver deduplication independent of provider key retention.
 
 See the [receiver example](../packages/webhooks/examples/post-completed.mjs)
 and [event contract](../apps/docs/content/docs/getting-started/webhooks.mdx).

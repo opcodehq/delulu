@@ -7,18 +7,28 @@ import { HttpRouter, HttpServer } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import { SqlClient } from "effect/sql";
 
-import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { GoogleConsentHandlers } from "../src/google-advertising-handlers";
 
 import {
   advertisingBase,
   advertisingCalls,
   cleanupEvidence,
+  signal,
   subjects,
 } from "./advertising-fixture";
 
 const { pg, create, drop } = googleAdsTestDatabase();
-const base = advertisingBase(pg);
+const identities = { ...subjects };
+const base = advertisingBase(pg, identities);
 const { handler, dispose } = HttpRouter.toWebHandler(
   HttpApiBuilder.layer(GoogleConsentApi).pipe(
     Layer.provide(GoogleConsentHandlers),
@@ -28,11 +38,15 @@ const { handler, dispose } = HttpRouter.toWebHandler(
 );
 let workspaceId: string;
 beforeAll(async () => {
+  await Effect.runPromise(create.pipe(Effect.provide(pg)));
+});
+beforeEach(async () => {
+  // Each workflow gets its own grant history and session rate limit.
+  identities.owner = "google_owner_" + crypto.randomUUID();
   workspaceId = await Effect.runPromise(
     Effect.gen(function* () {
-      yield* create;
       const user = yield* (yield* IdentityService).resolve({
-        sub: subjects.owner,
+        sub: identities.owner,
       });
       const id = user.personalWorkspace!.id;
       yield* installGoogleAdsApp(id, {
@@ -88,13 +102,6 @@ const tokens = {
   expires_in: 3600,
   scope: "https://www.googleapis.com/auth/adwords",
 };
-function signal() {
-  let resolve!: () => void;
-  const promise = new Promise<void>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
 function replies(...pages: unknown[]) {
   const send = vi
     .spyOn(globalThis, "fetch")
@@ -148,6 +155,21 @@ it("requires the original session, proof and state and rejects extra parameters"
 });
 it("selects a managed customer, recovers the receipt and reports only under the original route", async () => {
   const { attempt, state } = await start();
+  const group = {
+    campaign: {
+      id: "13",
+      resourceName: "customers/22/campaigns/13",
+      status: "PAUSED",
+    },
+    adGroup: {
+      id: "44",
+      resourceName: "customers/22/adGroups/44",
+      campaign: "customers/22/campaigns/13",
+      status: "ENABLED",
+      type: "SEARCH_STANDARD",
+      cpcBidMicros: "0",
+    },
+  };
   const send = replies(
     tokens,
     roots,
@@ -167,6 +189,51 @@ it("selects a managed customer, recovers the receipt and reports only under the 
             id: "33",
             type: "IMAGE",
             resourceName: "customers/22/assets/33",
+          },
+        },
+      ],
+    },
+    ...verify,
+    {
+      results: [
+        {
+          campaign: {
+            id: "123",
+            resourceName: "customers/22/campaigns/123",
+            name: "Summer",
+            status: "PAUSED",
+            advertisingChannelType: "SEARCH",
+            campaignBudget: "customers/22/campaignBudgets/66",
+          },
+          campaignBudget: {
+            resourceName: "customers/22/campaignBudgets/66",
+            period: "DAILY",
+            amountMicros: "9007199254740993",
+            explicitlyShared: true,
+          },
+        },
+      ],
+    },
+    ...verify,
+    { results: [group] },
+    ...verify,
+    {
+      results: [
+        {
+          ...group,
+          adGroupAd: {
+            resourceName: "customers/22/adGroupAds/44~55",
+            adGroup: group.adGroup.resourceName,
+            status: "ENABLED",
+            ad: {
+              id: "55",
+              type: "RESPONSIVE_SEARCH_AD",
+              finalUrls: ["private"],
+            },
+            policySummary: {
+              approvalStatus: "APPROVED",
+              reviewStatus: "REVIEWED",
+            },
           },
         },
       ],
@@ -214,10 +281,79 @@ it("selects a managed customer, recovers the receipt and reports only under the 
   expect(await ok("assets", selection)).toMatchObject({
     assets: [{ id: "33", type: "IMAGE" }],
   });
+  expect((await call("campaigns", selection, "stranger")).status).toBe(403);
+  expect((await call("campaigns", report)).status).toBe(400);
+  expect(
+    (await call("campaigns", { ...selection, loginCustomerId: "11" })).status
+  ).toBe(400);
+  expect(await ok("campaigns", selection)).toMatchObject({
+    account: route,
+    campaigns: [
+      {
+        id: "123",
+        name: "Summer",
+        status: "PAUSED",
+        channel: "SEARCH",
+        budget: {
+          id: "66",
+          period: "DAILY",
+          amountMicros: "9007199254740993",
+          totalAmountMicros: null,
+          shared: true,
+        },
+      },
+    ],
+    nextCursor: null,
+  });
+  const groups = { ...selection, kind: "adGroups" };
+  const ads = { ...selection, kind: "ads" };
+  const settings = "delivery-settings";
+  expect((await call(settings, groups, "stranger")).status).toBe(403);
+  expect(
+    (await call(settings, { ...groups, since: "2026-01-01" })).status
+  ).toBe(400);
+  expect((await call(settings, { ...ads, loginCustomerId: "11" })).status).toBe(
+    400
+  );
+  expect(await ok(settings, groups)).toMatchObject({
+    account: route,
+    kind: "adGroups",
+    items: [
+      {
+        campaignId: "13",
+        campaignStatus: "PAUSED",
+        groupId: "44",
+        groupStatus: "ENABLED",
+        groupType: "SEARCH_STANDARD",
+        cpcBidMicros: "0",
+        ad: null,
+      },
+    ],
+  });
+  const inventory = await ok(settings, ads);
+  expect(inventory).toMatchObject({
+    account: route,
+    kind: "ads",
+    items: [
+      {
+        groupId: "44",
+        ad: {
+          id: "55",
+          type: "RESPONSIVE_SEARCH_AD",
+          status: "ENABLED",
+          approvalStatus: "APPROVED",
+          reviewStatus: "REVIEWED",
+        },
+      },
+    ],
+  });
+  expect(JSON.stringify(inventory)).not.toContain("private");
   expect(await ok("disconnect", selection)).toEqual({ disconnected: true });
   expect((await call("report", report)).status).toBe(403);
   expect(await ok("linked", {})).toEqual({ accounts: [], nextCursor: null });
-  expect(send).toHaveBeenCalledTimes(21);
+  expect((await call("campaigns", selection)).status).toBe(403);
+  expect((await call(settings, ads)).status).toBe(403);
+  expect(send).toHaveBeenCalledTimes(36);
 });
 it("reports an ambiguous exchange once and exposes only recovery status", async () => {
   const { attempt, state } = await start();
@@ -703,6 +839,34 @@ it.each([
   }
   if (outcome === "accepted") {
     const spend = base + "spend/";
+    const audit = spend + "audit";
+    const approvals = { ...key, kind: "approvals" };
+    const changes = { ...key, kind: "changes" };
+    const startReads = send.mock.calls.length;
+    expect(await ok(audit, approvals)).toEqual({
+      ...key,
+      campaignId,
+      budgetId: "99",
+      kind: "approvals",
+      entries: [],
+      nextCursor: null,
+    });
+    expect(await ok(audit, changes)).toEqual({
+      ...key,
+      campaignId,
+      budgetId: "99",
+      kind: "changes",
+      entries: [],
+      nextCursor: null,
+    });
+    expect((await call(audit, changes, "stranger")).status).toBe(403);
+    expect(
+      (await call(audit, { ...approvals, grantId: crypto.randomUUID() })).status
+    ).toBe(403);
+    expect(
+      (await call(audit, { ...changes, after: crypto.randomUUID() })).status
+    ).toBe(422);
+    expect(send).toHaveBeenCalledTimes(startReads);
     const approvalId = crypto.randomUUID();
     const terms = {
       ...key,
@@ -948,6 +1112,18 @@ it.each([
       resume.resolve();
     }
     const lost = await sending;
+    expect(await ok(audit, changes)).toMatchObject({
+      entries: [
+        {
+          changeId: winning.approvalId,
+          approvalId: winning.approvalId,
+          desiredStatus: "ENABLED",
+          requestedBy: approved.approvedBy,
+          confirmedAt: null,
+          confirmedBy: null,
+        },
+      ],
+    });
     expect(lost).toMatchObject({
       phase: "activation_uncertain",
       changeId: winning.approvalId,
@@ -1008,6 +1184,50 @@ it.each([
     expect(
       await ok(base + "pause", { ...stop, changeId: crypto.randomUUID() })
     ).toMatchObject({ phase: "paused" });
+    const auditReads = send.mock.calls.length;
+    const decisionPage = await ok(audit, { ...approvals, limit: 2 });
+    expect(decisionPage).toMatchObject({
+      entries: [
+        { approvalId: renewed.approvalId, status: "used" },
+        { approvalId: winning.approvalId, status: "used" },
+      ],
+      nextCursor: winning.approvalId,
+    });
+    expect(
+      await ok(audit, { ...approvals, after: decisionPage.nextCursor })
+    ).toMatchObject({
+      entries: [
+        expired,
+        { approvalId, status: "revoked", revokedBy: approved.approvedBy },
+      ],
+      nextCursor: null,
+    });
+    const changePage = await ok(audit, { ...changes, limit: 2 });
+    expect(changePage).toMatchObject({
+      entries: [
+        { desiredStatus: "PAUSED", approvalId: null },
+        { desiredStatus: "ENABLED", approvalId: renewed.approvalId },
+      ],
+      nextCursor: renewed.approvalId,
+    });
+    expect(
+      await ok(audit, { ...changes, after: changePage.nextCursor })
+    ).toMatchObject({
+      entries: [
+        {
+          changeId: stop.changeId,
+          desiredStatus: "PAUSED",
+          confirmedBy: approved.approvedBy,
+        },
+        {
+          changeId: winning.approvalId,
+          desiredStatus: "ENABLED",
+          confirmedAt: expect.any(String),
+        },
+      ],
+      nextCursor: null,
+    });
+    expect(send).toHaveBeenCalledTimes(auditReads);
     expect(mutations).toEqual(
       ["ENABLED", "PAUSED", "ENABLED", "PAUSED"].map((status) => ({
         partialFailure: false,
@@ -1029,4 +1249,7 @@ it.each([
   expect(JSON.stringify(send.mock.calls.slice(15))).not.toContain("Summer");
   await ok("disconnect", { customerId: "22", grantId });
   expect((await call(base + "status", key)).status).toBe(403);
+  expect(
+    (await call(base + "spend/audit", { ...key, kind: "changes" })).status
+  ).toBe(403);
 });

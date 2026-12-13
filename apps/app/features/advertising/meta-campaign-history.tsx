@@ -9,6 +9,7 @@ import {
 import { Button } from "@delulu/design-system/components/ui/button";
 import { useState } from "react";
 import type { SavedAccount } from "./linked-accounts";
+import { MetaBudgetControls } from "./meta-budget-controls";
 
 export function deliveryMessage(state: MetaDelivery) {
   switch (state.phase) {
@@ -133,6 +134,18 @@ export function MetaCampaignHistory({
                     units
                   </p>
                   <p>{deliveryMessage(state)}</p>
+                  {state.phase === "paused" && (
+                    <MetaBudgetControls
+                      account={account}
+                      busy={busy}
+                      client={client}
+                      key={state.campaignId}
+                      lifetimeBudgetMinor={lifetimeBudgetMinor}
+                      name={name}
+                      state={state}
+                      workspaceId={workspaceId}
+                    />
+                  )}
                   {(state.phase === "uncertain" ||
                     state.phase === "creating") && (
                     <Button

@@ -1,3 +1,13 @@
+import {
+  type TikTokSettings,
+  tikTokSettingsSchema,
+} from "@delulu/core/publishing/post";
+
+export {
+  promotionContentValues,
+  tikTokPrivacyValues,
+} from "@delulu/core/publishing/post";
+
 import { PostWrite } from "@delulu/contracts";
 import { MediaId, makeId, PostGroupId } from "@delulu/core";
 import {
@@ -7,10 +17,18 @@ import {
   parseBlueskyPost,
 } from "@delulu/core/publishing/bluesky";
 import { facebookPageAudienceIssue } from "@delulu/core/publishing/facebook";
-import { parseTwitterPostId } from "@delulu/core/publishing/twitter";
+import {
+  isLinkedInAudience,
+  linkedInMentionIssue,
+} from "@delulu/core/publishing/linkedin";
+import {
+  parseTwitterPostId,
+  twitterPollIssue,
+} from "@delulu/core/publishing/twitter";
 import { Schema } from "effect";
 import type { ApiClient } from "./client.js";
 import type { EffectRunner } from "./effect.js";
+import { checkThreadsPreview } from "./threads.js";
 
 export interface SimplePostConnection {
   readonly id: string;
@@ -26,6 +44,7 @@ type TwitterTargetValues = Extract<
 
 /** X publishing options shared by the CLI and MCP tools. */
 export interface TwitterPostOptions {
+  readonly poll?: NonNullable<TwitterTargetValues["poll"]> | null;
   readonly replyRestriction?: TwitterTargetValues["replyRestriction"];
   /** X post URL or numeric ID to quote from the first post. */
   readonly quotePost?: string;
@@ -82,6 +101,9 @@ export const applyTwitterPostOptions = <
         : { ...current, quoteTweetId: "", replyRestriction: "everyone" };
     const values: TwitterTargetValues = {
       ...base,
+      ...(options.poll === undefined
+        ? {}
+        : { poll: options.poll ?? undefined }),
       ...(options.replyRestriction === undefined
         ? {}
         : { replyRestriction: options.replyRestriction }),
@@ -90,6 +112,10 @@ export const applyTwitterPostOptions = <
         ? {}
         : { format: "article", articleTitle: options.articleTitle.trim() }),
     };
+    const pollIssue = twitterPollIssue(values, false);
+    if (pollIssue) {
+      throw new Error(pollIssue);
+    }
     if (values.format === "article" && values.quoteTweetId) {
       throw new Error("X Articles cannot quote a post");
     }
@@ -125,6 +151,7 @@ export interface ComposerPostInput {
   readonly connections: readonly ComposerPostConnection[];
   readonly intent?: "draft" | "schedule" | "publish_now";
   readonly idempotencyKey?: string;
+  readonly defaultGroupId?: string;
   readonly scheduledAt?: string | null;
   readonly source?: "app" | "api" | "automation";
   readonly privacy?: string;
@@ -135,6 +162,7 @@ export interface SimplePostInput {
   readonly connections: readonly SimplePostConnection[];
   readonly intent?: "draft" | "schedule" | "publish_now";
   readonly idempotencyKey?: string;
+  readonly defaultGroupId?: string;
   readonly mediaIds?: readonly string[];
   readonly media?: readonly SimplePostMedia[];
   readonly scheduledAt?: string | null;
@@ -163,11 +191,69 @@ export function storySettings(platform: string): TargetSettings {
   }
 }
 
+export function linkedInVisibility(value = "PUBLIC") {
+  if (!isLinkedInAudience(value)) {
+    throw new Error("Invalid LinkedIn visibility");
+  }
+  return value;
+}
+
 export function youtubeVisibility(value = "PUBLIC") {
   if (value !== "PRIVATE" && value !== "UNLISTED" && value !== "PUBLIC") {
     throw new Error("YouTube privacy must be PRIVATE, UNLISTED or PUBLIC");
   }
   return value;
+}
+
+export type TikTokPostOptions = Partial<TikTokSettings>;
+
+function tikTokSettings(
+  input: Omit<TikTokPostOptions, "privacy"> & { privacy?: string }
+) {
+  const parsed = tikTokSettingsSchema.safeParse(input);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    throw new Error(
+      issue?.path[0] === "privacy"
+        ? "Choose a valid TikTok privacy level for this creator"
+        : (issue?.message ?? "Invalid TikTok settings")
+    );
+  }
+  return { platform: "TIKTOK", values: parsed.data } as const;
+}
+
+export function applyTikTokOptions(
+  connections: readonly SimplePostConnection[],
+  options?: TikTokPostOptions,
+  privacy?: string
+): SimplePostConnection[] {
+  const selected = (c: SimplePostConnection) =>
+    c.platform.toUpperCase() === "TIKTOK";
+  if (options && !connections.some(selected)) {
+    throw new Error("TikTok settings require a TikTok account");
+  }
+  return connections.map((connection) => {
+    if (!selected(connection)) {
+      return connection;
+    }
+    const saved =
+      connection.settings?.platform === "TIKTOK"
+        ? connection.settings.values
+        : undefined;
+    if (
+      options?.privacy &&
+      privacy !== undefined &&
+      privacy !== options.privacy
+    ) {
+      throw new Error("Conflicting TikTok privacy choices");
+    }
+    const settings = tikTokSettings({
+      ...saved,
+      ...options,
+      privacy: options?.privacy ?? privacy ?? saved?.privacy,
+    });
+    return { ...connection, settings };
+  });
 }
 
 const settingsFor = (
@@ -208,7 +294,7 @@ const settingsFor = (
     case "LINKEDIN":
       return {
         platform: "LINKEDIN",
-        values: { visibility: privacy === "CONNECTIONS" ? privacy : "PUBLIC" },
+        values: { visibility: linkedInVisibility(privacy) },
       } as const;
     case "PINTEREST":
       return { platform: "PINTEREST", values: {} } as const;
@@ -218,21 +304,7 @@ const settingsFor = (
         values: { replyControl: "everyone" },
       } as const;
     case "TIKTOK":
-      return {
-        platform: "TIKTOK",
-        values: {
-          privacy:
-            privacy === "MUTUAL_FOLLOW_FRIENDS" ||
-            privacy === "FOLLOWER_OF_CREATOR" ||
-            privacy === "SELF_ONLY"
-              ? privacy
-              : "PUBLIC_TO_EVERYONE",
-          allowComments: true,
-          allowDuet: true,
-          allowStitch: true,
-          promotionContent: "NONE",
-        },
-      } as const;
+      return tikTokSettings({ privacy });
     case "TWITTER":
       return {
         platform: "TWITTER",
@@ -267,11 +339,26 @@ const validateMedia = (segments: readonly SimplePostSegment[]) => {
   }
 };
 
+// The server fingerprints the entire post. Keep the group ID stable across
+// retries, even when a different process handles the second request.
+export async function submissionGroupId(workspaceId: string, key: string) {
+  const input = new TextEncoder().encode(JSON.stringify([workspaceId, key]));
+  const digest = await crypto.subtle.digest("SHA-256", input);
+  const bytes = new Uint8Array(digest, 0, 9);
+  return (
+    "post_group_" +
+    btoa(String.fromCharCode(...bytes))
+      .replaceAll("+", "-")
+      .replaceAll("/", "_")
+  );
+}
+
 const makeGroup = (
   segments: readonly SimplePostSegment[],
-  isDefault: boolean
+  isDefault: boolean,
+  id: string = makeId(PostGroupId)
 ) => ({
-  id: makeId(PostGroupId),
+  id,
   isDefault,
   segments: segments.map((segment) => ({
     text: segment.text,
@@ -288,7 +375,7 @@ const makeGroup = (
 export const makeComposerPostWrite = (
   input: ComposerPostInput
 ): typeof PostWrite.Type => {
-  const defaultGroup = makeGroup(input.segments, true);
+  const defaultGroup = makeGroup(input.segments, true, input.defaultGroupId);
   const customGroups = new Map(
     input.connections.flatMap((connection) =>
       connection.segments === undefined
@@ -321,13 +408,52 @@ export function makePostGraphWrite(
   input: PostGraphWrite
 ): typeof PostWrite.Type {
   validateMedia(input.groups.flatMap((group) => group.segments));
+  const targets = input.connections.map((connection) => {
+    const target = input.targetFor(connection.id);
+    if (
+      input.source === "api" &&
+      connection.settings?.platform === "TWITTER" &&
+      connection.settings.values.poll
+    ) {
+      const first = input.groups.find((group) => group.id === target.groupId)
+        ?.segments[0];
+      const issue = twitterPollIssue(
+        connection.settings.values,
+        Boolean(first?.media.length)
+      );
+      if (issue) {
+        throw new Error(issue);
+      }
+    }
+    if (
+      input.source === "api" &&
+      connection.settings?.platform === "LINKEDIN" &&
+      connection.settings.values.mentions
+    ) {
+      const segment = input.groups.find((group) => group.id === target.groupId)
+        ?.segments[0];
+      const issue = linkedInMentionIssue(
+        connection.settings.values.mentions,
+        segment?.text ?? ""
+      );
+      if (issue) {
+        throw new Error(issue);
+      }
+    }
+    if (input.source === "api" && connection.settings?.platform === "THREADS") {
+      const first = input.groups.find((group) => group.id === target.groupId)
+        ?.segments[0];
+      checkThreadsPreview(connection, Boolean(first?.media.length));
+    }
+    return {
+      connectionId: connection.id,
+      ...target,
+      settings: connection.settings ?? settingsFor(connection.platform, input),
+    };
+  });
   return Schema.decodeUnknownSync(PostWrite)({
     groups: input.groups,
-    targets: input.connections.map((connection) => ({
-      connectionId: connection.id,
-      ...input.targetFor(connection.id),
-      settings: connection.settings ?? settingsFor(connection.platform, input),
-    })),
+    targets,
     intent: input.intent,
     ...(input.expectedDraftVersion === undefined
       ? {}
@@ -349,6 +475,7 @@ export const makeSimplePostWrite = (
     input.media ?? (input.mediaIds ?? []).map((id) => ({ id }));
   return makeComposerPostWrite({
     segments: [{ text: input.caption, media }],
+    defaultGroupId: input.defaultGroupId,
     connections: input.connections,
     intent: input.intent,
     idempotencyKey: input.idempotencyKey,

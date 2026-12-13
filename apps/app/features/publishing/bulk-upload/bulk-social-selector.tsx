@@ -26,7 +26,7 @@ export function BulkSocialSelector({
   const { workspaceId } = useWorkspaceSelection();
   const { resources } = useApiClient();
   const socialProviders = useResourceAtom({
-    ...resources.connections.list(workspaceId ?? "", { limit: 100 }),
+    ...resources.connections.all(workspaceId ?? ""),
     enabled: Boolean(workspaceId),
     staleTime: 30_000,
     retry: 2,

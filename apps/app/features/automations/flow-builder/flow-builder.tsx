@@ -111,7 +111,7 @@ function FlowBuilderInner({
     ? automationFromResource(automationQuery.data)
     : undefined;
   const connectionsOptions = useMemo(
-    () => resources.connections.list(scope.workspaceId, { limit: 100 }),
+    () => resources.connections.all(scope.workspaceId),
     [resources, scope.workspaceId]
   );
   const connectionsQuery = useResourceAtom({

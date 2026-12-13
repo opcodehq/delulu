@@ -5,11 +5,14 @@
 	"license": "AGPL-3.0-only",
 	"type": "module",
 	"files": [
+		"account-pages.js",
+		"examples/delivery-report.mjs",
 		"index.js",
 		"index.d.ts",
 		"operations.js",
 		"operations.d.ts",
 		"transport.js",
+		"upload.js",
 		"openapi.json",
 		"LICENSE",
 		"README.md"

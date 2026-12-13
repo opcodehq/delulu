@@ -119,7 +119,7 @@ export const ConnectionRoutes = HttpRouter.use((router) =>
       readonly list: (input: {
         readonly state: string;
         readonly selectionId: string;
-      }) => Effect.Effect<readonly unknown[], unknown>;
+      }) => Effect.Effect<{ readonly targets: readonly unknown[] }, unknown>;
       readonly complete: typeof connections.completeLinkedIn;
     }) =>
       Effect.gen(function* () {
@@ -132,7 +132,7 @@ export const ConnectionRoutes = HttpRouter.use((router) =>
             const selectionId = url.searchParams.get("selection") ?? "";
             return input.list({ state, selectionId }).pipe(
               Effect.map((targets) =>
-                HttpServerResponse.jsonUnsafe({ targets }, privateResponse)
+                HttpServerResponse.jsonUnsafe(targets, privateResponse)
               ),
               Effect.catch(() =>
                 Effect.succeed(

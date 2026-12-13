@@ -1,12 +1,12 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { Api } from "@delulu/contracts";
+import { publicApi } from "@delulu/contracts/public-api";
 import { OpenApi } from "effect/http-api";
 
 const root = path.resolve(import.meta.dirname, "..");
 const output = path.join(root, "content/docs/api-reference/generated");
 const publicSpec = path.join(root, "public/openapi.json");
-const spec = OpenApi.fromApi(Api);
+const spec = OpenApi.fromApi(publicApi());
 spec.servers = [{ url: "https://api.delulu.social" }];
 
 const methodOrder = ["get", "post", "put", "patch", "delete"] as const;

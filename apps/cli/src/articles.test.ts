@@ -102,3 +102,68 @@ it("pages and writes CMS drafts and schedules a specific revision without implic
       )
   );
 }, 20_000);
+
+it("discovers Webflow fields and configures only the selected CMS site", async () => {
+  const path = "/v1/workspaces/ws/cms-connections/cms";
+  const selection = {
+    provider: "webflow",
+    collectionId: "collection",
+    bodyField: "body",
+    summaryField: "excerpt",
+  };
+  const fields = {
+    provider: "webflow",
+    collections: [{ id: "collection", name: "News" }],
+    fields: [{ slug: "body", name: "Body", type: "RichText", required: true }],
+  };
+  const site = {
+    id: "cms",
+    workspaceId: "ws",
+    provider: "webflow",
+    name: "Site",
+    siteUrl: "https://site.test",
+    canPublish: true,
+    destination: "Collection: News",
+    ready: true,
+    connectedAt: "2030-01-01T00:00:00Z",
+  };
+  const requests: unknown[] = [];
+  await withCliApi(
+    async (req, res) => {
+      let body = "";
+      for await (const chunk of req) {
+        body += chunk;
+      }
+      requests.push([req.method, req.url, body ? JSON.parse(body) : null]);
+      res.setHeader("content-type", "application/json");
+      if (
+        req.method === "GET" &&
+        req.url === path + "/destination-choices?collectionId=collection"
+      ) {
+        res.end(JSON.stringify(fields));
+      } else if (req.method === "PUT" && req.url === path + "/destination") {
+        res.end(JSON.stringify(site));
+      } else {
+        res.writeHead(404).end();
+      }
+    },
+    async (run) => {
+      const invoke = async (...args: string[]) =>
+        JSON.parse((await run("article", ...args)).stdout).data;
+      expect(
+        await invoke("choices", "cms", "--collection-id", "collection")
+      ).toEqual(fields);
+      expect(await invoke("configure", "cms", "--file", "-")).toEqual(site);
+      await expect(invoke("configure", "bad", "--file", "-")).rejects.toThrow();
+      await expect(invoke("choices", "../other")).rejects.toThrow();
+      expect(requests).toEqual([
+        ["GET", path + "/destination-choices?collectionId=collection", null],
+        ["PUT", path + "/destination", selection],
+      ]);
+    },
+    (args) =>
+      JSON.stringify(
+        args.includes("bad") ? { ...selection, memberId: "wrong" } : selection
+      )
+  );
+}, 20_000);

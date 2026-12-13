@@ -1,3 +1,4 @@
+import { isDestinationLink } from "@delulu/core/publishing/destination-link";
 import {
   type GoogleBusinessSettings,
   GoogleBusinessTargetValues,
@@ -19,21 +20,27 @@ import {
   rateLimited,
   tokenExpired,
 } from "../../errors";
+import { recordPublication } from "../../post-receipt";
 import { ConnectionStore } from "../../services/connection-store";
-import { ensureFreshToken } from "../../services/token-service";
+import { ensureFreshCredentials } from "../../services/token-service";
 import type {
   PlatformPublisher,
   PostResult,
   PublishContext,
 } from "../../types";
-import { LocalPostName, MAX_STATUS_POLLS, PendingPost } from "./checkpoint";
-import { LOCAL_POSTS_API, MAX_IMAGES, PROVIDER } from "./constants";
+import {
+  LocalPostName,
+  MAX_STATUS_POLLS,
+  type PendingPost,
+  pendingPost,
+} from "./checkpoint";
+import { LOCAL_POSTS_API, PROVIDER } from "./constants";
+import { googleBusinessRules } from "./rules";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_PROVIDER_MESSAGE = 300;
 const ACCOUNT_NAME = /^accounts\/[A-Za-z0-9_-]+$/;
 const LOCATION_NAME = /^locations\/[A-Za-z0-9_-]+$/;
-const FALLBACK_POST_URL = "https://business.google.com/";
 
 const LocalPostResponse = Schema.Struct({
   name: LocalPostName,
@@ -197,7 +204,16 @@ const scheduleStatusCheck = Effect.fnUntraced(function* (
   if (polls >= MAX_STATUS_POLLS) {
     return yield* ambiguousPublish(PROVIDER);
   }
+  const target = ctx.content.providerSettings;
+  if (target?.type !== "GOOGLE_BUSINESS") {
+    return yield* ambiguousPublish(PROVIDER);
+  }
   yield* saveProgress(ctx, {
+    googleBusinessTarget: {
+      postId: ctx.content.postId,
+      connectionId: ctx.socialProviderId,
+      topicType: target.settings.topicType,
+    },
     googleBusinessPost: name,
     googleBusinessPolls: polls,
   });
@@ -280,6 +296,9 @@ export const googleBusinessPublisher: PlatformPublisher = {
       const location = profile?.profileId;
       if (
         !(
+          profile?._id === ctx.socialProviderId &&
+          profile.socialType === "GOOGLE_BUSINESS" &&
+          ctx.content.socialProviderId === ctx.socialProviderId &&
           account &&
           location &&
           ACCOUNT_NAME.test(account) &&
@@ -297,25 +316,39 @@ export const googleBusinessPublisher: PlatformPublisher = {
         return yield* publishRejected(PROVIDER, errors.join("; "));
       }
       const segment = ctx.content.content[0] as Segment;
-      const media = getValidMediaUrls(segment.media);
-      if (
-        media.length > MAX_IMAGES ||
-        media.some((item) => item.mediaType !== "IMAGE")
-      ) {
-        return yield* invalidMedia(PROVIDER, "publish at most one photo");
-      }
-      const parent = `${account}/${location}/localPosts`;
+      const parent = account + "/" + location + "/localPosts";
       const state = ctx.providerState;
-      const pending =
-        state && Object.keys(state).length > 0
-          ? yield* Schema.decodeUnknownEffect(PendingPost)(state).pipe(
-              Effect.mapError(() => ambiguousPublish(PROVIDER))
-            )
-          : undefined;
-      if (pending && !pending.googleBusinessPost.startsWith(`${parent}/`)) {
+      const pending = pendingPost(state, {
+        postId: ctx.content.postId,
+        connectionId: ctx.socialProviderId,
+        profileId: location,
+        googleBusinessAccount: account,
+        topicType: settings.topicType,
+        segmentCount: ctx.content.content.length,
+      });
+      if (state && Object.keys(state).length && !pending) {
         return yield* ambiguousPublish(PROVIDER);
       }
-      const accessToken = yield* ensureFreshToken(ctx.socialProviderId);
+      if (!pending) {
+        const validation = googleBusinessRules.validate(segment);
+        if (!validation.valid) {
+          return yield* invalidMedia(PROVIDER, validation.errors.join(". "));
+        }
+        if (
+          segment.media.some(
+            ({ url }) => !(url?.trim() && isDestinationLink(url))
+          )
+        ) {
+          return yield* invalidMedia(
+            PROVIDER,
+            "A photo needs an HTTP or HTTPS URL without credentials"
+          );
+        }
+      }
+      const { accessToken } = yield* ensureFreshCredentials(
+        ctx.socialProviderId,
+        profile
+      );
       const created = yield* submitOrPollPost(
         ctx,
         parent,
@@ -336,11 +369,15 @@ export const googleBusinessPublisher: PlatformPublisher = {
         return yield* ambiguousPublish(PROVIDER);
       }
       return {
-        platformPostId: created.name,
-        platformPostUrl:
-          created.searchUrl?.startsWith("https://") === true
-            ? created.searchUrl
-            : FALLBACK_POST_URL,
+        ...(yield* recordPublication(ctx, {
+          platform: "GOOGLE_BUSINESS",
+          remoteId: created.name,
+          searchUrl: created.searchUrl ?? "",
+          profileId: location,
+          postId: ctx.content.postId,
+          connectionId: ctx.socialProviderId,
+          topicType: settings.topicType,
+        })),
         platformId: location,
         postId: ctx.content.postId,
         postedAt: new Date(),

@@ -6,6 +6,7 @@ import {
   completeOperation,
   findOperation,
   journalPath,
+  prepareLocalUpload,
   prepareOperation,
 } from "./operation-journal.js";
 
@@ -91,4 +92,29 @@ describe("operation journal", () => {
     ) as unknown[];
     expect(journal).toHaveLength(10);
   });
+});
+
+it("keeps concurrent retries on one attachment ID without dropping other uploads", async () => {
+  vi.stubEnv("HOME", await mkdtemp(join(tmpdir(), "delulu-uploads-")));
+  const input = {
+    command: "post",
+    fingerprintValue: { caption: "private", file: "private.jpg" },
+  };
+  const operation = await prepareOperation(input);
+  const complete = vi.fn(async (_id: string) => undefined);
+  const [first, second, cover] = await Promise.all([
+    prepareLocalUpload(operation, "media:0", async () => "media_a", complete),
+    prepareLocalUpload(operation, "media:0", async () => "media_b", complete),
+    prepareLocalUpload(operation, "cover", async () => "media_c", complete),
+  ]);
+  expect(first).toBe(second);
+  expect(complete.mock.calls.map(([id]) => id).sort()).toEqual(
+    [first, first, cover].sort()
+  );
+  expect(cover).toBe("media_c");
+  const replay = await prepareOperation(input);
+  expect(replay.uploads).toEqual({ "media:0": first, cover });
+  expect(await readFile(journalPath(), "utf8")).not.toContain("private");
+  const fresh = await prepareOperation({ ...input, forceNew: true });
+  expect(fresh.uploads).toBeUndefined();
 });

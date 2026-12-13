@@ -54,7 +54,7 @@ export function usePostActions() {
   const { workspaceId } = useWorkspace();
   const { resources } = useApiClient();
   const connections = useResourceAtom({
-    ...resources.connections.list(workspaceId ?? "", { limit: 100 }),
+    ...resources.connections.all(workspaceId ?? ""),
     enabled: Boolean(workspaceId),
   });
   const usage = useResourceAtom({

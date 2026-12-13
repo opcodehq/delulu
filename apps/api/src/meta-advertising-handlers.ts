@@ -1,6 +1,8 @@
 import { MetaConsentApi } from "@delulu/contracts/meta-advertising";
 import {
   acceptMetaCode,
+  approveMetaBudget,
+  auditMetaBudget,
   cancelMetaAds,
   completeMetaAds,
   createPausedMetaCampaign,
@@ -8,13 +10,18 @@ import {
   listLinkedMetaAccounts,
   listMetaAccounts,
   metaAdCreatives,
+  metaAdInventory,
+  metaAdSets,
   metaAdsReport,
   metaAdsStatus,
   metaCampaignHistory,
+  metaCampaignInventory,
   metaCampaignStatus,
   previewMetaCampaign,
   reconcileMetaCampaign,
   resumeMetaAds,
+  reviewMetaBudget,
+  revokeMetaBudget,
   startMetaAds,
 } from "@delulu/services/private-meta-advertising";
 import { Effect, Layer } from "effect";
@@ -28,6 +35,38 @@ export const MetaConsentHandlers = HttpApiBuilder.group(
   "metaAds",
   (handlers) =>
     handlers
+      .handle(
+        "auditMetaBudget",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* auditMetaBudget(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
+      .handle(
+        "reviewMetaBudget",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* reviewMetaBudget(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
+      .handle(
+        "approveMetaBudget",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* approveMetaBudget(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
+      .handle(
+        "revokeMetaBudget",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* revokeMetaBudget(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
       .handle(
         "metaCampaignHistory",
         Effect.fnUntraced(function* ({ params, payload }) {
@@ -71,6 +110,31 @@ export const MetaConsentHandlers = HttpApiBuilder.group(
             yield* session(params),
             payload
           ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "ads",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* metaAdInventory(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
+      .handle(
+        "campaigns",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* metaCampaignInventory(
+            yield* session(params),
+            payload
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "adSets",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* metaAdSets(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
         })
       )
       .handle(

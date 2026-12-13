@@ -2,8 +2,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Api } from "../../contracts/src/index.ts";
-import { selectPublicSdkGroups } from "./group-audience.mjs";
+import ts from "typescript";
+import { publicApi } from "../../contracts/src/public-api.ts";
 
 // Generation uses repository tooling. The distributed client has no dependencies.
 const contractRequire = createRequire(
@@ -50,13 +50,7 @@ interface Specification {
 	security?: unknown[];
 	components?: { schemas?: Record<string, JsonSchema> };
 }
-const publicGroups = selectPublicSdkGroups(Object.keys(Api.groups));
-const spec = OpenApi.fromApi({
-	...Api,
-	groups: Object.fromEntries(
-		Object.entries(Api.groups).filter(([name]) => publicGroups.has(name)),
-	),
-}) as Specification;
+const spec = OpenApi.fromApi(publicApi()) as Specification;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const outputOption = process.argv.indexOf("--output-dir");
 if (outputOption !== -1 && !process.argv[outputOption + 1]) {
@@ -271,7 +265,23 @@ const selectedTags = new Set(
 		methods.flatMap((method) => item[method]?.tags ?? []),
 	),
 );
+// Ship the same dependency-free traversal used by the app, CLI and MCP.
+const accountPages = ts.transpileModule(
+	await readFile(
+		new URL("../../client/src/account-pages.ts", import.meta.url),
+		"utf8",
+	),
+	{
+		compilerOptions: {
+			target: ts.ScriptTarget.ES2022,
+			module: ts.ModuleKind.ESNext,
+		},
+	},
+);
 const outputs = {
+	"account-pages.js":
+		"// Generated from packages/client/src/account-pages.ts. Run pnpm --filter @delulu/sdk generate.\n" +
+		accountPages.outputText,
 	"operations.js": `${generated}const catalog = ${JSON.stringify(catalog, null, 2)};\nfor (const operation of Object.values(catalog)) {\n  Object.freeze(operation.pathParams);\n  Object.freeze(operation.queryParams);\n  Object.freeze(operation.headerParams);\n  Object.freeze(operation.successResponses);\n  Object.freeze(operation);\n}\nexport const operations = Object.freeze(catalog);\n`,
 	"operations.d.ts": `${generated}export interface Schemas {\n${schemaTypes.join("\n")}\n}\nexport interface Operations {\n${operationTypes.join("\n")}\n}\nexport declare const operations: Readonly<Record<keyof Operations, Readonly<{ method: string; path: string; pathParams: readonly string[]; queryParams: readonly string[]; headerParams: readonly string[]; authenticated: boolean; successResponses: Readonly<Record<string, "json" | "empty">> }>>>;\n`,
 	"openapi.json": `${JSON.stringify({ ...spec, paths, tags: spec.tags?.filter((tag) => selectedTags.has(tag.name)), components: { ...spec.components, schemas } }, null, 2)}\n`,

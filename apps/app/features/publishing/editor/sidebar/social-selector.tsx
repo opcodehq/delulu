@@ -2,7 +2,6 @@
 
 import {
   DEFAULT_INSTAGRAM_SETTINGS,
-  DEFAULT_TIKTOK_SETTINGS,
   DEFAULT_YOUTUBE_SETTINGS,
 } from "@delulu/core/publishing/constants/settings";
 import type { SocialType } from "@delulu/core/publishing/post";
@@ -64,13 +63,6 @@ function addProvider(account: AccountLike) {
     socialType,
   });
   const state = useStore.getState();
-  if (socialType === "TIKTOK" && !state.getProviderSettings(account.id)) {
-    state.setProviderSettings(account.id, {
-      socialProviderId: account.id,
-      type: "TIKTOK",
-      settings: DEFAULT_TIKTOK_SETTINGS,
-    });
-  }
   if (socialType === "YOUTUBE" && !state.getProviderSettings(account.id)) {
     state.setProviderSettings(account.id, {
       socialProviderId: account.id,
@@ -103,7 +95,7 @@ export default function SocialSelector() {
   const { workspaceId } = useWorkspace();
   const { resources } = useApiClient();
   const socialProviders = useResourceAtom({
-    ...resources.connections.list(workspaceId ?? "", { limit: 100 }),
+    ...resources.connections.all(workspaceId ?? ""),
     enabled: Boolean(workspaceId),
   });
   const accounts = socialProviders.data?.data ?? [];

@@ -8,13 +8,17 @@ export function registerAccountTools(server: McpServer, client: ClientSource) {
   server.tool(
     "list_accounts",
     "List connected social media accounts",
-    { workspaceId: z.string().optional().describe("Workspace ID") },
+    {
+      workspaceId: z.string().optional().describe("Workspace ID"),
+      limit: z.number().int().min(1).max(100).optional(),
+      offset: z.number().int().nonnegative().optional(),
+    },
     async (params, extra) => {
       const result = await resolveClient(
         client,
         extra,
         "accounts:read"
-      ).listAccounts(params.workspaceId);
+      ).listAccounts(params.workspaceId, params.limit, params.offset);
       return {
         content: [
           { type: "text" as const, text: JSON.stringify(result, null, 2) },
@@ -40,6 +44,24 @@ export function registerAccountTools(server: McpServer, client: ClientSource) {
       ).pinterestDestinations(id, query, workspaceId);
       return {
         content: [{ type: "text" as const, text: JSON.stringify(result) }],
+      };
+    }
+  );
+  server.tool(
+    "get_tiktok_creator",
+    "Read the selected creator’s current TikTok privacy options, interaction restrictions and video duration limit before composing a post.",
+    {
+      id: z.string().min(1).describe("TikTok connection ID from list_accounts"),
+      workspaceId: z.string().optional(),
+    },
+    async ({ id, workspaceId }, extra) => {
+      const creator = await resolveClient(
+        client,
+        extra,
+        "accounts:read"
+      ).tiktokCreatorInfo(id, workspaceId);
+      return {
+        content: [{ type: "text" as const, text: JSON.stringify(creator) }],
       };
     }
   );

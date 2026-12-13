@@ -11,6 +11,7 @@ import {
   googlePage,
   googlePageToken,
   readGoogleAdsPage,
+  resourceId,
 } from "./google-ads";
 
 export const reportQuery = Schema.Struct({
@@ -103,10 +104,7 @@ export const googleAdsReport = Effect.fn("GoogleAds.report")(function* (
     query,
     pageToken
   );
-  if (
-    page.nextPageToken &&
-    (page.nextPageToken === pageToken || level === "account")
-  ) {
+  if (page.nextPageToken && level === "account") {
     return yield* googleAdsFailure("invalid");
   }
   const seen = new Set<string>();
@@ -166,9 +164,6 @@ export const googleAdsAssets = Effect.fn("GoogleAds.assets")(function* (
   route: GoogleAdsRoute,
   after?: string
 ) {
-  if (after !== undefined && !Schema.is(googlePageToken)(after)) {
-    return yield* googleAdsFailure("invalid");
-  }
   const query =
     "SELECT asset.resource_name, asset.id, asset.name, asset.type FROM asset ORDER BY asset.id";
   const { account, page } = yield* readGoogleAdsPage(
@@ -178,9 +173,6 @@ export const googleAdsAssets = Effect.fn("GoogleAds.assets")(function* (
     query,
     after
   );
-  if (page.nextPageToken && page.nextPageToken === after) {
-    return yield* googleAdsFailure("invalid");
-  }
   const seen = new Set<string>();
   const assets = [];
   for (const { asset } of page.results ?? []) {
@@ -197,6 +189,197 @@ export const googleAdsAssets = Effect.fn("GoogleAds.assets")(function* (
   return {
     account,
     assets,
+    nextPageToken: page.nextPageToken ?? null,
+    fetchedAt: Date.now(),
+  };
+});
+
+const campaignSettingsPage = googlePage(
+  Schema.Struct({
+    campaign: Schema.Struct({
+      ...entity.fields,
+      resourceName: Schema.NonEmptyString,
+      status: Schema.NonEmptyString,
+      advertisingChannelType: Schema.NonEmptyString,
+      biddingStrategyType: Schema.optional(Schema.NonEmptyString),
+      campaignBudget: Schema.optional(Schema.NonEmptyString),
+    }),
+    campaignBudget: Schema.optional(
+      Schema.Struct({
+        resourceName: Schema.NonEmptyString,
+        period: Schema.optional(Schema.NonEmptyString),
+        amountMicros: Schema.optional(AdvertisingCount),
+        totalAmountMicros: Schema.optional(AdvertisingCount),
+        explicitlyShared: Schema.optional(Schema.Boolean),
+      })
+    ),
+  })
+);
+
+export const googleAdsCampaigns = Effect.fn("GoogleAds.campaigns")(function* (
+  credentials: GoogleAdsCredentials,
+  route: GoogleAdsRoute,
+  after?: string
+) {
+  const { account, page } = yield* readGoogleAdsPage(
+    credentials,
+    route,
+    campaignSettingsPage,
+    `SELECT campaign.resource_name, campaign.id, campaign.name, campaign.status,
+ campaign.advertising_channel_type, campaign.bidding_strategy_type, campaign.campaign_budget,
+ campaign_budget.resource_name, campaign_budget.period, campaign_budget.amount_micros,
+ campaign_budget.total_amount_micros, campaign_budget.explicitly_shared
+ FROM campaign ORDER BY campaign.id`,
+    after
+  );
+  const base = "customers/" + account.customerId;
+  const seen = new Set<string>();
+  const campaigns = [];
+  for (const { campaign, campaignBudget } of page.results ?? []) {
+    if (
+      seen.has(campaign.id) ||
+      campaign.resourceName !== base + "/campaigns/" + campaign.id ||
+      campaign.campaignBudget !== campaignBudget?.resourceName
+    ) {
+      return yield* googleAdsFailure("invalid");
+    }
+    seen.add(campaign.id);
+    let budget = null;
+    if (campaignBudget) {
+      const id = resourceId(
+        campaignBudget.resourceName,
+        base + "/campaignBudgets/"
+      );
+      if (!id) {
+        return yield* googleAdsFailure("invalid");
+      }
+      budget = {
+        id,
+        period: campaignBudget.period ?? null,
+        amountMicros: campaignBudget.amountMicros ?? null,
+        totalAmountMicros: campaignBudget.totalAmountMicros ?? null,
+        shared: campaignBudget.explicitlyShared ?? null,
+      };
+    }
+    campaigns.push({
+      id: campaign.id,
+      name: campaign.name ?? null,
+      status: campaign.status,
+      channel: campaign.advertisingChannelType,
+      biddingStrategy: campaign.biddingStrategyType ?? null,
+      budget,
+    });
+  }
+  return {
+    account,
+    campaigns,
+    nextPageToken: page.nextPageToken ?? null,
+    fetchedAt: Date.now(),
+  };
+});
+
+const resource = {
+  id: googleAdsId,
+  resourceName: Schema.NonEmptyString,
+  status: Schema.NonEmptyString,
+};
+const deliveryPage = googlePage(
+  Schema.Struct({
+    campaign: Schema.Struct(resource),
+    adGroup: Schema.Struct({
+      ...resource,
+      campaign: Schema.NonEmptyString,
+      name: Schema.optional(Schema.String),
+      type: Schema.NonEmptyString,
+      cpcBidMicros: Schema.optional(AdvertisingCount),
+    }),
+    adGroupAd: Schema.optional(
+      Schema.Struct({
+        resourceName: Schema.NonEmptyString,
+        adGroup: Schema.NonEmptyString,
+        status: Schema.NonEmptyString,
+        ad,
+        policySummary: Schema.optional(
+          Schema.Struct({
+            approvalStatus: Schema.optional(Schema.NonEmptyString),
+            reviewStatus: Schema.optional(Schema.NonEmptyString),
+          })
+        ),
+      })
+    ),
+  })
+);
+const groupFields = `campaign.resource_name, campaign.id, campaign.status,
+ ad_group.resource_name, ad_group.campaign, ad_group.id, ad_group.name,
+ ad_group.type, ad_group.status, ad_group.cpc_bid_micros`;
+const deliveryQueries = {
+  adGroups: `SELECT ${groupFields} FROM ad_group ORDER BY ad_group.id`,
+  ads: `SELECT ${groupFields}, ad_group_ad.resource_name, ad_group_ad.ad_group,
+ ad_group_ad.status, ad_group_ad.ad.id, ad_group_ad.ad.name, ad_group_ad.ad.type,
+ ad_group_ad.policy_summary.approval_status, ad_group_ad.policy_summary.review_status
+ FROM ad_group_ad ORDER BY ad_group.id, ad_group_ad.ad.id`,
+};
+
+export const googleAdsDeliverySettings = Effect.fn(
+  "GoogleAds.deliverySettings"
+)(function* (
+  credentials: GoogleAdsCredentials,
+  route: GoogleAdsRoute,
+  kind: keyof typeof deliveryQueries,
+  after?: string
+) {
+  const { account, page } = yield* readGoogleAdsPage(
+    credentials,
+    route,
+    deliveryPage,
+    deliveryQueries[kind],
+    after
+  );
+  const base = "customers/" + account.customerId;
+  const groups = new Map<string, string>();
+  const seen = new Set<string>();
+  const items = [];
+  for (const { campaign, adGroup, adGroupAd } of page.results ?? []) {
+    const key = adGroupAd?.resourceName ?? adGroup.resourceName;
+    if (
+      seen.has(key) ||
+      campaign.resourceName !== base + "/campaigns/" + campaign.id ||
+      adGroup.resourceName !== base + "/adGroups/" + adGroup.id ||
+      adGroup.campaign !== campaign.resourceName ||
+      (groups.has(adGroup.id) && groups.get(adGroup.id) !== campaign.id) ||
+      Boolean(adGroupAd) !== (kind === "ads") ||
+      (adGroupAd &&
+        (adGroupAd.adGroup !== adGroup.resourceName ||
+          key !== base + "/adGroupAds/" + adGroup.id + "~" + adGroupAd.ad.id))
+    ) {
+      return yield* googleAdsFailure("invalid");
+    }
+    seen.add(key);
+    groups.set(adGroup.id, campaign.id);
+    items.push({
+      campaignId: campaign.id,
+      campaignStatus: campaign.status,
+      groupId: adGroup.id,
+      groupName: adGroup.name ?? null,
+      groupStatus: adGroup.status,
+      groupType: adGroup.type,
+      cpcBidMicros: adGroup.cpcBidMicros ?? null,
+      ad: adGroupAd
+        ? {
+            id: adGroupAd.ad.id,
+            name: adGroupAd.ad.name ?? null,
+            type: adGroupAd.ad.type,
+            status: adGroupAd.status,
+            approvalStatus: adGroupAd.policySummary?.approvalStatus ?? null,
+            reviewStatus: adGroupAd.policySummary?.reviewStatus ?? null,
+          }
+        : null,
+    });
+  }
+  return {
+    account,
+    kind,
+    items,
     nextPageToken: page.nextPageToken ?? null,
     fetchedAt: Date.now(),
   };

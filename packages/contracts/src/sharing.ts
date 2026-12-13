@@ -1,9 +1,15 @@
+import { BrandPresentation, BrandUrl } from "@delulu/core/domain/brand";
 import {
   MAX_SHARE_AUTHOR_LENGTH,
   MAX_SHARE_BODY_LENGTH,
 } from "@delulu/core/publishing/share-limits";
 import { Schema } from "effect";
-import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api";
+import {
+  HttpApi,
+  HttpApiEndpoint,
+  HttpApiGroup,
+  OpenApi,
+} from "effect/http-api";
 import {
   ConflictErrorResponse,
   ForbiddenErrorResponse,
@@ -21,6 +27,7 @@ export const ShareLinkView = Schema.Struct({
   id: Schema.String,
   postId: Schema.String,
   token: Schema.String,
+  reviewUrl: Schema.optional(BrandUrl),
   access: ShareAccess,
   expiresAt: Schema.String,
   expired: Schema.Boolean,
@@ -58,6 +65,7 @@ export const SharedChannelView = Schema.Struct({
 
 /** Everything a share-link visitor sees: always the post's latest content. */
 export const SharedPostView = Schema.Struct({
+  brand: Schema.optional(Schema.NullOr(BrandPresentation)),
   workspaceName: Schema.String,
   postId: Schema.String,
   postStatus: Schema.String,
@@ -177,11 +185,17 @@ export const ShareLinksGroup = HttpApiGroup.make("shareLinks")
     })
   )
   .middleware(Authentication)
+  .annotate(HttpApi.RedactedNames, { params: ["token"] })
   .annotate(OpenApi.Title, "Share links");
 
 /** Anonymous visitors of links shared with "anyone". */
 export const PublicSharesGroup = HttpApiGroup.make("publicShares")
   .add(
+    HttpApiEndpoint.get("brand", "/v1/public/shares/:token/brand", {
+      params: TokenPath,
+      success: BrandPresentation,
+      error: NotFoundErrorResponse,
+    }),
     HttpApiEndpoint.get("view", "/v1/public/shares/:token", {
       params: TokenPath,
       success: SharedPostView,
@@ -199,4 +213,5 @@ export const PublicSharesGroup = HttpApiGroup.make("publicShares")
       ],
     })
   )
+  .annotate(HttpApi.RedactedNames, { params: ["token"] })
   .annotate(OpenApi.Title, "Public share links");

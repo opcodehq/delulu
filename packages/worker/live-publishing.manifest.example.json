@@ -1,6 +1,45 @@
 {
   "cases": [
     {
+      "name": "youtube-private",
+      "platform": "YOUTUBE",
+      "connectionId": "connection_youtube",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "replaced-by-live-run",
+        "content": [
+          {
+            "order": 0,
+            "name": "Video",
+            "title": "Private upload check",
+            "text": "Processing verification",
+            "tags": ["verification"],
+            "media": [
+              {
+                "mediaType": "VIDEO",
+                "url": "https://media.example.test/video.mp4",
+                "thumbnailBucketUrl": "https://media.example.test/cover.jpg"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "YOUTUBE",
+          "socialProviderId": "connection_youtube",
+          "settings": {
+            "privacy": "PRIVATE",
+            "madeForKids": false,
+            "containsSyntheticMedia": false,
+            "hasPaidProductPlacement": false,
+            "category": {
+              "id": "27",
+              "regionCode": "US"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "instagram-story",
       "platform": "INSTAGRAM",
       "connectionId": "connection_instagram",
@@ -346,6 +385,141 @@
             ]
           }
         ]
+      }
+    },
+    {
+      "name": "linkedin-text",
+      "platform": "LINKEDIN",
+      "connectionId": "connection_linkedin",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "replaced-by-live-run",
+        "content": [
+          {
+            "order": 0,
+            "name": "Text",
+            "text": "Release notes #Release #Café_2026\nReference #123 and C#",
+            "tags": [],
+            "media": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "linkedin-mentions",
+      "platform": "LINKEDIN",
+      "connectionId": "connection_linkedin",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "replaced-by-live-run",
+        "content": [
+          {
+            "order": 0,
+            "name": "Mentions",
+            "text": "Hello Example Page",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "LINKEDIN",
+          "socialProviderId": "replaced-by-live-run",
+          "settings": {
+            "visibility": "PUBLIC",
+            "mentions": [
+              {
+                "start": 6,
+                "name": "Example Page",
+                "urn": "urn:li:organization:1"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "linkedin-reshare",
+      "platform": "LINKEDIN",
+      "connectionId": "connection_linkedin",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "replaced-by-live-run",
+        "content": [
+          {
+            "order": 0,
+            "name": "Reshare",
+            "text": "LinkedIn reshare verification",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "LINKEDIN",
+          "socialProviderId": "replaced-by-live-run",
+          "settings": {
+            "visibility": "PUBLIC",
+            "reshareOf": "urn:li:share:1"
+          }
+        }
+      }
+    },
+    {
+      "name": "linkedin-poll",
+      "platform": "LINKEDIN",
+      "connectionId": "connection_linkedin",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "replaced-by-live-run",
+        "content": [
+          {
+            "order": 0,
+            "name": "Poll",
+            "text": "LinkedIn poll verification",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "LINKEDIN",
+          "socialProviderId": "replaced-by-live-run",
+          "settings": {
+            "visibility": "PUBLIC",
+            "poll": {
+              "question": "Which workshop format would you choose?",
+              "options": ["Demo", "Q&A"],
+              "duration": "ONE_DAY"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "linkedin-article",
+      "platform": "LINKEDIN",
+      "connectionId": "connection_linkedin",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "replaced-by-live-run",
+        "content": [
+          {
+            "order": 0,
+            "name": "Article",
+            "text": "LinkedIn article verification",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "LINKEDIN",
+          "socialProviderId": "replaced-by-live-run",
+          "settings": {
+            "visibility": "PUBLIC",
+            "card": {
+              "title": "Release notes",
+              "uri": "https://example.test/release"
+            }
+          }
+        }
       }
     },
     {

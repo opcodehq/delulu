@@ -13,7 +13,7 @@ export function PlatformHealthAlert() {
   const { resources } = useApiClient();
   const workspace = useWorkspaceSelection();
   const workspaceId = workspace.workspaceId ?? "";
-  const options = resources.connections.list(workspaceId, { limit: 100 });
+  const options = resources.connections.all(workspaceId);
   const query = useResourceAtom({
     suspense: false,
     ...options,

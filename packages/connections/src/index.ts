@@ -26,8 +26,11 @@ export {
 export { facebookPermalink } from "./platforms/facebook/permalink";
 export {
   type SignerCredentials,
+  signerCredentials,
   verifyFarcasterSigner,
 } from "./platforms/farcaster/auth";
+export { castHash, castPermalink } from "./platforms/farcaster/cast";
+export { API_BASE as FARCASTER_API_BASE } from "./platforms/farcaster/constants";
 export {
   connectGoogleBusinessLocation,
   type GoogleBusinessLocation,
@@ -47,6 +50,7 @@ export {
 export { pinterestDestinations } from "./platforms/pinterest/destinations";
 export type { TikTokCreatorInfo } from "./platforms/tiktok/queries";
 export { youtubeCategories } from "./platforms/youtube/categories";
+export { verifyPrivateYouTubeVideo } from "./platforms/youtube/verification";
 export {
   connectionRegistry,
   getAllCharacterLimits,

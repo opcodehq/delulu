@@ -8,18 +8,14 @@ import {
 import { Button } from "@delulu/design-system/components/ui/button";
 import { useState } from "react";
 import { GoogleAdSummary } from "./google-ad-fields";
-import { formatBudget } from "./google-budget";
+import { formatBudget, sameCampaign } from "./google-budget";
 import type { SavedAccount } from "./linked-accounts";
 
 type Created = Extract<SearchState, { campaignId: string }>;
 type Terms = NonNullable<SpendReview["latest"]>;
 function matchesTerms(review: SpendReview, approval: Terms) {
   return (
-    approval.grantId === review.grantId &&
-    approval.customerId === review.customerId &&
-    approval.revision === review.revision &&
-    approval.campaignId === review.campaignId &&
-    approval.budgetId === review.budgetId &&
+    sameCampaign(review, approval) &&
     approval.currency === review.draft.currency &&
     approval.totalBudgetMicros === review.draft.totalBudgetMicros
   );
@@ -115,11 +111,7 @@ export function GoogleSearchControls({
         );
         const { draft } = result;
         if (
-          result.revision !== key.revision ||
-          result.grantId !== key.grantId ||
-          result.customerId !== key.customerId ||
-          result.campaignId !== state.campaignId ||
-          result.budgetId !== state.budgetId ||
+          !sameCampaign(terms, result) ||
           result.loginCustomerId !== account.loginCustomerId ||
           result.timeZone !== account.timeZone ||
           result.testAccount !== account.testAccount ||

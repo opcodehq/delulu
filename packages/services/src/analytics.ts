@@ -19,6 +19,8 @@ import {
 } from "./analytics-cache";
 
 import { sha256Hex } from "./crypto";
+import { JobService } from "./jobs";
+import { WorkspaceWebhookConfig } from "./workspace-webhooks";
 
 const EDGE_STATS_TTL_SECONDS = 30;
 const INSIGHTS_FRESH_SECONDS = 60 * 60;
@@ -48,12 +50,20 @@ const decodeJson = <A, I>(
 };
 
 export interface InsightPeriodRequest {
+  readonly deliveries?: readonly { id: string; publishedAt: string }[];
   readonly revision: string;
   readonly workspaceId: string;
   readonly connectionId: string;
   readonly since: string;
   readonly until: string;
 }
+
+const deliveryCacheSuffix = (deliveries: InsightPeriodRequest["deliveries"]) =>
+  deliveries
+    ? Effect.promise(
+        async () => ":" + (await sha256Hex(JSON.stringify(deliveries)))
+      )
+    : Effect.succeed("");
 
 const pacific = new Intl.DateTimeFormat("en-CA", {
   timeZone: "America/Los_Angeles",
@@ -175,6 +185,26 @@ const reports: Readonly<
     ranking:
       "Period engagements on up to 100 recent X posts, excluding reposts",
   },
+  FARCASTER: {
+    timeZone: "UTC",
+    definitions: {
+      ...unavailable,
+      engagements:
+        "Lifetime likes, replies and recasts grouped by UTC workspace delivery date",
+    },
+    ranking:
+      "Lifetime interactions on up to 25 recent casts delivered by this workspace per period",
+  },
+  BLUESKY: {
+    timeZone: "UTC",
+    definitions: {
+      ...unavailable,
+      engagements:
+        "Lifetime likes, replies, reposts and quotes grouped by UTC workspace delivery date",
+    },
+    ranking:
+      "Lifetime interactions on up to 25 recent workspace posts per period, using the first post of each thread",
+  },
   LINKEDIN: {
     timeZone: "UTC",
     definitions: {
@@ -215,7 +245,6 @@ export class LiveInsightsProvider extends Context.Service<
     readonly fetchRecentMedia: (
       request: InsightPeriodRequest & {
         readonly limit: number;
-        readonly deliveries?: readonly { id: string; publishedAt: string }[];
       }
     ) => Effect.Effect<readonly InsightMedia[], AnalyticsProviderError>;
   }
@@ -256,6 +285,7 @@ export class AnalyticsService extends Context.Service<
       const sql = yield* SqlClient.SqlClient;
       const cache = yield* AnalyticsCache;
       const provider = yield* LiveInsightsProvider;
+      const jobs = yield* JobService;
 
       const findStats = SqlSchema.findOneOption({
         Request: Schema.String,
@@ -354,7 +384,9 @@ export class AnalyticsService extends Context.Service<
       const loadPeriod = Effect.fn("AnalyticsService.loadPeriod")(function* (
         request: InsightPeriodRequest
       ) {
-        const key = insightPeriodCacheKey(request);
+        const key =
+          insightPeriodCacheKey(request) +
+          (yield* deliveryCacheSuffix(request.deliveries));
         const cachedRaw = yield* cache
           .get(key)
           .pipe(Effect.orElseSucceed(() => null));
@@ -371,14 +403,14 @@ export class AnalyticsService extends Context.Service<
           DateTime.toEpochMillis(now) - DateTime.toEpochMillis(cachedAt) <
             INSIGHTS_FRESH_SECONDS * 1000;
         if (fresh) {
-          return { ...cached, stale: false };
+          return { ...cached, stale: false, write: undefined };
         }
 
         const fetched = yield* provider
           .fetchPeriod(request)
           .pipe(Effect.result);
         if (fetched._tag === "Success") {
-          const next = {
+          const next: typeof CachedInsightPeriod.Type = {
             ...("period" in fetched.success
               ? {
                   value: fetched.success.period,
@@ -387,13 +419,16 @@ export class AnalyticsService extends Context.Service<
               : { value: fetched.success }),
             cachedAt: DateTime.formatIso(now),
           };
-          yield* cache
-            .put(key, JSON.stringify(next), INSIGHTS_STALE_RETENTION_SECONDS)
-            .pipe(Effect.ignore);
-          return { ...next, stale: false };
+          return {
+            ...next,
+            stale: false,
+            write: cache
+              .put(key, JSON.stringify(next), INSIGHTS_STALE_RETENTION_SECONDS)
+              .pipe(Effect.ignore),
+          };
         }
         if (cached && fetched.failure.retryable) {
-          return { ...cached, stale: true };
+          return { ...cached, stale: true, write: undefined };
         }
         return yield* fetched.failure;
       });
@@ -415,13 +450,9 @@ export class AnalyticsService extends Context.Service<
  GROUP BY t.platform_post_id HAVING count(*)=1 AND min(t.posted_at) IS NOT NULL
  ORDER BY min(t.posted_at) DESC,t.platform_post_id LIMIT 5`.pipe(Effect.orDie)
               : undefined;
-          const suffix = deliveries
-            ? ":" +
-              (yield* Effect.promise(() =>
-                sha256Hex(JSON.stringify(deliveries))
-              ))
-            : "";
-          const key = recentMediaCacheKey(request) + suffix;
+          const key =
+            recentMediaCacheKey(request) +
+            (yield* deliveryCacheSuffix(deliveries));
           const cachedRaw = yield* cache
             .get(key)
             .pipe(Effect.orElseSucceed(() => null));
@@ -438,7 +469,7 @@ export class AnalyticsService extends Context.Service<
             DateTime.toEpochMillis(now) - DateTime.toEpochMillis(cachedAt) <
               INSIGHTS_FRESH_SECONDS * 1000
           ) {
-            return { ...cached, stale: false };
+            return { ...cached, stale: false, write: undefined };
           }
           const fetched = yield* provider
             .fetchRecentMedia({ ...request, limit: 50, deliveries })
@@ -448,13 +479,20 @@ export class AnalyticsService extends Context.Service<
               value: rankMedia(fetched.success),
               cachedAt: DateTime.formatIso(now),
             };
-            yield* cache
-              .put(key, JSON.stringify(next), INSIGHTS_STALE_RETENTION_SECONDS)
-              .pipe(Effect.ignore);
-            return { ...next, stale: false };
+            return {
+              ...next,
+              stale: false,
+              write: cache
+                .put(
+                  key,
+                  JSON.stringify(next),
+                  INSIGHTS_STALE_RETENTION_SECONDS
+                )
+                .pipe(Effect.ignore),
+            };
           }
           if (cached && fetched.failure.retryable) {
-            return { ...cached, stale: true };
+            return { ...cached, stale: true, write: undefined };
           }
           return yield* fetched.failure;
         }
@@ -528,14 +566,39 @@ export class AnalyticsService extends Context.Service<
             input.windowDays,
             report.timeZone === "America/Los_Angeles"
           );
+          // Bluesky and Farcaster metrics are keyed by workspace deliveries. The
+          // extra row marks the first incomplete day in a capped period.
+          const readDeliveries = () =>
+            sql<{ id: string; publishedAt: string }>`
+            WITH receipts AS (
+              SELECT t.platform_post_id AS id, min(t.posted_at) AS sent
+              FROM post_targets t JOIN posts p ON p.id=t.post_id
+              WHERE p.workspace_id=${input.workspaceId} AND p.deleted_at IS NULL
+                AND t.connection_id=${input.connectionId} AND t.superseded_at IS NULL
+                AND t.status='published' AND t.platform_post_id IS NOT NULL
+              GROUP BY t.platform_post_id HAVING count(*)=1
+            ), periods AS (
+              SELECT *,row_number() OVER (PARTITION BY sent >= ${since}::timestamp AT TIME ZONE 'UTC' ORDER BY sent DESC,id) AS position
+              FROM receipts WHERE sent >= ${previousSince}::timestamp AT TIME ZONE 'UTC' AND sent < ${until}::timestamp AT TIME ZONE 'UTC'
+            )
+            SELECT id,to_char(sent AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS published_at
+            FROM periods WHERE position<=26 ORDER BY sent DESC,id`.pipe(
+              Effect.orDie
+            );
+          const deliveries =
+            platform === "BLUESKY" || platform === "FARCASTER"
+              ? yield* readDeliveries()
+              : undefined;
           const current = yield* loadPeriod({
             ...input,
+            deliveries: deliveries?.filter((d) => d.publishedAt >= since),
             revision,
             since,
             until,
           });
           const previous = yield* loadPeriod({
             ...input,
+            deliveries: deliveries?.filter((d) => d.publishedAt < since),
             revision,
             since: previousSince,
             until: since,
@@ -546,6 +609,7 @@ export class AnalyticsService extends Context.Service<
                 value: current.media,
                 cachedAt: current.cachedAt,
                 stale: current.stale,
+                write: undefined,
               }
             : yield* loadRecentMedia({
                 platform: connection.platform,
@@ -575,11 +639,54 @@ export class AnalyticsService extends Context.Service<
               { postId, targetId },
             ])
           );
+          if (
+            deliveries &&
+            JSON.stringify(deliveries) !==
+              JSON.stringify(yield* readDeliveries())
+          ) {
+            return yield* new AnalyticsProviderError({
+              message:
+                "Workspace deliveries changed during reporting. Reload the report.",
+              retryable: true,
+            });
+          }
           if ((yield* currentRevision)[0]?.revision !== revision) {
             return yield* new NotFoundError({
               message: "Connection changed while loading insights",
               resource: "connection",
             });
+          }
+          const stale = current.stale || previous.stale || recentMedia.stale;
+          const writes = [current.write, previous.write, recentMedia.write];
+          // Prepare before warming the cache so a failed enqueue can be retried.
+          if (
+            !stale &&
+            writes.some(Boolean) &&
+            (yield* WorkspaceWebhookConfig).analyticsWorkspaceIds?.has(
+              input.workspaceId
+            )
+          ) {
+            const completed = yield* DateTime.now;
+            yield* jobs.enqueue({
+              workspaceId: input.workspaceId,
+              payload: {
+                _tag: "DeliverAnalyticsCompletion",
+                connectionId: input.connectionId,
+                revision,
+                windowDays: input.windowDays,
+                since,
+                until,
+                occurredAt: DateTime.formatIso(completed),
+              },
+              runAt: DateTime.toDateUtc(completed),
+              idempotencyKey: `analytics-completed:${input.workspaceId}:${crypto.randomUUID()}`,
+              maxAttempts: 12,
+            });
+          }
+          for (const write of writes) {
+            if (write) {
+              yield* write;
+            }
           }
           return {
             reporting: {
@@ -598,12 +705,16 @@ export class AnalyticsService extends Context.Service<
               previous.value.totals
             ),
             topPosts: recentMedia.value
-              .filter((item) => platform !== "LINKEDIN" || byMedia.has(item.id))
+              .filter(
+                (item) =>
+                  (platform !== "LINKEDIN" && !deliveries) ||
+                  byMedia.has(item.id)
+              )
               .map((item) => ({
                 ...item,
                 receipt: byMedia.get(item.id) ?? null,
               })),
-            stale: current.stale || previous.stale || recentMedia.stale,
+            stale,
             cachedAt: [
               current.cachedAt,
               previous.cachedAt,

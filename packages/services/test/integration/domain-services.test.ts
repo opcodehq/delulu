@@ -1060,6 +1060,10 @@ describe("X publishing settings persistence", () => {
         const groupId = makeId(PostGroupId);
         for (const values of [
           {
+            replyRestriction: "subscribers" as const,
+            poll: { options: ["Morning", "Evening"], durationMinutes: 120 },
+          },
+          {
             replyRestriction: "following" as const,
             quoteTweetId: "https://x.com/wiz/status/1234567890123456789",
           },
@@ -1174,6 +1178,7 @@ describe("YouTube metadata", () => {
           privacy: "UNLISTED" as const,
           madeForKids: false,
           containsSyntheticMedia: true,
+          hasPaidProductPlacement: true,
           ageRestriction: true,
         };
         const segment = {

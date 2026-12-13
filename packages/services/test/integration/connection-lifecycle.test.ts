@@ -206,6 +206,50 @@ describe.each(cacheModes)("%s KV", (cacheMode) => {
   });
 });
 
+describe("workspace account pages", () => {
+  it("orders ties across pages and counts only active matches even past the end", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const identity = yield* IdentityService;
+        const connections = yield* ConnectionsService;
+        const sql = yield* SqlClient.SqlClient;
+        const owner = yield* identity.resolve({ sub: crypto.randomUUID() });
+        const workspace = owner.personalWorkspace!.id;
+        const foreign = yield* seed;
+        const prefix = crypto.randomUUID();
+        const attempt = crypto.randomUUID();
+        yield* sql`INSERT INTO connections
+          (id, workspace_id, platform, profile_id, access_token, metadata, disconnected_at)
+          SELECT ${prefix} || n, CASE WHEN n = 104 THEN ${foreign.workspaceId} ELSE ${workspace} END,
+            'INSTAGRAM', ${prefix} || n, 'fixture',
+            CASE WHEN n = 103 THEN '{}'::jsonb ELSE jsonb_build_object('authorizationId', ${attempt}::text) END,
+            CASE WHEN n = 105 THEN now() END
+          FROM generate_series(105, 1, -1) n`;
+        const list = (offset: number, authorizationId?: string) =>
+          connections.list(workspace, 100, offset, authorizationId);
+        const first = yield* list(0, attempt);
+        const last = yield* list(100, attempt);
+        expect(first.total).toBe(102);
+        expect(first.data).toHaveLength(100);
+        expect(last.total).toBe(102);
+        expect(last.data).toHaveLength(2);
+        expect([...first.data, ...last.data].map((item) => item.id)).toEqual(
+          Array.from({ length: 102 }, (_, index) => prefix + (index + 1)).sort()
+        );
+        expect(yield* list(200, attempt)).toMatchObject({
+          data: [],
+          total: 102,
+        });
+        expect(yield* list(0, crypto.randomUUID())).toMatchObject({
+          data: [],
+          total: 0,
+        });
+        expect(yield* list(100)).toMatchObject({ total: 103 });
+      }).pipe(Effect.provide(makeLayer()))
+    );
+  });
+});
+
 describe("connection transfer lifecycle", () => {
   it("rejects stale session keys and old-workspace automations", async () => {
     await Effect.runPromise(
@@ -596,7 +640,8 @@ it("binds encrypted Facebook Page choices to the verified attempt and connects o
         expect(String(request.mock.calls[3]?.[0])).not.toContain("long-token");
         const selectionId = redirect.searchParams.get("selection")!;
         const input = { selectionId, state };
-        const choices = yield* connections.listFacebookPages(input);
+        const { targets: choices } =
+          yield* connections.listFacebookPages(input);
         expect(choices).toEqual([
           {
             id: "54321",
@@ -705,6 +750,53 @@ it("correlates reconnects for a single-step Threads account with the exact CLI a
         expect(
           (yield* connections.list(workspaceId, 10, 0, second)).data
         ).toMatchObject([{ id: before.id, authorizationId: second }]);
+      }).pipe(Effect.provide(makeLayer()))
+    );
+  } finally {
+    request.mockRestore();
+  }
+});
+
+it("refuses another provider's state before calling its adapter", async () => {
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockRejectedValue(new Error("unexpected request"));
+  try {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const user = yield* (yield* IdentityService).resolve({
+          sub: crypto.randomUUID(),
+        });
+        const connections = yield* ConnectionsService;
+        const grant = yield* connections.mint(
+          user.personalWorkspace!.id,
+          "THREADS",
+          { userId: user.user.id, credential: "session", scopes: "full" }
+        );
+        const state = new URL(grant.url).searchParams.get("state")!;
+        const mismatch = yield* connections
+          .handleCallback({
+            platform: "facebook",
+            state,
+            code: "private-code",
+            error: null,
+            errorReason: null,
+          })
+          .pipe(Effect.result);
+        expect(mismatch).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "ConflictError" },
+        });
+        expect(request).not.toHaveBeenCalled();
+        const denied = yield* connections.handleCallback({
+          platform: "threads",
+          state,
+          code: null,
+          error: "access_denied",
+          errorReason: null,
+        });
+        expect(denied.verified.platform).toBe("THREADS");
+        expect(request).not.toHaveBeenCalled();
       }).pipe(Effect.provide(makeLayer()))
     );
   } finally {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,10 +26,13 @@ try {
 		),
 	)[0];
 	for (const name of [
+		"account-pages.js",
+		"examples/delivery-report.mjs",
 		"index.js",
 		"index.d.ts",
 		"operations.d.ts",
 		"transport.js",
+		"upload.js",
 		"openapi.json",
 		"LICENSE",
 	]) {
@@ -85,6 +88,15 @@ assert.equal(calls,1);
 `,
 	);
 	run(process.execPath, [path.join(outside, "smoke.mjs")], outside);
+	const uploadTest = await readFile(
+		path.join(root, "test/upload.test.mjs"),
+		"utf8",
+	);
+	await writeFile(
+		path.join(outside, "upload.test.mjs"),
+		uploadTest.replace('"../index.js"', '"@delulu/sdk"'),
+	);
+	run(process.execPath, ["--test", "upload.test.mjs"], outside);
 	const types = (
 		await readFile(path.join(root, "test/types.mts"), "utf8")
 	).replace('"../index.js"', '"@delulu/sdk"');
@@ -113,6 +125,42 @@ assert.equal(calls,1);
 		],
 		outside,
 	);
+	if (process.argv.includes("--api")) {
+		assert.ok(
+			process.env.DATABASE_URL,
+			"Configure disposable PostgreSQL for --api",
+		);
+		await copyFile(
+			path.join(root, "test/reviewed-post.mjs"),
+			path.join(outside, "reviewed-post.mjs"),
+		);
+		const report = path.join(outside, "results.json");
+		const api = spawnSync(
+			"pnpm",
+			[
+				"--filter",
+				"@delulu/http-api",
+				"test:integration",
+				"e2e.test.ts",
+				"--reporter=default",
+				"--reporter=json",
+				`--outputFile.json=${report}`,
+				"-t",
+				"schedules a reviewed post through the installed JavaScript SDK",
+			],
+			{
+				cwd: path.resolve(root, "../.."),
+				stdio: "inherit",
+				env: { ...process.env, DELULU_TEST_JS_SDK: outside },
+			},
+		);
+		assert.equal(api.status, 0, "Installed SDK approval flow failed");
+		assert.equal(
+			JSON.parse(await readFile(report, "utf8")).numPassedTests,
+			1,
+			"The installed SDK case must run",
+		);
+	}
 	console.log(
 		`Packed SDK installed externally: JavaScript runtime, TypeScript consumers and ${Object.keys(operations).length} operations verified.`,
 	);

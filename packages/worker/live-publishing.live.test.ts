@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { getConnection } from "@delulu/connections";
+import { getConnection, verifyPrivateYouTubeVideo } from "@delulu/connections";
 import {
   JobId,
   MediaId,
@@ -12,10 +12,13 @@ import {
   TokenCipher,
 } from "@delulu/core";
 import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
+import { linkedInContentIssue } from "@delulu/core/publishing/linkedin";
 import {
   SocialPublishInputSchema,
   type SocialPublishInputType,
 } from "@delulu/core/publishing/post";
+import { youtubeContentIssue } from "@delulu/core/publishing/youtube";
+import { makePostgresConnectionStore } from "@delulu/db";
 import { makePostgresTypes } from "@delulu/db/postgres-types";
 import {
   DeploymentConfig,
@@ -50,8 +53,14 @@ const DEFAULT_CASES = [
 ] as const;
 const AVAILABLE_CASES = [
   ...DEFAULT_CASES,
+  "youtube-private",
   "instagram-story",
   "instagram-mixed-carousel",
+  "linkedin-text",
+  "linkedin-mentions",
+  "linkedin-poll",
+  "linkedin-article",
+  "linkedin-reshare",
 ] as const;
 const PDF_URL = /\.pdf(?:$|[?#])/i;
 const PPT_URL = /\.pptx?(?:$|[?#])/i;
@@ -64,6 +73,7 @@ const PublishablePlatform = z.enum([
   "TWITTER",
   "LINKEDIN",
   "TIKTOK",
+  "YOUTUBE",
 ]);
 const LiveCase = z.object({
   name: z.enum(AVAILABLE_CASES),
@@ -112,12 +122,47 @@ const mediaTypes = (entry: LiveCase) =>
     segment.media.map((media) => media.mediaType)
   );
 
-const assertCaseShape = (entry: LiveCase): void => {
+const assertLinkedInFormat = (entry: LiveCase, forPublication: boolean) => {
+  const provider = entry.content.providerSettings;
+  if (provider && provider.type !== "LINKEDIN") {
+    throw new Error("Expected LinkedIn settings");
+  }
+  const settings = provider?.settings;
+  const issue = linkedInContentIssue(
+    settings ?? {},
+    entry.content.content[0]?.media,
+    entry.content.content[0]?.text ?? ""
+  );
+  if (issue) {
+    throw new Error(issue.message);
+  }
+  if (
+    Boolean(settings?.mentions) !== (entry.name === "linkedin-mentions") ||
+    Boolean(settings?.reshareOf) !== (entry.name === "linkedin-reshare") ||
+    Boolean(settings?.poll) !== (entry.name === "linkedin-poll") ||
+    Boolean(settings?.card) !== (entry.name === "linkedin-article")
+  ) {
+    throw new Error("LinkedIn settings do not match the selected format");
+  }
+  if (
+    forPublication &&
+    (settings?.mentions?.some((item) => item.urn === "urn:li:organization:1") ||
+      settings?.reshareOf === "urn:li:share:1" ||
+      settings?.card?.uri === "https://example.test/release")
+  ) {
+    throw new Error("Replace the example LinkedIn source before publishing");
+  }
+};
+
+const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
   const types = mediaTypes(entry);
   const segments = entry.content.content.length;
   const expectedPlatform = entry.name.split("-")[0]?.toUpperCase();
   if (entry.platform !== expectedPlatform) {
     throw new Error(`${entry.name} must use ${expectedPlatform}`);
+  }
+  if (entry.platform === "LINKEDIN") {
+    assertLinkedInFormat(entry, forPublication);
   }
   const exact = (type: "IMAGE" | "VIDEO" | "DOCUMENT", count: number) =>
     types.length === count && types.every((value) => value === type);
@@ -126,6 +171,35 @@ const assertCaseShape = (entry: LiveCase): void => {
 
   const valid = (() => {
     switch (entry.name) {
+      case "youtube-private": {
+        const provider = entry.content.providerSettings;
+        const segment = entry.content.content[0];
+        const video = segment?.media[0];
+        if (
+          forPublication &&
+          [video?.url, video?.thumbnailBucketUrl].some(
+            (url) =>
+              url &&
+              URL.canParse(url) &&
+              new URL(url).hostname.endsWith(".example.test")
+          )
+        ) {
+          throw new Error("Replace the example YouTube media");
+        }
+        return (
+          provider?.type === "YOUTUBE" &&
+          provider.settings.privacy === "PRIVATE" &&
+          !!segment?.title?.trim() &&
+          exact("VIDEO", 1) &&
+          (!video?.thumbnailBucketUrl ||
+            (URL.canParse(video.thumbnailBucketUrl) &&
+              new URL(video.thumbnailBucketUrl).protocol === "https:")) &&
+          !youtubeContentIssue(
+            entry.content.content,
+            provider.settings.ageRestriction
+          )
+        );
+      }
       case "instagram-story": {
         const settings = entry.content.providerSettings;
         return (
@@ -155,6 +229,21 @@ const assertCaseShape = (entry: LiveCase): void => {
         return segments === 1 && exact("IMAGE", 1);
       case "twitter-single-text":
         return segments === 1 && types.length === 0;
+      case "linkedin-article":
+        return (
+          segments === 1 &&
+          (types.length === 0 || exact("IMAGE", 1)) &&
+          !!entry.content.content[0]?.text.trim()
+        );
+      case "linkedin-poll":
+      case "linkedin-reshare":
+      case "linkedin-mentions":
+      case "linkedin-text":
+        return (
+          segments === 1 &&
+          types.length === 0 &&
+          !!entry.content.content[0]?.text.trim()
+        );
       case "twitter-thread":
         return segments >= 2;
       case "linkedin-pdf":
@@ -212,6 +301,9 @@ const preflightMedia = async (manifest: z.infer<typeof LiveManifest>) => {
     for (const segment of entry.content.content) {
       for (const item of segment.media) {
         media.set(item.url as string, item.mediaType);
+        if (entry.platform === "YOUTUBE" && item.thumbnailBucketUrl) {
+          media.set(item.thumbnailBucketUrl, "IMAGE");
+        }
       }
     }
   }
@@ -290,6 +382,42 @@ describe("live publishing case selection", () => {
     }
   });
 
+  it("requires a private YouTube video with a title and optional secure thumbnail", async () => {
+    Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
+    expect(selectedCaseNames()).not.toContain("youtube-private");
+    process.env.DELULU_LIVE_CASES = "youtube-private";
+    expect(selectedCaseNames()).toEqual(["youtube-private"]);
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === "youtube-private");
+    const provider = entry?.content.providerSettings;
+    const segment = entry?.content.content[0];
+    const media = segment?.media[0];
+    if (!(entry && segment && media) || provider?.type !== "YOUTUBE") {
+      throw new Error("Missing YouTube fixture");
+    }
+    const check = () => assertCaseShape(entry, true);
+    expect(check).toThrow("Replace");
+    media.url = "https://owned.test/movie.mp4";
+    expect(check).toThrow("Replace");
+    media.thumbnailBucketUrl = "http://owned.test/cover.jpg";
+    expect(check).toThrow();
+    media.thumbnailBucketUrl = "https://owned.test/cover.jpg";
+    expect(check).not.toThrow();
+    media.thumbnailBucketUrl = undefined;
+    expect(check).not.toThrow();
+    provider.settings.privacy = "PUBLIC";
+    expect(check).toThrow();
+    provider.settings.privacy = "UNLISTED";
+    expect(check).toThrow();
+    provider.settings.privacy = "PRIVATE";
+    media.mediaType = "IMAGE";
+    expect(check).toThrow();
+    media.mediaType = "VIDEO";
+    segment.title = " ";
+    expect(check).toThrow();
+  });
   it("keeps Stories and mixed carousels opt-in", () => {
     Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
     expect(selectedCaseNames()).toEqual(DEFAULT_CASES);
@@ -298,6 +426,67 @@ describe("live publishing case selection", () => {
   it("selects Stories without adding a feed post", () => {
     process.env.DELULU_LIVE_CASES = "instagram-story";
     expect(selectedCaseNames()).toEqual(["instagram-story"]);
+  });
+  it("keeps LinkedIn text opt-in and rejects blank or media submissions", async () => {
+    Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
+    expect(selectedCaseNames()).not.toContain("linkedin-text");
+    process.env.DELULU_LIVE_CASES = "linkedin-text";
+    expect(selectedCaseNames()).toEqual(["linkedin-text"]);
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === "linkedin-text")!;
+    const segment = entry.content.content[0]!;
+    expect(segment.text).toContain("#Release");
+    segment.text = "  ";
+    expect(() => assertCaseShape(entry)).toThrow("required media shape");
+    const image = cases.find((item) => item.name === "linkedin-image")!;
+    expect(() => assertCaseShape({ ...image, name: "linkedin-text" })).toThrow(
+      "required media shape"
+    );
+  });
+  it.each([
+    "linkedin-article",
+    "linkedin-poll",
+    "linkedin-reshare",
+  ] as const)("requires explicit selection and matching settings for %s", async (name) => {
+    Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
+    expect(selectedCaseNames()).not.toContain(name);
+    process.env.DELULU_LIVE_CASES = name;
+    expect(selectedCaseNames()).toEqual([name]);
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === name)!;
+    const text = cases.find((item) => item.name === "linkedin-text")!;
+    expect(() => assertCaseShape({ ...entry, name: "linkedin-text" })).toThrow(
+      "selected format"
+    );
+    expect(() => assertCaseShape({ ...text, name })).toThrow("selected format");
+    if (name !== "linkedin-poll") {
+      expect(() => assertCaseShape(entry, true)).toThrow("Replace the example");
+    }
+    const image = cases.find((item) => item.name === "linkedin-image")!;
+    entry.content.content[0]!.media = image.content.content[0]!.media;
+    if (name === "linkedin-article") {
+      expect(() => assertCaseShape(entry)).not.toThrow();
+    } else {
+      expect(() => assertCaseShape(entry)).toThrow("attachments");
+    }
+  });
+  it("requires explicit selection and a verified replacement for the sample mention", async () => {
+    Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
+    expect(selectedCaseNames()).not.toContain("linkedin-mentions");
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === "linkedin-mentions")!;
+    expect(() => assertCaseShape({ ...entry, name: "linkedin-text" })).toThrow(
+      "selected format"
+    );
+    expect(() => assertCaseShape(entry, true)).toThrow("Replace the example");
+    entry.content.content[0]!.text = "Changed";
+    expect(() => assertCaseShape(entry)).toThrow("no longer matches");
   });
   it("deduplicates an explicit subset without adding unselected platforms", () => {
     process.env.DELULU_LIVE_CASES = "linkedin-pdf,tiktok-video,linkedin-pdf";
@@ -342,9 +531,8 @@ liveDescribe("explicit production-account publishing matrix", () => {
     const names = cases.map((entry) => entry.name).sort();
     expect(names).toEqual([...selected].sort());
     for (const entry of cases) {
-      assertCaseShape(entry);
+      assertCaseShape(entry, true);
     }
-    await preflightMedia({ cases });
 
     const Pg = PgClient.layer({
       types: makePostgresTypes(),
@@ -430,6 +618,7 @@ liveDescribe("explicit production-account publishing matrix", () => {
         const allowed = new Map(connections.map((row) => [row.id, row]));
 
         // Finish authorization and format preflight before creating any records.
+        const uploads: LiveCase[] = [];
         for (const entry of cases) {
           const connection = allowed.get(entry.connectionId);
           if (!connection || connection.platform !== entry.platform) {
@@ -437,11 +626,35 @@ liveDescribe("explicit production-account publishing matrix", () => {
               `${entry.name} must reference an explicit matching connection in the user's personal workspace`
             );
           }
-        }
 
+          if (entry.platform === "YOUTUBE") {
+            const prior = yield* sql<{
+              connection: string;
+              privacy: string;
+            }>`SELECT t.connection_id AS connection, t.settings #>> '{values,privacy}' AS privacy
+                FROM posts p JOIN post_targets t ON t.post_id = p.id
+                WHERE p.external_submission_id = ${"live:" + runId + ":" + entry.name}
+                  AND p.workspace_id = ${connection.workspaceId}`;
+            if (prior.length) {
+              if (
+                prior.length !== 1 ||
+                prior[0]?.connection !== entry.connectionId ||
+                prior[0].privacy !== "PRIVATE"
+              ) {
+                throw new Error(
+                  "Run does not identify the selected private YouTube target"
+                );
+              }
+              continue;
+            }
+          }
+          uploads.push(entry);
+        }
+        yield* Effect.tryPromise(() => preflightMedia({ cases: uploads }));
         const work = yield* sql.withTransaction(
           Effect.gen(function* () {
             const seeded: Array<{
+              alreadyPublished?: boolean;
               name: string;
               jobId: string;
               targetId: string;
@@ -457,12 +670,13 @@ liveDescribe("explicit production-account publishing matrix", () => {
                 jobId: string;
                 targetId: string;
                 targetStatus: string;
+                privacy: string | null;
                 workspaceId: string;
                 platformPostId: string | null;
                 platformPostUrl: string | null;
               }>`
                 SELECT t.id AS "jobId", t.id AS "targetId", p.workspace_id AS "workspaceId",
-                       t.status AS "targetStatus",
+                       t.status AS "targetStatus", t.settings #>> '{values,privacy}' AS privacy,
                        t.platform_post_id AS "platformPostId",
                        t.platform_post_url AS "platformPostUrl"
                 FROM posts p
@@ -471,6 +685,12 @@ liveDescribe("explicit production-account publishing matrix", () => {
                   AND p.workspace_id = ${connection.workspaceId}
                   AND t.connection_id = ${entry.connectionId}`;
               if (existing[0]) {
+                if (
+                  entry.platform === "YOUTUBE" &&
+                  existing[0].privacy !== "PRIVATE"
+                ) {
+                  throw new Error("Expected a private YouTube target");
+                }
                 if (existing[0].targetStatus === "published") {
                   if (
                     !(
@@ -482,6 +702,13 @@ liveDescribe("explicit production-account publishing matrix", () => {
                     throw new Error(
                       `${entry.name} has an incomplete persisted result in run ${runId}`
                     );
+                  }
+                  if (entry.platform === "YOUTUBE") {
+                    seeded.push({
+                      name: entry.name,
+                      ...existing[0],
+                      alreadyPublished: true,
+                    });
                   }
                   continue;
                 }
@@ -522,6 +749,8 @@ liveDescribe("explicit production-account publishing matrix", () => {
                 }
                 segments.push({
                   text: segment.text,
+                  title: segment.title,
+                  tags: segment.tags,
                   media: mediaReferences,
                   delayMinutes: 0,
                 });
@@ -561,21 +790,23 @@ liveDescribe("explicit production-account publishing matrix", () => {
         );
 
         for (const item of work) {
-          yield* Effect.tryPromise(() =>
-            publishTarget(
-              {
-                id: item.jobId,
-                workspaceId: item.workspaceId,
-                payload: {
-                  _tag: "PublishTarget",
-                  targetId: item.targetId as PostTargetId,
+          if (!item.alreadyPublished) {
+            yield* Effect.tryPromise(() =>
+              publishTarget(
+                {
+                  id: item.jobId,
+                  workspaceId: item.workspaceId,
+                  payload: {
+                    _tag: "PublishTarget",
+                    targetId: item.targetId as PostTargetId,
+                  },
+                  runAt: Date.now(),
+                  maxAttempts: 1,
                 },
-                runAt: Date.now(),
-                maxAttempts: 1,
-              },
-              PublishLayer
-            )
-          );
+                PublishLayer
+              )
+            );
+          }
           const result = yield* sql<{
             status: string;
             platformPostId: string | null;
@@ -594,6 +825,36 @@ liveDescribe("explicit production-account publishing matrix", () => {
           const entry = cases.find((value) => value.name === item.name);
           if (!entry) {
             throw new Error(`Missing manifest case ${item.name}`);
+          }
+          if (entry.platform === "YOUTUBE") {
+            const profile = yield* makePostgresConnectionStore.pipe(
+              Effect.flatMap((store) =>
+                store.getSocialProviderWithDecryptedTokens(entry.connectionId)
+              ),
+              Effect.provide(PublishLayer)
+            );
+            const refresh = getConnection("YOUTUBE").auth.refreshToken;
+            const videoId = target.platformPostId;
+            const channelId = profile?.profileId;
+            if (
+              !(videoId && channelId && refresh && profile?.refreshToken) ||
+              profile._id !== entry.connectionId ||
+              profile.socialType !== "YOUTUBE"
+            ) {
+              throw new Error("Missing YouTube channel or receipt");
+            }
+            const token = yield* refresh({
+              socialProviderId: entry.connectionId,
+              refreshToken: profile.refreshToken,
+            });
+            yield* Effect.tryPromise(() =>
+              verifyPrivateYouTubeVideo(
+                token.accessToken,
+                channelId,
+                videoId,
+                entry.content
+              )
+            );
           }
           if (requiresPublicUrl(entry)) {
             expect(target.platformPostUrl, item.name).toMatch(HTTPS_URL);
