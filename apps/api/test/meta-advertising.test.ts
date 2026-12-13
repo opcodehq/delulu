@@ -16,6 +16,7 @@ import {
   advertisingBase,
   advertisingCalls,
   cleanupEvidence,
+  signal,
   subjects,
 } from "./advertising-fixture";
 
@@ -653,19 +654,7 @@ it("claims a paused revision once, verifies readback and recovers after a lost a
   expect(send).toHaveBeenCalledTimes(noWrites);
   queue(both, viewer);
   expect((await call(submit, createDraft)).status).toBe(403);
-  const readback = {
-    id: "888",
-    account_id: "42",
-    name: draft.name,
-    objective: draft.objective,
-    lifetime_budget: draft.lifetimeBudgetMinor,
-    buying_type: "AUCTION",
-    bid_strategy: "LOWEST_COST_WITHOUT_CAP",
-    status: "PAUSED",
-    effective_status: "PAUSED",
-    special_ad_categories: draft.categories,
-    special_ad_category_country: draft.categoryCountries,
-  };
+  const readback = pausedReadback(draft);
   queue(both, writable, { id: readback.id }, both, writable, {
     ...readback,
     account_id: "900",
@@ -812,4 +801,165 @@ it("claims a paused revision once, verifies readback and recovers after a lost a
       })
     ).status
   ).toBe(200);
+});
+
+function pausedReadback(
+  draft: Awaited<ReturnType<typeof managedAccount>>["draft"]
+) {
+  return {
+    id: "888",
+    account_id: "42",
+    name: draft.name,
+    objective: draft.objective,
+    lifetime_budget: draft.lifetimeBudgetMinor,
+    buying_type: "AUCTION",
+    bid_strategy: "LOWEST_COST_WITHOUT_CAP",
+    status: "PAUSED",
+    effective_status: "PAUSED",
+    special_ad_categories: draft.categories,
+    special_ad_category_country: draft.categoryCountries,
+  };
+}
+
+it("binds temporary budget decisions to a freshly checked paused campaign without changing delivery", async () => {
+  const { send, queue, both, writable, viewer, draft, preview } =
+    await managedAccount();
+  queue(both, writable, { success: true });
+  const { revision } = (await (await call(preview, draft)).json()) as {
+    revision: string;
+  };
+  const { accountId, grantId, currency, lifetimeBudgetMinor } = draft;
+  const key = { revision, accountId, grantId };
+  const readback = { ...pausedReadback(draft), id: "889" };
+  const review = "campaigns/budget/review";
+  const approve = "campaigns/budget/approve";
+  const revoke = "campaigns/budget/revoke";
+  const terms = {
+    ...key,
+    currency,
+    lifetimeBudgetMinor,
+    campaignId: readback.id,
+    approvalId: crypto.randomUUID(),
+  };
+  const request = { ...terms, action: "APPROVE_BUDGET" };
+  const undo = {
+    ...key,
+    approvalId: terms.approvalId,
+    action: "REVOKE_BUDGET",
+  };
+  expect((await call(review, key)).status).toBe(409);
+  queue(both, writable, { id: readback.id }, both, writable, readback);
+  expect(
+    (
+      await call("campaigns/create-paused", {
+        ...key,
+        action: "CREATE_PAUSED",
+        draft,
+      })
+    ).status
+  ).toBe(200);
+  const before = send.mock.calls.length;
+  expect(await (await call(review, key)).json()).toMatchObject({
+    campaignId: readback.id,
+    draft: { lifetimeBudgetMinor },
+    latest: null,
+  });
+  expect((await call(approve, request, "stranger")).status).toBe(403);
+  expect((await call(approve, { ...request, action: "ACTIVATE" })).status).toBe(
+    400
+  );
+  for (const patch of [
+    { campaignId: "999" },
+    { currency: "EUR" },
+    { lifetimeBudgetMinor: "9007199254740992" },
+  ]) {
+    expect((await call(approve, { ...request, ...patch })).status).toBe(409);
+  }
+  expect(send).toHaveBeenCalledTimes(before);
+  queue(both, viewer);
+  expect((await call(approve, request)).status).toBe(403);
+  for (const patch of [
+    { effective_status: "ACTIVE" },
+    { lifetime_budget: "1" },
+  ]) {
+    queue(both, writable, { ...readback, ...patch });
+    expect((await call(approve, request)).status).toBe(409);
+  }
+  queue(both, writable, readback);
+  const approved = await (await call(approve, request)).json();
+  expect(approved).toMatchObject({
+    ...terms,
+    status: "approved",
+    approvedBy: expect.any(String),
+    expiresAt: expect.any(String),
+  });
+  const after = send.mock.calls.length;
+  expect(await (await call(approve, request)).json()).toEqual(approved);
+  expect(
+    (await call(approve, { ...request, approvalId: crypto.randomUUID() }))
+      .status
+  ).toBe(409);
+  expect((await call(revoke, undo, "stranger")).status).toBe(403);
+  const revoked = await (await call(revoke, undo)).json();
+  expect(revoked).toMatchObject({
+    ...terms,
+    status: "revoked",
+    revokedBy: expect.any(String),
+  });
+  expect(await (await call(revoke, undo)).json()).toEqual(revoked);
+  expect(await (await call(approve, request)).json()).toEqual(revoked);
+  expect(send).toHaveBeenCalledTimes(after);
+  queue(both, writable, readback);
+  const next = { ...request, approvalId: crypto.randomUUID() };
+  expect((await call(approve, next)).status).toBe(200);
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE meta_ad_budget_approvals SET approved_at=approved_at-interval '16 minutes',expires_at=expires_at-interval '16 minutes' WHERE workspace_id=${workspaceId} AND approval_id=${next.approvalId}`;
+    }).pipe(Effect.provide(pg))
+  );
+  expect(await (await call(approve, next)).json()).toMatchObject({
+    status: "expired",
+  });
+  expect(await (await call(review, key)).json()).toMatchObject({
+    latest: { status: "expired" },
+  });
+  // Both callers finish their provider checks before either can record a decision.
+  const gate = signal();
+  let checks = 0;
+  send.mockImplementation(async (url) => {
+    switch (new URL(String(url)).pathname) {
+      case "/v25.0/debug_token":
+        return Response.json(both);
+      case "/v25.0/act_42":
+        return Response.json(writable);
+      case "/v25.0/889":
+        if (++checks === 2) {
+          gate.resolve();
+        }
+        await gate.promise;
+        return Response.json(readback);
+      default:
+        throw new Error("Unexpected budget read");
+    }
+  });
+  const race = await Promise.all(
+    [crypto.randomUUID(), crypto.randomUUID()].map((approvalId) =>
+      call(approve, { ...request, approvalId })
+    )
+  );
+  expect(race.map((response) => response.status).sort()).toEqual([200, 409]);
+  const winner = await race.find((response) => response.ok)!.json();
+  expect(await (await call(review, key)).json()).toMatchObject({
+    latest: winner,
+  });
+  expect(await (await call(revoke, undo)).json()).toEqual(revoked);
+  expect(await (await call(review, key)).json()).toMatchObject({
+    latest: winner,
+  });
+  for (const [, init] of send.mock.calls.slice(before)) {
+    expect(init?.method ?? "GET").toBe("GET");
+  }
+  expect((await call("disconnect", { accountId, grantId })).status).toBe(200);
+  expect((await call(review, key)).status).toBe(403);
 });

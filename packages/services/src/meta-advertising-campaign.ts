@@ -96,14 +96,18 @@ export const previewMetaCampaign = Effect.fnUntraced(function* (
 
 const effectivePhase = (sql: SqlClient.SqlClient) =>
   sql`CASE WHEN phase='creating' AND requested_at<=clock_timestamp()-interval '60 seconds' THEN 'uncertain' ELSE phase END AS phase`;
-const load = Effect.fnUntraced(function* (input: AdvertisingSession, key: Key) {
+const load = Effect.fnUntraced(function* (
+  input: AdvertisingSession,
+  key: Key,
+  lock = false
+) {
   const session = yield* openMetaGrant(input, key, "manage");
   const sql = yield* SqlClient.SqlClient;
   const [record] = yield* sql<RecordRow>`SELECT draft,campaign_id,confirmed_at,
     previewed_by=${input.auth.userId} AND validated_at>clock_timestamp()-interval '15 minutes' AS fresh,
     ${effectivePhase(sql)}
     FROM meta_ad_campaigns WHERE workspace_id=${input.workspaceId} AND account_id=${key.accountId}
-    AND grant_id=${key.grantId} AND revision=${key.revision}`;
+    AND grant_id=${key.grantId} AND revision=${key.revision} ${lock ? sql`FOR UPDATE` : sql``}`;
   if (!record) {
     return yield* metaError("denied");
   }
@@ -136,16 +140,12 @@ export const metaCampaignStatus = Effect.fnUntraced(function* (
   return state(key, (yield* load(input, key)).record);
 });
 
-// The only recovery operation is a read of the ID received at creation.
-// Never treat a matching campaign name as proof of ownership.
-export const reconcileMetaCampaign = Effect.fnUntraced(function* (
+const savedPlan = Effect.fnUntraced(function* (
   input: AdvertisingSession,
-  key: Key
+  key: Key,
+  grant: { revisionId: string; currency: string; timeZone: string },
+  record: RecordRow
 ) {
-  const { grant, reader, verify, recheck, record } = yield* load(input, key);
-  if (record.phase !== "uncertain" || !record.campaignId) {
-    return state(key, record);
-  }
   const { draft, revision } = yield* plan(
     input.workspaceId,
     grant,
@@ -158,6 +158,44 @@ export const reconcileMetaCampaign = Effect.fnUntraced(function* (
   ) {
     return yield* metaError("conflict");
   }
+  return { draft, revision };
+});
+
+export const pausedMetaCampaign = Effect.fnUntraced(function* (
+  input: AdvertisingSession,
+  key: Key,
+  lock: boolean
+) {
+  const { record, grant, verify, reader, recheck } = yield* load(
+    input,
+    key,
+    lock
+  );
+  if (record.phase !== "paused" || !record.campaignId) {
+    return yield* metaError("conflict");
+  }
+  const { draft } = yield* savedPlan(input, key, grant, record);
+  return {
+    draft,
+    timeZone: grant.timeZone,
+    campaignId: record.campaignId,
+    reader,
+    verify,
+    recheck,
+  };
+});
+
+// The only recovery operation is a read of the ID received at creation.
+// Never treat a matching campaign name as proof of ownership.
+export const reconcileMetaCampaign = Effect.fnUntraced(function* (
+  input: AdvertisingSession,
+  key: Key
+) {
+  const { grant, reader, verify, recheck, record } = yield* load(input, key);
+  if (record.phase !== "uncertain" || !record.campaignId) {
+    return state(key, record);
+  }
+  const { draft, revision } = yield* savedPlan(input, key, grant, record);
   yield* verify();
   const confirmed = yield* reader
     .confirmPausedCampaign(draft, record.campaignId)

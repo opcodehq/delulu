@@ -22,6 +22,7 @@ import {
   advertisingBase,
   advertisingCalls,
   cleanupEvidence,
+  signal,
   subjects,
 } from "./advertising-fixture";
 
@@ -101,13 +102,6 @@ const tokens = {
   expires_in: 3600,
   scope: "https://www.googleapis.com/auth/adwords",
 };
-function signal() {
-  let resolve!: () => void;
-  const promise = new Promise<void>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
 function replies(...pages: unknown[]) {
   const send = vi
     .spyOn(globalThis, "fetch")

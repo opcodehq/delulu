@@ -142,6 +142,37 @@ export const MetaCampaignState = Schema.Union([
     confirmedAt: Schema.NonEmptyString,
   }),
 ]);
+const budgetKey = { ...MetaCampaignKey.fields, approvalId: MetaAttemptId };
+const budgetTerms = {
+  ...budgetKey,
+  campaignId: Schema.String.check(Schema.isPattern(/^[1-9][0-9]{0,24}$/)),
+  currency: MetaCampaignDraft.fields.currency,
+  lifetimeBudgetMinor: MetaCampaignDraft.fields.lifetimeBudgetMinor,
+};
+export const ApproveMetaBudget = Schema.Struct({
+  ...budgetTerms,
+  action: Schema.Literal("APPROVE_BUDGET"),
+});
+export const RevokeMetaBudget = Schema.Struct({
+  ...budgetKey,
+  action: Schema.Literal("REVOKE_BUDGET"),
+});
+export const MetaBudgetDecision = Schema.Struct({
+  ...budgetTerms,
+  status: Schema.Literals(["approved", "revoked", "expired"]),
+  approvedAt: Schema.NonEmptyString,
+  approvedBy: Schema.NonEmptyString,
+  expiresAt: Schema.NonEmptyString,
+  revokedAt: Schema.NullOr(Schema.NonEmptyString),
+  revokedBy: Schema.NullOr(Schema.NonEmptyString),
+});
+export const MetaBudgetReview = Schema.Struct({
+  ...MetaCampaignKey.fields,
+  campaignId: budgetTerms.campaignId,
+  draft: MetaCampaignDraft,
+  timeZone: Schema.NonEmptyString,
+  latest: Schema.NullOr(MetaBudgetDecision),
+});
 export const MetaHistoryRequest = Schema.Struct({
   ...MetaDisconnect.fields,
   after: Schema.optional(MetaCampaignKey.fields.revision),
@@ -231,6 +262,21 @@ export const MetaCompletion = Schema.Struct({
 // The browser forwards the callback once. Codes and proofs never enter API URLs.
 export const MetaAdsGroup = HttpApiGroup.make("metaAds")
   .add(
+    HttpApiEndpoint.post("reviewMetaBudget", "/campaigns/budget/review", {
+      ...common,
+      payload: MetaCampaignKey,
+      success: MetaBudgetReview,
+    }),
+    HttpApiEndpoint.post("approveMetaBudget", "/campaigns/budget/approve", {
+      ...common,
+      payload: ApproveMetaBudget,
+      success: MetaBudgetDecision,
+    }),
+    HttpApiEndpoint.post("revokeMetaBudget", "/campaigns/budget/revoke", {
+      ...common,
+      payload: RevokeMetaBudget,
+      success: MetaBudgetDecision,
+    }),
     HttpApiEndpoint.post("metaCampaignHistory", "/campaigns/history", {
       ...common,
       payload: MetaHistoryRequest,

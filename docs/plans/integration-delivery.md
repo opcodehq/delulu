@@ -449,3 +449,11 @@ All three interruption fixtures reproduced failed deliveries before the change. 
 The worker saves confirmed feed and Story IDs before optional permalink discovery. A confirmed Reel requires the requested video ID in the status response. A Page-qualified Story ID from another Page cannot confirm delivery, including during a read-only status check. Final receipts must match the selected post, connection, Page and public destination. Mixed final and polling state fails closed. A recovered feed or Story can have an empty link if the worker stopped before saving its enriched result.
 
 The three interruption cases reproduced false failures after provider acceptance. The corrected runs restored each ID with one completion and no repeated create. Local checks passed 434 provider tests, five worker unit tests with one skip, 80 worker integrations, 108 API integrations, both type checks and the Workers boundary check. Live Page, Story and Reel checks still require an authorized test account.
+
+### Meta lifetime budget decisions · private API verification
+
+The [budget service](../../packages/services/src/meta-advertising-budget.ts) records an owner or admin's review of a paused campaign. Under `campaigns/budget`, `review` reads the saved draft and latest decision. A new `approve` request checks the management grant, account permissions and paused campaign at Meta again. It binds the campaign ID, account, grant, revision, currency and exact lifetime amount in minor units. The decision lasts 15 minutes. Replaying an approval ID preserves its original deadline and any revocation. Use `revoke` with that ID to withdraw it.
+
+The private endpoints and proposed table remain outside the deployed API and migration journal. Budget approval grants no permission to activate delivery. Dashboard controls, ad set and creative review, and live provider verification remain open.
+
+With simulated Meta and disposable PostgreSQL, simultaneous requests produced one approval and one conflict. The suite also covered a changed lifetime budget, active delivery, lost access, revocation, stale retries and expiry. All 109 API and 260 service integration tests passed. The service, client and API unit suites passed 517 tests in separate runs. Local evidence is in `.context/meta-budget-*.log`.

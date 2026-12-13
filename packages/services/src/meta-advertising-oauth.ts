@@ -362,6 +362,11 @@ export {
   retireMetaCredentials,
 } from "./meta-advertising-attempt-store";
 export {
+  approveMetaBudget,
+  reviewMetaBudget,
+  revokeMetaBudget,
+} from "./meta-advertising-budget";
+export {
   createPausedMetaCampaign,
   metaCampaignHistory,
   metaCampaignStatus,
