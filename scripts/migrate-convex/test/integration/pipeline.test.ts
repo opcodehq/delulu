@@ -20,6 +20,7 @@ import {
   legacyTables,
   linkedInSnapshot,
   tikTokSnapshot,
+  youtubeSnapshot,
 } from "../fixtures/legacy-data";
 
 const SECRET = "integration-secret";
@@ -171,6 +172,20 @@ describe("migrate-convex integration", () => {
       await expect(
         run(runMigration({ snapshotPath: missing, outputDir: outDir }))
       ).rejects.toThrow("TikTok");
+      expect(await readPending()).toEqual(pending);
+      const unsafe = join(outDir, "bad-youtube.zip");
+      writeFileSync(
+        unsafe,
+        buildSnapshotZip(
+          await withEncryptedTokens(
+            youtubeSnapshot({ privacy: "PRIVATE" }),
+            SECRET
+          )
+        )
+      );
+      await expect(
+        run(runMigration({ snapshotPath: unsafe, outputDir: outDir }))
+      ).rejects.toThrow("YouTube");
       expect(await readPending()).toEqual(pending);
       await expect(importAudience("UNKNOWN")).rejects.toThrow("LinkedIn");
       expect(await readPending()).toEqual(pending);

@@ -41,6 +41,8 @@ const settingsDecode = (candidate: unknown): boolean => {
 };
 
 interface Segment {
+  readonly title?: string;
+  readonly tags?: readonly string[];
   readonly text: string;
   readonly media: { readonly id: string; readonly altText?: string }[];
 }
@@ -56,7 +58,8 @@ const buildSegments = (
   items: readonly LegacyContent[],
   published: boolean,
   workspaceId: string,
-  resolver: MediaResolver
+  resolver: MediaResolver,
+  preserveMetadata: boolean
 ): Segment[] => {
   if (items.length === 0) {
     ctx.counters.bump(COUNTER.postsEmptyContent);
@@ -64,6 +67,12 @@ const buildSegments = (
   }
   const ordered = [...items].sort((a, b) => a.order - b.order);
   return ordered.map((item) => {
+    const media = item.media.map((embedded) =>
+      resolver.resolve(embedded, workspaceId)
+    );
+    if (preserveMetadata) {
+      return { text: item.text, title: item.title, tags: item.tags, media };
+    }
     let text = item.text;
     if (item.title !== undefined && item.title !== "") {
       if (published) {
@@ -76,9 +85,6 @@ const buildSegments = (
     if (item.tags !== undefined && item.tags.length > 0) {
       ctx.counters.bump(COUNTER.postsTagsDropped);
     }
-    const media = item.media.map((embedded) =>
-      resolver.resolve(embedded, workspaceId)
-    );
     return { text, media };
   });
 };
@@ -93,6 +99,13 @@ const platformSettingsValue = (
   const entry = post.providerSettings?.find(
     (s) => s.socialProviderId === providerLegacyId
   );
+  if (
+    platform === "YOUTUBE" &&
+    entry &&
+    entry.type.toUpperCase() !== "YOUTUBE"
+  ) {
+    throw new TransformFatal("Mismatched YouTube provider settings");
+  }
   if (platform.toUpperCase() === "TIKTOK") {
     if (entry !== undefined) {
       if (entry.type.toUpperCase() !== "TIKTOK") {
@@ -116,6 +129,14 @@ const platformSettingsValue = (
     }
   }
   // Never turn an undecodable audience into a public scheduled post.
+  if (platform === "YOUTUBE" && entry !== undefined) {
+    throw new TransformFatal(
+      "Cannot safely import YouTube settings for " +
+        providerLegacyId +
+        " on post " +
+        post._id
+    );
+  }
   if (platform.toUpperCase() === "LINKEDIN" && entry !== undefined) {
     throw new TransformFatal(
       "posts/" +
@@ -261,24 +282,47 @@ export const transformPosts = (
     }
 
     // --- Content graph ---
+    const isYouTube = (id: string) =>
+      ctx.connectionPlatform.get(id) === "YOUTUBE";
+    const hasMetadata = (items: readonly LegacyContent[]) =>
+      items.some((item) => item.title || item.tags?.length);
+    const defaultMetadata =
+      post.socialProviderIds.length > 0 &&
+      post.socialProviderIds.every(isYouTube) &&
+      hasMetadata(post.content);
     const defaultGroupId = makeId(PostGroupId);
     const defaultSegments = buildSegments(
       ctx,
       post.content,
       published,
       workspaceId,
-      resolver
+      resolver,
+      defaultMetadata
     );
     const groups: Group[] = [
       { id: defaultGroupId, isDefault: true, segments: defaultSegments },
     ];
-    const defaultKey = canonicalKey(post.content);
+    const defaultKey = canonicalKey([defaultMetadata, post.content]);
 
-    // provider legacy id → group id the provider's target points at.
+    // A shared legacy caption with a title needs a distinct YouTube segment.
+    // Keep the historical caption conversion for other destinations.
+    const alternatives = [...(post.alternativeContent ?? [])];
+    if (!defaultMetadata && hasMetadata(post.content)) {
+      const customized = new Set(
+        alternatives.map((item) => item.socialProviderId)
+      );
+      for (const socialProviderId of post.socialProviderIds) {
+        if (isYouTube(socialProviderId) && !customized.has(socialProviderId)) {
+          alternatives.push({ socialProviderId, content: post.content });
+        }
+      }
+    }
     const providerGroup = new Map<string, string>();
     const altKeyToGroup = new Map<string, string>();
-    for (const alt of post.alternativeContent ?? []) {
-      const key = canonicalKey(alt.content);
+    for (const alt of alternatives) {
+      const preserveMetadata =
+        isYouTube(alt.socialProviderId) && hasMetadata(alt.content);
+      const key = canonicalKey([preserveMetadata, alt.content]);
       if (key === defaultKey) {
         ctx.counters.bump(COUNTER.altContentCollapsed);
         providerGroup.set(alt.socialProviderId, defaultGroupId);
@@ -299,7 +343,8 @@ export const transformPosts = (
           alt.content,
           published,
           workspaceId,
-          resolver
+          resolver,
+          preserveMetadata
         ),
       });
       altKeyToGroup.set(key, groupId);

@@ -2590,7 +2590,6 @@ it("recovers a lost YouTube upload response with one channel, category and video
     .mockRejectedValueOnce(new Error("lost final response"))
     .mockResolvedValueOnce(token())
     .mockResolvedValueOnce(channel())
-    .mockResolvedValueOnce(media("v"))
     .mockResolvedValueOnce(
       Response.json({ id: "confirmed", snippet: { channelId } })
     )
@@ -2614,7 +2613,7 @@ it("recovers a lost YouTube upload response with one channel, category and video
       platformPostId: "confirmed",
     });
     const calls = requests.mock.calls;
-    expect(calls).toHaveLength(13);
+    expect(calls).toHaveLength(12);
     expect(new URL(String(calls[2]?.[0])).searchParams.get("regionCode")).toBe(
       "US"
     );
@@ -2628,7 +2627,10 @@ it("recovers a lost YouTube upload response with one channel, category and video
       },
     });
     expect(calls[7]?.[0]).toBe(session);
-    expect(calls[11]?.[0]).toBe(session);
+    expect(calls[10]?.[0]).toBe(session);
+    expect(new Headers(calls[10]?.[1]?.headers).get("content-range")).toBe(
+      "bytes */5"
+    );
   } finally {
     requests.mockRestore();
   }

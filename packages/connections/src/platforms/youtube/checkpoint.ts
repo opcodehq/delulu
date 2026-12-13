@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_FILE_SIZE } from "./constants";
 
 const videoIdPattern = /^[a-zA-Z0-9_-]+$/;
 export const validVideoId = (id: unknown): id is string =>
@@ -33,6 +34,16 @@ export function canResumeYouTube(
   state: Record<string, unknown>,
   expected?: YouTubeBinding
 ) {
+  if (
+    "youtubeUploadSize" in state &&
+    (!("youtubeBinding" in state && "youtubeUploadUrl" in state) ||
+      typeof state.youtubeUploadSize !== "number" ||
+      !Number.isSafeInteger(state.youtubeUploadSize) ||
+      state.youtubeUploadSize <= 0 ||
+      state.youtubeUploadSize > MAX_FILE_SIZE)
+  ) {
+    return false;
+  }
   // Existing uploads predate the binding. They still require a live channel
   // check before any upload or thumbnail request.
   if ("youtubeBinding" in state) {

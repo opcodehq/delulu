@@ -3,7 +3,7 @@ import { PROVIDER } from "./constants";
 
 export async function youtubeData(
   accessToken: string,
-  path: "channels" | "videoCategories",
+  path: "channels" | "videoCategories" | "videos",
   params: Record<string, string>
 ): Promise<unknown> {
   const url = new URL("https://www.googleapis.com/youtube/v3/" + path);

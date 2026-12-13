@@ -12,6 +12,7 @@ import {
   linkedInSnapshot,
   T,
   tikTokSnapshot,
+  youtubeSnapshot,
 } from "../fixtures/legacy-data";
 
 const PUBLISH_JOB_KEY = /^publish-target:post_target_/;
@@ -346,5 +347,64 @@ describe("TikTok import consent", () => {
       platform: "TIKTOK",
       values: settings,
     });
+  });
+});
+
+describe("YouTube migration", () => {
+  const settings = {
+    privacy: "PRIVATE",
+    madeForKids: true,
+    hasPaidProductPlacement: false,
+    containsSyntheticMedia: true,
+    category: { id: "27", regionCode: "US" },
+  };
+  const migrate = async (tables: typeof legacyTables) =>
+    runTransform(
+      await parseSnapshotBuffer(Buffer.from(buildSnapshotZip(tables)))
+    );
+  it.each([
+    "single",
+    "mixed",
+    "custom",
+  ] as const)("preserves %s title, tags and disclosures without changing other captions", async (mode) => {
+    const result = await migrate(youtubeSnapshot(settings, mode));
+    const post = postByLegacy(result, "post_alice_scheduled")!;
+    const targets = result.ctx.load.postTargets.filter(
+      (row) => row.postId === post.id
+    );
+    const groups = JSON.parse(post.content).groups as {
+      id: string;
+      isDefault: boolean;
+      segments: unknown[];
+    }[];
+    const youtube = targets.find(
+      (row) => JSON.parse(row.settings).platform === "YOUTUBE"
+    )!;
+    expect(JSON.parse(youtube.settings).values).toEqual(settings);
+    expect(groups.find((g) => g.id === youtube.groupId)).toMatchObject({
+      isDefault: mode === "single",
+      segments: [
+        {
+          title: mode === "custom" ? "Custom film" : "My film",
+          tags: ["film", "ocean waves"],
+          text: "Description",
+        },
+      ],
+    });
+    if (mode !== "single") {
+      const ig = targets.find(
+        (row) => JSON.parse(row.settings).platform === "INSTAGRAM"
+      )!;
+      expect(groups.find((g) => g.id === ig.groupId)?.segments).toEqual([
+        { text: "My film\n\nDescription", media: [] },
+      ]);
+    }
+  });
+  it.each([
+    { ...settings, privacy: "BAD" },
+    { ...settings, category: { id: "oops", regionCode: "US" } },
+    { privacy: "UNLISTED" },
+  ])("never replaces invalid per-channel choices with public defaults (%#)", async (values) => {
+    await expect(migrate(youtubeSnapshot(values))).rejects.toThrow("YouTube");
   });
 });

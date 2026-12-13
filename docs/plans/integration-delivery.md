@@ -761,3 +761,9 @@ New TikTok targets require an explicit audience. Bulk uploads use one set of set
 Local evidence in `.context/tiktok-*` includes the original public fallback, opt-in regressions, 60 desktop and mobile checks, 531 provider tests, 508 database tests, 51 client tests, 118 CLI tests, 27 MCP tests, 253 app tests and a link check across 45 generated pages. Live publishing stayed disabled. See [PV05](launch-provider-acceptance.md) for outstanding provider checks.
 
 The legacy importer now stops when a TikTok audience is absent or invalid, even if the generic post says public. A malformed per-account setting cannot fall back to an older choice. All 42 importer unit tests and six isolated database tests passed, including unchanged pending delivery after a rejected import.
+
+### YouTube recovery and private verification · 2026-12-14
+
+New upload sessions save the original byte count alongside the post, connection and channel. After a lost response the worker probes YouTube before requesting the source again, honors upload backoff and stops if partial media changes size. Older sessions still need the source size. The importer preserves YouTube titles and tags separately from descriptions and rejects malformed explicit visibility settings.
+
+Local tests in `.context/yt-recovery-*` cover lost responses, restart, private receipt validation, and imports into isolated PostgreSQL. The optional `youtube-private` case stays outside the default matrix. After separate authorization, replace both example media URLs or omit the optional thumbnail, review the disclosures and use a private video. Reuse the same run ID and manifest to check processing on a saved receipt without another upload. No live provider check was run.

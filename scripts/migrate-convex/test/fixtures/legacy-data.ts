@@ -618,20 +618,24 @@ export function tikTokSnapshot(settings?: unknown, legacy?: unknown) {
   return tables;
 }
 
-export function linkedInSnapshot(visibility?: string) {
+function channelSnapshot(socialProviderId: string, socialType: string) {
   const tables = structuredClone(legacyTables);
-  const socialProviderId = "sp_alice_li";
   tables.socialProviders = [
     ...tables.socialProviders,
     {
       ...fixtureRow(tables.socialProviders, "sp_alice_ig"),
       _id: socialProviderId,
-      socialType: "LINKEDIN",
-      profileId: "li_alice",
+      socialType,
+      profileId: socialProviderId,
     },
   ];
   const scheduled = fixtureRow(tables.posts, "post_alice_scheduled");
   scheduled.socialProviderIds = [socialProviderId];
+  return { tables, scheduled };
+}
+export function linkedInSnapshot(visibility?: string) {
+  const socialProviderId = "sp_alice_li";
+  const { tables, scheduled } = channelSnapshot(socialProviderId, "LINKEDIN");
   if (visibility === undefined) {
     scheduled.privacyStatus = "PRIVATE";
   } else {
@@ -641,6 +645,39 @@ export function linkedInSnapshot(visibility?: string) {
         type: "LINKEDIN",
         settings: { visibility, disableResharing: true },
       },
+    ];
+  }
+  return tables;
+}
+
+export function youtubeSnapshot(
+  settings?: unknown,
+  mode: "single" | "mixed" | "custom" = "single"
+) {
+  const socialProviderId = "sp_alice_yt";
+  const { tables, scheduled } = channelSnapshot(socialProviderId, "YOUTUBE");
+  const content = [
+    {
+      order: 0,
+      name: "default",
+      title: "My film",
+      tags: ["film", "ocean waves"],
+      text: "Description",
+      media: [],
+    },
+  ];
+  scheduled.content = content;
+  if (mode !== "single") {
+    scheduled.socialProviderIds = [socialProviderId, "sp_alice_ig"];
+  }
+  if (mode === "custom") {
+    scheduled.alternativeContent = [
+      { socialProviderId, content: [{ ...content[0], title: "Custom film" }] },
+    ];
+  }
+  if (settings !== undefined) {
+    scheduled.providerSettings = [
+      { socialProviderId, type: "YOUTUBE", settings },
     ];
   }
   return tables;

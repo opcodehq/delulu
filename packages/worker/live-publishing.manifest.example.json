@@ -1,6 +1,45 @@
 {
   "cases": [
     {
+      "name": "youtube-private",
+      "platform": "YOUTUBE",
+      "connectionId": "connection_youtube",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "replaced-by-live-run",
+        "content": [
+          {
+            "order": 0,
+            "name": "Video",
+            "title": "Private upload check",
+            "text": "Processing verification",
+            "tags": ["verification"],
+            "media": [
+              {
+                "mediaType": "VIDEO",
+                "url": "https://media.example.test/video.mp4",
+                "thumbnailBucketUrl": "https://media.example.test/cover.jpg"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "YOUTUBE",
+          "socialProviderId": "connection_youtube",
+          "settings": {
+            "privacy": "PRIVATE",
+            "madeForKids": false,
+            "containsSyntheticMedia": false,
+            "hasPaidProductPlacement": false,
+            "category": {
+              "id": "27",
+              "regionCode": "US"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "instagram-story",
       "platform": "INSTAGRAM",
       "connectionId": "connection_instagram",
