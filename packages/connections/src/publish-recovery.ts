@@ -12,6 +12,7 @@ import { instagramCheckpoint } from "./platforms/instagram/checkpoint";
 import { linkedInUpload } from "./platforms/linkedin/checkpoint";
 import {
   confirmedPin,
+  type PinterestTargetInput,
   pinterestCheckpoint,
 } from "./platforms/pinterest/checkpoint";
 import {
@@ -36,7 +37,9 @@ export function canResumePublish(
   platform: PublishableSocialType,
   state: Record<string, unknown> | undefined,
   reason: "expired-lease" | "retryable-error",
-  target?: TikTokTargetInput & ThreadTarget & { format?: unknown }
+  target?: TikTokTargetInput &
+    PinterestTargetInput &
+    ThreadTarget & { format?: unknown }
 ): boolean {
   if (!state) {
     return false;
@@ -79,7 +82,9 @@ export function canResumePublish(
     return Boolean(linkedInUpload(state, target));
   }
   if (platform === "PINTEREST") {
-    return Boolean(pinterestCheckpoint(state));
+    return (
+      target?.segmentCount === 1 && Boolean(pinterestCheckpoint(state, target))
+    );
   }
   if (platform === "SNAPCHAT") {
     return Boolean(spotlightCheckpoint(state));
@@ -122,7 +127,20 @@ export function confirmedPublication(
 ) {
   // The worker appends its result to the checkpoint. A bound
   // receipt must still agree with it before either can confirm delivery.
-  if (execution) {
+  if (
+    execution &&
+    state &&
+    (state.stage === "pinterest_published" || "pinterestTarget" in state)
+  ) {
+    if (
+      platform !== "PINTEREST" ||
+      execution.postId !== target?.postId ||
+      execution.platformId !== target?.connectionId ||
+      typeof execution.platformPostId !== "string"
+    ) {
+      return;
+    }
+  } else if (execution) {
     if (
       !(
         state &&
@@ -163,9 +181,19 @@ export function confirmedPublication(
       : undefined;
   }
   if (platform === "PINTEREST") {
-    return segmentCount === 1
-      ? confirmedPin(state, settings.values, target)
-      : undefined;
+    if (segmentCount !== 1) {
+      return;
+    }
+    const { executionOutcome, ...receipt } = state;
+    if (executionOutcome && !execution) {
+      return;
+    }
+    return confirmedPin(
+      receipt,
+      settings.values,
+      target,
+      execution?.platformPostId
+    );
   }
   if (platform === "INSTAGRAM") {
     // Keep the optional permalink lookup on ordinary resume. Once retries

@@ -173,6 +173,7 @@ const pinVideo = () => {
     {
       mediaType: "VIDEO",
       url: "https://media.example.test/video.mp4",
+      bucketKey: "video.mp4",
       thumbnailTimestamp: 2.7,
       altText: "Spinning vase",
     },
@@ -181,8 +182,14 @@ const pinVideo = () => {
 };
 const progress = {
   pinterestMediaId: "123",
-  pinterestBoardId: "222",
-  pinterestConnectionId: "connection_pinterest",
+  pinterestTarget: {
+    postId: "post-pin",
+    connectionId: "connection_pinterest",
+    profileId: "profile-pinterest",
+    boardId: "222",
+    boardSectionId: "333",
+    videoKey: "video.mp4",
+  },
   pinterestPolls: 1,
 };
 const videoRun = (
@@ -289,6 +296,7 @@ it("prefers an authored cover and records a confirmed video Pin", async () => {
   const result = await videoRun(progress, persist, value);
   expect(persist).toHaveBeenLastCalledWith({
     stage: "pinterest_published",
+    profileId: "profile-pinterest",
     pinId: "555",
     postId: value.postId,
     connectionId: "connection_pinterest",
@@ -383,16 +391,74 @@ it.each([
 });
 
 it.each([
-  { pinterestConnectionId: "other" },
-  { pinterestBoardId: "999" },
+  { connectionId: "other" },
+  { boardId: "999" },
+  { boardSectionId: null },
+  { profileId: "other" },
+  { postId: "other" },
+  { videoKey: "another.mp4" },
 ])("rejects video progress for a different destination %j", async (change) => {
-  vi.spyOn(axios, "get").mockResolvedValue({ data: { id: "222" } });
+  const get = vi.spyOn(axios, "get").mockResolvedValue({ data: { id: "222" } });
   const post = vi
     .spyOn(axios, "post")
     .mockRejectedValue(new Error("unexpected"));
   await expect(
-    videoRun({ ...progress, ...change }, vi.fn())
+    videoRun(
+      {
+        ...progress,
+        pinterestTarget: { ...progress.pinterestTarget, ...change },
+      },
+      vi.fn()
+    )
   ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+  expect(get).not.toHaveBeenCalled();
+  expect(post).not.toHaveBeenCalled();
+});
+
+it("matches upload ownership against the token reloaded inside the refresh lock", async () => {
+  let locked = false;
+  const store = Layer.succeed(
+    ConnectionStore,
+    ConnectionStore.of({
+      getSocialProviderWithDecryptedTokens: () =>
+        Effect.succeed({
+          _id: "connection_pinterest",
+          socialType: "PINTEREST",
+          profileId: locked ? "new-profile" : "profile-pinterest",
+          accessToken: locked ? "new-token" : "expired",
+          refreshToken: "renew",
+          expiresIn: locked ? Date.now() + 86_400_000 : 0,
+        }),
+      updateSocialProvider: () => Effect.void,
+      withTokenRefreshLock: <A, E>(
+        _id: string,
+        refresh: Effect.Effect<A, E>
+      ) => {
+        locked = true;
+        return refresh;
+      },
+    })
+  );
+  const get = vi
+    .spyOn(axios, "get")
+    .mockRejectedValue(new Error("Unexpected lookup"));
+  const post = vi
+    .spyOn(axios, "post")
+    .mockRejectedValue(new Error("Unexpected create"));
+  await expect(
+    Effect.runPromise(
+      pinterestPublisher
+        .publish({
+          socialProviderId: "connection_pinterest",
+          content: pinVideo(),
+          providerState: progress,
+          persistProviderState: vi.fn(),
+        })
+        .pipe(Effect.provide(store))
+    )
+  ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+  expect(locked).toBe(true);
+  expect(get).not.toHaveBeenCalled();
   expect(post).not.toHaveBeenCalled();
 });
 
@@ -407,6 +473,7 @@ it("refreshes under the connection lock before a scheduled Pin reads the board",
           _id: "connection_pinterest",
           socialType: "PINTEREST",
           accessToken: "expired",
+          profileId: "profile-pinterest",
           refreshToken: "renew",
           expiresIn: 0,
         }),
@@ -501,6 +568,7 @@ it("keeps the confirmed Pin identity available for the worker when checkpoint st
   expect(save).toHaveBeenCalledOnce();
   expect(save).toHaveBeenCalledWith({
     stage: "pinterest_published",
+    profileId: "profile-pinterest",
     pinId: "444",
     postId: "post-pin",
     connectionId: "connection_pinterest",

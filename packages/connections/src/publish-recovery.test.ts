@@ -159,24 +159,51 @@ it("recovers an existing YouTube receipt and rejects unusable sessions", () => {
 });
 
 it("only resumes a Pinterest media check before the create boundary", () => {
-  const state = {
-    pinterestMediaId: "123",
-    pinterestConnectionId: "connection",
-    pinterestBoardId: "222",
-    pinterestPolls: 1,
+  const pinterestTarget = {
+    postId: "post",
+    connectionId: "connection",
+    profileId: "profile",
+    boardId: "222",
+    boardSectionId: null,
+    videoKey: "video.mp4",
   };
+  const owner = { ...pinterestTarget, segmentCount: 1 };
+  const state = { pinterestMediaId: "123", pinterestTarget, pinterestPolls: 1 };
   for (const reason of ["retryable-error", "expired-lease"] as const) {
-    expect(canResumePublish("PINTEREST", state, reason)).toBe(true);
+    expect(canResumePublish("PINTEREST", state, reason, owner)).toBe(true);
+    expect(canResumePublish("PINTEREST", state, reason)).toBe(false);
+    for (const mismatch of [
+      { segmentCount: 2 },
+      { postId: "other" },
+      { connectionId: "other" },
+      { profileId: "other" },
+      { boardId: "333" },
+      { boardSectionId: "333" },
+      { videoKey: "other.mp4" },
+    ]) {
+      expect(
+        canResumePublish("PINTEREST", state, reason, { ...owner, ...mismatch })
+      ).toBe(false);
+    }
     for (const invalid of [
       { pinterestCreating: true },
       { pinterestCreating: false },
       { pinterestPolls: 30 },
       { pinterestMediaId: "../" },
-      { pinterestConnectionId: "" },
-      { pinterestBoardId: "other" },
+      {
+        pinterestTarget: {
+          ...pinterestTarget,
+          videoKey: "https://example.test/asset",
+        },
+      },
+      {
+        pinterestTarget: undefined,
+        pinterestConnectionId: "connection",
+        pinterestBoardId: "222",
+      },
     ]) {
       expect(
-        canResumePublish("PINTEREST", { ...state, ...invalid }, reason)
+        canResumePublish("PINTEREST", { ...state, ...invalid }, reason, owner)
       ).toBe(false);
     }
   }
@@ -309,6 +336,75 @@ it("binds a complete Pin receipt to its exact board, section, post and connectio
   };
   expect(canResumePublish("PINTEREST", mixed, "expired-lease")).toBe(false);
   expect(recover(mixed)).toBeUndefined();
+});
+
+it("reconciles Pin execution only with a matching profile and receipt", () => {
+  const bound = { ...pin, profileId: target.profileId };
+  const execution = {
+    postId: target.postId,
+    platformId: target.connectionId,
+    platformPostId: "444",
+    platformPostUrl: "https://www.pinterest.com/pin/444/",
+    postedAt: new Date(),
+  };
+  const recover = (receipt: typeof bound, result = execution) =>
+    confirmedPublication(
+      "PINTEREST",
+      selectedPin,
+      { ...receipt, executionOutcome: { status: "PUBLISHED", result } },
+      1,
+      target,
+      result
+    );
+  expect(recover(bound)?.platformPostId).toBe("444");
+  expect(recover({ ...bound, profileId: "other" })).toBeUndefined();
+  expect(recover({ ...bound, boardSectionId: "998" })).toBeUndefined();
+  expect(
+    recover(bound, { ...execution, platformPostId: "999" })
+  ).toBeUndefined();
+  expect(recover(bound, { ...execution, postId: "other" })).toBeUndefined();
+});
+
+it("requires a matching create marker when the worker alone saved the Pin result", () => {
+  const result = {
+    postId: target.postId,
+    platformId: target.connectionId,
+    platformPostId: "444",
+    platformPostUrl: "https://www.pinterest.com/pin/444/",
+    postedAt: new Date(),
+  };
+  const owner = {
+    postId: target.postId,
+    connectionId: target.connectionId,
+    profileId: target.profileId,
+    boardId: "222",
+    boardSectionId: "333",
+    videoKey: "video.mp4",
+  };
+  const state = {
+    pinterestTarget: owner,
+    pinterestMediaId: "123",
+    pinterestPolls: 2,
+    pinterestCreating: true,
+    executionOutcome: { status: "PUBLISHED", result },
+  };
+  const recover = (changes: Record<string, unknown>) =>
+    confirmedPublication(
+      "PINTEREST",
+      selectedPin,
+      { ...state, ...changes },
+      1,
+      target,
+      result
+    );
+  expect(recover({})?.platformPostId).toBe("444");
+  expect(recover({ pinterestCreating: false })).toBeUndefined();
+  expect(
+    recover({ pinterestTarget: { ...owner, profileId: "another" } })
+  ).toBeUndefined();
+  expect(
+    recover({ pinterestTarget: { ...owner, boardSectionId: null } })
+  ).toBeUndefined();
 });
 
 it("uses the Instagram ID when permalink recovery has ended for the same profile", () => {
