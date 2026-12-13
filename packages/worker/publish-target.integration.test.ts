@@ -180,10 +180,18 @@ const seed = (
 describe("Durable publish outcomes", () => {
   it.each([
     "ready",
+    "renewed",
+    "wrong profile",
+    "conflicting receipt",
     "attempted",
     "confirmed",
   ] as const)("recovers a Spotlight checkpoint at %s", async (stage) => {
-    const attempted = stage === "attempted";
+    const blocked = [
+      "attempted",
+      "wrong profile",
+      "conflicting receipt",
+    ].includes(stage);
+    const renewed = stage === "renewed";
     const seeded = await seed("Spotlight", true);
     const profileId = crypto.randomUUID();
     const mediaId = crypto.randomUUID();
@@ -196,26 +204,50 @@ describe("Durable publish outcomes", () => {
           seeded.connectionId,
           seeded.postId,
           "video.mp4",
-          "https://example.test/video.mp4",
+          renewed ? null : "https://example.test/video.mp4",
           "Spotlight",
           "fr_CA",
         ])
       )
       .digest("hex");
-    const checkpoint = attempted
-      ? { snapchatAttempt: { profileId, mediaId } }
-      : {
-          snapchatReady: {
+    const checkpoint =
+      stage === "conflicting receipt"
+        ? {
+            stage: "spotlight_published",
+            postId: seeded.postId,
+            connectionId: seeded.connectionId,
             profileId,
-            mediaId,
-            fingerprint,
-            finalizedAt: Date.now() - 20 * 60 * 1000,
-          },
-        };
+            locale: "fr_CA",
+            spotlightId: "original",
+            executionOutcome: {
+              status: "PUBLISHED",
+              result: {
+                postId: seeded.postId,
+                platformId: seeded.connectionId,
+                platformPostId: "conflict",
+                platformPostUrl: "https://www.snapchat.com/spotlight/conflict",
+                postedAt: new Date(),
+              },
+            },
+          }
+        : stage === "attempted"
+          ? { snapchatAttempt: { profileId, mediaId } }
+          : {
+              snapchatReady: {
+                profileId:
+                  stage === "wrong profile" ? crypto.randomUUID() : profileId,
+                mediaId,
+                fingerprint,
+                finalizedAt: Date.now() - 20 * 60 * 1000,
+              },
+            };
     await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* sql`UPDATE connections SET platform='SNAPCHAT',profile_id=${profileId},access_token=${token.ciphertext},expires_at=now()+interval '1 day' WHERE id=${seeded.connectionId}`;
+        if (renewed) {
+          yield* sql`UPDATE media SET url='https://media.delulu.social/video.mp4' WHERE id=${seeded.mediaId}`;
+        }
         yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
         yield* sql`INSERT INTO post_targets (id,post_id,connection_id,group_id,settings,status,attempts,retry_safe,updated_at,provider_state)
  VALUES (${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.groupId},
@@ -234,7 +266,18 @@ describe("Durable publish outcomes", () => {
         Response.json({ request_status: "SUCCESS", spotlight_id: "posted" })
       );
     vi.stubGlobal("fetch", request);
+    const runner = vi.fn(runPublish);
     try {
+      if (renewed) {
+        for (const key of [
+          "R2_ACCESS_KEY_ID",
+          "R2_SECRET_ACCESS_KEY",
+          "R2_BUCKET_NAME",
+          "R2_ACCOUNT_ID",
+        ]) {
+          vi.stubEnv(key, "fixture");
+        }
+      }
       if (stage === "confirmed") {
         await expect(
           execute(seeded, async (type, ctx, store) => {
@@ -251,9 +294,9 @@ describe("Durable publish outcomes", () => {
           ).pipe(Effect.provide(workerLayer(seeded.workspaceId, false)))
         );
       } else {
-        await execute(seeded, runPublish);
+        await execute(seeded, runner);
       }
-      await execute(seeded, runPublish);
+      await execute(seeded, runner);
       const [target] = await Effect.runPromise(
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
@@ -261,12 +304,20 @@ describe("Durable publish outcomes", () => {
         }).pipe(Effect.provide(Pg))
       );
       expect(target).toMatchObject(
-        attempted
+        blocked
           ? { status: "failed", retrySafe: false, platformPostId: null }
           : { status: "published", platformPostId: "posted" }
       );
-      expect(request).toHaveBeenCalledTimes(attempted ? 0 : 2);
-      if (!attempted) {
+      expect(request).toHaveBeenCalledTimes(blocked ? 0 : 2);
+      if (blocked) {
+        expect(runner).not.toHaveBeenCalled();
+      }
+      if (renewed) {
+        const video = runner.mock.calls[0]?.[1].content.content[0]?.media[0];
+        expect(video?.url).toContain("X-Amz-Signature=");
+        expect(video?.bucketUrl).toContain("X-Amz-Signature=");
+      }
+      if (!blocked) {
         expect(JSON.parse(request.mock.calls[1]?.[1].body)).toEqual({
           media_id: mediaId,
           description: "Spotlight",
@@ -275,6 +326,7 @@ describe("Durable publish outcomes", () => {
       }
     } finally {
       vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
     }
   });
 

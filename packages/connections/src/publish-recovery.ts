@@ -87,7 +87,12 @@ export function canResumePublish(
     );
   }
   if (platform === "SNAPCHAT") {
-    return Boolean(spotlightCheckpoint(state));
+    const ready = spotlightCheckpoint(state);
+    return (
+      !!ready &&
+      target?.segmentCount === 1 &&
+      ready.profileId === target.profileId
+    );
   }
   if (platform === "YOUTUBE") {
     return canResumeYouTube(state);
@@ -127,13 +132,18 @@ export function confirmedPublication(
 ) {
   // The worker appends its result to the checkpoint. A bound
   // receipt must still agree with it before either can confirm delivery.
-  if (
-    execution &&
+  const pin =
     state &&
-    (state.stage === "pinterest_published" || "pinterestTarget" in state)
-  ) {
+    (state.stage === "pinterest_published" || "pinterestTarget" in state);
+  const spotlight =
+    state &&
+    (state.stage === "spotlight_published" ||
+      "snapchatAttempt" in state ||
+      "snapchatReady" in state);
+  if (execution && (pin || spotlight || platform === "SNAPCHAT")) {
     if (
-      platform !== "PINTEREST" ||
+      (pin && platform !== "PINTEREST") ||
+      (spotlight && platform !== "SNAPCHAT") ||
       execution.postId !== target?.postId ||
       execution.platformId !== target?.connectionId ||
       typeof execution.platformPostId !== "string"
@@ -175,12 +185,7 @@ export function confirmedPublication(
   ) {
     return;
   }
-  if (platform === "SNAPCHAT") {
-    return segmentCount === 1
-      ? confirmedSpotlight(state, settings.values, target)
-      : undefined;
-  }
-  if (platform === "PINTEREST") {
+  if (platform === "SNAPCHAT" || platform === "PINTEREST") {
     if (segmentCount !== 1) {
       return;
     }
@@ -188,12 +193,8 @@ export function confirmedPublication(
     if (executionOutcome && !execution) {
       return;
     }
-    return confirmedPin(
-      receipt,
-      settings.values,
-      target,
-      execution?.platformPostId
-    );
+    const confirm = platform === "SNAPCHAT" ? confirmedSpotlight : confirmedPin;
+    return confirm(receipt, settings.values, target, execution?.platformPostId);
   }
   if (platform === "INSTAGRAM") {
     // Keep the optional permalink lookup on ordinary resume. Once retries

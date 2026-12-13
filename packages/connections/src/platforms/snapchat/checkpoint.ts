@@ -29,12 +29,18 @@ export function spotlightCheckpoint(state: Record<string, unknown>) {
 }
 
 export const spotlightId = z.string().regex(/^[A-Za-z0-9_-]+$/);
-const published = z.strictObject({
-  stage: z.literal("spotlight_published"),
+const owner = {
   profileId: z.string().uuid(),
   connectionId: z.string().min(1),
   postId: z.string().min(1),
   locale: z.string().regex(spotlightLocale),
+};
+const attempted = z.strictObject({
+  snapchatAttempt: z.strictObject({ ...owner, mediaId: z.string().uuid() }),
+});
+const published = z.strictObject({
+  stage: z.literal("spotlight_published"),
+  ...owner,
   spotlightId,
 });
 export function spotlightPublication(id: string) {
@@ -47,12 +53,20 @@ export function spotlightPublication(id: string) {
 export function confirmedSpotlight(
   state: Record<string, unknown>,
   values: object,
-  target?: { postId?: unknown; profileId: unknown; connectionId?: unknown }
+  target?: { postId?: unknown; profileId: unknown; connectionId?: unknown },
+  executionId?: string
 ) {
-  const saved = published.safeParse(state).data;
+  const attempt = executionId
+    ? attempted.safeParse(state).data?.snapchatAttempt
+    : undefined;
+  const saved =
+    attempt && executionId && spotlightId.safeParse(executionId).success
+      ? { ...attempt, spotlightId: executionId }
+      : published.safeParse(state).data;
   const locale = "locale" in values ? values.locale : "en_US";
   if (
     saved &&
+    (executionId === undefined || executionId === saved.spotlightId) &&
     saved.profileId === target?.profileId &&
     saved.connectionId === target.connectionId &&
     saved.postId === target.postId &&

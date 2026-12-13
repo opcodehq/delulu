@@ -203,7 +203,13 @@ it("uploads one CBC stream across bounded reads before submitting the exact fina
     request.mock.invocationCallOrder[8]!
   );
   expect(save.mock.calls[1]?.[0]).toEqual({
-    snapchatAttempt: { profileId: id, mediaId },
+    snapchatAttempt: {
+      profileId: id,
+      mediaId,
+      postId: "post",
+      connectionId: "account",
+      locale: "fr_CA",
+    },
   });
   const state = save.mock.calls[2]?.[0];
   const settings = { platform: "SNAPCHAT", values: { locale: "fr_CA" } };
@@ -314,7 +320,22 @@ it("recovers a finalized upload only for the same approved Spotlight and authori
   ).toMatchObject({ failure: { code: "PUBLISH_REJECTED" } });
   expect(request).toHaveBeenCalledTimes(6);
   const ready = save.mock.calls[0]?.[0];
-  expect(canResumePublish("SNAPCHAT", ready, "expired-lease")).toBe(true);
+  const target = { profileId: id, segmentCount: 1 };
+  expect(canResumePublish("SNAPCHAT", ready, "expired-lease", target)).toBe(
+    true
+  );
+  expect(
+    canResumePublish("SNAPCHAT", ready, "expired-lease", {
+      ...target,
+      profileId: crypto.randomUUID(),
+    })
+  ).toBe(false);
+  expect(
+    canResumePublish("SNAPCHAT", ready, "expired-lease", {
+      ...target,
+      segmentCount: 2,
+    })
+  ).toBe(false);
   expect(JSON.stringify(ready)).not.toContain(source);
   const attempt = save.mock.calls[1]?.[0];
   for (const state of [
@@ -323,7 +344,9 @@ it("recovers a finalized upload only for the same approved Spotlight and authori
     { unknown: true },
     { snapchatReady: { ...ready.snapchatReady, finalizedAt: 1 } },
   ]) {
-    expect(canResumePublish("SNAPCHAT", state, "retryable-error")).toBe(false);
+    expect(canResumePublish("SNAPCHAT", state, "retryable-error", target)).toBe(
+      false
+    );
     expect(await publish({ providerState: state })).toMatchObject({
       failure: { code: "AMBIGUOUS_PUBLISH" },
     });
@@ -360,6 +383,120 @@ it("recovers a finalized upload only for the same approved Spotlight and authori
     description: "Hello",
   });
   expect(save.mock.calls[2]?.[0]).toEqual(attempt);
+});
+
+it("resumes finalized workspace media after both signed URLs rotate without accepting a changed object", async () => {
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(profile))
+    .mockResolvedValueOnce(inspect(20))
+    .mockResolvedValueOnce(Response.json(media))
+    .mockResolvedValueOnce(range(0, 19, 20))
+    .mockResolvedValueOnce(Response.json(ok))
+    .mockResolvedValueOnce(Response.json(ok));
+  vi.stubGlobal("fetch", request);
+  const save = vi
+    .fn()
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error("lease lost"))
+    .mockResolvedValue(undefined);
+  const asset = (signature: string, bucketKey = "workspace/a.mp4") => {
+    const url =
+      "https://media.delulu.social/" +
+      bucketKey +
+      "?X-Amz-Signature=" +
+      signature;
+    return {
+      ...input.content,
+      content: [
+        {
+          ...input.content.content[0]!,
+          media: [{ ...video, bucketKey, url, bucketUrl: url }],
+        },
+      ],
+    };
+  };
+  expect(
+    await publish({ content: asset("old"), persistProviderState: save })
+  ).toMatchObject({ failure: { code: "PUBLISH_REJECTED" } });
+  const ready = save.mock.calls[0]![0];
+  expect(JSON.stringify(ready)).not.toContain("Signature");
+  const resume = (content: PublishContext["content"]) =>
+    publish({ providerState: ready, content, persistProviderState: save });
+  expect(await resume(asset("new", "workspace/b.mp4"))).toMatchObject({
+    failure: { code: "AMBIGUOUS_PUBLISH" },
+  });
+  const changed = asset("new");
+  changed.content[0]!.text = "other";
+  expect(await resume(changed)).toMatchObject({
+    failure: { code: "AMBIGUOUS_PUBLISH" },
+  });
+  expect(request).toHaveBeenCalledTimes(6);
+  request
+    .mockResolvedValueOnce(Response.json(profile))
+    .mockResolvedValueOnce(Response.json({ ...ok, spotlight_id: "reused" }));
+  expect(await resume(asset("new"))).toMatchObject({
+    success: { platformPostId: "reused" },
+  });
+  expect(request).toHaveBeenCalledTimes(8);
+  expect(JSON.parse(request.mock.calls[7]![1].body).media_id).toBe(mediaId);
+});
+
+it("matches a saved Spotlight worker result to its attempt or published receipt", () => {
+  const owner = {
+    profileId: id,
+    postId: "post",
+    connectionId: "account",
+    locale: "fr_CA",
+  };
+  const result = {
+    platformId: "account",
+    postId: "post",
+    platformPostId: "posted",
+    platformPostUrl: "https://www.snapchat.com/spotlight/posted",
+    postedAt: new Date(),
+  };
+  const attempt = { snapchatAttempt: { ...owner, mediaId } };
+  const receipt = {
+    ...owner,
+    stage: "spotlight_published",
+    spotlightId: "posted",
+  };
+  const recover = (state: Record<string, unknown>, execution = result) =>
+    confirmedPublication(
+      "SNAPCHAT",
+      { platform: "SNAPCHAT", values: { locale: "fr_CA" } },
+      {
+        ...state,
+        executionOutcome: { status: "PUBLISHED", result: execution },
+      },
+      1,
+      { ...owner, username: null },
+      execution
+    );
+  for (const valid of [attempt, receipt]) {
+    expect(recover(valid)?.platformPostId).toBe("posted");
+    expect(
+      recover(valid, { ...result, platformId: "another" })
+    ).toBeUndefined();
+    expect(recover(valid, { ...result, postId: "another" })).toBeUndefined();
+    expect(
+      recover(valid, { ...result, platformPostId: "../x" })
+    ).toBeUndefined();
+  }
+  expect(recover({ ...receipt, spotlightId: "other" })).toBeUndefined();
+  expect(recover({ ...receipt, ...attempt })).toBeUndefined();
+  expect(
+    recover({ ...receipt, profileId: crypto.randomUUID() })
+  ).toBeUndefined();
+  expect(
+    recover({
+      snapchatAttempt: { ...attempt.snapchatAttempt, locale: "en_US" },
+    })
+  ).toBeUndefined();
+  expect(
+    recover({ snapchatAttempt: { profileId: id, mediaId } })
+  ).toBeUndefined();
 });
 
 it("requires durable progress and matching settings before uploading", async () => {

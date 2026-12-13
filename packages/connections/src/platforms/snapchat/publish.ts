@@ -8,8 +8,7 @@ import {
   publishRejected,
   tokenExpired,
 } from "../../errors";
-import { ConnectionStore } from "../../services/connection-store";
-import { ensureFreshToken } from "../../services/token-service";
+import { ensureFreshCredentials } from "../../services/token-service";
 import type { PlatformPublisher, PublishContext } from "../../types";
 import { api, myProfile } from "./auth";
 import {
@@ -67,45 +66,67 @@ const publish = Effect.fn("Snapchat.publish")(function* ({
     }
     locale = parsed.data.settings.locale;
   }
-  // Presigned download URLs rotate between worker attempts.
-  const identity = JSON.stringify([
-    socialProviderId,
-    content.postId,
-    video.bucketKey,
-    video.bucketUrl ?? url,
-    segment.text,
-    locale,
-  ]);
-  const digest = yield* Effect.promise(() =>
-    crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity))
+  const fingerprintFor = async (source: string | null) => {
+    const identity = JSON.stringify([
+      socialProviderId,
+      content.postId,
+      video.bucketKey,
+      source,
+      segment.text,
+      locale,
+    ]);
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(identity)
+    );
+    return Array.from(new Uint8Array(digest), (byte) =>
+      byte.toString(16).padStart(2, "0")
+    ).join("");
+  };
+  // Both download URLs rotate when the worker re-signs a workspace video.
+  const source = video.bucketUrl ?? url;
+  const fingerprint = yield* Effect.promise(() =>
+    fingerprintFor(video.bucketKey ? null : source)
   );
-  const fingerprint = Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, "0")
-  ).join("");
   if (ready && ready.fingerprint !== fingerprint) {
-    return yield* ambiguousPublish(provider);
+    // An older ready checkpoint can still match an unchanged URL. Remove
+    // this fallback one hour after the last pre-upgrade worker stops.
+    if (
+      !video.bucketKey ||
+      ready.fingerprint !==
+        (yield* Effect.promise(() => fingerprintFor(source)))
+    ) {
+      return yield* ambiguousPublish(provider);
+    }
   }
-  const store = yield* ConnectionStore;
-  const account =
-    yield* store.getSocialProviderWithDecryptedTokens(socialProviderId);
-  if (account?.socialType !== "SNAPCHAT" || !account.profileId) {
+  const {
+    socialType,
+    profileId,
+    accessToken: token,
+  } = yield* ensureFreshCredentials(socialProviderId);
+  if (socialType !== "SNAPCHAT" || !profileId) {
     return yield* profileNotFound(provider);
   }
-  if (ready && ready.profileId !== account.profileId) {
+  if (ready && ready.profileId !== profileId) {
     return yield* ambiguousPublish(provider);
   }
-  const token = yield* ensureFreshToken(socialProviderId);
   const profile = yield* Effect.tryPromise({
     try: () => myProfile(token),
     catch: () =>
       publishRejected(provider, "Unable to verify the Public Profile"),
   });
-  if (profile?.id !== account.profileId) {
+  if (profile?.id !== profileId) {
     return yield* tokenExpired(
       provider,
       "Reconnect the selected Snapchat Public Profile"
     );
   }
+  const owner = {
+    profileId: profile.id,
+    connectionId: socialProviderId,
+    postId: content.postId,
+    locale,
+  };
   const mediaId =
     ready?.mediaId ??
     (yield* Effect.tryPromise({
@@ -136,7 +157,7 @@ const publish = Effect.fn("Snapchat.publish")(function* ({
   yield* Effect.tryPromise({
     try: () =>
       persistProviderState({
-        snapchatAttempt: { profileId: profile.id, mediaId },
+        snapchatAttempt: { ...owner, mediaId },
       }),
     catch: () => publishRejected(provider, "Could not save media receipt"),
   });
@@ -169,17 +190,14 @@ const publish = Effect.fn("Snapchat.publish")(function* ({
   yield* Effect.tryPromise(() =>
     persistProviderState({
       stage: "spotlight_published",
-      profileId: profile.id,
-      connectionId: socialProviderId,
-      postId: content.postId,
-      locale,
+      ...owner,
       spotlightId: result.spotlight_id,
     })
   ).pipe(Effect.result);
   return {
     ...spotlightPublication(result.spotlight_id),
     postId: content.postId,
-    platformId: account._id,
+    platformId: socialProviderId,
     postedAt: new Date(),
   };
 });
