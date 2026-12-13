@@ -575,3 +575,45 @@ it.each([
     )
   ).toBeUndefined();
 });
+
+it("reclaims an X Article only before publication on the same target", () => {
+  const { username, ...articleTarget } = target;
+  const draft = { articleId: "300", articleTarget };
+  const input = { ...target, format: "article", segmentCount: 1 };
+  const resume = (state: Record<string, unknown>, owner = input) =>
+    canResumePublish("TWITTER", state, "expired-lease", owner);
+  expect(resume(draft)).toBe(true);
+  expect(resume({ articleId: "300" })).toBe(false);
+  expect(resume({ ...draft, publishingArticle: true })).toBe(false);
+  expect(resume(draft, { ...input, format: "post" })).toBe(false);
+  const result = { ...draft, articlePostId: "301" };
+  expect(resume(result)).toBe(false);
+  expect(
+    confirmedPublication("TWITTER", articleSettings, result, 1, target)
+      ?.platformPostId
+  ).toBe("301");
+  for (const key of ["profileId", "postId", "connectionId"]) {
+    const other = { ...input, [key]: "changed" };
+    expect(resume(draft, other)).toBe(false);
+    expect(
+      confirmedPublication("TWITTER", articleSettings, result, 1, other)
+    ).toBeUndefined();
+  }
+  const execution = {
+    platformPostId: "302",
+    platformPostUrl: "",
+    platformId: target.connectionId,
+    postId: target.postId,
+    postedAt: new Date(),
+  };
+  expect(
+    confirmedPublication(
+      "TWITTER",
+      articleSettings,
+      result,
+      1,
+      target,
+      execution
+    )
+  ).toBeUndefined();
+});

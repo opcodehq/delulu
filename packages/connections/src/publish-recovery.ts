@@ -18,16 +18,13 @@ import {
   tikTokCheckpoint,
   tikTokPublication,
 } from "./platforms/tiktok/checkpoint";
+import { articleCheckpoint } from "./platforms/twitter/article-checkpoint";
 import {
   canResumeYouTube,
   confirmedYouTubePublication,
 } from "./platforms/youtube/checkpoint";
 import { recoverPublication } from "./post-receipt";
-import {
-  isPostId,
-  type ThreadTarget,
-  threadCheckpoint,
-} from "./thread-checkpoint";
+import { type ThreadTarget, threadCheckpoint } from "./thread-checkpoint";
 import type { PostResult, PublishableSocialType } from "./types";
 
 export function canResumePublish(
@@ -38,6 +35,14 @@ export function canResumePublish(
 ): boolean {
   if (!state) {
     return false;
+  }
+  if (platform === "TWITTER" && target?.format === "article") {
+    const saved = articleCheckpoint(state, target);
+    return (
+      target.segmentCount === 1 &&
+      !!saved?.articleTarget &&
+      !saved.articlePostId
+    );
   }
   if (platform === "THREADS" || platform === "TWITTER") {
     if (
@@ -110,7 +115,9 @@ export function confirmedPublication(
     if (
       !(
         state &&
-        ("tiktokTarget" in state ||
+        ("articleTarget" in state ||
+          "publishingArticle" in state ||
+          "tiktokTarget" in state ||
           "threadTarget" in state ||
           "creatingSegment" in state)
       )
@@ -236,19 +243,25 @@ export function confirmedPublication(
   }
   const format =
     "format" in settings.values ? settings.values.format : undefined;
-  if (platform === "TWITTER" && format === "article") {
-    return segmentCount === 1 &&
-      isPostId(state.articleId) &&
-      isPostId(state.articlePostId) &&
-      Object.keys(state).length === 2
-      ? { platformPostId: state.articlePostId, platformPostUrl: "" }
-      : undefined;
-  }
   const { executionOutcome, ...progress } = state;
-  if (
-    (executionOutcome && !execution) ||
-    (format !== undefined && !(platform === "TWITTER" && format === "post"))
-  ) {
+  if (executionOutcome && !execution) {
+    return;
+  }
+  if (platform === "TWITTER" && format === "article") {
+    const saved = articleCheckpoint(progress, target);
+    if (
+      segmentCount !== 1 ||
+      !saved?.articlePostId ||
+      (execution && saved.articlePostId !== execution.platformPostId)
+    ) {
+      return;
+    }
+    return {
+      platformPostId: saved.articlePostId,
+      platformPostUrl: execution?.platformPostUrl ?? "",
+    };
+  }
+  if (format !== undefined && !(platform === "TWITTER" && format === "post")) {
     return;
   }
   const ids = threadCheckpoint(platform, progress, {

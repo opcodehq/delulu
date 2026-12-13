@@ -1022,6 +1022,93 @@ describe("Durable publish outcomes", () => {
     }
   });
 
+  it.each([
+    "fresh",
+    "draft",
+    "publishing",
+    "completed",
+    "missing title",
+    "tweet",
+  ])("applies X Article delivery rules to a long body at %s", async (scenario) => {
+    const body = "Long article paragraph. ".repeat(40);
+    const seeded = await seed(body);
+    const profileId = crypto.randomUUID();
+    const draft = {
+      articleId: "300",
+      articleTarget: {
+        profileId,
+        postId: seeded.postId,
+        connectionId: seeded.connectionId,
+      },
+    };
+    const receipt = { ...draft, articlePostId: "301" };
+    const state =
+      scenario === "completed"
+        ? receipt
+        : scenario === "publishing"
+          ? { ...draft, publishingArticle: true }
+          : scenario === "draft"
+            ? draft
+            : {};
+    const settings = {
+      platform: "TWITTER",
+      values: {
+        replyRestriction: "everyone",
+        format: scenario === "tweet" ? "post" : "article",
+        articleTitle: scenario === "missing title" ? "" : "Title",
+      },
+    };
+    const interrupted = "articleId" in state;
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE connections SET profile_id=${profileId} WHERE id=${seeded.connectionId}`;
+        yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
+        yield* sql`INSERT INTO post_targets
+        (id,post_id,connection_id,group_id,settings,status,attempts,retry_safe,updated_at,provider_state)
+        VALUES (${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.groupId},${JSON.stringify(settings)}::jsonb,
+          ${interrupted ? "publishing" : "pending"},${interrupted ? 1 : 0},false,now()-interval '1 hour',${JSON.stringify(state)}::jsonb)`;
+      }).pipe(Effect.provide(Pg))
+    );
+    const runner = vi.fn<typeof runPublish>(async (_platform, context) => {
+      expect(context.content.content[0].text).toBe(body);
+      expect(context.providerState).toEqual(state);
+      await context.persistProviderState?.(receipt);
+      return {
+        status: "PUBLISHED",
+        result: {
+          platformId: seeded.connectionId,
+          postId: seeded.postId,
+          postedAt: new Date(),
+          platformPostId: "301",
+          platformPostUrl: "https://x.com/test/status/301",
+        },
+      };
+    });
+    await execute(seeded, runner);
+    await execute(seeded, runner);
+    const sends = scenario === "fresh" || scenario === "draft";
+    expect(runner).toHaveBeenCalledTimes(sends ? 1 : 0);
+    const [row] = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql`SELECT status,error,platform_post_id FROM post_targets WHERE id=${seeded.targetId}`;
+      }).pipe(Effect.provide(Pg))
+    );
+    const published = sends || scenario === "completed";
+    expect(row.status).toBe(published ? "published" : "failed");
+    expect(row.platformPostId).toBe(published ? "301" : null);
+    if (scenario === "tweet") {
+      expect(row.error).toContain("280");
+    }
+    if (scenario === "missing title") {
+      expect(row.error).toContain("title");
+    }
+    if (scenario === "publishing") {
+      expect(row.error).toContain("uncertain");
+    }
+  });
+
   const blueskyCase = (
     scenario:
       | "expired"

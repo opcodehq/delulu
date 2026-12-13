@@ -21,6 +21,7 @@ import type {
   SocialPublishInputType,
   SocialType,
 } from "@delulu/core/publishing/post";
+import { validateTwitterContent } from "@delulu/core/publishing/twitter";
 import {
   videoCoverIssue,
   videoCoverUrl,
@@ -621,16 +622,33 @@ const processProgram = (
       yield* failBeforePublish(thread);
       return;
     }
-    for (const segment of publishInput.content) {
-      const validation = rules.validate({
-        text: segment.text,
-        media: segment.media,
-      });
-      if (!validation.valid) {
+    if (
+      platform === "TWITTER" &&
+      settings?.type === "TWITTER" &&
+      settings.settings?.format === "article"
+    ) {
+      const errors = validateTwitterContent(
+        settings.settings,
+        publishInput.content
+      );
+      if (errors.length) {
         yield* failBeforePublish(
-          `Platform validation failed: ${validation.errors.join("; ")}`
+          `Platform validation failed: ${errors.join("; ")}`
         );
         return;
+      }
+    } else {
+      for (const segment of publishInput.content) {
+        const validation = rules.validate({
+          text: segment.text,
+          media: segment.media,
+        });
+        if (!validation.valid) {
+          yield* failBeforePublish(
+            `Platform validation failed: ${validation.errors.join("; ")}`
+          );
+          return;
+        }
       }
     }
     const acquired = yield* sql.withTransaction(

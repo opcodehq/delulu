@@ -684,14 +684,87 @@ describe("X quotes and Articles", () => {
     });
   });
 
+  const draft = {
+    articleId: "300",
+    articleTarget: {
+      postId: "local-article",
+      connectionId: "connection_x",
+      profileId: "x_user_1",
+    },
+  };
+  it.each([
+    { articleId: " " },
+    { articleId: "300", articlePostId: "invalid" },
+    { ...draft, publishingArticle: true },
+    {
+      ...draft,
+      articleTarget: { ...draft.articleTarget, profileId: "foreign" },
+    },
+  ])("rejects unsafe Article progress %j", async (providerState) => {
+    xdk.articlePublish.mockResolvedValue({ data: { postId: "301" } });
+    await expect(
+      publish({
+        socialProviderId: "connection_x",
+        content: content(article),
+        providerState,
+        persistProviderState: vi.fn(),
+      })
+    ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+    expect(xdk.articlePublish).not.toHaveBeenCalled();
+    expect(xdk.articleCreateDraft).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "draft",
+    "publish",
+  ])("stops on mixed Article %s evidence", async (stage) => {
+    const errors = [{ title: "uncertain" }];
+    xdk.articleCreateDraft.mockResolvedValue({
+      data: { id: "300" },
+      errors: stage === "draft" ? errors : [],
+    });
+    xdk.articlePublish.mockResolvedValue({ data: { postId: "301" }, errors });
+    const persist = vi.fn().mockResolvedValue(undefined);
+    await expect(
+      publish({
+        socialProviderId: "connection_x",
+        content: content(article),
+        persistProviderState: persist,
+      })
+    ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+    expect(xdk.articlePublish).toHaveBeenCalledTimes(stage === "draft" ? 0 : 1);
+    if (stage === "publish") {
+      expect(persist).toHaveBeenLastCalledWith({
+        ...draft,
+        publishingArticle: true,
+      });
+    }
+  });
+
+  it("does not dispatch an Article if its publishing marker cannot be saved", async () => {
+    await expect(
+      publish({
+        socialProviderId: "connection_x",
+        content: content(article),
+        providerState: draft,
+        persistProviderState: vi.fn().mockRejectedValue(new Error("offline")),
+      })
+    ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+    expect(xdk.articlePublish).not.toHaveBeenCalled();
+  });
+
   it("saves Article draft progress before publishing a long body with a cover", async () => {
     mockMedia("image");
     xdk.upload.mockResolvedValue({ data: { id: "cover" } });
-    xdk.articleCreateDraft.mockResolvedValue({ data: { id: "draft" } });
+    xdk.articleCreateDraft.mockResolvedValue({ data: { id: "300" } });
     const persist = vi.fn().mockResolvedValue(undefined);
     xdk.articlePublish.mockImplementation(async () => {
-      expect(persist).toHaveBeenCalledWith({ articleId: "draft" });
-      return { data: { postId: "article-post" } };
+      expect(persist).toHaveBeenNthCalledWith(1, draft);
+      expect(persist).toHaveBeenLastCalledWith({
+        ...draft,
+        publishingArticle: true,
+      });
+      return { data: { postId: "301" } };
     });
     const input = content(article, [
       "Long paragraph ".repeat(40) + "\nSecond paragraph",
@@ -716,29 +789,27 @@ describe("X quotes and Articles", () => {
       },
       coverMedia: { mediaId: "cover", mediaCategory: "tweet_image" },
     });
-    expect(xdk.articlePublish).toHaveBeenCalledWith("draft");
+    expect(xdk.articlePublish).toHaveBeenCalledWith("300");
     expect(xdk.create).not.toHaveBeenCalled();
     expect(persist).toHaveBeenLastCalledWith({
-      articleId: "draft",
-      articlePostId: "article-post",
+      ...draft,
+      articlePostId: "301",
     });
-    expect(result.platformPostId).toBe("article-post");
-    expect(result.platformPostUrl).toBe(
-      "https://x.com/tester/status/article-post"
-    );
+    expect(result.platformPostId).toBe("301");
+    expect(result.platformPostUrl).toBe("https://x.com/tester/status/301");
   });
 
   it("reuses a saved Article draft on retry", async () => {
-    xdk.articlePublish.mockResolvedValue({ data: { postId: "article-post" } });
+    xdk.articlePublish.mockResolvedValue({ data: { postId: "301" } });
     await publish({
       socialProviderId: "connection_x",
       content: content(article),
-      providerState: { articleId: "existing-draft" },
+      providerState: { articleId: "302" },
       persistProviderState: vi.fn().mockResolvedValue(undefined),
     });
     expect(xdk.articleCreateDraft).not.toHaveBeenCalled();
     expect(xdk.articlePublish).toHaveBeenCalledTimes(1);
-    expect(xdk.articlePublish).toHaveBeenCalledWith("existing-draft");
+    expect(xdk.articlePublish).toHaveBeenCalledWith("302");
   });
 
   it.each([
@@ -788,7 +859,7 @@ describe("X quotes and Articles", () => {
   });
 
   it("never publishes after failing to persist a newly created Article draft", async () => {
-    xdk.articleCreateDraft.mockResolvedValue({ data: { id: "draft" } });
+    xdk.articleCreateDraft.mockResolvedValue({ data: { id: "300" } });
     await expect(
       publish({
         socialProviderId: "connection_x",
@@ -806,25 +877,26 @@ describe("X quotes and Articles", () => {
     const result = await publish({
       socialProviderId: "connection_x",
       content: content(article),
-      providerState: { articleId: "draft", articlePostId: "published-post" },
+      providerState: { articleId: "300", articlePostId: "301" },
       persistProviderState: vi.fn().mockResolvedValue(undefined),
     });
-    expect(result.platformPostId).toBe("published-post");
+    expect(result.platformPostId).toBe("301");
     expect(xdk.articleCreateDraft).not.toHaveBeenCalled();
     expect(xdk.articlePublish).not.toHaveBeenCalled();
   });
 
   it("stops automatic retries if a published Article result cannot be saved", async () => {
     xdk.articlePublish.mockResolvedValue({
-      data: { postId: "published-post" },
+      data: { postId: "301" },
     });
     await expect(
       publish({
         socialProviderId: "connection_x",
         content: content(article),
-        providerState: { articleId: "draft" },
+        providerState: { articleId: "300" },
         persistProviderState: vi
           .fn()
+          .mockResolvedValueOnce(undefined)
           .mockRejectedValue(new Error("database unavailable")),
       })
     ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH", retryable: false });
@@ -850,7 +922,7 @@ describe("X quotes and Articles", () => {
       publish({
         socialProviderId: "connection_x",
         content: content(article),
-        providerState: { articleId: "draft" },
+        providerState: { articleId: "300" },
         persistProviderState: vi.fn().mockResolvedValue(undefined),
       })
     ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH", retryable: false });

@@ -16,6 +16,7 @@ import {
   fromUnknownCreate,
   fromUnknownHttp,
   invalidMedia,
+  isDefinitePublishFailure,
   mediaProcessingError,
   mediaProcessingTimeout,
   networkError,
@@ -25,12 +26,13 @@ import {
 import { inspectMedia, readMediaRange } from "../../remote-media";
 import { ConnectionStore } from "../../services/connection-store";
 import { ensureFreshToken } from "../../services/token-service";
-import { publishThread } from "../../thread-checkpoint";
+import { isPostId, publishThread } from "../../thread-checkpoint";
 import type {
   PlatformPublisher,
   PostResult,
   PublishContext,
 } from "../../types";
+import { articleCheckpoint, articleOwner } from "./article-checkpoint";
 import { PROVIDER } from "./constants";
 import { twitterMediaErrors } from "./rules";
 
@@ -461,28 +463,28 @@ const publishTwitterArticle = Effect.fn("publishTwitterArticle")(function* (
     return yield* publishRejected(PROVIDER, "No Article body to publish");
   }
   const client = new Client({ accessToken: profile.accessToken });
-  const storedArticleId = providerState?.articleId;
-  if (
-    storedArticleId !== undefined &&
-    (typeof storedArticleId !== "string" || !storedArticleId)
-  ) {
-    return yield* publishRejected(
-      PROVIDER,
-      "Stored Article progress is invalid"
-    );
+  const articleTarget = articleOwner.safeParse({
+    postId: content.postId,
+    connectionId: profile.id,
+    profileId: profile.profileId,
+  }).data;
+  if (!articleTarget) {
+    return yield* ambiguousPublish(PROVIDER);
   }
-  const storedPostId = providerState?.articlePostId;
-  if (storedPostId !== undefined) {
-    if (typeof storedPostId !== "string" || !storedPostId || !storedArticleId) {
-      return yield* publishRejected(
-        PROVIDER,
-        "Stored Article result is invalid"
-      );
-    }
-    return twitterResult(profile, content.postId, storedPostId);
+  const saved =
+    providerState && articleCheckpoint(providerState, articleTarget);
+  if (!saved && providerState && Object.keys(providerState).length) {
+    return yield* ambiguousPublish(PROVIDER);
   }
-  let articleId =
-    typeof storedArticleId === "string" ? storedArticleId : undefined;
+  if (saved?.articlePostId) {
+    return twitterResult(profile, content.postId, saved.articlePostId);
+  }
+  const save = (state: Record<string, unknown>) =>
+    Effect.tryPromise({
+      try: () => persistProviderState(state),
+      catch: () => ambiguousPublish(PROVIDER),
+    });
+  let articleId = saved?.articleId;
   if (!articleId) {
     const mediaIds = yield* uploadTweetMedia(segment.media, client);
     const draft = yield* Effect.tryPromise({
@@ -506,33 +508,29 @@ const publishTwitterArticle = Effect.fn("publishTwitterArticle")(function* (
         }),
       catch: (error) => fromUnknownCreate(PROVIDER, error),
     });
-    if (!draft.data?.id) {
-      return yield* publishRejected(
-        PROVIDER,
-        "Article draft creation returned no ID"
-      );
+    if (!isPostId(draft?.data?.id) || draft.errors?.length) {
+      return yield* ambiguousPublish(PROVIDER);
     }
     articleId = draft.data.id;
-    const draftId = articleId;
-    yield* Effect.tryPromise({
-      try: () => persistProviderState({ ...providerState, articleId: draftId }),
-      catch: () => ambiguousPublish(PROVIDER),
-    });
+    yield* save({ articleTarget, articleId });
   }
-  const publishId = articleId;
+  const progress = { articleTarget, articleId };
+  yield* save({ ...progress, publishingArticle: true });
   const published = yield* Effect.tryPromise({
-    try: () => client.articles.articlePublish(publishId),
+    try: () => client.articles.articlePublish(progress.articleId),
     catch: (error) => fromUnknownCreate(PROVIDER, error),
-  });
-  if (!published.data?.postId) {
+  }).pipe(Effect.result);
+  if (published._tag === "Failure") {
+    if (isDefinitePublishFailure(published.failure)) {
+      yield* save(progress);
+    }
+    return yield* published.failure;
+  }
+  const articlePostId = published.success?.data?.postId;
+  if (!isPostId(articlePostId) || published.success.errors?.length) {
     return yield* ambiguousPublish(PROVIDER);
   }
-  const articlePostId = published.data.postId;
-  yield* Effect.tryPromise({
-    try: () =>
-      persistProviderState({ ...providerState, articleId, articlePostId }),
-    catch: () => ambiguousPublish(PROVIDER),
-  });
+  yield* save({ ...progress, articlePostId });
   return twitterResult(profile, content.postId, articlePostId);
 });
 
@@ -572,14 +570,6 @@ const publishContent = Effect.fn("publishTwitterContent")(function* (
     }
   }
   if (settings.format === "article") {
-    if (
-      providerState &&
-      Object.keys(providerState).some(
-        (key) => key !== "articleId" && key !== "articlePostId"
-      )
-    ) {
-      return yield* ambiguousPublish(PROVIDER);
-    }
     return yield* publishTwitterArticle(
       content,
       settings,
