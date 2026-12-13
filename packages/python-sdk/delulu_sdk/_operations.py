@@ -423,6 +423,7 @@ PostsListResponseDataItemSelectedGroupsOption0Item = TypedDict("PostsListRespons
 
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0Values", {
     'replyDisabled': NotRequired[bool | None],
+    'languages': NotRequired[list[str] | None],
 })
 
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0", {

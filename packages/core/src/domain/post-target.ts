@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect";
 import { Model } from "effect/schema";
 import { ConnectionId, PostGroupId, PostId, PostTargetId } from "../kernel/ids";
+import { blueskyLanguageIssue } from "../publishing/bluesky";
 import { isDestinationLink } from "../publishing/destination-link";
 import { GoogleBusinessTargetValues } from "../publishing/google-business";
 import { PinterestTargetValues } from "../publishing/pinterest";
@@ -27,7 +28,16 @@ const settings = <Platform extends string, Values extends Schema.Top>(
 export const PlatformSettings = Schema.Union([
   settings(
     "BLUESKY",
-    Schema.Struct({ replyDisabled: Schema.optional(Schema.Boolean) })
+    Schema.Struct({
+      replyDisabled: Schema.optional(Schema.Boolean),
+      languages: Schema.optional(
+        Schema.Array(Schema.String).check(
+          Schema.isMinLength(1),
+          Schema.isMaxLength(3),
+          Schema.makeFilter((tags) => blueskyLanguageIssue(tags) ?? true)
+        )
+      ),
+    })
   ),
   settings(
     "FACEBOOK",

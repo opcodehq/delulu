@@ -317,6 +317,7 @@ export interface FixtureConfig
     ArticleFixtureConfig,
     MediaUploadFixtureConfig,
     CancellationFixtureConfig {
+  blueskyPost?: boolean;
   facebookPage?: boolean;
   pinterestPost?: boolean;
   linkedinPost?: "member" | "organization";
@@ -381,6 +382,7 @@ export function installFixtures() {
   window.fixtureConfig ??= {
     dashboardWarnings: new URLSearchParams(location.search).has("warnings"),
     connections: new URLSearchParams(location.search).has("accounts"),
+    blueskyPost: new URLSearchParams(location.search).has("bluesky"),
     facebookPage: new URLSearchParams(location.search).has("facebook"),
     signedOut: new URLSearchParams(location.search).has("signed-out"),
   };
@@ -1131,31 +1133,43 @@ export function installFixtures() {
       ]);
     } else if (config.connections && url.pathname.endsWith("/connections")) {
       body = list(
-        config.facebookPage
+        config.blueskyPost
           ? [
               ...fixtureConnections,
               {
                 ...fixtureConnections[0],
-                id: "connection_facebook",
-                profileId: "page",
-                platform: "FACEBOOK",
-                displayName: "Example Page",
-                username: "examplepage",
+                id: "connection_bluesky",
+                profileId: "did:plc:abcdefghijklmnopqrstuvwx",
+                platform: "BLUESKY",
+                displayName: "Example Sky",
+                username: "example.bsky.social",
               },
             ]
-          : config.linkedinPost
-            ? fixtureConnections.map((account) =>
-                account.platform === "LINKEDIN"
-                  ? { ...account, accountType: config.linkedinPost }
-                  : account
-              )
-            : config.pinterestPost
-              ? fixtureConnections.map((connection) =>
-                  connection.id === "connection_x"
-                    ? { ...connection, platform: "PINTEREST" }
-                    : connection
+          : config.facebookPage
+            ? [
+                ...fixtureConnections,
+                {
+                  ...fixtureConnections[0],
+                  id: "connection_facebook",
+                  profileId: "page",
+                  platform: "FACEBOOK",
+                  displayName: "Example Page",
+                  username: "examplepage",
+                },
+              ]
+            : config.linkedinPost
+              ? fixtureConnections.map((account) =>
+                  account.platform === "LINKEDIN"
+                    ? { ...account, accountType: config.linkedinPost }
+                    : account
                 )
-              : fixtureConnections
+              : config.pinterestPost
+                ? fixtureConnections.map((connection) =>
+                    connection.id === "connection_x"
+                      ? { ...connection, platform: "PINTEREST" }
+                      : connection
+                  )
+                : fixtureConnections
       );
     } else if (listEndpoint.test(url.pathname)) {
       body = list();

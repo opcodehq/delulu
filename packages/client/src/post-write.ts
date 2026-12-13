@@ -1,5 +1,6 @@
 import { PostWrite } from "@delulu/contracts";
 import { MediaId, makeId, PostGroupId } from "@delulu/core";
+import { blueskyLanguageIssue } from "@delulu/core/publishing/bluesky";
 import { facebookPageAudienceIssue } from "@delulu/core/publishing/facebook";
 import { parseTwitterPostId } from "@delulu/core/publishing/twitter";
 import { Schema } from "effect";
@@ -317,3 +318,32 @@ export const makeSimplePostWrite = (
     privacy: input.privacy,
   });
 };
+
+export function applyBlueskyLanguages(
+  connections: readonly SimplePostConnection[],
+  languages: readonly string[] | undefined
+): SimplePostConnection[] {
+  if (languages === undefined) {
+    return [...connections];
+  }
+  const issue = blueskyLanguageIssue(languages);
+  if (issue) {
+    throw new Error(issue);
+  }
+  const selected = (item: SimplePostConnection) =>
+    item.platform.toUpperCase() === "BLUESKY";
+  if (!connections.some(selected)) {
+    throw new Error("Post languages require at least one Bluesky account");
+  }
+  return connections.map((item) => {
+    if (!selected(item)) {
+      return item;
+    }
+    const saved =
+      item.settings?.platform === "BLUESKY" ? item.settings.values : {};
+    return {
+      ...item,
+      settings: { platform: "BLUESKY", values: { ...saved, languages } },
+    };
+  });
+}

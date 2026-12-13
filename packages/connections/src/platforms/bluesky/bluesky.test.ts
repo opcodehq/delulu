@@ -280,3 +280,36 @@ it("reopens media once for a DPoP challenge without repeating the post", async (
   expect(fetcher.mock.calls[1][1].body).not.toBe(fetcher.mock.calls[3][1].body);
   expect(createRecord).toHaveBeenCalledOnce();
 });
+
+it("carries language tags across all Bluesky thread records", async () => {
+  const ctx = context("hello", "नमस्ते");
+  ctx.content.providerSettings = {
+    type: "BLUESKY",
+    socialProviderId: "bsky",
+    settings: { languages: ["en", "hi", "pt-br"] },
+  };
+  createRecord
+    .mockResolvedValueOnce({ data: ref(1) })
+    .mockResolvedValueOnce({ data: ref(2) });
+  await run(ctx);
+  expect(createRecord).toHaveBeenCalledTimes(2);
+  for (const [, body] of createRecord.mock.calls) {
+    expect(body).toMatchObject({ record: { langs: ["en", "hi", "pt-BR"] } });
+  }
+});
+it.each(
+  [["en", "EN"], ["pt_BR"], ["en", "hi", "sv", "de"], []].map((languages) => ({
+    languages,
+  }))
+)("rejects invalid language tags before sending $languages", async ({
+  languages,
+}) => {
+  const ctx = context("hello");
+  ctx.content.providerSettings = {
+    type: "BLUESKY",
+    socialProviderId: "bsky",
+    settings: { languages },
+  };
+  await expect(run(ctx)).rejects.toMatchObject({ code: "PUBLISH_REJECTED" });
+  expect(createRecord).not.toHaveBeenCalled();
+});

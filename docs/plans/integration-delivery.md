@@ -237,3 +237,9 @@ Run `pnpm --filter @delulu/connections test platforms/facebook/facebook.test.ts`
 [Meta's Page metric definitions](https://developers.facebook.com/docs/graph-api/reference/insights/) include Stories and ads in content views. The report shows Page totals and ranks recent published posts separately. It cannot assign Page views to individual Stories. Page history uses consecutive windows of up to 30 Pacific days. A failed window fails the refresh so a partial period cannot replace the last complete snapshot.
 
 Local checks cover a 90-day range, overlapping samples, a daylight-saving transition, throttling, reaction totals, conflicting duplicate posts and delivery links. The worker keeps a confirmed receipt when the returned link is missing or unsupported. Compare the same dates against an authorized Page and verify direct links for each format before enabling live reporting.
+
+### Bluesky language tags
+
+Choose **Post languages** in the account options or use `delulu post --to bluesky --bluesky-languages en,hi --draft "Hello"`. API and SDK clients set `{"platform":"BLUESKY","values":{"languages":["en","hi"]}}` on the target settings. MCP accepts `blueskyLanguages` on create and update. Omit the setting to leave the language unspecified on new posts. The composer can clear a saved choice.
+
+The [Bluesky post lexicon](https://github.com/bluesky-social/atproto/blob/main/packages/api/lexicons/app/bsky/feed/post.json) accepts up to three tags. We support distinct language tags accepted by Intl up to 64 characters each. Each segment of a thread receives the same canonical tags. Submission rejects unsupported reply restrictions. Local checks cover validation, revision storage and reload, thread payloads, mixed targets and editor behavior. Verify actual rendering with an authorized account. Quote posts and external link cards remain open.

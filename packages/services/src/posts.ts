@@ -523,6 +523,16 @@ export class PostService extends Context.Service<
           }
           if (
             submitting &&
+            target.settings.platform === "BLUESKY" &&
+            target.settings.values.replyDisabled
+          ) {
+            issues.push({
+              path: `targets[${index}].settings.values.replyDisabled`,
+              message: "Bluesky reply restrictions are unavailable",
+            });
+          }
+          if (
+            submitting &&
             connection?.platform === "LINKEDIN" &&
             target.settings.platform === "LINKEDIN"
           ) {

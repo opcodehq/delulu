@@ -567,3 +567,49 @@ it("sends a Story to the selected Facebook Page without a feed fallback", async 
     })
   );
 });
+
+it("applies language tags only to Bluesky and validates them before uploads", async () => {
+  const create = vi.fn(async () => post("draft"));
+  const addMedia = vi.fn(async () => ({
+    id: "media_uploaded123",
+    mediaType: "IMAGE",
+  }));
+  const adapter = adapterFor({
+    create,
+    addMedia,
+    listAccounts: async () => [
+      { id: "connection_bluesky001", platform: "BLUESKY" },
+      { id: "connection_linkedin1", platform: "LINKEDIN" },
+    ],
+  });
+  const input = {
+    caption: "Hello",
+    intent: "draft" as const,
+    accountSelectors: ["bluesky", "linkedin"],
+    mediaSources: ["image.png"],
+    blueskyLanguages: ["en", "hi"],
+  };
+  await expect(
+    submitPost({ ...input, blueskyLanguages: ["en", "EN"] }, adapter)
+  ).rejects.toMatchObject({ code: "INVALID_BLUESKY_LANGUAGES" });
+  await expect(
+    submitPost({ ...input, accountSelectors: ["linkedin"] }, adapter)
+  ).rejects.toMatchObject({ code: "INVALID_BLUESKY_LANGUAGES" });
+  expect(addMedia).not.toHaveBeenCalled();
+  await submitPost(input, adapter);
+  expect(create).toHaveBeenCalledWith(
+    expect.objectContaining({
+      connections: [
+        {
+          id: "connection_bluesky001",
+          platform: "BLUESKY",
+          settings: {
+            platform: "BLUESKY",
+            values: { languages: ["en", "hi"] },
+          },
+        },
+        { id: "connection_linkedin1", platform: "LINKEDIN" },
+      ],
+    })
+  );
+});
