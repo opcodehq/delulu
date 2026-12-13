@@ -891,20 +891,27 @@ export class ChannelMessageService extends Context.Service<
                   "destinationIds"
                 );
               }
+              // Read the applied revision and outstanding edits in one snapshot.
               const sends = yield* sql<
-                DeliveryRow & { content: unknown; appliedRevisionId: string }
-              >`SELECT d.*, r.revision_number, r.content, COALESCE((SELECT e.revision_id FROM channel_message_deliveries e WHERE e.send_delivery_id = d.id AND e.status = 'succeeded' ORDER BY e.updated_at DESC, e.id DESC LIMIT 1), d.revision_id) AS applied_revision_id FROM channel_message_deliveries d JOIN channel_message_revisions r ON r.id = d.revision_id WHERE d.message_id = ${id} AND d.operation = 'send' AND d.status = 'succeeded' AND d.destination_id IN ${sql.in(value.destinationIds)}`.pipe(
+                DeliveryRow & {
+                  content: unknown;
+                  appliedRevisionId: string;
+                  busy: boolean;
+                }
+              >`SELECT d.*, r.revision_number, r.content,
+                  EXISTS (SELECT 1 FROM channel_message_deliveries e
+                    WHERE e.send_delivery_id = d.id AND e.status IN ('queued','running','unknown')) AS busy,
+                  COALESCE((SELECT e.revision_id FROM channel_message_deliveries e
+                    WHERE e.send_delivery_id = d.id AND e.status = 'succeeded'
+                    ORDER BY e.updated_at DESC, e.id DESC LIMIT 1), d.revision_id) AS applied_revision_id
+                FROM channel_message_deliveries d JOIN channel_message_revisions r ON r.id = d.revision_id
+                WHERE d.message_id = ${id} AND d.operation = 'send' AND d.status = 'succeeded'
+                  AND d.destination_id IN ${sql.in(value.destinationIds)}`.pipe(
                 Effect.orDie
               );
               const byDestination = new Map(
                 sends.map((row) => [row.destinationId, row])
               );
-              const active = yield* sql<{
-                sendDeliveryId: string;
-              }>`SELECT send_delivery_id FROM channel_message_deliveries WHERE message_id = ${id} AND operation = 'edit' AND status IN ('queued','running')`.pipe(
-                Effect.orDie
-              );
-              const busy = new Set(active.map((row) => row.sendDeliveryId));
               // Only the sent revision's shape matters (attachment IDs, reply);
               // media deleted since sending must not block a text edit.
               const sentContent = new Map<string, PreparedChannelMessage>();
@@ -927,8 +934,8 @@ export class ChannelMessageService extends Context.Service<
                 if (!sent) {
                   return ["only a confirmed sent message can be edited"];
                 }
-                if (busy.has(sent.id)) {
-                  return ["another edit is still in progress"];
+                if (sent.busy) {
+                  return ["another edit is pending or needs reconciliation"];
                 }
                 if (sent.appliedRevisionId === message.draftRevisionId) {
                   return ["this revision is already applied"];
@@ -1017,6 +1024,21 @@ export class ChannelMessageService extends Context.Service<
           .pipe(Effect.catchTag("SqlError", Effect.die));
       });
 
+      // Older workers may already have queued a retry. Recheck at claim time too.
+      const editBlocked = (delivery: DeliveryRow) =>
+        sql`SELECT 1 FROM channel_message_deliveries e
+            JOIN channel_message_revisions applied ON applied.id = e.revision_id
+            JOIN channel_message_revisions requested ON requested.id = ${delivery.revisionId}
+            WHERE e.send_delivery_id = ${delivery.sendDeliveryId} AND e.id <> ${delivery.id}
+              AND (e.status IN ('queued','running','unknown') OR
+                (e.status = 'succeeded' AND applied.revision_number >= requested.revision_number))
+            LIMIT 1`.pipe(
+          Effect.map((rows) => rows.length > 0),
+          Effect.orDie
+        );
+      const editConflict =
+        "Another edit is pending, needs reconciliation or already applied this or a newer revision.";
+
       const retry = Effect.fn("ChannelMessageService.retry")(function* (
         auth: AuthContext,
         workspaceId: string,
@@ -1040,16 +1062,25 @@ export class ChannelMessageService extends Context.Service<
                   "Only a confirmed failure can be retried. Resolve an unknown outcome first."
                 );
               }
-              const blocking =
-                yield* sql`SELECT id FROM channel_message_deliveries WHERE id <> ${deliveryId} AND ((${delivery.operation} = 'send' AND message_id = ${id} AND destination_id = ${delivery.destinationId} AND operation = 'send' AND status NOT IN ('failed','cancelled')) OR (${delivery.operation} = 'edit' AND send_delivery_id = ${delivery.sendDeliveryId} AND status IN ('queued','running')))`.pipe(
-                  Effect.orDie
-                );
-              if (blocking[0]) {
-                return yield* conflict(
-                  "Another delivery to this destination is unresolved"
-                );
+              if (delivery.operation === "edit") {
+                if (yield* editBlocked(delivery)) {
+                  return yield* conflict(editConflict);
+                }
+              } else {
+                const blocking =
+                  yield* sql`SELECT id FROM channel_message_deliveries
+                  WHERE id <> ${deliveryId} AND message_id = ${id} AND destination_id = ${delivery.destinationId}
+                    AND operation = 'send' AND status NOT IN ('failed','cancelled')`.pipe(
+                    Effect.orDie
+                  );
+                if (blocking[0]) {
+                  return yield* conflict(
+                    "Another delivery to this destination is unresolved"
+                  );
+                }
               }
-              yield* sql`UPDATE channel_message_deliveries SET status = 'queued', error = NULL, attempts = 0, resolved_by_user_id = NULL, updated_at = now() WHERE id = ${deliveryId}`.pipe(
+              // Attempts are monotonic so a late worker cannot finish a manual retry.
+              yield* sql`UPDATE channel_message_deliveries SET status = 'queued', error = NULL, resolved_by_user_id = NULL, updated_at = now() WHERE id = ${deliveryId}`.pipe(
                 Effect.orDie
               );
               yield* enqueue(
@@ -1324,16 +1355,6 @@ export class ChannelMessageService extends Context.Service<
           .pipe(Effect.catchTag("SqlError", Effect.die));
       });
 
-      const finish = (
-        deliveryId: string,
-        status: Status,
-        error: string | null
-      ) =>
-        sql`UPDATE channel_message_deliveries SET status = ${status}, error = ${error}, updated_at = now() WHERE id = ${deliveryId} AND status IN ('running','unknown')`.pipe(
-          Effect.orDie,
-          Effect.asVoid
-        );
-
       const executeDelivery = Effect.fn(
         "ChannelMessageService.executeDelivery"
       )(function* (workspaceId: string, deliveryId: string) {
@@ -1360,6 +1381,13 @@ export class ChannelMessageService extends Context.Service<
                 yield* sql`UPDATE channel_message_deliveries SET status = 'unknown', error = 'The previous attempt did not return a confirmed outcome. Check the destination before taking further action.', updated_at = now() WHERE id = ${deliveryId}`;
                 return null;
               }
+              if (
+                delivery.operation === "edit" &&
+                (yield* editBlocked(delivery))
+              ) {
+                yield* sql`UPDATE channel_message_deliveries SET status = 'failed', error = ${editConflict}, updated_at = now() WHERE id = ${deliveryId}`;
+                return null;
+              }
               yield* sql`UPDATE channel_message_deliveries SET status = 'running', attempts = attempts + 1, updated_at = now() WHERE id = ${deliveryId}`;
               return { ...delivery, attempts: delivery.attempts + 1 };
             })
@@ -1368,6 +1396,13 @@ export class ChannelMessageService extends Context.Service<
         if (claim === null || typeof claim === "number") {
           return claim;
         }
+        const owned = sql`id = ${deliveryId} AND attempts = ${claim.attempts}`;
+        const finish = (status: Status, error: string | null) =>
+          sql`UPDATE channel_message_deliveries SET status = ${status}, error = ${error}, updated_at = now()
+            WHERE ${owned} AND status IN ('running','unknown')`.pipe(
+            Effect.orDie,
+            Effect.asVoid
+          );
         const prepared = yield* Effect.gen(function* () {
           yield* requireEnabled();
           yield* authorize(
@@ -1435,7 +1470,7 @@ export class ChannelMessageService extends Context.Service<
             "message" in prepared.failure
               ? prepared.failure.message
               : "Not eligible";
-          yield* finish(deliveryId, "failed", `Nothing was sent: ${reason}`);
+          yield* finish("failed", `Nothing was sent: ${reason}`);
           return null;
         }
         const { destination, message, adapter, replyToRemoteId, credentials } =
@@ -1451,9 +1486,8 @@ export class ChannelMessageService extends Context.Service<
             })
             .pipe(Effect.result);
           yield* result._tag === "Success"
-            ? finish(deliveryId, "succeeded", null)
+            ? finish("succeeded", null)
             : finish(
-                deliveryId,
                 result.failure.outcome === "rejected" ? "failed" : "unknown",
                 result.failure.message
               );
@@ -1469,7 +1503,7 @@ export class ChannelMessageService extends Context.Service<
           })
           .pipe(Effect.result);
         if (result._tag === "Success") {
-          yield* sql`UPDATE channel_message_deliveries SET status = 'succeeded', remote_message_ids = ${[...result.success.remoteMessageIds]}::text[], remote_url = ${result.success.remoteUrl}, error = NULL, updated_at = now() WHERE id = ${deliveryId} AND status IN ('running','unknown')`.pipe(
+          yield* sql`UPDATE channel_message_deliveries SET status = 'succeeded', remote_message_ids = ${[...result.success.remoteMessageIds]}::text[], remote_url = ${result.success.remoteUrl}, error = NULL, updated_at = now() WHERE ${owned} AND status IN ('running','unknown')`.pipe(
             Effect.orDie
           );
           return null;
@@ -1483,7 +1517,7 @@ export class ChannelMessageService extends Context.Service<
         ) {
           // Definitely not sent: wait for the provider's window, then run again.
           const requeued =
-            yield* sql`UPDATE channel_message_deliveries SET status = 'queued', error = ${error.message}, updated_at = now() WHERE id = ${deliveryId} AND status = 'running' RETURNING id`.pipe(
+            yield* sql`UPDATE channel_message_deliveries SET status = 'queued', error = ${error.message}, updated_at = now() WHERE ${owned} AND status = 'running' RETURNING id`.pipe(
               Effect.orDie
             );
           if (requeued[0]) {
@@ -1494,7 +1528,6 @@ export class ChannelMessageService extends Context.Service<
           }
         }
         yield* finish(
-          deliveryId,
           error.outcome === "rejected" ? "failed" : "unknown",
           error.message
         );
