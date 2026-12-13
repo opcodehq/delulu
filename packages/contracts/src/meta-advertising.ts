@@ -5,18 +5,19 @@ import {
 import { Schema } from "effect";
 import { HttpApi, HttpApiEndpoint, HttpApiGroup } from "effect/http-api";
 import {
-  ConflictErrorResponse,
-  ForbiddenErrorResponse,
-  NotFoundErrorResponse,
-  ProviderUnavailableErrorResponse,
-  ValidationErrorResponse,
-} from "./errors";
+  AdvertisingAttemptId,
+  AdvertisingCallback,
+  AdvertisingProof,
+  AdvertisingStart,
+  common,
+  cursor,
+} from "./advertising";
 import { Authentication } from "./middleware";
 
 export const MetaAccountId = Schema.String.check(
   Schema.isPattern(/^act_[1-9][0-9]{0,24}$/)
 );
-export const MetaAttemptId = Schema.String.check(Schema.isUUID(4));
+export const MetaAttemptId = AdvertisingAttemptId;
 export const MetaReceipt = Schema.Struct({
   completionId: MetaAttemptId,
   accountIds: Schema.Array(MetaAccountId).check(
@@ -25,20 +26,10 @@ export const MetaReceipt = Schema.Struct({
   ),
 });
 
-const nonce = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/));
-export const MetaStart = Schema.Struct({
-  attemptId: MetaAttemptId,
-  proof: nonce,
-  url: Schema.NonEmptyString,
-  expiresAt: Schema.NonEmptyString,
-});
-const attempt = { attemptId: MetaAttemptId, proof: nonce };
-export const MetaProof = Schema.Struct(attempt);
-export const MetaCallback = Schema.Struct({
-  ...attempt,
-  state: nonce,
-  code: Schema.NonEmptyString.check(Schema.isMaxLength(4096)),
-});
+export const MetaStart = AdvertisingStart;
+export const MetaProof = AdvertisingProof;
+export const MetaCallback = AdvertisingCallback;
+const attempt = MetaProof.fields;
 export const MetaStatus = Schema.Union([
   Schema.Struct({
     phase: Schema.Literals([
@@ -53,7 +44,6 @@ export const MetaStatus = Schema.Union([
   }),
   Schema.Struct({ phase: Schema.Literal("completed"), receipt: MetaReceipt }),
 ]);
-const cursor = Schema.NonEmptyString.check(Schema.isMaxLength(32_768));
 export const MetaPageRequest = Schema.Struct({
   ...attempt,
   cursor: Schema.optional(cursor),
@@ -138,16 +128,6 @@ export const MetaCompletion = Schema.Struct({
   ...attempt,
   ...MetaReceipt.fields,
 });
-const common = {
-  params: { workspaceId: Schema.NonEmptyString },
-  error: [
-    ConflictErrorResponse,
-    ForbiddenErrorResponse,
-    NotFoundErrorResponse,
-    ValidationErrorResponse,
-    ProviderUnavailableErrorResponse,
-  ],
-};
 // The browser forwards the callback once. Codes and proofs never enter API URLs.
 export const MetaAdsGroup = HttpApiGroup.make("metaAds")
   .add(

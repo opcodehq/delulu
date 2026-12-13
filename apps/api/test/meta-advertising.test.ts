@@ -1,57 +1,21 @@
-import { generateKeyPairSync } from "node:crypto";
-import { UnauthorizedError } from "@delulu/contracts";
-import {
-  MetaConsentApi,
-  type MetaStart,
-} from "@delulu/contracts/meta-advertising";
+import { MetaConsentApi } from "@delulu/contracts/meta-advertising";
 import { metaTestDatabase } from "@delulu/db/testing/meta-advertising";
-import {
-  ClerkTokenVerifier,
-  IdentityService,
-  RateLimiterService,
-} from "@delulu/services";
+import { IdentityService } from "@delulu/services";
 import { installMetaRevision } from "@delulu/services/private-meta-advertising";
 import { Effect, Layer, Redacted } from "effect";
 import { HttpRouter, HttpServer } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import { SqlClient } from "effect/sql";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
-import { makeBaseLayer } from "../src/base-layer";
-import type { Env } from "../src/env";
 import { MetaConsentHandlers } from "../src/meta-advertising-handlers";
+import {
+  advertisingBase,
+  advertisingCalls,
+  subjects,
+} from "./advertising-fixture";
 
-const subjects = {
-  owner: `meta_owner_${crypto.randomUUID()}`,
-  stranger: `meta_stranger_${crypto.randomUUID()}`,
-};
-const clerk = Layer.succeed(
-  ClerkTokenVerifier,
-  ClerkTokenVerifier.of({
-    verify: (token) =>
-      token === "owner" || token === "stranger"
-        ? Effect.succeed({ sub: subjects[token] })
-        : Effect.fail(new UnauthorizedError({ message: "Invalid session" })),
-  })
-);
-const shared = makeBaseLayer(
-  {
-    DATABASE_URL:
-      process.env.DATABASE_URL ??
-      "postgres://delulu:delulu@localhost:5432/delulu",
-    ENCRYPTION_SECRET: "meta-http-test-secret",
-    DELULU_DEPLOYMENT_MODE: "self_hosted",
-    APP_BASE_URL: "https://app.example.com",
-    AS_SIGNING_KEY: generateKeyPairSync("ec", { namedCurve: "P-256" })
-      .privateKey.export({ type: "pkcs8", format: "pem" })
-      .toString(),
-  } as unknown as Env,
-  {
-    clerk,
-    rateLimiter: RateLimiterService.inMemoryLayer({ sessionPerMinute: 100 }),
-  }
-);
 const { pg, create, drop } = metaTestDatabase();
-const base = Layer.merge(shared, pg);
+const base = advertisingBase(pg);
 const { handler, dispose } = HttpRouter.toWebHandler(
   HttpApiBuilder.layer(MetaConsentApi).pipe(
     Layer.provide(MetaConsentHandlers),
@@ -82,34 +46,7 @@ afterAll(async () => {
   await Effect.runPromise(drop.pipe(Effect.provide(pg)));
 });
 afterEach(() => vi.restoreAllMocks());
-const call = (name: string, body: unknown, token = "owner") =>
-  handler(
-    new Request(
-      "https://api.test/v1/workspaces/" +
-        workspaceId +
-        "/advertising/meta/" +
-        name,
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          ...(token ? { authorization: "Bearer " + token } : {}),
-        },
-        body: JSON.stringify(body),
-      }
-    )
-  );
-async function start() {
-  const response = await call("start", {});
-
-  const { url, attemptId, proof } =
-    (await response.json()) as typeof MetaStart.Type;
-  return {
-    response,
-    attempt: { attemptId, proof },
-    state: new URL(url).searchParams.get("state")!,
-  };
-}
+const { call, start } = advertisingCalls(handler, "meta", () => workspaceId);
 it("requires an authenticated workspace session and rejects foreign and lost proofs before exchange", async () => {
   const send = vi
     .spyOn(globalThis, "fetch")

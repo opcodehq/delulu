@@ -1,3 +1,4 @@
+import { GoogleCustomerId } from "@delulu/core/domain/advertising";
 import { Effect, Redacted, Schema } from "effect";
 import { advertisingJson } from "./advertising-http";
 
@@ -24,9 +25,7 @@ export class GoogleAdsError extends Schema.TaggedError<GoogleAdsError>()(
 ) {}
 export const googleAdsFailure = (reason: GoogleAdsError["reason"]) =>
   new GoogleAdsError({ reason });
-export const googleAdsId = Schema.String.check(
-  Schema.isPattern(/^[1-9][0-9]{0,18}$/)
-);
+export const googleAdsId = GoogleCustomerId;
 export const googlePageToken = Schema.String.check(
   Schema.isPattern(/^[!-~]{1,4096}$/)
 );

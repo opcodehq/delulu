@@ -1,6 +1,6 @@
 import {
   AdvertisingCount,
-  AdvertisingDay,
+  googleReportRange,
 } from "@delulu/core/domain/advertising";
 import { Effect, Schema } from "effect";
 import {
@@ -14,9 +14,7 @@ import {
 } from "./google-ads";
 
 export const reportQuery = Schema.Struct({
-  level: Schema.Literals(["account", "campaign", "adGroup", "ad"]),
-  since: AdvertisingDay,
-  until: AdvertisingDay,
+  ...googleReportRange,
   pageToken: Schema.optional(googlePageToken),
 }).check(Schema.makeFilter((r) => r.since <= r.until));
 const dimensions = {

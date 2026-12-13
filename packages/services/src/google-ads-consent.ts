@@ -66,8 +66,11 @@ export const startGoogleAds = Effect.fnUntraced(function* (
   );
 });
 
-function status(row: AttemptRow) {
+const status = Effect.fnUntraced(function* (row: AttemptRow) {
   if (row.phase === "completed") {
+    if (!(row.customerId && row.grantId)) {
+      return yield* googleAdsFailure("invalid");
+    }
     return {
       phase: "completed",
       receipt: {
@@ -78,11 +81,11 @@ function status(row: AttemptRow) {
     } as const;
   }
   return { phase: row.phase } as const;
-}
+});
 export const googleAdsStatus = Effect.fnUntraced(function* (
   input: GoogleAdsAttempt
 ) {
-  return status(yield* loadAttempt(input));
+  return yield* status(yield* loadAttempt(input));
 });
 export const cancelGoogleAds = Effect.fnUntraced(function* (
   input: GoogleAdsAttempt
@@ -147,7 +150,7 @@ export const acceptGoogleAdsCode = Effect.fnUntraced(function* (
     })
   );
   if (!claim.claimed) {
-    return status(claim.row);
+    return yield* status(claim.row);
   }
   const result = yield* issueGoogleAdsToken(claim.app, {
     code,
