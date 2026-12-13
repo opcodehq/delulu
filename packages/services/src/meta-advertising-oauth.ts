@@ -1,6 +1,7 @@
 import { MetaReceipt as receiptSchema } from "@delulu/contracts/meta-advertising";
 import { Effect, Equal, Redacted, Schema } from "effect";
 import { SqlClient } from "effect/sql";
+import { digest } from "./advertising-session";
 import { randomTokenBase64Url, timingSafeEqual } from "./crypto";
 import {
   authorizationUrl,
@@ -12,7 +13,6 @@ import {
 import {
   authorizeMeta,
   binding,
-  digest,
   loadAttempt,
   type MetaAttempt,
   type MetaSession,

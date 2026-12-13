@@ -12,7 +12,14 @@ export interface GoogleAdsRoute {
 export class GoogleAdsError extends Schema.TaggedError<GoogleAdsError>()(
   "GoogleAdsError",
   {
-    reason: Schema.Literals(["invalid", "denied", "unavailable"]),
+    reason: Schema.Literals([
+      "invalid",
+      "denied",
+      "unavailable",
+      "conflict",
+      "expired",
+      "uncertain",
+    ]),
   }
 ) {}
 export const googleAdsFailure = (reason: GoogleAdsError["reason"]) =>

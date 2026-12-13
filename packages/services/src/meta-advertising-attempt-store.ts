@@ -2,17 +2,17 @@ import {
   MetaReceipt as receiptSchema,
   MetaAttemptId as uuid,
 } from "@delulu/contracts/meta-advertising";
-import { type AuthContext, TokenCipher } from "@delulu/core";
+
 import { Effect, Redacted, Schema } from "effect";
 import { SqlClient } from "effect/sql";
-import { sha256Hex } from "./crypto";
+import {
+  type AdvertisingSession,
+  advertisingSession,
+  digest,
+} from "./advertising-session";
 import { type MetaApp, metaError } from "./meta-advertising";
-import { WorkspaceAccessService } from "./workspace-access";
 
-export interface MetaSession {
-  auth: AuthContext;
-  workspaceId: string;
-}
+export type MetaSession = AdvertisingSession;
 export interface MetaAttempt extends MetaSession {
   attemptId: string;
   proof: string;
@@ -47,7 +47,6 @@ export interface Snapshot extends Revision {
   revoked: boolean;
 }
 
-export const digest = (value: string) => Effect.promise(() => sha256Hex(value));
 export const binding = (row: Snapshot) => [
   "meta-ads",
   1,
@@ -56,58 +55,12 @@ export const binding = (row: Snapshot) => [
   row.id,
   row.revisionId,
 ];
-export const seal = Effect.fnUntraced(function* (value: unknown) {
-  const encrypted = yield* (yield* TokenCipher)
-    .encrypt(JSON.stringify(value))
-    .pipe(Effect.mapError(() => metaError("unavailable")));
-  return encrypted.cipherVersion + "." + encrypted.ciphertext;
-});
-export const unseal = Effect.fnUntraced(function* (envelope: string) {
-  if (!envelope.startsWith("v1.") || envelope.length > 32_768) {
-    return yield* metaError("invalid");
-  }
-  const ciphertext = envelope.slice(3);
-  const canonical = yield* Effect.try({
-    try: () => btoa(atob(ciphertext)),
-    catch: () => metaError("invalid"),
-  });
-  if (canonical !== ciphertext) {
-    return yield* metaError("invalid");
-  }
-  const raw = yield* (yield* TokenCipher)
-    .decrypt({ ciphertext, cipherVersion: "v1" })
-    .pipe(Effect.mapError(() => metaError("invalid")));
-  return yield* Effect.try({
-    try: () => JSON.parse(raw) as unknown,
-    catch: () => metaError("invalid"),
-  });
-});
-
-export const authorizeMeta = Effect.fnUntraced(function* (
-  { auth, workspaceId }: MetaSession,
-  lock = false
-) {
-  if (auth.credential !== "session") {
-    return yield* metaError("denied");
-  }
-  if (lock) {
-    const sql = yield* SqlClient.SqlClient;
-    yield* sql`SELECT w.id FROM workspaces w JOIN workspace_members m ON m.workspace_id=w.id
-      WHERE w.id=${workspaceId} AND m.user_id=${auth.userId} FOR SHARE OF w,m`;
-    yield* sql`SELECT a.id FROM agency_customer_access a JOIN workspaces w ON w.agency_id=a.agency_id
-      WHERE w.id=${workspaceId} AND a.user_id=${auth.userId} AND a.revoked_at IS NULL FOR SHARE OF a`;
-    yield* sql`SELECT s.access_id FROM agency_customer_access_workspaces s JOIN agency_customer_access a ON a.id=s.access_id
-      WHERE s.workspace_id=${workspaceId} AND a.user_id=${auth.userId} FOR SHARE OF s`;
-  }
-  const access = yield* (yield* WorkspaceAccessService).require({
-    auth,
-    workspaceId,
-    scope: "accounts:write",
-  });
-  if (access.role !== "owner" && access.role !== "admin") {
-    return yield* metaError("denied");
-  }
-});
+export const {
+  seal,
+  unseal,
+  authorize: authorizeMeta,
+  readCursor: readMetaCursor,
+} = advertisingSession(metaError);
 
 // Installation runs only through the private control plane. Grant access never
 // follows a new secret implicitly. Rotating the application pins a new revision.
@@ -283,21 +236,3 @@ export const retireMetaCredentials = Effect.fn("MetaAds.retireCredentials")(
     return { attempts, grants: expired.length };
   }
 );
-
-const cursorSchema = Schema.Struct({
-  key: Schema.String,
-  after: Schema.NonEmptyString,
-});
-export const readMetaCursor = Effect.fnUntraced(function* (
-  key: string,
-  cursor?: string
-) {
-  if (cursor === undefined) {
-    return;
-  }
-  const value = yield* unseal(cursor);
-  if (!Schema.is(cursorSchema)(value) || value.key !== key) {
-    return yield* metaError("invalid");
-  }
-  return value.after;
-});

@@ -5,8 +5,10 @@ import { SqlClient } from "effect/sql";
 import { makePostgresTypes } from "../src/postgres-types";
 import { executeSqlScript } from "../src/sql-script";
 
-export function metaTestDatabase() {
-  const schema = "meta_ads_" + crypto.randomUUID().replaceAll("-", "");
+export const metaTestDatabase = () => advertisingTestDatabase("meta");
+export const googleAdsTestDatabase = () => advertisingTestDatabase("google");
+function advertisingTestDatabase(provider: "meta" | "google") {
+  const schema = provider + "_ads_" + crypto.randomUUID().replaceAll("-", "");
   const pg = PgClient.layer({
     types: makePostgresTypes(),
     url: Redacted.make(
@@ -29,7 +31,10 @@ export function metaTestDatabase() {
         }
         yield* executeSqlScript(
           readFileSync(
-            new URL("../proposals/meta-advertising.sql", import.meta.url),
+            new URL(
+              "../proposals/" + provider + "-advertising.sql",
+              import.meta.url
+            ),
             "utf8"
           )
         );

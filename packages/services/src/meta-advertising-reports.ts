@@ -5,10 +5,10 @@ import {
 } from "@delulu/contracts/meta-advertising";
 import { Effect, Redacted, Schema } from "effect";
 import { SqlClient } from "effect/sql";
+import { digest } from "./advertising-session";
 import { metaAccounts, metaError, nextMetaPage } from "./meta-advertising";
 import {
   authorizeMeta,
-  digest,
   type MetaSession,
   pinnedApp,
   readMetaCursor,
