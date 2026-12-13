@@ -17,6 +17,7 @@ import { Icon } from "@delulu/design-system/providers/icon";
 import { CancelCircleIcon, Tick01Icon } from "@delulu/icons";
 import React from "react";
 import { toast } from "sonner";
+import { tikTokAudienceLabels } from "@/features/publishing/tiktok-audiences";
 import type { PostView } from "@/shared/workspace-views";
 import { useApiClient } from "@/shell/providers/api-client";
 import { useWorkspaceSelection } from "@/shell/providers/workspace";
@@ -258,6 +259,35 @@ function ReviewDestination({
     settings.values.reshareOf !== undefined
   ) {
     return <LinkedInSource urn={settings.values.reshareOf} />;
+  }
+  if (settings.platform === "TIKTOK") {
+    const {
+      privacy,
+      allowComments,
+      allowDuet,
+      allowStitch,
+      isAigc,
+      promotionContent,
+    } = settings.values;
+    const enabled = [
+      allowComments && "Comments",
+      allowDuet && "Duet",
+      allowStitch && "Stitch",
+    ].filter(Boolean);
+    const disclosure = {
+      NONE: "None",
+      SELF: "Your brand",
+      PAID: "Paid partnership",
+      BOTH: "Your brand and paid partnership",
+    }[promotionContent];
+    return (
+      <div className="space-y-1 text-sm">
+        <p>TikTok audience · {tikTokAudienceLabels[privacy]}</p>
+        <p>Interactions · {enabled.join(", ") || "None"}</p>
+        <p>Disclosure · {disclosure}</p>
+        <p>AI-generated label · {isAigc ? "On" : "Off"}</p>
+      </div>
+    );
   }
   if (settings.platform === "LINKEDIN" && settings.values.poll) {
     const { question, options, duration } = settings.values.poll;

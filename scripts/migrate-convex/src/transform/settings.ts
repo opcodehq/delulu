@@ -1,4 +1,5 @@
 import { isLinkedInAudience } from "@delulu/core/publishing/linkedin";
+import { tikTokSettingsSchema } from "@delulu/core/publishing/post";
 import { TransformFatal } from "./context";
 /**
  * Default `PlatformSettings` per platform. Reproduced from
@@ -58,21 +59,9 @@ export const settingsFor = (
     case "THREADS":
       return { platform: "THREADS", values: { replyControl: "everyone" } };
     case "TIKTOK":
-      return {
-        platform: "TIKTOK",
-        values: {
-          privacy:
-            privacy === "MUTUAL_FOLLOW_FRIENDS" ||
-            privacy === "FOLLOWER_OF_CREATOR" ||
-            privacy === "SELF_ONLY"
-              ? privacy
-              : "PUBLIC_TO_EVERYONE",
-          allowComments: true,
-          allowDuet: true,
-          allowStitch: true,
-          promotionContent: "NONE",
-        },
-      };
+      throw new TransformFatal(
+        "Cannot infer TikTok audience from legacy post privacy"
+      );
     case "TWITTER":
       return { platform: "TWITTER", values: { replyRestriction: "everyone" } };
     case "YOUTUBE":
@@ -91,20 +80,13 @@ export const settingsFor = (
   }
 };
 
-/** Map legacy TikTok settings onto the new TikTok `PlatformSettings` values. */
-export const tiktokSettingsFrom = (settings: {
-  readonly privacy: string;
-  readonly allowComments: boolean;
-  readonly allowDuet: boolean;
-  readonly allowStitch: boolean;
-  readonly promotionContent: string;
-}): PlatformSettingsValue => ({
-  platform: "TIKTOK",
-  values: {
-    privacy: settings.privacy,
-    allowComments: settings.allowComments,
-    allowDuet: settings.allowDuet,
-    allowStitch: settings.allowStitch,
-    promotionContent: settings.promotionContent,
-  },
-});
+/** A generic post privacy value cannot authorize TikTok delivery. */
+export const tiktokSettingsFrom = (input: unknown): PlatformSettingsValue => {
+  const parsed = tikTokSettingsSchema.safeParse(input);
+  if (!parsed.success) {
+    throw new TransformFatal(
+      "Cannot safely import TikTok audience or disclosure"
+    );
+  }
+  return { platform: "TIKTOK", values: parsed.data };
+};

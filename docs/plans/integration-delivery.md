@@ -753,3 +753,11 @@ Evidence under `.context/li-audience-*` covers 50 browser checks, 506 worker, se
 The composer supports explicit person and organization URNs and a choice of repeated names. The CLI, MCP and SDKs accept ordered UTF-16 offsets, names and URNs. Approval highlights the selected occurrence. The service and publisher validate the target caption before submission and upload. Recovery compares the recipient, name and position with the confirmed receipt.
 
 Local evidence under `.context/li-mention-*` covers 54 browser checks, 508 database tests, 530 provider tests, 10 manifest tests, the installed SDKs and links across 45 pages. The Page fixture recovered a post with two mentions after simulated acceptance. A regression test reproduced partial words becoming hashtags beside a mention and now passes. The separate `linkedin-mentions` case remained off. Live name matching, recipient identity and rendering still require an authorized check.
+
+### TikTok publishing controls · 2026-12-14
+
+New TikTok targets require an explicit audience. Bulk uploads use one set of settings per creator across the selected videos. The CLI and MCP expose creator restrictions and preserve omitted settings on edit. Approval shows the selected audience, interaction choices and commercial and AI disclosures. Existing saved audiences remain unchanged.
+
+Local evidence in `.context/tiktok-*` includes the original public fallback, opt-in regressions, 60 desktop and mobile checks, 531 provider tests, 508 database tests, 51 client tests, 118 CLI tests, 27 MCP tests, 253 app tests and a link check across 45 generated pages. Live publishing stayed disabled. See [PV05](launch-provider-acceptance.md) for outstanding provider checks.
+
+The legacy importer now stops when a TikTok audience is absent or invalid, even if the generic post says public. A malformed per-account setting cannot fall back to an older choice. All 42 importer unit tests and six isolated database tests passed, including unchanged pending delivery after a rejected import.

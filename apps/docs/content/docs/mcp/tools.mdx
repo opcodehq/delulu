@@ -40,6 +40,12 @@ Create hosted checkout for an eligible payer.
 
 List connected accounts in the resolved workspace or pass `workspaceId`. Use `limit` (1–100, default 20) and `offset` (default 0) to page through the results. For the next page, increment the offset by the number of accounts returned. Stop when you reach `total`.
 
+### `get_tiktok_creator`
+
+Pass the connected account `id` and optional `workspaceId`. Requires `accounts:read`.
+Display the available privacy choices, disabled interactions and maximum video length
+to the creator before asking for [TikTok settings](/guides/publishing/#choose-tiktok-settings).
+
 ### `get_account`
 
 | Field | Type | Required |
@@ -135,6 +141,12 @@ For an X poll, pass
 to `create_post`, `submit_post_for_review` or `update_post`. The poll belongs
 to the first post. Use `"x": {"poll": null}` to remove it while keeping the
 reply audience. See [X polls](/guides/publishing/#run-an-x-poll).
+
+For TikTok, call `get_tiktok_creator` first. On `create_post` and `submit_post_for_review`,
+pass the creator’s choice in `tiktok.privacy`. For example, `"tiktok":{"privacy":"SELF_ONLY","allowComments":true}`
+allows comments on an Only me post. Use `allowDuet`, `allowStitch`, `isAigc` and
+`promotionContent` for the other choices. On `update_post`, omitted fields retain
+their saved values. Every added TikTok target needs an explicit audience.
 
 For YouTube, pass `"youtube": {"hasPaidProductPlacement":true}` on
 `create_post`, `submit_post_for_review` or `update_post`. On edit, omitting

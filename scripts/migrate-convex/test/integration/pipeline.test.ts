@@ -16,7 +16,11 @@ import { runVerify } from "../../src/verify/run";
 import { checkInvariants } from "../../src/verify/structural";
 import { buildSnapshotZip } from "../fixtures/builder";
 import { withEncryptedTokens } from "../fixtures/encrypt";
-import { legacyTables, linkedInSnapshot } from "../fixtures/legacy-data";
+import {
+  legacyTables,
+  linkedInSnapshot,
+  tikTokSnapshot,
+} from "../fixtures/legacy-data";
 
 const SECRET = "integration-secret";
 
@@ -159,6 +163,15 @@ describe("migrate-convex integration", () => {
       expect(pending).toEqual([
         { id: expect.any(String), visibility: "LOGGED_IN" },
       ]);
+      const missing = join(outDir, "missing-tiktok.zip");
+      writeFileSync(
+        missing,
+        buildSnapshotZip(await withEncryptedTokens(tikTokSnapshot(), SECRET))
+      );
+      await expect(
+        run(runMigration({ snapshotPath: missing, outputDir: outDir }))
+      ).rejects.toThrow("TikTok");
+      expect(await readPending()).toEqual(pending);
       await expect(importAudience("UNKNOWN")).rejects.toThrow("LinkedIn");
       expect(await readPending()).toEqual(pending);
     } finally {

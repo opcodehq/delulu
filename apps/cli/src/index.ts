@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 import { writeFile } from "node:fs/promises";
 import {
   type ApiClient,
@@ -81,6 +82,7 @@ import {
   validateThreadTargets,
   withThreadOptions,
 } from "./thread.js";
+import { tiktokOptions, withTikTokOptions } from "./tiktok.js";
 import { addMedia } from "./upload.js";
 import { CLI_VERSION } from "./version.js";
 import {
@@ -384,6 +386,33 @@ program
           connection: connectionId,
           count: data.items.length,
           bookmark: data.bookmark,
+        },
+        data,
+      };
+    })
+  );
+
+program
+  .command("tiktok-creator <connection-id>")
+  .description(
+    "Read the creator's current TikTok audience choices, interaction restrictions and video limit"
+  )
+  .action((connectionId: string) =>
+    run(async ({ client, workspaceId }) => {
+      const id = await workspaceId();
+      const data = await runEffect(
+        client.connections.tiktokCreatorInfo({
+          params: { workspaceId: id, id: connectionId },
+        })
+      );
+      return {
+        status: "ok",
+        message: "TikTok creator settings",
+        summary: {
+          workspace: id,
+          connection: connectionId,
+          creator: data.creator_username,
+          audiences: data.privacy_level_options,
         },
         data,
       };
@@ -1350,7 +1379,7 @@ function linkedinOptions({
 }
 
 const withPublishingOptions = (command: Command) =>
-  withVideoOptions(command)
+  withVideoOptions(withTikTokOptions(command))
     .option(
       "--snapchat-locale <locale>",
       "Spotlight language and region, such as fr_CA"
@@ -1519,6 +1548,7 @@ withThreadOptions(withPublishingOptions(program.command("post [caption]")))
           ? "schedule"
           : "draft";
       const cover = videoCoverOptions(command);
+      const tiktok = tiktokOptions(command);
       const youtube = youtubeOptions(command);
       const linkedin = linkedinOptions(command);
       const reference = blueskyLink(command);
@@ -1532,6 +1562,7 @@ withThreadOptions(withPublishingOptions(program.command("post [caption]")))
         ...(threads ? { threads } : {}),
         ...(segments ? { segments } : {}),
         ...(cover ? { cover } : {}),
+        ...(tiktok ? { tiktok } : {}),
         ...(youtube ? { youtube } : {}),
         ...(reference === undefined ? {} : { reference }),
         ...(blueskyCard === undefined ? {} : { blueskyCard }),
@@ -1652,6 +1683,7 @@ withThreadOptions(withPublishingOptions(program.command("post [caption]")))
             blueskyCard,
             blueskyLanguages,
             blueskyReference,
+            tiktok,
             youtube,
             story: Boolean(command.story),
             accountSelectors: command.to,
@@ -1852,6 +1884,7 @@ withThreadOptions(
         throw usageError("Choose only one of --at or --draft");
       }
       const cover = videoCoverOptions(command);
+      const tiktok = tiktokOptions(command);
       const youtube = youtubeOptions(command);
       const linkedin = linkedinOptions(command);
       const reference = blueskyLink(command);
@@ -1878,6 +1911,7 @@ withThreadOptions(
           ...(threads ? { threads } : {}),
           ...(segments ? { segments } : {}),
           ...(cover ? { cover } : {}),
+          ...(tiktok ? { tiktok } : {}),
           ...(youtube ? { youtube } : {}),
           ...(reference === undefined ? {} : { reference }),
           ...(blueskyCard === undefined ? {} : { blueskyCard }),
@@ -1957,6 +1991,7 @@ withThreadOptions(
             : undefined,
         privacy: command.privacy,
         linkedin,
+        tiktok,
         youtube,
       };
       let payload = makePostEdit(current, {

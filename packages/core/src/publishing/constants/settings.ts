@@ -11,22 +11,12 @@ import type {
   TwitterSettings,
   YouTubeSettings,
 } from "../post";
-import { promotionContentTypes, tikTokPrivacyLevels } from "../post";
+import { promotionContentTypes } from "../post";
 
 export { DEFAULT_GOOGLE_BUSINESS_SETTINGS } from "../google-business";
 
-/**
- * Default settings for TikTok platform
- * - Public visibility (note: actual privacy will be set based on creator's available options)
- * - No interaction enabled: TikTok's publishing guidelines require comments,
- *   Duet and Stitch to be turned on explicitly by the creator
- * - No commercial content disclosure
- *
- * IMPORTANT: The privacy field should be overridden with the first available option
- * from the TikTok creator API's privacy_level_options when initializing settings.
- */
-export const DEFAULT_TIKTOK_SETTINGS: TikTokSettings = {
-  privacy: tikTokPrivacyLevels.PUBLIC_TO_EVERYONE,
+/** TikTok requires the creator to select an available audience for each post. */
+export const DEFAULT_TIKTOK_SETTINGS: Omit<TikTokSettings, "privacy"> = {
   allowComments: false,
   allowDuet: false,
   allowStitch: false,

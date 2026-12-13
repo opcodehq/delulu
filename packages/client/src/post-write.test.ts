@@ -269,3 +269,31 @@ it("retains the CLI group ID across runtimes and separates workspaces and keys",
   expect(await submissionGroupId("workspace_a", "other")).not.toBe(id);
   expect(await submissionGroupId("workspace_b", "operation")).not.toBe(id);
 });
+
+describe("TikTok consent", () => {
+  const post = {
+    caption: "Film",
+    connections: [{ id: "creator", platform: "TIKTOK" }],
+  };
+  it.each([
+    undefined,
+    "PUBLIC",
+    "SELF_ONLy",
+  ])("rejects unselected or invalid audience %s", (privacy) => {
+    expect(() => makeSimplePostWrite({ ...post, privacy })).toThrow(
+      "TikTok privacy"
+    );
+  });
+  it("starts with interactions off for an explicitly chosen audience", () => {
+    expect(
+      makeSimplePostWrite({ ...post, privacy: "SELF_ONLY" }).targets[0]
+        ?.settings.values
+    ).toEqual({
+      privacy: "SELF_ONLY",
+      allowComments: false,
+      allowDuet: false,
+      allowStitch: false,
+      promotionContent: "NONE",
+    });
+  });
+});

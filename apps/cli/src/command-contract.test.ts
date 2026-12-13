@@ -11,6 +11,7 @@ const commands = [
   "accounts",
   "article",
   "pinterest-destinations",
+  "tiktok-creator",
   "youtube-categories",
   "insights",
   "webhooks",

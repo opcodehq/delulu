@@ -4,7 +4,9 @@ import {
   linkedInAudiences,
   linkedInPollDurations,
   linkedInPollLimits,
+  promotionContentValues,
   threadsReplyChoices,
+  tikTokPrivacyValues,
   twitterReplyChoices,
   xPollLimits,
 } from "../api-client.ts";
@@ -83,6 +85,20 @@ const linkedin = z
   .optional()
   .describe(
     "Apply only to LinkedIn. LOGGED_IN and CONNECTIONS require a member account. Pages require PUBLIC."
+  );
+const tiktok = z
+  .object({
+    privacy: z.enum(tikTokPrivacyValues).optional(),
+    allowComments: z.boolean().optional(),
+    allowDuet: z.boolean().optional(),
+    allowStitch: z.boolean().optional(),
+    promotionContent: z.enum(promotionContentValues).optional(),
+    isAigc: z.boolean().optional(),
+  })
+  .strict()
+  .optional()
+  .describe(
+    "Use get_tiktok_creator and ask for a privacy choice on new TikTok targets. Enable comments, Duet and Stitch only on request. SELF promotes your brand, PAID another brand, BOTH both brands."
   );
 const youtube = z
   .object({
@@ -336,6 +352,7 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
     snapchatLocale,
     pinterest,
     linkedin,
+    tiktok,
     youtube,
     blueskyCard,
     blueskyReference,
@@ -422,6 +439,7 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
       snapchatLocale,
       pinterest,
       linkedin,
+      tiktok,
       youtube,
       blueskyCard,
       blueskyReference,

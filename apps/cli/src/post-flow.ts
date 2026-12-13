@@ -4,6 +4,7 @@ import {
   applyPinterestOptions,
   applySnapchatLocale,
   applyThreadsOptions,
+  applyTikTokOptions,
   applyTwitterPostOptions,
   applyYouTubeOptions,
   type BlueskyCard,
@@ -15,6 +16,7 @@ import {
   type SimplePostSegment,
   storySettings,
   type ThreadsPostOptions,
+  type TikTokPostOptions,
   type TwitterPostOptions,
   twitterPollIssue,
   twitterReplyChoices,
@@ -146,6 +148,7 @@ export interface SubmitPostInput {
   readonly snapchatLocale?: string;
   readonly pinterest?: PinterestPostOptions;
   readonly linkedin?: LinkedInPostOptions;
+  readonly tiktok?: TikTokPostOptions;
   readonly youtube?: YouTubePostOptions;
   readonly blueskyCard?: BlueskyCard | null;
   readonly blueskyReference?: BlueskyPostReference | null;
@@ -413,6 +416,7 @@ export const submitPost = async (
       input.snapchatLocale !== undefined ||
       input.threads ||
       input.twitter ||
+      input.tiktok ||
       input.linkedin ||
       input.privacy ||
       splitValues(input.mediaSources).length !== 1)
@@ -529,6 +533,15 @@ export const submitPost = async (
   } catch (cause) {
     throw new CliError({
       code: "INVALID_LINKEDIN_OPTIONS",
+      message: cause instanceof Error ? cause.message : String(cause),
+      exitCode: 2,
+    });
+  }
+  try {
+    connections = applyTikTokOptions(connections, input.tiktok, input.privacy);
+  } catch (cause) {
+    throw new CliError({
+      code: "INVALID_TIKTOK_OPTIONS",
       message: cause instanceof Error ? cause.message : String(cause),
       exitCode: 2,
     });

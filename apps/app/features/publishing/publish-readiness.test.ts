@@ -76,12 +76,28 @@ describe("getPublishIssues", () => {
     ]);
   });
 
-  it("accepts a video for video-first platforms", () => {
+  it("requires an audience for the selected TikTok account even with a valid video", () => {
+    const video = post([
+      segment("", [{ mediaType: "VIDEO", bucketKey: "video.mp4" }]),
+    ]);
+    const selected = [provider("tt", SocialTypes.TIKTOK)];
+    expect(getPublishIssues(selected, video)).toMatchObject([
+      { id: "tt:privacy" },
+    ]);
     expect(
-      getPublishIssues(
-        [provider("tt", SocialTypes.TIKTOK)],
-        post([segment("", [{ mediaType: "VIDEO", bucketKey: "video.mp4" }])])
-      )
+      getPublishIssues(selected, video, {
+        tt: {
+          socialProviderId: "tt",
+          type: "TIKTOK",
+          settings: {
+            privacy: "SELF_ONLY",
+            allowComments: false,
+            allowStitch: false,
+            allowDuet: false,
+            promotionContent: "NONE",
+          },
+        },
+      })
     ).toEqual([]);
   });
 
