@@ -13216,7 +13216,28 @@
                                                   "enum": [
                                                     "everyone",
                                                     "following",
-                                                    "mentioned"
+                                                    "mentioned",
+                                                    "followers"
+                                                  ]
+                                                },
+                                                "topicTag": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "previewLink": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
                                                   ]
                                                 }
                                               },
@@ -14039,7 +14060,28 @@
                                               "enum": [
                                                 "everyone",
                                                 "following",
-                                                "mentioned"
+                                                "mentioned",
+                                                "followers"
+                                              ]
+                                            },
+                                            "topicTag": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "string"
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            },
+                                            "previewLink": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "string"
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
                                               ]
                                             }
                                           },
@@ -15152,7 +15194,28 @@
                                             "enum": [
                                               "everyone",
                                               "following",
-                                              "mentioned"
+                                              "mentioned",
+                                              "followers"
+                                            ]
+                                          },
+                                          "topicTag": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "previewLink": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
                                             ]
                                           }
                                         },
@@ -15975,7 +16038,28 @@
                                         "enum": [
                                           "everyone",
                                           "following",
-                                          "mentioned"
+                                          "mentioned",
+                                          "followers"
+                                        ]
+                                      },
+                                      "topicTag": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "previewLink": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
                                         ]
                                       }
                                     },
@@ -16975,7 +17059,28 @@
                                       "enum": [
                                         "everyone",
                                         "following",
-                                        "mentioned"
+                                        "mentioned",
+                                        "followers"
+                                      ]
+                                    },
+                                    "topicTag": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "previewLink": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
                                       ]
                                     }
                                   },
@@ -17921,7 +18026,28 @@
                                             "enum": [
                                               "everyone",
                                               "following",
-                                              "mentioned"
+                                              "mentioned",
+                                              "followers"
+                                            ]
+                                          },
+                                          "topicTag": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "previewLink": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
                                             ]
                                           }
                                         },
@@ -18744,7 +18870,28 @@
                                         "enum": [
                                           "everyone",
                                           "following",
-                                          "mentioned"
+                                          "mentioned",
+                                          "followers"
+                                        ]
+                                      },
+                                      "topicTag": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "previewLink": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
                                         ]
                                       }
                                     },
@@ -19832,7 +19979,28 @@
                                                       "enum": [
                                                         "everyone",
                                                         "following",
-                                                        "mentioned"
+                                                        "mentioned",
+                                                        "followers"
+                                                      ]
+                                                    },
+                                                    "topicTag": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "string"
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
+                                                    },
+                                                    "previewLink": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "string"
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
                                                       ]
                                                     }
                                                   },
@@ -20655,7 +20823,28 @@
                                                   "enum": [
                                                     "everyone",
                                                     "following",
-                                                    "mentioned"
+                                                    "mentioned",
+                                                    "followers"
+                                                  ]
+                                                },
+                                                "topicTag": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "previewLink": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
                                                   ]
                                                 }
                                               },
@@ -21716,7 +21905,28 @@
                                         "enum": [
                                           "everyone",
                                           "following",
-                                          "mentioned"
+                                          "mentioned",
+                                          "followers"
+                                        ]
+                                      },
+                                      "topicTag": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "previewLink": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
                                         ]
                                       }
                                     },
@@ -22663,7 +22873,28 @@
                                             "enum": [
                                               "everyone",
                                               "following",
-                                              "mentioned"
+                                              "mentioned",
+                                              "followers"
+                                            ]
+                                          },
+                                          "topicTag": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "previewLink": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
                                             ]
                                           }
                                         },
@@ -23486,7 +23717,28 @@
                                         "enum": [
                                           "everyone",
                                           "following",
-                                          "mentioned"
+                                          "mentioned",
+                                          "followers"
+                                        ]
+                                      },
+                                      "topicTag": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "previewLink": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
                                         ]
                                       }
                                     },
@@ -24552,7 +24804,28 @@
                                             "enum": [
                                               "everyone",
                                               "following",
-                                              "mentioned"
+                                              "mentioned",
+                                              "followers"
+                                            ]
+                                          },
+                                          "topicTag": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "previewLink": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
                                             ]
                                           }
                                         },
@@ -25375,7 +25648,28 @@
                                         "enum": [
                                           "everyone",
                                           "following",
-                                          "mentioned"
+                                          "mentioned",
+                                          "followers"
+                                        ]
+                                      },
+                                      "topicTag": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "previewLink": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
                                         ]
                                       }
                                     },
@@ -26375,7 +26669,28 @@
                                       "enum": [
                                         "everyone",
                                         "following",
-                                        "mentioned"
+                                        "mentioned",
+                                        "followers"
+                                      ]
+                                    },
+                                    "topicTag": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "previewLink": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
                                       ]
                                     }
                                   },
@@ -27261,7 +27576,28 @@
                                     "enum": [
                                       "everyone",
                                       "following",
-                                      "mentioned"
+                                      "mentioned",
+                                      "followers"
+                                    ]
+                                  },
+                                  "topicTag": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "previewLink": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
                                     ]
                                   }
                                 },
@@ -28117,7 +28453,28 @@
                                   "enum": [
                                     "everyone",
                                     "following",
-                                    "mentioned"
+                                    "mentioned",
+                                    "followers"
+                                  ]
+                                },
+                                "topicTag": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "previewLink": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
                                   ]
                                 }
                               },
@@ -28919,7 +29276,28 @@
                                 "enum": [
                                   "everyone",
                                   "following",
-                                  "mentioned"
+                                  "mentioned",
+                                  "followers"
+                                ]
+                              },
+                              "topicTag": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "previewLink": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
                                 ]
                               }
                             },
@@ -29633,7 +30011,28 @@
                                   "enum": [
                                     "everyone",
                                     "following",
-                                    "mentioned"
+                                    "mentioned",
+                                    "followers"
+                                  ]
+                                },
+                                "topicTag": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "previewLink": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
                                   ]
                                 }
                               },

@@ -6,6 +6,11 @@ import {
   googleBusinessSettingsSchema,
 } from "./google-business";
 import { pinterestSettingsSchema } from "./pinterest";
+import {
+  threadsPreviewIssue,
+  threadsReplyChoices,
+  threadsTopicIssue,
+} from "./threads";
 import { type TwitterSettings, twitterSettingsSchema } from "./twitter";
 
 export type { GoogleBusinessSettings } from "./google-business";
@@ -368,7 +373,15 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
     socialProviderId: z.string(),
     type: z.literal(SocialTypes.THREADS),
     settings: z.object({
-      replyControl: z.enum(["everyone", "following", "mentioned"]),
+      replyControl: z.enum(threadsReplyChoices),
+      topicTag: z
+        .string()
+        .refine((value) => !threadsTopicIssue(value))
+        .optional(),
+      previewLink: z
+        .string()
+        .refine((value) => !threadsPreviewIssue(value))
+        .optional(),
     }),
   }),
   z.object({
@@ -431,7 +444,9 @@ export interface LinkedInSettings {
 }
 
 export interface ThreadsSettings {
-  replyControl: "everyone" | "following" | "mentioned";
+  replyControl: (typeof threadsReplyChoices)[number];
+  topicTag?: string;
+  previewLink?: string;
 }
 
 export interface PinterestSettings {

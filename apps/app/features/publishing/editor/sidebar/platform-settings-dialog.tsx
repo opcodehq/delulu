@@ -16,6 +16,7 @@ import { usePost } from "@/features/publishing/store";
 import { BlueskySettingsDisplay } from "./bluesky-settings";
 import { FacebookSettingsDisplay } from "./facebook-settings";
 import { LinkedInSettingsDisplay } from "./linkedin-settings";
+import { ThreadsSettingsDisplay } from "./threads-settings";
 
 interface PlatformSettingsDialogProps {
   platform: SocialType;
@@ -53,6 +54,13 @@ export function PlatformSettingsDialog({
       case "INSTAGRAM":
         return (
           <InstagramSettingsDisplay isReel={isReel} providerId={socialId} />
+        );
+      case "THREADS":
+        return (
+          <ThreadsSettingsDisplay
+            hasMedia={Boolean(media?.length)}
+            providerId={socialId}
+          />
         );
       case "BLUESKY":
         return <BlueskySettingsDisplay providerId={socialId} />;

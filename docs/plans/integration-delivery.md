@@ -260,6 +260,14 @@ Run `pnpm --filter @delulu/connections test platforms/facebook/facebook.test.ts`
 
 Local checks cover a 90-day range, overlapping samples, a daylight-saving transition, throttling, reaction totals, conflicting duplicate posts and delivery links. The worker keeps a confirmed receipt when the returned link is missing or unsupported. Compare the same dates against an authorized Page and verify direct links for each format before enabling live reporting.
 
+### Threads publishing controls · local verification
+
+Select a Threads account and open its options. The [composer](../../apps/app/features/publishing/editor/sidebar/threads-settings.tsx) and both SDKs use `replyControl` with `everyone`, `following`, `mentioned` or `followers`. The [publisher](../../packages/connections/src/platforms/threads/publish.ts) translates that setting to [Meta’s reply controls](https://developers.facebook.com/documentation/threads/reference/publishing) for every segment, including a resumed carousel. Individual carousel items carry media and alt text only.
+
+Optional `topicTag` and `previewLink` apply to the first post. Use a topic of 1–50 characters without periods or ampersands. A custom preview requires a text-only first post and a public HTTP or HTTPS URL without credentials. When omitted, [Threads handles the first link](https://developers.facebook.com/documentation/threads/posts). A link to another Threads post can become a quote. Check actual audience restrictions, topics and previews with an authorized profile before release.
+
+The scheduled revision test saves and reloads both settings snapshots. The [worker test](../../packages/worker/publish-target.integration.test.ts) runs the same job twice against simulated provider responses and checks the outgoing parameters. The connection tests also interrupt a mixed-media sequence and verify the resumed parent. The browser composer tests cover validation, account settings and clearing fields.
+
 ### Bluesky language tags
 
 Choose **Post languages** in the account options or use `delulu post --to bluesky --bluesky-languages en,hi --draft "Hello"`. API and SDK clients set `{"platform":"BLUESKY","values":{"languages":["en","hi"]}}` on the target settings. MCP accepts `blueskyLanguages` on create and update. Omit the setting to leave the language unspecified on new posts. The composer can clear a saved choice.

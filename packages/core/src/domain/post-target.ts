@@ -5,6 +5,11 @@ import { blueskyLanguageIssue } from "../publishing/bluesky";
 import { isDestinationLink } from "../publishing/destination-link";
 import { GoogleBusinessTargetValues } from "../publishing/google-business";
 import { PinterestTargetValues } from "../publishing/pinterest";
+import {
+  threadsPreviewIssue,
+  threadsReplyChoices,
+  threadsTopicIssue,
+} from "../publishing/threads";
 import { parseTwitterPostId } from "../publishing/twitter";
 import {
   domainErrorFields,
@@ -77,7 +82,17 @@ export const PlatformSettings = Schema.Union([
   settings(
     "THREADS",
     Schema.Struct({
-      replyControl: Schema.Literals(["everyone", "following", "mentioned"]),
+      replyControl: Schema.Literals(threadsReplyChoices),
+      topicTag: Schema.optional(
+        Schema.String.check(
+          Schema.makeFilter((value) => threadsTopicIssue(value) ?? true)
+        )
+      ),
+      previewLink: Schema.optional(
+        Schema.String.check(
+          Schema.makeFilter((value) => threadsPreviewIssue(value) ?? true)
+        )
+      ),
     })
   ),
   settings(

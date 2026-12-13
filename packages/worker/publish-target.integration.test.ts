@@ -1254,3 +1254,57 @@ it.each([
     get.mockRestore();
   }
 });
+
+it("publishes a stored Threads audience and first-post options through the durable worker", async () => {
+  const seeded = await seed(["First", "Next"]);
+  const access = await Effect.runPromise(
+    makeTokenCipher("integration-key").encrypt("test-threads-token")
+  );
+  const settings = {
+    platform: "THREADS",
+    values: {
+      replyControl: "followers",
+      topicTag: "Film",
+      previewLink: "https://example.test/schedule",
+    },
+  };
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE connections SET platform='THREADS',profile_id='4321',access_token=${access.ciphertext},cipher_version='v1',expires_at=now()+interval '1 day' WHERE id=${seeded.connectionId}`;
+      yield* sql`UPDATE post_targets SET settings=${JSON.stringify(settings)}::jsonb WHERE id=${seeded.targetId}`;
+    }).pipe(Effect.provide(Pg))
+  );
+  const post = vi
+    .spyOn(axios, "post")
+    .mockResolvedValueOnce({ data: { id: "container1" } })
+    .mockResolvedValueOnce({ data: { id: "first" } })
+    .mockResolvedValueOnce({ data: { id: "container2" } })
+    .mockResolvedValueOnce({ data: { id: "second" } })
+    .mockRejectedValue(new Error("unexpected post"));
+  const get = vi
+    .spyOn(axios, "get")
+    .mockResolvedValueOnce({ data: { status: "FINISHED" } })
+    .mockResolvedValueOnce({ data: { status: "FINISHED" } })
+    .mockResolvedValueOnce({
+      data: { permalink: "https://www.threads.com/@example/post/first" },
+    })
+    .mockRejectedValue(new Error("unexpected get"));
+  try {
+    await execute(seeded, runPublish);
+    await execute(seeded, runPublish);
+    expect(post).toHaveBeenCalledTimes(4);
+    const root = new URL(String(post.mock.calls[0]?.[0])).searchParams;
+    const next = new URL(String(post.mock.calls[2]?.[0])).searchParams;
+    expect(root.get("reply_control")).toBe("followers_only");
+    expect(root.get("topic_tag")).toBe("Film");
+    expect(root.get("link_attachment")).toBe(settings.values.previewLink);
+    expect(next.get("reply_control")).toBe("followers_only");
+    expect(next.get("reply_to_id")).toBe("first");
+    expect(next.has("topic_tag")).toBe(false);
+    expect(next.has("link_attachment")).toBe(false);
+  } finally {
+    post.mockRestore();
+    get.mockRestore();
+  }
+});

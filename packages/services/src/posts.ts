@@ -38,6 +38,7 @@ import {
   linkedInImageLimitIssue,
 } from "@delulu/core/publishing/linkedin";
 import { PinterestTargetValues } from "@delulu/core/publishing/pinterest";
+import { threadsPreviewIssue } from "@delulu/core/publishing/threads";
 import { validateTwitterContent } from "@delulu/core/publishing/twitter";
 import { youtubeContentIssue } from "@delulu/core/publishing/youtube";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
@@ -504,6 +505,18 @@ export class PostService extends Context.Service<
         value.targets.forEach((target, index) => {
           const segments = segmentsByGroup.get(target.groupId) ?? [];
           const submitting = isSubmitting(target.scheduledAt);
+          if (submitting && target.settings.platform === "THREADS") {
+            const message = threadsPreviewIssue(
+              target.settings.values.previewLink,
+              Boolean(segments[0]?.media.length)
+            );
+            if (message) {
+              issues.push({
+                path: `targets[${index}].settings.values.previewLink`,
+                message,
+              });
+            }
+          }
           const thread = threadIssue(target.settings.platform, segments.length);
           if (submitting && thread) {
             issues.push({ path: `targets[${index}].groupId`, message: thread });
