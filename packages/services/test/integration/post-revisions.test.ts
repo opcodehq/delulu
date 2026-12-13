@@ -105,6 +105,142 @@ const changed = (
 });
 
 describe("immutable social revisions", () => {
+  it("checks LinkedIn mentions against the submitted group before review or scheduling", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const groupId = makeId(PostGroupId);
+        const mentions = [
+          { start: 3, name: "Jane", urn: "urn:li:person:Jane123" },
+        ];
+        const settings = {
+          platform: "LINKEDIN",
+          values: { visibility: "PUBLIC", mentions },
+        } as const;
+        const value = {
+          ...setup.value,
+          targets: [{ ...setup.value.targets[0]!, groupId, settings }],
+          groups: [
+            ...setup.value.groups,
+            {
+              id: groupId,
+              isDefault: false,
+              segments: [{ text: "🌱 Jane", media: [] }],
+            },
+          ],
+        };
+        const count = prepared.length;
+        for (const submitForReview of [true, false]) {
+          const result = yield* posts
+            .create({
+              ...setup,
+              value: {
+                ...value,
+                submitForReview,
+                targets: [{ ...setup.value.targets[0]!, settings }],
+                groups: setup.value.groups,
+              },
+            })
+            .pipe(Effect.result);
+          expect(result).toMatchObject({
+            _tag: "Failure",
+            failure: {
+              issues: [{ path: "targets[0].settings.values.mentions" }],
+            },
+          });
+        }
+        expect(prepared).toHaveLength(count);
+        const accepted = yield* posts.create({ ...setup, value });
+        expect(accepted.targets[0]?.settings).toEqual(settings);
+      }).pipe(Effect.provide(App))
+    );
+  });
+
+  it("requires a single ready workspace image for an attached LinkedIn card thumbnail", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const sql = yield* SqlClient.SqlClient;
+        const posts = yield* PostService;
+        const id = makeId(MediaId);
+        yield* sql`INSERT INTO media (id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,status)
+       VALUES (${id},${setup.workspaceId},'demo.mp4','https://example.test/demo.mp4','video','video/mp4',100,'ready')`;
+        const settings = {
+          platform: "LINKEDIN",
+          values: {
+            visibility: "PUBLIC",
+            card: { uri: "https://example.test/story", title: "News" },
+          },
+        } as const;
+        const create = (format: "poll" | "reshare" | "card" = "card") =>
+          posts.create({
+            ...setup,
+            value: {
+              ...setup.value,
+              targets: [
+                {
+                  ...setup.value.targets[0]!,
+                  settings:
+                    format === "reshare"
+                      ? {
+                          platform: "LINKEDIN",
+                          values: {
+                            visibility: "PUBLIC",
+                            reshareOf: "urn:li:share:42",
+                          },
+                        }
+                      : format === "poll"
+                        ? {
+                            platform: "LINKEDIN",
+                            values: {
+                              visibility: "PUBLIC",
+                              poll: {
+                                question: "Which day?",
+                                options: ["Monday", "Tuesday"],
+                                duration: "THREE_DAYS",
+                              },
+                            },
+                          }
+                        : settings,
+                },
+              ],
+              groups: [
+                {
+                  ...setup.value.groups[0]!,
+                  segments: [
+                    { text: "Caption", media: [{ id, altText: "Cover" }] },
+                  ],
+                },
+              ],
+            },
+          });
+        const before = prepared.length;
+        expect(yield* create().pipe(Effect.result)).toMatchObject({
+          _tag: "Failure",
+          failure: { issues: [{ path: "targets[0].settings.values.card" }] },
+        });
+        expect(prepared.length).toBe(before);
+        yield* sql`UPDATE media SET media_type='image',mime_type='image/png',bucket_key='cover.png',url='https://example.test/cover.png' WHERE id=${id}`;
+        expect(yield* create("reshare").pipe(Effect.result)).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            issues: [{ path: "targets[0].settings.values.reshareOf" }],
+          },
+        });
+        expect(yield* create("poll").pipe(Effect.result)).toMatchObject({
+          _tag: "Failure",
+          failure: { issues: [{ path: "targets[0].settings.values.poll" }] },
+        });
+        expect(prepared.length).toBe(before);
+        const result = yield* create();
+        expect(result.targets[0]?.settings).toEqual(settings);
+        expect(result.selectedGroups?.[0]?.segments[0]?.media[0]?.altText).toBe(
+          "Cover"
+        );
+      }).pipe(Effect.provide(App))
+    );
+  });
   it("rejects a 21st LinkedIn attachment before queueing a delivery", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {
@@ -136,7 +272,10 @@ describe("immutable social revisions", () => {
     );
   });
 
-  it("preserves restricted LinkedIn drafts but never queues them for a Page", async () => {
+  it.each([
+    "CONNECTIONS",
+    "LOGGED_IN",
+  ] as const)("preserves %s LinkedIn drafts but never queues them for a Page", async (visibility) => {
     await Effect.runPromise(
       Effect.gen(function* () {
         const setup = yield* fixture;
@@ -145,7 +284,11 @@ describe("immutable social revisions", () => {
         const target = setup.value.targets[0]!;
         const settings = {
           platform: "LINKEDIN",
-          values: { visibility: "CONNECTIONS" },
+          values: {
+            visibility,
+            disableResharing: true,
+            card: { uri: "https://example.test/news", title: "News" },
+          },
         } as const;
         const value = { ...setup.value, targets: [{ ...target, settings }] };
         const member = yield* posts.create({ ...setup, value });
@@ -167,6 +310,16 @@ describe("immutable social revisions", () => {
             issues: [{ path: "targets[0].settings.values.visibility" }],
           });
         }
+        expect(prepared).toHaveLength(count);
+        const review = yield* posts
+          .create({ ...setup, value: { ...value, submitForReview: true } })
+          .pipe(Effect.result);
+        expect(review).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            issues: [{ path: "targets[0].settings.values.visibility" }],
+          },
+        });
         expect(prepared).toHaveLength(count);
         const page = yield* posts.create(setup);
         expect(page.targets[0]?.settings).toEqual(target.settings);
@@ -1193,6 +1346,7 @@ it("keeps the YouTube category and disclosures on the scheduled revision when th
         privacy: "PRIVATE",
         madeForKids: false,
         containsSyntheticMedia: true,
+        hasPaidProductPlacement: true,
       } as const;
       const settings = {
         platform: "YOUTUBE",

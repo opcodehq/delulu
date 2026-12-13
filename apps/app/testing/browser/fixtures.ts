@@ -120,7 +120,42 @@ const revisionPost = (
             },
           }
         : platform === "LINKEDIN"
-          ? { platform, values: { visibility: "CONNECTIONS" } }
+          ? {
+              platform,
+              values: {
+                visibility:
+                  window.fixtureConfig?.linkedinAudience ?? "CONNECTIONS",
+                ...(window.fixtureConfig?.linkedinMentions
+                  ? {
+                      mentions: [
+                        { start: 0, name: "Jane", urn: "urn:li:person:ABC" },
+                      ],
+                    }
+                  : {}),
+                ...(window.fixtureConfig?.linkedinReshare
+                  ? { reshareOf: window.fixtureConfig.linkedinReshare }
+                  : {}),
+                ...(window.fixtureConfig?.linkedinPoll
+                  ? {
+                      poll: {
+                        question: "Which day?",
+                        options: ["Monday", "Tuesday"],
+                        duration: "THREE_DAYS",
+                      },
+                    }
+                  : {}),
+                ...(window.fixtureConfig?.linkedinCard
+                  ? {
+                      card: {
+                        uri: "https://example.test/story",
+                        title: "Selected article",
+                      },
+                    }
+                  : {}),
+                disableResharing:
+                  window.fixtureConfig?.linkedinPost === "member",
+              },
+            }
           : platform === "PINTEREST"
             ? {
                 platform: "PINTEREST",
@@ -153,8 +188,13 @@ const revisionPost = (
         isDefault: true,
         segments: [
           {
-            text: "New draft caption",
-            ...(platform === "LINKEDIN"
+            text: window.fixtureConfig?.linkedinMentions
+              ? "Jane and Jane at Acme"
+              : "New draft caption",
+            ...(platform === "LINKEDIN" &&
+            !window.fixtureConfig?.linkedinCard &&
+            !window.fixtureConfig?.linkedinPoll &&
+            !window.fixtureConfig?.linkedinReshare
               ? {
                   title: "Quarterly results",
                   media: [
@@ -170,10 +210,35 @@ const revisionPost = (
       {
         id: groupId,
         isDefault: true,
-        segments: [{ text: "Scheduled caption", media: [] }],
+        segments: [
+          {
+            text: window.fixtureConfig?.linkedinMentions
+              ? "Jane at launch"
+              : "Scheduled caption",
+            media: [],
+          },
+        ],
       },
     ],
-    targets: [target],
+    targets: [
+      window.fixtureConfig?.tiktokCreator
+        ? {
+            ...target,
+            connectionId: "connection_tiktok",
+            settings: {
+              platform: "TIKTOK",
+              values: {
+                privacy: "MUTUAL_FOLLOW_FRIENDS",
+                allowComments: true,
+                allowDuet: false,
+                allowStitch: true,
+                isAigc: true,
+                promotionContent: "BOTH",
+              },
+            },
+          }
+        : target,
+    ],
     draftTargets: [
       {
         connectionId: target.connectionId,
@@ -348,6 +413,11 @@ export interface FixtureConfig
   facebookPage?: boolean;
   pinterestPost?: boolean;
   linkedinPost?: "member" | "organization";
+  linkedinCard?: boolean;
+  linkedinAudience?: "CONNECTIONS" | "LOGGED_IN";
+  linkedinMentions?: boolean;
+  linkedinPoll?: boolean;
+  linkedinReshare?: string;
   revisionPost?: "scheduled" | "published";
   revisionWrites?: unknown[];
   pendingReview?: boolean;
@@ -366,8 +436,10 @@ export interface FixtureConfig
   /** Simulate another administrator committing before the first brand save. */
   agencyConflict?: boolean;
   agencyWrites?: { method: string; body: unknown }[];
+  tiktokCreator?: "private" | "public";
   connections?: boolean;
   reportingAccounts?: boolean;
+  pagedAccounts?: boolean;
   /** Make workspace A a team workspace with this role and sharing policy. */
   team?: {
     role: WorkspaceRole;
@@ -1217,6 +1289,25 @@ export function installFixtures() {
               ],
         nextCursor: null,
       };
+    } else if (config.pagedAccounts && url.pathname.endsWith("/connections")) {
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      if (
+        ![0, 100].includes(offset) ||
+        url.searchParams.get("limit") !== "100"
+      ) {
+        throw new Error("Unexpected account page");
+      }
+      const data =
+        offset === 0
+          ? Array.from({ length: 100 }, (_, index) => ({
+              ...fixtureConnections[0],
+              id: index ? "connection_x_" + index : "connection_x",
+              profileId: "profile_" + index,
+              displayName: "X profile " + index,
+              username: "account" + index,
+            }))
+          : [fixtureConnections[2], fixtureConnections[3]];
+      body = { ...list(data), offset, total: 102 };
     } else if (
       sessionStorage.getItem("fixtureFarcaster") === "42" &&
       url.pathname.endsWith("/connections")
@@ -1327,6 +1418,32 @@ export function installFixtures() {
       } else {
         throw new Error("Unexpected YouTube category country");
       }
+    } else if (
+      config.tiktokCreator &&
+      url.pathname ===
+        "/v1/workspaces/workspace_a/connections/connection_tiktok/tiktok-creator-info"
+    ) {
+      body = {
+        creator_username: "film",
+        creator_nickname: "Studio Films",
+        privacy_level_options:
+          config.tiktokCreator === "public"
+            ? ["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS"]
+            : ["SELF_ONLY", "MUTUAL_FOLLOW_FRIENDS"],
+        comment_disabled: false,
+        duet_disabled: true,
+        stitch_disabled: false,
+        max_video_post_duration_sec: 60,
+      };
+    } else if (
+      config.tiktokCreator &&
+      url.pathname === "/v1/workspaces/workspace_a/connections"
+    ) {
+      body = list(
+        fixtureConnections
+          .filter((c) => c.platform === "TIKTOK")
+          .map((c) => ({ ...c, displayName: "Studio Films" }))
+      );
     } else if (config.connections && url.pathname.endsWith("/connections")) {
       body = list(
         config.threadsPost

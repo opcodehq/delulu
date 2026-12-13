@@ -30,6 +30,8 @@ export const twitterSettings: PlatformSettings = {
         { value: "everyone", label: "Everyone" },
         { value: "following", label: "Accounts you follow" },
         { value: "mentioned", label: "Only accounts you mention" },
+        { value: "verified", label: "Verified accounts" },
+        { value: "subscribers", label: "Subscribers" },
       ],
     },
   ],

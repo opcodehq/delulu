@@ -56,8 +56,13 @@ export function validateCoverTargets(
     accounts.map((account) => account.platform.toUpperCase())
   );
   const supportsBoth = platforms.has("INSTAGRAM") || platforms.has("PINTEREST");
-  if (cover.image && !(supportsBoth || platforms.has("YOUTUBE"))) {
-    throw usageError("--cover-image requires Instagram, Pinterest or YouTube");
+  if (
+    cover.image &&
+    !(supportsBoth || platforms.has("YOUTUBE") || platforms.has("LINKEDIN"))
+  ) {
+    throw usageError(
+      "--cover-image requires Instagram, LinkedIn, Pinterest or YouTube"
+    );
   }
   if (
     cover.frame !== undefined &&

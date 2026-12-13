@@ -31,6 +31,14 @@ describe("X publishing settings", () => {
   it.each([
     { replyRestriction: "everyone" as const },
     {
+      replyRestriction: "verified" as const,
+      poll: { options: ["🌲".repeat(25), "Oak"], durationMinutes: 5 },
+    },
+    {
+      replyRestriction: "subscribers" as const,
+      poll: { options: ["A", "B", "C", "D"], durationMinutes: 10_080 },
+    },
+    {
       replyRestriction: "following" as const,
       quoteTweetId: "https://x.com/wiz/status/123",
     },
@@ -95,4 +103,21 @@ it("rejects multiple Article cover images before publishing", () => {
       ]
     )
   ).toContain("X Articles support one optional cover image");
+});
+
+it.each([
+  { options: ["A"], durationMinutes: 60 },
+  { options: ["A", "B", "C", "D", "E"], durationMinutes: 60 },
+  { options: ["  ", "B"], durationMinutes: 60 },
+  { options: ["🌲".repeat(26), "B"], durationMinutes: 60 },
+  ...[4, 10_081, 6.5].map((durationMinutes) => ({
+    options: ["A", "B"],
+    durationMinutes,
+  })),
+])("rejects invalid X poll at both boundaries %j", (poll) => {
+  const values = { replyRestriction: "everyone", poll };
+  expect(twitterSettingsSchema.safeParse(values).success).toBe(false);
+  expect(() =>
+    Schema.decodeUnknownSync(PlatformSettings)({ platform: "TWITTER", values })
+  ).toThrow();
 });

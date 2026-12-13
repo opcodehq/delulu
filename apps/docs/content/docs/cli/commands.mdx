@@ -139,6 +139,14 @@ delulu --workspace WORKSPACE_ID webhooks replay post.completed EVENT_ID ATTEMPT_
 Check `attempts` again after acceptance or an interrupted response.
 Receivers should [deduplicate by event ID](/getting-started/webhooks/).
 
+## `delulu tiktok-creator`
+
+Read the available audiences, interaction restrictions and maximum video duration for one connected account with `accounts:read`.
+
+```bash
+delulu tiktok-creator connection_abc123
+```
+
 ## `delulu insights`
 
 Read [connection insights](/api-reference/#connection-insights) with `stats:read`. Use a Facebook Page, Google Business Profile, Instagram, LinkedIn, Pinterest, Threads, TikTok, X or YouTube connection ID from `delulu accounts`. Set `--days` to 1 through 90 completed days. The default is 30.
@@ -195,7 +203,7 @@ delulu post [caption] \
   [--cover-frame <seconds>] [--cover-image <source>] \
   [--alt <text>] \
   [--draft | --now | --at <timestamp>] \
-  [--privacy <status>] \
+  [--privacy <status>] [--linkedin-resharing <allow|disable>] \
   [--trial-reel [--graduation-strategy <manual|performance>]] \
   [--idempotency-key <key>] \
   [--new] [--no-wait] [--timeout <seconds>]
@@ -203,8 +211,78 @@ delulu post [caption] \
 
 Content accepts exactly one source: positional caption, `--file`, or stdin. At least one target is required. Intent defaults to draft. Publish wait defaults to 360 seconds.
 
+For YouTube, pass `--youtube-paid-placement true` or `--youtube-paid-placement false`
+on `post` or `edit`. Omit the flag to preserve a saved declaration. Use
+`--youtube-paid-placement default` to clear it before upload.
+
+LinkedIn accepts `--privacy PUBLIC`, `--privacy LOGGED_IN` or `--privacy CONNECTIONS`
+for members. [Signed-in members](/guides/publishing/#choose-a-linkedin-audience)
+include people outside your network.
+Pages require `PUBLIC`. Use `--linkedin-resharing disable` to prevent reposts
+or `--linkedin-resharing allow` to remove that restriction. Both options work
+on `post` and `edit`. Omitting the resharing flag on an edit preserves the
+saved choice.
+
+To [mention LinkedIn recipients](/guides/publishing/#mention-a-linkedin-member-or-page),
+repeat `--linkedin-mention` in caption order. Each argument uses
+`offset:urn=name`. Supply the complete replacement list on edit or use
+`--clear-linkedin-mentions` to remove all mentions.
+
+```bash
+delulu post "Jane at Acme" --to linkedin:connection_abc123 --draft \
+  --linkedin-mention '0:urn:li:person:ABC=Jane' \
+  --linkedin-mention '8:urn:li:organization:42=Acme'
+```
+
+To [reshare a LinkedIn post](/guides/publishing/#reshare-a-linkedin-post),
+supply `--linkedin-reshare <urn>` with commentary. On edit, omit it to keep
+the original source or use `--clear-linkedin-reshare` to remove it.
+`--linkedin-resharing disable` independently prevents reposts of your new post.
+
+For a [LinkedIn poll](/guides/publishing/#publish-a-linkedin-poll), repeat the option
+flag in display order. Use `--clear-linkedin-poll` to remove a poll on edit.
+
+```bash
+delulu post "Help us schedule our workshop" --to linkedin:connection_abc123 --draft \
+  --linkedin-poll-question "Which day works for you?" \
+  --linkedin-poll-option Monday --linkedin-poll-option Tuesday \
+  --linkedin-poll-duration THREE_DAYS
+```
+
+For a [LinkedIn article card](/guides/publishing/#attach-a-linkedin-article-card),
+supply `--linkedin-card <url>` and `--linkedin-card-title <title>`. Optionally
+add `--linkedin-card-description <text>` and one image via `--media`.
+On edit, omit these flags to preserve the saved card, supply a complete
+replacement or use `--clear-linkedin-card` to remove it. Removing a card
+leaves attached media on the post.
+
+For an [X poll](/guides/publishing/#run-an-x-poll), repeat `--poll-option <text>`
+two to four times and include `--poll-minutes <minutes>`. The order of the
+flags sets the order of the choices. Use `--replies` with `everyone`,
+`following`, `mentioned`, `verified` or `subscribers`. On `edit`, supply the
+whole poll to replace it or use `--clear-poll` to remove it.
+
+Use `--thread-file <path>` or `--thread-file -` with `post` and `edit`
+for an [ordered thread](/guides/publishing/#publish-an-ordered-thread).
+Supply the text and media in the JSON document. For Threads accounts,
+`--threads-replies` accepts `everyone`, `following`, `mentioned` or `followers`.
+Use `--threads-topic <topic>` and `--threads-preview <url>` on the first
+segment. On edits, omit settings to keep them, or use
+`--clear-threads-topic` and `--clear-threads-preview` to remove them.
+
+For each new TikTok target, ask the creator to [choose an available audience](/guides/publishing/#choose-tiktok-settings).
+Use `--tiktok-privacy` to keep this choice separate from other platforms.
+
+```bash
+delulu post "Studio tour" --to connection_abc123 --media media_abc123 --draft --tiktok-privacy SELF_ONLY --tiktok-comments true
+```
+
+On `post` and `edit`, `--tiktok-comments`, `--tiktok-duet`, `--tiktok-stitch` and
+`--tiktok-aigc` accept `true` or `false`. Use `--tiktok-promotion` with `NONE`,
+`SELF`, `PAID` or `BOTH`. Omit a flag on edit to keep its saved value.
+
 For a single video, use `--cover-frame` for TikTok, Instagram Reels or Pinterest.
-Use `--cover-image` with a file, HTTPS URL or workspace media ID for YouTube,
+Use `--cover-image` with a file, HTTPS URL or workspace media ID for LinkedIn, YouTube,
 Instagram Reels or Pinterest. You can supply both when sharing to TikTok
 and a destination that accepts an image. Stories do not accept covers.
 
@@ -243,7 +321,7 @@ delulu edit <post-id> [caption] \
   [--alt <text>] \
   [--cover-frame <seconds>] [--cover-image <source>] \
   [--clear-cover] \
-  [--privacy <status>] \
+  [--privacy <status>] [--linkedin-resharing <allow|disable>] \
   [--at <timestamp> | --draft] \
   [--new]
 ```

@@ -217,6 +217,19 @@ it("cancels an in-flight provider request when its caller disconnects", async ()
 it.each([
   {
     tool: {
+      name: "get_tiktok_creator",
+      arguments: { id: "connection_channel" },
+    },
+    expected: "tiktok-creator-info",
+    payload: {
+      creator_username: "Education",
+      privacy_level_options: ["SELF_ONLY"],
+      comment_disabled: true,
+      max_video_post_duration_sec: 60,
+    },
+  },
+  {
+    tool: {
       name: "list_youtube_categories",
       arguments: { id: "connection_channel", regionCode: "US" },
     },

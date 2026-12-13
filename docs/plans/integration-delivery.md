@@ -653,3 +653,141 @@ The original hosted tool lookup failed and a batch of eight reservations produce
 The original documentation generator listed 175 operations across 139 paths. The public SDK contained 85 operations across 67 paths. The HTTP test confirmed that the API’s own OpenAPI document also included private groups. The [shared publication policy](../../packages/contracts/src/group-audience.mjs) now selects groups before schema reflection for the SDK, docs site, HTTP document and Scalar. Application handlers still register the complete contract. Route visibility in reference material does not grant access.
 
 Local checks covered the full HTTP document’s paths and components, Scalar exclusions, application authentication, SDK policy mutation tests and the built docs site’s paths, components, tags and links. The 45-page site now documents 85 operations in 15 groups. All 39 JS SDK tests, 204 API unit tests, 16 Python wheel tests and 119 disposable database integration tests passed. See `.context/public-*` and `.context/openapi-*`. Production publication remains separate.
+
+### LinkedIn video covers · 2026-12-14
+
+Members and Pages can attach a workspace cover through the composer or CLI. For a shared TikTok and LinkedIn video, TikTok receives the frame time and LinkedIn receives the selected image. Delulu checks the image against its 8 MiB read limit before sending video parts. The publisher checks part ranges, preserves the provider’s part order and confirms the processed video ID and owner before creating a post.
+
+Local evidence in `.context/li-*` covers 845 passing package tests with one skipped, 102 disposable PostgreSQL worker tests, 10 desktop and mobile browser cases, four type checks, the Workers boundary and links across 45 generated pages. Recovery after acceptance reused the receipt without another upload or post. Live grants and thumbnail display still need verification for both author types.
+
+### LinkedIn processing recovery · 2026-12-14
+
+A worker with an expired lease can resume a finalized LinkedIn upload while the video processes. The checkpoint binds the video and cover keys, post, connection, author, account type and visibility. A separate marker must be saved before dispatching the create request. An uncertain create requires reconciliation. Partial transfers before finalization still lack restart support.
+
+The provider test simulated losing the lease before creation. The database test seeded an expired processing lease and verified one status check, zero transfers and one post across recovery and receipt replay. Results in `.context/li-resume-*` include 496 passing package tests, one skipped and 103 passing worker integrations.
+
+### LinkedIn audience and resharing · 2026-12-14
+
+Members and Pages can prevent resharing through the composer, CLI, MCP, API and generated clients. The CLI rejects invalid LinkedIn audience selections before media transfer. Draft edits retain omitted settings. Explicit changes to resharing produce distinct retry keys. Recovery matches the saved author restriction on processing and accepted receipts. Earlier revisions without that field retain the previous default.
+
+Local checks in `.context/reshare-*` covered 1,554 passing package tests with one skipped, 492 disposable database tests, 10 desktop and mobile cases, 39 JavaScript SDK tests and 16 Python wheel tests. Nine package type checks, lint, the Workers boundary, builds and links across 45 generated pages passed. The local Next build emitted a workerd loopback warning. Confirm provider enforcement on reviewer accounts before rollout.
+
+### Ordered CLI threads and Threads controls · 2026-12-14
+
+The [CLI](../../apps/docs/content/docs/guides/publishing.mdx) accepts a JSON document with two or more ordered segments for Threads, X and Bluesky. Media references use workspace IDs and support per-attachment descriptions. File contents and platform choices participate in retry identity. To edit in place, keep one group and the same segment count. Omitting media preserves saved attachments. An empty list removes them.
+
+Threads targets support reply audience, topic and custom preview in the CLI and in MCP create, review and edit calls. Preview validation checks the first segment of the selected group. Local evidence in `.context/threads-*` includes 172 passing client, CLI and MCP tests, 492 disposable database tests, three type checks, the Workers boundary and links across 45 generated pages. The built stdio server exposed all three settings on all three tools. These checks used simulated provider responses. Live account eligibility and rendering remain unverified.
+
+### X polls and reply controls · 2026-12-14
+
+The composer, API, SDKs, CLI and MCP support polls and verified or subscriber reply restrictions. The first post carries the poll. Recovery resumes the thread without posting that poll again. Validation rejects incompatible first-post attachments, quotes and articles.
+
+Local evidence in `.context/xpoll-*` includes 1,572 package tests passing with one skipped, 494 disposable database tests, 14 browser checks, 39 JavaScript SDK tests, 16 Python SDK tests and production builds of the app and docs. The worker fixture now guards HTTP before the X SDK binds fetch. Two earlier synthetic requests with a dummy token may have reached X. No successful live publication was observed. The guarded suite verified the serialized requests locally. Provider access and live rendering remain unverified.
+
+### YouTube paid placement · 2026-12-14
+
+Creators can declare paid product placement separately from synthetic content and audience settings. The composer, CLI, MCP, API and SDKs preserve the difference between no declaration, yes and no. The publisher includes the [YouTube insert part](https://developers.google.com/youtube/data/reference/rest/v3/videos/insert) only when the creator supplied a declaration. Local tests cover the upload request, a restart within the same session and edits to a selected revision.
+
+The mobile check caught the settings sheet intercepting option taps. Shared select menus now open above the sheet. Evidence under `.context/yt-paid-*` includes 34 desktop and mobile browser checks, 494 disposable database tests, 1,577 passing package tests with one skipped, 55 SDK checks and links across 45 built pages. Live channel behavior remains unverified.
+
+### Pinterest video recovery · 2026-12-14
+
+[Video Pin recovery](../features/pinterest-publishing.md) now checks the post, connection, profile, board, section and video storage key before resuming a media check. The publisher rechecks the profile returned with the current access token after lock acquisition. The worker rejects mismatched and legacy unfinished uploads for reconciliation. Existing final Pin receipts remain readable. A worker result that conflicts with a saved Pin ID or destination cannot complete delivery.
+
+The disposable database test exercised an expired lease through the publisher with simulated HTTP. A matching upload produced one media check and one Pin across two worker runs. Six unsafe cases stopped before dispatch. Local evidence under `.context/pin-owner-*` includes 1,159 passing backend tests with one skipped, 499 database tests, five package type checks and the Workers import check. No live account was used.
+
+### Account coverage and analytics receipts · 2026-12-14
+
+The app now shares a complete account list per workspace across publishing and analytics. Each additional page is fetched only when needed to complete the list. A duplicate, unexpected offset, changed total or stalled page fails the lookup so consumers never receive that partial result. A ranked post with a matched delivery shows its platform post, workspace post and target IDs even without a public link. Opening the receipt makes no request. Dates follow the reporting time zone.
+
+Local evidence under `.context/insights-*` covers 426 package tests, 78 passing browser checks with two skipped and links across 45 docs pages. The 102-account fixture read offsets 0 and 100 once each across analytics and the composer. In ten built fixture runs per version at 4× CPU slowdown and 150 ms fixture latency, median analytics navigation stayed at 83 ms and total requests stayed at 90. Decoded JavaScript grew by 2,417 bytes. These measurements cover the local fixture only.
+
+The account API reads the rows and total in a single PostgreSQL statement per page. Concurrent edits between pages can still change the list. Disposable database checks cover tied creation times, inactive and foreign accounts, authorization filters and empty offsets. A warm analytics report hides an ambiguous receipt and restores the unique match after soft deletion without refetching provider metrics. Local evidence under `.context/accounts-snapshot-*` includes 308 service unit tests and 500 database tests across worker, services and HTTP API.
+
+### SDK destination selection · 2026-12-14
+
+Both installed SDKs now select the only Threads account after 100 other accounts before uploading media, submitting for review, approving, executing twice with a single simulated publish and matching analytics. The JavaScript package generates its traversal from the same source as the app, CLI and MCP. Both helpers keep an optional authorization filter across requests and fail on inconsistent pages. Account changes between requests that preserve the count can still escape detection.
+
+Local evidence under `.context/page-sdk-*` includes 42 JavaScript SDK tests, 18 installed Python tests, both external consumer flows on disposable PostgreSQL, 119 Python-enabled API integration tests including that flow, 381 client, CLI, MCP and API unit tests and links across 45 docs pages. The packages were installed locally without a registry release or live provider access.
+
+### Delivery checks with posts:read · 2026-12-14
+
+The public SDKs expose `getDeliveryTarget` and `get_delivery_target` to read a selected target without analytics access. Both verify the workspace, post, revision and target. JavaScript and TypeScript consumers can now import `deliveryReport` directly. Both SDKs keep the receipt and omit metrics when multiple ranked entries match.
+
+External JavaScript and Python consumers used a viewer key with only `posts:read` after a simulated publish. They read the published target, got HTTP 403 on the insights request and made zero provider calls before a separate reporting key obtained the match. Local evidence under `.context/target-sdk-*` includes 45 JavaScript and 20 Python SDK tests, 204 API unit tests, 119 database integration tests with the installed Python wheel, the installed JavaScript flow and links across 45 pages. No provider access or package release was needed.
+
+### LinkedIn hashtags · 2026-12-14
+
+The shared publisher formats standalone Unicode hashtags in commentary for members and Pages. URLs with fragments, numeric issue references and raw mention syntax remain literal. The [acceptance matrix](launch-provider-acceptance.md) describes the separate opt-in `linkedin-text` check. Rendering and click behavior still need live verification.
+
+Four fixture assertions reproduced the escaped hashtags. Local evidence under `.context/linkedin-tags-*` covers 515 provider tests, six worker manifest tests, 110 disposable database tests including video restart and acceptance recovery, two package type checks and links across 45 pages. The production-account test stayed disabled.
+
+### LinkedIn article cards · 2026-12-14
+
+Members and Pages can attach an authored URL, title and optional description to a post. A single image becomes the thumbnail and its description supplies alt text. The composer, approval dialog, CLI, MCP and generated clients use the same target settings. Submission checks the attachment in the workspace. Receipt recovery checks the saved card fields before accepting a confirmed ID. Image and document uploads now validate their registration URLs and asset types before transferring bytes.
+
+Evidence under `.context/li-card-*` includes 38 passing desktop and mobile checks, 502 disposable database tests, 519 provider tests, 65 public SDK tests and links across 45 pages. The worker resumed after simulated Page acceptance without another create. A member fixture checked the article payload with thumbnail and alt text. Both installed SDKs also passed their existing Threads journey. The live matrix remained off. Article rendering, destination and thumbnail behavior on LinkedIn still require authorized member and Page checks.
+
+### LinkedIn polls · 2026-12-14
+
+Members and Pages can draft organic polls through the composer, CLI, MCP and SDKs. The approval view shows the question, voting order and duration. Delivery rejects mixed attachments before upload. Recovery compares the saved question, choices in order and duration before attributing a receipt.
+
+Local evidence under `.context/li-poll-*` includes 42 desktop and mobile checks, 503 database tests, 521 provider tests, both installed SDKs and links across 45 docs pages. The simulated Page publish recovered after acceptance with one create. A member fixture verified the restricted audience and resharing controls. Live member and Page verification remains pending under [PV04](launch-provider-acceptance.md).
+
+### LinkedIn reshares · 2026-12-14
+
+The composer, CLI, MCP and SDKs accept an original LinkedIn share or ugcPost URN with commentary. The composer also accepts a matching feed link. Reviewers can open the original. Reshare permission on the new post stays independent. A changed source invalidates recovery and a create returning the parent ID requires reconciliation.
+
+Evidence under `.context/li-reshare-*` covers 46 desktop and mobile checks, 504 database tests, 524 provider tests, both externally installed SDKs and links across 45 docs pages. The member fixture checked the restricted audience and the Page fixture recovered after acceptance with a single create. Nine manifest tests passed with the live suite disabled. Article, poll and reshare cases require explicit selection. No live provider checks were run.
+
+### Signed-in LinkedIn audiences · 2026-12-14
+
+Member posts can select all signed-in members separately from first-degree connections. The approval dialog shows the selected audience. Restricted Page drafts retain their original visibility and require an explicit change before review or scheduling. The worker resumes member video processing with the same audience and rejects inconsistent create receipts.
+
+The legacy importer previously converted a scheduled target with `LOGGED_IN` to `PUBLIC`. The regression is recorded in `.context/li-audience-red.log`. The importer now preserves the target and stops if it cannot safely interpret LinkedIn settings. An isolated database check verified that a rejected second import left the restricted target and ID intact. This is independent of the deployed migration journal reconciliation.
+
+Evidence under `.context/li-audience-*` covers 50 browser checks, 506 worker, service and HTTP integration tests, 37 importer unit tests and 6 importer database tests, both installed SDKs and links across 45 pages. Live audience enforcement still needs the separately authorized PV04 check.
+
+### LinkedIn member and Page mentions · 2026-12-14
+
+The composer supports explicit person and organization URNs and a choice of repeated names. The CLI, MCP and SDKs accept ordered UTF-16 offsets, names and URNs. Approval highlights the selected occurrence. The service and publisher validate the target caption before submission and upload. Recovery compares the recipient, name and position with the confirmed receipt.
+
+Local evidence under `.context/li-mention-*` covers 54 browser checks, 508 database tests, 530 provider tests, 10 manifest tests, the installed SDKs and links across 45 pages. The Page fixture recovered a post with two mentions after simulated acceptance. A regression test reproduced partial words becoming hashtags beside a mention and now passes. The separate `linkedin-mentions` case remained off. Live name matching, recipient identity and rendering still require an authorized check.
+
+### TikTok publishing controls · 2026-12-14
+
+New TikTok targets require an explicit audience. Bulk uploads use one set of settings per creator across the selected videos. The CLI and MCP expose creator restrictions and preserve omitted settings on edit. Approval shows the selected audience, interaction choices and commercial and AI disclosures. Existing saved audiences remain unchanged.
+
+Local evidence in `.context/tiktok-*` includes the original public fallback, opt-in regressions, 60 desktop and mobile checks, 531 provider tests, 508 database tests, 51 client tests, 118 CLI tests, 27 MCP tests, 253 app tests and a link check across 45 generated pages. Live publishing stayed disabled. See [PV05](launch-provider-acceptance.md) for outstanding provider checks.
+
+The legacy importer now stops when a TikTok audience is absent or invalid, even if the generic post says public. A malformed per-account setting cannot fall back to an older choice. All 42 importer unit tests and six isolated database tests passed, including unchanged pending delivery after a rejected import.
+
+### YouTube recovery and private verification · 2026-12-14
+
+New upload sessions save the original byte count alongside the post, connection and channel. After a lost response the worker probes YouTube before requesting the source again, honors upload backoff and stops if partial media changes size. Older sessions still need the source size. The importer preserves YouTube titles and tags separately from descriptions and rejects malformed explicit visibility settings.
+
+Local tests in `.context/yt-recovery-*` cover lost responses, restart, private receipt validation, and imports into isolated PostgreSQL. The optional `youtube-private` case stays outside the default matrix. After separate authorization, replace both example media URLs or omit the optional thumbnail, review the disclosures and use a private video. Reuse the same run ID and manifest to check processing on a saved receipt without another upload. No live provider check was run.
+
+### Threads sequence validation · 2026-12-14
+
+The publisher checks every unsent segment before creating the first container. A blank segment, overlong caption or missing or invalid attachment URL stops the sequence. A valid saved receipt lets the publisher skip earlier media and continue from the previous post. Imports preserve reply controls, topic and preview link, reject malformed or mismatched explicit settings and retain the existing default when settings are absent.
+
+Six provider regressions and three importer regressions failed before the fix. Local evidence in `.context/threads-preflight-*` covers 559 provider tests, 508 worker, service and API database tests, 53 importer unit tests and six isolated importer database tests. The failed import left existing pending delivery unchanged. Live access, labels and provider rendering still need authorized verification.
+
+### Pinterest section membership and imported titles · 2026-12-14
+
+Before uploading or creating a Pin, the publisher checks the selected section on its board. The lookup follows bookmarks across empty pages, stops on a repeated cursor and shares a 30-second deadline across pages. A removed section cannot silently become a board-only Pin. Confirmed receipts remain recoverable without another section lookup. The legacy importer keeps Pin titles separate from descriptions and stops on malformed explicit destinations.
+
+Local fixtures under `.context/pin-*` cover missing sections, permission loss, rate limits, pagination, mismatched accounts, restored receipts and mixed-platform imports. Live collaborator access and actual Pin placement remain unverified.
+
+### Bluesky receipt ownership and worker concurrency · 2026-12-14
+
+New Bluesky checkpoints include the post, connection, author DID and segment count. Reclaiming an expired job requires a matching partial sequence with no in-flight create. The worker checks a saved execution result against the root receipt. Imports stop on malformed explicit references or language settings. Complete legacy sequences remain readable. Remove legacy handling after older jobs are reconciled.
+
+A competing-worker regression reproduced a deadlock between the workspace stats trigger and the worker’s billing lock. Lease acquisition now skips locked posts and targets and requests a fresh read after one second. It does not increment the target attempt counter while waiting. The local worker suite covers both lock conflicts, concurrent recovery, changed identity and conflicting outcomes. Evidence is in `.context/bs-deadlock-red.log` and `.context/bs-ownership-*`. No deployed database or live Bluesky account was used.
+
+### Google Business Profile processing and refresh · 2026-12-14
+
+The publisher stops if the connection, provider, managing account or location changes under the token refresh lock. A new post with a missing or malformed photo URL fails before submission. Processing checkpoints bind the post, connection and topic to the account and location in the provider resource name. Earlier checkpoints still permit a read of the exact saved resource. Remove that compatibility path once older processing jobs have drained.
+
+The worker checks the completed receipt against the saved execution result. If the final receipt write failed after a successful poll, the worker can recover a matching saved result without creating another post. Local evidence in `.context/gbp-*` covers updates, events, offers, invalid media, token changes, processing and receipt conflicts. Live location eligibility, project access and grant verification remain outstanding.

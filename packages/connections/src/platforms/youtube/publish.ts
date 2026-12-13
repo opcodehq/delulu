@@ -62,9 +62,30 @@ const authorize = Effect.fnUntraced(function* (
 });
 
 const acknowledgedRange = /^bytes=0-([0-9]+)$/;
+const secondsPattern = /^\d+$/;
+function deferIfRequested(response: Response) {
+  const value = response.headers.get("retry-after");
+  if (!value) {
+    return;
+  }
+  const now = Date.now();
+  const resumeAt = secondsPattern.test(value)
+    ? now + Number(value) * 1000
+    : Date.parse(value);
+  if (resumeAt > now && Number.isFinite(new Date(resumeAt).getTime())) {
+    throw new PublishContinuation({
+      code: "PUBLISH_CONTINUATION",
+      provider: PROVIDER,
+      retryable: true,
+      message: "Resume video upload after YouTube backoff",
+      resumeAt,
+    });
+  }
+}
 const nextOffset = async (response: Response, limit: number) => {
   const range = response.headers.get("range");
   await response.body?.cancel();
+  deferIfRequested(response);
   if (range === null) {
     return 0;
   }
@@ -102,8 +123,17 @@ async function uploadVideo(
     }
   }
   const videoUrl = video.url;
-  const source = await inspectMedia(videoUrl);
-  if (source.size > MAX_FILE_SIZE) {
+  // A completed upload must be recoverable even after the original media expires.
+  // Sessions created before size checkpoints still need one source inspection.
+  let source: Awaited<ReturnType<typeof inspectMedia>> | undefined;
+  let size: number;
+  if (typeof state.youtubeUploadSize === "number") {
+    size = state.youtubeUploadSize;
+  } else {
+    source = await inspectMedia(videoUrl);
+    size = source.size;
+  }
+  if (size > MAX_FILE_SIZE) {
     throw invalidMedia(PROVIDER, "Video exceeds YouTube file limit");
   }
   let session =
@@ -111,18 +141,30 @@ async function uploadVideo(
       ? state.youtubeUploadUrl
       : undefined;
   if (!session) {
+    if (!source) {
+      throw ambiguousPublish(PROVIDER);
+    }
+    const paid = settings?.hasPaidProductPlacement;
+    const parts =
+      paid === undefined
+        ? "snippet,status"
+        : "snippet,status,paidProductPlacementDetails";
     const response = await check(
       await timedFetch(
-        "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
+        `https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=${parts}`,
         {
           method: "POST",
           headers: {
             authorization,
             "content-type": "application/json",
-            "x-upload-content-length": String(source.size),
+            "x-upload-content-length": String(size),
             "x-upload-content-type": source.mimeType,
           },
           body: JSON.stringify({
+            paidProductPlacementDetails:
+              paid === undefined
+                ? undefined
+                : { hasPaidProductPlacement: paid },
             snippet: {
               title:
                 content.title?.trim() ||
@@ -146,6 +188,7 @@ async function uploadVideo(
     if (!validUploadSession(session)) {
       throw ambiguousPublish(PROVIDER);
     }
+    state.youtubeUploadSize = size;
     state.youtubeUploadUrl = session;
     state.youtubeBinding = identity;
     await persist(state);
@@ -153,7 +196,7 @@ async function uploadVideo(
   // Probe the provider after every restart, including a lost final response.
   const probeHeaders = {
     authorization,
-    "content-range": `bytes */${source.size}`,
+    "content-range": `bytes */${size}`,
   };
   const probe = () =>
     timedFetch(session!, {
@@ -165,8 +208,15 @@ async function uploadVideo(
   let response = await probe();
   let offset = 0;
   if (response.status === 308) {
-    offset = await nextOffset(response, source.size);
-    while (offset < source.size) {
+    offset = await nextOffset(response, size);
+    while (offset < size) {
+      source ??= await inspectMedia(videoUrl);
+      if (source.size !== size) {
+        throw invalidMedia(
+          PROVIDER,
+          "Video size changed during YouTube upload"
+        );
+      }
       if (Date.now() - started > 10 * 60_000) {
         throw new PublishContinuation({
           code: "PUBLISH_CONTINUATION",
@@ -176,7 +226,7 @@ async function uploadVideo(
           resumeAt: Date.now() + 1000,
         });
       }
-      const end = Math.min(offset + 8 * 1024 * 1024, source.size) - 1;
+      const end = Math.min(offset + 8 * 1024 * 1024, size) - 1;
       const bytes = await readMediaRange(videoUrl, offset, end);
       response = await timedFetch(session, {
         method: "PUT",
@@ -184,7 +234,7 @@ async function uploadVideo(
         headers: {
           authorization,
           "content-type": source.mimeType,
-          "content-range": `bytes ${offset}-${end}/${source.size}`,
+          "content-range": `bytes ${offset}-${end}/${size}`,
         },
         body: bytes,
       });
@@ -203,6 +253,7 @@ async function uploadVideo(
     response = await probe();
     if (response.status === 308) {
       await response.body?.cancel();
+      deferIfRequested(response);
       throw new PublishContinuation({
         code: "PUBLISH_CONTINUATION",
         provider: PROVIDER,
@@ -215,6 +266,7 @@ async function uploadVideo(
   if (response.status === 404 || response.status === 410) {
     const {
       youtubeUploadUrl: _expired,
+      youtubeUploadSize: _size,
       youtubeBinding: _binding,
       ...remainingState
     } = state;
@@ -231,7 +283,11 @@ async function uploadVideo(
   ) {
     throw ambiguousPublish(PROVIDER);
   }
-  const { youtubeUploadUrl: _finished, ...progress } = state;
+  const {
+    youtubeUploadUrl: _finished,
+    youtubeUploadSize: _size,
+    ...progress
+  } = state;
   const confirmed = {
     ...progress,
     youtubeVideoId: receipt.id,

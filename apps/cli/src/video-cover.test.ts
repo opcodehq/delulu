@@ -14,7 +14,9 @@ const instagram = "connection_aaaaaaaaaaaa";
 const youtube = "connection_bbbbbbbbbbbb";
 const tiktok = "connection_cccccccccccc";
 
+const linkedin = "connection_dddddddddddd";
 const accounts = [
+  { id: linkedin, platform: "LINKEDIN" },
   { id: tiktok, platform: "TIKTOK" },
   { id: instagram, platform: "INSTAGRAM" },
   { id: youtube, platform: "YOUTUBE" },
@@ -201,6 +203,14 @@ it(
         "--draft",
         "--to",
         tiktok,
+        "--tiktok-privacy",
+        "SELF_ONLY",
+        "--tiktok-comments",
+        "true",
+        "--tiktok-promotion",
+        "SELF",
+        "--tiktok-aigc",
+        "true",
         "--to",
         youtube,
         "--media",
@@ -212,6 +222,24 @@ it(
       ];
       await run(...mixed);
       await run(...mixed);
+      expect(writes[0]).toMatchObject({
+        targets: [
+          {
+            settings: {
+              platform: "TIKTOK",
+              values: {
+                privacy: "SELF_ONLY",
+                allowComments: true,
+                allowDuet: false,
+                allowStitch: false,
+                promotionContent: "SELF",
+                isAigc: true,
+              },
+            },
+          },
+          { settings: { platform: "YOUTUBE" } },
+        ],
+      });
       expect(writes[0]?.groups[0]?.segments[0]?.media).toEqual([
         { id: video, thumbnailMediaId: image, thumbnailTimestamp: 0 },
       ]);
@@ -369,3 +397,249 @@ it("does not mark pending media ready on first upload or replay", () =>
     }
     expect(reads).toEqual([pending, pending]);
   }));
+
+it("prepares an explicit LinkedIn image cover and rejects frame-only input", () =>
+  withCoverApi(async ({ run, writes }) => {
+    const args = ["post", "--to", linkedin, "--draft", "--media", video];
+    await expect(run(...args, "--cover-frame", "1")).rejects.toMatchObject({
+      code: 2,
+    });
+    await run(...args, "--cover-image", image);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({
+      groups: [
+        { segments: [{ media: [{ id: video, thumbnailMediaId: image }] }] },
+      ],
+    });
+  }));
+
+it.each(["post", "edit"])(
+  "binds LinkedIn resharing to the %s retry journal",
+  (action) =>
+    withCoverApi(async ({ run, writes }) => {
+      const args = [
+        ...(action === "edit" ? edit : ["post", "--draft"]),
+        "--to",
+        linkedin,
+        "--privacy",
+        "CONNECTIONS",
+        "--linkedin-card",
+        "https://example.test/news",
+        "--linkedin-card-title",
+        "News",
+        "--linkedin-card-description",
+        "New issue",
+        "--linkedin-resharing",
+      ];
+      await run(...args, "disable");
+      await run(...args, "disable");
+      await run(...args, "allow");
+      expect(writes).toHaveLength(2);
+      for (const [index, disableResharing] of [true, false].entries()) {
+        expect(writes[index]).toMatchObject({
+          targets: [
+            {
+              connectionId: linkedin,
+              settings: {
+                platform: "LINKEDIN",
+                values: {
+                  visibility: "CONNECTIONS",
+                  disableResharing,
+                  card: {
+                    uri: "https://example.test/news",
+                    title: "News",
+                    description: "New issue",
+                  },
+                },
+              },
+            },
+          ],
+        });
+      }
+    }),
+  20_000
+);
+
+it.each(["post", "edit"])(
+  "preserves LinkedIn poll choice order in %s retry identity",
+  (action) =>
+    withCoverApi(async ({ run, writes }) => {
+      const args = [
+        ...(action === "edit" ? edit : ["post", "--draft"]),
+        "--to",
+        linkedin,
+        "--linkedin-poll-question",
+        "When?",
+        "--linkedin-poll-duration",
+        "ONE_DAY",
+        "--linkedin-poll-option",
+        "Mon",
+        "--linkedin-poll-option",
+      ];
+      await run(...args, "Tue");
+      await run(...args, "Tue");
+      await run(...args, "Wed");
+      expect(writes).toHaveLength(2);
+      for (const [index, day] of ["Tue", "Wed"].entries()) {
+        expect(writes[index]).toMatchObject({
+          targets: [
+            {
+              settings: {
+                platform: "LINKEDIN",
+                values: {
+                  poll: {
+                    question: "When?",
+                    options: ["Mon", day],
+                    duration: "ONE_DAY",
+                  },
+                },
+              },
+            },
+          ],
+        });
+      }
+    }),
+  20_000
+);
+
+it.each(["post", "edit"])(
+  "binds %s retry identity to the LinkedIn reshare source",
+  (action) =>
+    withCoverApi(async ({ run, writes }) => {
+      const args = [
+        ...(action === "edit" ? edit : ["post", "--draft"]),
+        "--to",
+        linkedin,
+        "--linkedin-resharing",
+        "disable",
+        "--linkedin-reshare",
+      ];
+      await expect(run(...args, "urn:li:activity:42")).rejects.toMatchObject({
+        code: 2,
+      });
+      for (const id of ["42", "42", "43"]) {
+        await run(...args, "urn:li:share:" + id);
+      }
+      expect(writes).toHaveLength(2);
+      for (const [index, id] of ["42", "43"].entries()) {
+        expect(writes[index]).toMatchObject({
+          targets: [
+            {
+              settings: {
+                platform: "LINKEDIN",
+                values: {
+                  disableResharing: true,
+                  reshareOf: "urn:li:share:" + id,
+                },
+              },
+            },
+          ],
+        });
+      }
+    }),
+  20_000
+);
+
+it.each(["post", "edit"])(
+  "binds the %s retry identity to the LinkedIn mention recipient",
+  (action) =>
+    withCoverApi(async ({ run, writes }) => {
+      const args = [
+        ...(action === "edit" ? edit : ["post", "--draft"]),
+        "--to",
+        linkedin,
+        "--linkedin-mention",
+      ];
+      await expect(
+        run(...args, "0:urn:li:share:42=Film")
+      ).rejects.toMatchObject({ code: 2 });
+      for (const id of ["42", "42", "43"]) {
+        await run(...args, "0:urn:li:organization:" + id + "=Film");
+      }
+      expect(writes).toHaveLength(2);
+      for (const [index, id] of ["42", "43"].entries()) {
+        expect(writes[index]).toMatchObject({
+          targets: [
+            {
+              settings: {
+                platform: "LINKEDIN",
+                values: {
+                  mentions: [
+                    {
+                      start: 0,
+                      urn: "urn:li:organization:" + id,
+                      name: "Film",
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+        });
+      }
+    }),
+  20_000
+);
+
+it("reads TikTok creator restrictions for the selected workspace", async () => {
+  const info = {
+    creator_username: "film",
+    privacy_level_options: ["SELF_ONLY"],
+    comment_disabled: true,
+    max_video_post_duration_sec: 60,
+  };
+  await withCliApi(
+    async (request, response) => {
+      if (
+        request.method === "GET" &&
+        request.url === root + "connections/" + tiktok + "/tiktok-creator-info"
+      ) {
+        response.setHeader("content-type", "application/json");
+        response.end(JSON.stringify(info));
+      } else {
+        response.writeHead(404).end();
+      }
+    },
+    async (run) => {
+      expect(
+        JSON.parse((await run("tiktok-creator", tiktok)).stdout).data
+      ).toEqual(info);
+    }
+  );
+});
+
+it(
+  "rejects missing consent and binds changed interactions to a new submission",
+  () =>
+    withCoverApi(async ({ run, writes }) => {
+      const args = ["post", "--draft", "--to", tiktok, "--media", video];
+      await expect(run(...args)).rejects.toMatchObject({ code: 2 });
+      await expect(
+        run(
+          ...args,
+          "--tiktok-privacy",
+          "SELF_ONLY",
+          "--tiktok-promotion",
+          "PAID"
+        )
+      ).rejects.toMatchObject({ code: 2 });
+      expect(writes).toHaveLength(0);
+      for (const value of ["true", "true", "false"]) {
+        await run(
+          ...args,
+          "--tiktok-privacy",
+          "SELF_ONLY",
+          "--tiktok-stitch",
+          value
+        );
+      }
+      expect(writes).toHaveLength(2);
+      expect(writes[0]).toMatchObject({
+        targets: [{ settings: { values: { allowStitch: true } } }],
+      });
+      expect(writes[1]).toMatchObject({
+        targets: [{ settings: { values: { allowStitch: false } } }],
+      });
+    }),
+  20_000
+);

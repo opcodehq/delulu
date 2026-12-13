@@ -37,6 +37,7 @@ import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
 import {
   isLinkedInPage,
   linkedInAudienceIssue,
+  linkedInContentIssue,
   linkedInImageLimitIssue,
 } from "@delulu/core/publishing/linkedin";
 import { PinterestTargetValues } from "@delulu/core/publishing/pinterest";
@@ -494,8 +495,10 @@ export class PostService extends Context.Service<
           }
           submittedGroups.add(target.groupId);
           if (
-            target.settings.platform === "FACEBOOK" &&
-            target.settings.values.shareToStory
+            (target.settings.platform === "FACEBOOK" &&
+              target.settings.values.shareToStory) ||
+            (target.settings.platform === "LINKEDIN" &&
+              target.settings.values.card)
           ) {
             const media = segmentsByGroup.get(target.groupId)?.[0]?.media[0];
             if (media) {
@@ -557,6 +560,33 @@ export class PostService extends Context.Service<
               });
             }
           }
+          if (
+            (submitting || value.submitForReview) &&
+            target.settings.platform === "LINKEDIN" &&
+            (target.settings.values.card ||
+              target.settings.values.poll ||
+              target.settings.values.reshareOf !== undefined ||
+              target.settings.values.mentions !== undefined)
+          ) {
+            const attachments = (segments[0]?.media ?? []).map((ref) => {
+              const row = mediaById.get(ref.id);
+              return {
+                mediaType: row?.mediaType,
+                altText: ref.altText ?? row?.altText,
+              };
+            });
+            const issue = linkedInContentIssue(
+              target.settings.values,
+              attachments,
+              segments[0]?.text ?? ""
+            );
+            if (issue) {
+              issues.push({
+                path: "targets[" + index + "].settings.values." + issue.field,
+                message: issue.message,
+              });
+            }
+          }
           const thread = threadIssue(target.settings.platform, segments.length);
           if (submitting && thread) {
             issues.push({ path: `targets[${index}].groupId`, message: thread });
@@ -597,7 +627,7 @@ export class PostService extends Context.Service<
             });
           }
           if (
-            submitting &&
+            (submitting || value.submitForReview) &&
             connection?.platform === "LINKEDIN" &&
             target.settings.platform === "LINKEDIN"
           ) {

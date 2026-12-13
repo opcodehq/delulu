@@ -1,5 +1,15 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import {
+  linkedInAudiences,
+  linkedInPollDurations,
+  linkedInPollLimits,
+  promotionContentValues,
+  threadsReplyChoices,
+  tikTokPrivacyValues,
+  twitterReplyChoices,
+  xPollLimits,
+} from "../api-client.ts";
 import { type ClientSource, resolveClient } from "../tool-client.ts";
 
 const pinterest = z
@@ -13,11 +23,89 @@ const pinterest = z
   .describe(
     "One Pinterest target. Use list_pinterest_destinations for IDs. Changing boards clears the old section. Null removes a section or link."
   );
+const linkCard = z
+  .object({
+    uri: z.string(),
+    title: z.string(),
+    description: z.string().optional(),
+  })
+  .strict()
+  .nullable()
+  .optional();
+const linkedin = z
+  .object({
+    visibility: z.enum(linkedInAudiences).optional(),
+    mentions: z
+      .array(
+        z.strictObject({
+          start: z.number().int().nonnegative(),
+          name: z.string().min(1),
+          urn: z.string(),
+        })
+      )
+      .min(1)
+      .nullable()
+      .optional()
+      .describe(
+        "Ordered LinkedIn person or organization mentions. Use exact caption names and zero-based UTF-16 start offsets. Null clears all mentions."
+      ),
+    disableResharing: z.boolean().optional(),
+    reshareOf: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        "Original LinkedIn share or ugcPost URN. Use commentary without attachments, a card or a poll. Null removes the reshare."
+      ),
+    poll: z
+      .strictObject({
+        question: z.string(),
+        options: z
+          .array(z.string())
+          .min(linkedInPollLimits.minChoices)
+          .max(linkedInPollLimits.maxChoices),
+        duration: z.enum(linkedInPollDurations),
+      })
+      .nullable()
+      .optional()
+      .describe(
+        "LinkedIn poll without media or a card. The author or Page admins can see individual votes. Avoid sensitive questions. Null removes the poll."
+      ),
+    card: linkCard.describe(
+      "LinkedIn article URL and title, optional description and one attached image as thumbnail. Null removes the card."
+    ),
+  })
+  .strict()
+  .optional()
+  .describe(
+    "Apply only to LinkedIn. LOGGED_IN and CONNECTIONS require a member account. Pages require PUBLIC."
+  );
+const tiktok = z
+  .object({
+    privacy: z.enum(tikTokPrivacyValues).optional(),
+    allowComments: z.boolean().optional(),
+    allowDuet: z.boolean().optional(),
+    allowStitch: z.boolean().optional(),
+    promotionContent: z.enum(promotionContentValues).optional(),
+    isAigc: z.boolean().optional(),
+  })
+  .strict()
+  .optional()
+  .describe(
+    "Use get_tiktok_creator and ask for a privacy choice on new TikTok targets. Enable comments, Duet and Stitch only on request. SELF promotes your brand, PAID another brand, BOTH both brands."
+  );
 const youtube = z
   .object({
     privacy: z.enum(["PUBLIC", "PRIVATE", "UNLISTED"]).optional(),
     madeForKids: z.boolean().optional(),
     containsSyntheticMedia: z.boolean().optional(),
+    hasPaidProductPlacement: z
+      .boolean()
+      .nullable()
+      .optional()
+      .describe(
+        "True or false declares paid placement. Null clears the draft declaration."
+      ),
     category: z
       .object({ id: z.string(), regionCode: z.string() })
       .strict()
@@ -81,18 +169,9 @@ const editedContent = z
     "Segments in delivery order. Omit media to keep existing attachments when editing."
   );
 
-const blueskyCard = z
-  .object({
-    uri: z.string(),
-    title: z.string(),
-    description: z.string().optional(),
-  })
-  .strict()
-  .nullable()
-  .optional()
-  .describe(
-    "Bluesky link card for a first segment without attachments. Null clears the saved card."
-  );
+const blueskyCard = linkCard.describe(
+  "Bluesky link card for a first segment without attachments. Null clears the saved card."
+);
 const blueskyReference = z
   .object({ kind: z.enum(["quote", "reply"]), link: z.string().max(1500) })
   .strict()
@@ -109,14 +188,43 @@ const blueskyLanguages = z
   .describe(
     "One to three distinct language tags for Bluesky posts, such as en or pt-BR"
   );
+const threads = z
+  .object({
+    replyControl: z.enum(threadsReplyChoices).optional(),
+    topicTag: z.string().nullable().optional(),
+    previewLink: z.string().nullable().optional(),
+  })
+  .strict()
+  .optional()
+  .describe(
+    "Threads accounts only. Reply audience applies to every segment. Topic and link apply to the first post. Null clears an optional field."
+  );
 const xOptions = z
   .object({
+    poll: z
+      .object({
+        options: z
+          .array(z.string())
+          .min(xPollLimits.minChoices)
+          .max(xPollLimits.maxChoices),
+        durationMinutes: z
+          .number()
+          .int()
+          .min(xPollLimits.minMinutes)
+          .max(xPollLimits.maxMinutes),
+      })
+      .strict()
+      .nullable()
+      .optional()
+      .describe(
+        "Poll on the first X post. Use 2–4 choices of 1–25 characters without media, quotes or Articles. Null removes the saved poll."
+      ),
     quotePost: z
       .string()
       .optional()
       .describe("X post URL or numeric ID to quote from the first post"),
     replyRestriction: z
-      .enum(["everyone", "following", "mentioned"])
+      .enum(twitterReplyChoices)
       .optional()
       .describe("Who can reply to the X post"),
     articleTitle: z
@@ -236,10 +344,13 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
         "Story only on Facebook Pages or Instagram. Use one image or video with empty text. Facebook Stories are public."
       ),
     pinterest,
+    linkedin,
+    tiktok,
     youtube,
     blueskyCard,
     blueskyReference,
     blueskyLanguages,
+    threads,
     x: xOptions,
   };
   server.tool(
@@ -319,10 +430,13 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
         .describe("Updated schedule time (Unix timestamp)"),
       workspaceId: z.string().optional().describe("Workspace ID"),
       pinterest,
+      linkedin,
+      tiktok,
       youtube,
       blueskyCard,
       blueskyReference,
       blueskyLanguages,
+      threads,
       x: xOptions,
     },
     async (params, extra) => {

@@ -1561,6 +1561,17 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
         makeTokenCipher("e2e-encryption-secret").encrypt("sdk-test")
       );
       await seedPublishingConnection(workspaceId, profile, access.ciphertext);
+      // Force the only Threads destination onto the second accounts page.
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO connections
+            (id, workspace_id, platform, profile_id, access_token, created_at)
+            SELECT ${makeId(ConnectionId)} || n, ${workspaceId}, 'INSTAGRAM',
+              ${workspaceId} || n, 'unused', now() + interval '1 second'
+            FROM generate_series(1, 100) n`;
+        }).pipe(Effect.provide(TestPg))
+      );
       const issue = async (role: string, scopes: string[]) => {
         const created = await postJson(
           `/v1/workspaces/${workspaceId}/api-keys`,
@@ -1581,6 +1592,7 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
         "reviews:write",
         "posts:read",
       ]);
+      const observer = await issue("viewer", ["posts:read"]);
       const reader = await issue("viewer", ["posts:read", "stats:read"]);
       const client = installedPostClient(
         get,
@@ -1648,6 +1660,14 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
       expect(calls).toBe(1);
       const provider = threadsInsightsFixture(profile, remoteId);
       try {
+        expect(
+          JSON.parse(await client(observer, "target", submission))
+        ).toEqual({
+          status: "published",
+          targetId,
+          remoteId,
+        });
+        expect(provider).not.toHaveBeenCalled();
         expect(JSON.parse(await client(reader, "receipt", submission))).toEqual(
           {
             status: "published",

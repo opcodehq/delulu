@@ -5,6 +5,7 @@ import {
 } from "@delulu/core/publishing/bluesky";
 import { facebookStoryIssue } from "@delulu/core/publishing/facebook";
 import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
+import { linkedInContentIssue } from "@delulu/core/publishing/linkedin";
 import type {
   FullPostType,
   ProviderSetting,
@@ -80,6 +81,9 @@ export function getPublishIssues(
     }
 
     const target = settings[socialId];
+    if (socialType === "TIKTOK" && target?.type !== "TIKTOK") {
+      push("privacy", "Choose TikTok privacy in channel options");
+    }
     if (socialType === "THREADS" && target?.type === "THREADS") {
       const topic = threadsTopicIssue(target.settings.topicTag);
       const preview = threadsPreviewIssue(
@@ -91,6 +95,16 @@ export function getPublishIssues(
       }
       if (preview) {
         push("preview", preview);
+      }
+    }
+    if (socialType === "LINKEDIN" && target?.type === "LINKEDIN") {
+      const issue = linkedInContentIssue(
+        target.settings,
+        segments[0]?.media,
+        segments[0]?.text ?? ""
+      );
+      if (issue) {
+        push(issue.field, issue.message);
       }
     }
     if (socialType === "BLUESKY" && target?.type === "BLUESKY") {

@@ -48,6 +48,24 @@ export function registerAccountTools(server: McpServer, client: ClientSource) {
     }
   );
   server.tool(
+    "get_tiktok_creator",
+    "Read the selected creator’s current TikTok privacy options, interaction restrictions and video duration limit before composing a post.",
+    {
+      id: z.string().min(1).describe("TikTok connection ID from list_accounts"),
+      workspaceId: z.string().optional(),
+    },
+    async ({ id, workspaceId }, extra) => {
+      const creator = await resolveClient(
+        client,
+        extra,
+        "accounts:read"
+      ).tiktokCreatorInfo(id, workspaceId);
+      return {
+        content: [{ type: "text" as const, text: JSON.stringify(creator) }],
+      };
+    }
+  );
+  server.tool(
     "list_youtube_categories",
     "List assignable video categories for a connected YouTube channel and country",
     {

@@ -41,15 +41,33 @@ test("composer explains what each channel needs before publishing", async ({
   await expect(page.getByRole("combobox", { name: "Visibility" })).toHaveText(
     "Public"
   );
+  const visibility = page.getByRole("combobox", { name: "Visibility" });
+  await visibility.click();
+  await page.getByRole("option", { name: "Private", exact: true }).click();
+  await expect(visibility).toHaveText("Private");
   const disclosure = page.getByRole("switch", {
     name: "Altered or synthetic content",
   });
   await expect(disclosure).not.toBeChecked();
+  const placement = page.getByRole("combobox", {
+    name: "Paid product placement",
+  });
+  await expect(placement).toHaveText("Unspecified");
+  await placement.click();
+  await page.getByRole("option", { name: "Yes", exact: true }).click();
   await disclosure.click();
   await expect(disclosure).toBeChecked();
   await page.keyboard.press("Escape");
   await settings.getByRole("button", { name: "Swaraj Human options" }).click();
   await expect(disclosure).toBeChecked();
+  await expect(visibility).toHaveText("Private");
+  await expect(placement).toHaveText("Yes");
+  await placement.press("Enter");
+  await page.getByRole("option", { name: "No", exact: true }).click();
+  await expect(placement).toHaveText("No");
+  await placement.click();
+  await page.getByRole("option", { name: "Unspecified" }).click();
+  await expect(placement).toHaveText("Unspecified");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("combobox", { name: "Visibility" })).toBeHidden();
   const sheet = page.getByRole("dialog", { name: "Post settings" });

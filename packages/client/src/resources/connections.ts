@@ -1,3 +1,6 @@
+import type { ConnectionView } from "@delulu/contracts";
+import { Effect } from "effect";
+import { accountPages } from "../account-pages.js";
 import type { ApiClient } from "../client.js";
 import { workspaceKeys } from "../keys.js";
 import { mutationEffect, resourceEffect } from "../resource.js";
@@ -12,6 +15,28 @@ export type ConnectionsPageQuery = EndpointQuery<
 >;
 
 export const createConnectionEffects = defineResourceEffects(({ client }) => ({
+  all: (workspaceId: string) =>
+    resourceEffect({
+      queryKey: workspaceKeys.list(workspaceId, "connections", { all: true }),
+      effect: () =>
+        Effect.gen(function* () {
+          const pages = accountPages<typeof ConnectionView.Type>();
+          while (!pages.complete) {
+            const page = yield* client.connections.list({
+              params: { workspaceId },
+              query: pages.query(),
+            });
+            const error = pages.append(page);
+            if (error) {
+              return yield* Effect.fail(error);
+            }
+          }
+          return {
+            data: [...pages.accounts.values()],
+            total: pages.accounts.size,
+          };
+        }),
+    }),
   list: (workspaceId: string, query: ConnectionsPageQuery = {}) =>
     resourceEffect({
       queryKey: workspaceKeys.list(workspaceId, "connections", query),

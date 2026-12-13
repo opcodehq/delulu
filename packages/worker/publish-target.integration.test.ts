@@ -265,20 +265,44 @@ describe("Durable publish outcomes", () => {
   });
 
   it.each([
-    false,
-    true,
-  ])("resumes a video Pin only before create (creating=%s)", async (creating) => {
+    "matched",
+    "creating",
+    "profile",
+    "post",
+    "section",
+    "video",
+    "legacy",
+  ])("checks a Pinterest video checkpoint before worker dispatch (%s)", async (scenario) => {
+    const blocked = scenario !== "matched";
+    const profileId = crypto.randomUUID();
     const seeded = await seed("Pin video", true, true);
+    const token = await Effect.runPromise(
+      makeTokenCipher("integration-key").encrypt("fixture")
+    );
     const checkpoint = {
       pinterestMediaId: "123",
-      pinterestConnectionId: seeded.connectionId,
-      pinterestBoardId: "222",
+      ...(scenario === "legacy"
+        ? {
+            pinterestConnectionId: seeded.connectionId,
+            pinterestBoardId: "222",
+          }
+        : {
+            pinterestTarget: {
+              postId: scenario === "post" ? "another" : seeded.postId,
+              connectionId: seeded.connectionId,
+              profileId: scenario === "profile" ? "another" : profileId,
+              boardId: "222",
+              boardSectionId: scenario === "section" ? "333" : null,
+              videoKey: scenario === "video" ? "another.mp4" : "video.mp4",
+            },
+          }),
       pinterestPolls: 1,
-      ...(creating ? { pinterestCreating: true } : {}),
+      ...(scenario === "creating" ? { pinterestCreating: true } : {}),
     };
     await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE connections SET profile_id=${profileId},access_token=${token.ciphertext} WHERE id=${seeded.connectionId}`;
         yield* sql`DELETE FROM post_targets WHERE id = ${seeded.targetId}`;
         yield* sql`INSERT INTO post_targets
           (id, post_id, connection_id, group_id, settings, status, attempts, retry_safe, updated_at, provider_state)
@@ -287,29 +311,43 @@ describe("Durable publish outcomes", () => {
             'publishing', 1, false, now() - interval '1 hour', ${JSON.stringify(checkpoint)}::jsonb)`;
       }).pipe(Effect.provide(Pg))
     );
-    let calls = 0;
-    const runner: typeof runPublish = async (platform, ctx) => {
-      calls++;
-      expect(platform).toBe("PINTEREST");
-      expect(ctx.providerState).toEqual(checkpoint);
-      expect(ctx.content.content[0]?.media[0]).toMatchObject({
-        mediaType: "VIDEO",
-        thumbnailBucketUrl: "https://example.test/cover.jpg",
-      });
-      return {
-        status: "PUBLISHED",
-        result: {
-          platformPostId: "777",
-          platformPostUrl: "https://www.pinterest.com/pin/777/",
-          platformId: seeded.connectionId,
-          postId: seeded.postId,
-          postedAt: new Date(),
-        },
-      };
-    };
-    await execute(seeded, runner);
-    await execute(seeded, runner);
-    expect(calls).toBe(creating ? 0 : 1);
+    const get = vi
+      .spyOn(axios, "get")
+      .mockResolvedValueOnce({ data: { id: "222" } })
+      .mockResolvedValueOnce({
+        data: { media_id: "123", media_type: "video", status: "succeeded" },
+      })
+      .mockRejectedValue(new Error("Unexpected Pinterest request"));
+    const post = vi
+      .spyOn(axios, "post")
+      .mockResolvedValue({ data: { id: "777", board_id: "222" } });
+    const runner = vi.fn(runPublish);
+    try {
+      await execute(seeded, runner, true);
+      await execute(seeded, runner, true);
+      expect(runner).toHaveBeenCalledTimes(blocked ? 0 : 1);
+      expect(get).toHaveBeenCalledTimes(blocked ? 0 : 2);
+      expect(post).toHaveBeenCalledTimes(blocked ? 0 : 1);
+      if (!blocked) {
+        expect(runner.mock.calls[0]?.[1].providerState).toEqual(checkpoint);
+        expect(get.mock.calls[1]?.[0]).toBe(
+          "https://api.pinterest.com/v5/media/123"
+        );
+        expect(post.mock.calls[0]?.[0]).toBe(
+          "https://api.pinterest.com/v5/pins"
+        );
+        expect(post.mock.calls[0]?.[1]).toMatchObject({
+          media_source: {
+            source_type: "video_id",
+            media_id: "123",
+            cover_image_url: "https://example.test/cover.jpg",
+          },
+        });
+      }
+    } finally {
+      get.mockRestore();
+      post.mockRestore();
+    }
     const [target] = await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -317,7 +355,7 @@ describe("Durable publish outcomes", () => {
       }).pipe(Effect.provide(Pg))
     );
     expect(target).toMatchObject(
-      creating
+      blocked
         ? { status: "failed", retrySafe: false }
         : { status: "published", platformPostId: "777" }
     );
@@ -1109,6 +1147,84 @@ describe("Durable publish outcomes", () => {
     }
   });
 
+  it.each([
+    "matched",
+    "foreign post",
+    "foreign connection",
+    "legacy",
+    "in-flight",
+    "conflicting outcome",
+  ])("checks ownership before reclaiming a Bluesky thread (%s)", async (scenario) => {
+    const seeded = await seed(["Root", "Reply"]);
+    const profileId = "did:web:" + crypto.randomUUID() + ".example.test";
+    const root = {
+      uri: "at://" + profileId + "/app.bsky.feed.post/root",
+      cid: "root-cid",
+    };
+    const reply = { uri: root.uri + "2", cid: "reply-cid" };
+    const blueskyTarget = {
+      profileId,
+      postId: scenario === "foreign post" ? "other" : seeded.postId,
+      connectionId:
+        scenario === "foreign connection" ? "other" : seeded.connectionId,
+      segmentCount: 2,
+    };
+    const result = {
+      postId: seeded.postId,
+      platformId: seeded.connectionId,
+      platformPostId: root.uri,
+      platformPostUrl: "https://bsky.app/profile/" + profileId + "/post/root",
+      postedAt: new Date(),
+    };
+    const state = {
+      ...(scenario === "legacy" ? {} : { blueskyTarget }),
+      blueskyReceipts:
+        scenario === "conflicting outcome" ? [root, reply] : [root],
+      ...(scenario === "in-flight" ? { blueskyCreating: true } : {}),
+      ...(scenario === "conflicting outcome"
+        ? {
+            executionOutcome: {
+              status: "PUBLISHED",
+              result: { ...result, platformPostId: reply.uri },
+            },
+          }
+        : {}),
+    };
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE connections SET platform='BLUESKY',profile_id=${profileId} WHERE id=${seeded.connectionId}`;
+        yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
+        yield* sql`INSERT INTO post_targets(id,post_id,connection_id,group_id,settings,status,attempts,retry_safe,updated_at,provider_state)
+ VALUES (${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.groupId},'{"platform":"BLUESKY","values":{}}'::jsonb,'publishing',1,false,now()-interval '1 hour',${JSON.stringify(state)}::jsonb)`;
+      }).pipe(Effect.provide(Pg))
+    );
+    const runner = vi.fn<typeof runPublish>(async (_, context) => {
+      expect(context.providerState).toEqual(state);
+      await context.persistProviderState?.({
+        blueskyTarget,
+        blueskyReceipts: [root, reply],
+      });
+      return { status: "PUBLISHED", result };
+    });
+    await Promise.all([execute(seeded, runner), execute(seeded, runner)]);
+    await execute(seeded, runner);
+    const [row] = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql`SELECT status,attempts,platform_post_id,retry_safe FROM post_targets WHERE id=${seeded.targetId}`;
+      }).pipe(Effect.provide(Pg))
+    );
+    const matched = scenario === "matched";
+    expect(runner).toHaveBeenCalledTimes(matched ? 1 : 0);
+    expect(row).toMatchObject({
+      status: matched ? "published" : "failed",
+      attempts: matched ? 2 : 1,
+      platformPostId: matched ? root.uri : null,
+      retrySafe: false,
+    });
+  });
+
   const blueskyCase = (
     scenario:
       | "expired"
@@ -1349,6 +1465,39 @@ describe("Durable publish outcomes", () => {
       }
     }
     throw new Error("Worker did not wait for the post lock");
+  });
+
+  it.each([
+    "post",
+    "target",
+  ])("defers lease acquisition while a %s writer needs the workspace stats lock", async (resource) => {
+    const seeded = await seed("Contended");
+    const runner = vi
+      .fn<typeof runPublish>()
+      .mockRejectedValue(new Error("Busy target must not publish"));
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            if (resource === "post") {
+              yield* sql`SELECT id FROM posts WHERE id=${seeded.postId} FOR UPDATE`;
+            } else {
+              yield* sql`SELECT id FROM post_targets WHERE id=${seeded.targetId} FOR UPDATE`;
+            }
+            const start = Date.now();
+            const resume = yield* Effect.promise(() => execute(seeded, runner));
+            expect(resume).toBeGreaterThan(start);
+            expect(resume).toBeLessThanOrEqual(Date.now() + 5000);
+            yield* sql`UPDATE post_targets SET provider_state='{}'::jsonb WHERE id=${seeded.targetId}`;
+          })
+        );
+        const [row] =
+          yield* sql`SELECT attempts,status FROM post_targets WHERE id=${seeded.targetId}`;
+        expect(row).toMatchObject({ attempts: 0, status: "pending" });
+      }).pipe(Effect.provide(Pg))
+    );
+    expect(runner).not.toHaveBeenCalled();
   });
 
   it("rechecks provider progress under lock even when attempts have not changed", async () => {
@@ -1656,15 +1805,65 @@ it.each([
 
 it.each([
   "LINKEDIN",
+  "LINKEDIN_VIDEO",
+  "LINKEDIN_CARD",
+  "LINKEDIN_POLL",
+  "LINKEDIN_MENTIONS",
+  "LINKEDIN_RESHARE",
+  "LINKEDIN_RESTART",
+  "LINKEDIN_MEMBER_RESTART",
   "FARCASTER",
-])("recovers the original %s post after acceptance without another create", async (platform) => {
-  const seeded = await seed("Confirmed");
+])("recovers the original %s post after acceptance without another create", async (scenario) => {
+  const mentions =
+    scenario === "LINKEDIN_MENTIONS"
+      ? [
+          { start: 0, name: "Jane", urn: "urn:li:person:Jane123" },
+          { start: 5, name: "Acme", urn: "urn:li:organization:42" },
+        ]
+      : undefined;
+  const member = scenario === "LINKEDIN_MEMBER_RESTART";
+  const visibility = member ? "LOGGED_IN" : "PUBLIC";
+  const restart = member || scenario === "LINKEDIN_RESTART";
+  const withCover = restart || scenario === "LINKEDIN_VIDEO";
+  const card =
+    scenario === "LINKEDIN_CARD"
+      ? {
+          uri: "https://example.test/release",
+          title: "Release notes",
+          description: "Details",
+        }
+      : undefined;
+  const poll =
+    scenario === "LINKEDIN_POLL"
+      ? {
+          question: "Which day?",
+          options: ["Monday", "Tuesday"],
+          duration: "THREE_DAYS",
+        }
+      : undefined;
+  const reshareOf =
+    scenario === "LINKEDIN_RESHARE"
+      ? "urn:li:share:6957408550713184256"
+      : undefined;
+  const platform = scenario === "FARCASTER" ? "FARCASTER" : "LINKEDIN";
   const linkedIn = platform === "LINKEDIN";
+  const seeded = await seed(
+    mentions
+      ? "Jane Acme #News"
+      : linkedIn
+        ? "Confirmed #Release #123"
+        : "Confirmed",
+    withCover
+  );
   const fid =
     Number.parseInt(crypto.randomUUID().replaceAll("-", "").slice(0, 12), 16) +
     1;
   const signerUuid = crypto.randomUUID();
-  const profileId = linkedIn ? "urn:li:organization:" + fid : String(fid);
+  const profileId = member
+    ? "urn:li:person:" + fid
+    : linkedIn
+      ? "urn:li:organization:" + fid
+      : String(fid);
   const credential = linkedIn
     ? "private-credential"
     : JSON.stringify({
@@ -1676,12 +1875,21 @@ it.each([
   );
   const settings = {
     platform,
-    values: linkedIn ? { visibility: "PUBLIC" } : { channelId: "dev" },
+    values: linkedIn
+      ? {
+          visibility,
+          disableResharing: withCover,
+          ...(card ? { card } : {}),
+          ...(poll ? { poll } : {}),
+          ...(reshareOf ? { reshareOf } : {}),
+          ...(mentions ? { mentions } : {}),
+        }
+      : { channelId: "dev" },
   };
   await Effect.runPromise(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* sql`UPDATE connections SET platform=${platform},profile_id=${profileId},access_token=${token.ciphertext},cipher_version='v1',metadata=${JSON.stringify(linkedIn ? { linkedinTargetType: "organization" } : {})}::jsonb WHERE id=${seeded.connectionId}`;
+      yield* sql`UPDATE connections SET platform=${platform},profile_id=${profileId},access_token=${token.ciphertext},cipher_version='v1',metadata=${JSON.stringify(linkedIn ? { linkedinTargetType: member ? "member" : "organization" } : {})}::jsonb WHERE id=${seeded.connectionId}`;
       yield* sql`UPDATE post_targets SET settings=${JSON.stringify(settings)}::jsonb WHERE id=${seeded.targetId}`;
     }).pipe(Effect.provide(Pg))
   );
@@ -1705,7 +1913,79 @@ it.each([
     headers: { "x-restli-id": urn },
     data: { author: profileId },
   });
+  const video = "urn:li:video:abc123";
+  const storage = "https://www.linkedin.com/dms-uploads/abc123/";
+  const status = vi.spyOn(axios, "get");
+  if (withCover && !restart) {
+    const size = 80 * 1024;
+    const videoSource = () =>
+      new Response(new Uint8Array(size), {
+        headers: {
+          "content-length": String(size),
+          "content-type": "video/mp4",
+        },
+      });
+    const imageSource = () =>
+      new Response("image", {
+        headers: { "content-length": "5", "content-type": "image/jpeg" },
+      });
+    request
+      .mockReset()
+      .mockResolvedValueOnce(videoSource())
+      .mockResolvedValueOnce(imageSource())
+      .mockResolvedValueOnce(videoSource())
+      .mockResolvedValueOnce(new Response(null, { headers: { etag: "first" } }))
+      .mockResolvedValueOnce(imageSource())
+      .mockResolvedValueOnce(new Response(null, { status: 201 }));
+    post
+      .mockResolvedValueOnce({
+        data: {
+          value: {
+            video,
+            uploadToken: "",
+            thumbnailUploadUrl: storage + "cover",
+            uploadInstructions: [
+              {
+                firstByte: 0,
+                lastByte: size - 1,
+                uploadUrl: storage + "video",
+              },
+            ],
+          },
+        },
+      })
+      .mockResolvedValueOnce({ data: {} });
+  }
+  if (withCover) {
+    status.mockResolvedValue({
+      data: { id: video, owner: profileId, status: "AVAILABLE" },
+    });
+  }
   try {
+    if (restart) {
+      const checkpoint = {
+        stage: "linkedin_processing",
+        video,
+        videoKey: "video.mp4",
+        coverKey: "cover.jpg",
+        disableResharing: true,
+        postId: seeded.postId,
+        connectionId: seeded.connectionId,
+        profileId,
+        organization: !member,
+        visibility,
+      };
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
+          yield* sql`INSERT INTO post_targets
+          (id,post_id,connection_id,group_id,settings,status,attempts,retry_safe,updated_at,provider_state)
+          VALUES (${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.groupId},${JSON.stringify(settings)}::jsonb,
+            'publishing',1,false,now()-interval '1 hour',${JSON.stringify(checkpoint)}::jsonb)`;
+        }).pipe(Effect.provide(Pg))
+      );
+    }
     const result = await interruptAcceptedPublish(seeded);
     const platformPostId = linkedIn ? urn : hash;
     const platformPostUrl = linkedIn
@@ -1719,9 +1999,78 @@ it.each([
       completions: 1,
     });
     expect(JSON.stringify(result.target)).not.toContain("private-credential");
-    expect(post).toHaveBeenCalledTimes(linkedIn ? 1 : 0);
-    expect(request).toHaveBeenCalledTimes(linkedIn ? 0 : 2);
+    if (card) {
+      expect(post.mock.calls[0]?.[1]).toHaveProperty("content", {
+        article: {
+          source: card.uri,
+          title: card.title,
+          description: card.description,
+        },
+      });
+    }
+    if (reshareOf) {
+      expect(post.mock.calls[0]?.[1]).toHaveProperty("reshareContext", {
+        parent: reshareOf,
+      });
+      expect(post.mock.calls[0]?.[1]).not.toHaveProperty("content");
+    }
+    if (poll) {
+      expect(post.mock.calls[0]?.[1]).toMatchObject({
+        author: profileId,
+        content: {
+          poll: {
+            question: "Which day?",
+            options: [{ text: "Monday" }, { text: "Tuesday" }],
+            settings: { duration: "THREE_DAYS" },
+          },
+        },
+      });
+    }
+    if (linkedIn) {
+      expect(post.mock.calls.at(-1)?.[1]).toMatchObject({
+        visibility,
+        commentary: mentions
+          ? "@[Jane](urn:li:person:Jane123) @[Acme](urn:li:organization:42) {hashtag|\\#|News}"
+          : "Confirmed {hashtag|\\#|Release} \\#123",
+      });
+    }
+    if (withCover) {
+      expect(post.mock.calls.at(-1)?.[1]).toMatchObject({
+        isReshareDisabledByAuthor: true,
+      });
+    }
+    if (restart) {
+      expect(request).not.toHaveBeenCalled();
+      expect(status).toHaveBeenCalledTimes(1);
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(post.mock.calls[0]?.[1]).toMatchObject({
+        author: profileId,
+        content: { media: { id: video } },
+      });
+    } else if (withCover) {
+      expect(post).toHaveBeenCalledTimes(3);
+      expect(post.mock.calls[0]?.[1]).toMatchObject({
+        initializeUploadRequest: { owner: profileId, uploadThumbnail: true },
+      });
+      expect(post.mock.calls[2]?.[1]).toMatchObject({
+        author: profileId,
+        content: { media: { id: video } },
+      });
+      expect(request.mock.calls.map(([url]) => url)).toEqual([
+        "https://example.test/video.mp4",
+        "https://example.test/cover.jpg",
+        "https://example.test/video.mp4",
+        storage + "video",
+        "https://example.test/cover.jpg",
+        storage + "cover",
+      ]);
+      expect(status).toHaveBeenCalledTimes(1);
+    } else {
+      expect(post).toHaveBeenCalledTimes(linkedIn ? 1 : 0);
+      expect(request).toHaveBeenCalledTimes(linkedIn ? 0 : 2);
+    }
   } finally {
+    status.mockRestore();
     post.mockRestore();
     vi.unstubAllGlobals();
   }
@@ -1882,10 +2231,31 @@ describe("Google Business Profile through the publish pipeline", () => {
     );
   });
 
-  it("checks a saved processing receipt after a crash before the worker released its lease", async () => {
+  it.each([
+    "legacy",
+    "matched",
+    "wrong post",
+    "wrong topic",
+    "wrong connection",
+  ])("checks a %s processing receipt after a worker crash", async (scenario) => {
     const seeded = await seedLocation();
     const name = `accounts/987/${seeded.location}/localPosts/555`;
-    const state = { googleBusinessPost: name, googleBusinessPolls: 1 };
+    const state = {
+      googleBusinessPost: name,
+      googleBusinessPolls: 1,
+      ...(scenario === "legacy"
+        ? {}
+        : {
+            googleBusinessTarget: {
+              postId: scenario === "wrong post" ? "another" : seeded.postId,
+              connectionId:
+                scenario === "wrong connection"
+                  ? "another"
+                  : seeded.connectionId,
+              topicType: scenario === "wrong topic" ? "STANDARD" : "OFFER",
+            },
+          }),
+    };
     await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -1900,8 +2270,20 @@ describe("Google Business Profile through the publish pipeline", () => {
       .fn()
       .mockResolvedValueOnce(Response.json({ name, state: "LIVE" }));
     vi.stubGlobal("fetch", fetcher);
-    await execute(seeded, runPublish);
-    await execute(seeded, runPublish);
+    const runner = vi.fn(runPublish);
+    await execute(seeded, runner);
+    await execute(seeded, runner);
+    if (scenario.startsWith("wrong")) {
+      expect(runner).not.toHaveBeenCalled();
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(await readTarget(seeded.targetId)).toMatchObject({
+        status: "failed",
+        retrySafe: false,
+        platformPostId: null,
+      });
+      return;
+    }
+    expect(runner).toHaveBeenCalledOnce();
     expect(fetcher).toHaveBeenCalledOnce();
     expect(fetcher).toHaveBeenCalledWith(
       `https://mybusiness.googleapis.com/v4/${name}`,
@@ -2312,6 +2694,7 @@ it("recovers a lost YouTube upload response with one channel, category and video
       privacy: "PRIVATE",
       madeForKids: true,
       containsSyntheticMedia: true,
+      hasPaidProductPlacement: true,
     },
   };
   await Effect.runPromise(
@@ -2351,7 +2734,6 @@ it("recovers a lost YouTube upload response with one channel, category and video
     .mockRejectedValueOnce(new Error("lost final response"))
     .mockResolvedValueOnce(token())
     .mockResolvedValueOnce(channel())
-    .mockResolvedValueOnce(media("v"))
     .mockResolvedValueOnce(
       Response.json({ id: "confirmed", snippet: { channelId } })
     )
@@ -2375,11 +2757,12 @@ it("recovers a lost YouTube upload response with one channel, category and video
       platformPostId: "confirmed",
     });
     const calls = requests.mock.calls;
-    expect(calls).toHaveLength(13);
+    expect(calls).toHaveLength(12);
     expect(new URL(String(calls[2]?.[0])).searchParams.get("regionCode")).toBe(
       "US"
     );
     expect(JSON.parse(String(calls[4]?.[1]?.body))).toMatchObject({
+      paidProductPlacementDetails: { hasPaidProductPlacement: true },
       snippet: { categoryId: "27", description: "YouTube description" },
       status: {
         privacyStatus: "private",
@@ -2388,7 +2771,10 @@ it("recovers a lost YouTube upload response with one channel, category and video
       },
     });
     expect(calls[7]?.[0]).toBe(session);
-    expect(calls[11]?.[0]).toBe(session);
+    expect(calls[10]?.[0]).toBe(session);
+    expect(new Headers(calls[10]?.[1]?.headers).get("content-range")).toBe(
+      "bytes */5"
+    );
   } finally {
     requests.mockRestore();
   }
@@ -2469,6 +2855,12 @@ VALUES(${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.group
     }).pipe(Effect.provide(Pg))
   );
   const get = vi.spyOn(axios, "get").mockResolvedValue({ data: { id: "222" } });
+  const sections = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      Response.json({ items: [{ id: "333", name: "Home" }], bookmark: null })
+    )
+    .mockRejectedValue(new Error("Unexpected section lookup"));
   const post = vi.spyOn(axios, "post").mockResolvedValue({
     data: { id: platformPostId, board_id: "222", board_section_id: "333" },
   });
@@ -2514,9 +2906,94 @@ VALUES(${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.group
     });
     expect(runner).toHaveBeenCalledOnce();
     expect(post).toHaveBeenCalledTimes(pinterest ? 1 : 0);
+    expect(sections).toHaveBeenCalledTimes(pinterest ? 1 : 0);
     expect(followups.slice(before)).toHaveLength(1);
   } finally {
+    sections.mockRestore();
     get.mockRestore();
     post.mockRestore();
+  }
+});
+
+it.each([
+  false,
+  true,
+])("keeps the original X poll when publishing and replaying a thread (resume=%s)", async (resume) => {
+  const seeded = await seed(["Where?", "Thanks"]);
+  const profileId = crypto.randomUUID();
+  const token = await Effect.runPromise(
+    makeTokenCipher("integration-key").encrypt("test-x-token")
+  );
+  const settings = {
+    platform: "TWITTER",
+    values: {
+      replyRestriction: "verified",
+      poll: { options: ["Forest", "Sea"], durationMinutes: 60 },
+    },
+  };
+  const checkpoint = {
+    threadTarget: {
+      platform: "TWITTER",
+      profileId,
+      postId: seeded.postId,
+      connectionId: seeded.connectionId,
+      segmentCount: 2,
+    },
+    publishedSegmentIds: ["101"],
+  };
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE connections SET platform='TWITTER',profile_id=${profileId},username='writer',access_token=${token.ciphertext},cipher_version='v1' WHERE id=${seeded.connectionId}`;
+      yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
+      yield* sql`INSERT INTO post_targets (id,post_id,connection_id,group_id,settings,status,attempts,retry_safe,updated_at,provider_state)
+ VALUES (${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.groupId},${JSON.stringify(settings)}::jsonb,
+ ${resume ? "publishing" : "pending"},${resume ? 1 : 0},false,now()-interval '1 hour',${JSON.stringify(resume ? checkpoint : {})}::jsonb)`;
+    }).pipe(Effect.provide(Pg))
+  );
+  const writes: unknown[] = [];
+  vi.stubGlobal(
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (
+        request.method !== "POST" ||
+        new URL(request.url).pathname !== "/2/tweets"
+      ) {
+        throw new Error("Unexpected X request");
+      }
+      writes.push(await request.json());
+      return Response.json(
+        { data: { id: !resume && writes.length === 1 ? "101" : "102" } },
+        { status: 201 }
+      );
+    }
+  );
+  try {
+    const result = await interruptAcceptedPublish(seeded);
+    const reply = {
+      text: "Thanks",
+      reply_settings: "verified",
+      reply: { in_reply_to_tweet_id: "101" },
+    };
+    expect(writes).toEqual(
+      resume
+        ? [reply]
+        : [
+            {
+              text: "Where?",
+              reply_settings: "verified",
+              poll: { options: ["Forest", "Sea"], duration_minutes: 60 },
+            },
+            reply,
+          ]
+    );
+    expect(result.target).toMatchObject({
+      status: "published",
+      platformPostId: "101",
+    });
+    expect(result.attempts).toBe(1);
+  } finally {
+    vi.unstubAllGlobals();
   }
 });

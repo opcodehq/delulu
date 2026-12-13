@@ -624,8 +624,25 @@ PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption4 = TypedDict("Pos
     'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption4Values,
 })
 
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5ValuesMentionsOption0Item = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5ValuesMentionsOption0Item", {
+    'start': int,
+    'name': str,
+    'urn': str,
+})
+
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5ValuesPollOption0 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5ValuesPollOption0", {
+    'question': str,
+    'options': list[str],
+    'duration': Literal['ONE_DAY', 'THREE_DAYS', 'SEVEN_DAYS', 'FOURTEEN_DAYS'],
+})
+
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5Values", {
-    'visibility': Literal['PUBLIC', 'CONNECTIONS'],
+    'visibility': Literal['PUBLIC', 'LOGGED_IN', 'CONNECTIONS'],
+    'disableResharing': NotRequired[bool | None],
+    'card': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesCardOption0 | None],
+    'mentions': NotRequired[list[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5ValuesMentionsOption0Item] | None],
+    'reshareOf': NotRequired[str | None],
+    'poll': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5ValuesPollOption0 | None],
 })
 
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5", {
@@ -669,8 +686,14 @@ PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption8 = TypedDict("Pos
     'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption8Values,
 })
 
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9ValuesPollOption0 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9ValuesPollOption0", {
+    'options': list[str],
+    'durationMinutes': int,
+})
+
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9Values", {
-    'replyRestriction': Literal['everyone', 'following', 'mentioned'],
+    'replyRestriction': Literal['everyone', 'following', 'mentioned', 'verified', 'subscribers'],
+    'poll': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9ValuesPollOption0 | None],
     'format': NotRequired[Literal['post', 'article'] | None],
     'quoteTweetId': NotRequired[str | None],
     'articleTitle': NotRequired[str | None],
@@ -691,6 +714,7 @@ PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10Values = TypedDi
     'madeForKids': bool,
     'ageRestriction': NotRequired[bool | None],
     'containsSyntheticMedia': NotRequired[bool | None],
+    'hasPaidProductPlacement': NotRequired[bool | None],
     'category': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10ValuesCategoryOption0 | None],
 })
 

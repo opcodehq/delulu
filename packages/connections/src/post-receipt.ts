@@ -2,7 +2,15 @@ import { GOOGLE_BUSINESS_TOPIC_TYPES } from "@delulu/core/publishing/google-busi
 import {
   isLinkedInPage,
   linkedInAudienceIssue,
+  linkedInAudiences,
+  linkedInPostUrl,
+  linkedInPostUrn,
 } from "@delulu/core/publishing/linkedin";
+import {
+  linkedInCardSchema,
+  linkedInMentionsSchema,
+  linkedInPollSchema,
+} from "@delulu/core/publishing/post";
 import { Effect, Schema } from "effect";
 import { z } from "zod";
 import { facebookMediaId, pagePostId } from "./platforms/facebook/checkpoint";
@@ -10,9 +18,7 @@ import { castHash, castPermalink } from "./platforms/farcaster/cast";
 import { LocalPostName } from "./platforms/google-business/checkpoint";
 import type { PublishContext } from "./types";
 
-export const linkedInPostId = z
-  .string()
-  .regex(/^urn:li:(?:share|ugcPost):[0-9]{1,20}$/);
+export const linkedInPostId = z.string().regex(linkedInPostUrn);
 const id = z.string().regex(/^\S+$/);
 const binding = { postId: id, connectionId: id, profileId: id };
 const confirmed = z.discriminatedUnion("platform", [
@@ -27,7 +33,12 @@ const confirmed = z.discriminatedUnion("platform", [
     platform: z.literal("LINKEDIN"),
     remoteId: linkedInPostId,
     organization: z.boolean(),
-    visibility: z.enum(["PUBLIC", "CONNECTIONS"]),
+    visibility: z.enum(linkedInAudiences),
+    disableResharing: z.boolean().optional(),
+    card: linkedInCardSchema.optional(),
+    poll: linkedInPollSchema.optional(),
+    mentions: linkedInMentionsSchema.optional(),
+    reshareOf: linkedInPostId.optional(),
   }),
   z.strictObject({
     ...binding,
@@ -45,7 +56,7 @@ const confirmed = z.discriminatedUnion("platform", [
 ]);
 type Receipt = z.infer<typeof confirmed>;
 
-function googlePostLink(raw: string) {
+export function googlePostLink(raw: string) {
   const fallback = "https://business.google.com/";
   try {
     const url = new URL(raw);
@@ -75,8 +86,7 @@ function publication(receipt: Receipt) {
     case "LINKEDIN":
       return {
         platformPostId,
-        platformPostUrl:
-          "https://www.linkedin.com/feed/update/" + platformPostId,
+        platformPostUrl: linkedInPostUrl(platformPostId),
       };
     case "FARCASTER":
       return {
@@ -154,6 +164,49 @@ export function recoverPublication(
       break;
     }
     case "LINKEDIN": {
+      const mentions = linkedInMentionsSchema
+        .optional()
+        .safeParse("mentions" in values ? values.mentions : undefined);
+      if (
+        !mentions.success ||
+        mentions.data?.length !== receipt.mentions?.length ||
+        mentions.data?.some(({ start, name, urn }, index) => {
+          const saved = receipt.mentions?.[index];
+          return (
+            saved?.start !== start || saved.name !== name || saved.urn !== urn
+          );
+        })
+      ) {
+        return;
+      }
+      const poll = linkedInPollSchema
+        .optional()
+        .safeParse("poll" in values ? values.poll : undefined);
+      const card = linkedInCardSchema
+        .optional()
+        .safeParse("card" in values ? values.card : undefined);
+      if (
+        ("reshareOf" in values ? values.reshareOf : undefined) !==
+          receipt.reshareOf ||
+        (receipt.reshareOf &&
+          (receipt.poll ||
+            receipt.card ||
+            receipt.remoteId === receipt.reshareOf)) ||
+        !poll.success ||
+        (poll.data && receipt.card) ||
+        poll.data?.question !== receipt.poll?.question ||
+        poll.data?.duration !== receipt.poll?.duration ||
+        poll.data?.options.length !== receipt.poll?.options.length ||
+        poll.data?.options.some(
+          (text, index) => text !== receipt.poll?.options[index]
+        ) ||
+        !card.success ||
+        card.data?.uri !== receipt.card?.uri ||
+        card.data?.title !== receipt.card?.title ||
+        card.data?.description !== receipt.card?.description
+      ) {
+        return;
+      }
       const page = isLinkedInPage(
         receipt.profileId,
         typeof target.linkedinTargetType === "string"
@@ -164,6 +217,8 @@ export function recoverPublication(
         receipt.organization !== page ||
         !("visibility" in values) ||
         receipt.visibility !== values.visibility ||
+        (receipt.disableResharing ?? false) !==
+          ("disableResharing" in values ? values.disableResharing : false) ||
         linkedInAudienceIssue(receipt.visibility, page)
       ) {
         return;

@@ -10,6 +10,7 @@ import {
 } from "vitest";
 import { createApiClient } from "./client.js";
 import { runEffect } from "./effect.js";
+import { createConnectionEffects } from "./resources/connections.js";
 
 const fetchMock = vi.fn();
 
@@ -56,6 +57,55 @@ describe("createApiClient", () => {
     expect(
       new Headers(fetchMock.mock.calls[1]?.[1]?.headers).get("authorization")
     ).toBe("Bearer token-2");
+  });
+
+  it("loads one complete workspace directory and discards changing pages before a retry", async () => {
+    const client = createApiClient({
+      baseUrl: "https://api.example.com",
+      getToken: () => "fixture",
+    });
+    const resources = createConnectionEffects({ client });
+    const all = resources.all("workspace_a");
+    expect(all.queryKey).not.toEqual(
+      resources.list("workspace_a", { limit: 100 }).queryKey
+    );
+    expect(all.queryKey).not.toEqual(resources.all("workspace_b").queryKey);
+    const page = (id: string, offset: number, total = 2) =>
+      Response.json({
+        data: [
+          {
+            id,
+            profileId: id,
+            platform: "LINKEDIN",
+            username: null,
+            displayName: null,
+            expiresAt: null,
+            profileImage: null,
+          },
+        ],
+        offset,
+        total,
+        limit: 1,
+      });
+    fetchMock
+      .mockResolvedValueOnce(page("first", 0))
+      .mockResolvedValueOnce(page("first", 1))
+      .mockResolvedValueOnce(page("first", 0))
+      .mockResolvedValueOnce(page("second", 1));
+    await expect(runEffect(all.effect())).rejects.toThrow(
+      "changed during pagination"
+    );
+    const result = await runEffect(all.effect());
+    expect(result.data.map((account) => account.id)).toEqual([
+      "first",
+      "second",
+    ]);
+    expect(result.total).toBe(2);
+    expect(
+      fetchMock.mock.calls.map((call) =>
+        new URL(call[0].toString()).searchParams.get("offset")
+      )
+    ).toEqual([null, "1", null, "1"]);
   });
 
   it("decodes declared API errors as their tagged class", async () => {

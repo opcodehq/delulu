@@ -571,6 +571,54 @@ describe("X quotes and Articles", () => {
     articleTitle: "My article",
   };
 
+  const poll = { options: ["Forest", "Sea"], durationMinutes: 30 };
+  it.each([
+    "verified",
+    "subscribers",
+  ] as const)("sends a single poll with %s replies on all segments", async (replyRestriction) => {
+    xdk.create
+      .mockResolvedValueOnce({ data: { id: "101" } })
+      .mockResolvedValueOnce({ data: { id: "102" } });
+    await publish({
+      socialProviderId: "connection_x",
+      content: content({ replyRestriction, poll }, ["Where?", "Thanks"]),
+      persistProviderState: vi.fn().mockResolvedValue(undefined),
+    });
+    expect(xdk.create).toHaveBeenNthCalledWith(1, {
+      text: "Where?",
+      poll,
+      replySettings: replyRestriction,
+    });
+    expect(xdk.create).toHaveBeenNthCalledWith(2, {
+      text: "Thanks",
+      reply: { inReplyToTweetId: "101" },
+      replySettings: replyRestriction,
+    });
+  });
+  it.each([
+    "media",
+    "quote",
+    "article",
+    "duration",
+  ])("rejects a poll with invalid %s before transfer", async (conflict) => {
+    const input = content({
+      replyRestriction: "everyone",
+      poll: conflict === "duration" ? { ...poll, durationMinutes: 3 } : poll,
+      ...(conflict === "article" ? article : {}),
+      ...(conflict === "quote" ? { quoteTweetId: "123" } : {}),
+    });
+    if (conflict === "media") {
+      input.content[0].media.push({
+        mediaType: "IMAGE",
+        url: "https://media.test/p.jpg",
+      });
+    }
+    await expect(
+      publish({ socialProviderId: "connection_x", content: input })
+    ).rejects.toThrow("poll");
+    expect(xdk.create).not.toHaveBeenCalled();
+    expect(xdk.upload).not.toHaveBeenCalled();
+  });
   it("quotes a URL only on the first segment and applies reply restrictions", async () => {
     xdk.create
       .mockResolvedValueOnce({ data: { id: "101" } })

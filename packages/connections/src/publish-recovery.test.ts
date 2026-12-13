@@ -128,21 +128,103 @@ it("only recovers bounded Page-specific Reel polls", () => {
   }
 });
 
-it("only resumes confirmed Bluesky records between creates", () => {
-  const state = {
-    blueskyReceipts: [
-      { uri: "at://did:plc:alice/app.bsky.feed.post/key", cid: "cid" },
-    ],
-  };
-  for (const reason of ["retryable-error", "expired-lease"] as const) {
-    expect(canResumePublish("BLUESKY", state, reason)).toBe(true);
-    expect(
-      canResumePublish("BLUESKY", { ...state, blueskyCreating: true }, reason)
-    ).toBe(false);
-    expect(canResumePublish("BLUESKY", { blueskyReceipts: [{}] }, reason)).toBe(
+const blueskyTarget = {
+  postId: "post",
+  connectionId: "conn",
+  profileId: "did:plc:alice",
+  segmentCount: 2,
+};
+const blueskyRoot = {
+  uri: "at://did:plc:alice/app.bsky.feed.post/key",
+  cid: "cid",
+};
+const blueskyReply = { ...blueskyRoot, uri: blueskyRoot.uri + "2" };
+const prefix = { blueskyTarget, blueskyReceipts: [blueskyRoot] };
+const complete = {
+  blueskyTarget,
+  blueskyReceipts: [blueskyRoot, blueskyReply],
+};
+const settingsBluesky = { platform: "BLUESKY", values: {} };
+it.each([
+  "expired-lease",
+  "retryable-error",
+] as const)("requires a matching partial Bluesky sequence for %s", (reason) => {
+  expect(canResumePublish("BLUESKY", prefix, reason, blueskyTarget)).toBe(true);
+  expect(canResumePublish("BLUESKY", prefix, reason)).toBe(false);
+  for (const state of [
+    complete,
+    { blueskyReceipts: [blueskyRoot] },
+    { ...prefix, blueskyCreating: true },
+    { ...prefix, foreign: true },
+    { ...prefix, blueskyReceipts: [{}] },
+    { ...prefix, blueskyReceipts: [] },
+  ]) {
+    expect(canResumePublish("BLUESKY", state, reason, blueskyTarget)).toBe(
       false
     );
   }
+});
+it.each([
+  { postId: "other" },
+  { connectionId: "other" },
+  { profileId: "did:plc:bob" },
+  { segmentCount: 3 },
+])("rejects a different Bluesky target %j for lease recovery and confirmation", (patch) => {
+  const target = { ...blueskyTarget, ...patch, username: "alice" };
+  expect(canResumePublish("BLUESKY", prefix, "expired-lease", target)).toBe(
+    false
+  );
+  expect(
+    confirmedPublication(
+      "BLUESKY",
+      settingsBluesky,
+      complete,
+      target.segmentCount,
+      target
+    )
+  ).toBeUndefined();
+});
+it("checks Bluesky worker results against the accepted root and target", () => {
+  const target = { ...blueskyTarget, username: "alice" };
+  const result = {
+    postId: "post",
+    platformId: "conn",
+    platformPostId: blueskyRoot.uri,
+    platformPostUrl: "",
+    postedAt: new Date(),
+  };
+  const state = {
+    ...complete,
+    executionOutcome: { status: "PUBLISHED", result },
+  };
+  expect(
+    confirmedPublication("BLUESKY", settingsBluesky, state, 2, target, result)
+  ).toMatchObject({
+    platformPostId: blueskyRoot.uri,
+    platformPostUrl: "https://bsky.app/profile/did:plc:alice/post/key",
+  });
+  for (const patch of [
+    { platformPostId: blueskyReply.uri },
+    { postId: "other" },
+    { platformId: "other" },
+  ]) {
+    expect(
+      confirmedPublication("BLUESKY", settingsBluesky, state, 2, target, {
+        ...result,
+        ...patch,
+      })
+    ).toBeUndefined();
+  }
+  expect(
+    confirmedPublication(
+      "BLUESKY",
+      settingsBluesky,
+      { ...state, blueskyCreating: true },
+      2,
+      target,
+      result
+    )
+  ).toBeUndefined();
 });
 
 it("recovers an existing YouTube receipt and rejects unusable sessions", () => {
@@ -159,24 +241,51 @@ it("recovers an existing YouTube receipt and rejects unusable sessions", () => {
 });
 
 it("only resumes a Pinterest media check before the create boundary", () => {
-  const state = {
-    pinterestMediaId: "123",
-    pinterestConnectionId: "connection",
-    pinterestBoardId: "222",
-    pinterestPolls: 1,
+  const pinterestTarget = {
+    postId: "post",
+    connectionId: "connection",
+    profileId: "profile",
+    boardId: "222",
+    boardSectionId: null,
+    videoKey: "video.mp4",
   };
+  const owner = { ...pinterestTarget, segmentCount: 1 };
+  const state = { pinterestMediaId: "123", pinterestTarget, pinterestPolls: 1 };
   for (const reason of ["retryable-error", "expired-lease"] as const) {
-    expect(canResumePublish("PINTEREST", state, reason)).toBe(true);
+    expect(canResumePublish("PINTEREST", state, reason, owner)).toBe(true);
+    expect(canResumePublish("PINTEREST", state, reason)).toBe(false);
+    for (const mismatch of [
+      { segmentCount: 2 },
+      { postId: "other" },
+      { connectionId: "other" },
+      { profileId: "other" },
+      { boardId: "333" },
+      { boardSectionId: "333" },
+      { videoKey: "other.mp4" },
+    ]) {
+      expect(
+        canResumePublish("PINTEREST", state, reason, { ...owner, ...mismatch })
+      ).toBe(false);
+    }
     for (const invalid of [
       { pinterestCreating: true },
       { pinterestCreating: false },
       { pinterestPolls: 30 },
       { pinterestMediaId: "../" },
-      { pinterestConnectionId: "" },
-      { pinterestBoardId: "other" },
+      {
+        pinterestTarget: {
+          ...pinterestTarget,
+          videoKey: "https://example.test/asset",
+        },
+      },
+      {
+        pinterestTarget: undefined,
+        pinterestConnectionId: "connection",
+        pinterestBoardId: "222",
+      },
     ]) {
       expect(
-        canResumePublish("PINTEREST", { ...state, ...invalid }, reason)
+        canResumePublish("PINTEREST", { ...state, ...invalid }, reason, owner)
       ).toBe(false);
     }
   }
@@ -311,6 +420,75 @@ it("binds a complete Pin receipt to its exact board, section, post and connectio
   expect(recover(mixed)).toBeUndefined();
 });
 
+it("reconciles Pin execution only with a matching profile and receipt", () => {
+  const bound = { ...pin, profileId: target.profileId };
+  const execution = {
+    postId: target.postId,
+    platformId: target.connectionId,
+    platformPostId: "444",
+    platformPostUrl: "https://www.pinterest.com/pin/444/",
+    postedAt: new Date(),
+  };
+  const recover = (receipt: typeof bound, result = execution) =>
+    confirmedPublication(
+      "PINTEREST",
+      selectedPin,
+      { ...receipt, executionOutcome: { status: "PUBLISHED", result } },
+      1,
+      target,
+      result
+    );
+  expect(recover(bound)?.platformPostId).toBe("444");
+  expect(recover({ ...bound, profileId: "other" })).toBeUndefined();
+  expect(recover({ ...bound, boardSectionId: "998" })).toBeUndefined();
+  expect(
+    recover(bound, { ...execution, platformPostId: "999" })
+  ).toBeUndefined();
+  expect(recover(bound, { ...execution, postId: "other" })).toBeUndefined();
+});
+
+it("requires a matching create marker when the worker alone saved the Pin result", () => {
+  const result = {
+    postId: target.postId,
+    platformId: target.connectionId,
+    platformPostId: "444",
+    platformPostUrl: "https://www.pinterest.com/pin/444/",
+    postedAt: new Date(),
+  };
+  const owner = {
+    postId: target.postId,
+    connectionId: target.connectionId,
+    profileId: target.profileId,
+    boardId: "222",
+    boardSectionId: "333",
+    videoKey: "video.mp4",
+  };
+  const state = {
+    pinterestTarget: owner,
+    pinterestMediaId: "123",
+    pinterestPolls: 2,
+    pinterestCreating: true,
+    executionOutcome: { status: "PUBLISHED", result },
+  };
+  const recover = (changes: Record<string, unknown>) =>
+    confirmedPublication(
+      "PINTEREST",
+      selectedPin,
+      { ...state, ...changes },
+      1,
+      target,
+      result
+    );
+  expect(recover({})?.platformPostId).toBe("444");
+  expect(recover({ pinterestCreating: false })).toBeUndefined();
+  expect(
+    recover({ pinterestTarget: { ...owner, profileId: "another" } })
+  ).toBeUndefined();
+  expect(
+    recover({ pinterestTarget: { ...owner, boardSectionId: null } })
+  ).toBeUndefined();
+});
+
 it("uses the Instagram ID when permalink recovery has ended for the same profile", () => {
   const settings = { platform: "INSTAGRAM", values: {} };
   const state = {
@@ -345,7 +523,84 @@ it("uses the Instagram ID when permalink recovery has ended for the same profile
 });
 
 it("refuses to attribute a confirmed post to another destination or revision target", () => {
+  const card = {
+    uri: "https://example.test",
+    title: "Release",
+    description: "Details",
+  };
+  const poll = {
+    question: "Which day?",
+    options: ["Monday", "Tuesday"],
+    duration: "THREE_DAYS",
+  };
+  const mention = { start: 0, name: "Jane", urn: "urn:li:person:ABC" };
+  const reshareOf = "urn:li:ugcPost:567";
   const cases = [
+    {
+      platform: "LINKEDIN",
+      values: { visibility: "PUBLIC", mentions: [mention] },
+      receipt: {
+        organization: false,
+        visibility: "PUBLIC",
+        mentions: [mention],
+        remoteId: "urn:li:share:42",
+      },
+      changes: [
+        { mentions: undefined },
+        { mentions: [{ ...mention, urn: "urn:li:person:DEF" }] },
+        { mentions: [{ ...mention, start: 1 }] },
+        { mentions: [{ ...mention, name: "John" }] },
+      ],
+    },
+    {
+      platform: "LINKEDIN",
+      values: { visibility: "PUBLIC", reshareOf },
+      receipt: {
+        organization: false,
+        visibility: "PUBLIC",
+        reshareOf,
+        remoteId: "urn:li:share:42",
+      },
+      changes: [
+        { reshareOf: undefined },
+        { reshareOf: "urn:li:share:567" },
+        { remoteId: reshareOf },
+        { card },
+        { poll },
+      ],
+    },
+    {
+      platform: "LINKEDIN",
+      values: { visibility: "PUBLIC", poll },
+      receipt: {
+        organization: false,
+        visibility: "PUBLIC",
+        poll,
+        remoteId: "urn:li:share:42",
+      },
+      changes: [
+        { poll: undefined },
+        { poll: { ...poll, question: "Why?" } },
+        { poll: { ...poll, options: ["Tuesday", "Monday"] } },
+        { poll: { ...poll, duration: "ONE_DAY" } },
+      ],
+    },
+    {
+      platform: "LINKEDIN",
+      values: { visibility: "PUBLIC", card },
+      receipt: {
+        organization: false,
+        visibility: "PUBLIC",
+        card,
+        remoteId: "urn:li:share:42",
+      },
+      changes: [
+        { card: undefined },
+        { card: { ...card, title: "other" } },
+        { card: { ...card, description: "other" } },
+        { card: { ...card, uri: "https://other.test" } },
+      ],
+    },
     {
       platform: "LINKEDIN",
       values: { visibility: "CONNECTIONS" },
@@ -356,7 +611,10 @@ it("refuses to attribute a confirmed post to another destination or revision tar
       },
       changes: [
         { organization: true },
+        { disableResharing: true },
+        { card: { uri: "https://example.test", title: "Different" } },
         { visibility: "PUBLIC" },
+        { visibility: "LOGGED_IN" },
         { remoteId: "urn:li:person:123" },
       ],
     },
@@ -616,4 +874,156 @@ it("reclaims an X Article only before publication on the same target", () => {
       execution
     )
   ).toBeUndefined();
+});
+
+it("only reclaims a Google Business poll for the original post, topic, account and location", () => {
+  const owner = {
+    postId: "post",
+    connectionId: "connection",
+    topicType: "OFFER",
+  };
+  const target = {
+    ...owner,
+    profileId: "locations/2",
+    googleBusinessAccount: "accounts/1",
+    segmentCount: 1,
+  };
+  const state = {
+    googleBusinessTarget: owner,
+    googleBusinessPost: "accounts/1/locations/2/localPosts/3",
+    googleBusinessPolls: 0,
+  };
+  expect(
+    canResumePublish("GOOGLE_BUSINESS", state, "expired-lease", target)
+  ).toBe(true);
+  for (const patch of [
+    { postId: "other" },
+    { connectionId: "other" },
+    { profileId: "locations/3" },
+    { topicType: "EVENT" },
+    { segmentCount: 2 },
+    { googleBusinessAccount: "accounts/9" },
+  ]) {
+    expect(
+      canResumePublish("GOOGLE_BUSINESS", state, "expired-lease", {
+        ...target,
+        ...patch,
+      })
+    ).toBe(false);
+  }
+});
+it("rejects a worker result conflicting with the confirmed Google Business location receipt", () => {
+  const target = {
+    postId: "post",
+    connectionId: "conn",
+    profileId: "locations/2",
+    googleBusinessAccount: "accounts/1",
+    username: "",
+  };
+  const settings = {
+    platform: "GOOGLE_BUSINESS",
+    values: { topicType: "EVENT" },
+  };
+  const remoteId = "accounts/1/locations/2/localPosts/3";
+  const result = {
+    postId: "post",
+    platformId: "locations/2",
+    platformPostId: remoteId,
+    platformPostUrl: "",
+    postedAt: new Date(),
+  };
+  const state = {
+    postId: "post",
+    connectionId: "conn",
+    profileId: "locations/2",
+    platform: "GOOGLE_BUSINESS",
+    topicType: "EVENT",
+    remoteId,
+    searchUrl: "",
+    executionOutcome: { status: "PUBLISHED", result },
+  };
+  expect(
+    confirmedPublication("GOOGLE_BUSINESS", settings, state, 1, target, result)
+      ?.platformPostId
+  ).toBe(remoteId);
+  for (const patch of [
+    { platformPostId: remoteId + "9" },
+    { postId: "other" },
+    { platformId: "locations/3" },
+  ]) {
+    expect(
+      confirmedPublication("GOOGLE_BUSINESS", settings, state, 1, target, {
+        ...result,
+        ...patch,
+      })
+    ).toBeUndefined();
+  }
+  expect(
+    confirmedPublication(
+      "GOOGLE_BUSINESS",
+      settings,
+      { ...state, connectionId: "other" },
+      1,
+      target,
+      result
+    )
+  ).toBeUndefined();
+});
+
+it("recovers a fenced Google Business result if the final receipt write failed after polling", () => {
+  const target = {
+    postId: "post",
+    connectionId: "conn",
+    profileId: "locations/2",
+    googleBusinessAccount: "accounts/1",
+    username: "",
+  };
+  const settings = {
+    platform: "GOOGLE_BUSINESS",
+    values: { topicType: "EVENT" },
+  };
+  const remoteId = "accounts/1/locations/2/localPosts/3";
+  const result = {
+    postId: "post",
+    platformId: "locations/2",
+    platformPostId: remoteId,
+    platformPostUrl: "https://local.google.com/place",
+    postedAt: new Date(),
+  };
+  const state = {
+    googleBusinessTarget: {
+      postId: "post",
+      connectionId: "conn",
+      topicType: "EVENT",
+    },
+    googleBusinessPost: remoteId,
+    googleBusinessPolls: 1,
+    executionOutcome: { status: "PUBLISHED", result },
+  };
+  const recover = (progress: Record<string, unknown>) =>
+    confirmedPublication(
+      "GOOGLE_BUSINESS",
+      settings,
+      progress,
+      1,
+      target,
+      result
+    );
+  expect(recover(state)).toMatchObject({
+    platformPostId: remoteId,
+    platformPostUrl: result.platformPostUrl,
+  });
+  expect(
+    recover({ ...state, googleBusinessPost: remoteId + "4" })
+  ).toBeUndefined();
+  expect(
+    recover({
+      ...state,
+      googleBusinessTarget: {
+        ...state.googleBusinessTarget,
+        topicType: "OFFER",
+      },
+    })
+  ).toBeUndefined();
+  expect(recover({ ...state, unexpected: true })).toBeUndefined();
 });

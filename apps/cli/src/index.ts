@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 import { writeFile } from "node:fs/promises";
 import {
   type ApiClient,
@@ -7,8 +8,12 @@ import {
   decodeAutomationPatch,
   decodeAutomationWrite,
   insightsCsv,
+  type LinkedInMention,
+  type LinkedInPoll,
+  linkedInContentIssue,
+  linkedInPollDurations,
+  makeComposerPostWrite,
   makePostEdit,
-  makeSimplePostWrite,
   pinBlueskyPost,
   resolveWorkspaceAccounts,
   runEffect,
@@ -72,6 +77,13 @@ import {
   shutdownTelemetry,
   trackCommand,
 } from "./telemetry.js";
+import {
+  readThread,
+  threadsOptions,
+  validateThreadTargets,
+  withThreadOptions,
+} from "./thread.js";
+import { tiktokOptions, withTikTokOptions } from "./tiktok.js";
 import { addMedia } from "./upload.js";
 import { CLI_VERSION } from "./version.js";
 import {
@@ -376,6 +388,33 @@ program
           connection: connectionId,
           count: data.items.length,
           bookmark: data.bookmark,
+        },
+        data,
+      };
+    })
+  );
+
+program
+  .command("tiktok-creator <connection-id>")
+  .description(
+    "Read the creator's current TikTok audience choices, interaction restrictions and video limit"
+  )
+  .action((connectionId: string) =>
+    run(async ({ client, workspaceId }) => {
+      const id = await workspaceId();
+      const data = await runEffect(
+        client.connections.tiktokCreatorInfo({
+          params: { workspaceId: id, id: connectionId },
+        })
+      );
+      return {
+        status: "ok",
+        message: "TikTok creator settings",
+        summary: {
+          workspace: id,
+          connection: connectionId,
+          creator: data.creator_username,
+          audiences: data.privacy_level_options,
         },
         data,
       };
@@ -1244,14 +1283,173 @@ function pinterestOptions(command: {
     ? undefined
     : { boardId, boardSectionId, destinationLink };
 }
+const mentionArgument = /^(0|[1-9][0-9]*):(urn:li:[^=]+)=(.+)$/u;
+function parseLinkedInMention(value: string): LinkedInMention {
+  const match = mentionArgument.exec(value);
+  if (!match) {
+    throw usageError(
+      "Use --linkedin-mention '0:urn:li:person:ABC=Jane' with a UTF-16 start offset"
+    );
+  }
+  return { start: Number(match[1]), urn: match[2], name: match[3] };
+}
+function linkedinOptions({
+  linkedinMention = [],
+  clearLinkedinMentions,
+  linkedinReshare: reshareOf,
+  clearLinkedinReshare,
+  linkedinResharing: mode,
+  linkedinCard: uri,
+  linkedinCardTitle: title,
+  linkedinCardDescription: description,
+  clearLinkedinCard: clear,
+  linkedinPollQuestion: question,
+  linkedinPollOption: options = [],
+  linkedinPollDuration: duration,
+  clearLinkedinPoll,
+}: {
+  linkedinMention?: string[];
+  clearLinkedinMentions?: boolean;
+  linkedinReshare?: string;
+  clearLinkedinReshare?: boolean;
+  linkedinResharing?: "allow" | "disable";
+  linkedinCard?: string;
+  linkedinCardTitle?: string;
+  linkedinCardDescription?: string;
+  clearLinkedinCard?: boolean;
+  linkedinPollQuestion?: string;
+  linkedinPollOption?: string[];
+  linkedinPollDuration?: LinkedInPoll["duration"];
+  clearLinkedinPoll?: boolean;
+}) {
+  const hasCard =
+    uri !== undefined || title !== undefined || description !== undefined;
+  const mentions = linkedinMention.length
+    ? linkedinMention.map(parseLinkedInMention)
+    : undefined;
+  if (clearLinkedinMentions && mentions) {
+    throw usageError("Choose LinkedIn mentions or remove them");
+  }
+  if (clearLinkedinReshare && reshareOf !== undefined) {
+    throw usageError("Choose a LinkedIn reshare or remove it");
+  }
+  if (clear && hasCard) {
+    throw usageError("Choose a LinkedIn link card or remove it");
+  }
+  const hasPoll =
+    question !== undefined || options.length > 0 || duration !== undefined;
+  if (clearLinkedinPoll && hasPoll) {
+    throw usageError("Choose a LinkedIn poll or remove it");
+  }
+  if (hasPoll && !duration) {
+    throw usageError("Specify --linkedin-poll-duration");
+  }
+  const poll = duration
+    ? { question: question ?? "", options, duration }
+    : undefined;
+  if (
+    !(mentions || clearLinkedinMentions) &&
+    reshareOf === undefined &&
+    !clearLinkedinReshare &&
+    !(hasCard || clear || hasPoll || clearLinkedinPoll) &&
+    mode === undefined
+  ) {
+    return;
+  }
+  const card = hasCard
+    ? { uri: uri ?? "", title: title ?? "", description }
+    : undefined;
+  const issue = linkedInContentIssue({ card, poll, reshareOf, mentions });
+  if (issue) {
+    throw usageError(issue.message);
+  }
+  return {
+    ...(mode === undefined ? {} : { disableResharing: mode === "disable" }),
+    ...(clearLinkedinMentions
+      ? { mentions: null }
+      : mentions
+        ? { mentions }
+        : {}),
+    ...(clearLinkedinReshare
+      ? { reshareOf: null }
+      : reshareOf
+        ? { reshareOf }
+        : {}),
+    ...(clearLinkedinPoll ? { poll: null } : poll ? { poll } : {}),
+    ...(clear ? { card: null } : card ? { card } : {}),
+  };
+}
+
 const withPublishingOptions = (command: Command) =>
-  withVideoOptions(command)
+  withVideoOptions(withTikTokOptions(command))
+    .option(
+      "--linkedin-mention <offset:urn=name>",
+      "Mention a person or organization at a UTF-16 offset. Repeat in caption order",
+      collect,
+      []
+    )
+    .option("--clear-linkedin-mentions", "Remove all LinkedIn mentions")
+    .option(
+      "--linkedin-card <url>",
+      "Attach a LinkedIn article, with one optional image as thumbnail"
+    )
+    .option("--linkedin-card-title <title>", "LinkedIn article title")
+    .option(
+      "--linkedin-card-description <text>",
+      "LinkedIn article description"
+    )
+    .option(
+      "--linkedin-poll-question <text>",
+      "LinkedIn poll question (up to 140 characters)"
+    )
+    .option(
+      "--linkedin-poll-option <text>",
+      "Repeat for 2–4 LinkedIn poll choices",
+      collect,
+      []
+    )
+    .addOption(
+      new Option(
+        "--linkedin-poll-duration <duration>",
+        "LinkedIn poll duration"
+      ).choices(linkedInPollDurations)
+    )
+    .option(
+      "--linkedin-reshare <urn>",
+      "Reshare a LinkedIn share or ugcPost URN with commentary"
+    )
+    .option(
+      "--clear-linkedin-reshare",
+      "Remove the original LinkedIn post reference"
+    )
+    .option("--clear-linkedin-poll", "Remove the LinkedIn poll")
+    .option("--clear-linkedin-card", "Remove the LinkedIn article card")
     .option("--pinterest-board <id>", "Publish to this Pinterest board")
     .option(
       "--pinterest-section <id>",
       "Choose a section in the selected board"
     )
     .option("--pinterest-link <url>", "Website opened by the Pin")
+    .option(
+      "--replies <who>",
+      "X reply audience (everyone, following, mentioned, verified or subscribers)"
+    )
+    .option(
+      "--poll-option <text>",
+      "X poll choice, repeat two to four times",
+      collect,
+      []
+    )
+    .option(
+      "--poll-minutes <minutes>",
+      "X poll duration in whole minutes, 5 to 10080"
+    )
+    .addOption(
+      new Option(
+        "--linkedin-resharing <mode>",
+        "LinkedIn resharing policy"
+      ).choices(["allow", "disable"])
+    )
     .option(
       "--cover-frame <seconds>",
       "Select a video frame for TikTok, Instagram or Pinterest"
@@ -1272,7 +1470,7 @@ const withPublishingOptions = (command: Command) =>
     .option("--bluesky-quote <link>", "Quote a public Bluesky post")
     .option("--bluesky-reply <link>", "Reply to a public Bluesky post");
 
-withPublishingOptions(program.command("post [caption]"))
+withThreadOptions(withPublishingOptions(program.command("post [caption]")))
   .description("Create a draft, schedule, or publish atomically")
   .option("--file <path>", "Read content from a UTF-8 file")
   .requiredOption(
@@ -1306,10 +1504,6 @@ withPublishingOptions(program.command("post [caption]"))
     "Trial Reel graduation: manual or performance (default: manual)"
   )
   .option("--quote <post>", "X: quote this post URL or ID from the first post")
-  .option(
-    "--replies <who>",
-    "X: who can reply: everyone, following, or mentioned"
-  )
   .option("--article <title>", "X: publish a native Article with this title")
   .option("--idempotency-key <key>", "Stable retry key")
   .option("--new", "Intentionally create a duplicate")
@@ -1317,12 +1511,16 @@ withPublishingOptions(program.command("post [caption]"))
   .option("--timeout <seconds>", "Publish wait timeout", "360")
   .action((caption, command) =>
     run(async ({ client, workspaceId }) => {
-      const content = await resolveContent({
-        argument: caption,
-        file: command.file,
-        stdin: process.stdin,
-        required: !command.story,
-      });
+      const segments = await readThread(command, caption);
+      const threads = threadsOptions(command);
+      const content = segments
+        ? undefined
+        : await resolveContent({
+            argument: caption,
+            file: command.file,
+            stdin: process.stdin,
+            required: !command.story,
+          });
       const intents = [command.draft, command.now, command.at].filter(
         Boolean
       ).length;
@@ -1339,11 +1537,7 @@ withPublishingOptions(program.command("post [caption]"))
         graduationStrategy: command.graduationStrategy,
         mediaSources: command.media,
       });
-      const twitter = parseTwitterOptions({
-        quote: command.quote,
-        replies: command.replies,
-        article: command.article,
-      });
+      const twitter = parseTwitterOptions(command);
       const timeout = positiveNumber(command.timeout, "--timeout");
       const id = await workspaceId();
       const intent = command.now
@@ -1352,7 +1546,9 @@ withPublishingOptions(program.command("post [caption]"))
           ? "schedule"
           : "draft";
       const cover = videoCoverOptions(command);
+      const tiktok = tiktokOptions(command);
       const youtube = youtubeOptions(command);
+      const linkedin = linkedinOptions(command);
       const reference = blueskyLink(command);
       const blueskyCard = readBlueskyCard(command);
       const pinterest = pinterestOptions(command);
@@ -1361,10 +1557,14 @@ withPublishingOptions(program.command("post [caption]"))
         .map((tag: string) => tag.trim());
       const fingerprintValue = {
         workspaceId: id,
+        ...(threads ? { threads } : {}),
+        ...(segments ? { segments } : {}),
         ...(cover ? { cover } : {}),
+        ...(tiktok ? { tiktok } : {}),
         ...(youtube ? { youtube } : {}),
         ...(reference === undefined ? {} : { reference }),
         ...(blueskyCard === undefined ? {} : { blueskyCard }),
+        ...(linkedin ? { linkedin } : {}),
         ...(pinterest ? { pinterest } : {}),
         ...(blueskyLanguages ? { blueskyLanguages } : {}),
         content: content ?? "",
@@ -1470,10 +1670,14 @@ withPublishingOptions(program.command("post [caption]"))
         result = await submitPost(
           {
             caption: content ?? "",
+            segments,
+            threads,
+            linkedin,
             pinterest,
             blueskyCard,
             blueskyLanguages,
             blueskyReference,
+            tiktok,
             youtube,
             story: Boolean(command.story),
             accountSelectors: command.to,
@@ -1529,15 +1733,19 @@ withPublishingOptions(program.command("post [caption]"))
               return runEffect(
                 client.posts.create({
                   params: { workspaceId: id },
-                  payload: makeSimplePostWrite({
+                  payload: makeComposerPostWrite({
                     defaultGroupId: await submissionGroupId(
                       id,
                       operation.idempotencyKey
                     ),
-                    caption: input.caption,
+                    source: "api",
+                    segments: input.segments ?? [
+                      {
+                        text: input.caption,
+                        media: media ?? input.mediaIds.map((id) => ({ id })),
+                      },
+                    ],
                     connections: input.connections,
-                    media,
-                    mediaIds: input.mediaIds,
                     intent: input.intent,
                     idempotencyKey: input.idempotencyKey,
                     scheduledAt: input.scheduledAt,
@@ -1644,9 +1852,14 @@ program
     })
   );
 
-withPublishingOptions(program.command("edit <post-id> [caption]"))
+withThreadOptions(
+  withPublishingOptions(program.command("edit <post-id> [caption]"))
+)
   .description("Edit a draft or scheduled post without publishing it")
   .option("--clear-cover", "Remove the saved video frame and image")
+  .option("--clear-poll", "Remove the saved X poll")
+  .option("--clear-threads-topic", "Remove the saved Threads topic")
+  .option("--clear-threads-preview", "Remove the saved Threads link preview")
   .option("--clear-pinterest-section", "Remove the saved board section")
   .option("--clear-pinterest-link", "Remove the Pin destination link")
   .option("--clear-bluesky-card", "Remove the Bluesky link card")
@@ -1665,15 +1878,22 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
         throw usageError("Choose only one of --at or --draft");
       }
       const cover = videoCoverOptions(command);
+      const tiktok = tiktokOptions(command);
       const youtube = youtubeOptions(command);
+      const linkedin = linkedinOptions(command);
       const reference = blueskyLink(command);
       const blueskyCard = readBlueskyCard(command);
       const pinterest = pinterestOptions(command);
-      const replacement = await resolveContent({
-        argument: caption,
-        file: command.file,
-        stdin: process.stdin,
-      });
+      const segments = await readThread(command, caption);
+      const threads = threadsOptions(command);
+      const twitter = parseTwitterOptions(command);
+      const replacement = segments
+        ? undefined
+        : await resolveContent({
+            argument: caption,
+            file: command.file,
+            stdin: process.stdin,
+          });
       const id = await workspaceId();
       const operation = await prepareOperation({
         command: "edit",
@@ -1681,10 +1901,15 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
           workspaceId: id,
           postId,
           replacement,
+          ...(twitter ? { twitter } : {}),
+          ...(threads ? { threads } : {}),
+          ...(segments ? { segments } : {}),
           ...(cover ? { cover } : {}),
+          ...(tiktok ? { tiktok } : {}),
           ...(youtube ? { youtube } : {}),
           ...(reference === undefined ? {} : { reference }),
           ...(blueskyCard === undefined ? {} : { blueskyCard }),
+          ...(linkedin ? { linkedin } : {}),
           ...(pinterest ? { pinterest } : {}),
           to: splitValues(command.to).sort(),
           media: splitValues(command.media),
@@ -1733,8 +1958,13 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
             }
             return account;
           });
+      if (segments) {
+        validateThreadTargets(selected);
+      }
       const edit = {
         pinterest,
+        threads,
+        x: twitter,
         blueskyCard,
         blueskyReference: await pinBlueskyPost(
           client,
@@ -1750,15 +1980,40 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
             ? null
             : undefined,
         privacy: command.privacy,
+        linkedin,
+        tiktok,
         youtube,
       };
       let payload = makePostEdit(current, {
         ...edit,
-        content: replacement ? [{ text: replacement }] : undefined,
+        content:
+          segments ?? (replacement ? [{ text: replacement }] : undefined),
       });
       if (command.media.length || cover) {
         const segment = current.groups[0]!.segments[0]!;
         const sources: string[] = command.media;
+        if (
+          sources.length &&
+          payload.targets.some(
+            ({ settings }) =>
+              settings.platform === "TWITTER" && settings.values.poll
+          )
+        ) {
+          throw usageError(
+            "Remove the X poll with --clear-poll before adding media"
+          );
+        }
+        if (
+          sources.length &&
+          payload.targets.some(
+            ({ settings }) =>
+              settings.platform === "THREADS" && settings.values.previewLink
+          )
+        ) {
+          throw usageError(
+            "Remove the Threads preview with --clear-threads-preview before adding media"
+          );
+        }
         if (cover) {
           validateCoverTargets(
             cover,

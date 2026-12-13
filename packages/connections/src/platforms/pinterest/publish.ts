@@ -7,16 +7,23 @@ import {
   fromUnknownCreate,
   fromUnknownHttp,
   invalidMedia,
+  profileNotFound,
   publishRejected,
 } from "../../errors";
-import { ensureFreshToken } from "../../services/token-service";
+import { ensureFreshCredentials } from "../../services/token-service";
 import type {
   PlatformPublisher,
   PostResult,
   PublishContext,
 } from "../../types";
-import { pinIdPattern, pinPublication } from "./checkpoint";
+import {
+  pinIdPattern,
+  pinPublication,
+  pinterestCheckpoint,
+  pinterestTarget,
+} from "./checkpoint";
 import { API_BASE, PROVIDER, TITLE_LIMIT } from "./constants";
+import { hasPinterestSection } from "./destinations";
 import { pinterestRules } from "./rules";
 import { preparePinterestVideo } from "./video";
 
@@ -47,19 +54,16 @@ const publishContent = (
         "Provide one image or video with a valid Pin description"
       );
     }
-    if (
-      media.mediaType !== "VIDEO" &&
-      Object.keys(ctx.providerState ?? {}).length
-    ) {
-      return yield* ambiguousPublish(PROVIDER);
-    }
     const setting = content.providerSettings;
     const parsed = pinterestSettingsSchema.safeParse(
-      setting?.type === "PINTEREST" && setting.socialProviderId === profileId
+      content.socialProviderId === ctx.socialProviderId &&
+        setting?.type === "PINTEREST" &&
+        setting.socialProviderId === ctx.socialProviderId
         ? setting.settings
         : {}
     );
-    if (!(parsed.success && parsed.data.boardId)) {
+    const boardId = parsed.data?.boardId;
+    if (!(parsed.success && boardId)) {
       return yield* publishRejected(
         PROVIDER,
         "Select a valid board and destination link before publishing"
@@ -72,10 +76,35 @@ const publishContent = (
       );
     }
     const settings = parsed.data;
+    const destination = {
+      postId: content.postId,
+      connectionId: ctx.socialProviderId,
+      profileId,
+      boardId,
+      boardSectionId: settings.boardSectionId || null,
+    };
+    const video =
+      media.mediaType === "VIDEO"
+        ? pinterestTarget.safeParse({
+            ...destination,
+            videoKey: media.bucketKey,
+          }).data
+        : undefined;
+    const state = ctx.providerState ?? {};
+    const saved = pinterestCheckpoint(state, video);
+    if (Object.keys(state).length && !saved) {
+      return yield* ambiguousPublish(PROVIDER);
+    }
+    if (media.mediaType === "VIDEO" && !video) {
+      return yield* invalidMedia(
+        PROVIDER,
+        "A Pinterest video requires a stored workspace asset"
+      );
+    }
     // A missing or revoked board must fail rather than choose another destination.
     const board = yield* Effect.tryPromise({
       try: () =>
-        axios.get(`${API_BASE}/boards/${settings.boardId}`, {
+        axios.get(`${API_BASE}/boards/${boardId}`, {
           headers: { Authorization: `Bearer ${accessToken}` },
           maxRedirects: 0,
           timeout: 30_000,
@@ -88,38 +117,51 @@ const publishContent = (
         "Choose a board that accepts organic Pins."
       );
     }
-    if (board.data?.id !== settings.boardId) {
+    if (board.data?.id !== boardId) {
       return yield* publishRejected(
         PROVIDER,
         "Pinterest returned a different board. Check the selected destination."
       );
     }
-    const mediaSource =
-      media.mediaType === "VIDEO"
-        ? {
-            source_type: "video_id",
-            media_id: yield* preparePinterestVideo(
-              ctx,
-              parsed.data.boardId,
-              media.url,
-              accessToken
-            ),
-            ...(media.thumbnailBucketUrl
-              ? { cover_image_url: media.thumbnailBucketUrl }
-              : {
-                  cover_image_key_frame_time: Math.floor(
-                    media.thumbnailTimestamp ?? 0
-                  ),
-                }),
-          }
-        : { source_type: "image_url", url: media.url };
+    const sectionId = settings.boardSectionId;
+    if (sectionId) {
+      const found = yield* Effect.tryPromise({
+        try: () => hasPinterestSection(accessToken, boardId, sectionId),
+        catch: (error) => fromUnknownHttp(PROVIDER, error),
+      });
+      if (!found) {
+        return yield* publishRejected(
+          PROVIDER,
+          "The selected section is unavailable on this Pinterest board. Check the destination."
+        );
+      }
+    }
+    const mediaSource = video
+      ? {
+          source_type: "video_id",
+          media_id: yield* preparePinterestVideo(
+            ctx,
+            video,
+            saved,
+            media.url,
+            accessToken
+          ),
+          ...(media.thumbnailBucketUrl
+            ? { cover_image_url: media.thumbnailBucketUrl }
+            : {
+                cover_image_key_frame_time: Math.floor(
+                  media.thumbnailTimestamp ?? 0
+                ),
+              }),
+        }
+      : { source_type: "image_url", url: media.url };
     const response = yield* Effect.tryPromise({
       try: () =>
         axios
           .post(
             `${API_BASE}/pins`,
             {
-              board_id: settings.boardId,
+              board_id: boardId,
               ...(settings.boardSectionId
                 ? { board_section_id: settings.boardSectionId }
                 : {}),
@@ -148,7 +190,7 @@ const publishContent = (
       Effect.mapError(() => ambiguousPublish(PROVIDER))
     );
     if (
-      (pin.board_id !== undefined && pin.board_id !== settings.boardId) ||
+      (pin.board_id !== undefined && pin.board_id !== boardId) ||
       (pin.board_section_id !== undefined &&
         (pin.board_section_id ?? "") !== (settings.boardSectionId ?? ""))
     ) {
@@ -162,17 +204,14 @@ const publishContent = (
         save({
           stage: "pinterest_published",
           pinId: pin.id,
-          postId: content.postId,
-          connectionId: ctx.socialProviderId,
-          boardId: settings.boardId,
-          boardSectionId: settings.boardSectionId || null,
+          ...destination,
         })
       ).pipe(Effect.result);
     }
     return {
       ...pinPublication(pin.id),
       postId: content.postId,
-      platformId: profileId,
+      platformId: ctx.socialProviderId,
       postedAt: new Date(),
     };
   });
@@ -181,7 +220,11 @@ export const pinterestPublisher: PlatformPublisher = {
   id: "PINTEREST",
   publish: (ctx) =>
     Effect.gen(function* () {
-      const accessToken = yield* ensureFreshToken(ctx.socialProviderId);
-      return yield* publishContent(ctx, accessToken, ctx.socialProviderId);
+      const { accessToken, profileId, socialType } =
+        yield* ensureFreshCredentials(ctx.socialProviderId);
+      if (!profileId || socialType !== "PINTEREST") {
+        return yield* profileNotFound(PROVIDER);
+      }
+      return yield* publishContent(ctx, accessToken, profileId);
     }),
 };

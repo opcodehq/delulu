@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { guardFixtureRequests, records } from "./fixture-guards";
 
 guardFixtureRequests();
+const noPublicLink = /Studio tour|Unlinked photo/;
 test("account activity keeps reported zeros and gaps through weekly grouping", async ({
   page,
 }) => {
@@ -394,4 +395,76 @@ test("explains missing totals alongside measured zeros for the selected account"
   );
   await expect(details).toContainText("Not reported");
   await expect(details).not.toContainText("Refresh failed");
+});
+
+test("later account pages are selectable for reporting and composing", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = { connections: true, pagedAccounts: true };
+  });
+  const offsets = async () =>
+    (await records(page))
+      .filter((r) => r.url.includes("/connections?"))
+      .map(
+        (r) =>
+          new URL(r.url, "http://localhost").searchParams.get("offset") ?? "0"
+      );
+  await page.goto("/analytics");
+  const account = page.getByRole("combobox", { name: "Reporting account" });
+  await expect(account).toContainText("Instagram");
+  await account.click();
+  await page.getByRole("option", { name: "YouTube" }).click();
+  await expect(page.getByText("A channel update")).toBeVisible();
+  expect(await offsets()).toEqual(["0", "100"]);
+  await page.goto("/post");
+  await expect(page.getByRole("heading", { name: "Channels" })).toContainText(
+    "0 of 102"
+  );
+  const channel = page.getByRole("button", {
+    name: "Swaraj Human",
+    exact: true,
+  });
+  await channel.click();
+  await expect(channel).toHaveAttribute("aria-pressed", "true");
+  expect(await offsets()).toEqual(["0", "100"]);
+});
+
+test("delivery receipts expose exact IDs and use report dates without placeholder links", async ({
+  page,
+}, info) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = { connections: true, reportingAccounts: true };
+  });
+  await page.goto("/analytics");
+  const account = page.getByRole("combobox", { name: "Reporting account" });
+  await account.click();
+  await page.getByRole("option", { name: "Instagram" }).click();
+  await expect(page.getByText("Studio tour")).toBeVisible();
+  await expect(page.getByRole("link", { name: noPublicLink })).toHaveCount(0);
+  const toggle = page.getByText("Delivery receipt", { exact: true });
+  await expect(toggle).toHaveCount(1);
+  expect((await toggle.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  const before = (await records(page)).length;
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  const receipt = page.getByRole("region", { name: "Delivery receipt" });
+  await expect(receipt).toContainText("1789");
+  await expect(receipt).toContainText("post_fixture0001");
+  await expect(receipt).toContainText("target_fixture0001");
+  await expect(
+    receipt.getByRole("link", { name: "Open workspace post" })
+  ).toHaveAttribute("href", "/post/post_fixture0001");
+  expect((await records(page)).length).toBe(before);
+  await receipt.scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: "../../.context/insights-receipt-" + info.project.name + ".png",
+  });
+  await account.click();
+  await page.getByRole("option", { name: "YouTube" }).click();
+  await expect(
+    page.getByRole("link", { name: "A channel update" })
+  ).toContainText("Oct 1, 2026");
+  await expect(toggle).toHaveCount(0);
+  await expect(page.getByText("target_fixture0001")).toHaveCount(0);
 });

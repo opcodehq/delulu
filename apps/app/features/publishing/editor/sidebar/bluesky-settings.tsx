@@ -3,11 +3,10 @@ import {
   type BlueskyCard,
   blueskyLanguageIssue,
 } from "@delulu/core/publishing/bluesky";
-import { Button } from "@delulu/design-system/components/ui/button";
 import { Input } from "@delulu/design-system/components/ui/input";
 import { Label } from "@delulu/design-system/components/ui/label";
 import { useStore } from "@/features/publishing/store";
-import { BlueskyCardPreview } from "../../bluesky-post-link";
+import { LinkCardEditor } from "../../link-card";
 import { BlueskyReference } from "./bluesky-reference";
 
 export function BlueskySettingsDisplay({ providerId }: { providerId: string }) {
@@ -56,50 +55,7 @@ export function BlueskySettingsDisplay({ providerId }: { providerId: string }) {
           {issue}
         </p>
       )}
-      {card ? (
-        <fieldset className="space-y-3">
-          <legend className="font-medium text-sm">
-            Link card for the first post
-          </legend>
-          {(
-            [
-              ["uri", "Card URL"],
-              ["title", "Card title"],
-              ["description", "Card description (optional)"],
-            ] as const
-          ).map(([key, label]) => (
-            <div className="space-y-2" key={key}>
-              <Label htmlFor={id + key}>{label}</Label>
-              <Input
-                id={id + key}
-                onChange={(event) =>
-                  setCard({ ...card, [key]: event.currentTarget.value })
-                }
-                type={key === "uri" ? "url" : "text"}
-                value={card[key] ?? ""}
-              />
-            </div>
-          ))}
-          <BlueskyCardPreview card={card} />
-          <Button
-            className="min-h-11"
-            onClick={() => setCard()}
-            type="button"
-            variant="outline"
-          >
-            Remove link card
-          </Button>
-        </fieldset>
-      ) : (
-        <Button
-          className="min-h-11"
-          onClick={() => setCard({ uri: "", title: "" })}
-          type="button"
-          variant="outline"
-        >
-          Add link card
-        </Button>
-      )}
+      <LinkCardEditor card={card} platform="Bluesky" setCard={setCard} />
       <BlueskyReference
         onChange={(reference) =>
           set(providerId, {

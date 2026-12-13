@@ -10,6 +10,7 @@ import {
   channelCommands,
   createApiClient,
   type EffectRunner,
+  type LinkedInPostOptions,
   makeComposerPostWrite,
   makePostEdit,
   type PinterestPostOptions,
@@ -20,9 +21,23 @@ import {
   type SimplePostSegment,
   storySettings,
   submissionGroupId,
+  type ThreadsPostOptions,
+  type TikTokPostOptions,
   type TwitterPostOptions,
   webhookCommands,
   type YouTubePostOptions,
+} from "@delulu/client";
+
+// This module is bundled for Node. Tool registrations cannot load raw workspace TypeScript.
+export {
+  linkedInAudiences,
+  linkedInPollDurations,
+  linkedInPollLimits,
+  promotionContentValues,
+  threadsReplyChoices,
+  tikTokPrivacyValues,
+  twitterReplyChoices,
+  xPollLimits,
 } from "@delulu/client";
 
 const TRAILING_SLASH = /\/$/;
@@ -181,12 +196,15 @@ export class DeluluApiClient {
         data.content[0].media?.length !== 1 ||
         data.content[0].media[0]?.thumbnailTimestamp !== undefined ||
         data.content[0].media[0]?.thumbnailMediaId !== undefined ||
+        data.linkedin ||
+        data.tiktok ||
         data.youtube ||
         data.privacyStatus ||
         data.pinterest ||
         data.blueskyCard ||
         data.blueskyReference ||
         data.blueskyLanguages ||
+        data.threads ||
         data.x)
     ) {
       throw new Error(
@@ -276,8 +294,11 @@ export class DeluluApiClient {
       content: data.content,
       privacy: data.privacyStatus,
       pinterest: data.pinterest,
+      linkedin: data.linkedin,
+      tiktok: data.tiktok,
       youtube: data.youtube,
       blueskyLanguages: data.blueskyLanguages,
+      threads: data.threads,
       x: data.x,
       scheduledAt:
         data.status === "SAVED"
@@ -333,6 +354,14 @@ export class DeluluApiClient {
       this.client.connections.pinterestDestinations({
         params: { workspaceId: resolved, id },
         query,
+      })
+    );
+  }
+  async tiktokCreatorInfo(id: string, workspaceId?: string) {
+    const resolved = await this.resolveWorkspaceId(workspaceId);
+    return this.run(
+      this.client.connections.tiktokCreatorInfo({
+        params: { workspaceId: resolved, id },
       })
     );
   }
@@ -531,6 +560,8 @@ export class DeluluApiClient {
 interface McpPostInput {
   readonly content: readonly SimplePostSegment[];
   readonly pinterest?: PinterestPostOptions;
+  readonly linkedin?: LinkedInPostOptions;
+  readonly tiktok?: TikTokPostOptions;
   readonly youtube?: YouTubePostOptions;
   readonly socialProviderIds: readonly string[];
   readonly status: "SAVED" | "SCHEDULED";
@@ -539,5 +570,6 @@ interface McpPostInput {
   readonly blueskyCard?: BlueskyCard | null;
   readonly blueskyReference?: BlueskyLink | null;
   readonly blueskyLanguages?: readonly string[];
+  readonly threads?: ThreadsPostOptions;
   readonly x?: TwitterPostOptions;
 }

@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 sys.path.insert(0, os.environ["SDK"])
-from delulu_sdk import ApiError, Client, ProtocolError, delivery_report, upload_media
+from delulu_sdk import ApiError, Client, ProtocolError, delivery_report, get_delivery_target, list_workspace_accounts, upload_media
 
 origin = os.environ["ORIGIN"]
 assert urlsplit(origin).hostname == "127.0.0.1"
@@ -46,9 +46,9 @@ def upload(interrupted):
 
 
 def submit():
-    accounts = client.connections_list(workspace_id=workspace)
-    account, = accounts["data"]
-    assert accounts["total"] == 1 and account["platform"] == "THREADS"
+    accounts = list_workspace_accounts(client, workspace_id=workspace)
+    account, = (item for item in accounts if item["platform"] == "THREADS")
+    assert len(accounts) == 101 and account["id"] == accounts[100]["id"]
     image = upload(False)
     group = "post_group_" + secrets.token_urlsafe(9)
     when = datetime.now(UTC) + timedelta(hours=1)
@@ -109,6 +109,14 @@ def approve(submission):
     return {"postId": post_id, "status": post["status"]}
 
 
+def target(submission):
+    result = get_delivery_target(client, workspace_id=workspace, post_id=submission["postId"],
+                                 revision_id=submission["revisionId"], target_id=submission["targetId"])
+    with denied(403):
+        read(submission)
+    return {"status": result["status"], "targetId": result["id"], "remoteId": result["platformPostId"]}
+
+
 def receipt(submission):
     result = read(submission)
     target = result.target
@@ -133,6 +141,6 @@ if action == "recover":
 elif action == "submit":
     result = submit()
 else:
-    handler = {"approve": approve, "receipt": receipt}[action]
+    handler = {"approve": approve, "target": target, "receipt": receipt}[action]
     result = handler(json.loads(os.environ["SUBMISSION"]))
 print(json.dumps(result))

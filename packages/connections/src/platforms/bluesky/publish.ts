@@ -20,6 +20,7 @@ import {
   type BlueskyReceipt,
   blueskyCheckpoint,
   blueskyPublication,
+  blueskyTargetSchema,
   isBlueskyReceipt,
   validDid,
 } from "./checkpoint";
@@ -41,7 +42,11 @@ export const blueskyPublisher: PlatformPublisher = {
       );
       const token = profile?.accessToken;
       const did = profile?.profileId;
-      if (!(token && did && validDid.test(did))) {
+      if (
+        !(token && did && validDid.test(did)) ||
+        profile?._id !== ctx.socialProviderId ||
+        profile.socialType !== "BLUESKY"
+      ) {
         return yield* profileNotFound(PROVIDER);
       }
       const {
@@ -55,9 +60,10 @@ export const blueskyPublisher: PlatformPublisher = {
       }
       const target = content.providerSettings;
       if (
-        target &&
-        (target.type !== "BLUESKY" ||
-          target.socialProviderId !== ctx.socialProviderId)
+        content.socialProviderId !== ctx.socialProviderId ||
+        (target &&
+          (target.type !== "BLUESKY" ||
+            target.socialProviderId !== ctx.socialProviderId))
       ) {
         return yield* publishRejected(PROVIDER, "Invalid Bluesky target");
       }
@@ -92,7 +98,16 @@ export const blueskyPublisher: PlatformPublisher = {
           return yield* invalidMedia(PROVIDER, check.errors.join(". "));
         }
       }
-      if (Object.keys(state).length && !blueskyCheckpoint(state, did)) {
+      const blueskyTarget = blueskyTargetSchema.safeParse({
+        postId: content.postId,
+        connectionId: ctx.socialProviderId,
+        profileId: did,
+        segmentCount: segments.length,
+      }).data;
+      if (
+        !blueskyTarget ||
+        (Object.keys(state).length && !blueskyCheckpoint(state, blueskyTarget))
+      ) {
         return yield* ambiguousPublish(PROVIDER);
       }
       const session = yield* openSession(
@@ -108,7 +123,7 @@ export const blueskyPublisher: PlatformPublisher = {
         isReceipt: (value): value is BlueskyReceipt =>
           isBlueskyReceipt(value, did),
         persist: save
-          ? (blueskyReceipts) => save({ blueskyReceipts })
+          ? (blueskyReceipts) => save({ blueskyTarget, blueskyReceipts })
           : undefined,
         publish: (segment, previous) =>
           Effect.gen(function* () {
@@ -159,6 +174,7 @@ export const blueskyPublisher: PlatformPublisher = {
               yield* Effect.tryPromise({
                 try: () =>
                   save({
+                    blueskyTarget,
                     blueskyCreating: true,
                     blueskyReceipts: [...previous],
                   }),

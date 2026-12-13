@@ -40,6 +40,12 @@ Create hosted checkout for an eligible payer.
 
 List connected accounts in the resolved workspace or pass `workspaceId`. Use `limit` (1–100, default 20) and `offset` (default 0) to page through the results. For the next page, increment the offset by the number of accounts returned. Stop when you reach `total`.
 
+### `get_tiktok_creator`
+
+Pass the connected account `id` and optional `workspaceId`. Requires `accounts:read`.
+Display the available privacy choices, disabled interactions and maximum video length
+to the creator before asking for [TikTok settings](/guides/publishing/#choose-tiktok-settings).
+
 ### `get_account`
 
 | Field | Type | Required |
@@ -129,6 +135,56 @@ Create once with explicit intent.
 | `intent` | `draft`, `schedule`, or `publish_now` | no | `draft` |
 
 Each content item has `order`, `name`, `text`, optional `tags`, and `media`, where every media item contains a completed workspace media `id`.
+
+For an X poll, pass
+`"x": {"poll": {"options": ["Forest", "Coast"], "durationMinutes": 60}, "replyRestriction": "verified"}`
+to `create_post`, `submit_post_for_review` or `update_post`. The poll belongs
+to the first post. Use `"x": {"poll": null}` to remove it while keeping the
+reply audience. See [X polls](/guides/publishing/#run-an-x-poll).
+
+For TikTok, call `get_tiktok_creator` first. On `create_post` and `submit_post_for_review`,
+pass the creator’s choice in `tiktok.privacy`. For example, `"tiktok":{"privacy":"SELF_ONLY","allowComments":true}`
+allows comments on an Only me post. Use `allowDuet`, `allowStitch`, `isAigc` and
+`promotionContent` for the other choices. On `update_post`, omitted fields retain
+their saved values. Every added TikTok target needs an explicit audience.
+
+For YouTube, pass `"youtube": {"hasPaidProductPlacement":true}` on
+`create_post`, `submit_post_for_review` or `update_post`. On edit, omitting
+the field keeps the existing declaration. Use `false` to declare no placement
+or `null` to clear the declaration.
+
+For Threads accounts, `create_post`, `submit_post_for_review` and `update_post`
+accept a `threads` object. For example, include
+`"threads": {"replyControl":"followers","topicTag":"Trees","previewLink":"https://example.com/trees"}`.
+The reply choice applies throughout the sequence. It can be `everyone`,
+`following`, `mentioned` or `followers`. The topic and preview apply only to
+the first post. A preview cannot accompany media on that post. Set `topicTag`
+or `previewLink` to `null` to clear that field on an edit.
+
+For LinkedIn, pass `"linkedin": {"visibility":"CONNECTIONS","disableResharing":true}`
+to restrict a member post to connections and prevent reposts. Use
+`"linkedin":{"visibility":"LOGGED_IN"}` to reach all signed-in LinkedIn members.
+Pages require
+`PUBLIC`. When using `update_post`, send only `"linkedin":{"disableResharing":false}`
+to remove the author's restriction while preserving the audience.
+For the caption `Jane at Acme`, pass
+`"linkedin":{"mentions":[{"start":8,"name":"Acme","urn":"urn:li:organization:42"}]}`.
+Use [UTF-16 offsets](/guides/publishing/#mention-a-linkedin-member-or-page)
+and exact names. On edit, omit the field to retain the list or pass `null`
+to remove all mentions.
+
+To [reshare a LinkedIn post](/guides/publishing/#reshare-a-linkedin-post), pass
+`"linkedin":{"reshareOf":"urn:li:share:6957408550713184256"}` with commentary.
+On edit, omit `reshareOf` to preserve the source or pass `null` to remove it.
+
+For a [LinkedIn poll](/guides/publishing/#publish-a-linkedin-poll), pass
+`"linkedin":{"poll":{"question":"Which day?","options":["Monday","Tuesday"],"duration":"THREE_DAYS"}}`.
+On edit, omit the poll to keep it or set `"linkedin":{"poll":null}` to remove it.
+
+For an [article card](/guides/publishing/#attach-a-linkedin-article-card), pass
+`"linkedin":{"card":{"uri":"https://example.com/release","title":"Release notes"}}`.
+Include an optional `description` in the card and at most one image in the
+post. On edit, omit the card to keep it or send `"linkedin":{"card":null}` to remove it.
 
 `intent` controls delivery. The legacy `status` is normalized from intent for compatibility; do not call `publish_post_now` after `create_post` when intent is already `publish_now`.
 
