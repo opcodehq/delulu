@@ -14,7 +14,14 @@ export async function withCliApi(
   ) => Promise<void>,
   stdin: (args: string[]) => string = () => ""
 ) {
-  const server = createServer(handler);
+  const server = createServer((req, res) => {
+    // Local port probes must never receive fixture data or count as CLI calls.
+    if (req.headers.authorization !== "Bearer fixture") {
+      res.writeHead(401).end();
+      return;
+    }
+    handler(req, res);
+  });
   const home = await mkdtemp(join(tmpdir(), "delulu-cli-"));
   try {
     const dir = join(home, ".config", "delulu");

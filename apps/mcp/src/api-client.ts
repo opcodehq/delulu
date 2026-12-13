@@ -7,6 +7,7 @@ import {
   articleCommands,
   type BlueskyCard,
   type BlueskyLink,
+  channelCommands,
   createApiClient,
   type EffectRunner,
   makeComposerPostWrite,
@@ -95,6 +96,14 @@ export class DeluluApiClient {
       this.run(this.client.me.setup({ params: { workspaceId: resolved } })),
     ]);
     return { instance, setup };
+  }
+
+  async channels(workspaceId?: string) {
+    return channelCommands(
+      this.client,
+      this.run,
+      await this.resolveWorkspaceId(workspaceId)
+    );
   }
 
   async articles(workspaceId?: string) {
