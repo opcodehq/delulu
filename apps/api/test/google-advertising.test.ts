@@ -358,6 +358,14 @@ it.each([
   const key = { customerId: "22", grantId, revision: preview.revision };
   const action = { ...key, action: "CREATE_PAUSED" };
   const createPath = base + "create-paused";
+  const selection = { grantId, customerId: "22" };
+  expect(await ok(base + "history", selection)).toEqual({
+    entries: [],
+    nextCursor: null,
+  });
+  expect((await call(base + "history", selection, "stranger")).status).toBe(
+    403
+  );
   expect(await ok(base + "status", key)).toEqual({
     ...key,
     phase: "previewed",
@@ -516,6 +524,13 @@ it.each([
   });
   expect(await ok(createPath, action)).toEqual(confirmed);
   expect(await ok(base + "status", key)).toEqual(confirmed);
+  expect(await ok(base + "history", selection)).toMatchObject({
+    entries: [{ name: draft.name, state: confirmed }],
+    nextCursor: null,
+  });
+  expect(
+    await ok(base + "history", { ...selection, after: key.revision })
+  ).toEqual({ entries: [], nextCursor: null });
   expect(
     send.mock.calls.filter(([url]) => String(url).endsWith(":mutate"))
   ).toHaveLength(2);

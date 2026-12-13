@@ -6,7 +6,11 @@ import {
   type GoogleAdsReport,
   GoogleAdsRoute,
   type GoogleAdsStatus,
+  type GoogleCampaignState,
   GoogleConsentApi,
+  type GoogleSearchDraft,
+  type GoogleSearchHistory,
+  type GoogleSearchPreview,
 } from "@delulu/contracts/google-advertising";
 import { Effect, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
@@ -18,6 +22,10 @@ import {
 import { type ApiClientConfig, authenticationClient } from "./client.js";
 import { runEffect } from "./effect.js";
 
+export type SearchHistory = typeof GoogleSearchHistory.Type;
+export type SearchState = typeof GoogleCampaignState.Type;
+export type SearchDraft = typeof GoogleSearchDraft.Type;
+export type SearchPreview = typeof GoogleSearchPreview.Type;
 export type GoogleAdAccount = typeof GoogleAdsAccount.Type;
 export type GoogleAdStatus = typeof GoogleAdsStatus.Type;
 export type GoogleAdLinks = typeof GoogleAdsLinked.Type;

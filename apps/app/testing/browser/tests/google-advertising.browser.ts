@@ -361,3 +361,137 @@ test("bounds a large client list and handles empty results without changing mana
   ).toBeDisabled();
   expect(reads).toBe(2);
 });
+
+test("checks exact Search terms and manager identity, then recovers a lost response after reload", async ({
+  page,
+}) => {
+  await page.route(api + "linked", (request) =>
+    request.fulfill({
+      json: {
+        accounts: [
+          { ...account, grantId, refreshExpiresAt: null, access: "connected" },
+        ],
+        nextCursor: null,
+      },
+    })
+  );
+  let requests = 0;
+  await page.route(api + "campaigns/search/preview", async (request) => {
+    const draft = request.request().postDataJSON();
+    expect(draft).toEqual({
+      customerId: "22",
+      grantId,
+      currency: "USD",
+      name: "Spring",
+      start: "2096-04-01",
+      end: "2096-04-07",
+      totalBudgetMicros: "9007199254740993",
+      politicalAdvertising: "DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING",
+      locationIds: ["2124", "2840"],
+      languageIds: ["1000"],
+    });
+    requests++;
+    return request.fulfill({
+      json: {
+        draft,
+        providerName: "DL-" + "a".repeat(32) + "-Spring",
+        revision: "f".repeat(64),
+        loginCustomerId: requests === 1 ? "33" : "11",
+        timeZone: "UTC",
+        testAccount: true,
+        channel: "SEARCH",
+        status: "PAUSED",
+        bidding: "MANUAL_CPC",
+        geoTargeting: "PRESENCE",
+        network: "GOOGLE_SEARCH",
+        validationOnly: true,
+      },
+    });
+  });
+  await page.goto(callback);
+  await page.getByRole("button", { name: "Review saved accounts" }).click();
+  await page.getByText("Preview a Search campaign").click();
+  const validate = page.getByRole("button", { name: "Validate draft" });
+  await validate.click();
+  await page.getByLabel("Campaign name").fill("Spring");
+  await page.getByLabel("Start date").fill("2096-04-01");
+  await page.getByLabel("End date").fill("2096-04-07");
+  await page.getByLabel("Location IDs").fill("2840, 2124");
+  await page.getByLabel("Language IDs").fill("1000");
+  await page.getByRole("radio", { name: "No", exact: true }).check();
+  const budget = page.getByLabel("Total budget (USD)");
+  await budget.fill("0.0000001");
+  await validate.click();
+  await expect(page.getByRole("alert")).toContainText("six decimal places");
+  expect(requests).toBe(0);
+  await budget.fill("9007199254.740993");
+  await validate.click();
+  await expect(page.getByRole("alert")).toContainText("Couldn’t verify");
+  await validate.click();
+  await expect(page.getByText("Validated paused draft")).toBeVisible();
+  await expect(
+    page.getByText("Customer 22 · USD 9007199254.740993 total")
+  ).toBeVisible();
+  await budget.fill("20");
+  await expect(page.getByText("Validated paused draft")).toHaveCount(0);
+  expect(requests).toBe(2);
+  const selection = { customerId: "22", grantId };
+  const key = { ...selection, revision: "f".repeat(64) };
+  const create = page.getByRole("button", { name: "Create paused campaign" });
+  await expect(create).toHaveCount(0);
+  let creates = 0;
+  await page.route(api + "campaigns/search/create-paused", (request) => {
+    expect(request.request().postDataJSON()).toEqual({
+      ...key,
+      action: "CREATE_PAUSED",
+    });
+    creates++;
+    return request.fulfill({ status: 503, json: { message: "lost reply" } });
+  });
+  const requestedAt = "2096-03-29T00:00:00Z";
+  await page.route(api + "campaigns/search/history", (request) => {
+    expect(request.request().postDataJSON()).toEqual(selection);
+    return request.fulfill({
+      json: {
+        entries: [
+          {
+            name: "Spring",
+            requestedAt,
+            state: { ...key, phase: "uncertain" },
+          },
+        ],
+        nextCursor: null,
+      },
+    });
+  });
+  await page.route(api + "campaigns/search/reconcile", (request) => {
+    expect(request.request().postDataJSON()).toEqual(key);
+    return request.fulfill({
+      json: {
+        ...key,
+        phase: "paused",
+        campaignId: "88",
+        budgetId: "99",
+        confirmedAt: requestedAt,
+      },
+    });
+  });
+  await budget.fill("9007199254.740993");
+  await validate.click();
+  await expect(create).toBeVisible();
+  expect(creates).toBe(0);
+  await create.click();
+  await expect(page.getByText("Couldn’t confirm creation")).toBeVisible();
+  await expect(create).toHaveCount(0);
+  await page.reload();
+  await page.getByRole("button", { name: "Review saved accounts" }).click();
+  await page.getByText("Preview a Search campaign").click();
+  await page.getByRole("button", { name: "View submitted campaigns" }).click();
+  await expect(page.getByText("Creation unconfirmed")).toBeVisible();
+  await page.getByRole("button", { name: "Check Google" }).click();
+  await expect(page.getByText("Campaign 88 confirmed paused")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Check Google" })).toHaveCount(
+    0
+  );
+  expect(creates).toBe(1);
+});

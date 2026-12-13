@@ -12,6 +12,7 @@ import {
 import {
   createPausedSearch,
   previewGoogleSearch,
+  searchHistory,
   searchStatus,
 } from "../../src/google-ads-delivery";
 import {
@@ -485,6 +486,31 @@ it("refuses expired previews and stored draft changes before contacting Google",
   );
   expect(await run(Effect.flip(createPausedSearch(input, key)))).toMatchObject({
     reason: "conflict",
+  });
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("pages submitted campaigns with tied timestamps and excludes previews", async () => {
+  const { input, key, fetch } = await previewCampaign();
+  await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO google_ad_campaigns(workspace_id,grant_id,customer_id,revision,draft,previewed_by,requested_by,requested_at,phase)
+ SELECT workspace_id,grant_id,customer_id,lpad(n::text,64,'0'),draft,previewed_by,previewed_by,statement_timestamp()-interval '5 minutes','creating'
+ FROM google_ad_campaigns CROSS JOIN generate_series(1,26) n WHERE revision=${key.revision}`;
+    })
+  );
+  const first = await run(searchHistory(input, key));
+  expect(first.entries).toHaveLength(25);
+  expect(first.nextCursor).toBe("2".padStart(64, "0"));
+  const last = await run(
+    searchHistory(input, { ...key, after: first.nextCursor! })
+  );
+  expect(last.nextCursor).toBeNull();
+  expect(last.entries).toHaveLength(1);
+  expect(last.entries[0]?.state).toMatchObject({
+    phase: "uncertain",
+    revision: "1".padStart(64, "0"),
   });
   expect(fetch).not.toHaveBeenCalled();
 });

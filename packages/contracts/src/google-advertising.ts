@@ -159,6 +159,16 @@ export const GoogleCampaignState = Schema.Union([
     confirmedAt: Schema.NonEmptyString,
   }),
 ]);
+export const GoogleSearchHistory = Schema.Struct({
+  entries: Schema.Array(
+    Schema.Struct({
+      state: GoogleCampaignState,
+      name: Schema.NonEmptyString,
+      requestedAt: Schema.NonEmptyString,
+    })
+  ).check(Schema.isMaxLength(25)),
+  nextCursor: Schema.NullOr(revision),
+});
 export const GoogleSearchPreview = Schema.Struct({
   draft: GoogleSearchDraft,
   loginCustomerId: Schema.NullOr(id),
@@ -187,6 +197,14 @@ const group = HttpApiGroup.make("googleAds")
         success: GoogleCampaignState,
       }
     ),
+    HttpApiEndpoint.post("searchHistory", "/campaigns/search/history", {
+      ...common,
+      payload: Schema.Struct({
+        ...selection,
+        after: Schema.optional(revision),
+      }),
+      success: GoogleSearchHistory,
+    }),
     HttpApiEndpoint.post("searchStatus", "/campaigns/search/status", {
       ...common,
       payload: GoogleCampaignKey,

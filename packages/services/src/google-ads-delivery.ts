@@ -66,6 +66,8 @@ interface RecordRow {
   budgetId: string | null;
   confirmedAt: Date | null;
 }
+const effectivePhase = (sql: SqlClient.SqlClient) =>
+  sql`CASE WHEN phase='creating' AND requested_at<=clock_timestamp()-interval '60 seconds' THEN 'uncertain' ELSE phase END AS phase`;
 const loadDelivery = Effect.fnUntraced(function* (
   input: AdvertisingSession,
   key: Key
@@ -75,7 +77,7 @@ const loadDelivery = Effect.fnUntraced(function* (
   const [record] =
     yield* sql<RecordRow>`SELECT draft, campaign_id,budget_id,confirmed_at,
    previewed_by=${input.auth.userId} AND validated_at>clock_timestamp()-interval '15 minutes' AS fresh,
-   CASE WHEN phase='creating' AND requested_at<=clock_timestamp()-interval '60 seconds' THEN 'uncertain' ELSE phase END AS phase
+   ${effectivePhase(sql)}
    FROM google_ad_campaigns WHERE workspace_id=${input.workspaceId} AND grant_id=${key.grantId}
    AND customer_id=${key.customerId} AND revision=${key.revision}`;
   if (!record) {
@@ -85,7 +87,7 @@ const loadDelivery = Effect.fnUntraced(function* (
 });
 function state(
   { customerId, grantId, revision }: Key,
-  record: RecordRow
+  record: Omit<RecordRow, "fresh" | "draft">
 ): State {
   const key = { customerId, grantId, revision };
   const { phase, campaignId, budgetId, confirmedAt } = record;
@@ -200,3 +202,43 @@ export const createPausedSearch = Effect.fnUntraced(function* (
 });
 export const reconcileSearch = (input: AdvertisingSession, key: Key) =>
   deliver(input, key, true);
+
+export const searchHistory = Effect.fnUntraced(function* (
+  input: AdvertisingSession,
+  selection: Omit<Key, "revision"> & { after?: string }
+) {
+  const sql = yield* SqlClient.SqlClient;
+  return yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const { grantId, customerId } = yield* loadAccount(
+        input,
+        selection,
+        true
+      );
+      const scope = sql`workspace_id=${input.workspaceId} AND grant_id=${grantId} AND customer_id=${customerId} AND requested_at IS NOT NULL`;
+      const before =
+        selection.after === undefined
+          ? sql``
+          : sql`AND (requested_at,revision)<(
+ SELECT requested_at,revision FROM google_ad_campaigns WHERE ${scope} AND revision=${selection.after})`;
+      const rows = yield* sql<
+        Omit<RecordRow, "fresh" | "draft"> & {
+          revision: string;
+          requestedAt: Date;
+          name: string;
+        }
+      >`
+ SELECT revision,requested_at,draft->>'name' AS name,campaign_id,budget_id,confirmed_at,${effectivePhase(sql)}
+ FROM google_ad_campaigns WHERE ${scope} ${before}
+ ORDER BY requested_at DESC,revision DESC LIMIT 26`;
+      return {
+        entries: rows.slice(0, 25).map((row) => ({
+          state: state({ grantId, customerId, revision: row.revision }, row),
+          name: row.name,
+          requestedAt: row.requestedAt.toISOString(),
+        })),
+        nextCursor: rows.length > 25 ? rows[24]!.revision : null,
+      };
+    })
+  );
+});

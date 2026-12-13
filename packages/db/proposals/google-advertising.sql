@@ -76,3 +76,6 @@ CREATE TABLE google_ad_campaigns (
   CHECK (phase<>'paused' OR campaign_id IS NOT NULL),
   CHECK ((phase='paused') = (confirmed_at IS NOT NULL))
 );
+CREATE INDEX google_ad_campaign_history ON google_ad_campaigns
+  (workspace_id, grant_id, customer_id, requested_at DESC, revision DESC)
+  WHERE requested_at IS NOT NULL;

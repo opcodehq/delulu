@@ -8,6 +8,7 @@ export {
   createPausedSearch,
   previewGoogleSearch,
   reconcileSearch,
+  searchHistory,
   searchStatus,
 } from "./google-ads-delivery";
 export {

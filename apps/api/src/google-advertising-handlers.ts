@@ -14,6 +14,7 @@ import {
   previewGoogleSearch,
   readLinkedGoogleAds,
   reconcileSearch,
+  searchHistory,
   searchStatus,
   startGoogleAds,
 } from "@delulu/services/private-google-advertising";
@@ -36,6 +37,14 @@ export const GoogleConsentHandlers = HttpApiBuilder.group(
             yield* session(params),
             payload
           ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "searchHistory",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* searchHistory(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
         })
       )
       .handle(

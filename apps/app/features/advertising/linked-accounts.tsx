@@ -9,6 +9,7 @@ import { Button } from "@delulu/design-system/components/ui/button";
 import { useState } from "react";
 
 import { AdvertisingReport } from "./advertising-report";
+import { GoogleSearchForm } from "./google-search-form";
 
 export type AdConnection =
   | { provider: "Meta"; client: ReturnType<typeof createMetaConsentClient> }
@@ -25,6 +26,8 @@ export interface SavedAccount {
   access: "connected" | "retired" | "expired";
   expiresAt: string | null;
   route?: string;
+  loginCustomerId?: string | null;
+  testAccount?: boolean;
 }
 interface SavedPage {
   accounts: readonly SavedAccount[];
@@ -149,6 +152,14 @@ export function LinkedAccounts({
                   >
                     {report === item.id ? "Close report" : "View report"}
                   </Button>
+                  {connection.provider === "Google Ads" && (
+                    <GoogleSearchForm
+                      account={item}
+                      client={connection.client}
+                      key={item.grantId}
+                      workspaceId={workspaceId}
+                    />
+                  )}
                   {report === item.id && (
                     <AdvertisingReport
                       account={item}
