@@ -233,6 +233,12 @@ export const retireMetaCredentials = Effect.fn("MetaAds.retireCredentials")(
   function* () {
     const sql = yield* SqlClient.SqlClient;
     const attempts = yield* retireMetaAttempts();
+    yield* sql`WITH due AS (
+       SELECT workspace_id,revision FROM meta_ad_campaigns
+       WHERE phase='previewed' AND validated_at<=statement_timestamp()-interval '15 minutes'
+       ORDER BY validated_at LIMIT 100 FOR UPDATE SKIP LOCKED
+    ) DELETE FROM meta_ad_campaigns c USING due
+      WHERE c.workspace_id=due.workspace_id AND c.revision=due.revision`;
     const expired = yield* sql`WITH due AS (
    SELECT id FROM meta_ad_grants
    WHERE encrypted_token IS NOT NULL AND expires_at<=statement_timestamp()

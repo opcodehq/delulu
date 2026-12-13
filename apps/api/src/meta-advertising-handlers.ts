@@ -3,13 +3,17 @@ import {
   acceptMetaCode,
   cancelMetaAds,
   completeMetaAds,
+  createPausedMetaCampaign,
   disconnectMetaAccount,
   listLinkedMetaAccounts,
   listMetaAccounts,
   metaAdCreatives,
   metaAdsReport,
   metaAdsStatus,
+  metaCampaignHistory,
+  metaCampaignStatus,
   previewMetaCampaign,
+  reconcileMetaCampaign,
   resumeMetaAds,
   startMetaAds,
 } from "@delulu/services/private-meta-advertising";
@@ -24,6 +28,42 @@ export const MetaConsentHandlers = HttpApiBuilder.group(
   "metaAds",
   (handlers) =>
     handlers
+      .handle(
+        "metaCampaignHistory",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* metaCampaignHistory(
+            yield* session(params),
+            payload
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "createPausedMetaCampaign",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* createPausedMetaCampaign(
+            yield* session(params),
+            payload
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "metaCampaignStatus",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* metaCampaignStatus(
+            yield* session(params),
+            payload
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "reconcileMetaCampaign",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* reconcileMetaCampaign(
+            yield* session(params),
+            payload
+          ).pipe(Effect.mapError(failure));
+        })
+      )
       .handle(
         "previewMetaCampaign",
         Effect.fnUntraced(function* ({ params, payload }) {

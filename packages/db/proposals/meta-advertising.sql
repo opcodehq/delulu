@@ -75,3 +75,31 @@ BEGIN
 END $$;
 CREATE TRIGGER meta_ad_revision_immutable BEFORE UPDATE ON meta_ad_app_revisions
   FOR EACH ROW EXECUTE FUNCTION protect_meta_ad_revision();
+
+-- Preserve submission evidence after a grant is disconnected or replaced.
+CREATE TABLE meta_ad_campaigns (
+  workspace_id text NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  revision text NOT NULL CHECK (revision ~ '^[0-9a-f]{64}$'),
+  account_id text NOT NULL,
+  grant_id uuid NOT NULL,
+  draft jsonb NOT NULL,
+  previewed_by text NOT NULL,
+  validated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  requested_at timestamptz,
+  campaign_id text CHECK (campaign_id ~ '^[1-9][0-9]{0,24}$'),
+  confirmed_at timestamptz,
+  phase text NOT NULL DEFAULT 'previewed' CHECK (phase IN ('previewed','creating','uncertain','paused')),
+  PRIMARY KEY (workspace_id,revision),
+  UNIQUE (workspace_id,account_id,campaign_id),
+  CHECK ((phase='previewed') = (requested_at IS NULL)),
+  CHECK ((phase='paused') = (confirmed_at IS NOT NULL)),
+  CHECK (phase <> 'paused' OR campaign_id IS NOT NULL),
+  CHECK (campaign_id IS NULL OR requested_at IS NOT NULL)
+);
+CREATE INDEX meta_campaign_history ON meta_ad_campaigns(workspace_id,account_id,grant_id,requested_at DESC,revision DESC)
+  WHERE requested_at IS NOT NULL;
+CREATE INDEX meta_campaign_expiry ON meta_ad_campaigns(validated_at)
+  WHERE phase='previewed';
+-- A reconnect must not turn an unresolved submission into a new write.
+CREATE UNIQUE INDEX meta_campaign_unresolved ON meta_ad_campaigns(workspace_id,account_id,(draft - 'grantId'))
+  WHERE phase IN ('creating','uncertain');

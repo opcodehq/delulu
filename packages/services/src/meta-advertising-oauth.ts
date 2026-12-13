@@ -361,7 +361,13 @@ export {
   retireMetaAttempts,
   retireMetaCredentials,
 } from "./meta-advertising-attempt-store";
-export { previewMetaCampaign } from "./meta-advertising-campaign";
+export {
+  createPausedMetaCampaign,
+  metaCampaignHistory,
+  metaCampaignStatus,
+  previewMetaCampaign,
+  reconcileMetaCampaign,
+} from "./meta-advertising-campaign";
 export {
   disconnectMetaAccount,
   listLinkedMetaAccounts,

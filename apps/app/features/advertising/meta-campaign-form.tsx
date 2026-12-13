@@ -3,6 +3,7 @@
 import {
   type createMetaConsentClient,
   decodeMetaCampaignDraft,
+  type MetaPreview,
   runEffect,
 } from "@delulu/client";
 import { Button } from "@delulu/design-system/components/ui/button";
@@ -10,6 +11,8 @@ import { Input } from "@delulu/design-system/components/ui/input";
 import { Label } from "@delulu/design-system/components/ui/label";
 import { type FormEvent, useState } from "react";
 import type { SavedAccount } from "./linked-accounts";
+
+import { deliveryMessage, MetaCampaignHistory } from "./meta-campaign-history";
 
 type Draft = ReturnType<typeof decodeMetaCampaignDraft>;
 const objectives = {
@@ -40,14 +43,58 @@ export function MetaCampaignForm({
   client: ReturnType<typeof createMetaConsentClient>;
   workspaceId: string;
 }) {
+  const [review, setReview] = useState<MetaPreview>();
+  const [sending, setSending] = useState(false);
+  const [historyVersion, setHistoryVersion] = useState(0);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  async function preview(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy) {
+  function resetReview() {
+    setReview(undefined);
+    setMessage("");
+  }
+  async function createPaused() {
+    if (!review || sending || busy) {
       return;
     }
+    setSending(true);
+    resetReview();
+    try {
+      const result = await runEffect(
+        client.createPausedMetaCampaign({
+          params: { workspaceId },
+          payload: {
+            action: "CREATE_PAUSED",
+            accountId: account.id,
+            grantId: account.grantId,
+            revision: review.revision,
+            draft: review.draft,
+          },
+        })
+      );
+      if (
+        result.accountId !== account.id ||
+        result.grantId !== account.grantId ||
+        result.revision !== review.revision
+      ) {
+        throw new Error("Campaign mismatch");
+      }
+      setMessage(deliveryMessage(result));
+    } catch {
+      setMessage(
+        "Couldn’t confirm creation. Check campaign history and Meta Ads Manager before trying again."
+      );
+    } finally {
+      setSending(false);
+      setHistoryVersion((value) => value + 1);
+    }
+  }
+  async function preview(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || sending) {
+      return;
+    }
+    resetReview();
     const data = new FormData(event.currentTarget);
     let draft: Draft;
     try {
@@ -90,6 +137,7 @@ export function MetaCampaignForm({
         );
         return;
       }
+      setReview(result);
       setMessage(
         "Meta validated “" +
           draft.name +
@@ -108,18 +156,18 @@ export function MetaCampaignForm({
       <Button
         aria-expanded={open}
         className="min-h-11"
-        disabled={busy}
+        disabled={busy || sending}
         onClick={() => {
           setOpen(!open);
-          setMessage("");
+          resetReview();
         }}
         variant="outline"
       >
         {open ? "Close campaign preview" : "Preview campaign"}
       </Button>
       {open && (
-        <form onChange={() => setMessage("")} onSubmit={preview}>
-          <fieldset className="grid gap-3 text-sm" disabled={busy}>
+        <form onChange={resetReview} onSubmit={preview}>
+          <fieldset className="grid gap-3 text-sm" disabled={busy || sending}>
             <legend>
               Validate a paused campaign for {account.name}. This sends the
               draft to Meta for validation only.
@@ -168,8 +216,29 @@ export function MetaCampaignForm({
               {busy ? "Validating…" : "Validate with Meta"}
             </Button>
           </fieldset>
-          <output>{message}</output>
+          <output>{sending ? "Submitting paused campaign…" : message}</output>
+          {review && (
+            <div className="space-y-2 break-words">
+              <p>
+                Create “{review.draft.name}” for {account.name} ({account.id})
+                with a lifetime budget of {review.draft.lifetimeBudgetMinor}{" "}
+                {account.currency} minor units? This will create a paused
+                campaign in Meta. It does not authorize activation.
+              </p>
+              <Button className="min-h-11" onClick={createPaused} type="button">
+                Create paused campaign
+              </Button>
+            </div>
+          )}
         </form>
+      )}
+      {!sending && (
+        <MetaCampaignHistory
+          account={account}
+          client={client}
+          key={historyVersion}
+          workspaceId={workspaceId}
+        />
       )}
     </div>
   );

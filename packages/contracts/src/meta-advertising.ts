@@ -121,6 +121,43 @@ export const MetaCampaignPreview = Schema.Struct({
   bidStrategy: Schema.Literal("LOWEST_COST_WITHOUT_CAP"),
   timeZone: Schema.NonEmptyString,
 });
+export const MetaCampaignKey = Schema.Struct({
+  ...MetaDisconnect.fields,
+  revision: MetaCampaignPreview.fields.revision,
+});
+export const CreatePausedMetaCampaign = Schema.Struct({
+  ...MetaCampaignKey.fields,
+  action: Schema.Literal("CREATE_PAUSED"),
+  draft: MetaCampaignDraft,
+});
+export const MetaCampaignState = Schema.Union([
+  Schema.Struct({
+    ...MetaCampaignKey.fields,
+    phase: Schema.Literals(["previewed", "creating", "uncertain"]),
+  }),
+  Schema.Struct({
+    ...MetaCampaignKey.fields,
+    phase: Schema.Literal("paused"),
+    campaignId: Schema.String.check(Schema.isPattern(/^[1-9][0-9]{0,24}$/)),
+    confirmedAt: Schema.NonEmptyString,
+  }),
+]);
+export const MetaHistoryRequest = Schema.Struct({
+  ...MetaDisconnect.fields,
+  after: Schema.optional(MetaCampaignKey.fields.revision),
+});
+export const MetaCampaignHistory = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      state: MetaCampaignState,
+      name: MetaCampaignDraft.fields.name,
+      currency: MetaCampaignDraft.fields.currency,
+      lifetimeBudgetMinor: MetaCampaignDraft.fields.lifetimeBudgetMinor,
+      requestedAt: Schema.NonEmptyString,
+    })
+  ).check(Schema.isMaxLength(25)),
+  nextCursor: Schema.NullOr(MetaCampaignKey.fields.revision),
+});
 export const MetaCreativeRequest = Schema.Struct({
   ...MetaDisconnect.fields,
   cursor: Schema.optional(cursor),
@@ -194,6 +231,30 @@ export const MetaCompletion = Schema.Struct({
 // The browser forwards the callback once. Codes and proofs never enter API URLs.
 export const MetaAdsGroup = HttpApiGroup.make("metaAds")
   .add(
+    HttpApiEndpoint.post("metaCampaignHistory", "/campaigns/history", {
+      ...common,
+      payload: MetaHistoryRequest,
+      success: MetaCampaignHistory,
+    }),
+    HttpApiEndpoint.post(
+      "createPausedMetaCampaign",
+      "/campaigns/create-paused",
+      {
+        ...common,
+        payload: CreatePausedMetaCampaign,
+        success: MetaCampaignState,
+      }
+    ),
+    HttpApiEndpoint.post("metaCampaignStatus", "/campaigns/status", {
+      ...common,
+      payload: MetaCampaignKey,
+      success: MetaCampaignState,
+    }),
+    HttpApiEndpoint.post("reconcileMetaCampaign", "/campaigns/reconcile", {
+      ...common,
+      payload: MetaCampaignKey,
+      success: MetaCampaignState,
+    }),
     HttpApiEndpoint.post("previewMetaCampaign", "/campaigns/preview", {
       ...common,
       payload: MetaCampaignDraft,

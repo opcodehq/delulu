@@ -41,6 +41,35 @@ const page = Schema.Struct({
   data: Schema.Array(account).check(Schema.isMaxLength(25)),
   paging,
 });
+export function campaignFields(draft: typeof MetaCampaignDraft.Type) {
+  return {
+    name: draft.name,
+    objective: draft.objective,
+    lifetime_budget: draft.lifetimeBudgetMinor,
+    buying_type: "AUCTION",
+    bid_strategy: "LOWEST_COST_WITHOUT_CAP",
+    status: "PAUSED",
+    special_ad_categories: JSON.stringify(draft.categories),
+    ...(draft.categoryCountries.length
+      ? {
+          special_ad_category_country: JSON.stringify(draft.categoryCountries),
+        }
+      : {}),
+  } as const;
+}
+const campaignReadback = Schema.Struct({
+  id: digits,
+  account_id: digits,
+  name: Schema.String,
+  objective: Schema.String,
+  lifetime_budget: Schema.String,
+  buying_type: Schema.String,
+  bid_strategy: Schema.String,
+  status: Schema.String,
+  effective_status: Schema.String,
+  special_ad_categories: Schema.Array(Schema.String),
+  special_ad_category_country: Schema.optional(Schema.Array(Schema.String)),
+});
 const creativePage = Schema.Struct({
   data: Schema.Array(
     Schema.Struct({
@@ -248,48 +277,87 @@ export const metaAccounts = Effect.fnUntraced(function* (
       schema
     );
   };
+  const submit = Effect.fnUntraced(function* (
+    draft: typeof MetaCampaignDraft.Type,
+    validate: boolean
+  ) {
+    if (mode !== "manage" || !Schema.is(MetaAccountId)(draft.accountId)) {
+      return yield* metaError("denied");
+    }
+    return yield* advertisingJson(
+      new URL(graph + "/" + draft.accountId + "/campaigns"),
+      {
+        method: "POST",
+        headers: { authorization: "Bearer " + Redacted.value(token) },
+        body: new URLSearchParams({
+          ...campaignFields(draft),
+          appsecret_proof: proof,
+          ...(validate
+            ? { execution_options: JSON.stringify(["validate_only"]) }
+            : {}),
+        }),
+      },
+      Schema.Record(Schema.String, Schema.Unknown),
+      512 * 1024,
+      "invalid"
+    ).pipe(Effect.mapError(metaError));
+  });
   return {
+    createPausedCampaign: Effect.fnUntraced(function* (
+      draft: typeof MetaCampaignDraft.Type
+    ) {
+      const result = yield* submit(draft, false);
+      if (!Schema.is(digits)(result.id) || Object.keys(result).length !== 1) {
+        return yield* metaError("uncertain");
+      }
+      return result.id;
+    }),
+    confirmPausedCampaign: Effect.fnUntraced(function* (
+      draft: typeof MetaCampaignDraft.Type,
+      id: string
+    ) {
+      if (mode !== "manage" || !Schema.is(digits)(id)) {
+        return yield* metaError("denied");
+      }
+      const current = yield* read(
+        id,
+        {
+          fields:
+            "id,account_id,name,objective,lifetime_budget,buying_type,bid_strategy,status,effective_status,special_ad_categories,special_ad_category_country",
+        },
+        campaignReadback
+      );
+      const expected = campaignFields(draft);
+      const observed = {
+        ...current,
+        special_ad_categories: JSON.stringify(
+          [...current.special_ad_categories].sort()
+        ),
+        special_ad_category_country: JSON.stringify(
+          [...(current.special_ad_category_country ?? [])].sort()
+        ),
+      };
+      if (
+        current.id !== id ||
+        "act_" + current.account_id !== draft.accountId ||
+        current.effective_status !== "PAUSED" ||
+        (!draft.categoryCountries.length &&
+          current.special_ad_category_country?.length) ||
+        !Object.entries(expected).every(
+          ([key, value]) => observed[key as keyof typeof observed] === value
+        )
+      ) {
+        return yield* metaError("uncertain");
+      }
+    }),
     validateCampaign: Effect.fnUntraced(function* (
       draft: typeof MetaCampaignDraft.Type
     ) {
-      if (mode !== "manage" || !Schema.is(MetaAccountId)(draft.accountId)) {
-        return yield* metaError("denied");
-      }
-      const fields = {
-        name: draft.name,
-        objective: draft.objective,
-        lifetime_budget: draft.lifetimeBudgetMinor,
-        buying_type: "AUCTION",
-        bid_strategy: "LOWEST_COST_WITHOUT_CAP",
-        status: "PAUSED",
-        special_ad_categories: JSON.stringify(draft.categories),
-        ...(draft.categoryCountries.length
-          ? {
-              special_ad_category_country: JSON.stringify(
-                draft.categoryCountries
-              ),
-            }
-          : {}),
-      } as const;
-      const result = yield* advertisingJson(
-        new URL(graph + "/" + draft.accountId + "/campaigns"),
-        {
-          method: "POST",
-          headers: { authorization: "Bearer " + Redacted.value(token) },
-          body: new URLSearchParams({
-            ...fields,
-            appsecret_proof: proof,
-            execution_options: JSON.stringify(["validate_only"]),
-          }),
-        },
-        Schema.Record(Schema.String, Schema.Unknown),
-        512 * 1024,
-        "invalid"
-      ).pipe(Effect.mapError(metaError));
+      const result = yield* submit(draft, true);
       if (result.success !== true || Object.keys(result).length !== 1) {
         return yield* metaError("invalid");
       }
-      return fields;
+      return campaignFields(draft);
     }),
     list: Effect.fnUntraced(function* (after?: string) {
       const result = yield* read(

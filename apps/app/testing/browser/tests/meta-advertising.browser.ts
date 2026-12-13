@@ -487,6 +487,66 @@ test("management validates only the current draft for the selected account", asy
     categories: ["HOUSING"],
     categoryCountries: ["CA", "US"],
   });
+  const create = page.getByRole("button", { name: "Create paused campaign" });
+  await expect(create).toBeVisible();
   await page.getByLabel("Campaign name").fill("New draft");
   await expect(page.getByText("No campaign was created")).toHaveCount(0);
+
+  await expect(create).toHaveCount(0);
+  const key = { accountId: account.id, grantId, revision: "a".repeat(64) };
+  const submissions: unknown[] = [];
+  await page.route(
+    fixtureOrigin + apiPath + "campaigns/create-paused",
+    (route) => {
+      submissions.push(route.request().postDataJSON());
+      return route.fulfill({ status: 503, json: {} });
+    }
+  );
+  await page.route(fixtureOrigin + apiPath + "campaigns/history", (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      accountId: account.id,
+      grantId,
+    });
+    return route.fulfill({
+      json: {
+        items: [
+          {
+            state: { ...key, phase: "uncertain" },
+            name: "New draft",
+            currency: "USD",
+            lifetimeBudgetMinor: "9007199254740993",
+            requestedAt: "2026-12-13T04:30:00Z",
+          },
+        ],
+        nextCursor: null,
+      },
+    });
+  });
+  await page.route(fixtureOrigin + apiPath + "campaigns/reconcile", (route) => {
+    expect(route.request().postDataJSON()).toEqual(key);
+    return route.fulfill({
+      json: {
+        ...key,
+        phase: "paused",
+        campaignId: "888",
+        confirmedAt: "2026-12-13T04:30:30Z",
+      },
+    });
+  });
+  await validate.click();
+  await create.click();
+  await expect(page.getByText("Couldn’t confirm creation")).toBeVisible();
+  await expect(create).toHaveCount(0);
+  expect(submissions).toEqual([
+    { ...key, action: "CREATE_PAUSED", draft: requests[2] },
+  ]);
+  await page.reload();
+  await page.getByRole("button", { name: "Review saved accounts" }).click();
+  await page.getByRole("button", { name: "Campaign history" }).click();
+  await expect(page.getByText("Creation is unconfirmed")).toBeVisible();
+  await page.getByRole("button", { name: "Check creation status" }).click();
+  await expect(
+    page.getByText("Campaign 888 was confirmed paused")
+  ).toBeVisible();
+  expect(submissions).toHaveLength(1);
 });
