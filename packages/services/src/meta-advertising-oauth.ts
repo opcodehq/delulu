@@ -380,6 +380,7 @@ export {
 } from "./meta-advertising-grants";
 export {
   metaAdCreatives,
+  metaAdInventory,
   metaAdSets,
   metaAdsReport,
 } from "./meta-advertising-reports";

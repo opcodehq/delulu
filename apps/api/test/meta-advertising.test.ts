@@ -240,6 +240,55 @@ it("resumes interrupted inspection and recovers an exact completed receipt witho
     ],
     nextCursor: null,
   });
+  expect((await call("ads", remove, "stranger")).status).toBe(403);
+  expect((await call("ads", query)).status).toBe(400);
+  send.mockResolvedValueOnce(Response.json(account)).mockResolvedValueOnce(
+    Response.json({
+      data: [
+        {
+          id: "88",
+          account_id: "42",
+          campaign_id: "22",
+          adset_id: "44",
+          name: "Opening day",
+          status: "ACTIVE",
+          effective_status: "ADSET_PAUSED",
+          creative: {
+            id: "33",
+            account_id: "42",
+            name: "Launch",
+            status: "ACTIVE",
+            object_type: "VIDEO",
+            body: "private",
+          },
+          access_token: "secret",
+        },
+      ],
+    })
+  );
+  const ads = await call("ads", remove);
+  expect(ads.headers.get("cache-control")).toBe("no-store");
+  expect(await ads.json()).toEqual({
+    accountId: "act_42",
+    fetchedAt: expect.any(String),
+    nextCursor: null,
+    ads: [
+      {
+        id: "88",
+        name: "Opening day",
+        campaignId: "22",
+        adSetId: "44",
+        status: "ACTIVE",
+        effectiveStatus: "ADSET_PAUSED",
+        creative: {
+          id: "33",
+          name: "Launch",
+          status: "ACTIVE",
+          objectType: "VIDEO",
+        },
+      },
+    ],
+  });
   expect((await call("ad-sets", remove, "stranger")).status).toBe(403);
   expect((await call("ad-sets", query)).status).toBe(400);
   send.mockResolvedValueOnce(Response.json(account)).mockResolvedValueOnce(
@@ -330,7 +379,8 @@ it("resumes interrupted inspection and recovers an exact completed receipt witho
   });
   expect((await call("report", query)).status).toBe(403);
   expect((await call("ad-sets", remove)).status).toBe(403);
-  expect(send).toHaveBeenCalledTimes(12);
+  expect((await call("ads", remove)).status).toBe(403);
+  expect(send).toHaveBeenCalledTimes(14);
 });
 it("keeps uncertain issuance terminal after the claim window closes", async () => {
   const { attempt, state } = await start();

@@ -209,11 +209,14 @@ export const MetaInventoryRequest = Schema.Struct({
   ...MetaDisconnect.fields,
   cursor: Schema.optional(cursor),
 });
-export const MetaAdSetPage = Schema.Struct({
+const inventoryPage = {
   accountId: MetaAccountId,
-  currency: MetaCampaignDraft.fields.currency,
   fetchedAt: Schema.NonEmptyString,
   nextCursor: Schema.NullOr(cursor),
+};
+export const MetaAdSetPage = Schema.Struct({
+  ...inventoryPage,
+  currency: MetaCampaignDraft.fields.currency,
   adSets: Schema.Array(
     Schema.Struct({
       id: Schema.NonEmptyString,
@@ -230,18 +233,29 @@ export const MetaAdSetPage = Schema.Struct({
     })
   ).check(Schema.isMaxLength(25)),
 });
+const creative = Schema.Struct({
+  id: Schema.NonEmptyString,
+  name: Schema.NullOr(Schema.String),
+  status: Schema.NullOr(Schema.String),
+  objectType: Schema.NullOr(Schema.String),
+});
 export const MetaCreativePage = Schema.Struct({
-  accountId: MetaAccountId,
-  fetchedAt: Schema.NonEmptyString,
-  creatives: Schema.Array(
+  ...inventoryPage,
+  creatives: Schema.Array(creative).check(Schema.isMaxLength(25)),
+});
+export const MetaAdPage = Schema.Struct({
+  ...inventoryPage,
+  ads: Schema.Array(
     Schema.Struct({
       id: Schema.NonEmptyString,
+      campaignId: Schema.NonEmptyString,
+      adSetId: Schema.NonEmptyString,
       name: Schema.NullOr(Schema.String),
-      status: Schema.NullOr(Schema.String),
-      objectType: Schema.NullOr(Schema.String),
+      status: Schema.NonEmptyString,
+      effectiveStatus: Schema.NonEmptyString,
+      creative: Schema.NullOr(creative),
     })
   ).check(Schema.isMaxLength(25)),
-  nextCursor: Schema.NullOr(cursor),
 });
 const reportRange = {
   level: Schema.Literals(["account", "campaign", "adset", "ad"]),
@@ -347,6 +361,11 @@ export const MetaAdsGroup = HttpApiGroup.make("metaAds")
       ...common,
       payload: MetaCampaignDraft,
       success: MetaCampaignPreview,
+    }),
+    HttpApiEndpoint.post("ads", "/ads", {
+      ...common,
+      payload: MetaInventoryRequest,
+      success: MetaAdPage,
     }),
     HttpApiEndpoint.post("adSets", "/ad-sets", {
       ...common,

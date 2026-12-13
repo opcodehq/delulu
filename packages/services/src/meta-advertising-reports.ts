@@ -5,7 +5,7 @@ import {
 } from "@delulu/contracts/meta-advertising";
 import { Effect, Schema } from "effect";
 import { digest } from "./advertising-session";
-import { metaError, nextMetaPage } from "./meta-advertising";
+import { type MetaCreative, metaError, nextMetaPage } from "./meta-advertising";
 import {
   type MetaSession,
   readMetaCursor,
@@ -13,13 +13,14 @@ import {
 } from "./meta-advertising-attempt-store";
 import { openMetaGrant } from "./meta-advertising-grants";
 
+type InventoryKind = "ads" | "adsets" | "creatives";
 type Query = typeof MetaReportRequest.Type | typeof MetaInventoryRequest.Type;
 type Row = (typeof MetaReportPage.Type)["rows"][number];
 
 const openReport = Effect.fnUntraced(function* (
   input: MetaSession,
   query: Query,
-  inventory?: "adsets" | "creatives"
+  inventory?: InventoryKind
 ) {
   const { accountId, grantId } = query;
   const { grant, reader, verify, recheck } = yield* openMetaGrant(
@@ -48,7 +49,7 @@ const openReport = Effect.fnUntraced(function* (
 const inventory = Effect.fnUntraced(function* (
   input: MetaSession,
   query: typeof MetaInventoryRequest.Type,
-  kind: "creatives" | "adsets"
+  kind: InventoryKind
 ) {
   if ("level" in query || !Schema.is(MetaInventoryRequest)(query)) {
     return yield* metaError("invalid");
@@ -59,9 +60,11 @@ const inventory = Effect.fnUntraced(function* (
     kind
   );
   const result =
-    kind === "creatives"
-      ? { kind, ...(yield* reader.creatives(query.accountId, after)) }
-      : { kind, ...(yield* reader.adSets(query.accountId, after)) };
+    kind === "ads"
+      ? { kind, ...(yield* reader.ads(query.accountId, after)) }
+      : kind === "creatives"
+        ? { kind, ...(yield* reader.creatives(query.accountId, after)) }
+        : { kind, ...(yield* reader.adSets(query.accountId, after)) };
   const next = yield* nextMetaPage(result.paging, after);
   const seen = new Set<string>();
   for (const item of result.data) {
@@ -83,6 +86,42 @@ const inventory = Effect.fnUntraced(function* (
   };
 });
 
+function creativeSummary(item: MetaCreative) {
+  return {
+    id: item.id,
+    name: item.name ?? null,
+    status: item.status ?? null,
+    objectType: item.object_type ?? null,
+  };
+}
+
+export const metaAdInventory = Effect.fn("MetaAds.ads")(function* (
+  input: MetaSession,
+  query: typeof MetaInventoryRequest.Type
+) {
+  const { result, page } = yield* inventory(input, query, "ads");
+  if (
+    result.kind !== "ads" ||
+    result.data.some(
+      (item) => item.creative && item.creative.account_id !== item.account_id
+    )
+  ) {
+    return yield* metaError("invalid");
+  }
+  return {
+    ...page,
+    ads: result.data.map((item) => ({
+      id: item.id,
+      name: item.name ?? null,
+      campaignId: item.campaign_id,
+      adSetId: item.adset_id,
+      status: item.status,
+      effectiveStatus: item.effective_status,
+      creative: item.creative ? creativeSummary(item.creative) : null,
+    })),
+  };
+});
+
 export const metaAdCreatives = Effect.fn("MetaAds.creatives")(function* (
   input: MetaSession,
   query: typeof MetaInventoryRequest.Type
@@ -93,12 +132,7 @@ export const metaAdCreatives = Effect.fn("MetaAds.creatives")(function* (
   }
   return {
     ...page,
-    creatives: result.data.map((item) => ({
-      id: item.id,
-      name: item.name ?? null,
-      status: item.status ?? null,
-      objectType: item.object_type ?? null,
-    })),
+    creatives: result.data.map(creativeSummary),
   };
 });
 

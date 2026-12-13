@@ -307,11 +307,50 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
     since: "2026-02-01",
     until: "2026-02-28",
   };
+  let wrongAccount = true;
   const requests: unknown[] = [];
   await page.route(fixtureOrigin + apiPath + "*", async (route) => {
     const request = route.request();
     if (request.url().endsWith("/linked")) {
       return route.fulfill({ json: { accounts: [saved], nextCursor: null } });
+    }
+    if (request.url().endsWith("/ads")) {
+      const payload = request.postDataJSON();
+      expect(payload).toEqual({
+        accountId: account.id,
+        grantId,
+        ...(payload.cursor ? { cursor: "ads-2" } : {}),
+      });
+      const accountId = wrongAccount ? "act_999999" : account.id;
+      wrongAccount = false;
+      const ad = {
+        id: "88",
+        campaignId: "22",
+        adSetId: "44",
+        name: "Launch trailer",
+        status: "ACTIVE",
+        effectiveStatus: "ADSET_PAUSED",
+      };
+      return route.fulfill({
+        json: {
+          accountId,
+          fetchedAt: "2026-03-01T00:00:00Z",
+          ads: payload.cursor
+            ? [{ ...ad, id: "89", name: null, creative: null }]
+            : [
+                {
+                  ...ad,
+                  creative: {
+                    id: "99",
+                    name: "Studio opening",
+                    status: "ACTIVE",
+                    objectType: "VIDEO",
+                  },
+                },
+              ],
+          nextCursor: payload.cursor ? null : "ads-2",
+        },
+      });
     }
     if (request.url().endsWith("/ad-sets")) {
       const payload = request.postDataJSON();
@@ -450,6 +489,28 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
   await report.getByRole("button", { name: "Next results" }).click();
   await expect(report.getByText("Meta returned no ad sets.")).toBeVisible();
   await expect(report.getByText("Opening week · 44")).toHaveCount(0);
+  await report.getByRole("combobox", { name: "Report level" }).click();
+  await page.getByRole("option", { name: "Ad settings", exact: true }).click();
+  await expect(report.getByLabel("Start date")).toHaveCount(0);
+  const loadAds = report.getByRole("button", { name: "Load ads", exact: true });
+  await loadAds.click();
+  await expect(report.getByRole("alert")).toBeVisible();
+  await expect(report.getByText("Launch trailer · 88")).toHaveCount(0);
+  await loadAds.click();
+  await expect(report.getByRole("alert")).toHaveCount(0);
+  for (const value of [
+    "Launch trailer · 88",
+    "Campaign 22 · Ad set 44",
+    "ADSET_PAUSED",
+    "Studio opening · 99",
+    "VIDEO · ACTIVE",
+  ]) {
+    await expect(report.getByText(value, { exact: true })).toBeVisible();
+  }
+  await report.getByRole("button", { name: "Next results" }).click();
+  await expect(report.getByText("Ad · 89")).toBeVisible();
+  await expect(report.getByText("Creative unavailable")).toBeVisible();
+  await expect(report.getByText("Studio opening · 99")).toHaveCount(0);
   await expect(report.getByText("Spend", { exact: true })).toHaveCount(0);
 });
 
