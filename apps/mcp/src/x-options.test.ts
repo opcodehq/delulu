@@ -600,6 +600,7 @@ it("edits the current YouTube draft without flattening custom content or resetti
     privacy: "PRIVATE",
     madeForKids: true,
     containsSyntheticMedia: true,
+    hasPaidProductPlacement: true,
     category: { regionCode: "US", id: "27" },
   };
   const groups = [
@@ -663,12 +664,21 @@ it("edits the current YouTube draft without flattening custom content or resetti
               privacy: "PRIVATE",
               madeForKids: true,
               containsSyntheticMedia: true,
+              hasPaidProductPlacement: true,
             },
           },
         },
       ],
     });
     expect(JSON.stringify(payload)).not.toContain("category");
+    const cleared = await mcp.callTool({
+      name: "update_post",
+      arguments: { ...args, youtube: { hasPaidProductPlacement: null } },
+    });
+    expect(cleared.isError).toBeFalsy();
+    expect(JSON.stringify(update.mock.calls[1])).not.toContain(
+      "hasPaidProductPlacement"
+    );
     const invalid = await mcp.callTool({
       name: "update_post",
       arguments: {
@@ -677,7 +687,7 @@ it("edits the current YouTube draft without flattening custom content or resetti
       },
     });
     expect(invalid.isError).toBe(true);
-    expect(update).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledTimes(2);
   } finally {
     await mcp.close();
   }
@@ -698,6 +708,7 @@ it("creates YouTube metadata and validates visibility before a mixed-target writ
     privacy: "PRIVATE",
     madeForKids: false,
     containsSyntheticMedia: true,
+    hasPaidProductPlacement: true,
     category: { regionCode: "US", id: "27" },
   };
   const args = {

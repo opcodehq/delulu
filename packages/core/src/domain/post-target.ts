@@ -195,6 +195,7 @@ export const PlatformSettings = Schema.Union([
       madeForKids: Schema.Boolean,
       ageRestriction: Schema.optional(Schema.Boolean),
       containsSyntheticMedia: Schema.optional(Schema.Boolean),
+      hasPaidProductPlacement: Schema.optional(Schema.Boolean),
       category: Schema.optional(
         Schema.Struct({
           id: Schema.String.check(Schema.isPattern(youtubeCategoryIdPattern)),

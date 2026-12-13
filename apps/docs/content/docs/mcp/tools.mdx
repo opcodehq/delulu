@@ -136,6 +136,11 @@ to `create_post`, `submit_post_for_review` or `update_post`. The poll belongs
 to the first post. Use `"x": {"poll": null}` to remove it while keeping the
 reply audience. See [X polls](/guides/publishing/#run-an-x-poll).
 
+For YouTube, pass `"youtube": {"hasPaidProductPlacement":true}` on
+`create_post`, `submit_post_for_review` or `update_post`. On edit, omitting
+the field keeps the existing declaration. Use `false` to declare no placement
+or `null` to clear the declaration.
+
 For Threads accounts, `create_post`, `submit_post_for_review` and `update_post`
 accept a `threads` object. For example, include
 `"threads": {"replyControl":"followers","topicTag":"Trees","previewLink":"https://example.com/trees"}`.

@@ -2425,6 +2425,7 @@ it("recovers a lost YouTube upload response with one channel, category and video
       privacy: "PRIVATE",
       madeForKids: true,
       containsSyntheticMedia: true,
+      hasPaidProductPlacement: true,
     },
   };
   await Effect.runPromise(
@@ -2493,6 +2494,7 @@ it("recovers a lost YouTube upload response with one channel, category and video
       "US"
     );
     expect(JSON.parse(String(calls[4]?.[1]?.body))).toMatchObject({
+      paidProductPlacementDetails: { hasPaidProductPlacement: true },
       snippet: { categoryId: "27", description: "YouTube description" },
       status: {
         privacyStatus: "private",

@@ -358,6 +358,7 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
       madeForKids: z.boolean(),
       ageRestriction: z.boolean().optional(),
       containsSyntheticMedia: z.boolean().optional(),
+      hasPaidProductPlacement: z.boolean().optional(),
       category: z
         .object({
           id: z.string().regex(youtubeCategoryIdPattern),
@@ -464,6 +465,7 @@ export interface YouTubeSettings {
   madeForKids: boolean;
   ageRestriction?: boolean;
   containsSyntheticMedia?: boolean;
+  hasPaidProductPlacement?: boolean;
   category?: { id: string; regionCode: string };
 }
 

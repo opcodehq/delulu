@@ -33,6 +33,13 @@ const youtube = z
     privacy: z.enum(["PUBLIC", "PRIVATE", "UNLISTED"]).optional(),
     madeForKids: z.boolean().optional(),
     containsSyntheticMedia: z.boolean().optional(),
+    hasPaidProductPlacement: z
+      .boolean()
+      .nullable()
+      .optional()
+      .describe(
+        "True or false declares paid placement. Null clears the draft declaration."
+      ),
     category: z
       .object({ id: z.string(), regionCode: z.string() })
       .strict()

@@ -13582,6 +13582,16 @@
                                                     }
                                                   ]
                                                 },
+                                                "hasPaidProductPlacement": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "boolean"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
                                                 "category": {
                                                   "anyOf": [
                                                     {
@@ -14572,6 +14582,16 @@
                                               ]
                                             },
                                             "containsSyntheticMedia": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "boolean"
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            },
+                                            "hasPaidProductPlacement": {
                                               "anyOf": [
                                                 {
                                                   "type": "boolean"
@@ -15870,6 +15890,16 @@
                                               }
                                             ]
                                           },
+                                          "hasPaidProductPlacement": {
+                                            "anyOf": [
+                                              {
+                                                "type": "boolean"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
                                           "category": {
                                             "anyOf": [
                                               {
@@ -16860,6 +16890,16 @@
                                         ]
                                       },
                                       "containsSyntheticMedia": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "hasPaidProductPlacement": {
                                         "anyOf": [
                                           {
                                             "type": "boolean"
@@ -18045,6 +18085,16 @@
                                         }
                                       ]
                                     },
+                                    "hasPaidProductPlacement": {
+                                      "anyOf": [
+                                        {
+                                          "type": "boolean"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
                                     "category": {
                                       "anyOf": [
                                         {
@@ -19167,6 +19217,16 @@
                                               }
                                             ]
                                           },
+                                          "hasPaidProductPlacement": {
+                                            "anyOf": [
+                                              {
+                                                "type": "boolean"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
                                           "category": {
                                             "anyOf": [
                                               {
@@ -20157,6 +20217,16 @@
                                         ]
                                       },
                                       "containsSyntheticMedia": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "hasPaidProductPlacement": {
                                         "anyOf": [
                                           {
                                             "type": "boolean"
@@ -21430,6 +21500,16 @@
                                                         }
                                                       ]
                                                     },
+                                                    "hasPaidProductPlacement": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "boolean"
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
+                                                    },
                                                     "category": {
                                                       "anyOf": [
                                                         {
@@ -22420,6 +22500,16 @@
                                                   ]
                                                 },
                                                 "containsSyntheticMedia": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "boolean"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "hasPaidProductPlacement": {
                                                   "anyOf": [
                                                     {
                                                       "type": "boolean"
@@ -23666,6 +23756,16 @@
                                           }
                                         ]
                                       },
+                                      "hasPaidProductPlacement": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
                                       "category": {
                                         "anyOf": [
                                           {
@@ -24789,6 +24889,16 @@
                                               }
                                             ]
                                           },
+                                          "hasPaidProductPlacement": {
+                                            "anyOf": [
+                                              {
+                                                "type": "boolean"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
                                           "category": {
                                             "anyOf": [
                                               {
@@ -25779,6 +25889,16 @@
                                         ]
                                       },
                                       "containsSyntheticMedia": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "hasPaidProductPlacement": {
                                         "anyOf": [
                                           {
                                             "type": "boolean"
@@ -27030,6 +27150,16 @@
                                               }
                                             ]
                                           },
+                                          "hasPaidProductPlacement": {
+                                            "anyOf": [
+                                              {
+                                                "type": "boolean"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
                                           "category": {
                                             "anyOf": [
                                               {
@@ -28020,6 +28150,16 @@
                                         ]
                                       },
                                       "containsSyntheticMedia": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "hasPaidProductPlacement": {
                                         "anyOf": [
                                           {
                                             "type": "boolean"
@@ -29205,6 +29345,16 @@
                                         }
                                       ]
                                     },
+                                    "hasPaidProductPlacement": {
+                                      "anyOf": [
+                                        {
+                                          "type": "boolean"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
                                     "category": {
                                       "anyOf": [
                                         {
@@ -30267,6 +30417,16 @@
                                       }
                                     ]
                                   },
+                                  "hasPaidProductPlacement": {
+                                    "anyOf": [
+                                      {
+                                        "type": "boolean"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
                                   "category": {
                                     "anyOf": [
                                       {
@@ -31299,6 +31459,16 @@
                                     }
                                   ]
                                 },
+                                "hasPaidProductPlacement": {
+                                  "anyOf": [
+                                    {
+                                      "type": "boolean"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
                                 "category": {
                                   "anyOf": [
                                     {
@@ -32277,6 +32447,16 @@
                                   }
                                 ]
                               },
+                              "hasPaidProductPlacement": {
+                                "anyOf": [
+                                  {
+                                    "type": "boolean"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
                               "category": {
                                 "anyOf": [
                                   {
@@ -33158,6 +33338,16 @@
                                   ]
                                 },
                                 "containsSyntheticMedia": {
+                                  "anyOf": [
+                                    {
+                                      "type": "boolean"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "hasPaidProductPlacement": {
                                   "anyOf": [
                                     {
                                       "type": "boolean"

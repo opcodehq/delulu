@@ -575,6 +575,7 @@ PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10Values = TypedDi
     'madeForKids': bool,
     'ageRestriction': NotRequired[bool | None],
     'containsSyntheticMedia': NotRequired[bool | None],
+    'hasPaidProductPlacement': NotRequired[bool | None],
     'category': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10ValuesCategoryOption0 | None],
 })
 

@@ -78,6 +78,7 @@ export interface YouTubePostOptions {
   readonly privacy?: "PUBLIC" | "PRIVATE" | "UNLISTED";
   readonly madeForKids?: boolean;
   readonly containsSyntheticMedia?: boolean;
+  readonly hasPaidProductPlacement?: boolean | null;
   /** Null explicitly restores YouTube's default. */
   readonly category?: {
     readonly id: string;
@@ -123,7 +124,15 @@ export function applyYouTubeOptions(
     const visibility = youtubeVisibility(
       options?.privacy ?? privacy ?? saved?.privacy
     );
-    const { category: previous, ...rest } = saved ?? {};
+    const {
+      category: previous,
+      hasPaidProductPlacement: previousPlacement,
+      ...rest
+    } = saved ?? {};
+    const placement =
+      options?.hasPaidProductPlacement === undefined
+        ? previousPlacement
+        : options.hasPaidProductPlacement;
     const next = category === undefined ? previous : category;
     const values = {
       ...rest,
@@ -132,6 +141,7 @@ export function applyYouTubeOptions(
       ...(options?.containsSyntheticMedia === undefined
         ? {}
         : { containsSyntheticMedia: options.containsSyntheticMedia }),
+      ...(placement == null ? {} : { hasPaidProductPlacement: placement }),
       ...(next ? { category: next } : {}),
     } as const;
     return { ...connection, settings: { platform: "YOUTUBE", values } };

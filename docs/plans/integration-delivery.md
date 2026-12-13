@@ -683,3 +683,9 @@ Threads targets support reply audience, topic and custom preview in the CLI and 
 The composer, API, SDKs, CLI and MCP support polls and verified or subscriber reply restrictions. The first post carries the poll. Recovery resumes the thread without posting that poll again. Validation rejects incompatible first-post attachments, quotes and articles.
 
 Local evidence in `.context/xpoll-*` includes 1,572 package tests passing with one skipped, 494 disposable database tests, 14 browser checks, 39 JavaScript SDK tests, 16 Python SDK tests and production builds of the app and docs. The worker fixture now guards HTTP before the X SDK binds fetch. Two earlier synthetic requests with a dummy token may have reached X. No successful live publication was observed. The guarded suite verified the serialized requests locally. Provider access and live rendering remain unverified.
+
+### YouTube paid placement · 2026-12-14
+
+Creators can declare paid product placement separately from synthetic content and audience settings. The composer, CLI, MCP, API and SDKs preserve the difference between no declaration, yes and no. The publisher includes the [YouTube insert part](https://developers.google.com/youtube/data/reference/rest/v3/videos/insert) only when the creator supplied a declaration. Local tests cover the upload request, a restart within the same session and edits to a selected revision.
+
+The mobile check caught the settings sheet intercepting option taps. Shared select menus now open above the sheet. Evidence under `.context/yt-paid-*` includes 34 desktop and mobile browser checks, 494 disposable database tests, 1,577 passing package tests with one skipped, 55 SDK checks and links across 45 built pages. Live channel behavior remains unverified.

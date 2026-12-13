@@ -111,9 +111,14 @@ async function uploadVideo(
       ? state.youtubeUploadUrl
       : undefined;
   if (!session) {
+    const paid = settings?.hasPaidProductPlacement;
+    const parts =
+      paid === undefined
+        ? "snippet,status"
+        : "snippet,status,paidProductPlacementDetails";
     const response = await check(
       await timedFetch(
-        "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
+        `https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=${parts}`,
         {
           method: "POST",
           headers: {
@@ -123,6 +128,10 @@ async function uploadVideo(
             "x-upload-content-type": source.mimeType,
           },
           body: JSON.stringify({
+            paidProductPlacementDetails:
+              paid === undefined
+                ? undefined
+                : { hasPaidProductPlacement: paid },
             snippet: {
               title:
                 content.title?.trim() ||

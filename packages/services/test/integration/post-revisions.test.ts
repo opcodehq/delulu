@@ -1193,6 +1193,7 @@ it("keeps the YouTube category and disclosures on the scheduled revision when th
         privacy: "PRIVATE",
         madeForKids: false,
         containsSyntheticMedia: true,
+        hasPaidProductPlacement: true,
       } as const;
       const settings = {
         platform: "YOUTUBE",
