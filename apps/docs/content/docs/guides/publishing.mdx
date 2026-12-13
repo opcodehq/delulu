@@ -13,6 +13,29 @@ delulu post "Draft caption" --to linkedin:connection_abc123
 
 `--draft` is equivalent and can be useful in scripts for readability.
 
+## Control LinkedIn resharing
+
+To limit a member post to connections and prevent reposts, run
+
+```bash
+delulu post "Member update" --to linkedin:connection_abc123 --privacy CONNECTIONS --linkedin-resharing disable
+```
+
+In the composer, open the LinkedIn account settings and turn on **Disable resharing**.
+Each LinkedIn target has its own choice. For the API and both SDKs, supply
+these target settings for a member post.
+
+```json
+{
+  "platform": "LINKEDIN",
+  "values": { "visibility": "CONNECTIONS", "disableResharing": true }
+}
+```
+
+Use `PUBLIC` for Pages. On new posts the flag defaults to false.
+[LinkedIn](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/post-api-schema?view=li-lms-2026-07)
+can still restrict resharing based on the audience or content.
+
 ## Schedule a post
 
 ```bash

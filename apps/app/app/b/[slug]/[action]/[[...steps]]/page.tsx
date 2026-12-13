@@ -2,6 +2,8 @@ import { auth } from "@delulu/auth/server";
 import { notFound, redirect } from "next/navigation";
 import { BrandAuth } from "@/features/agency/brand-auth";
 import { loadPublicBrand } from "@/features/agency/public-brand";
+import { ReviewAuth } from "@/features/sharing/review-auth";
+import { reviewRoot, reviewStep } from "@/features/sharing/review-session";
 import { registrationEnabled } from "@/shell/registration";
 
 export const dynamic = "force-dynamic";
@@ -12,7 +14,21 @@ export default async function BrandAuthPage({
 }: {
   readonly params: Promise<{ slug: string; action: string; steps?: string[] }>;
 }) {
-  const { slug, action } = await params;
+  const { slug, action, steps } = await params;
+  if (action === "review") {
+    const review = reviewStep(steps);
+    if (!review) {
+      notFound();
+    }
+    const brand = await loadPublicBrand(slug);
+    if (!brand) {
+      notFound();
+    }
+    if (review.action === "sign-up" && !(await registrationEnabled())) {
+      redirect(reviewRoot(brand, review.id) + "/sign-in?registration=disabled");
+    }
+    return <ReviewAuth brand={brand} key={review.id} {...review} />;
+  }
   if (action !== "sign-in" && action !== "sign-up") {
     notFound();
   }

@@ -38,7 +38,7 @@ class OperationTests(unittest.TestCase):
                     self.assertNotIn("{", path.format(**kwargs["params"]))
                     self.assertIn(verb, {"GET", "POST", "DELETE", "PATCH", "PUT"})
                     self.assertEqual(kwargs["authenticated"], operation not in {
-                        "publicShares.comment", "publicShares.view", "publicBrands.get"
+                        "publicShares.brand", "publicShares.comment", "publicShares.view", "publicBrands.get"
                     })
                     self.assertEqual(set(args), set(kwargs["params"].values()) |
                                      set(kwargs["query"].values()) | ({"body"} if "body" in kwargs else set()))

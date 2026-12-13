@@ -307,11 +307,114 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
     since: "2026-02-01",
     until: "2026-02-28",
   };
+  let wrongAccount = true;
   const requests: unknown[] = [];
   await page.route(fixtureOrigin + apiPath + "*", async (route) => {
     const request = route.request();
     if (request.url().endsWith("/linked")) {
       return route.fulfill({ json: { accounts: [saved], nextCursor: null } });
+    }
+    if (request.url().endsWith("/ads")) {
+      const payload = request.postDataJSON();
+      expect(payload).toEqual({
+        accountId: account.id,
+        grantId,
+        ...(payload.cursor ? { cursor: "ads-2" } : {}),
+      });
+      const accountId = wrongAccount ? "act_999999" : account.id;
+      wrongAccount = false;
+      const ad = {
+        id: "88",
+        campaignId: "22",
+        adSetId: "44",
+        name: "Launch trailer",
+        status: "ACTIVE",
+        effectiveStatus: "ADSET_PAUSED",
+      };
+      return route.fulfill({
+        json: {
+          accountId,
+          fetchedAt: "2026-03-01T00:00:00Z",
+          ads: payload.cursor
+            ? [{ ...ad, id: "89", name: null, creative: null }]
+            : [
+                {
+                  ...ad,
+                  creative: {
+                    id: "99",
+                    name: "Studio opening",
+                    status: "ACTIVE",
+                    objectType: "VIDEO",
+                  },
+                },
+              ],
+          nextCursor: payload.cursor ? null : "ads-2",
+        },
+      });
+    }
+    if (request.url().endsWith("/campaigns")) {
+      const payload = request.postDataJSON();
+      expect(payload).toEqual({
+        accountId: account.id,
+        grantId,
+        ...(payload.cursor ? { cursor: "campaigns-2" } : {}),
+      });
+      return route.fulfill({
+        json: {
+          accountId: account.id,
+          currency: "USD",
+          fetchedAt: "2026-03-01T00:00:00Z",
+          nextCursor: payload.cursor ? null : "campaigns-2",
+          campaigns: payload.cursor
+            ? []
+            : [
+                {
+                  id: "22",
+                  name: "Summer sale",
+                  objective: "OUTCOME_SALES",
+                  status: "ACTIVE",
+                  effectiveStatus: "WITH_ISSUES",
+                  dailyBudgetMinor: "0",
+                  lifetimeBudgetMinor: null,
+                  buyingType: "AUCTION",
+                  bidStrategy: "LOWEST_COST_WITHOUT_CAP",
+                },
+              ],
+        },
+      });
+    }
+    if (request.url().endsWith("/ad-sets")) {
+      const payload = request.postDataJSON();
+      expect(payload).toEqual({
+        accountId: account.id,
+        grantId,
+        ...(payload.cursor ? { cursor: "sets-page-2" } : {}),
+      });
+      return route.fulfill({
+        json: {
+          accountId: account.id,
+          currency: "USD",
+          fetchedAt: "2026-03-01T00:00:00Z",
+          nextCursor: payload.cursor ? null : "sets-page-2",
+          adSets: payload.cursor
+            ? []
+            : [
+                {
+                  id: "44",
+                  campaignId: "22",
+                  name: "Opening week",
+                  status: "ACTIVE",
+                  effectiveStatus: "CAMPAIGN_PAUSED",
+                  dailyBudgetMinor: "0",
+                  lifetimeBudgetMinor: "12345678901234567890",
+                  billingEvent: "IMPRESSIONS",
+                  optimizationGoal: "REACH",
+                  countries: ["US", "CA"],
+                  publisherPlatforms: null,
+                },
+              ],
+        },
+      });
     }
     if (request.url().endsWith("/creatives")) {
       expect(request.postDataJSON()).toEqual({
@@ -343,7 +446,7 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
         currency: "USD",
         timeZone: saved.timeZone,
         level: "campaign",
-        since: query.since,
+        since: requests.length === 1 ? "2026-01-31" : query.since,
         until: query.until,
         fetchedAt: "2026-03-01T00:00:00Z",
         rows: payload.cursor
@@ -382,7 +485,10 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
   await expect(run).toBeDisabled();
   await report.getByLabel("Start date").fill("2026-02-01");
   await report.getByRole("combobox", { name: "Report level" }).click();
-  await page.getByRole("option", { name: "Campaign" }).click();
+  await page.getByRole("option", { name: "Campaign", exact: true }).click();
+  await run.click();
+  await expect(report.getByRole("alert")).toBeVisible();
+  await expect(report.getByText("USD 123456789012345678.90")).toHaveCount(0);
   await run.click();
   await expect(report.getByText("USD 123456789012345678.90")).toBeVisible();
   await expect(report.getByText("0", { exact: true })).toBeVisible();
@@ -392,13 +498,71 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
   await expect(
     report.getByText("Meta returned no rows for these dates.")
   ).toBeVisible();
-  expect(requests).toEqual([query, { ...query, cursor: "opaque" }]);
+  expect(requests).toEqual([query, query, { ...query, cursor: "opaque" }]);
   await report.getByRole("combobox", { name: "Report level" }).click();
   await page.getByRole("option", { name: "Creative library" }).click();
   await expect(report.getByLabel("Start date")).toHaveCount(0);
   await report.getByRole("button", { name: "Load creatives" }).click();
   await expect(report.getByText("Studio opening · 99")).toBeVisible();
   await expect(report.getByText("VIDEO · ACTIVE")).toBeVisible();
+  await report.getByRole("combobox", { name: "Report level" }).click();
+  await page.getByRole("option", { name: "Campaign settings" }).click();
+  await expect(report.getByLabel("Start date")).toHaveCount(0);
+  await report.getByRole("button", { name: "Load campaigns" }).click();
+  for (const value of [
+    "Summer sale · 22",
+    "OUTCOME_SALES",
+    "WITH_ISSUES",
+    "0",
+    "Unavailable",
+    "AUCTION",
+    "LOWEST_COST_WITHOUT_CAP",
+  ]) {
+    await expect(report.getByText(value, { exact: true })).toBeVisible();
+  }
+  await report.getByRole("button", { name: "Next results" }).click();
+  await expect(report.getByText("Meta returned no campaigns.")).toBeVisible();
+  await expect(report.getByText("Summer sale · 22")).toHaveCount(0);
+  await report.getByRole("combobox", { name: "Report level" }).click();
+  await page.getByRole("option", { name: "Ad set settings" }).click();
+  await expect(report.getByLabel("Start date")).toHaveCount(0);
+  await report.getByRole("button", { name: "Load ad sets" }).click();
+  await expect(report.getByText("Opening week · 44")).toBeVisible();
+  for (const value of [
+    "CAMPAIGN_PAUSED",
+    "ACTIVE",
+    "0",
+    "12345678901234567890",
+    "US, CA",
+    "Unavailable",
+  ]) {
+    await expect(report.getByText(value, { exact: true })).toBeVisible();
+  }
+  await report.getByRole("button", { name: "Next results" }).click();
+  await expect(report.getByText("Meta returned no ad sets.")).toBeVisible();
+  await expect(report.getByText("Opening week · 44")).toHaveCount(0);
+  await report.getByRole("combobox", { name: "Report level" }).click();
+  await page.getByRole("option", { name: "Ad settings", exact: true }).click();
+  await expect(report.getByLabel("Start date")).toHaveCount(0);
+  const loadAds = report.getByRole("button", { name: "Load ads", exact: true });
+  await loadAds.click();
+  await expect(report.getByRole("alert")).toBeVisible();
+  await expect(report.getByText("Launch trailer · 88")).toHaveCount(0);
+  await loadAds.click();
+  await expect(report.getByRole("alert")).toHaveCount(0);
+  for (const value of [
+    "Launch trailer · 88",
+    "Campaign 22 · Ad set 44",
+    "ADSET_PAUSED",
+    "Studio opening · 99",
+    "VIDEO · ACTIVE",
+  ]) {
+    await expect(report.getByText(value, { exact: true })).toBeVisible();
+  }
+  await report.getByRole("button", { name: "Next results" }).click();
+  await expect(report.getByText("Ad · 89")).toBeVisible();
+  await expect(report.getByText("Creative unavailable")).toBeVisible();
+  await expect(report.getByText("Studio opening · 99")).toHaveCount(0);
   await expect(report.getByText("Spend", { exact: true })).toHaveCount(0);
 });
 

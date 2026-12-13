@@ -205,22 +205,73 @@ export const MetaCampaignHistory = Schema.Struct({
   ).check(Schema.isMaxLength(25)),
   nextCursor: Schema.NullOr(MetaCampaignKey.fields.revision),
 });
-export const MetaCreativeRequest = Schema.Struct({
+export const MetaInventoryRequest = Schema.Struct({
   ...MetaDisconnect.fields,
   cursor: Schema.optional(cursor),
 });
-export const MetaCreativePage = Schema.Struct({
+const inventoryPage = {
   accountId: MetaAccountId,
   fetchedAt: Schema.NonEmptyString,
-  creatives: Schema.Array(
+  nextCursor: Schema.NullOr(cursor),
+};
+const deliverySettings = {
+  name: Schema.NullOr(Schema.String),
+  status: Schema.NonEmptyString,
+  effectiveStatus: Schema.NonEmptyString,
+  dailyBudgetMinor: Schema.NullOr(AdvertisingCount),
+  lifetimeBudgetMinor: Schema.NullOr(AdvertisingCount),
+};
+export const MetaCampaignPage = Schema.Struct({
+  ...inventoryPage,
+  currency: MetaCampaignDraft.fields.currency,
+  campaigns: Schema.Array(
     Schema.Struct({
       id: Schema.NonEmptyString,
-      name: Schema.NullOr(Schema.String),
-      status: Schema.NullOr(Schema.String),
-      objectType: Schema.NullOr(Schema.String),
+      ...deliverySettings,
+      objective: Schema.NullOr(Schema.String),
+      buyingType: Schema.NullOr(Schema.String),
+      bidStrategy: Schema.NullOr(Schema.String),
     })
   ).check(Schema.isMaxLength(25)),
-  nextCursor: Schema.NullOr(cursor),
+});
+export const MetaAdSetPage = Schema.Struct({
+  ...inventoryPage,
+  currency: MetaCampaignDraft.fields.currency,
+  adSets: Schema.Array(
+    Schema.Struct({
+      id: Schema.NonEmptyString,
+      campaignId: Schema.NonEmptyString,
+      ...deliverySettings,
+      optimizationGoal: Schema.NullOr(Schema.String),
+      billingEvent: Schema.NullOr(Schema.String),
+      countries: Schema.NullOr(Schema.Array(Schema.NonEmptyString)),
+      publisherPlatforms: Schema.NullOr(Schema.Array(Schema.NonEmptyString)),
+    })
+  ).check(Schema.isMaxLength(25)),
+});
+const creative = Schema.Struct({
+  id: Schema.NonEmptyString,
+  name: Schema.NullOr(Schema.String),
+  status: Schema.NullOr(Schema.String),
+  objectType: Schema.NullOr(Schema.String),
+});
+export const MetaCreativePage = Schema.Struct({
+  ...inventoryPage,
+  creatives: Schema.Array(creative).check(Schema.isMaxLength(25)),
+});
+export const MetaAdPage = Schema.Struct({
+  ...inventoryPage,
+  ads: Schema.Array(
+    Schema.Struct({
+      id: Schema.NonEmptyString,
+      campaignId: Schema.NonEmptyString,
+      adSetId: Schema.NonEmptyString,
+      name: Schema.NullOr(Schema.String),
+      status: Schema.NonEmptyString,
+      effectiveStatus: Schema.NonEmptyString,
+      creative: Schema.NullOr(creative),
+    })
+  ).check(Schema.isMaxLength(25)),
 });
 const reportRange = {
   level: Schema.Literals(["account", "campaign", "adset", "ad"]),
@@ -327,9 +378,24 @@ export const MetaAdsGroup = HttpApiGroup.make("metaAds")
       payload: MetaCampaignDraft,
       success: MetaCampaignPreview,
     }),
+    HttpApiEndpoint.post("ads", "/ads", {
+      ...common,
+      payload: MetaInventoryRequest,
+      success: MetaAdPage,
+    }),
+    HttpApiEndpoint.post("campaigns", "/campaigns", {
+      ...common,
+      payload: MetaInventoryRequest,
+      success: MetaCampaignPage,
+    }),
+    HttpApiEndpoint.post("adSets", "/ad-sets", {
+      ...common,
+      payload: MetaInventoryRequest,
+      success: MetaAdSetPage,
+    }),
     HttpApiEndpoint.post("creatives", "/creatives", {
       ...common,
-      payload: MetaCreativeRequest,
+      payload: MetaInventoryRequest,
       success: MetaCreativePage,
     }),
     HttpApiEndpoint.post("report", "/report", {

@@ -1,4 +1,4 @@
-import { BrandPresentation } from "@delulu/core/domain/brand";
+import { BrandPresentation, BrandUrl } from "@delulu/core/domain/brand";
 import {
   MAX_SHARE_AUTHOR_LENGTH,
   MAX_SHARE_BODY_LENGTH,
@@ -27,6 +27,7 @@ export const ShareLinkView = Schema.Struct({
   id: Schema.String,
   postId: Schema.String,
   token: Schema.String,
+  reviewUrl: Schema.optional(BrandUrl),
   access: ShareAccess,
   expiresAt: Schema.String,
   expired: Schema.Boolean,
@@ -190,6 +191,11 @@ export const ShareLinksGroup = HttpApiGroup.make("shareLinks")
 /** Anonymous visitors of links shared with "anyone". */
 export const PublicSharesGroup = HttpApiGroup.make("publicShares")
   .add(
+    HttpApiEndpoint.get("brand", "/v1/public/shares/:token/brand", {
+      params: TokenPath,
+      success: BrandPresentation,
+      error: NotFoundErrorResponse,
+    }),
     HttpApiEndpoint.get("view", "/v1/public/shares/:token", {
       params: TokenPath,
       success: SharedPostView,

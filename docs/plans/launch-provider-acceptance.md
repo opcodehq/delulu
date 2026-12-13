@@ -27,7 +27,11 @@ Evidence: [X create post](https://docs.x.com/x-api/posts/create-post) and [media
 
 **PV04 LinkedIn** — Members can choose public or connections-only delivery. Pages require public visibility. A restricted Page draft keeps its audience until an explicit change. Scheduling and delivery both reject restricted Page posts. [LinkedIn MultiImage](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/multiimage-post-api?view=li-lms-2026-07) supports 2–20 images. The publisher preserves order and optional descriptions. The composer saves document titles separately from descriptions. Authored titles take precedence over legacy alt-text fallbacks for documents and videos. A missing create receipt requires reconciliation.
 
-Still open are live member and organization grant checks, video thumbnails, hashtag and mention behavior, article cards, polls, reshares, reshare controls and signed-in-only visibility.
+Member and Page fixtures cover selected thumbnails, ordered multipart transfers and owner checks against the [Videos API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/videos-api?view=li-lms-2026-07). An invalid or rejected thumbnail stops publication.
+
+The composer, CLI, MCP and SDKs support the [author’s resharing restriction](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/post-api-schema?view=li-lms-2026-07). Recovery checks the saved choice before reusing a video or confirming a receipt. Older revisions default to no author restriction.
+
+Still open are live member and organization checks including thumbnail display and reshare enforcement, hashtag and mention behavior, article cards, polls, creating reshares and signed-in-only visibility.
 
 **PV09 Bluesky update · 2026-12-13.** Local checks cover OAuth session handling, thread checkpoints, image and video embeds, alt text, mention resolution, language tags and existing post references. Reply restrictions are rejected. Local fixtures cover Unicode hashtag facets and authored external cards on the first segment. Confirm card and hashtag rendering with provider access. Check actual MP4 processing and display before advertising video support.
 

@@ -10,9 +10,12 @@ import {
   listLinkedMetaAccounts,
   listMetaAccounts,
   metaAdCreatives,
+  metaAdInventory,
+  metaAdSets,
   metaAdsReport,
   metaAdsStatus,
   metaCampaignHistory,
+  metaCampaignInventory,
   metaCampaignStatus,
   previewMetaCampaign,
   reconcileMetaCampaign,
@@ -107,6 +110,31 @@ export const MetaConsentHandlers = HttpApiBuilder.group(
             yield* session(params),
             payload
           ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "ads",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* metaAdInventory(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
+      .handle(
+        "campaigns",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* metaCampaignInventory(
+            yield* session(params),
+            payload
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "adSets",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* metaAdSets(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
         })
       )
       .handle(

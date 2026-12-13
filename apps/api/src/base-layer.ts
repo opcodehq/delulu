@@ -58,6 +58,7 @@ import {
   ReviewService,
   SetupService,
   ShareLinkService,
+  ShareReviewConfig,
   SignedIngress,
   TranscriptionCheckoutConfig,
   TranscriptionCheckoutService,
@@ -211,7 +212,19 @@ export const makeBaseLayer = (
   );
   const Reviews = ReviewService.layer.pipe(Layer.provide(Jobs));
   const ShareLinks = ShareLinkService.layer.pipe(
-    Layer.provide([Posts, Cipher])
+    Layer.provide([
+      Posts,
+      Cipher,
+      Layer.succeed(
+        ShareReviewConfig,
+        env.BRAND_REVIEW_HOSTS && env.BRAND_DOMAIN_RECHECKS
+          ? {
+              hosts: env.BRAND_REVIEW_HOSTS,
+              bindings: env.BRAND_DOMAIN_RECHECKS,
+            }
+          : null
+      ),
+    ])
   );
   const Media = MediaService.layer.pipe(Layer.provide([Jobs, R2, Quota]));
   const AutomationKvBinding = env.AUTOMATION_KV

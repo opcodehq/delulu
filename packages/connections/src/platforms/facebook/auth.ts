@@ -147,7 +147,8 @@ export const facebookAuth: PlatformAuth = {
           cipher: ctx.tokenCipher,
           userId,
           temporaryStore: ctx.temporaryStore,
-          targets: { state: ctx.state, pages: allPages },
+          state: ctx.state,
+          targets: allPages,
         });
         const query = new URLSearchParams({
           selection: selectionId,

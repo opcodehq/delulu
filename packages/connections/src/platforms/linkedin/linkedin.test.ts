@@ -180,6 +180,7 @@ describe("LinkedIn current API contract", () => {
     };
     const cipher = makeTokenCipher("runtime-specific-secret");
     const selectionId = await storeLinkedInTargets({
+      state: "signed-state",
       cipher,
       userId: "user",
       temporaryStore,
@@ -199,12 +200,23 @@ describe("LinkedIn current API contract", () => {
         userId: "user",
         temporaryStore,
         selectionId,
+        state: "another-attempt",
+      })
+    ).rejects.toThrow("expired");
+    await expect(
+      listStoredLinkedInTargets({
+        state: "signed-state",
+        cipher,
+        userId: "user",
+        temporaryStore,
+        selectionId,
       })
     ).resolves.toEqual([
       { id: "member", name: "Member", type: "member", username: undefined },
     ]);
     await expect(
       listStoredLinkedInTargets({
+        state: "signed-state",
         cipher: makeTokenCipher(""),
         userId: "user",
         temporaryStore,
@@ -278,6 +290,7 @@ describe("LinkedIn current API contract", () => {
     expect(location.pathname).toBe("/linkedin-account-select");
     expect(upsert).not.toHaveBeenCalled();
     await connectLinkedInTarget({
+      state: "signed-state",
       cipher,
       userId: "user_1",
       selectionId: location.searchParams.get("selection") ?? "",
@@ -437,6 +450,7 @@ describe("LinkedIn current API contract", () => {
       }),
     };
     const selectionId = await storeLinkedInTargets({
+      state: "signed-state",
       cipher: makeTokenCipher("injected test secret"),
       userId: "user_1",
       temporaryStore,
@@ -454,6 +468,7 @@ describe("LinkedIn current API contract", () => {
 
     await expect(
       connectLinkedInTarget({
+        state: "signed-state",
         cipher: makeTokenCipher("injected test secret"),
         userId: "user_1",
         selectionId,
@@ -719,7 +734,7 @@ describe("LinkedIn current API contract", () => {
           providerSettings: {
             type: "LINKEDIN",
             socialProviderId: "connection_linkedin",
-            settings: { visibility: "CONNECTIONS" },
+            settings: { visibility: "CONNECTIONS", disableResharing: true },
           },
           socialProviderId: "connection_linkedin",
           content: [
@@ -753,6 +768,7 @@ describe("LinkedIn current API contract", () => {
     const payload = post.mock.calls[count][1];
     expect(payload).toMatchObject({
       visibility: "CONNECTIONS",
+      isReshareDisabledByAuthor: true,
       author: "urn:li:person:member_1",
     });
     expect(payload).toHaveProperty(

@@ -1117,12 +1117,29 @@ program
         forceNew: command.new,
         idempotencyKey: command.idempotencyKey,
       });
+      const mediaId =
+        operation.resourceId ??
+        (await addMedia({
+          client,
+          workspaceId: id,
+          source,
+          altText: command.alt,
+          operation,
+        }));
+
+      const media = await runEffect(
+        client.media.get({ params: { workspaceId: id, id: mediaId } })
+      );
+      if (media.id !== mediaId || media.status !== "ready") {
+        throw new CliError({
+          code: "MEDIA_NOT_READY",
+          message: "Could not confirm ready media for " + mediaId,
+          details: { mediaId, status: media.status },
+          retryable: media.id === mediaId && media.status === "pending",
+          exitCode: 5,
+        });
+      }
       if (operation.resourceId) {
-        const media = await runEffect(
-          client.media.get({
-            params: { workspaceId: id, id: operation.resourceId },
-          })
-        );
         return {
           status: "ok",
           message: "Media already prepared",
@@ -1131,17 +1148,7 @@ program
           next: [`delulu post "Caption" --media ${media.id} --draft`],
         };
       }
-      const mediaId = await addMedia({
-        client,
-        workspaceId: id,
-        source,
-        altText: command.alt,
-        operation,
-      });
       await completeOperation(operation.operationId, mediaId);
-      const media = await runEffect(
-        client.media.get({ params: { workspaceId: id, id: mediaId } })
-      );
       return {
         status: "ok",
         message: "Media ready",
@@ -1235,6 +1242,9 @@ function pinterestOptions(command: {
     ? undefined
     : { boardId, boardSectionId, destinationLink };
 }
+const linkedinOptions = (mode?: "allow" | "disable") =>
+  mode === undefined ? undefined : { disableResharing: mode === "disable" };
+
 const withPublishingOptions = (command: Command) =>
   withVideoOptions(command)
     .option(
@@ -1247,6 +1257,12 @@ const withPublishingOptions = (command: Command) =>
       "Choose a section in the selected board"
     )
     .option("--pinterest-link <url>", "Website opened by the Pin")
+    .addOption(
+      new Option(
+        "--linkedin-resharing <mode>",
+        "LinkedIn resharing policy"
+      ).choices(["allow", "disable"])
+    )
     .option(
       "--cover-frame <seconds>",
       "Select a video frame for TikTok, Instagram or Pinterest"
@@ -1348,6 +1364,7 @@ withPublishingOptions(program.command("post [caption]"))
           : "draft";
       const cover = videoCoverOptions(command);
       const youtube = youtubeOptions(command);
+      const linkedin = linkedinOptions(command.linkedinResharing);
       const reference = blueskyLink(command);
       const blueskyCard = readBlueskyCard(command);
       const pinterest = pinterestOptions(command);
@@ -1360,6 +1377,7 @@ withPublishingOptions(program.command("post [caption]"))
         ...(youtube ? { youtube } : {}),
         ...(reference === undefined ? {} : { reference }),
         ...(blueskyCard === undefined ? {} : { blueskyCard }),
+        ...(linkedin ? { linkedin } : {}),
         ...(pinterest ? { pinterest } : {}),
         ...(command.snapchatLocale === undefined
           ? {}
@@ -1468,6 +1486,7 @@ withPublishingOptions(program.command("post [caption]"))
         result = await submitPost(
           {
             caption: content ?? "",
+            linkedin,
             pinterest,
             snapchatLocale: command.snapchatLocale,
             blueskyCard,
@@ -1665,6 +1684,7 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
       }
       const cover = videoCoverOptions(command);
       const youtube = youtubeOptions(command);
+      const linkedin = linkedinOptions(command.linkedinResharing);
       const reference = blueskyLink(command);
       const blueskyCard = readBlueskyCard(command);
       const pinterest = pinterestOptions(command);
@@ -1684,6 +1704,7 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
           ...(youtube ? { youtube } : {}),
           ...(reference === undefined ? {} : { reference }),
           ...(blueskyCard === undefined ? {} : { blueskyCard }),
+          ...(linkedin ? { linkedin } : {}),
           ...(pinterest ? { pinterest } : {}),
           ...(command.snapchatLocale === undefined
             ? {}
@@ -1753,6 +1774,7 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
             ? null
             : undefined,
         privacy: command.privacy,
+        linkedin,
         youtube,
       };
       let payload = makePostEdit(current, {

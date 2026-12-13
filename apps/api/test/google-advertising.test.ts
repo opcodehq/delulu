@@ -155,6 +155,21 @@ it("requires the original session, proof and state and rejects extra parameters"
 });
 it("selects a managed customer, recovers the receipt and reports only under the original route", async () => {
   const { attempt, state } = await start();
+  const group = {
+    campaign: {
+      id: "13",
+      resourceName: "customers/22/campaigns/13",
+      status: "PAUSED",
+    },
+    adGroup: {
+      id: "44",
+      resourceName: "customers/22/adGroups/44",
+      campaign: "customers/22/campaigns/13",
+      status: "ENABLED",
+      type: "SEARCH_STANDARD",
+      cpcBidMicros: "0",
+    },
+  };
   const send = replies(
     tokens,
     roots,
@@ -174,6 +189,51 @@ it("selects a managed customer, recovers the receipt and reports only under the 
             id: "33",
             type: "IMAGE",
             resourceName: "customers/22/assets/33",
+          },
+        },
+      ],
+    },
+    ...verify,
+    {
+      results: [
+        {
+          campaign: {
+            id: "123",
+            resourceName: "customers/22/campaigns/123",
+            name: "Summer",
+            status: "PAUSED",
+            advertisingChannelType: "SEARCH",
+            campaignBudget: "customers/22/campaignBudgets/66",
+          },
+          campaignBudget: {
+            resourceName: "customers/22/campaignBudgets/66",
+            period: "DAILY",
+            amountMicros: "9007199254740993",
+            explicitlyShared: true,
+          },
+        },
+      ],
+    },
+    ...verify,
+    { results: [group] },
+    ...verify,
+    {
+      results: [
+        {
+          ...group,
+          adGroupAd: {
+            resourceName: "customers/22/adGroupAds/44~55",
+            adGroup: group.adGroup.resourceName,
+            status: "ENABLED",
+            ad: {
+              id: "55",
+              type: "RESPONSIVE_SEARCH_AD",
+              finalUrls: ["private"],
+            },
+            policySummary: {
+              approvalStatus: "APPROVED",
+              reviewStatus: "REVIEWED",
+            },
           },
         },
       ],
@@ -221,10 +281,79 @@ it("selects a managed customer, recovers the receipt and reports only under the 
   expect(await ok("assets", selection)).toMatchObject({
     assets: [{ id: "33", type: "IMAGE" }],
   });
+  expect((await call("campaigns", selection, "stranger")).status).toBe(403);
+  expect((await call("campaigns", report)).status).toBe(400);
+  expect(
+    (await call("campaigns", { ...selection, loginCustomerId: "11" })).status
+  ).toBe(400);
+  expect(await ok("campaigns", selection)).toMatchObject({
+    account: route,
+    campaigns: [
+      {
+        id: "123",
+        name: "Summer",
+        status: "PAUSED",
+        channel: "SEARCH",
+        budget: {
+          id: "66",
+          period: "DAILY",
+          amountMicros: "9007199254740993",
+          totalAmountMicros: null,
+          shared: true,
+        },
+      },
+    ],
+    nextCursor: null,
+  });
+  const groups = { ...selection, kind: "adGroups" };
+  const ads = { ...selection, kind: "ads" };
+  const settings = "delivery-settings";
+  expect((await call(settings, groups, "stranger")).status).toBe(403);
+  expect(
+    (await call(settings, { ...groups, since: "2026-01-01" })).status
+  ).toBe(400);
+  expect((await call(settings, { ...ads, loginCustomerId: "11" })).status).toBe(
+    400
+  );
+  expect(await ok(settings, groups)).toMatchObject({
+    account: route,
+    kind: "adGroups",
+    items: [
+      {
+        campaignId: "13",
+        campaignStatus: "PAUSED",
+        groupId: "44",
+        groupStatus: "ENABLED",
+        groupType: "SEARCH_STANDARD",
+        cpcBidMicros: "0",
+        ad: null,
+      },
+    ],
+  });
+  const inventory = await ok(settings, ads);
+  expect(inventory).toMatchObject({
+    account: route,
+    kind: "ads",
+    items: [
+      {
+        groupId: "44",
+        ad: {
+          id: "55",
+          type: "RESPONSIVE_SEARCH_AD",
+          status: "ENABLED",
+          approvalStatus: "APPROVED",
+          reviewStatus: "REVIEWED",
+        },
+      },
+    ],
+  });
+  expect(JSON.stringify(inventory)).not.toContain("private");
   expect(await ok("disconnect", selection)).toEqual({ disconnected: true });
   expect((await call("report", report)).status).toBe(403);
   expect(await ok("linked", {})).toEqual({ accounts: [], nextCursor: null });
-  expect(send).toHaveBeenCalledTimes(21);
+  expect((await call("campaigns", selection)).status).toBe(403);
+  expect((await call(settings, ads)).status).toBe(403);
+  expect(send).toHaveBeenCalledTimes(36);
 });
 it("reports an ambiguous exchange once and exposes only recovery status", async () => {
   const { attempt, state } = await start();

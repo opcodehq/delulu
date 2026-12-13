@@ -741,6 +741,19 @@ const catalog = {
       "200": "json"
     }
   },
+  "publicShares.brand": {
+    "method": "GET",
+    "path": "/v1/public/shares/{token}/brand",
+    "pathParams": [
+      "token"
+    ],
+    "queryParams": [],
+    "headerParams": [],
+    "authenticated": false,
+    "successResponses": {
+      "200": "json"
+    }
+  },
   "publicShares.view": {
     "method": "GET",
     "path": "/v1/public/shares/{token}",

@@ -9,6 +9,7 @@ import {
   type BlueskyLink,
   createApiClient,
   type EffectRunner,
+  type LinkedInPostOptions,
   makeComposerPostWrite,
   makePostEdit,
   type PinterestPostOptions,
@@ -172,6 +173,7 @@ export class DeluluApiClient {
         data.content[0].media?.length !== 1 ||
         data.content[0].media[0]?.thumbnailTimestamp !== undefined ||
         data.content[0].media[0]?.thumbnailMediaId !== undefined ||
+        data.linkedin ||
         data.youtube ||
         data.privacyStatus ||
         data.snapchatLocale !== undefined ||
@@ -269,6 +271,7 @@ export class DeluluApiClient {
       privacy: data.privacyStatus,
       snapchatLocale: data.snapchatLocale,
       pinterest: data.pinterest,
+      linkedin: data.linkedin,
       youtube: data.youtube,
       blueskyLanguages: data.blueskyLanguages,
       x: data.x,
@@ -391,6 +394,31 @@ export class DeluluApiClient {
     );
   }
 
+  async listMedia(input: {
+    workspaceId?: string;
+    limit: number;
+    offset: number;
+  }) {
+    const workspaceId = await this.resolveWorkspaceId(input.workspaceId);
+    return this.run(
+      this.client.media.list({
+        params: { workspaceId },
+        query: { limit: input.limit, offset: input.offset },
+      })
+    );
+  }
+
+  async getMedia(mediaId: string, requested?: string) {
+    const workspaceId = await this.resolveWorkspaceId(requested);
+    const item = await this.run(
+      this.client.media.get({ params: { workspaceId, id: mediaId } })
+    );
+    if (item.id !== mediaId) {
+      throw new Error("Unexpected media ID in lookup response");
+    }
+    return item;
+  }
+
   async importMedia(input: {
     workspaceId?: string;
     url: string;
@@ -500,6 +528,7 @@ interface McpPostInput {
   readonly content: readonly SimplePostSegment[];
   readonly snapchatLocale?: string;
   readonly pinterest?: PinterestPostOptions;
+  readonly linkedin?: LinkedInPostOptions;
   readonly youtube?: YouTubePostOptions;
   readonly socialProviderIds: readonly string[];
   readonly status: "SAVED" | "SCHEDULED";

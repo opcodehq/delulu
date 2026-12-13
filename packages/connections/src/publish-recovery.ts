@@ -9,6 +9,7 @@ import {
 } from "./platforms/facebook/checkpoint";
 import { pendingPost } from "./platforms/google-business/checkpoint";
 import { instagramCheckpoint } from "./platforms/instagram/checkpoint";
+import { linkedInUpload } from "./platforms/linkedin/checkpoint";
 import {
   confirmedPin,
   pinterestCheckpoint,
@@ -73,6 +74,9 @@ export function canResumePublish(
   }
   if (platform === "INSTAGRAM") {
     return Boolean(instagramCheckpoint(state));
+  }
+  if (platform === "LINKEDIN") {
+    return Boolean(linkedInUpload(state, target));
   }
   if (platform === "PINTEREST") {
     return Boolean(pinterestCheckpoint(state));

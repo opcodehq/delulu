@@ -26,6 +26,30 @@ Actual streamed responses are bounded to 8 MiB by default (`maxResponseBytes` is
 
 This package is prepared for distribution and has not been published. Evaluate locally with `npm pack --ignore-scripts` and install the resulting archive. Generation is build-only: `pnpm --filter @delulu/sdk generate`. Every API group needs an explicit public/private classification; new or stale groups fail generation. Run `test`, `typecheck` and `test:package` before release.
 
+## Upload a file before drafting a post
+
+Use a workspace credential with `media:write`. Configure the exact HTTPS origin of the signed upload service independently, without a trailing slash. The origin can differ from the public media CDN. Loopback HTTP is supported for development.
+
+```js
+import { openAsBlob } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { uploadMedia } from "@delulu/sdk";
+
+const media = await uploadMedia(client, {
+  workspaceId: process.env.DELULU_WORKSPACE_ID,
+  storageOrigin: process.env.DELULU_STORAGE_ORIGIN,
+  filename: "cover.png",
+  file: await openAsBlob("cover.png", { type: "image/png" }),
+  altText: "Sun over the mountains",
+  onReserved: (id) => writeFile("cover.media-id", id, { flag: "wx" }),
+});
+console.log(media.id);
+```
+
+The helper accepts a typed Blob or File and an optional AbortSignal in `signal`. It uses global Fetch for storage, omits credentials and refuses redirects. Browsers need storage CORS for PUT with Content-Type and If-None-Match. The API client handles reservation and completion. The returned media ID is ready to attach to a draft.
+
+Use a unique checkpoint path per upload. The optional callback runs before the PUT. A failed callback stops the transfer and can leave a pending reservation. After an interruption, use `media.get` with the saved ID and `posts:read`. Reuse a ready record. If the upload succeeded but completion was interrupted, call `media.complete` with that same ID. The helper never retries an ambiguous write.
+
 ## Follow a delivery into provider reporting
 
 Copy `node_modules/@delulu/sdk/examples/delivery-report.mjs` beside your server script. Use a client with `posts:read` and `stats:read` for the same workspace. Save the selected revision ID and each target ID from the scheduled post. After a publishing notification, check an individual target using those saved IDs.

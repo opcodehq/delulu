@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 
+import { createBrandDomainClient } from "@delulu/client";
 import { lazy, Suspense } from "react";
 import ExtensionAuthSuccessPage from "@/app/extension-auth-success/page";
 import { FacebookPageSelect } from "@/app/facebook-page-select/facebook-page-select";
@@ -66,6 +67,10 @@ function ChartPreview() {
     </main>
   );
 }
+const domains = createBrandDomainClient({
+  baseUrl: location.origin,
+  getToken: () => "fixture",
+});
 function App() {
   const route = usePathname();
   return (
@@ -126,6 +131,8 @@ function App() {
                 <h1>Account retention</h1>
                 <CancellationFlow agencyId={route.split("/").at(-1)} />
               </main>
+            ) : route === "/__domains" ? (
+              <AgencyClient domains={domains} />
             ) : route === "/agency" ? (
               <AgencyClient />
             ) : route === "/articles" ||
@@ -160,7 +167,13 @@ function App() {
   );
 }
 const root = createRoot(document.getElementById("root")!);
-root.render(<App />);
+if (location.pathname === "/__brand-entry") {
+  import("../../../api/src/brand-welcome").then(({ welcomePage }) =>
+    Object.assign(window, { welcomePage })
+  );
+} else {
+  root.render(<App />);
+}
 const frame = () =>
   new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 async function settled(title: string) {

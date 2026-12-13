@@ -14,18 +14,22 @@ export const pacificMidnight = (day: string) =>
     ) / 1000
   );
 
+const count = Schema.Int.check(
+  Schema.isGreaterThanOrEqualTo(0),
+  Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER)
+);
 const metric = Schema.Struct({
   name: Schema.String,
   period: Schema.optional(Schema.String),
   values: Schema.optional(
     Schema.Array(
       Schema.Struct({
-        value: Schema.Number,
+        value: count,
         end_time: Schema.optional(Schema.String),
       })
     )
   ),
-  total_value: Schema.optional(Schema.Struct({ value: Schema.Number })),
+  total_value: Schema.optional(Schema.Struct({ value: count })),
 });
 export const MetricsResponse = Schema.Struct({ data: Schema.Array(metric) });
 export type MetaMetric = typeof metric.Type;
@@ -61,7 +65,8 @@ export function reportingWindows(since: string, until: string) {
 export function summarizePeriod(
   since: string,
   until: string,
-  windows: readonly (readonly MetaMetric[])[]
+  windows: readonly (readonly MetaMetric[])[],
+  availableSince = since
 ) {
   type Values = { -readonly [K in keyof InsightTotals]: number | null };
   const days = new Map<string, Values>();
@@ -95,7 +100,8 @@ export function summarizePeriod(
           if (!Number.isFinite(end)) {
             continue;
           }
-          const day = days.get(iso(end - dayMs));
+          const date = iso(end - dayMs);
+          const day = date >= availableSince ? days.get(date) : undefined;
           if (day) {
             day[field] = point.value;
           }
@@ -108,7 +114,7 @@ export function summarizePeriod(
     const observations = Array.from(days.values())
       .map((d) => d[field])
       .filter((v) => v !== null);
-    if (!windows.length) {
+    if (!windows.length || availableSince > since) {
       missing[field] = "outside_history";
     } else if (
       field === "reach" &&

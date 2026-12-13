@@ -28,7 +28,7 @@ const mimeForPath = (path: string) => {
   return contentType;
 };
 
-export const uploadLocalMedia = async (input: {
+const stageLocalMedia = async (input: {
   client: ApiClient;
   workspaceId: string;
   path: string;
@@ -52,7 +52,12 @@ export const uploadLocalMedia = async (input: {
       ],
     })
   );
+  if (!upload?.mediaId) {
+    throw new Error("Missing media upload reservation");
+  }
   const response = await fetch(upload.uploadUrl, {
+    redirect: "error",
+    credentials: "omit",
     method: "PUT",
     headers: {
       ...upload.uploadHeaders,
@@ -65,13 +70,7 @@ export const uploadLocalMedia = async (input: {
   if (!response.ok) {
     throw new Error(`Upload failed with status ${response.status}`);
   }
-  const completed = await runEffect(
-    input.client.media.complete({
-      params: { workspaceId: input.workspaceId },
-      payload: [{ mediaId: upload.mediaId }],
-    })
-  );
-  return completed[0];
+  return upload.mediaId;
 };
 
 export const addMedia = async (input: {
@@ -104,14 +103,27 @@ export const addMedia = async (input: {
   return prepareLocalUpload(
     input.operation,
     slot,
-    async () =>
-      (
-        await uploadLocalMedia({
-          client: input.client,
-          workspaceId: input.workspaceId,
-          path: input.source,
-          altText: input.altText,
+    () =>
+      stageLocalMedia({
+        client: input.client,
+        workspaceId: input.workspaceId,
+        path: input.source,
+        altText: input.altText,
+      }),
+    async (mediaId) => {
+      const completed = await runEffect(
+        input.client.media.complete({
+          params: { workspaceId: input.workspaceId },
+          payload: [{ mediaId }],
         })
-      ).id
+      );
+      if (
+        completed.length !== 1 ||
+        completed[0]?.id !== mediaId ||
+        completed[0].status !== "ready"
+      ) {
+        throw new Error("Could not verify media completion for " + mediaId);
+      }
+    }
   );
 };

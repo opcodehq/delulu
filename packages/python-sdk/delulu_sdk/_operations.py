@@ -512,6 +512,7 @@ PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5 = TypedDict("Pos
 
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6Values", {
     'visibility': Literal['PUBLIC', 'CONNECTIONS'],
+    'disableResharing': NotRequired[bool | None],
 })
 
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6", {
@@ -747,6 +748,7 @@ ShareLinksGetResponseOption0 = TypedDict("ShareLinksGetResponseOption0", {
     'id': str,
     'postId': str,
     'token': str,
+    'reviewUrl': NotRequired[str | None],
     'access': Literal['anyone', 'workspace'],
     'expiresAt': str,
     'expired': bool,
@@ -1302,6 +1304,7 @@ class Client(Transport):
         'shareLinks.comments': 'share_links_comments',
         'shareLinks.view': 'share_links_view',
         'shareLinks.comment': 'share_links_comment',
+        'publicShares.brand': 'public_shares_brand',
         'publicShares.view': 'public_shares_view',
         'publicShares.comment': 'public_shares_comment',
         'media.list': 'media_list',
@@ -1603,6 +1606,11 @@ class Client(Transport):
         """shareLinks.comment"""
         return self._request('POST', '/v1/shares/{token}/comments', authenticated=True,
                              params={'token': token}, query={}, body=body)
+
+    def public_shares_brand(self, *, token: str) -> PublicBrandsGetResponse:
+        """publicShares.brand"""
+        return self._request('GET', '/v1/public/shares/{token}/brand', authenticated=False,
+                             params={'token': token}, query={})
 
     def public_shares_view(self, *, token: str) -> ShareLinksViewResponse:
         """publicShares.view"""

@@ -1,11 +1,13 @@
 import {
   applyBlueskyOptions,
+  applyLinkedInOptions,
   applyPinterestOptions,
   applySnapchatLocale,
   applyTwitterPostOptions,
   applyYouTubeOptions,
   type BlueskyCard,
   type BlueskyPostReference,
+  type LinkedInPostOptions,
   type PinterestPostOptions,
   type SimplePostConnection,
   storySettings,
@@ -133,6 +135,7 @@ export interface SubmitPostInput {
   readonly privacy?: string;
   readonly snapchatLocale?: string;
   readonly pinterest?: PinterestPostOptions;
+  readonly linkedin?: LinkedInPostOptions;
   readonly youtube?: YouTubePostOptions;
   readonly blueskyCard?: BlueskyCard | null;
   readonly blueskyReference?: BlueskyPostReference | null;
@@ -372,6 +375,7 @@ export const submitPost = async (
       trialReel ||
       input.snapchatLocale !== undefined ||
       input.twitter ||
+      input.linkedin ||
       input.privacy ||
       splitValues(input.mediaSources).length !== 1)
   ) {
@@ -460,6 +464,19 @@ export const submitPost = async (
   } catch (cause) {
     throw new CliError({
       code: "INVALID_BLUESKY_LANGUAGES",
+      message: cause instanceof Error ? cause.message : String(cause),
+      exitCode: 2,
+    });
+  }
+  try {
+    connections = applyLinkedInOptions(
+      connections,
+      input.linkedin,
+      input.privacy
+    );
+  } catch (cause) {
+    throw new CliError({
+      code: "INVALID_LINKEDIN_OPTIONS",
       message: cause instanceof Error ? cause.message : String(cause),
       exitCode: 2,
     });

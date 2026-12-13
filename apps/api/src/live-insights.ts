@@ -84,11 +84,9 @@ export const instagramPeriod = Effect.fn("Instagram.period")(function* (
   const oldest = DateTime.formatIsoDateUtc(
     DateTime.subtract(today, { days: 90 })
   );
-  if (request.since < oldest) {
-    return summarizePeriod(request.since, request.until, []);
-  }
+  const availableSince = request.since < oldest ? oldest : request.since;
   const windows = yield* Effect.forEach(
-    reportingWindows(request.since, request.until),
+    reportingWindows(availableSince, request.until),
     (window) =>
       Effect.gen(function* () {
         const load = (metric: string, type: "total_value" | "time_series") => {
@@ -115,15 +113,19 @@ export const instagramPeriod = Effect.fn("Instagram.period")(function* (
             connection.accessToken
           );
         };
-        const totals = yield* load(
-          "views,reach,total_interactions,profile_views",
-          "total_value"
-        );
+        // A clipped comparison can show daily observations, never a full total.
+        const totals =
+          availableSince > request.since
+            ? []
+            : (yield* load(
+                "views,reach,total_interactions,profile_views",
+                "total_value"
+              )).data;
         const daily = yield* load("reach,follower_count", "time_series");
-        return [...totals.data, ...daily.data];
+        return [...totals, ...daily.data];
       })
   );
-  return summarizePeriod(request.since, request.until, windows);
+  return summarizePeriod(request.since, request.until, windows, availableSince);
 });
 
 export const recentMetaMedia = Effect.fn("Meta.recentMedia")(function* (
@@ -170,9 +172,19 @@ export const recentMetaMedia = Effect.fn("Meta.recentMedia")(function* (
       ) {
         return yield* providerError("Unexpected Threads post identity", false);
       }
-      if (item.id) {
-        items.set(item.id, item);
+      const previous = items.get(item.id);
+      if (
+        !item.id.trim() ||
+        (previous &&
+          (previous.media_type !== item.media_type ||
+            Date.parse(previous.timestamp) !== Date.parse(item.timestamp)))
+      ) {
+        return yield* providerError(
+          "Invalid " + provider + " media identity",
+          false
+        );
       }
+      items.set(item.id, item);
     }
     after = media.paging?.cursors?.after;
     if (!(media.paging?.next && after) || cursors.has(after)) {

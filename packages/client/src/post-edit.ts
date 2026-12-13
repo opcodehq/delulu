@@ -10,6 +10,7 @@ import {
   applyTwitterPostOptions,
   type BlueskyCard,
   type BlueskyPostReference,
+  linkedInVisibility,
   makePostGraphWrite,
   type SimplePostConnection,
   type SimplePostMedia,
@@ -167,7 +168,51 @@ interface Edit extends PublishingOptions {
   scheduledAt?: string | null;
 }
 
+export interface LinkedInPostOptions {
+  readonly visibility?: "PUBLIC" | "CONNECTIONS";
+  readonly disableResharing?: boolean;
+}
+
+export function applyLinkedInOptions(
+  connections: readonly SimplePostConnection[],
+  options?: LinkedInPostOptions,
+  privacy?: string
+): SimplePostConnection[] {
+  const selected = (c: SimplePostConnection) =>
+    c.platform.toUpperCase() === "LINKEDIN";
+  if (options && !connections.some(selected)) {
+    throw new Error("Select a LinkedIn account for LinkedIn options");
+  }
+  return connections.map((connection) => {
+    if (!selected(connection) || (!options && privacy === undefined)) {
+      return connection;
+    }
+    const saved =
+      connection.settings?.platform === "LINKEDIN"
+        ? connection.settings.values
+        : undefined;
+    if (
+      options?.visibility &&
+      privacy !== undefined &&
+      privacy !== options.visibility
+    ) {
+      throw new Error("Conflicting LinkedIn visibility settings");
+    }
+    const visibility = linkedInVisibility(
+      options?.visibility ?? privacy ?? saved?.visibility
+    );
+    return {
+      ...connection,
+      settings: {
+        platform: "LINKEDIN",
+        values: { ...saved, ...options, visibility },
+      },
+    };
+  });
+}
+
 interface PublishingOptions {
+  linkedin?: LinkedInPostOptions;
   privacy?: string;
   snapchatLocale?: string;
   pinterest?: PinterestPostOptions;
@@ -191,7 +236,12 @@ export function applyPublishingOptions(
       : applySnapchatLocale(pins, options.snapchatLocale);
   const twitter = applyTwitterPostOptions(localized, options.x);
   const bluesky = applyBlueskyOptions(twitter, options);
-  return applyYouTubeOptions(bluesky, options.youtube, options.privacy);
+  const linkedin = applyLinkedInOptions(
+    bluesky,
+    options.linkedin,
+    options.privacy
+  );
+  return applyYouTubeOptions(linkedin, options.youtube, options.privacy);
 }
 
 /** Settings-only edits retain the original groups, per-target schedule and draft version. */
@@ -265,19 +315,6 @@ export function makePostEdit(
       }
       const privacy = edit.privacy;
       if (privacy !== undefined && settings) {
-        if (settings.platform === "LINKEDIN") {
-          if (privacy !== "PUBLIC" && privacy !== "CONNECTIONS") {
-            throw new Error("Invalid LinkedIn visibility");
-          }
-          return {
-            id,
-            platform,
-            settings: {
-              ...settings,
-              values: { ...settings.values, visibility: privacy },
-            },
-          };
-        }
         if (settings.platform === "TIKTOK") {
           if (
             privacy !== "PUBLIC_TO_EVERYONE" &&

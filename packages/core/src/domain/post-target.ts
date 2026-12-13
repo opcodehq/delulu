@@ -110,7 +110,10 @@ export const PlatformSettings = Schema.Union([
   ),
   settings(
     "LINKEDIN",
-    Schema.Struct({ visibility: Schema.Literals(["PUBLIC", "CONNECTIONS"]) })
+    Schema.Struct({
+      visibility: Schema.Literals(["PUBLIC", "CONNECTIONS"]),
+      disableResharing: Schema.optional(Schema.Boolean),
+    })
   ),
   settings("PINTEREST", PinterestTargetValues),
   settings(

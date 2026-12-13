@@ -378,4 +378,10 @@ export {
   disconnectMetaAccount,
   listLinkedMetaAccounts,
 } from "./meta-advertising-grants";
-export { metaAdCreatives, metaAdsReport } from "./meta-advertising-reports";
+export {
+  metaAdCreatives,
+  metaAdInventory,
+  metaAdSets,
+  metaAdsReport,
+  metaCampaignInventory,
+} from "./meta-advertising-reports";

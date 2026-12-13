@@ -118,7 +118,14 @@ const revisionPost = (
               },
             }
           : platform === "LINKEDIN"
-            ? { platform, values: { visibility: "CONNECTIONS" } }
+            ? {
+                platform,
+                values: {
+                  visibility: "CONNECTIONS",
+                  disableResharing:
+                    window.fixtureConfig?.linkedinPost === "member",
+                },
+              }
             : platform === "PINTEREST"
               ? {
                   platform: "PINTEREST",
@@ -330,6 +337,7 @@ const sampleAutomation = (workspaceId: string, pendingTarget = false) => ({
   createdAt: now,
   updatedAt: now,
 });
+const reviewBrandPath = /^\/v1\/public\/shares\/([^/]+)\/brand$/;
 const shareViewPath = /^\/v1\/(public\/)?shares\/([^/]+)(\/comments)?$/;
 const shareLinkPath =
   /^\/v1\/workspaces\/workspace_[ab]\/posts\/([^/]+)\/share$/;
@@ -357,6 +365,11 @@ export interface FixtureConfig
   agencies?: AgencyView[];
   workspaceBrands?: Record<string, BrandPresentation | null>;
   publicBrands?: BrandPresentation[];
+  destinationBrand?: {
+    brand: BrandPresentation;
+    brandReturn: string;
+    completion?: string;
+  };
   shareBrands?: Record<string, BrandPresentation | null>;
   /** Simulate another administrator committing before the first brand save. */
   agencyConflict?: boolean;
@@ -375,6 +388,8 @@ export interface FixtureConfig
   holdOrgSwitch?: boolean;
   /** A teammate already shared the post with anyone; creating conflicts. */
   shareConflict?: boolean;
+  reviewUrl?: string;
+  reviewMemberToken?: string;
   googleBusinessTargets?: {
     id: string;
     title: string;
@@ -502,6 +517,7 @@ export function installFixtures() {
         };
       });
     }
+    const reviewBrand = reviewBrandPath.exec(url.pathname);
     const shareView = shareViewPath.exec(url.pathname);
     const automation = automationPath.exec(url.pathname);
     const shareManage = shareLinkPath.exec(url.pathname);
@@ -788,13 +804,28 @@ export function installFixtures() {
           };
         }
       }
+    } else if (
+      reviewBrand &&
+      method === "GET" &&
+      reviewBrand[1] === config.reviewMemberToken
+    ) {
+      body = config.shareBrands?.[reviewBrand[1]!];
+      if (!body) {
+        status = 404;
+        body = errorBody("NotFoundError", "Link not found", {
+          resource: "share_link",
+        });
+      }
     } else if (shareView) {
       const [, isPublic, token, comments] = shareView;
       const failure = shareFailures[token];
       if (failure) {
         status = failure.status;
         body = failure.body;
-      } else if (token === "members" && isPublic) {
+      } else if (
+        (token === "members" || token === config.reviewMemberToken) &&
+        isPublic
+      ) {
         status = 401;
         body = errorBody("UnauthorizedError", "Sign in to view");
       } else if (token === "busy" && comments && method === "POST") {
@@ -812,7 +843,11 @@ export function installFixtures() {
         };
       } else if (!comments && method === "GET") {
         body = {
-          ...sharedPost(token === "members" ? "workspace" : "anyone"),
+          ...sharedPost(
+            token === "members" || token === config.reviewMemberToken
+              ? "workspace"
+              : "anyone"
+          ),
           brand: config.shareBrands?.[token] ?? null,
         };
       } else {
@@ -845,6 +880,7 @@ export function installFixtures() {
           id: "share_link_fixture",
           postId: shareManage[1],
           token: "fixture-share-token",
+          ...(config.reviewUrl ? { reviewUrl: config.reviewUrl } : {}),
           access: payload.access ?? shareLink?.access ?? "anyone",
           expiresAt: "2026-10-09T12:00:00.000Z",
           expired: false,
@@ -968,6 +1004,8 @@ export function installFixtures() {
       method === "GET"
     ) {
       body = {
+        brand: config.destinationBrand?.brand,
+        brandReturn: config.destinationBrand?.brandReturn,
         targets: [
           { id: "101", name: "Read only", canPublish: false, canAnalyze: true },
           { id: "102", name: "Cafe", canPublish: true, canAnalyze: false },
@@ -989,7 +1027,13 @@ export function installFixtures() {
           status: "created",
           name: "Bakery",
           profileId: "103",
-          returnTarget: "onboarding-connect",
+          ...(config.destinationBrand
+            ? {
+                brandReturn:
+                  config.destinationBrand.completion ??
+                  config.destinationBrand.brandReturn,
+              }
+            : { returnTarget: "onboarding-connect" }),
         };
       } else {
         status = 400;
@@ -1004,6 +1048,8 @@ export function installFixtures() {
       method === "GET"
     ) {
       body = {
+        brand: config.destinationBrand?.brand,
+        brandReturn: config.destinationBrand?.brandReturn,
         targets: config.googleBusinessTargets ?? [
           {
             id: "locations/verified",
@@ -1016,6 +1062,8 @@ export function installFixtures() {
       };
     } else if (url.pathname === "/v1/connections/linkedin/targets") {
       body = {
+        brand: config.destinationBrand?.brand,
+        brandReturn: config.destinationBrand?.brandReturn,
         targets: config.linkedInTargets ?? [
           { id: "member", name: "Alex Morgan", type: "member" },
           {

@@ -38,6 +38,7 @@ const env = {
     .toString(),
 } as unknown as Env;
 const sessions = new Set<string>();
+let limiterTime = 59_999;
 const base = makeBaseLayer(env, {
   clerk: Layer.succeed(
     ClerkTokenVerifier,
@@ -48,7 +49,10 @@ const base = makeBaseLayer(env, {
           : Effect.fail(new UnauthorizedError({ message: "Invalid session" })),
     })
   ),
-  rateLimiter: RateLimiterService.inMemoryLayer({ sessionPerMinute: 100 }),
+  rateLimiter: RateLimiterService.inMemoryLayer({
+    sessionPerMinute: 100,
+    nowMillis: () => limiterTime,
+  }),
 });
 const { handler, dispose } = buildWebHandler(base);
 const call = (path: string, init?: RequestInit) =>
@@ -316,6 +320,8 @@ describe("share link HTTP routes", () => {
     expect(blocked.status).toBe(429);
     expect((await blocked.json()).error.code).toBe("RateLimitedError");
     expect((await comment("198.51.100.4")).status).toBe(200);
+    limiterTime += 1;
+    expect((await comment("203.0.113.7")).status).toBe(200);
   });
 
   it("maps unknown, expired, and members-only links to clear statuses", async () => {

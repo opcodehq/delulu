@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { UnauthorizedError } from "@delulu/contracts";
 import {
   ConnectionId,
@@ -1570,6 +1571,7 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
         return ((await created.json()) as { token: string }).token;
       };
       const author = await issue("owner", [
+        "media:write",
         "accounts:read",
         "posts:write",
         "posts:read",
@@ -1587,9 +1589,13 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
         language,
         installed
       );
+      const recovered = JSON.parse(await client(author, "recover"));
+      expect(recovered.status).toBe("ready");
       const submission = await client(author, "submit");
-      const { postId, targetId, scheduledAt, connectionId } =
+      const { postId, targetId, scheduledAt, connectionId, mediaId } =
         JSON.parse(submission);
+      expect(mediaId).toEqual(expect.any(String));
+      expect(mediaId).not.toBe(recovered.mediaId);
       const deliveries = () =>
         preparedJobs.filter(({ key }) => key === "publish-target:" + targetId);
       expect(deliveries()).toHaveLength(0);
@@ -1614,6 +1620,18 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
           expect(context.socialProviderId).toBe(connectionId);
           expect(context.content.postId).toBe(postId);
           expect(context.content.content[0]?.text).toBe("Release notes");
+          expect(context.content.content[0]?.media).toMatchObject([
+            {
+              mediaType: "IMAGE",
+              altText: "Release icon",
+              url:
+                "https://media.delulu.social/" +
+                workspaceId +
+                "/" +
+                mediaId +
+                ".png",
+            },
+          ]);
           return {
             status: "PUBLISHED",
             result: {
@@ -1643,6 +1661,56 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
       }
     });
   }
+  it("publishes only the public SDK contract through OpenAPI and Scalar while keeping app routes active", async () => {
+    const sdk = JSON.parse(
+      await readFile(
+        new URL("../../../packages/sdk/openapi.json", import.meta.url),
+        "utf8"
+      )
+    );
+    const response = await get("/openapi.json");
+    expect(response.status).toBe(200);
+    const spec = (await response.json()) as typeof sdk;
+    expect(Object.keys(spec.paths).sort()).toEqual(
+      Object.keys(sdk.paths).sort()
+    );
+    expect(spec.paths).toEqual(sdk.paths);
+    expect(spec.components).toEqual(sdk.components);
+    const docs = await get("/docs");
+    expect(docs.status).toBe(200);
+    const html = await docs.text();
+    expect(html).toContain("posts.create");
+    expect(html).not.toContain("agentComputer.execute");
+    expect(html).not.toContain("/v1/me/email-preferences");
+    expect((await get("/v1/me")).status).toBe(401);
+  });
+
+  it("pages a batch with identical creation times in stable media ID order", async () => {
+    const { workspaceId, session } = await paidWorkspace();
+    const path = `/v1/workspaces/${workspaceId}/media`;
+    const files = Array.from({ length: 8 }, (_, i) => ({
+      filename: i + ".png",
+      contentType: "image/png",
+      sizeBytes: 64,
+    }));
+    const upload = await postJson(path + "/uploads", files, session);
+    expect(upload.status).toBe(200);
+    const batch = (await upload.json()) as { mediaId: string }[];
+    const expected = batch
+      .map((item) => item.mediaId)
+      .sort()
+      .reverse();
+    const ids: string[] = [];
+    for (let offset = 0; offset < files.length; offset += 2) {
+      const response = await get(path + "?limit=2&offset=" + offset, session);
+      expect(response.status).toBe(200);
+      const page = (await response.json()) as { data: { id: string }[] };
+      expect(page).toMatchObject({ total: 8, limit: 2, offset });
+      ids.push(...page.data.map((item) => item.id));
+    }
+    expect(ids).toEqual(expected);
+  });
+
   it("limits workspace discovery to the credential binding", async () => {
     const { workspaceId, session } = await paidWorkspace();
     expect(

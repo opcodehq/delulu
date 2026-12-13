@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { promisify } from "node:util";
+import { sdkMedia } from "./sdk-media";
 
 // Only the scoped test token reaches the consumer. No Clerk, database or
 // provider credentials are inherited by the external process.
@@ -16,10 +17,18 @@ export async function runConsumer(input: {
   command: string;
   args: string[];
   submission?: string;
+  media?: ReturnType<typeof sdkMedia>;
+  truncateCompletion?: boolean;
 }) {
-  const { get, post, workspaceId, token, installed } = input;
+  const { get, post, workspaceId, token, installed, media } = input;
+  let origin: string;
   const server = createServer(async (req, res) => {
     try {
+      if (media && req.method === "PUT") {
+        await media.upload(req);
+        res.writeHead(200).end();
+        return;
+      }
       if (
         (req.method !== "GET" && !(post && req.method === "POST")) ||
         !req.url?.startsWith("/v1/workspaces/") ||
@@ -35,8 +44,23 @@ export async function runConsumer(input: {
           body += chunk;
         }
         response = await post(req.url, JSON.parse(body), token);
+        if (media && req.url.endsWith("/media/uploads")) {
+          response = await media.reserve(response, origin);
+        }
       } else {
         response = await get(req.url, token);
+      }
+      if (
+        input.truncateCompletion &&
+        req.url.endsWith("/media/complete") &&
+        response.ok
+      ) {
+        // The API has committed. Deliver only the opening byte of the JSON array.
+        const body = await response.text();
+        res
+          .writeHead(response.status, { "content-type": "application/json" })
+          .end(body.slice(0, 1));
+        return;
       }
       res.writeHead(response.status, { "content-type": "application/json" });
       res.end(Buffer.from(await response.arrayBuffer()));
@@ -51,13 +75,15 @@ export async function runConsumer(input: {
     if (!address || typeof address === "string") {
       throw new Error("Missing local test address");
     }
+    origin = "http://127.0.0.1:" + address.port;
     const { stdout } = await promisify(execFile)(input.command, input.args, {
       cwd: installed,
       env: {
         PATH: process.env.PATH,
         SUBMISSION: input.submission,
         SDK: installed,
-        ORIGIN: "http://127.0.0.1:" + address.port,
+        ORIGIN: origin,
+        PNG: media?.png,
         WORKSPACE: workspaceId,
         KEY: token,
       },
@@ -80,19 +106,26 @@ export function installedPostClient(
   const python = language === "Python";
   return (
     token: string,
-    action: "submit" | "approve" | "receipt",
+    action: "recover" | "submit" | "approve" | "receipt",
     submission?: string
-  ) =>
-    runConsumer({
-      get,
-      post,
-      workspaceId,
-      installed,
-      token,
-      submission,
-      command: python ? "python3" : process.execPath,
-      args: python
-        ? ["-I", "reviewed_post.py", action]
-        : ["reviewed-post.mjs", action],
-    });
+  ) => {
+    const media =
+      action === "submit" || action === "recover" ? sdkMedia() : undefined;
+    const run = () =>
+      runConsumer({
+        media,
+        truncateCompletion: action === "recover",
+        get,
+        post,
+        workspaceId,
+        installed,
+        token,
+        submission,
+        command: python ? "python3" : process.execPath,
+        args: python
+          ? ["-I", "reviewed_post.py", action]
+          : ["reviewed-post.mjs", action],
+      });
+    return media ? media.submit(run) : run();
+  };
 }

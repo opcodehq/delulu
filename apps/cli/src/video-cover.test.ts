@@ -14,7 +14,9 @@ const instagram = "connection_aaaaaaaaaaaa";
 const youtube = "connection_bbbbbbbbbbbb";
 const tiktok = "connection_cccccccccccc";
 
+const linkedin = "connection_dddddddddddd";
 const accounts = [
+  { id: linkedin, platform: "LINKEDIN" },
   { id: tiktok, platform: "TIKTOK" },
   { id: instagram, platform: "INSTAGRAM" },
   { id: youtube, platform: "YOUTUBE" },
@@ -268,6 +270,7 @@ it("retries a lost post acknowledgment without reuploading the video or its cove
       throw new Error("Missing upload listener");
     }
     const uploads: string[] = [];
+    const completions: string[] = [];
     const writes: unknown[] = [];
     await withCliApi(
       async (request, response) => {
@@ -300,8 +303,10 @@ it("retries a lost post acknowledgment without reuploading the video or its cove
             ])
           );
         } else if (path === root + "media/complete") {
+          const id = JSON.parse(body)[0].mediaId;
+          completions.push(id);
           response.end(
-            JSON.stringify([mediaView(JSON.parse(body)[0].mediaId)])
+            completions.length === 1 ? "[" : JSON.stringify([mediaView(id)])
           );
         } else if (
           path === root + "media/" + video ||
@@ -333,6 +338,11 @@ it("retries a lost post acknowledgment without reuploading the video or its cove
           cover,
         ];
         await expect(run(...args)).rejects.toThrow();
+        expect(writes).toHaveLength(0);
+        expect(completions).toEqual([video]);
+        await expect(run(...args)).rejects.toThrow();
+        expect(completions).toEqual([video, video, image]);
+        expect(uploads).toEqual(["film.mp4", "cover.jpg"]);
         expect(writes).toHaveLength(1);
         await run(...args);
         expect(writes).toEqual([writes[0], writes[0]]);
@@ -353,3 +363,58 @@ it("retries a lost post acknowledgment without reuploading the video or its cove
     storage.close();
   }
 }, 20_000);
+
+it("does not mark pending media ready on first upload or replay", () =>
+  withCoverApi(async ({ run, reads }) => {
+    for (let i = 0; i < 2; i++) {
+      await expect(run("upload", pending)).rejects.toMatchObject({ code: 5 });
+    }
+    expect(reads).toEqual([pending, pending]);
+  }));
+
+it("prepares an explicit LinkedIn image cover and rejects frame-only input", () =>
+  withCoverApi(async ({ run, writes }) => {
+    const args = ["post", "--to", linkedin, "--draft", "--media", video];
+    await expect(run(...args, "--cover-frame", "1")).rejects.toMatchObject({
+      code: 2,
+    });
+    await run(...args, "--cover-image", image);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({
+      groups: [
+        { segments: [{ media: [{ id: video, thumbnailMediaId: image }] }] },
+      ],
+    });
+  }));
+
+it.each([
+  "post",
+  "edit",
+])("binds LinkedIn resharing to the %s retry journal", (action) =>
+  withCoverApi(async ({ run, writes }) => {
+    const args = [
+      ...(action === "edit" ? edit : ["post", "--draft"]),
+      "--to",
+      linkedin,
+      "--privacy",
+      "CONNECTIONS",
+      "--linkedin-resharing",
+    ];
+    await run(...args, "disable");
+    await run(...args, "disable");
+    await run(...args, "allow");
+    expect(writes).toHaveLength(2);
+    for (const [index, disableResharing] of [true, false].entries()) {
+      expect(writes[index]).toMatchObject({
+        targets: [
+          {
+            connectionId: linkedin,
+            settings: {
+              platform: "LINKEDIN",
+              values: { visibility: "CONNECTIONS", disableResharing },
+            },
+          },
+        ],
+      });
+    }
+  }));

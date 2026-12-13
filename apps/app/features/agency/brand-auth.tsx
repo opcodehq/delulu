@@ -5,6 +5,7 @@ import {
   type BrandPresentation,
   brandAccentForeground,
 } from "@delulu/core/domain/brand";
+import { reviewRoot } from "@/features/sharing/review-session";
 import { BrandIdentity, BrandLinks } from "@/shell/brand-identity";
 import { BrandScope } from "@/shell/providers/brand";
 
@@ -13,12 +14,17 @@ export type BrandAuthAction = "sign-in" | "sign-up";
 export function BrandAuth({
   brand,
   action,
+  reviewId,
 }: {
   readonly brand: BrandPresentation;
   readonly action: BrandAuthAction;
+  readonly reviewId?: string;
 }) {
-  const root = `/b/${brand.publicSlug}`;
+  const root = reviewId
+    ? reviewRoot(brand, reviewId)
+    : `/b/${brand.publicSlug}`;
   const signInUrl = root + "/sign-in";
+  const destination = reviewId ? signInUrl : "/";
   const signUpUrl = root + "/sign-up";
   const appearance = {
     variables: {
@@ -39,19 +45,19 @@ export function BrandAuth({
           {action === "sign-in" ? (
             <SignIn
               appearance={appearance}
-              forceRedirectUrl="/"
+              forceRedirectUrl={destination}
               path={signInUrl}
               routing="path"
-              signUpForceRedirectUrl="/"
+              signUpForceRedirectUrl={destination}
               signUpUrl={signUpUrl}
             />
           ) : (
             <SignUp
               appearance={appearance}
-              forceRedirectUrl="/"
+              forceRedirectUrl={destination}
               path={signUpUrl}
               routing="path"
-              signInForceRedirectUrl="/"
+              signInForceRedirectUrl={destination}
               signInUrl={signInUrl}
             />
           )}

@@ -1,5 +1,6 @@
 """External wheel consumer for the loopback API acceptance scenario."""
 
+from base64 import b64decode
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 import json
@@ -10,7 +11,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 sys.path.insert(0, os.environ["SDK"])
-from delulu_sdk import ApiError, Client, delivery_report
+from delulu_sdk import ApiError, Client, ProtocolError, delivery_report, upload_media
 
 origin = os.environ["ORIGIN"]
 assert urlsplit(origin).hostname == "127.0.0.1"
@@ -28,16 +29,33 @@ def denied(status):
         raise AssertionError(f"Expected HTTP {status}")
 
 
+def upload(interrupted):
+    reserved = []
+    try:
+        image = upload_media(client, workspace_id=workspace, storage_origin=origin, filename="release.png",
+                             content_type="image/png", data=b64decode(os.environ["PNG"]),
+                             alt_text="Release icon", on_reserved=reserved.append)
+    except ProtocolError as error:
+        assert interrupted and error.status == 200 and error.may_have_succeeded
+        media_id, = reserved
+        media = client.media_get(workspace_id=workspace, id=media_id)
+        assert media["id"] == media_id
+        return {"mediaId": media_id, "status": media["status"]}
+    assert not interrupted and reserved == [image["id"]]
+    return image
+
+
 def submit():
     accounts = client.connections_list(workspace_id=workspace)
     account, = accounts["data"]
     assert accounts["total"] == 1 and account["platform"] == "THREADS"
+    image = upload(False)
     group = "post_group_" + secrets.token_urlsafe(9)
     when = datetime.now(UTC) + timedelta(hours=1)
     scheduled = when.isoformat(timespec="milliseconds").replace("+00:00", "Z")
     body = {
         "externalSubmissionId": str(uuid4()), "intent": "schedule", "submitForReview": True,
-        "groups": [{"id": group, "isDefault": True, "segments": [{"text": "Release notes", "media": []}]}],
+        "groups": [{"id": group, "isDefault": True, "segments": [{"text": "Release notes", "media": [{"id": image["id"]}]}]}],
         "targets": [{
             "connectionId": account["id"], "groupId": group, "scheduledAt": scheduled,
             "settings": {"platform": "THREADS", "values": {"replyControl": "everyone"}},
@@ -53,7 +71,7 @@ def submit():
     with denied(403):
         approve_revision(post["id"], revision)
     return {
-        "postId": post["id"], "revisionId": revision, "targetId": post["targets"][0]["id"],
+        "mediaId": image["id"], "postId": post["id"], "revisionId": revision, "targetId": post["targets"][0]["id"],
         "scheduledAt": scheduled, "connectionId": account["id"],
     }
 
@@ -72,6 +90,10 @@ def approve(submission):
     post_id, revision = submission["postId"], submission["revisionId"]
     review = client.reviews_get_for_post(workspace_id=workspace, post_id=post_id)
     assert review["status"] == "pending" and review["revisionId"] == revision
+    preview = client.posts_get(workspace_id=workspace, id=post_id)
+    assert preview["selectedGroups"][0]["segments"][0]["media"][0]["id"] == submission["mediaId"]
+    with denied(403):
+        client.media_uploads(workspace_id=workspace, body=[dict(filename="denied.png", contentType="image/png", sizeBytes=1)])
     with denied(409):
         approve_revision(post_id, "stale")
     approved = approve_revision(post_id, revision)
@@ -106,7 +128,9 @@ def receipt(submission):
 
 
 action = sys.argv[1]
-if action == "submit":
+if action == "recover":
+    result = upload(True)
+elif action == "submit":
     result = submit()
 else:
     handler = {"approve": approve, "receipt": receipt}[action]

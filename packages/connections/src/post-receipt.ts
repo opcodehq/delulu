@@ -28,6 +28,7 @@ const confirmed = z.discriminatedUnion("platform", [
     remoteId: linkedInPostId,
     organization: z.boolean(),
     visibility: z.enum(["PUBLIC", "CONNECTIONS"]),
+    disableResharing: z.boolean().optional(),
   }),
   z.strictObject({
     ...binding,
@@ -164,6 +165,8 @@ export function recoverPublication(
         receipt.organization !== page ||
         !("visibility" in values) ||
         receipt.visibility !== values.visibility ||
+        (receipt.disableResharing ?? false) !==
+          ("disableResharing" in values ? values.disableResharing : false) ||
         linkedInAudienceIssue(receipt.visibility, page)
       ) {
         return;

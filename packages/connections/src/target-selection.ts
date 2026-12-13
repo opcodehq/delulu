@@ -5,7 +5,12 @@ import type { ConnectionTemporaryStore } from "./types";
 
 const SELECTION_TTL_SECONDS = 600;
 
+const decodeAttempt = Schema.decodeUnknownSync(
+  Schema.Struct({ state: Schema.String, targets: Schema.Unknown })
+);
+
 export interface SelectionScope {
+  readonly state: string;
   readonly cipher: TokenCipher["Service"];
   readonly userId: string;
   readonly temporaryStore: ConnectionTemporaryStore;
@@ -15,12 +20,12 @@ export interface SelectionScope {
  * Short-lived, encrypted destination choices for OAuth flows where one grant
  * can publish to several destinations (LinkedIn Pages, Business Profile
  * locations). Entries carry credentials, so they are encrypted, bound to the
- * initiating principal and deleted once a destination is connected.
+ * initiating principal and signed attempt, then deleted once a destination is connected.
  */
 export const makeTargetSelection = <
   Value extends Schema.Top & { readonly DecodingServices: never },
 >(options: {
-  /** Temporary-store key prefix; stable so in-flight selections survive deploys. */
+  /** Temporary-store key prefix; encrypted values without an attempt must be restarted. */
   readonly prefix: string;
   readonly schema: Value;
   readonly expiredMessage: string;
@@ -32,9 +37,14 @@ export const makeTargetSelection = <
     store: async (
       input: SelectionScope & { readonly targets: Value["Type"] }
     ): Promise<string> => {
+      if (!input.state) {
+        throw new Error(options.expiredMessage);
+      }
       const selectionId = nanoid(24);
       const encrypted = await Effect.runPromise(
-        input.cipher.encrypt(JSON.stringify(input.targets))
+        input.cipher.encrypt(
+          JSON.stringify({ state: input.state, targets: input.targets })
+        )
       );
       await input.temporaryStore.put(
         key(input.userId, selectionId),
@@ -55,7 +65,11 @@ export const makeTargetSelection = <
       const decrypted = await Effect.runPromise(
         input.cipher.decrypt({ ciphertext: encrypted, cipherVersion: "v1" })
       );
-      return decode(JSON.parse(decrypted)) as Value["Type"];
+      const attempt = decodeAttempt(JSON.parse(decrypted));
+      if (!input.state || attempt.state !== input.state) {
+        throw new Error(options.expiredMessage);
+      }
+      return decode(attempt.targets) as Value["Type"];
     },
     clear: (
       input: Pick<SelectionScope, "userId" | "temporaryStore"> & {

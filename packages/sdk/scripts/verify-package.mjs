@@ -31,6 +31,7 @@ try {
 		"index.d.ts",
 		"operations.d.ts",
 		"transport.js",
+		"upload.js",
 		"openapi.json",
 		"LICENSE",
 	]) {
@@ -86,6 +87,15 @@ assert.equal(calls,1);
 `,
 	);
 	run(process.execPath, [path.join(outside, "smoke.mjs")], outside);
+	const uploadTest = await readFile(
+		path.join(root, "test/upload.test.mjs"),
+		"utf8",
+	);
+	await writeFile(
+		path.join(outside, "upload.test.mjs"),
+		uploadTest.replace('"../index.js"', '"@delulu/sdk"'),
+	);
+	run(process.execPath, ["--test", "upload.test.mjs"], outside);
 	const types = (
 		await readFile(path.join(root, "test/types.mts"), "utf8")
 	).replace('"../index.js"', '"@delulu/sdk"');

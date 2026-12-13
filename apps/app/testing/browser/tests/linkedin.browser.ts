@@ -41,6 +41,13 @@ for (const accountType of ["member", "organization"] as const) {
     if (accountType === "organization") {
       await expect(page.getByRole("alert")).toContainText("LinkedIn Pages");
     }
+    const reshare = page.getByRole("switch", { name: "Disable resharing" });
+    await expect(reshare).toBeChecked({ checked: accountType === "member" });
+    await reshare.focus();
+    await page.keyboard.press("Space");
+    await expect(reshare).toBeChecked({
+      checked: accountType === "organization",
+    });
     await toggle.click();
     await expect(toggle).not.toBeChecked();
     if (accountType === "organization") {
@@ -85,6 +92,7 @@ for (const accountType of ["member", "organization"] as const) {
             settings: {
               platform: "LINKEDIN",
               values: {
+                disableResharing: accountType === "organization",
                 visibility:
                   accountType === "organization" ? "PUBLIC" : "CONNECTIONS",
               },

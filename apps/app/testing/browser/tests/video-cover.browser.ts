@@ -8,14 +8,15 @@ const clip =
   "data:video/webm;base64," +
   readFileSync("testing/browser/tests/cover-frames.webm").toString("base64");
 
-for (const mixed of [false, true]) {
-  test(`TikTok keeps the selected cover frame ${mixed ? "with YouTube" : "without an image upload"}`, async ({
+for (const other of [null, "YOUTUBE", "LINKEDIN"] as const) {
+  const mixed = other !== null;
+  test(`TikTok keeps the selected cover frame ${mixed ? "with " + other : "without an image upload"}`, async ({
     page,
   }) => {
     await page.goto("/__twitter");
     await expect(page.getByRole("group", { name: "X format" })).toBeVisible();
     await page.evaluate(
-      ({ url, mixed }) => {
+      ({ url, other }) => {
         const state = (
           Reflect.get(window, "composerStore") as typeof useStore
         ).getState();
@@ -25,11 +26,11 @@ for (const mixed of [false, true]) {
             socialType: "TIKTOK",
             name: "Creator",
           },
-          ...(mixed
+          ...(other
             ? [
                 {
-                  socialId: "connection_youtube",
-                  socialType: "YOUTUBE" as const,
+                  socialId: "connection_" + other.toLowerCase(),
+                  socialType: other,
                   name: "Channel",
                 },
               ]
@@ -43,7 +44,7 @@ for (const mixed of [false, true]) {
           })),
         }));
       },
-      { url: clip, mixed }
+      { url: clip, other }
     );
     const open = page.getByRole("button", { name: "Thumbnail", exact: true });
     await open.click();

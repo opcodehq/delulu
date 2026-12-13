@@ -151,6 +151,10 @@ export interface Env {
   readonly WHATSAPP_VERIFY_TOKEN?: string;
   readonly WHATSAPP_APP_SECRET?: string;
   readonly WHATSAPP_ACCESS_TOKEN?: string;
+  readonly BRAND_REVIEW_HOSTS?: string;
+  readonly BRAND_CONNECTION_RETURNS?: string;
+  readonly BRAND_DOMAIN_RECHECKS?: string;
+  readonly BRAND_DOMAIN_READ_TOKEN?: string;
   readonly GOOGLE_ADS_CLEANUP?: string;
   readonly META_ADS_CLEANUP?: string;
   readonly API_MAINTENANCE?: string;
@@ -295,7 +299,16 @@ export const domainConfigLayers = (env: Env) =>
     ),
     Layer.succeed(
       ConnectionStateConfig,
-      ConnectionStateConfig.of({ secret: env.CONNECTION_STATE_SECRET ?? "" })
+      ConnectionStateConfig.of({
+        secret: env.CONNECTION_STATE_SECRET ?? "",
+        brandReturns:
+          env.BRAND_CONNECTION_RETURNS && env.BRAND_DOMAIN_RECHECKS
+            ? {
+                hosts: env.BRAND_CONNECTION_RETURNS,
+                bindings: env.BRAND_DOMAIN_RECHECKS,
+              }
+            : undefined,
+      })
     ),
     Layer.succeed(
       R2Config,

@@ -3,10 +3,12 @@ import { useEffect, useState } from "react";
 import { BrandAuth } from "@/features/agency/brand-auth";
 import { BrandEntry } from "@/features/agency/brand-entry";
 import { loadPublicBrand } from "@/features/agency/public-brand";
+import { ReviewAuth } from "@/features/sharing/review-auth";
+import { reviewStep } from "@/features/sharing/review-session";
 
 /** The fixture replaces Next server loading with the same public loader. */
 export function PublicBrandPreview({ path }: { readonly path: string }) {
-  const [slug, action] = path.split("/");
+  const [slug, action, ...steps] = path.split("/");
   const [brand, setBrand] = useState<BrandPresentation | null | undefined>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -34,6 +36,10 @@ export function PublicBrandPreview({ path }: { readonly path: string }) {
   }
   if (brand === undefined) {
     return <output>Loading brand page…</output>;
+  }
+  const review = action === "review" ? reviewStep(steps) : null;
+  if (brand && review) {
+    return <ReviewAuth brand={brand} {...review} />;
   }
   if (brand && (action === "sign-in" || action === "sign-up")) {
     return <BrandAuth action={action} brand={brand} />;

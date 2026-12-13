@@ -68,3 +68,15 @@ export declare class DeluluApiError extends Error {
 		retryAfter?: string;
 	});
 }
+
+export declare function uploadMedia(
+	client: DeluluClient,
+	input: RequestOptions & {
+		readonly workspaceId: string;
+		readonly storageOrigin: string;
+		readonly filename: string;
+		readonly file: Blob;
+		readonly altText?: string;
+		readonly onReserved?: (mediaId: string) => void | Promise<void>;
+	},
+): Promise<Operations["media.complete"]["output"][number]>;

@@ -240,6 +240,144 @@ it("resumes interrupted inspection and recovers an exact completed receipt witho
     ],
     nextCursor: null,
   });
+  expect((await call("ads", remove, "stranger")).status).toBe(403);
+  expect((await call("ads", query)).status).toBe(400);
+  send.mockResolvedValueOnce(Response.json(account)).mockResolvedValueOnce(
+    Response.json({
+      data: [
+        {
+          id: "88",
+          account_id: "42",
+          campaign_id: "22",
+          adset_id: "44",
+          name: "Opening day",
+          status: "ACTIVE",
+          effective_status: "ADSET_PAUSED",
+          creative: {
+            id: "33",
+            account_id: "42",
+            name: "Launch",
+            status: "ACTIVE",
+            object_type: "VIDEO",
+            body: "private",
+          },
+          access_token: "secret",
+        },
+      ],
+    })
+  );
+  const ads = await call("ads", remove);
+  expect(ads.headers.get("cache-control")).toBe("no-store");
+  expect(await ads.json()).toEqual({
+    accountId: "act_42",
+    fetchedAt: expect.any(String),
+    nextCursor: null,
+    ads: [
+      {
+        id: "88",
+        name: "Opening day",
+        campaignId: "22",
+        adSetId: "44",
+        status: "ACTIVE",
+        effectiveStatus: "ADSET_PAUSED",
+        creative: {
+          id: "33",
+          name: "Launch",
+          status: "ACTIVE",
+          objectType: "VIDEO",
+        },
+      },
+    ],
+  });
+  expect((await call("campaigns", remove, "stranger")).status).toBe(403);
+  expect((await call("campaigns", query)).status).toBe(400);
+  send.mockResolvedValueOnce(Response.json(account)).mockResolvedValueOnce(
+    Response.json({
+      data: [
+        {
+          id: "22",
+          account_id: "42",
+          name: "Launch",
+          status: "ACTIVE",
+          effective_status: "WITH_ISSUES",
+          objective: "OUTCOME_SALES",
+          daily_budget: "0",
+          lifetime_budget: "12345678901234567890",
+          buying_type: "AUCTION",
+          access_token: "secret",
+        },
+      ],
+    })
+  );
+  const campaigns = await call("campaigns", remove);
+  expect(campaigns.headers.get("cache-control")).toBe("no-store");
+  expect(await campaigns.json()).toEqual({
+    accountId: "act_42",
+    currency: "USD",
+    fetchedAt: expect.any(String),
+    nextCursor: null,
+    campaigns: [
+      {
+        id: "22",
+        name: "Launch",
+        status: "ACTIVE",
+        effectiveStatus: "WITH_ISSUES",
+        objective: "OUTCOME_SALES",
+        dailyBudgetMinor: "0",
+        lifetimeBudgetMinor: "12345678901234567890",
+        buyingType: "AUCTION",
+        bidStrategy: null,
+      },
+    ],
+  });
+  expect((await call("ad-sets", remove, "stranger")).status).toBe(403);
+  expect((await call("ad-sets", query)).status).toBe(400);
+  send.mockResolvedValueOnce(Response.json(account)).mockResolvedValueOnce(
+    Response.json({
+      data: [
+        {
+          id: "44",
+          campaign_id: "22",
+          account_id: "42",
+          name: "Launch",
+          status: "ACTIVE",
+          effective_status: "CAMPAIGN_PAUSED",
+          daily_budget: "0",
+          lifetime_budget: "12345678901234567890",
+          billing_event: "IMPRESSIONS",
+          optimization_goal: "REACH",
+          targeting: {
+            geo_locations: { countries: ["US"] },
+            publisher_platforms: ["instagram"],
+            custom_audiences: [{ id: "sensitive" }],
+          },
+        },
+      ],
+    })
+  );
+  const sets = await call("ad-sets", remove);
+  expect(sets.headers.get("cache-control")).toBe("no-store");
+  expect(await sets.json()).toEqual({
+    accountId: "act_42",
+    currency: "USD",
+    fetchedAt: expect.any(String),
+    nextCursor: null,
+    adSets: [
+      {
+        id: "44",
+        campaignId: "22",
+        name: "Launch",
+        status: "ACTIVE",
+        effectiveStatus: "CAMPAIGN_PAUSED",
+        dailyBudgetMinor: "0",
+        lifetimeBudgetMinor: "12345678901234567890",
+        billingEvent: "IMPRESSIONS",
+        optimizationGoal: "REACH",
+        countries: ["US"],
+        publisherPlatforms: ["instagram"],
+      },
+    ],
+  });
   expect((await call("creatives", query)).status).toBe(400);
   send.mockResolvedValueOnce(Response.json(account)).mockResolvedValueOnce(
     Response.json({
@@ -281,7 +419,10 @@ it("resumes interrupted inspection and recovers an exact completed receipt witho
     nextCursor: null,
   });
   expect((await call("report", query)).status).toBe(403);
-  expect(send).toHaveBeenCalledTimes(10);
+  expect((await call("campaigns", remove)).status).toBe(403);
+  expect((await call("ad-sets", remove)).status).toBe(403);
+  expect((await call("ads", remove)).status).toBe(403);
+  expect(send).toHaveBeenCalledTimes(16);
 });
 it("keeps uncertain issuance terminal after the claim window closes", async () => {
   const { attempt, state } = await start();

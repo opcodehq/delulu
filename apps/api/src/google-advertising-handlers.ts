@@ -31,6 +31,12 @@ import { advertisingFailure, attempt, session } from "./advertising-http";
 import { AuthenticationLive } from "./auth-middleware";
 
 const failure = advertisingFailure("google_ads");
+const unexpectedPage = () =>
+  new ProviderUnavailableError({
+    message: "Unexpected Google Ads response",
+    provider: "google_ads",
+    retryable: false,
+  });
 
 export const GoogleConsentHandlers = HttpApiBuilder.group(
   GoogleConsentApi,
@@ -236,11 +242,37 @@ export const GoogleConsentHandlers = HttpApiBuilder.group(
             payload.cursor
           ).pipe(Effect.mapError(failure));
           if (!("rows" in page)) {
-            return yield* new ProviderUnavailableError({
-              message: "Unexpected Google Ads response",
-              provider: "google_ads",
-              retryable: false,
-            });
+            return yield* unexpectedPage();
+          }
+          return page;
+        })
+      )
+      .handle(
+        "deliverySettings",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          const page = yield* readLinkedGoogleAds(
+            yield* session(params),
+            payload,
+            payload.kind,
+            payload.cursor
+          ).pipe(Effect.mapError(failure));
+          if (!("items" in page) || page.kind !== payload.kind) {
+            return yield* unexpectedPage();
+          }
+          return page;
+        })
+      )
+      .handle(
+        "campaigns",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          const page = yield* readLinkedGoogleAds(
+            yield* session(params),
+            payload,
+            "campaigns",
+            payload.cursor
+          ).pipe(Effect.mapError(failure));
+          if (!("campaigns" in page)) {
+            return yield* unexpectedPage();
           }
           return page;
         })
@@ -255,11 +287,7 @@ export const GoogleConsentHandlers = HttpApiBuilder.group(
             payload.cursor
           ).pipe(Effect.mapError(failure));
           if (!("assets" in page)) {
-            return yield* new ProviderUnavailableError({
-              message: "Unexpected Google Ads response",
-              provider: "google_ads",
-              retryable: false,
-            });
+            return yield* unexpectedPage();
           }
           return page;
         })

@@ -172,6 +172,16 @@ delulu upload <source> \
 ```
 
 An existing media ID is not uploaded again when passed to `post` or `edit`.
+The CLI reports `MEDIA_NOT_READY` when it cannot confirm a ready record.
+
+After a successful local file transfer, the CLI saves the media ID before
+asking the API to complete the upload. If the completion response is lost,
+repeat the same command from the same CLI profile within 24 hours. A retained
+journal entry lets the CLI complete that ID without transferring the file
+again. This applies to post attachments and cover images too. A failed or
+interrupted transfer before the checkpoint can require another upload.
+Use `--new` for an intentional new operation, including a replacement file
+at the same path.
 
 ## `delulu post`
 
@@ -185,7 +195,7 @@ delulu post [caption] \
   [--cover-frame <seconds>] [--cover-image <source>] \
   [--alt <text>] \
   [--draft | --now | --at <timestamp>] \
-  [--privacy <status>] \
+  [--privacy <status>] [--linkedin-resharing <allow|disable>] \
   [--trial-reel [--graduation-strategy <manual|performance>]] \
   [--idempotency-key <key>] \
   [--new] [--no-wait] [--timeout <seconds>]
@@ -193,8 +203,14 @@ delulu post [caption] \
 
 Content accepts exactly one source: positional caption, `--file`, or stdin. At least one target is required. Intent defaults to draft. Publish wait defaults to 360 seconds.
 
+LinkedIn accepts `--privacy PUBLIC` or `--privacy CONNECTIONS` for members.
+Pages require `PUBLIC`. Use `--linkedin-resharing disable` to prevent reposts
+or `--linkedin-resharing allow` to remove that restriction. Both options work
+on `post` and `edit`. Omitting the resharing flag on an edit preserves the
+saved choice.
+
 For a single video, use `--cover-frame` for TikTok, Instagram Reels or Pinterest.
-Use `--cover-image` with a file, HTTPS URL or workspace media ID for YouTube,
+Use `--cover-image` with a file, HTTPS URL or workspace media ID for LinkedIn, YouTube,
 Instagram Reels or Pinterest. You can supply both when sharing to TikTok
 and a destination that accepts an image. Stories do not accept covers.
 
@@ -233,7 +249,7 @@ delulu edit <post-id> [caption] \
   [--alt <text>] \
   [--cover-frame <seconds>] [--cover-image <source>] \
   [--clear-cover] \
-  [--privacy <status>] \
+  [--privacy <status>] [--linkedin-resharing <allow|disable>] \
   [--at <timestamp> | --draft] \
   [--new]
 ```

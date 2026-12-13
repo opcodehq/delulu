@@ -274,6 +274,85 @@ it.each([
   ]);
 });
 
+it("reads media status and pages only within the current posts grant", async () => {
+  const requests: string[] = [];
+  let scopes = ["media:write"];
+  const id = "media_aaaaaaaaaaaa";
+  const item = {
+    id,
+    bucketKey: "private-storage-key",
+    url: "https://cdn.example.test/private",
+    mediaType: "image",
+    mimeType: "image/png",
+    sizeBytes: "82",
+    width: 1,
+    height: 1,
+    durationSeconds: null,
+    thumbnails: [],
+    altText: "Icon",
+    status: "pending",
+    createdAt: "2026-12-01T00:00:00.000Z",
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = new Request(input, init);
+      const url = new URL(req.url);
+      if (url.pathname === "/oauth/introspect") {
+        return Response.json({
+          active: true,
+          sub: "user",
+          aud: audience,
+          workspaceId: "workspace_a",
+          scopes,
+        });
+      }
+      requests.push(req.method + " " + url.pathname + url.search);
+      return Response.json(
+        url.pathname.endsWith(id)
+          ? item
+          : {
+              data: [{ ...item, status: "ready" }],
+              limit: 1,
+              offset: 1,
+              total: 3,
+            }
+      );
+    })
+  );
+  const get = (workspaceId?: string, mediaId = id) =>
+    call("person", workspaceId, undefined, {
+      name: "get_media",
+      arguments: { mediaId },
+    });
+  const list = (offset = 1) =>
+    call("person", undefined, undefined, {
+      name: "list_media",
+      arguments: { limit: 1, offset },
+    });
+  expect((await get()).body).toContain('"isError":true');
+  expect((await list()).body).toContain('"isError":true');
+  scopes = ["posts:read"];
+  expect((await get("workspace_b")).body).toContain('"isError":true');
+  expect((await get(undefined, "..")).body).toContain('"isError":true');
+  expect((await list(-1)).body).toContain('"isError":true');
+  expect(requests).toEqual([]);
+  const record = await get();
+  expect(record.body).toContain("pending");
+  expect(record.body).not.toContain("private-storage-key");
+  expect(record.body).not.toContain("cdn.example.test");
+  const page = await list();
+  expect(page.body).toContain("ready");
+  expect(page.body).toContain("nextOffset");
+  expect(page.body).not.toContain("private-storage-key");
+  scopes = [];
+  expect((await get()).body).toContain('"isError":true');
+  expect(requests).toEqual([
+    "GET /v1/workspaces/workspace_a/media/" + id,
+    "GET /v1/workspaces/workspace_a/media?limit=1&offset=1",
+  ]);
+});
+
 it("requires review access even when the caller can read and write posts", async () => {
   let scopes = ["posts:read", "posts:write"];
   const requests: string[] = [];
