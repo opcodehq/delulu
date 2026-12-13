@@ -911,3 +911,106 @@ it("reports public Bluesky interactions only for current workspace receipts and 
     }).pipe(Effect.provide(layer))
   );
 });
+
+it("isolates Farcaster cast reports by signer and period, and refuses stale data on revoked access", async () => {
+  const fid = Number(String(Date.now()).slice(-12));
+  const signerUuid = crypto.randomUUID();
+  const hashes = ["0x" + "a".repeat(40), "0x" + "b".repeat(40)];
+  let approved = true;
+  const lookups: string[] = [];
+  const request = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = new Request(input, init);
+      const url = new URL(req.url);
+      expect(req.headers.get("x-api-key")).toBe("fixture-key");
+      expect(req.headers.has("authorization")).toBe(false);
+      expect(req.redirect).toBe("error");
+      expect(req.method).toBe("GET");
+      expect(url.origin).toBe("https://api.neynar.com");
+      if (url.pathname === "/v2/farcaster/signer/") {
+        expect(url.searchParams.get("signer_uuid")).toBe(signerUuid);
+        return Response.json({
+          status: approved ? "approved" : "revoked",
+          signer_uuid: signerUuid,
+          fid,
+        });
+      }
+      expect(url.pathname).toBe("/v2/farcaster/casts/");
+      const hash = url.searchParams.get("casts")!;
+      expect(hashes).toContain(hash);
+      lookups.push(hash);
+      return Response.json({
+        result: {
+          casts: [
+            {
+              hash,
+              author: { fid },
+              text: "A cast",
+              reactions: {
+                likes_count: hash === hashes[0] ? 4 : 1,
+                recasts_count: 1,
+              },
+              replies: { count: 1 },
+            },
+          ],
+        },
+      });
+    }
+  );
+  vi.stubGlobal("fetch", request);
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const owner = yield* (yield* IdentityService).resolve({
+        sub: crypto.randomUUID(),
+      });
+      const workspaceId = owner.personalWorkspace!.id;
+      const analytics = yield* AnalyticsService;
+      const sql = yield* SqlClient.SqlClient;
+      const connectionId = crypto.randomUUID();
+      const access = yield* cipher.encrypt(
+        JSON.stringify({ apiKey: "fixture-key", signerUuid })
+      );
+      yield* sql`INSERT INTO connections(id,workspace_id,profile_id,platform,access_token) VALUES(${connectionId},${workspaceId},${String(fid)},'FARCASTER',${access.ciphertext})`;
+      const receipts = [];
+      for (const [index, hash] of hashes.entries()) {
+        const postId = crypto.randomUUID();
+        const targetId = crypto.randomUUID();
+        receipts.push({ postId, targetId });
+        yield* sql`INSERT INTO posts (id,workspace_id,status,content,created_by_member_id,source)
+      SELECT ${postId},${workspaceId},'published','{"groups":[{"id":"group","isDefault":true,"segments":[]}]}',id,'app'
+      FROM workspace_members WHERE workspace_id=${workspaceId} AND user_id=${owner.user.id}`;
+        yield* sql`INSERT INTO post_targets(id,post_id,connection_id,group_id,status,platform_post_id,posted_at)
+      VALUES (${targetId},${postId},${connectionId},'group','published',${hash},now()-${1 + index * 7}*interval '1 day')`;
+      }
+      const load = () =>
+        analytics.insights({ workspaceId, connectionId, windowDays: 7 });
+      const report = yield* load();
+      expect(report.reporting.platform).toBe("FARCASTER");
+      expect(report.current.totals).toMatchObject({
+        engagements: 6,
+        impressions: null,
+        reach: null,
+      });
+      expect(report.previous.totals.engagements).toBe(3);
+      expect(report.percentageChange.engagements).toBe(100);
+      expect(report.topPosts).toMatchObject([
+        {
+          id: hashes[0],
+          caption: "A cast",
+          engagements: 6,
+          receipt: receipts[0],
+        },
+      ]);
+      yield* load();
+      expect(lookups).toEqual(hashes);
+      yield* sql`UPDATE posts SET deleted_at=now() WHERE id=${receipts[0].postId}`;
+      expect((yield* load()).topPosts).toEqual([]);
+      expireReports();
+      approved = false;
+      expect(yield* Effect.result(load())).toMatchObject({
+        failure: { retryable: false },
+      });
+      expect(lookups).toEqual(hashes);
+    }).pipe(Effect.provide(layer))
+  );
+});

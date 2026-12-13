@@ -1,4 +1,8 @@
-import { FACEBOOK_GRAPH_VERSION, linkedinHeaders } from "@delulu/connections";
+import {
+  FACEBOOK_GRAPH_VERSION,
+  FARCASTER_API_BASE,
+  linkedinHeaders,
+} from "@delulu/connections";
 import { AnalyticsProviderError } from "@delulu/core/domain/analytics";
 import { Effect, Schema } from "effect";
 
@@ -10,6 +14,8 @@ const xPath = /^\/2\/(users\/(me|[1-9]\d{0,19}\/tweets)|tweets\/analytics)$/;
 const googleBusinessPath =
   /^\/v1\/locations\/\d+:fetchMultiDailyMetricsTimeSeries$/;
 const destinations = {
+  Farcaster: (url: URL) =>
+    url.origin + url.pathname === FARCASTER_API_BASE + "/casts/",
   Bluesky: (url: URL) =>
     url.origin === "https://public.api.bsky.app" &&
     url.pathname === "/xrpc/app.bsky.feed.getPosts",
@@ -73,9 +79,11 @@ export const fetchInsightsJson = Effect.fn("LiveInsights.fetchJson")(function* <
   const headers: Record<string, string> =
     accessToken === null
       ? {}
-      : provider === "LinkedIn" && url.pathname.startsWith("/rest/")
-        ? linkedinHeaders(accessToken)
-        : { Authorization: "Bearer " + accessToken };
+      : provider === "Farcaster"
+        ? { "x-api-key": accessToken }
+        : provider === "LinkedIn" && url.pathname.startsWith("/rest/")
+          ? linkedinHeaders(accessToken)
+          : { Authorization: "Bearer " + accessToken };
   if (videoPage) {
     headers["Content-Type"] = "application/json";
   }

@@ -13,7 +13,10 @@ import {
   ViewIcon,
   WifiConnected01Icon,
 } from "@delulu/icons";
-import { reportsImpressions } from "./metric-labels";
+import {
+  reportsDeliveryInteractions,
+  reportsImpressions,
+} from "./metric-labels";
 
 type Totals = import("@delulu/core/domain/analytics").InsightTotals;
 
@@ -63,10 +66,10 @@ export function AnalyticsStatCards({
   const threads = platform === "THREADS";
   const usesImpressions = reportsImpressions(platform);
   const tiktok = platform === "TIKTOK";
-  const bluesky = platform === "BLUESKY";
-  const compact = bluesky || threads || usesImpressions || tiktok;
+  const byDelivery = reportsDeliveryInteractions(platform);
+  const compact = byDelivery || threads || usesImpressions || tiktok;
   const stats = [
-    ...(bluesky
+    ...(byDelivery
       ? []
       : [
           {
@@ -123,7 +126,7 @@ export function AnalyticsStatCards({
           ]),
     {
       label:
-        tiktok || bluesky
+        tiktok || byDelivery
           ? "Lifetime interactions"
           : usesImpressions
             ? "Engagements"
@@ -140,7 +143,7 @@ export function AnalyticsStatCards({
       {/* Mobile: compact grid */}
       <div
         className={
-          bluesky ? "grid md:hidden" : "grid grid-cols-2 gap-2 md:hidden"
+          byDelivery ? "grid md:hidden" : "grid grid-cols-2 gap-2 md:hidden"
         }
       >
         {stats.map((item) => (
@@ -165,7 +168,7 @@ export function AnalyticsStatCards({
       {/* Desktop: full cards */}
       <div
         className={
-          bluesky
+          byDelivery
             ? "hidden md:grid"
             : compact
               ? "hidden grid-cols-2 gap-2 md:grid"

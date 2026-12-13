@@ -6,13 +6,13 @@ import {
 import { Effect, Schema } from "effect";
 import { z } from "zod";
 import { facebookMediaId, pagePostId } from "./platforms/facebook/checkpoint";
+import { castHash, castPermalink } from "./platforms/farcaster/cast";
 import { LocalPostName } from "./platforms/google-business/checkpoint";
 import type { PublishContext } from "./types";
 
 export const linkedInPostId = z
   .string()
   .regex(/^urn:li:(?:share|ugcPost):[0-9]{1,20}$/);
-export const castHash = z.string().regex(/^0x[0-9a-f]{40}$/i);
 const id = z.string().regex(/^\S+$/);
 const binding = { postId: id, connectionId: id, profileId: id };
 const confirmed = z.discriminatedUnion("platform", [
@@ -81,8 +81,7 @@ function publication(receipt: Receipt) {
     case "FARCASTER":
       return {
         platformPostId,
-        platformPostUrl:
-          "https://farcaster.xyz/~/conversations/" + platformPostId,
+        platformPostUrl: castPermalink(platformPostId),
       };
     default:
       return {

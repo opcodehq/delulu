@@ -15,7 +15,10 @@ import {
   ViewIcon,
 } from "@delulu/icons";
 import type { InsightPost } from "@/features/analytics/analytics-content";
-import { reportsImpressions } from "./metric-labels";
+import {
+  reportsDeliveryInteractions,
+  reportsImpressions,
+} from "./metric-labels";
 
 interface TopPostsListProps {
   platform: string;
@@ -135,7 +138,7 @@ export function TopPostsList({
 
                   {/* Metrics */}
                   <div className="flex flex-shrink-0 items-center gap-3 text-muted-foreground text-xs">
-                    {platform !== "BLUESKY" && (
+                    {!reportsDeliveryInteractions(platform) && (
                       <span className="flex items-center gap-1">
                         <Icon icon={ViewIcon} size={12} />
                         <span className="sr-only">

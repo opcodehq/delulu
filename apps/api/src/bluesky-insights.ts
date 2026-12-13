@@ -2,12 +2,13 @@ import type { InsightMedia } from "@delulu/core/domain/analytics";
 import { blueskyPostUri } from "@delulu/core/publishing/bluesky";
 import type { InsightPeriodRequest } from "@delulu/services";
 import { Effect, Schema } from "effect";
-import { dailyInsights, date, dayMs } from "./daily-insights";
+import {
+  interactionCount as count,
+  deliveryInsights,
+  totalInteractions,
+} from "./delivery-insights";
 import { fetchInsightsJson, providerError } from "./insights-http";
 
-const count = Schema.optional(
-  Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2_147_483_647 }))
-);
 const response = Schema.Struct({
   posts: Schema.Array(
     Schema.Struct({
@@ -45,26 +46,6 @@ export const blueskyPeriod = Effect.fn("Bluesky.period")(function* (
     selected.set(id, { publishedAt, key: match[2] });
     url.searchParams.append("uris", id);
   }
-  const days = new Map<
-    string,
-    { impressions: null; followersGained: null; engagements: number | null }
-  >();
-  // Only days with a known complete set of workspace deliveries can be zero.
-  const cutoff = deliveries[25]?.publishedAt.slice(0, 10);
-  if (selected.size) {
-    for (
-      let time = Date.parse(request.since);
-      time < Date.parse(request.until);
-      time += dayMs
-    ) {
-      const day = date(time);
-      days.set(day, {
-        impressions: null,
-        followersGained: null,
-        engagements: cutoff && day <= cutoff ? null : 0,
-      });
-    }
-  }
   const media: InsightMedia[] = [];
   if (selected.size) {
     const { posts } = yield* fetchInsightsJson(response, url, null, "Bluesky");
@@ -75,20 +56,12 @@ export const blueskyPeriod = Effect.fn("Bluesky.period")(function* (
       }
       selected.delete(post.uri);
       const { likeCount, replyCount, repostCount, quoteCount } = post;
-      const engagements =
-        likeCount === undefined ||
-        replyCount === undefined ||
-        repostCount === undefined ||
-        quoteCount === undefined
-          ? null
-          : likeCount + replyCount + repostCount + quoteCount;
-      const day = days.get(delivery.publishedAt.slice(0, 10));
-      if (day) {
-        day.engagements =
-          day.engagements === null || engagements === null
-            ? null
-            : day.engagements + engagements;
-      }
+      const engagements = totalInteractions(
+        likeCount,
+        replyCount,
+        repostCount,
+        quoteCount
+      );
       media.push({
         id: post.uri,
         caption: post.record.text,
@@ -100,9 +73,6 @@ export const blueskyPeriod = Effect.fn("Bluesky.period")(function* (
         engagements,
       });
     }
-    for (const { publishedAt } of selected.values()) {
-      days.delete(publishedAt.slice(0, 10));
-    }
   }
-  return { period: dailyInsights(request, days), media };
+  return deliveryInsights(request, media);
 });

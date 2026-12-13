@@ -412,7 +412,7 @@ registerWebhookCommands(program, run);
 program
   .command("insights <connection-id>")
   .description(
-    "Read Bluesky, Facebook Pages, Google Business Profile, Instagram, LinkedIn, Pinterest, Threads, TikTok, X or YouTube analytics for a connected account"
+    "Read Bluesky, Facebook Pages, Farcaster, Google Business Profile, Instagram, LinkedIn, Pinterest, Threads, TikTok, X or YouTube analytics for a connected account"
   )
   .option("--days <count>", "Completed reporting days (1 to 90)", "30")
   .option("--csv <path>", "Save the report to a new CSV file")

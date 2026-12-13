@@ -505,3 +505,9 @@ Before the fix the CLI and MCP lacked these commands and the service accepted ch
 [Bluesky reports](../features/bluesky-publishing.md#workspace-analytics) use public post lookups for up to 25 unambiguous workspace deliveries per completed UTC period. The current and comparison periods group lifetime interactions by delivery day. The sample covers the first post in each thread. Incomplete samples, unavailable fields and empty periods cannot produce a misleading zero total. The dashboard, CLI, MCP and existing analytics API use the same report.
 
 Before implementation, the API rejected Bluesky and the dashboard omitted the interactions series. Local checks passed 191 API, 291 service, 474 connection, 244 app, 19 MCP and 99 CLI tests, 261 service and 110 API integration tests on disposable PostgreSQL, and 24 desktop and mobile analytics browser checks. Evidence is in `.context/sky-report-*.log` and `.context/sky-chart-*`. Confirm counts and visibility with a permitted account before claiming live accuracy.
+
+### Farcaster workspace analytics · 2026-12-13
+
+[Farcaster reports](../features/farcaster-analytics.md) count lifetime interactions by delivery day for up to 25 workspace casts in each completed UTC period. The dashboard, CLI, MCP and analytics API share the report. Refresh verifies signer approval and cast ownership. Missing counters and incomplete days remain unavailable.
+
+The API originally rejected Farcaster. The new PostgreSQL test covers both periods, delivery deletion and revoked access. Local checks passed 198 API, 291 service, 474 connection, 244 app, 19 MCP and 99 CLI tests, 261 service and 111 API integration tests on disposable PostgreSQL, and 26 desktop and mobile analytics browser checks. Evidence is in `.context/cast-report-*.log`. Live account access, counts and costs still need verification.

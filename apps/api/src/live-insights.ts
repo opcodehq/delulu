@@ -15,6 +15,7 @@ import { DateTime, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { blueskyPeriod } from "./bluesky-insights";
 import { facebookPeriod, facebookPosts } from "./facebook-insights";
+import { farcasterPeriod } from "./farcaster-insights";
 import { googleBusinessPeriod } from "./google-business-insights";
 import { fetchInsightsJson, providerError } from "./insights-http";
 import { linkedinPeriod, linkedinPosts } from "./linkedin-insights";
@@ -299,6 +300,7 @@ export const LiveInsightsProviderLive = Layer.effect(
         };
       }
       if (
+        row.platform !== "FARCASTER" &&
         row.platform !== "GOOGLE_BUSINESS" &&
         row.platform !== "TIKTOK" &&
         row.platform !== "TWITTER" &&
@@ -345,6 +347,9 @@ export const LiveInsightsProviderLive = Layer.effect(
           request.connectionId,
           request.revision
         );
+        if (connection.platform === "FARCASTER") {
+          return yield* farcasterPeriod(connection, request);
+        }
         if (connection.platform === "BLUESKY") {
           return yield* blueskyPeriod(connection.profileId, request);
         }
@@ -405,6 +410,7 @@ export const LiveInsightsProviderLive = Layer.effect(
           return yield* facebookPosts(connection);
         }
         if (
+          connection.platform === "FARCASTER" ||
           connection.platform === "BLUESKY" ||
           connection.platform === "TWITTER" ||
           connection.platform === "TIKTOK"

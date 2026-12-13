@@ -185,6 +185,16 @@ const reports: Readonly<
     ranking:
       "Period engagements on up to 100 recent X posts, excluding reposts",
   },
+  FARCASTER: {
+    timeZone: "UTC",
+    definitions: {
+      ...unavailable,
+      engagements:
+        "Lifetime likes, replies and recasts grouped by UTC workspace delivery date",
+    },
+    ranking:
+      "Lifetime interactions on up to 25 recent casts delivered by this workspace per period",
+  },
   BLUESKY: {
     timeZone: "UTC",
     definitions: {
@@ -556,7 +566,7 @@ export class AnalyticsService extends Context.Service<
             input.windowDays,
             report.timeZone === "America/Los_Angeles"
           );
-          // Public Bluesky metrics are keyed by workspace deliveries. The
+          // Bluesky and Farcaster metrics are keyed by workspace deliveries. The
           // extra row marks the first incomplete day in a capped period.
           const readDeliveries = () =>
             sql<{ id: string; publishedAt: string }>`
@@ -576,7 +586,9 @@ export class AnalyticsService extends Context.Service<
               Effect.orDie
             );
           const deliveries =
-            platform === "BLUESKY" ? yield* readDeliveries() : undefined;
+            platform === "BLUESKY" || platform === "FARCASTER"
+              ? yield* readDeliveries()
+              : undefined;
           const current = yield* loadPeriod({
             ...input,
             deliveries: deliveries?.filter((d) => d.publishedAt >= since),
@@ -695,7 +707,7 @@ export class AnalyticsService extends Context.Service<
             topPosts: recentMedia.value
               .filter(
                 (item) =>
-                  (platform !== "LINKEDIN" && platform !== "BLUESKY") ||
+                  (platform !== "LINKEDIN" && !deliveries) ||
                   byMedia.has(item.id)
               )
               .map((item) => ({
