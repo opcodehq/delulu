@@ -51,4 +51,6 @@ The helper raises `ValueError` if the selected revision or target changed. It re
 
 ## Development
 
-After regenerating the public OpenAPI contract, run `python3 packages/python-sdk/generate.py`. Run `python3 packages/python-sdk/verify.py` with pip, setuptools 68+ and wheel installed to check generation, build a wheel and run the tests against an isolated installation. Add `--api` with the disposable PostgreSQL setup from docs/TESTING.md to run the API integration suite against that installation. The local scenario uses separate author, reviewer and reader keys, replays a worker job and checks synthetic provider metrics.
+The local scenario uses separate author, reviewer and reader keys, replays a worker job and checks synthetic provider metrics.
+
+After regenerating the public OpenAPI contract, run `python3 packages/python-sdk/generate.py`. Run `python3 packages/python-sdk/verify.py` with pip, setuptools 68+ and wheel installed to check generation, build a wheel and run the tests against an isolated installation. Add `--api` with the disposable PostgreSQL setup from docs/TESTING.md to run the API integration suite against that installation.
