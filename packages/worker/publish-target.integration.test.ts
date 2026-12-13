@@ -788,46 +788,111 @@ describe("Durable publish outcomes", () => {
     expect(state[0]).toEqual({ status: "pending", retrySafe: true });
   });
 
+  const blueskyCase = (
+    scenario:
+      | "expired"
+      | "exhausted"
+      | "foreign"
+      | "duplicate"
+      | "partial"
+      | "in-flight"
+  ) => {
+    const did = `did:web:${crypto.randomUUID()}.example.test`;
+    const root = {
+      uri: `at://${did}/app.bsky.feed.post/root`,
+      cid: "root-cid",
+    };
+    const author = scenario === "foreign" ? "did:web:other.example.test" : did;
+    const reply = {
+      uri:
+        scenario === "duplicate"
+          ? root.uri
+          : `at://${author}/app.bsky.feed.post/reply`,
+      cid: "reply-cid",
+    };
+    const state = {
+      blueskyReceipts: scenario === "partial" ? [root] : [root, reply],
+      ...(scenario === "in-flight" ? { blueskyCreating: true } : {}),
+    };
+    return {
+      platform: "BLUESKY",
+      scenario,
+      profileId: did,
+      state,
+      exhausted: scenario !== "expired",
+      status:
+        scenario === "expired" || scenario === "exhausted"
+          ? "published"
+          : "failed",
+      rootId: root.uri,
+      rootUrl: `https://bsky.app/profile/${did}/post/root`,
+    };
+  };
+
   it.each([
-    { platform: "THREADS", ids: ["101", "102"], status: "published" },
-    { platform: "TWITTER", ids: ["101", "102"], status: "published" },
-    { platform: "THREADS", ids: ["101"], status: "failed" },
-    { platform: "TWITTER", ids: ["101", "101"], status: "failed" },
-    {
-      platform: "THREADS",
-      ids: ["101", "102"],
-      status: "publishing",
-      active: true,
-    },
-    { platform: "TWITTER", ids: [], status: "published", article: true },
-  ])("reconciles $platform receipts $ids as $status without sending a create", async ({
+    blueskyCase("expired"),
+    blueskyCase("exhausted"),
+    blueskyCase("foreign"),
+    blueskyCase("duplicate"),
+    blueskyCase("partial"),
+    blueskyCase("in-flight"),
+    ...[
+      { platform: "THREADS", ids: ["101", "102"], status: "published" },
+      { platform: "TWITTER", ids: ["101", "102"], status: "published" },
+      { platform: "THREADS", ids: ["101"], status: "failed" },
+      { platform: "TWITTER", ids: ["101", "101"], status: "failed" },
+      {
+        platform: "THREADS",
+        ids: ["101", "102"],
+        status: "publishing",
+      },
+      { platform: "TWITTER", ids: [], status: "published", article: true },
+    ].map(({ platform, ids, status, article }) => ({
+      platform,
+      scenario: article ? "article" : ids.join(","),
+      profileId: crypto.randomUUID(),
+      state: article
+        ? { articleId: "300", articlePostId: "101" }
+        : { publishedSegmentIds: ids },
+      status,
+      exhausted: article,
+      rootId: "101",
+      rootUrl: "",
+    })),
+  ])("reconciles $platform receipts $scenario as $status without sending a create", async ({
     platform,
-    ids,
+    scenario,
+    state,
     status,
-    active,
-    article,
+    exhausted,
+    profileId,
+    rootId,
+    rootUrl,
   }) => {
-    const seeded = await seed(article ? "Article" : ["Root", "Reply"]);
-    const state = article
-      ? { articleId: "300", articlePostId: "101" }
-      : { publishedSegmentIds: ids };
-    const settings = { platform, values: article ? { format: "article" } : {} };
+    const settings = {
+      platform,
+      values: scenario === "article" ? { format: "article" } : {},
+    };
+    const active = status === "publishing";
+    const seeded = await seed(
+      settings.values.format === "article" ? "Article" : ["Root", "Reply"]
+    );
     await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* sql`UPDATE connections SET platform=${platform} WHERE id=${seeded.connectionId}`;
+        yield* sql`UPDATE connections SET platform=${settings.platform},profile_id=${profileId} WHERE id=${seeded.connectionId}`;
         yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
         yield* sql`INSERT INTO post_targets
         (id,post_id,connection_id,group_id,settings,status,attempts,retry_safe,updated_at,provider_state)
         VALUES (${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.groupId},${JSON.stringify(settings)}::jsonb,
-          'publishing',1,false,${new Date(Date.now() - (active || article ? 0 : 3_600_000))},${JSON.stringify(state)}::jsonb)`;
+          'publishing',1,false,${new Date(Date.now() - (active || exhausted ? 0 : 3_600_000))},${JSON.stringify(state)}::jsonb)`;
       }).pipe(Effect.provide(Pg))
     );
     const runner = vi
       .fn<typeof runPublish>()
       .mockRejectedValue(new Error("Unexpected redelivery"));
     const before = followups.length;
-    if (article) {
+    if (exhausted) {
       await Effect.runPromise(
         exhaustPublishTarget(
           seeded.workspaceId,
@@ -850,14 +915,15 @@ describe("Durable publish outcomes", () => {
     const [target] = await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        return yield* sql`SELECT status,attempts,retry_safe,platform_post_id,provider_state FROM post_targets WHERE id=${seeded.targetId}`;
+        return yield* sql`SELECT status,attempts,retry_safe,platform_post_id,platform_post_url,provider_state FROM post_targets WHERE id=${seeded.targetId}`;
       }).pipe(Effect.provide(Pg))
     );
     expect(target).toMatchObject({
       status,
       attempts: 1,
       retrySafe: false,
-      platformPostId: status === "published" ? "101" : null,
+      platformPostId: status === "published" ? rootId : null,
+      platformPostUrl: status === "published" ? rootUrl : null,
       providerState: state,
     });
     expect(followups.slice(before)).toHaveLength(active ? 0 : 1);

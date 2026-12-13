@@ -16,7 +16,13 @@ import {
 import { publishSegments } from "../../segment-checkpoints";
 import { ConnectionStore } from "../../services/connection-store";
 import type { PlatformPublisher } from "../../types";
-import { type BlueskyReceipt, isBlueskyReceipt, validDid } from "./checkpoint";
+import {
+  type BlueskyReceipt,
+  blueskyCheckpoint,
+  blueskyPublication,
+  isBlueskyReceipt,
+  validDid,
+} from "./checkpoint";
 import { PROVIDER } from "./constants";
 import { postFacets } from "./facets";
 import { mediaEmbed } from "./media";
@@ -86,10 +92,7 @@ export const blueskyPublisher: PlatformPublisher = {
           return yield* invalidMedia(PROVIDER, check.errors.join(". "));
         }
       }
-      if (
-        state.blueskyCreating !== undefined ||
-        (Object.keys(state).length && !Array.isArray(state.blueskyReceipts))
-      ) {
+      if (Object.keys(state).length && !blueskyCheckpoint(state, did)) {
         return yield* ambiguousPublish(PROVIDER);
       }
       const session = yield* openSession(
@@ -185,16 +188,17 @@ export const blueskyPublisher: PlatformPublisher = {
               },
               catch: (error) => fromUnknownCreate(PROVIDER, error),
             });
-            if (!isBlueskyReceipt(data, did)) {
+            if (
+              !isBlueskyReceipt(data, did) ||
+              previous.some((receipt) => receipt.uri === data.uri)
+            ) {
               return yield* ambiguousPublish(PROVIDER);
             }
             return { uri: data.uri, cid: data.cid };
           }),
       });
-      const root = receipts[0];
       return {
-        platformPostId: root.uri,
-        platformPostUrl: `https://bsky.app/profile/${did}/post/${root.uri.split("/").at(-1)}`,
+        ...blueskyPublication(did, receipts[0]),
         platformId: ctx.socialProviderId,
         postId: content.postId,
         postedAt: new Date(),

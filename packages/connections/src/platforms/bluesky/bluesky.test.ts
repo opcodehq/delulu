@@ -79,6 +79,21 @@ it("keeps the first root and the immediately preceding parent after a restart", 
     blueskyReceipts: [ref(1), ref(2), ref(3)],
   });
 });
+it("rejects a repeated record URI before checkpointing another segment", async () => {
+  const ctx = context("one", "two", "three");
+  ctx.providerState = { blueskyReceipts: [ref(1)] };
+  createRecord.mockResolvedValue({ data: { ...ref(1), cid: "changed" } });
+  await expect(run(ctx)).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+  expect(createRecord).toHaveBeenCalledTimes(1);
+  expect(ctx.persistProviderState).toHaveBeenLastCalledWith({
+    blueskyCreating: true,
+    blueskyReceipts: [ref(1)],
+  });
+  ctx.providerState = { blueskyReceipts: [ref(1), ref(1)] };
+  await expect(run(ctx)).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+  expect(createRecord).toHaveBeenCalledTimes(1);
+});
+
 it("never repeats a create after a lost response", async () => {
   const ctx = context("one", "two");
   ctx.persistProviderState = async (state) => {

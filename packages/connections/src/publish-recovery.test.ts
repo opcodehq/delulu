@@ -1,5 +1,8 @@
 import { expect, it } from "vitest";
-import { canResumePublish, confirmedThreadRoot } from "./publish-recovery";
+import {
+  canResumePublish,
+  confirmedThreadPublication,
+} from "./publish-recovery";
 
 const tiktokPublishId = "publish_existing";
 
@@ -142,7 +145,7 @@ it.each(
   ].map((ids) => ({ ids }))
 )("rejects incomplete or invalid segment evidence $ids", ({ ids }) => {
   expect(
-    confirmedThreadRoot(
+    confirmedThreadPublication(
       "THREADS",
       threadSettings,
       { publishedSegmentIds: ids },
@@ -153,12 +156,14 @@ it.each(
 
 it("requires receipt evidence matching the exact destination and format", () => {
   const state = { publishedSegmentIds: ["111", "222"] };
-  expect(confirmedThreadRoot("THREADS", threadSettings, state, 2)).toBe("111");
   expect(
-    confirmedThreadRoot("TWITTER", threadSettings, state, 2)
+    confirmedThreadPublication("THREADS", threadSettings, state, 2)
+  ).toEqual({ platformPostId: "111", platformPostUrl: "" });
+  expect(
+    confirmedThreadPublication("TWITTER", threadSettings, state, 2)
   ).toBeUndefined();
   expect(
-    confirmedThreadRoot(
+    confirmedThreadPublication(
       "LINKEDIN",
       { platform: "LINKEDIN", values: {} },
       state,
@@ -166,20 +171,25 @@ it("requires receipt evidence matching the exact destination and format", () => 
     )
   ).toBeUndefined();
   expect(
-    confirmedThreadRoot("TWITTER", articleSettings, state, 2)
+    confirmedThreadPublication("TWITTER", articleSettings, state, 2)
   ).toBeUndefined();
   expect(
-    confirmedThreadRoot("TWITTER", articleSettings, { articleId: "300" }, 1)
+    confirmedThreadPublication(
+      "TWITTER",
+      articleSettings,
+      { articleId: "300" },
+      1
+    )
   ).toBeUndefined();
   const published = { articleId: "300", articlePostId: "301" };
-  expect(confirmedThreadRoot("TWITTER", articleSettings, published, 1)).toBe(
-    "301"
-  );
   expect(
-    confirmedThreadRoot("TWITTER", articleSettings, published, 2)
+    confirmedThreadPublication("TWITTER", articleSettings, published, 1)
+  ).toEqual({ platformPostId: "301", platformPostUrl: "" });
+  expect(
+    confirmedThreadPublication("TWITTER", articleSettings, published, 2)
   ).toBeUndefined();
   expect(
-    confirmedThreadRoot(
+    confirmedThreadPublication(
       "TWITTER",
       articleSettings,
       { ...published, ...state },

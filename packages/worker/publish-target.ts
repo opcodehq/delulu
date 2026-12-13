@@ -4,7 +4,7 @@ import { threadIssue } from "@delulu/connections/catalog";
 import {
   ConnectionStore,
   canResumePublish,
-  confirmedThreadRoot,
+  confirmedThreadPublication,
   runPublish,
 } from "@delulu/connections/worker";
 import {
@@ -153,17 +153,15 @@ function savedPublication(
   if (row.status !== "publishing" || !(exhausted || row.leaseExpired)) {
     return;
   }
-  const id = confirmedThreadRoot(
+  const result = confirmedThreadPublication(
     String(row.platform),
     row.settings,
     state,
-    segmentCount
+    segmentCount,
+    row.profileId
   );
-  if (id) {
-    return {
-      status: "PUBLISHED",
-      result: { platformPostId: id, platformPostUrl: "" },
-    };
+  if (result) {
+    return { status: "PUBLISHED", result };
   }
 }
 
@@ -310,7 +308,7 @@ const loadSelectedTarget = Effect.fnUntraced(function* (
       SELECT t.id, t.post_id, t.connection_id, t.group_id, t.settings, t.revision_id,
              t.provider_state, t.status, t.attempts, t.retry_safe,
              t.updated_at < now() - interval '15 minutes' AS lease_expired,
-             r.content, p.workspace_id, c.platform, p.status AS post_status
+             r.content, p.workspace_id, c.platform, c.profile_id, p.status AS post_status
       FROM post_targets t JOIN posts p ON p.id = t.post_id
       JOIN connections c ON c.id = t.connection_id AND c.workspace_id = p.workspace_id
       JOIN post_revisions r ON r.id = t.revision_id AND r.post_id = p.id

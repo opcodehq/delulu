@@ -1,4 +1,8 @@
-import { canResumeBluesky } from "./platforms/bluesky/checkpoint";
+import {
+  blueskyCheckpoint,
+  blueskyPublication,
+  validDid,
+} from "./platforms/bluesky/checkpoint";
 import {
   reelCheckpoint,
   storyCheckpoint,
@@ -25,7 +29,7 @@ export function canResumePublish(
     return isPendingPost(state);
   }
   if (platform === "BLUESKY") {
-    return canResumeBluesky(state);
+    return Boolean(blueskyCheckpoint(state));
   }
   if (platform === "INSTAGRAM") {
     return Boolean(instagramCheckpoint(state));
@@ -57,16 +61,15 @@ const isPostId = (id: unknown): id is string =>
 
 // A segment prefix cannot prove whether the next create went through. Only
 // the full ordered set, or an Article's published post ID, closes the target.
-export function confirmedThreadRoot(
+export function confirmedThreadPublication(
   platform: string,
   settings: unknown,
   state: Record<string, unknown> | undefined,
-  segmentCount: number
-): string | undefined {
+  segmentCount: number,
+  profileId?: unknown
+) {
   if (
-    !(state && segmentCount) ||
-    (platform !== "THREADS" && platform !== "TWITTER") ||
-    !settings ||
+    !(state && segmentCount && settings) ||
     typeof settings !== "object" ||
     !("platform" in settings) ||
     settings.platform !== platform ||
@@ -77,6 +80,18 @@ export function confirmedThreadRoot(
   ) {
     return;
   }
+  if (platform === "BLUESKY") {
+    if (typeof profileId !== "string" || !validDid.test(profileId)) {
+      return;
+    }
+    const receipts = blueskyCheckpoint(state, profileId);
+    return receipts && receipts.length === segmentCount
+      ? blueskyPublication(profileId, receipts[0])
+      : undefined;
+  }
+  if (platform !== "THREADS" && platform !== "TWITTER") {
+    return;
+  }
   const format =
     "format" in settings.values ? settings.values.format : undefined;
   if (platform === "TWITTER" && format === "article") {
@@ -84,7 +99,7 @@ export function confirmedThreadRoot(
       isPostId(state.articleId) &&
       isPostId(state.articlePostId) &&
       state.publishedSegmentIds === undefined
-      ? state.articlePostId
+      ? { platformPostId: state.articlePostId, platformPostUrl: "" }
       : undefined;
   }
   const ids = state.publishedSegmentIds;
@@ -99,5 +114,5 @@ export function confirmedThreadRoot(
   ) {
     return;
   }
-  return ids[0];
+  return { platformPostId: ids[0] as string, platformPostUrl: "" };
 }

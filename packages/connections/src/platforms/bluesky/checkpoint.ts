@@ -30,12 +30,30 @@ export function isBlueskyReceipt(
     match[2] !== ".."
   );
 }
-export function canResumeBluesky(state: Record<string, unknown>) {
+
+export function blueskyCheckpoint(
+  state: Record<string, unknown>,
+  did?: string
+): BlueskyReceipt[] | undefined {
   const receipts = state.blueskyReceipts;
-  return (
-    state.blueskyCreating === undefined &&
-    Array.isArray(receipts) &&
-    receipts.length > 0 &&
-    receipts.every((item) => isBlueskyReceipt(item))
-  );
+  if (
+    state.blueskyCreating !== undefined ||
+    !Array.isArray(receipts) ||
+    !receipts.length
+  ) {
+    return;
+  }
+  const seen = new Set<string>();
+  for (const item of receipts) {
+    if (!isBlueskyReceipt(item, did) || seen.has(item.uri)) {
+      return;
+    }
+    seen.add(item.uri);
+  }
+  return receipts;
 }
+
+export const blueskyPublication = (did: string, root: BlueskyReceipt) => ({
+  platformPostId: root.uri,
+  platformPostUrl: `https://bsky.app/profile/${did}/post/${root.uri.split("/").at(-1)}`,
+});
