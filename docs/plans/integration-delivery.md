@@ -617,3 +617,9 @@ Compare campaign and group status before interpreting the [ad status and policy 
 The first HTTP test returned 404. Simulated provider tests cover account and grant boundaries, parent mismatches, repeated cursors, duplicates, ad reuse and recovery from a response for the wrong view. Check the queries, omitted fields, manager access, policy results and pagination against an authorized Google Ads test account before enabling the route. No campaigns were changed.
 
 Local verification passed 802 unit tests, 386 disposable PostgreSQL integration tests, 38 browser checks on desktop and mobile, five type checks, lint, the Workers boundary and the Next production build with local workerd loopback warnings. See `.context/gdelivery-*.log`.
+
+### Branded review entry · 2026-12-14
+
+[Review links](../features/brand-domains.md#branded-review-links) now support a verified customer domain. The dialog uses the same URL for create, copy and open. The Worker redirects to a central preview with a signed alias. Views and feedback recheck the domain binding and use the existing share policy. The original token stays off the customer domain.
+
+The missing URL assertion failed before implementation. Isolated tests covered two agencies, a misconfigured host, token tampering, changed policy, expiry, feedback, link replacement, brand edits, domain revocation and central fallback. After correcting a post ID in the two-agency fixture, 387 PostgreSQL tests passed. Local checks also passed 929 unit tests, 26 desktop and mobile browser tests, type checks, lint, the Workers boundary and an example Next build with local workerd loopback warnings. The packed JS SDK and Python wheel verified 84 operations with 38 and 12 tests respectively. Evidence is in `.context/breview-*`. Edge deployment and live signed-in sessions remain unverified.

@@ -45,8 +45,12 @@ const ACCESS_OPTIONS: { value: Access; label: string; description: string }[] =
     },
   ];
 
-export const shareUrl = (token: string) =>
-  `${window.location.origin}/share/${token}`;
+interface LinkAddress {
+  token: string;
+  reviewUrl?: string | undefined;
+}
+const shareUrl = ({ token, reviewUrl }: LinkAddress) =>
+  reviewUrl ?? `${window.location.origin}/share/${token}`;
 
 function expiryLabel(expiresAt: string, expired: boolean) {
   const date = new Date(expiresAt);
@@ -117,9 +121,9 @@ export function ShareDialog({ postId, open, onOpenChange }: ShareDialogProps) {
     }
   };
 
-  const copy = async (token: string) => {
+  const copy = async (address: LinkAddress) => {
     try {
-      await navigator.clipboard.writeText(shareUrl(token));
+      await navigator.clipboard.writeText(shareUrl(address));
       setCopied(true);
       toast.success("Link copied");
     } catch {
@@ -131,7 +135,7 @@ export function ShareDialog({ postId, open, onOpenChange }: ShareDialogProps) {
     run(async () => {
       try {
         const created = await create.mutateAsync({ access });
-        await copy(created.token);
+        await copy(created);
       } catch (error) {
         // A teammate shared this post first with different settings; show
         // their link instead of copying a URL with the wrong access.
@@ -183,12 +187,12 @@ export function ShareDialog({ postId, open, onOpenChange }: ShareDialogProps) {
                 className="min-w-0 flex-1 font-mono text-xs"
                 onFocus={(event) => event.currentTarget.select()}
                 readOnly
-                value={shareUrl(current.token)}
+                value={shareUrl(current)}
               />
               <Button
                 className="shrink-0 [@media(pointer:coarse)]:h-11"
                 disabled={current.expired}
-                onClick={() => copy(current.token)}
+                onClick={() => copy(current)}
               >
                 <Icon icon={copied ? Tick02Icon : Copy01Icon} size={16} />
                 {copied ? "Copied" : "Copy link"}
@@ -252,7 +256,7 @@ export function ShareDialog({ postId, open, onOpenChange }: ShareDialogProps) {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Button asChild variant="ghost">
                 <a
-                  href={shareUrl(current.token)}
+                  href={shareUrl(current)}
                   rel="noopener noreferrer"
                   target="_blank"
                 >

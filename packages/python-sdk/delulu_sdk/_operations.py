@@ -738,6 +738,7 @@ ShareLinksGetResponseOption0 = TypedDict("ShareLinksGetResponseOption0", {
     'id': str,
     'postId': str,
     'token': str,
+    'reviewUrl': NotRequired[str | None],
     'access': Literal['anyone', 'workspace'],
     'expiresAt': str,
     'expired': bool,

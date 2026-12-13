@@ -1,19 +1,16 @@
 import { ConflictError } from "@delulu/contracts";
 import { roleScopeCeiling, type WorkspaceRole } from "@delulu/core";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { resolveDomainPage } from "./brand-domains";
-import { domainRegistry, domainSnapshot } from "./brand-registry";
+import {
+  domainSnapshot,
+  type WorkspaceDomainSettings,
+  workspaceDomain,
+} from "./brand-registry";
 import { sha256Hex } from "./crypto";
 
-export interface BrandReturnSettings {
-  readonly hosts: string;
-  readonly bindings: string;
-}
-
-const returnHosts = Schema.fromJsonString(
-  Schema.Record(Schema.String, Schema.String)
-);
+export type BrandReturnSettings = WorkspaceDomainSettings;
 const invalid = () =>
   new ConflictError({
     resource: "connection",
@@ -33,14 +30,11 @@ export function brandConnectionReturns(
     if (!settings) {
       return undefined;
     }
-    const hosts = yield* Schema.decodeUnknownEffect(returnHosts)(
-      settings.hosts
-    );
-    if (!Object.hasOwn(hosts, workspaceId)) {
+    const route = yield* workspaceDomain(settings, workspaceId);
+    if (!route) {
       return undefined;
     }
-    const host = hosts[workspaceId]!;
-    const registry = yield* domainRegistry(settings.bindings);
+    const { host, registry } = route;
     const binding = yield* resolveDomainPage(host, registry).pipe(
       Effect.provideService(SqlClient.SqlClient, sql)
     );

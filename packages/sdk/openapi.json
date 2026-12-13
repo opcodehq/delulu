@@ -33725,6 +33725,17 @@
                         "token": {
                           "type": "string"
                         },
+                        "reviewUrl": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "maxLength": 2048
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "access": {
                           "type": "string",
                           "enum": [
@@ -33867,6 +33878,17 @@
                     },
                     "token": {
                       "type": "string"
+                    },
+                    "reviewUrl": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 2048
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     },
                     "access": {
                       "type": "string",
@@ -34028,6 +34050,17 @@
                     },
                     "token": {
                       "type": "string"
+                    },
+                    "reviewUrl": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 2048
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     },
                     "access": {
                       "type": "string",

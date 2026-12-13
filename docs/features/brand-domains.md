@@ -45,7 +45,7 @@ Unavailable evidence suspends routing and schedules another check in a minute fo
 
 The [isolated Worker](../../apps/api/src/brand-ingress.ts) has its own [configuration](../../apps/api/wrangler.brand.toml) with no public routes attached. It needs the same `BRAND_DOMAIN_RECHECKS` mapping as the scheduler, the exact HTTPS origin of the central app in `APP_BASE_URL` and read-only database access via Hyperdrive or `DATABASE_URL`. Keep provider credentials on the API. Use a direct edge route that preserves the HTTPS request URL and matching Host. Never send a customer hostname to the general API or dashboard origin.
 
-The Worker accepts GET and HEAD for the welcome page, the connection return page and their sign-in links. It rejects forwarded hosts, conflicting authority, query strings, unknown paths and unverified hosts. Each request reads the current domain and published brand in one database snapshot. Responses are uncached and do not set cookies. The link fingerprint binds hostname, routing target, provider zone and record, claim, brand, public slug and revision. A transfer or edit invalidates old links. Reload the welcome page for the current destination.
+The Worker accepts GET and HEAD for the welcome page, the connection return page, their sign-in links and review redirects. It rejects forwarded hosts, conflicting authority, query strings, unknown paths and unverified hosts. Each request reads the current domain and published brand in one database snapshot. Responses are uncached and do not set cookies. The link fingerprint binds hostname, routing target, provider zone and record, claim, brand, public slug and revision. A transfer or edit invalidates old links. Reload the welcome page for the current destination.
 
 Sign-in uses a 303 to the existing central `/b/<slug>/sign-in` page. The customer host receives no identity-provider callback or session. The central app still enforces authentication, membership and onboarding. This entry point does not implement a return to a custom domain after authentication.
 
@@ -74,3 +74,13 @@ The registry permits one verified claim per hostname. Pending claims do not rese
 Only call `resolveDomain` with an exact hostname from trusted ingress. A null result must not serve another agency. A binding identifies a published brand and its revision, never workspace access. Pin the claim and brand in any additional callback flow and resolve again before redirecting. The owner status response shows historical evidence. It cannot authorize an incoming request.
 
 Production still needs journal reconciliation, provider provisioning and removal, renewal capacity testing, edge route setup, dashboard and sign-in verification with real sessions, live destination selection and callback verification and authorized DNS and certificate tests. Registry revocation alone does not delete an external hostname or certificate.
+
+## Branded review links
+
+For the isolated pilot, configure the API with `BRAND_REVIEW_HOSTS` using a JSON workspace-to-host mapping such as `{"workspace_aaaaaaaaaaaa":"app.studio.test"}`. Configure the same domain registry on the API and the dedicated Worker. Keep the workspace mapping on the API. This option is independent of connection returns.
+
+When the mapped domain belongs to the workspace agency and its published brand is verified, share creation, lookup and updates return an optional `reviewUrl`. Use it unchanged for copying or opening a preview. Without a qualifying claim the dialog uses the existing central link. The original token remains available to authorized API clients.
+
+The customer host checks the brand fingerprint and redirects to the central preview. The API authenticates the signed alias and rechecks the current domain, brand revision, link, expiry and workspace policy for viewing and feedback. A brand edit or replacement claim requires copying a fresh URL. Revoking a domain blocks its aliases. Turn off the share itself to invalidate access through the original central token as well.
+
+Treat both URLs as private. Exclude `/review/` and `/share/` paths from request logs and analytics. The redirect carries the alias only. The central app serves the preview, member sign-in and feedback. It still needs live session and edge verification before rollout.

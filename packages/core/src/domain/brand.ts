@@ -1,5 +1,9 @@
 import { Schema } from "effect";
 
+// The domain Worker and the central review service accept the same opaque path.
+export const reviewAliasPattern =
+  /^r1\.([a-f0-9]{64})\.(share_link_[A-Za-z0-9_-]{12})\.[a-f0-9]{64}$/;
+
 const numericHostname = /^[\d.]+$/;
 
 /** Public links are rendered by the browser; servers never fetch these URLs. */

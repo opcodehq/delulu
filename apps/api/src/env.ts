@@ -151,6 +151,7 @@ export interface Env {
   readonly WHATSAPP_VERIFY_TOKEN?: string;
   readonly WHATSAPP_APP_SECRET?: string;
   readonly WHATSAPP_ACCESS_TOKEN?: string;
+  readonly BRAND_REVIEW_HOSTS?: string;
   readonly BRAND_CONNECTION_RETURNS?: string;
   readonly BRAND_DOMAIN_RECHECKS?: string;
   readonly BRAND_DOMAIN_READ_TOKEN?: string;

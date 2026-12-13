@@ -323,7 +323,8 @@ const completeCheck = Effect.fnUntraced(function* (
 // presentation, never membership. Callback consumers must recheck the claim ID.
 export const resolveDomainPage = Effect.fn("BrandDomain.page")(function* (
   value: string,
-  policy: DomainRegistry
+  policy: DomainRegistry,
+  workspaceId?: string
 ) {
   const hostname = brandHostname(value, policy);
   const hostnameId = hostname && policy.hostnameIds.get(hostname);
@@ -336,7 +337,8 @@ export const resolveDomainPage = Effect.fn("BrandDomain.page")(function* (
       b.dark_logo_url,b.support_url,b.privacy_url,b.terms_url
     FROM brand_domain_claims c JOIN brands b ON b.id=c.brand_id
     WHERE c.hostname=${hostname} AND c.routing_target=${policy.target} AND c.zone_id=${policy.zoneId} AND c.provider_id=${hostnameId}
-      AND c.verified_until>clock_timestamp() AND c.revoked_at IS NULL AND b.published`;
+      AND c.verified_until>clock_timestamp() AND c.revoked_at IS NULL AND b.published
+      ${workspaceId === undefined ? sql`` : sql`AND EXISTS(SELECT 1 FROM workspaces w WHERE w.id=${workspaceId} AND w.deleted_at IS NULL AND w.agency_id=b.agency_id)`}`;
   return binding
     ? { claimId: binding.claimId, brand: toBrandPresentation(binding) }
     : null;

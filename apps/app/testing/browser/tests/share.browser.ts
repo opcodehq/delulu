@@ -205,6 +205,39 @@ const openShareDialog = async (page: import("@playwright/test").Page) => {
   return page.getByRole("dialog", { name: "Share preview" });
 };
 
+test("copies and opens the same branded review URL without the original token", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const reviewUrl =
+    "https://review.agency.test/review/r1." +
+    "a".repeat(64) +
+    ".share_link_123456789012." +
+    "b".repeat(64);
+  await page.addInitScript((url) => {
+    window.fixtureConfig = { samplePosts: true, reviewUrl: url };
+  }, reviewUrl);
+  await page.goto("/posts");
+  const dialog = await openShareDialog(page);
+  await dialog.getByRole("button", { name: "Create and copy link" }).click();
+  await expect(dialog.getByRole("textbox", { name: "Share link" })).toHaveValue(
+    reviewUrl
+  );
+  await expect(
+    dialog.getByRole("link", { name: "Open preview" })
+  ).toHaveAttribute("href", reviewUrl);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    reviewUrl
+  );
+  await dialog.getByRole("radio", { name: "Workspace members only" }).click();
+  await expect(
+    dialog.getByRole("radio", { name: "Workspace members only" })
+  ).toBeChecked();
+  await expect(dialog.getByRole("textbox", { name: "Share link" })).toHaveValue(
+    reviewUrl
+  );
+});
 test("team workspaces default new links to members only", async ({ page }) => {
   await page.addInitScript(() => {
     window.fixtureConfig = {

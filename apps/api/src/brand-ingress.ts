@@ -1,4 +1,8 @@
-import { BrandPresentation, BrandUrl } from "@delulu/core/domain/brand";
+import {
+  BrandPresentation,
+  BrandUrl,
+  reviewAliasPattern,
+} from "@delulu/core/domain/brand";
 import {
   domainRegistry,
   domainSnapshot,
@@ -29,6 +33,10 @@ export async function serveBrandDomain(
 ) {
   const url = new URL(request.url);
   const host = request.headers.get("host");
+  const alias = url.pathname.startsWith("/review/")
+    ? url.pathname.slice("/review/".length)
+    : "";
+  const review = reviewAliasPattern.exec(alias);
   if (
     url.protocol !== "https:" ||
     url.port ||
@@ -36,7 +44,7 @@ export async function serveBrandDomain(
     request.headers.has("forwarded") ||
     request.headers.has("x-forwarded-host") ||
     url.search ||
-    (url.pathname !== "/" && !loginPath.test(url.pathname))
+    (url.pathname !== "/" && !review && !loginPath.test(url.pathname))
   ) {
     return missing();
   }
@@ -74,6 +82,16 @@ export async function serveBrandDomain(
       page.claimId,
       brand
     );
+    // The central service authenticates the alias and enforces live workspace policy.
+    if (review) {
+      if (review[1] !== snapshot) {
+        return missing();
+      }
+      return new Response(null, {
+        status: 303,
+        headers: { ...headers, location: origin.origin + "/share/" + alias },
+      });
+    }
     const signIn = "/sign-in/" + snapshot;
     const returning = url.pathname === "/connection/" + snapshot;
     if (url.pathname !== "/" && !returning) {

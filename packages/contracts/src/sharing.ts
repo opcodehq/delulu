@@ -1,4 +1,4 @@
-import { BrandPresentation } from "@delulu/core/domain/brand";
+import { BrandPresentation, BrandUrl } from "@delulu/core/domain/brand";
 import {
   MAX_SHARE_AUTHOR_LENGTH,
   MAX_SHARE_BODY_LENGTH,
@@ -27,6 +27,7 @@ export const ShareLinkView = Schema.Struct({
   id: Schema.String,
   postId: Schema.String,
   token: Schema.String,
+  reviewUrl: Schema.optional(BrandUrl),
   access: ShareAccess,
   expiresAt: Schema.String,
   expired: Schema.Boolean,

@@ -16,6 +16,7 @@ import {
   TokenCipher,
   type WorkspaceId,
 } from "@delulu/core";
+import { reviewAliasPattern } from "@delulu/core/domain/brand";
 import { MAX_SHARE_AUTHOR_LENGTH } from "@delulu/core/publishing/share-limits";
 import { Context, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
@@ -23,8 +24,11 @@ import {
   type BrandPresentationRow,
   toBrandPresentation,
 } from "./brand-presentation";
+import { brandReviews, ShareReviewConfig } from "./brand-review";
 import { randomTokenBase64Url, sha256Hex } from "./crypto";
 import { PostService } from "./posts";
+
+export { ShareReviewConfig } from "./brand-review";
 
 /** Feedback kept per post; bounds storage from a link that's been shared widely. */
 export const MAX_SHARE_COMMENTS_PER_POST = 500;
@@ -127,20 +131,29 @@ export class ShareLinkService extends Context.Service<
       const cipher = yield* TokenCipher;
       const posts = yield* PostService;
 
-      const linkOutput = Effect.fn("ShareLinkService.linkOutput")(function* (
-        row: Record<string, unknown>
-      ) {
-        const token = yield* cipher
+      const reviews = brandReviews(sql, yield* ShareReviewConfig);
+      const decrypt = (row: Record<string, unknown>) =>
+        cipher
           .decrypt({
             ciphertext: String(row.tokenCiphertext),
             cipherVersion: "v1",
           })
           .pipe(Effect.orDie);
+      const linkOutput = Effect.fn("ShareLinkService.linkOutput")(function* (
+        row: Record<string, unknown>
+      ) {
+        const token = yield* decrypt(row);
+        const reviewUrl = yield* reviews.url(
+          String(row.workspaceId),
+          String(row.id),
+          token
+        );
         const expiresAt = iso(row.expiresAt);
         return {
           id: String(row.id),
           postId: String(row.postId),
           token,
+          ...(reviewUrl ? { reviewUrl } : {}),
           access: effectiveAccess(row.access, row.publicShareLinks),
           expiresAt,
           expired: Date.parse(expiresAt) <= Date.now(),
@@ -151,7 +164,7 @@ export class ShareLinkService extends Context.Service<
       const findActive = (workspaceId: WorkspaceId, postId: string) =>
         sql<
           Record<string, unknown>
-        >`SELECT l.id, l.post_id, l.token_ciphertext, l.access, l.expires_at,
+        >`SELECT l.id, l.workspace_id, l.post_id, l.token_ciphertext, l.access, l.expires_at,
             l.created_at, w.public_share_links
           FROM post_share_links l JOIN workspaces w ON w.id = l.workspace_id
           WHERE l.workspace_id = ${workspaceId} AND l.post_id = ${postId}
@@ -281,21 +294,37 @@ export class ShareLinkService extends Context.Service<
         token: string,
         viewer: ShareViewer
       ) {
-        const tokenHash = yield* hashToken(token);
+        const alias = reviewAliasPattern.exec(token);
+        const lookup = alias
+          ? sql`l.id=${alias[2]!}`
+          : sql`l.token_hash=${yield* hashToken(token)}`;
         const rows = yield* sql<
           Record<string, unknown> &
             (BrandPresentationRow | { readonly id: null })
-        >`SELECT l.id AS link_id, l.workspace_id,
+        >`SELECT l.id AS link_id, l.workspace_id, ${alias ? sql`l.token_ciphertext,` : sql``}
             l.post_id, l.access, l.expires_at, l.revoked_at, w.name AS workspace_name,
             w.public_share_links, b.id, b.public_slug, b.display_name, b.accent_color,
             b.logo_url, b.dark_logo_url, b.support_url, b.privacy_url, b.terms_url, b.revision
           FROM post_share_links l JOIN workspaces w ON w.id = l.workspace_id
           LEFT JOIN brands b ON b.agency_id = w.agency_id AND b.published
-          WHERE l.token_hash = ${tokenHash} AND w.deleted_at IS NULL`.pipe(
-          Effect.orDie
-        );
+          WHERE ${lookup} AND w.deleted_at IS NULL`.pipe(Effect.orDie);
         const link = rows[0];
         if (!link || link.revokedAt !== null) {
+          return yield* linkNotFound();
+        }
+        if (
+          alias &&
+          !(
+            link.id &&
+            (yield* reviews.valid(
+              token,
+              String(link.workspaceId),
+              yield* decrypt(link),
+              link.id,
+              Number(link.revision)
+            ))
+          )
+        ) {
           return yield* linkNotFound();
         }
         const expiresAt = iso(link.expiresAt);

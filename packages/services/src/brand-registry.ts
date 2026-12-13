@@ -2,6 +2,28 @@ import { Effect, Schema } from "effect";
 import type { DomainRegistry } from "./brand-domains";
 import { sha256Hex } from "./crypto";
 
+export interface WorkspaceDomainSettings {
+  readonly hosts: string;
+  readonly bindings: string;
+}
+const workspaceHosts = Schema.fromJsonString(
+  Schema.Record(Schema.String, Schema.String)
+);
+export const workspaceDomain = Effect.fnUntraced(function* (
+  settings: WorkspaceDomainSettings,
+  workspaceId: string
+) {
+  const hosts = yield* Schema.decodeUnknownEffect(workspaceHosts)(
+    settings.hosts
+  );
+  if (!Object.hasOwn(hosts, workspaceId)) {
+    return undefined;
+  }
+  return {
+    host: hosts[workspaceId]!,
+    registry: yield* domainRegistry(settings.bindings),
+  };
+});
 const domainBindings = Schema.fromJsonString(
   Schema.Struct({
     zoneId: Schema.String,

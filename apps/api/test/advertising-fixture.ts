@@ -26,6 +26,7 @@ export const advertisingBase = (
   identities = subjects,
   overrides: Pick<
     Env,
+    | "BRAND_REVIEW_HOSTS"
     | "BRAND_CONNECTION_RETURNS"
     | "BRAND_DOMAIN_RECHECKS"
     | "CONNECTION_STATE_SECRET"

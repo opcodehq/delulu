@@ -374,6 +374,7 @@ export interface FixtureConfig
   holdOrgSwitch?: boolean;
   /** A teammate already shared the post with anyone; creating conflicts. */
   shareConflict?: boolean;
+  reviewUrl?: string;
   googleBusinessTargets?: {
     id: string;
     title: string;
@@ -842,6 +843,7 @@ export function installFixtures() {
           id: "share_link_fixture",
           postId: shareManage[1],
           token: "fixture-share-token",
+          ...(config.reviewUrl ? { reviewUrl: config.reviewUrl } : {}),
           access: payload.access ?? shareLink?.access ?? "anyone",
           expiresAt: "2026-10-09T12:00:00.000Z",
           expired: false,

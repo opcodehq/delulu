@@ -1,10 +1,11 @@
 import { BrandDomainApi } from "@delulu/contracts/brand-domains";
-import { MemberId, makeId, WorkspaceId } from "@delulu/core";
+import { MemberId, makeId, PostId, WorkspaceId } from "@delulu/core";
 import { proposalDatabase } from "@delulu/db/testing/proposal";
 import {
   AgencyService,
   ConnectionsService,
   IdentityService,
+  ShareLinkService,
 } from "@delulu/services";
 import { resolveDomain } from "@delulu/services/private-brand-domains";
 import { Effect, Layer, Redacted } from "effect";
@@ -593,5 +594,142 @@ it("brands destination choices, permits one valid save and rejects revoked selec
         yield* sql`SELECT id FROM connections WHERE workspace_id=${workspace}`
       ).toHaveLength(1);
     }).pipe(Effect.provide(advertisingBase(pg, subjects, settings)))
+  );
+});
+
+it("pins review URLs to a verified domain while enforcing live share access", async () => {
+  const host = "review.agency.test";
+  const { workspace, settings, setup } = browserSetup(host);
+  const otherHost = "other.review.test";
+  const other = browserSetup(otherHost);
+  const registry = JSON.parse(settings.BRAND_DOMAIN_RECHECKS);
+  const config = {
+    ...settings,
+    BRAND_DOMAIN_RECHECKS: JSON.stringify({
+      ...registry,
+      hostnameIds: {
+        ...registry.hostnameIds,
+        ...JSON.parse(other.settings.BRAND_DOMAIN_RECHECKS).hostnameIds,
+      },
+    }),
+    BRAND_REVIEW_HOSTS: JSON.stringify({
+      [workspace]: host,
+      [other.workspace]: host,
+    }),
+    APP_BASE_URL: "https://app.platform.test",
+  };
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const { sql } = yield* setup;
+      const shares = yield* ShareLinkService;
+      yield* other.setup;
+      const draft = Effect.fnUntraced(function* (workspace: WorkspaceId) {
+        const [member] = yield* sql<{
+          id: string;
+        }>`SELECT id FROM workspace_members WHERE workspace_id=${workspace}`;
+        const postId = makeId(PostId);
+        yield* sql`INSERT INTO posts (id,workspace_id,status,content,created_by_member_id,source)
+ VALUES (${postId},${workspace},'draft','{"groups":[{"id":"group","isDefault":true,"segments":[{"text":"Preview","media":[]}]}]}'::jsonb,${member!.id},'app')`;
+        return { workspaceId: workspace, postId, memberId: member!.id };
+      });
+      const foreign = yield* shares.create({
+        ...(yield* draft(other.workspace)),
+        access: "anyone",
+      });
+      expect(foreign.reviewUrl).toBeUndefined();
+      const request = yield* draft(workspace);
+      const { postId } = request;
+      const link = yield* shares.create({ ...request, access: "anyone" });
+      expect(link.reviewUrl).toBeDefined();
+      const url = new URL(link.reviewUrl!);
+      expect(url.origin).toBe("https://" + host);
+      expect(url.pathname.startsWith("/review/")).toBe(true);
+      expect(url.href).not.toContain(link.token);
+      const alias = url.pathname.slice("/review/".length);
+      const visit = (href: string) =>
+        Effect.promise(() => serveBrandDomain(new Request(href), config, pg));
+      expect((yield* visit(url.href.replace(host, otherHost))).status).toBe(
+        404
+      );
+      const response = yield* visit(url.href);
+      expect(response.status).toBe(303);
+      expect(response.headers.get("location")).toBe(
+        config.APP_BASE_URL + "/share/" + alias
+      );
+      expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect((yield* visit(url.href + "?redirect=evil")).status).toBe(404);
+      expect((yield* shares.view(alias, null)).brand?.displayName).toBe(
+        "Return Studio"
+      );
+      const changed = alias.slice(0, -1) + (alias.endsWith("a") ? "b" : "a");
+      expect((yield* Effect.flip(shares.view(changed, null)))._tag).toBe(
+        "NotFoundError"
+      );
+      yield* shares.comment({
+        token: alias,
+        viewer: null,
+        authorName: "Reviewer",
+        body: "Ready",
+      });
+      expect((yield* shares.view(link.token, null)).comments[0]?.body).toBe(
+        "Ready"
+      );
+      yield* sql`UPDATE post_share_links SET expires_at=now()-interval '1 second' WHERE id=${link.id}`;
+      expect((yield* Effect.flip(shares.view(alias, null)))._tag).toBe(
+        "ShareLinkExpiredError"
+      );
+      yield* shares.update({ ...request, renew: true });
+      yield* sql`UPDATE workspaces SET public_share_links=false WHERE id=${workspace}`;
+      expect((yield* Effect.flip(shares.view(alias, null)))._tag).toBe(
+        "UnauthorizedError"
+      );
+      yield* sql`UPDATE workspaces SET public_share_links=true WHERE id=${workspace}`;
+      const restricted = yield* shares.update({
+        ...request,
+        access: "workspace",
+      });
+      expect(restricted.reviewUrl).toBe(url.href);
+      expect((yield* Effect.flip(shares.view(alias, null)))._tag).toBe(
+        "UnauthorizedError"
+      );
+      expect(
+        (yield* shares.view(alias, {
+          userId: "member",
+          authorize: (id) =>
+            id === workspace ? Effect.void : Effect.fail("foreign"),
+        })).postId
+      ).toBe(postId);
+      yield* shares.update({ ...request, access: "anyone" });
+      yield* sql`UPDATE brands SET revision=revision+1 WHERE id=(SELECT brand_id FROM brand_domain_claims WHERE hostname=${host})`;
+      expect((yield* visit(url.href)).status).toBe(404);
+      expect((yield* Effect.flip(shares.view(alias, null)))._tag).toBe(
+        "NotFoundError"
+      );
+      const fresh = (yield* shares.get(workspace, postId))!;
+      expect(fresh.reviewUrl).not.toBe(url.href);
+      const previous = new URL(fresh.reviewUrl!).pathname.slice(
+        "/review/".length
+      );
+      yield* shares.revoke(workspace, postId);
+      const replacement = yield* shares.create({
+        ...request,
+        access: "anyone",
+      });
+      expect((yield* Effect.flip(shares.view(previous, null)))._tag).toBe(
+        "NotFoundError"
+      );
+      const second = new URL(replacement.reviewUrl!).pathname.slice(
+        "/review/".length
+      );
+      expect((yield* shares.view(second, null)).postId).toBe(postId);
+      yield* sql`UPDATE brand_domain_claims SET verified_until=NULL,revoked_at=now() WHERE hostname=${host}`;
+      expect((yield* visit(fresh.reviewUrl!)).status).toBe(404);
+      expect((yield* Effect.flip(shares.view(second, null)))._tag).toBe(
+        "NotFoundError"
+      );
+      expect((yield* shares.get(workspace, postId))?.reviewUrl).toBeUndefined();
+      expect((yield* shares.view(replacement.token, null)).postId).toBe(postId);
+    }).pipe(Effect.provide(advertisingBase(pg, subjects, config)))
   );
 });
