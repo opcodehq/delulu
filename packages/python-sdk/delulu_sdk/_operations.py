@@ -511,7 +511,9 @@ PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption7 = TypedDict("Pos
 })
 
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption8Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption8Values", {
-    'replyControl': Literal['everyone', 'following', 'mentioned'],
+    'replyControl': Literal['everyone', 'following', 'mentioned', 'followers'],
+    'topicTag': NotRequired[str | None],
+    'previewLink': NotRequired[str | None],
 })
 
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption8 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption8", {

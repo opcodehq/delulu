@@ -61,7 +61,14 @@ describe("Threads publishing", () => {
       threadsPublisher
         .publish({
           socialProviderId: "connection_threads",
-          content: content([{ text: "Hello Threads", media: [] }]),
+          content: {
+            ...content([{ text: "Hello Threads", media: [] }]),
+            providerSettings: {
+              type: "THREADS",
+              socialProviderId: "connection_threads",
+              settings: { replyControl: "following" },
+            },
+          },
         })
         .pipe(Effect.provide(Store))
     );
@@ -71,6 +78,9 @@ describe("Threads publishing", () => {
       platformPostUrl: "https://www.threads.net/@threads-user/post/1",
     });
     const createUrl = new URL(String(post.mock.calls[0]?.[0]));
+    expect(createUrl.searchParams.get("reply_control")).toBe(
+      "accounts_you_follow"
+    );
     expect(createUrl.searchParams.get("media_type")).toBe("TEXT");
     expect(createUrl.searchParams.get("text")).toBe("Hello Threads");
   });
@@ -119,9 +129,19 @@ describe("Threads publishing", () => {
         (url) => url.searchParams.get("is_carousel_item") === "true"
       )
     ).toBe(true);
+    expect(
+      childUrls.every(
+        (url) =>
+          !(
+            url.searchParams.has("reply_control") ||
+            url.searchParams.has("topic_tag")
+          )
+      )
+    ).toBe(true);
     expect(childUrls[0]?.searchParams.get("alt_text")).toBe("Morning light");
     expect(childUrls.every((url) => !url.searchParams.has("text"))).toBe(true);
     const carouselUrl = new URL(String(post.mock.calls[2]?.[0]));
+    expect(carouselUrl.searchParams.get("reply_control")).toBe("everyone");
     expect(carouselUrl.searchParams.get("text")).toBe("Carousel");
     expect(carouselUrl.searchParams.get("media_type")).toBe("CAROUSEL");
     expect(carouselUrl.searchParams.get("children")).toBe("child_1,child_2");
@@ -187,16 +207,27 @@ describe("Threads publishing", () => {
         "THREADS",
         {
           socialProviderId: "connection_threads",
-          content: content([
-            { text: "First", media: [] },
-            {
-              text: "Second",
-              media: [
-                { mediaType: "IMAGE", url: "https://media.test/photo.jpg" },
-                { mediaType: "VIDEO", url: "https://media.test/video.mp4" },
-              ],
+          content: {
+            providerSettings: {
+              socialProviderId: "connection_threads",
+              type: "THREADS",
+              settings: {
+                replyControl: "mentioned",
+                topicTag: "City art",
+                previewLink: "https://example.test/city?a=1&b=2",
+              },
             },
-          ]),
+            ...content([
+              { text: "First", media: [] },
+              {
+                text: "Second",
+                media: [
+                  { mediaType: "IMAGE", url: "https://media.test/photo.jpg" },
+                  { mediaType: "VIDEO", url: "https://media.test/video.mp4" },
+                ],
+              },
+            ]),
+          },
           providerState,
           persistProviderState: async (state) => {
             providerState = state;
@@ -213,7 +244,16 @@ describe("Threads publishing", () => {
     });
     expect(providerState).toEqual({ publishedSegmentIds: ["root", "reply"] });
     expect(post).toHaveBeenCalledTimes(8);
+    const root = new URL(String(post.mock.calls[0]?.[0]));
+    expect(root.searchParams.get("topic_tag")).toBe("City art");
+    expect(root.searchParams.get("reply_control")).toBe("mentioned_only");
+    expect(root.searchParams.get("link_attachment")).toBe(
+      "https://example.test/city?a=1&b=2"
+    );
     const parent = new URL(String(post.mock.calls[6]?.[0]));
+    expect(parent.searchParams.get("reply_control")).toBe("mentioned_only");
+    expect(parent.searchParams.has("topic_tag")).toBe(false);
+    expect(parent.searchParams.has("link_attachment")).toBe(false);
     expect(parent.searchParams.get("children")).toBe("retry_photo,retry_video");
     expect(parent.searchParams.get("reply_to_id")).toBe("root");
     expect(get.mock.calls.some(([url]) => url.endsWith("/retry_video"))).toBe(
@@ -221,6 +261,43 @@ describe("Threads publishing", () => {
     );
     await run();
     expect(post).toHaveBeenCalledTimes(8);
+  });
+
+  it("refuses cross-account settings and incompatible links before creating a container", async () => {
+    const post = vi
+      .spyOn(axios, "post")
+      .mockRejectedValue(new Error("unexpected provider call"));
+    for (const socialProviderId of ["other", "connection_threads"]) {
+      const outcome = await runPublish(
+        "THREADS",
+        {
+          socialProviderId: "connection_threads",
+          content: {
+            ...content([
+              {
+                text: "Image",
+                media: [
+                  { mediaType: "IMAGE", url: "https://example.test/1.jpg" },
+                ],
+              },
+            ]),
+            providerSettings: {
+              type: "THREADS",
+              socialProviderId,
+              settings: {
+                replyControl: "mentioned",
+                ...(socialProviderId === "other"
+                  ? {}
+                  : { previewLink: "https://example.test" }),
+              },
+            },
+          },
+        },
+        Store
+      );
+      expect(outcome.status).toBe("FAILED");
+    }
+    expect(post).not.toHaveBeenCalled();
   });
 
   it("keeps the accepted post identity if permalink lookup fails", async () => {

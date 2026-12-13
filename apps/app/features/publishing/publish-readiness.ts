@@ -9,6 +9,10 @@ import type {
   SocialType,
 } from "@delulu/core/publishing/post";
 import {
+  threadsPreviewIssue,
+  threadsTopicIssue,
+} from "@delulu/core/publishing/threads";
+import {
   PLATFORM_CHARACTER_LIMITS,
   PLATFORM_MEDIA_RULES,
 } from "@/features/publishing/platform-rules";
@@ -73,6 +77,19 @@ export function getPublishIssues(
     }
 
     const target = settings[socialId];
+    if (socialType === "THREADS" && target?.type === "THREADS") {
+      const topic = threadsTopicIssue(target.settings.topicTag);
+      const preview = threadsPreviewIssue(
+        target.settings.previewLink,
+        Boolean(segments[0]?.media.length)
+      );
+      if (topic) {
+        push("topic", topic);
+      }
+      if (preview) {
+        push("preview", preview);
+      }
+    }
     if (socialType === "BLUESKY" && target?.type === "BLUESKY") {
       const issue = blueskyLanguageIssue(target.settings.languages);
       if (issue) {

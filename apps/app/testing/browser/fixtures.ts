@@ -319,6 +319,7 @@ export interface FixtureConfig
     ArticleFixtureConfig,
     MediaUploadFixtureConfig,
     CancellationFixtureConfig {
+  threadsPost?: boolean;
   blueskyPost?: boolean;
   facebookPage?: boolean;
   pinterestPost?: boolean;
@@ -385,6 +386,7 @@ export function installFixtures() {
   window.fixtureConfig ??= {
     dashboardWarnings: new URLSearchParams(location.search).has("warnings"),
     connections: new URLSearchParams(location.search).has("accounts"),
+    threadsPost: new URLSearchParams(location.search).has("threads"),
     blueskyPost: new URLSearchParams(location.search).has("bluesky"),
     facebookPage: new URLSearchParams(location.search).has("facebook"),
     signedOut: new URLSearchParams(location.search).has("signed-out"),
@@ -1138,48 +1140,60 @@ export function installFixtures() {
       ]);
     } else if (config.connections && url.pathname.endsWith("/connections")) {
       body = list(
-        config.blueskyPost
+        config.threadsPost
           ? [
               ...fixtureConnections,
               {
                 ...fixtureConnections[0],
-                id: "connection_bluesky",
-                profileId: "did:plc:abcdefghijklmnopqrstuvwx",
-                platform: "BLUESKY",
-                displayName: "Example Sky",
-                username: "example.bsky.social",
+                id: "connection_threads",
+                profileId: "4321",
+                platform: "THREADS",
+                displayName: "Example Threads",
+                username: "examplethreads",
               },
             ]
-          : config.facebookPage
+          : config.blueskyPost
             ? [
                 ...fixtureConnections,
                 {
                   ...fixtureConnections[0],
-                  id: "connection_facebook",
-                  profileId: "page",
-                  platform: "FACEBOOK",
-                  displayName: "Example Page",
-                  username: "examplepage",
+                  id: "connection_bluesky",
+                  profileId: "did:plc:abcdefghijklmnopqrstuvwx",
+                  platform: "BLUESKY",
+                  displayName: "Example Sky",
+                  username: "example.bsky.social",
                 },
               ]
-            : config.linkedinPost
-              ? fixtureConnections.map((account) =>
-                  account.platform === "LINKEDIN"
-                    ? { ...account, accountType: config.linkedinPost }
-                    : account
-                )
-              : config.pinterestPost || config.snapchatPost
-                ? fixtureConnections.map((connection) =>
-                    connection.id === "connection_x"
-                      ? {
-                          ...connection,
-                          platform: config.snapchatPost
-                            ? "SNAPCHAT"
-                            : "PINTEREST",
-                        }
-                      : connection
+            : config.facebookPage
+              ? [
+                  ...fixtureConnections,
+                  {
+                    ...fixtureConnections[0],
+                    id: "connection_facebook",
+                    profileId: "page",
+                    platform: "FACEBOOK",
+                    displayName: "Example Page",
+                    username: "examplepage",
+                  },
+                ]
+              : config.linkedinPost
+                ? fixtureConnections.map((account) =>
+                    account.platform === "LINKEDIN"
+                      ? { ...account, accountType: config.linkedinPost }
+                      : account
                   )
-                : fixtureConnections
+                : config.pinterestPost || config.snapchatPost
+                  ? fixtureConnections.map((connection) =>
+                      connection.id === "connection_x"
+                        ? {
+                            ...connection,
+                            platform: config.snapchatPost
+                              ? "SNAPCHAT"
+                              : "PINTEREST",
+                          }
+                        : connection
+                    )
+                  : fixtureConnections
       );
     } else if (listEndpoint.test(url.pathname)) {
       body = list();

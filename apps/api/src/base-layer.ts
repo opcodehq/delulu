@@ -98,6 +98,7 @@ import { messagingProvidersLayer } from "./messaging-providers";
  * dev / `wrangler dev`). Postgres comes via Hyperdrive in production.
  */
 export interface BaseLayerOverrides {
+  readonly pg?: ReturnType<typeof makePgLayer>;
   readonly clerk?: Layer.Layer<ClerkTokenVerifier>;
   readonly clerkAdmin?: Layer.Layer<ClerkAdminService>;
   readonly rateLimiter?: Layer.Layer<RateLimiterService>;
@@ -119,7 +120,7 @@ export const makeBaseLayer = (
 ): Layer.Layer<AppServices> => {
   // Transform column names only, NOT keys inside jsonb values. Content graphs
   // contain data-derived ids that recursive key transforms can corrupt.
-  const Pg = makePgLayer(env);
+  const Pg = overrides.pg ?? makePgLayer(env);
   const Config = authConfigLayer(env);
   const Deployment = DeploymentConfig.layer({
     mode:

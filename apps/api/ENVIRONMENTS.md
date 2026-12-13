@@ -70,3 +70,14 @@ admin-only (`googleBusiness` feature flag) until that approval is in place.
 Leave `DELULU_WEBHOOK_WORKSPACES` empty to disable outbound events. See
 [operator enrollment and verification](../../docs/workspace-webhooks.md)
 before configuring the workspace allowlist and `DELULU_WEBHOOK_SVIX_TOKEN`.
+
+### Advertising credential cleanup
+
+The Worker cron and the self-hosted Node maintenance loop share the same database leases. Both advertising cleanup jobs default to off while the candidate tables are outside the migration journal. Enable each flag only after verifying its provider's tables and upgrade path in the target environment.
+
+| Flag | Job key | Credentials cleared |
+| --- | --- | --- |
+| `GOOGLE_ADS_CLEANUP=true` | `google-ads-credential-cleanup` | Expired attempts and refresh grants, abandoned exchanges and stalled refresh claims |
+| `META_ADS_CLEANUP=true` | `meta-ads-credential-cleanup` | Expired attempts, abandoned exchanges and expired grant tokens |
+
+Each job is eligible every 60 seconds and clears up to 100 attempts and 100 saved credentials per run. Actual frequency depends on the scheduler. Check `maintenance_schedules.last_completed_at` for the corresponding key. A failed run releases the lease with the scheduler's retry delay. Removing a flag stops future cleanup runs. The jobs never contact an advertising provider, enable HTTP routes or change campaigns.

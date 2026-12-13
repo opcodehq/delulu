@@ -272,3 +272,41 @@ test("Bluesky languages validate duplicates, survive reopening and clear", async
   await options.click();
   await expect(field).toHaveValue("");
 });
+
+test("Threads reply audience and first-post options validate, persist and clear", async ({
+  page,
+}) => {
+  await page.goto("/post?accounts&threads");
+  await chip(page, "Example Threads").click();
+  const settings = await postSettings(page);
+  const options = settings.getByRole("button", {
+    name: "Example Threads options",
+  });
+  await options.click();
+  const reply = page.getByLabel("Who can reply");
+  const topic = page.getByLabel("Topic for first post");
+  const link = page.getByLabel("Preview link for first post");
+  await expect(reply).toHaveValue("everyone");
+  await reply.selectOption("following");
+  await topic.fill("Art & design");
+  await expect(topic).toHaveAttribute("aria-invalid", "true");
+  await topic.fill("Street photography");
+  await link.fill("https://secret@example.com");
+  await expect(link).toHaveAttribute("aria-invalid", "true");
+  await link.fill("https://example.com/exhibit");
+  await expect(link).toHaveAttribute("aria-invalid", "false");
+  await page.keyboard.press("Escape");
+  await expect(topic).toHaveCount(0);
+  await options.click();
+  await expect(reply).toHaveValue("following");
+  await expect(topic).toHaveValue("Street photography");
+  await expect(link).toHaveValue("https://example.com/exhibit");
+  await topic.clear();
+  await link.clear();
+  await page.keyboard.press("Escape");
+  await expect(topic).toHaveCount(0);
+  await options.click();
+  await expect(link).toHaveValue("");
+  await expect(topic).toHaveValue("");
+  await expect(reply).toHaveValue("following");
+});

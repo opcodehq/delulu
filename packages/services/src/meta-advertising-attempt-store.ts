@@ -1,18 +1,19 @@
 import {
+  type MetaMode,
   MetaReceipt as receiptSchema,
   MetaAttemptId as uuid,
 } from "@delulu/contracts/meta-advertising";
-import { type AuthContext, TokenCipher } from "@delulu/core";
+
 import { Effect, Redacted, Schema } from "effect";
 import { SqlClient } from "effect/sql";
-import { sha256Hex } from "./crypto";
+import {
+  type AdvertisingSession,
+  advertisingSession,
+  digest,
+} from "./advertising-session";
 import { type MetaApp, metaError } from "./meta-advertising";
-import { WorkspaceAccessService } from "./workspace-access";
 
-export interface MetaSession {
-  auth: AuthContext;
-  workspaceId: string;
-}
+export type MetaSession = AdvertisingSession;
 export interface MetaAttempt extends MetaSession {
   attemptId: string;
   proof: string;
@@ -34,6 +35,7 @@ interface Revision {
   encryptedSecret: string;
 }
 export interface Snapshot extends Revision {
+  mode: MetaMode;
   id: string;
   workspaceId: string;
   userId: string;
@@ -47,7 +49,6 @@ export interface Snapshot extends Revision {
   revoked: boolean;
 }
 
-export const digest = (value: string) => Effect.promise(() => sha256Hex(value));
 export const binding = (row: Snapshot) => [
   "meta-ads",
   1,
@@ -55,59 +56,14 @@ export const binding = (row: Snapshot) => [
   row.userId,
   row.id,
   row.revisionId,
+  row.mode,
 ];
-export const seal = Effect.fnUntraced(function* (value: unknown) {
-  const encrypted = yield* (yield* TokenCipher)
-    .encrypt(JSON.stringify(value))
-    .pipe(Effect.mapError(() => metaError("unavailable")));
-  return encrypted.cipherVersion + "." + encrypted.ciphertext;
-});
-export const unseal = Effect.fnUntraced(function* (envelope: string) {
-  if (!envelope.startsWith("v1.") || envelope.length > 32_768) {
-    return yield* metaError("invalid");
-  }
-  const ciphertext = envelope.slice(3);
-  const canonical = yield* Effect.try({
-    try: () => btoa(atob(ciphertext)),
-    catch: () => metaError("invalid"),
-  });
-  if (canonical !== ciphertext) {
-    return yield* metaError("invalid");
-  }
-  const raw = yield* (yield* TokenCipher)
-    .decrypt({ ciphertext, cipherVersion: "v1" })
-    .pipe(Effect.mapError(() => metaError("invalid")));
-  return yield* Effect.try({
-    try: () => JSON.parse(raw) as unknown,
-    catch: () => metaError("invalid"),
-  });
-});
-
-export const authorizeMeta = Effect.fnUntraced(function* (
-  { auth, workspaceId }: MetaSession,
-  lock = false
-) {
-  if (auth.credential !== "session") {
-    return yield* metaError("denied");
-  }
-  if (lock) {
-    const sql = yield* SqlClient.SqlClient;
-    yield* sql`SELECT w.id FROM workspaces w JOIN workspace_members m ON m.workspace_id=w.id
-      WHERE w.id=${workspaceId} AND m.user_id=${auth.userId} FOR SHARE OF w,m`;
-    yield* sql`SELECT a.id FROM agency_customer_access a JOIN workspaces w ON w.agency_id=a.agency_id
-      WHERE w.id=${workspaceId} AND a.user_id=${auth.userId} AND a.revoked_at IS NULL FOR SHARE OF a`;
-    yield* sql`SELECT s.access_id FROM agency_customer_access_workspaces s JOIN agency_customer_access a ON a.id=s.access_id
-      WHERE s.workspace_id=${workspaceId} AND a.user_id=${auth.userId} FOR SHARE OF s`;
-  }
-  const access = yield* (yield* WorkspaceAccessService).require({
-    auth,
-    workspaceId,
-    scope: "accounts:write",
-  });
-  if (access.role !== "owner" && access.role !== "admin") {
-    return yield* metaError("denied");
-  }
-});
+export const {
+  seal,
+  unseal,
+  authorize: authorizeMeta,
+  readCursor: readMetaCursor,
+} = advertisingSession(metaError);
 
 // Installation runs only through the private control plane. Grant access never
 // follows a new secret implicitly. Rotating the application pins a new revision.
@@ -144,6 +100,8 @@ export const installMetaRevision = Effect.fnUntraced(function* (
         return yield* metaError("denied");
       }
       yield* sql`UPDATE meta_ad_app_revisions SET revoked_at=clock_timestamp() WHERE workspace_id=${workspaceId} AND revoked_at IS NULL`;
+      yield* sql`UPDATE meta_ad_grants SET encrypted_token=NULL
+        WHERE workspace_id=${workspaceId} AND encrypted_token IS NOT NULL`;
       yield* sql`UPDATE meta_ad_attempts SET phase='cancelled',encrypted_token=NULL,token_deadline=NULL
         WHERE workspace_id=${workspaceId} AND phase IN ('pending','issuing','received','selecting')`;
       yield* sql`INSERT INTO meta_ad_app_revisions (id, workspace_id,app_id,redirect_uri,encrypted_secret)
@@ -189,7 +147,7 @@ export const loadAttempt = Effect.fnUntraced(function* (
   const proof = yield* digest(input.proof);
   yield* authorizeMeta(input, lock);
   const rows =
-    yield* sql<Snapshot>`SELECT a.id,a.workspace_id,a.user_id,a.revision_id,a.expires_at,a.state_hash,
+    yield* sql<Snapshot>`SELECT a.id,a.workspace_id,a.user_id,a.revision_id,a.mode,a.expires_at,a.state_hash,
     a.encrypted_token,a.token_deadline,a.completion_id,a.receipt,
     r.app_id,r.redirect_uri,r.encrypted_secret,r.revoked_at IS NOT NULL AS revoked,
     CASE WHEN a.phase IN ('completed','cancelled','expired','uncertain') THEN a.phase
@@ -223,7 +181,8 @@ export const requirePhase = Effect.fnUntraced(function* (
   if (
     row.phase !== phase ||
     (original &&
-      (row.revisionId !== original.revisionId ||
+      (row.mode !== original.mode ||
+        row.revisionId !== original.revisionId ||
         row.encryptedSecret !== original.encryptedSecret ||
         row.encryptedToken !== original.encryptedToken ||
         row.appId !== original.appId ||
@@ -246,7 +205,10 @@ export const safeStatus = Effect.fnUntraced(function* (row: Snapshot) {
     }
     return { phase: "completed", receipt } as const;
   }
-  return { phase: row.revoked ? "cancelled" : row.phase } as const;
+  return {
+    ...(row.mode === "manage" ? { management: true as const } : {}),
+    phase: row.revoked ? "cancelled" : row.phase,
+  } as const;
 });
 
 // A sweep also removes abandoned encrypted credentials when the browser never returns.
@@ -264,3 +226,26 @@ export const retireMetaAttempts = Effect.fnUntraced(function* () {
       FROM due WHERE a.id=due.id RETURNING a.id`;
   return rows.length;
 });
+
+// The private maintenance entry point deletes token material in bounded batches.
+// Keep the account row so an operator can still identify and reconnect it.
+export const retireMetaCredentials = Effect.fn("MetaAds.retireCredentials")(
+  function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const attempts = yield* retireMetaAttempts();
+    yield* sql`WITH due AS (
+       SELECT workspace_id,revision FROM meta_ad_campaigns
+       WHERE phase='previewed' AND validated_at<=statement_timestamp()-interval '15 minutes'
+       ORDER BY validated_at LIMIT 100 FOR UPDATE SKIP LOCKED
+    ) DELETE FROM meta_ad_campaigns c USING due
+      WHERE c.workspace_id=due.workspace_id AND c.revision=due.revision`;
+    const expired = yield* sql`WITH due AS (
+   SELECT id FROM meta_ad_grants
+   WHERE encrypted_token IS NOT NULL AND expires_at<=statement_timestamp()
+   ORDER BY expires_at,id LIMIT 100 FOR UPDATE SKIP LOCKED
+ )
+ UPDATE meta_ad_grants g SET encrypted_token=NULL
+ FROM due WHERE g.id=due.id RETURNING g.id`;
+    return { attempts, grants: expired.length };
+  }
+);

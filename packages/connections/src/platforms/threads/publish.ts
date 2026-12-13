@@ -1,7 +1,10 @@
 import {
   getValidMediaUrls,
   type MediaType,
+  providerSettingSchema,
+  type ThreadsSettings,
 } from "@delulu/core/publishing/post";
+import { threadsPreviewIssue } from "@delulu/core/publishing/threads";
 import axios from "axios";
 import { Duration, Effect } from "effect";
 import {
@@ -31,8 +34,26 @@ import { threadsRules } from "./rules";
 
 const POLL_MAX_ATTEMPTS = 30;
 const POLL_INTERVAL_MS = 3000;
-const urlRegex =
-  /https?:\/\/(www\.)?[-a-zA-Z0-9@:%._+~#=]{1,256}\.[a-zA-Z0-9()]{1,6}\b([-a-zA-Z0-9()@:%_+.~#?&//=]*)/;
+const replyControls = {
+  everyone: "everyone",
+  following: "accounts_you_follow",
+  mentioned: "mentioned_only",
+  followers: "followers_only",
+} satisfies Record<ThreadsSettings["replyControl"], string>;
+
+function postOptions(settings: ThreadsSettings, replyToId?: string) {
+  return {
+    reply_control: replyControls[settings.replyControl],
+    ...(replyToId
+      ? { reply_to_id: replyToId }
+      : {
+          ...(settings.topicTag ? { topic_tag: settings.topicTag } : {}),
+          ...(settings.previewLink
+            ? { link_attachment: settings.previewLink }
+            : {}),
+        }),
+  };
+}
 
 interface ThreadsProfile {
   id: string;
@@ -67,11 +88,15 @@ const createMediaContainer = (
   media: MediaType | null,
   profile: ThreadsProfile,
   text: string,
-  options: { isCarouselItem?: boolean; replyToId?: string } = {}
+  options:
+    | { isCarouselItem: true }
+    | { isCarouselItem: false; settings: ThreadsSettings; replyToId?: string }
 ): Effect.Effect<Container, ConnectionError> => {
   const params = new URLSearchParams({
     access_token: profile.accessToken,
-    ...(options.isCarouselItem ? {} : { text }),
+    ...(options.isCarouselItem
+      ? {}
+      : { text, ...postOptions(options.settings, options.replyToId) }),
   });
 
   if (media?.url) {
@@ -86,13 +111,6 @@ const createMediaContainer = (
     }
   } else {
     params.append("media_type", "TEXT");
-    const urlMatch = text.match(urlRegex);
-    if (urlMatch) {
-      params.append("link_attachment", urlMatch[0]);
-    }
-  }
-  if (options.replyToId) {
-    params.append("reply_to_id", options.replyToId);
   }
 
   return post(`${base(profile.profileId)}/threads?${params.toString()}`);
@@ -102,13 +120,14 @@ const createCarouselContainer = (
   childrenIds: string[],
   profile: ThreadsProfile,
   text: string,
+  settings: ThreadsSettings,
   replyToId?: string
 ): Effect.Effect<Container, ConnectionError> => {
   const params = new URLSearchParams({
     access_token: profile.accessToken,
     media_type: "CAROUSEL",
     children: childrenIds.join(","),
-    ...(replyToId ? { reply_to_id: replyToId } : {}),
+    ...postOptions(settings, replyToId),
     text,
   });
   return post(`${base(profile.profileId)}/threads?${params.toString()}`);
@@ -189,6 +208,7 @@ const getPostDetails = (
 const processPost = (
   post_: { text: string; media: MediaType[] },
   profile: ThreadsProfile,
+  settings: ThreadsSettings,
   replyToId?: string
 ): Effect.Effect<string, ConnectionError> =>
   Effect.gen(function* () {
@@ -224,6 +244,7 @@ const processPost = (
         items,
         profile,
         post_.text,
+        settings,
         replyToId
       );
     } else {
@@ -231,7 +252,7 @@ const processPost = (
         validMedia[0] ?? null,
         profile,
         post_.text,
-        { replyToId }
+        { isCarouselItem: false, settings, replyToId }
       );
     }
     yield* waitForProcessing(container.id, profile.accessToken);
@@ -252,6 +273,31 @@ const publishContent = (
       );
     }
 
+    const saved = content.providerSettings;
+    const parsed =
+      saved === undefined ? undefined : providerSettingSchema.safeParse(saved);
+    if (
+      parsed &&
+      (!parsed.success ||
+        parsed.data.type !== "THREADS" ||
+        parsed.data.socialProviderId !== ctx.socialProviderId)
+    ) {
+      return yield* invalidMedia(
+        PROVIDER,
+        "Invalid Threads settings for this account"
+      );
+    }
+    const settings =
+      parsed?.data?.type === "THREADS"
+        ? parsed.data.settings
+        : { replyControl: "everyone" as const };
+    const issue = threadsPreviewIssue(
+      settings.previewLink,
+      Boolean(posts[0]?.media.length)
+    );
+    if (issue) {
+      return yield* invalidMedia(PROVIDER, issue);
+    }
     const ids = yield* publishSegments({
       provider: PROVIDER,
       segments: posts,
@@ -261,7 +307,7 @@ const publishContent = (
         ? (publishedSegmentIds) => persistProviderState({ publishedSegmentIds })
         : undefined,
       publish: (segment, previous) =>
-        processPost(segment, profile, previous.at(-1)),
+        processPost(segment, profile, settings, previous.at(-1)),
     });
     const firstPostId = ids[0];
     if (!firstPostId) {

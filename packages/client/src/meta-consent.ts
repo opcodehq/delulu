@@ -1,33 +1,41 @@
 import {
+  MetaCampaignDraft,
+  type MetaCampaignHistory,
+  type MetaCampaignPreview,
+  type MetaCampaignState,
   MetaConsentApi,
+  type MetaCreativePage,
+  type MetaLinkedPage,
+  type MetaMode,
   type MetaPage,
-  MetaProof,
   MetaReceipt,
+  type MetaReportPage,
   type MetaStatus,
+  metaAdsScope,
 } from "@delulu/contracts/meta-advertising";
 import { Effect, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
+import {
+  type AdvertisingBrowserContext,
+  consentSession,
+} from "./advertising-session.js";
 import { type ApiClientConfig, authenticationClient } from "./client.js";
 import { runEffect } from "./effect.js";
 
 const dialog = /^\/v[0-9]+\.[0-9]+\/dialog\/oauth$/;
-const pending = Schema.Struct({
-  ...MetaProof.fields,
-  state: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/)),
-  submitted: Schema.Boolean,
-  selection: Schema.optional(MetaReceipt),
-});
-type Pending = typeof pending.Type;
+export const decodeMetaCampaignDraft =
+  Schema.decodeUnknownSync(MetaCampaignDraft);
+export type MetaHistory = typeof MetaCampaignHistory.Type;
+export type MetaPreview = typeof MetaCampaignPreview.Type;
+export type MetaDelivery = typeof MetaCampaignState.Type;
 export type MetaSelection = typeof MetaReceipt.Type;
 export type MetaAccountsPage = typeof MetaPage.Type;
+export type LinkedMetaPage = typeof MetaLinkedPage.Type;
+export type MetaCreativeLibrary = typeof MetaCreativePage.Type;
+export type MetaAdReport = typeof MetaReportPage.Type;
 export type MetaAuthorization = typeof MetaStatus.Type;
-export interface MetaBrowserContext {
-  workspaceId: string;
-  sessionId: string;
-  userId: string;
-}
-
+export type MetaBrowserContext = AdvertisingBrowserContext;
 export function createMetaConsentClient({
   baseUrl,
   getToken,
@@ -46,46 +54,21 @@ export function metaConsent(
   context: MetaBrowserContext,
   storage: Storage
 ) {
-  const { workspaceId, userId, sessionId } = context;
-  if (!(workspaceId && userId && sessionId)) {
-    throw new Error("Sign in before connecting Meta.");
-  }
-  const params = { workspaceId };
-  const key = "meta-ads:" + JSON.stringify([workspaceId, userId, sessionId]);
-  const load = () => {
-    const raw = storage.getItem(key);
-    if (!raw) {
-      return null;
-    }
-    try {
-      return Schema.decodeUnknownSync(pending)(JSON.parse(raw), {
-        onExcessProperty: "error",
-      });
-    } catch {
-      storage.removeItem(key);
-      return null;
-    }
-  };
-  const requireAttempt = () => {
-    const item = load();
-    if (!item) {
-      throw new Error("Start a new Meta connection in this tab.");
-    }
-    return item;
-  };
-  const save = (item: Pending) => {
-    const value = JSON.stringify(item);
-    storage.setItem(key, value);
-    if (storage.getItem(key) !== value) {
-      throw new Error("Storage unavailable.");
-    }
-  };
-  const proof = ({ attemptId, proof }: Pending) => ({ attemptId, proof });
-  function resolve(item: Pending, status: MetaAuthorization) {
-    const current = load();
-    if (current?.attemptId !== item.attemptId) {
-      throw new Error("The connection changed.");
-    }
+  const params = { workspaceId: context.workspaceId };
+  const {
+    load,
+    save,
+    requireAttempt,
+    proof,
+    callback,
+    current: check,
+    clear,
+  } = consentSession("meta", context, storage, MetaReceipt);
+  function resolve(
+    item: ReturnType<typeof requireAttempt>,
+    status: MetaAuthorization
+  ) {
+    const current = check(item);
     if (
       status.phase === "completed" &&
       current.selection &&
@@ -101,7 +84,7 @@ export function metaConsent(
       status.phase === "cancelled" ||
       status.phase === "uncertain"
     ) {
-      storage.removeItem(key);
+      clear();
     }
     return status;
   }
@@ -113,17 +96,20 @@ export function metaConsent(
     );
   }
   return {
-    async start(redirectUri: string) {
+    async start(redirectUri: string, mode: MetaMode = "report") {
       if (load()) {
         throw new Error("Cancel the current attempt first.");
       }
       const { attemptId, proof, url } = await runEffect(
-        client.start({ params, payload: {} })
+        client.start({ params, payload: mode === "manage" ? { mode } : {} })
       );
       const target = new URL(url);
       const state = target.searchParams.get("state");
       if (
         target.origin !== "https://www.facebook.com" ||
+        target.hash ||
+        target.searchParams.size !== 5 ||
+        !target.searchParams.get("client_id") ||
         target.username ||
         target.password ||
         !dialog.test(target.pathname) ||
@@ -132,55 +118,33 @@ export function metaConsent(
         ) ||
         target.searchParams.get("response_type") !== "code" ||
         target.searchParams.get("redirect_uri") !== redirectUri ||
-        target.searchParams.get("scope") !== "ads_read" ||
+        target.searchParams.get("scope") !== metaAdsScope(mode) ||
         !state ||
         load()
       ) {
         throw new Error("Invalid authorization link.");
       }
-      save(
-        Schema.decodeUnknownSync(pending)({
-          attemptId,
-          proof,
-          state,
-          submitted: false,
-        })
-      );
+      save({ attemptId, proof, state, submitted: false });
       return target.href;
     },
     async recover(query?: URLSearchParams) {
       const item = load();
-      if (query) {
-        if (
-          !item ||
-          query.getAll("state").length !== 1 ||
-          query.get("state") !== item.state
-        ) {
-          throw new Error("Unrecognized callback.");
+      if (query && item) {
+        const action = callback(query);
+        if (action?.cancel) {
+          return cancel();
         }
-        if (!item.submitted) {
-          if (query.has("error") && !query.has("code")) {
-            return cancel();
-          }
-          const code = query.get("code");
-          if (
-            !code ||
-            query.has("error") ||
-            query.getAll("code").length !== 1
-          ) {
-            throw new Error("Invalid callback.");
-          }
-          save({ ...item, submitted: true });
+        if (action) {
           return resolve(
             item,
             await runEffect(
-              client.callback({
-                params,
-                payload: { ...proof(item), state: item.state, code },
-              })
+              client.callback({ params, payload: action.payload })
             )
           );
         }
+      }
+      if (query && !item) {
+        throw new Error("Unrecognized callback.");
       }
       if (!item) {
         return null;

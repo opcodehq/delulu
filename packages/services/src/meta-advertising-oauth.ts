@@ -1,6 +1,11 @@
-import { MetaReceipt as receiptSchema } from "@delulu/contracts/meta-advertising";
+import {
+  MetaAccessMode,
+  type MetaMode,
+  MetaReceipt as receiptSchema,
+} from "@delulu/contracts/meta-advertising";
 import { Effect, Equal, Redacted, Schema } from "effect";
 import { SqlClient } from "effect/sql";
+import { digest } from "./advertising-session";
 import { randomTokenBase64Url, timingSafeEqual } from "./crypto";
 import {
   authorizationUrl,
@@ -12,19 +17,31 @@ import {
 import {
   authorizeMeta,
   binding,
-  digest,
   loadAttempt,
   type MetaAttempt,
   type MetaSession,
   pinnedApp,
+  readMetaCursor,
   requirePhase,
   type Snapshot,
   safeStatus,
   seal,
   unseal,
 } from "./meta-advertising-attempt-store";
+import {
+  lockMetaGrants,
+  removeUnusedMetaGrants,
+} from "./meta-advertising-grants";
 
-export const startMetaAds = Effect.fnUntraced(function* (input: MetaSession) {
+const stateDigest = (mode: MetaMode, state: string) =>
+  digest(JSON.stringify(["meta-consent", mode, state]));
+export const startMetaAds = Effect.fnUntraced(function* (
+  input: MetaSession,
+  mode: MetaMode = "report"
+) {
+  if (!Schema.is(MetaAccessMode)(mode)) {
+    return yield* metaError("invalid");
+  }
   const sql = yield* SqlClient.SqlClient;
   yield* authorizeMeta(input);
   const rows = yield* sql<
@@ -39,15 +56,15 @@ export const startMetaAds = Effect.fnUntraced(function* (input: MetaSession) {
   const attemptId = crypto.randomUUID();
   const proof = randomTokenBase64Url();
   const state = randomTokenBase64Url();
-  const stateHash = yield* digest(state);
+  const stateHash = yield* stateDigest(mode, state);
   const proofHash = yield* digest(proof);
   const saved = yield* sql.withTransaction(
     Effect.gen(function* () {
       yield* authorizeMeta(input, true);
       return yield* sql<{
         expiresAt: Date;
-      }>`INSERT INTO meta_ad_attempts (id,workspace_id,user_id,revision_id,state_hash,proof_hash)
-      SELECT ${attemptId},workspace_id,${input.auth.userId},id,${stateHash},${proofHash}
+      }>`INSERT INTO meta_ad_attempts (id,workspace_id,user_id,revision_id,mode,state_hash,proof_hash)
+      SELECT ${attemptId},workspace_id,${input.auth.userId},id,${mode},${stateHash},${proofHash}
       FROM meta_ad_app_revisions WHERE id=${revision.revisionId} AND workspace_id=${input.workspaceId}
       AND encrypted_secret=${revision.encryptedSecret} AND revoked_at IS NULL FOR SHARE RETURNING expires_at`;
     })
@@ -58,7 +75,7 @@ export const startMetaAds = Effect.fnUntraced(function* (input: MetaSession) {
   return {
     attemptId,
     proof,
-    url: authorizationUrl(app, state),
+    url: authorizationUrl(app, state, mode),
     expiresAt: saved[0].expiresAt.toISOString(),
   };
 });
@@ -109,7 +126,7 @@ export const resumeMetaAds = Effect.fnUntraced(function* (input: MetaAttempt) {
   const app = yield* pinnedApp(input.workspaceId, row);
   const token = yield* readToken(row);
   yield* requirePhase(yield* loadAttempt(input), "received", row);
-  const grant = yield* inspectUserToken(app, token);
+  const grant = yield* inspectUserToken(app, token, row.mode);
   const encrypted = yield* seal({
     binding: binding(row),
     token: Redacted.value(token),
@@ -129,7 +146,10 @@ export const resumeMetaAds = Effect.fnUntraced(function* (input: MetaAttempt) {
       if (!changed.length) {
         return yield* metaError("expired");
       }
-      return { phase: "selecting" } as const;
+      return {
+        ...(row.mode === "manage" ? { management: true as const } : {}),
+        phase: "selecting",
+      } as const;
     })
   );
 });
@@ -144,7 +164,7 @@ export const acceptMetaCode = Effect.fnUntraced(function* (
   if (
     !code ||
     code.length > 4096 ||
-    !timingSafeEqual(yield* digest(state), row.stateHash)
+    !timingSafeEqual(yield* stateDigest(row.mode, state), row.stateHash)
   ) {
     return yield* metaError("denied");
   }
@@ -204,10 +224,6 @@ const selectedToken = Effect.fnUntraced(function* (row: Snapshot) {
   return { app, token, subject: value.subject, expiresAt: value.expiresAt };
 });
 
-const cursorSchema = Schema.Struct({
-  key: Schema.String,
-  after: Schema.NonEmptyString,
-});
 export const listMetaAccounts = Effect.fnUntraced(function* (
   input: MetaAttempt,
   cursor?: string
@@ -222,15 +238,8 @@ export const listMetaAccounts = Effect.fnUntraced(function* (
       row.encryptedToken,
     ])
   );
-  let after: string | undefined;
-  if (cursor !== undefined) {
-    const value = yield* unseal(cursor);
-    if (!Schema.is(cursorSchema)(value) || value.key !== key) {
-      return yield* metaError("invalid");
-    }
-    after = value.after;
-  }
-  const reader = yield* metaAccounts(app, token);
+  const after = yield* readMetaCursor(key, cursor);
+  const reader = yield* metaAccounts(app, token, row.mode);
   yield* requirePhase(yield* loadAttempt(input), "selecting", row);
   const { accounts, next } = yield* reader.list(after);
   const nextCursor = next ? yield* seal({ key, after: next }) : null;
@@ -273,7 +282,7 @@ export const completeMetaAds = Effect.fnUntraced(function* (
     return yield* replay(row, receipt);
   }
   const { app, token, subject, expiresAt } = yield* selectedToken(row);
-  const reader = yield* metaAccounts(app, token);
+  const reader = yield* metaAccounts(app, token, row.mode);
   const beforeRead = yield* loadAttempt(input);
   if (beforeRead.phase === "completed") {
     return yield* replay(beforeRead, receipt);
@@ -295,7 +304,7 @@ export const completeMetaAds = Effect.fnUntraced(function* (
     return yield* replay(afterRead, receipt);
   }
   yield* requirePhase(afterRead, "selecting", row);
-  const confirmed = yield* inspectUserToken(app, token);
+  const confirmed = yield* inspectUserToken(app, token, row.mode);
   if (confirmed.subject !== subject) {
     return yield* metaError("denied");
   }
@@ -303,6 +312,7 @@ export const completeMetaAds = Effect.fnUntraced(function* (
   const deadline = new Date(Math.min(confirmed.expiresAt, expiresAt));
   const encrypted = yield* seal({
     provider: "meta",
+    mode: row.mode,
     workspaceId: row.workspaceId,
     revisionId: row.revisionId,
     grantId,
@@ -318,22 +328,21 @@ export const completeMetaAds = Effect.fnUntraced(function* (
       }
       yield* requirePhase(current, "selecting", row);
       // Reconnecting overlapping accounts must not leave an orphaned credential.
-      yield* sql`SELECT pg_advisory_xact_lock(hashtextextended(${"meta-ads:" + row.workspaceId},0))`;
+      yield* lockMetaGrants(row.workspaceId);
       const existing =
         yield* sql`SELECT id FROM meta_ad_attempts WHERE workspace_id=${row.workspaceId} AND completion_id=${receipt.completionId}`;
       if (existing.length) {
         return yield* metaError("conflict");
       }
-      yield* sql`INSERT INTO meta_ad_grants(id,workspace_id,revision_id,subject,encrypted_token,expires_at)
-      VALUES(${grantId},${row.workspaceId},${row.revisionId},${subject},${encrypted},${deadline})`;
+      yield* sql`INSERT INTO meta_ad_grants(id,workspace_id,revision_id,mode,subject,encrypted_token,expires_at)
+      VALUES(${grantId},${row.workspaceId},${row.revisionId},${row.mode},${subject},${encrypted},${deadline})`;
       for (const item of accounts) {
         yield* sql`INSERT INTO meta_ad_accounts(workspace_id,account_id,grant_id,name,currency,time_zone,account_status)
         VALUES(${row.workspaceId},${item.id},${grantId},${item.name},${item.currency},${item.timeZone},${item.status})
         ON CONFLICT(workspace_id,account_id) DO UPDATE SET grant_id=excluded.grant_id,name=excluded.name,
           currency=excluded.currency,time_zone=excluded.time_zone,account_status=excluded.account_status`;
       }
-      yield* sql`DELETE FROM meta_ad_grants g WHERE workspace_id=${row.workspaceId}
-        AND NOT EXISTS(SELECT 1 FROM meta_ad_accounts a WHERE a.workspace_id=g.workspace_id AND a.grant_id=g.id)`;
+      yield* removeUnusedMetaGrants(row.workspaceId);
       const changed =
         yield* sql`UPDATE meta_ad_attempts SET phase='completed',completion_id=${receipt.completionId},
       receipt=${JSON.stringify(receipt)}::jsonb,encrypted_token=NULL,token_deadline=NULL
@@ -350,4 +359,17 @@ export const completeMetaAds = Effect.fnUntraced(function* (
 export {
   installMetaRevision,
   retireMetaAttempts,
+  retireMetaCredentials,
 } from "./meta-advertising-attempt-store";
+export {
+  createPausedMetaCampaign,
+  metaCampaignHistory,
+  metaCampaignStatus,
+  previewMetaCampaign,
+  reconcileMetaCampaign,
+} from "./meta-advertising-campaign";
+export {
+  disconnectMetaAccount,
+  listLinkedMetaAccounts,
+} from "./meta-advertising-grants";
+export { metaAdCreatives, metaAdsReport } from "./meta-advertising-reports";

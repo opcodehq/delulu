@@ -964,3 +964,52 @@ it("stores Bluesky languages in the selected revision and rejects unsupported re
     }).pipe(Effect.provide(App))
   );
 });
+
+it("preserves the Threads audience, topic and preview on a scheduled revision and rejects a media preview", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const setup = yield* fixture;
+      const sql = yield* SqlClient.SqlClient;
+      const posts = yield* PostService;
+      const target = setup.value.targets[0]!;
+      const settings = {
+        platform: "THREADS",
+        values: {
+          replyControl: "mentioned",
+          topicTag: "City art",
+          previewLink: "https://example.test/city",
+        },
+      } as const;
+      yield* sql`UPDATE connections SET platform='THREADS' WHERE id=${target.connectionId}`;
+      const value = { ...setup.value, targets: [{ ...target, settings }] };
+      const selected = yield* posts.create({ ...setup, value });
+      const saved = yield* posts.get(setup.workspaceId, selected.id);
+      expect(saved.targets[0]?.settings).toEqual(settings);
+      expect(saved.draftTargets[0]?.settings).toEqual(settings);
+      const invalid = yield* posts
+        .create({
+          ...setup,
+          value: {
+            ...value,
+            groups: [
+              {
+                ...value.groups[0]!,
+                segments: [
+                  { text: "Caption", media: [{ id: makeId(MediaId) }] },
+                ],
+              },
+            ],
+          },
+        })
+        .pipe(Effect.flip);
+      expect(invalid).toMatchObject({
+        _tag: "ValidationError",
+        issues: expect.arrayContaining([
+          expect.objectContaining({
+            path: "targets[0].settings.values.previewLink",
+          }),
+        ]),
+      });
+    }).pipe(Effect.provide(App))
+  );
+});

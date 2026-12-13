@@ -8,6 +8,8 @@ import {
 } from "@delulu/client";
 import { Button } from "@delulu/design-system/components/ui/button";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { LinkedAccounts } from "./linked-accounts";
+import { takeAdvertisingCallback } from "./take-callback";
 
 type Props = MetaBrowserContext & {
   client: ReturnType<typeof createMetaConsentClient>;
@@ -22,7 +24,7 @@ const messages = {
   cancelled: "Connection cancelled.",
   uncertain: "Meta did not confirm the exchange. Start a new connection.",
   expired: "Authorization expired. Start a new connection.",
-  completed: "Your ad accounts are connected.",
+  completed: "Account selection saved.",
 };
 export function MetaConnect(props: Props) {
   return (
@@ -40,6 +42,7 @@ function ConnectionForm({
   sessionId,
   redirectUri,
 }: Props) {
+  const [manage, setManage] = useState(false);
   const [status, setStatus] = useState<MetaAuthorization | null>(null);
   const [accounts, setAccounts] = useState<MetaAccountsPage["accounts"]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -80,6 +83,7 @@ function ConnectionForm({
       run(async (connection) => {
         const result = await connection.recover(query);
         setStatus(result);
+        setManage(false);
         setAccounts([]);
         setCursor(null);
         const selection = connection.selection();
@@ -98,16 +102,7 @@ function ConnectionForm({
       return;
     }
     started.current = true;
-    const query = new URLSearchParams(window.location.search);
-    const callback = ["code", "error", "state"].some((name) => query.has(name));
-    if (callback) {
-      window.history.replaceState(
-        window.history.state,
-        "",
-        window.location.pathname
-      );
-    }
-    restore(callback ? query : undefined);
+    restore(takeAdvertisingCallback());
   }, [restore]);
 
   const active =
@@ -127,10 +122,22 @@ function ConnectionForm({
           Connect Meta ad accounts
         </h1>
         <p className="text-muted-foreground text-sm">
-          Read-only access lets you view reporting data. This connection cannot
-          change campaigns or spend money.
+          Reporting is read-only by default. Campaign management requests
+          additional permission to change ads. Connecting alone does not
+          authorize spend.
         </p>
       </header>
+      {!active && (
+        <label className="flex min-h-11 items-center gap-2">
+          <input
+            checked={manage}
+            disabled={busy}
+            onChange={(event) => setManage(event.target.checked)}
+            type="checkbox"
+          />
+          Request campaign management access
+        </label>
+      )}
       {status && <output className="block">{messages[status.phase]}</output>}
       {error && (
         <p role="alert">
@@ -140,6 +147,11 @@ function ConnectionForm({
       )}
       {status?.phase === "selecting" && (
         <>
+          <p>
+            {status.management
+              ? "Campaign management · Only active accounts where you can advertise are listed."
+              : "Reporting only · This connection cannot change campaigns."}
+          </p>
           {locked ? (
             <p>Confirm the same selection again to recover the saved result.</p>
           ) : (
@@ -250,7 +262,12 @@ function ConnectionForm({
             disabled={busy}
             onClick={() =>
               run(async (connection) =>
-                window.location.assign(await connection.start(redirectUri))
+                window.location.assign(
+                  await connection.start(
+                    redirectUri,
+                    manage ? "manage" : "report"
+                  )
+                )
               )
             }
           >
@@ -262,6 +279,12 @@ function ConnectionForm({
         <p aria-live="polite" className="text-muted-foreground text-sm">
           Checking connection…
         </p>
+      )}
+      {!(active || busy) && (
+        <LinkedAccounts
+          connection={{ provider: "Meta", client }}
+          workspaceId={workspaceId}
+        />
       )}
     </main>
   );

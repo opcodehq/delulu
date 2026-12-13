@@ -15,13 +15,17 @@ const account = {
   status: 1,
 };
 const apiPath = "/v1/workspaces/workspace_a/advertising/meta/";
-async function setup(page: Page, response = "code=one-use") {
+async function setup(
+  page: Page,
+  response = "code=one-use",
+  mode: "report" | "manage" | "unexpected" = "report"
+) {
   const calls: string[] = [];
   const commands: unknown[] = [];
   const dialog = new URL("https://www.facebook.com/v25.0/dialog/oauth");
   dialog.search = new URLSearchParams({
     state,
-    scope: "ads_read",
+    scope: mode === "report" ? "ads_read" : "ads_read,ads_management",
     redirect_uri: callback,
     response_type: "code",
     client_id: "123",
@@ -44,6 +48,7 @@ async function setup(page: Page, response = "code=one-use") {
     }
     switch (operation) {
       case "start":
+        expect(body).toEqual(mode === "manage" ? { mode: "manage" } : {});
         return route.fulfill({
           json: {
             attemptId,
@@ -60,7 +65,12 @@ async function setup(page: Page, response = "code=one-use") {
           json: { phase: commands.length ? "selecting" : "received" },
         });
       case "resume":
-        return route.fulfill({ json: { phase: "selecting" } });
+        return route.fulfill({
+          json: {
+            phase: "selecting",
+            ...(mode === "manage" ? { management: true } : {}),
+          },
+        });
       case "accounts":
         return route.fulfill({
           json:
@@ -108,7 +118,7 @@ test("recovers a lost callback and a lost completion without replaying the code 
   await page.reload();
   await expect(page.getByText("act_42", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Connect selected (1)" }).click();
-  await expect(page.getByText("Your ad accounts are connected.")).toBeVisible();
+  await expect(page.getByText("Account selection saved.")).toBeVisible();
   expect(commands).toHaveLength(2);
   expect(commands[0]).toEqual(commands[1]);
   expect(commands[0]).toMatchObject({ accountIds: ["act_42"] });
@@ -173,4 +183,370 @@ test("rejects duplicate state and refuses to recover across sessions", async ({
     page.getByRole("button", { name: "Continue with Meta" })
   ).toBeEnabled();
   expect(calls).toEqual(["start"]);
+});
+
+test("review, cancel and disconnect only the selected advertising grant", async ({
+  page,
+}) => {
+  const grantId = "28a94236-04b1-4109-89bf-ab7bd9656d3f";
+  const saved = {
+    ...account,
+    grantId,
+    access: "connected",
+    mode: "report",
+    expiresAt: "2027-01-01T00:00:00Z",
+  };
+  const removed: unknown[] = [];
+  await page.route(fixtureOrigin + apiPath + "*", async (route) => {
+    const request = route.request();
+    expect(request.headers().authorization).toBe("Bearer fixture");
+    if (request.url().endsWith("/disconnect")) {
+      removed.push(request.postDataJSON());
+      return route.fulfill({ json: { disconnected: true } });
+    }
+    expect(request.url()).toBe(fixtureOrigin + apiPath + "linked");
+    const second = request.postDataJSON().after === "act_42";
+    return route.fulfill({
+      json: second
+        ? {
+            accounts: [
+              {
+                ...saved,
+                id: "act_77",
+                name: "East Studio",
+                access: "expired",
+              },
+            ],
+            nextCursor: null,
+          }
+        : { accounts: [saved], nextCursor: removed.length ? null : "act_42" },
+    });
+  });
+  await page.goto("/__meta");
+  await page.getByRole("button", { name: "Review saved accounts" }).click();
+  await page.getByRole("button", { name: "Next accounts" }).click();
+  await expect(
+    page.getByText("Authorization expired", { exact: false })
+  ).toBeVisible();
+  const disconnect = page.getByRole("button", {
+    name: "Disconnect East Studio",
+  });
+  await disconnect.click();
+  await page.getByRole("button", { name: "Keep account" }).click();
+  expect(removed).toHaveLength(0);
+  await disconnect.click();
+  await page.getByRole("button", { name: "Confirm disconnect" }).click();
+  await expect(page.getByText("Account disconnected.")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Disconnect North Studio" })
+  ).toBeVisible();
+  expect(removed).toEqual([{ accountId: "act_77", grantId }]);
+});
+
+test("a lost disconnect response requires a fresh account list without repeating removal", async ({
+  page,
+}) => {
+  let removals = 0;
+  await page.route(fixtureOrigin + apiPath + "*", async (route) => {
+    if (route.request().url().endsWith("/disconnect")) {
+      removals++;
+      return route.abort();
+    }
+    return route.fulfill({
+      json: {
+        accounts: removals
+          ? []
+          : [
+              {
+                ...account,
+                grantId: "28a94236-04b1-4109-89bf-ab7bd9656d3f",
+                access: "retired",
+                mode: "report",
+                expiresAt: "2027-01-01T00:00:00Z",
+              },
+            ],
+        nextCursor: null,
+      },
+    });
+  });
+  await page.goto("/__meta");
+  const review = page.getByRole("button", { name: "Review saved accounts" });
+  await review.click();
+  await page.getByRole("button", { name: "Disconnect North Studio" }).click();
+  await page.getByRole("button", { name: "Confirm disconnect" }).click();
+  await expect(
+    page.getByText("Couldn’t verify these connections.", { exact: false })
+  ).toBeVisible();
+  await review.click();
+  await expect(page.getByText("No saved ad accounts.")).toBeVisible();
+  expect(removals).toBe(1);
+});
+
+test("reports preserve spend precision, real zeros, missing clicks and the account time zone", async ({
+  page,
+}) => {
+  const grantId = "28a94236-04b1-4109-89bf-ab7bd9656d3f";
+  const saved = {
+    ...account,
+    grantId,
+    access: "connected",
+    mode: "report",
+    expiresAt: "2027-01-01T00:00:00Z",
+    timeZone: "Asia/Kolkata",
+  };
+  const query = {
+    accountId: account.id,
+    grantId,
+    level: "campaign",
+    since: "2026-02-01",
+    until: "2026-02-28",
+  };
+  const requests: unknown[] = [];
+  await page.route(fixtureOrigin + apiPath + "*", async (route) => {
+    const request = route.request();
+    if (request.url().endsWith("/linked")) {
+      return route.fulfill({ json: { accounts: [saved], nextCursor: null } });
+    }
+    if (request.url().endsWith("/creatives")) {
+      expect(request.postDataJSON()).toEqual({
+        accountId: account.id,
+        grantId,
+      });
+      return route.fulfill({
+        json: {
+          accountId: account.id,
+          creatives: [
+            {
+              id: "99",
+              name: "Studio opening",
+              status: "ACTIVE",
+              objectType: "VIDEO",
+            },
+          ],
+          fetchedAt: "2026-03-01T00:00:00Z",
+          nextCursor: null,
+        },
+      });
+    }
+    expect(request.url()).toBe(fixtureOrigin + apiPath + "report");
+    const payload = request.postDataJSON();
+    requests.push(payload);
+    return route.fulfill({
+      json: {
+        accountId: account.id,
+        currency: "USD",
+        timeZone: saved.timeZone,
+        level: "campaign",
+        since: query.since,
+        until: query.until,
+        fetchedAt: "2026-03-01T00:00:00Z",
+        rows: payload.cursor
+          ? []
+          : [
+              {
+                id: "22",
+                name: "Launch",
+                campaignId: "22",
+                adSetId: null,
+                spend: "123456789012345678.90",
+                clicks: null,
+                impressions: "0",
+                attributionSetting: "7d_click",
+              },
+            ],
+        nextCursor: payload.cursor ? null : "opaque",
+      },
+    });
+  });
+  await page.goto("/__meta");
+  await page.getByRole("button", { name: "Review saved accounts" }).click();
+  await page.getByRole("button", { name: "View report" }).click();
+  await expect(
+    page.getByRole("button", { name: "Preview campaign" })
+  ).toHaveCount(0);
+  const report = page.getByRole("region", {
+    name: "Reporting for North Studio",
+  });
+  await expect(
+    report.getByText("Both dates included · Asia/Kolkata")
+  ).toBeVisible();
+  await report.getByLabel("End date").fill("2026-02-28");
+  await report.getByLabel("Start date").fill("2026-03-01");
+  const run = report.getByRole("button", { name: "Run report" });
+  await expect(run).toBeDisabled();
+  await report.getByLabel("Start date").fill("2026-02-01");
+  await report.getByRole("combobox", { name: "Report level" }).click();
+  await page.getByRole("option", { name: "Campaign" }).click();
+  await run.click();
+  await expect(report.getByText("USD 123456789012345678.90")).toBeVisible();
+  await expect(report.getByText("0", { exact: true })).toBeVisible();
+  await expect(report.getByText("Unavailable", { exact: true })).toBeVisible();
+  await expect(report.getByText("7d_click")).toBeVisible();
+  await report.getByRole("button", { name: "Next results" }).click();
+  await expect(
+    report.getByText("Meta returned no rows for these dates.")
+  ).toBeVisible();
+  expect(requests).toEqual([query, { ...query, cursor: "opaque" }]);
+  await report.getByRole("combobox", { name: "Report level" }).click();
+  await page.getByRole("option", { name: "Creative library" }).click();
+  await expect(report.getByLabel("Start date")).toHaveCount(0);
+  await report.getByRole("button", { name: "Load creatives" }).click();
+  await expect(report.getByText("Studio opening · 99")).toBeVisible();
+  await expect(report.getByText("VIDEO · ACTIVE")).toBeVisible();
+  await expect(report.getByText("Spend", { exact: true })).toHaveCount(0);
+});
+
+test("keeps management explicit across callback recovery", async ({ page }) => {
+  const { calls } = await setup(page, "code=one-use", "manage");
+  await page.goto("/__meta");
+  const optIn = page.getByRole("checkbox", {
+    name: "Request campaign management access",
+  });
+  await expect(optIn).not.toBeChecked();
+  await optIn.check();
+  await page.getByRole("button", { name: "Continue with Meta" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await page.reload();
+  await expect(
+    page.getByText("Only active accounts where you can advertise")
+  ).toBeVisible();
+  await expect(optIn).toHaveCount(0);
+  expect(calls).toEqual(["start", "callback", "status", "resume", "accounts"]);
+});
+test("refuses unexpected management permission in a reporting redirect", async ({
+  page,
+}) => {
+  const { calls } = await setup(page, "code=one-use", "unexpected");
+  await page.goto("/__meta");
+  await page.getByRole("button", { name: "Continue with Meta" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(calls).toEqual(["start"]);
+  expect(
+    await page.evaluate(() => JSON.stringify(sessionStorage))
+  ).not.toContain(proof);
+});
+
+test("management validates only the current draft for the selected account", async ({
+  page,
+}) => {
+  const grantId = "28a94236-04b1-4109-89bf-ab7bd9656d3f";
+  const requests: unknown[] = [];
+  await page.route(fixtureOrigin + apiPath + "linked", (route) =>
+    route.fulfill({
+      json: {
+        accounts: [
+          {
+            ...account,
+            grantId,
+            access: "connected",
+            mode: "manage",
+            expiresAt: "2027-01-01T00:00:00Z",
+          },
+        ],
+        nextCursor: null,
+      },
+    })
+  );
+  await page.route(fixtureOrigin + apiPath + "campaigns/preview", (route) => {
+    const draft = route.request().postDataJSON();
+    requests.push(draft);
+    return route.fulfill({
+      json: {
+        draft: requests.length === 1 ? { ...draft, name: "Other" } : draft,
+        revision: "a".repeat(64),
+        status: "PAUSED",
+        validationOnly: true,
+        buyingType: "AUCTION",
+        bidStrategy: "LOWEST_COST_WITHOUT_CAP",
+        timeZone: "UTC",
+      },
+    });
+  });
+  await page.goto("/__meta");
+  await page.getByRole("button", { name: "Review saved accounts" }).click();
+  await page.getByRole("button", { name: "Preview campaign" }).click();
+  await page.getByLabel("Campaign name").fill("Open studio");
+  await page.getByLabel("Lifetime budget").fill("9007199254740993");
+  await page.getByLabel("Housing").check();
+  const validate = page.getByRole("button", { name: "Validate with Meta" });
+  await validate.click();
+  await expect(page.getByText("unique two-letter country codes")).toBeVisible();
+  expect(requests).toEqual([]);
+  await page.getByLabel("Countries for special").fill("us, ca");
+  await validate.click();
+  await expect(page.getByText("preview differs")).toBeVisible();
+  await validate.click();
+  await expect(page.getByText("No campaign was created")).toBeVisible();
+  expect(requests[1]).toEqual({
+    grantId,
+    accountId: account.id,
+    currency: "USD",
+    name: "Open studio",
+    objective: "OUTCOME_TRAFFIC",
+    lifetimeBudgetMinor: "9007199254740993",
+    categories: ["HOUSING"],
+    categoryCountries: ["CA", "US"],
+  });
+  const create = page.getByRole("button", { name: "Create paused campaign" });
+  await expect(create).toBeVisible();
+  await page.getByLabel("Campaign name").fill("New draft");
+  await expect(page.getByText("No campaign was created")).toHaveCount(0);
+
+  await expect(create).toHaveCount(0);
+  const key = { accountId: account.id, grantId, revision: "a".repeat(64) };
+  const submissions: unknown[] = [];
+  await page.route(
+    fixtureOrigin + apiPath + "campaigns/create-paused",
+    (route) => {
+      submissions.push(route.request().postDataJSON());
+      return route.fulfill({ status: 503, json: {} });
+    }
+  );
+  await page.route(fixtureOrigin + apiPath + "campaigns/history", (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      accountId: account.id,
+      grantId,
+    });
+    return route.fulfill({
+      json: {
+        items: [
+          {
+            state: { ...key, phase: "uncertain" },
+            name: "New draft",
+            currency: "USD",
+            lifetimeBudgetMinor: "9007199254740993",
+            requestedAt: "2026-12-13T04:30:00Z",
+          },
+        ],
+        nextCursor: null,
+      },
+    });
+  });
+  await page.route(fixtureOrigin + apiPath + "campaigns/reconcile", (route) => {
+    expect(route.request().postDataJSON()).toEqual(key);
+    return route.fulfill({
+      json: {
+        ...key,
+        phase: "paused",
+        campaignId: "888",
+        confirmedAt: "2026-12-13T04:30:30Z",
+      },
+    });
+  });
+  await validate.click();
+  await create.click();
+  await expect(page.getByText("Couldn’t confirm creation")).toBeVisible();
+  await expect(create).toHaveCount(0);
+  expect(submissions).toEqual([
+    { ...key, action: "CREATE_PAUSED", draft: requests[2] },
+  ]);
+  await page.reload();
+  await page.getByRole("button", { name: "Review saved accounts" }).click();
+  await page.getByRole("button", { name: "Campaign history" }).click();
+  await expect(page.getByText("Creation is unconfirmed")).toBeVisible();
+  await page.getByRole("button", { name: "Check creation status" }).click();
+  await expect(
+    page.getByText("Campaign 888 was confirmed paused")
+  ).toBeVisible();
+  expect(submissions).toHaveLength(1);
 });

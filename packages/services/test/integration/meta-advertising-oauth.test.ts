@@ -1,6 +1,6 @@
-import { type AuthContext, makeTokenCipher, TokenCipher } from "@delulu/core";
+import type { AuthContext } from "@delulu/core";
 import { metaTestDatabase } from "@delulu/db/testing/meta-advertising";
-import { Effect, Layer, Redacted } from "effect";
+import { Effect, Redacted } from "effect";
 import { SqlClient } from "effect/sql";
 import {
   afterAll,
@@ -11,14 +11,11 @@ import {
   it,
   vi,
 } from "vitest";
-import { AuthorizationService } from "../../src/authorization";
-import { DeploymentConfig } from "../../src/deployment";
-import { EntitlementPolicy } from "../../src/entitlements";
 import { IdentityService } from "../../src/identity";
-import { MembershipService } from "../../src/membership";
 import {
   installMetaRevision,
   retireMetaAttempts,
+  retireMetaCredentials,
   seal,
   unseal,
 } from "../../src/meta-advertising-attempt-store";
@@ -26,39 +23,19 @@ import {
   acceptMetaCode,
   cancelMetaAds,
   completeMetaAds,
+  disconnectMetaAccount,
+  listLinkedMetaAccounts,
   listMetaAccounts,
+  metaAdCreatives,
+  metaAdsReport,
   metaAdsStatus,
   resumeMetaAds,
   startMetaAds,
 } from "../../src/meta-advertising-oauth";
-import { WorkspaceAccessService } from "../../src/workspace-access";
+import { advertisingRunner } from "./advertising-fixture";
 
 const { pg, create, drop } = metaTestDatabase();
-const policy = EntitlementPolicy.layer.pipe(
-  Layer.provide(
-    DeploymentConfig.layer({
-      mode: "self_hosted",
-      registrationEnabled: true,
-      version: "test",
-      communityApiRatePerMinute: 120,
-    })
-  )
-);
-const layer = Layer.mergeAll(
-  WorkspaceAccessService.layer.pipe(
-    Layer.provide([MembershipService.layer, AuthorizationService.layer, policy])
-  ),
-  IdentityService.layer,
-  Layer.succeed(TokenCipher, makeTokenCipher("meta-test-secret"))
-).pipe(Layer.provideMerge(pg));
-const run = <A, E>(
-  program: Effect.Effect<
-    A,
-    E,
-    WorkspaceAccessService | TokenCipher | IdentityService | SqlClient.SqlClient
-  >
-) => Effect.runPromise(program.pipe(Effect.provide(layer)));
-
+const run = advertisingRunner(pg);
 beforeAll(async () => {
   await run(create);
 });
@@ -589,6 +566,7 @@ describe("private Meta advertising consent", () => {
     const accountIds = Array.from({ length: 25 }, (_, i) => "act_" + (i + 1));
     const request = { accountIds, completionId: crypto.randomUUID() };
     await run(completeMetaAds(input, request));
+    const old = (await run(listLinkedMetaAccounts(input))).accounts[0]!;
     const next = await run(startMetaAds(input));
     const second = { ...input, attemptId: next.attemptId, proof: next.proof };
     await run(
@@ -604,6 +582,14 @@ describe("private Meta advertising consent", () => {
     const result = await run(
       completeMetaAds(second, { accountIds, completionId: crypto.randomUUID() })
     );
+    expect(
+      await run(
+        disconnectMetaAccount(input, {
+          accountId: old.id,
+          grantId: old.grantId,
+        })
+      )
+    ).toEqual({ disconnected: false });
     expect(result.accountIds).toHaveLength(25);
     await run(
       Effect.gen(function* () {
@@ -656,4 +642,326 @@ describe("private Meta advertising consent", () => {
       reason: "invalid",
     });
   });
+});
+
+it("paginates linked accounts and drops only the last grant reference on disconnect", async () => {
+  const { input, send } = await selecting();
+  send
+    .mockResolvedValueOnce(Response.json(account("1")))
+    .mockResolvedValueOnce(inspect());
+  await run(
+    completeMetaAds(input, {
+      accountIds: ["act_1"],
+      completionId: crypto.randomUUID(),
+    })
+  );
+  const grantId = (await run(listLinkedMetaAccounts(input))).accounts[0]!
+    .grantId;
+  await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO meta_ad_accounts(workspace_id,account_id,grant_id,name,currency,time_zone,account_status)
+ SELECT ${input.workspaceId},'act_'||n,${grantId},'Name','USD','UTC',1 FROM generate_series(2,26) n`;
+    })
+  );
+  const page = await run(listLinkedMetaAccounts(input));
+  expect(page.accounts).toHaveLength(25);
+  const last = await run(listLinkedMetaAccounts(input, page.nextCursor!));
+  expect(last.nextCursor).toBeNull();
+  const all = [...page.accounts, ...last.accounts];
+  expect(new Set(all.map((row) => row.id)).size).toBe(26);
+  for (const row of page.accounts) {
+    expect(
+      await run(disconnectMetaAccount(input, { accountId: row.id, grantId }))
+    ).toEqual({ disconnected: true });
+  }
+  expect((await run(listLinkedMetaAccounts(input))).accounts).toEqual(
+    last.accounts
+  );
+  await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE meta_ad_grants SET expires_at=now()-interval '1 hour' WHERE id=${grantId}`;
+      expect((yield* listLinkedMetaAccounts(input)).accounts[0]?.access).toBe(
+        "expired"
+      );
+      yield* installMetaRevision(input.workspaceId, { ...app, appId: "444" });
+      expect((yield* listLinkedMetaAccounts(input)).accounts[0]?.access).toBe(
+        "retired"
+      );
+      yield* disconnectMetaAccount(input, {
+        accountId: last.accounts[0]!.id,
+        grantId,
+      });
+      expect(
+        yield* sql`SELECT id FROM meta_ad_grants WHERE id=${grantId}`
+      ).toHaveLength(0);
+    })
+  );
+});
+
+it("scrubs expired grant tokens in bounded batches and clears active tokens on app rotation", async () => {
+  const { input, revision } = await run(fixture);
+  await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO meta_ad_grants(id,workspace_id,revision_id,mode,subject,encrypted_token,expires_at)
+ SELECT gen_random_uuid(),${input.workspaceId},${revision},'report','synthetic','encrypted-fixture',
+ CASE WHEN n<=101 THEN now()-interval '1 minute' ELSE now()+interval '1 hour' END FROM generate_series(1,102) n`;
+      const counts = () =>
+        sql`SELECT count(*)::int AS grants,count(encrypted_token)::int AS tokens FROM meta_ad_grants WHERE workspace_id=${input.workspaceId}`;
+      expect((yield* retireMetaCredentials()).grants).toBe(100);
+      expect((yield* retireMetaCredentials()).grants).toBe(1);
+      expect((yield* retireMetaCredentials()).grants).toBe(0);
+      expect(yield* counts()).toEqual([{ grants: 102, tokens: 1 }]);
+      yield* installMetaRevision(input.workspaceId, { ...app, appId: "444" });
+      expect(yield* counts()).toEqual([{ grants: 102, tokens: 0 }]);
+    })
+  );
+});
+
+const linkedReport = async () => {
+  const { input, send } = await selecting();
+  send
+    .mockResolvedValueOnce(Response.json(account("1")))
+    .mockResolvedValueOnce(inspect());
+  await run(
+    completeMetaAds(input, {
+      accountIds: ["act_1"],
+      completionId: crypto.randomUUID(),
+    })
+  );
+  const { grantId } = (await run(listLinkedMetaAccounts(input))).accounts[0]!;
+  send.mockClear();
+  const query = {
+    accountId: "act_1",
+    grantId,
+    level: "campaign",
+    since: "2026-05-01",
+    until: "2026-05-31",
+  } as const;
+  return { input, query, send };
+};
+const insight = {
+  account_id: "1",
+  account_currency: "USD",
+  date_start: "2026-05-01",
+  date_stop: "2026-05-31",
+  spend: "123456789012345678.90",
+  impressions: "0",
+  campaign_id: "22",
+  campaign_name: "Launch",
+  attribution_setting: "7d_click",
+  access_token: "private",
+};
+it("reports exact spend, binds cursors to the account and dates and never follows provider URLs", async () => {
+  const { input, query, send } = await linkedReport();
+  send.mockResolvedValueOnce(Response.json(account("1"))).mockResolvedValueOnce(
+    Response.json({
+      data: [insight],
+      paging: {
+        next: "https://example.net/leak?access_token=secret",
+        cursors: { after: "provider-private" },
+      },
+    })
+  );
+  const first = await run(metaAdsReport(input, query));
+  expect(first.rows).toEqual([
+    {
+      id: "22",
+      name: "Launch",
+      campaignId: "22",
+      adSetId: null,
+      spend: insight.spend,
+      impressions: "0",
+      clicks: null,
+      attributionSetting: "7d_click",
+    },
+  ]);
+  expect(JSON.stringify(first)).not.toContain("private");
+  const cursor = first.nextCursor!;
+  expect(cursor).toBeTruthy();
+  for (const modified of [
+    { since: "2026-05-02" },
+    { level: "ad" as const },
+    { cursor: cursor + "x" },
+  ]) {
+    expect(
+      await run(
+        metaAdsReport(input, { ...query, cursor, ...modified }).pipe(
+          Effect.flip
+        )
+      )
+    ).toMatchObject({ reason: "invalid" });
+  }
+  expect(send).toHaveBeenCalledTimes(2);
+  send
+    .mockResolvedValueOnce(Response.json(account("1")))
+    .mockResolvedValueOnce(Response.json({ data: [] }));
+  expect(await run(metaAdsReport(input, { ...query, cursor }))).toMatchObject({
+    rows: [],
+    nextCursor: null,
+  });
+  const [url, options] = send.mock.calls[3]!;
+  const endpoint = new URL(String(url));
+  expect(endpoint.origin + endpoint.pathname).toBe(
+    "https://graph.facebook.com/v25.0/act_1/insights"
+  );
+  expect(endpoint.searchParams.get("after")).toBe("provider-private");
+  expect(endpoint.searchParams.get("level")).toBe("campaign");
+  expect(endpoint.searchParams.has("access_token")).toBe(false);
+  expect(endpoint.searchParams.get("appsecret_proof")).toHaveLength(64);
+  expect(JSON.parse(endpoint.searchParams.get("time_range")!)).toEqual({
+    since: query.since,
+    until: query.until,
+  });
+  expect(options).toMatchObject({
+    redirect: "error",
+    headers: { authorization: "Bearer " + token },
+  });
+});
+it("rejects foreign, duplicated, malformed or out-of-period insight rows", async () => {
+  const { input, query, send } = await linkedReport();
+  for (const data of [
+    [insight, insight],
+    ...[
+      { account_id: "2" },
+      { account_currency: "EUR" },
+      { date_stop: "2026-04-30" },
+      { ad_id: "33" },
+      { campaign_id: undefined },
+      { spend: "1e4" },
+      { clicks: "-1" },
+    ].map((change) => [{ ...insight, ...change }]),
+  ]) {
+    send
+      .mockResolvedValueOnce(Response.json(account("1")))
+      .mockResolvedValueOnce(Response.json({ data }));
+    expect(
+      await run(metaAdsReport(input, query).pipe(Effect.flip))
+    ).toMatchObject({ reason: "invalid" });
+  }
+});
+it("withholds results when a grant is disconnected while Meta reads the report", async () => {
+  const { input, query, send } = await linkedReport();
+  send
+    .mockResolvedValueOnce(Response.json(account("1")))
+    .mockImplementationOnce(async () => {
+      await run(disconnectMetaAccount(input, query));
+      return Response.json({ data: [insight] });
+    });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    expect(
+      await run(metaAdsReport(input, query).pipe(Effect.flip))
+    ).toMatchObject({ reason: "denied" });
+  }
+  expect(send).toHaveBeenCalledTimes(2);
+});
+it("checks account and grant identity, expiry and retirement before provider traffic", async () => {
+  const { input, query, send } = await linkedReport();
+  for (const change of [
+    { accountId: "act_2" },
+    { grantId: crypto.randomUUID() },
+  ]) {
+    expect(
+      await run(metaAdsReport(input, { ...query, ...change }).pipe(Effect.flip))
+    ).toMatchObject({ reason: "denied" });
+  }
+  await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE meta_ad_grants SET subject='456' WHERE id=${query.grantId}`;
+      expect(
+        yield* metaAdsReport(input, query).pipe(Effect.flip)
+      ).toMatchObject({ reason: "denied" });
+      yield* sql`UPDATE meta_ad_grants SET subject='123',expires_at=now() WHERE id=${query.grantId}`;
+      expect(
+        yield* metaAdsReport(input, query).pipe(Effect.flip)
+      ).toMatchObject({ reason: "denied" });
+      yield* installMetaRevision(input.workspaceId, { ...app, appId: "88" });
+      expect(
+        yield* metaAdsReport(input, query).pipe(Effect.flip)
+      ).toMatchObject({ reason: "denied" });
+    })
+  );
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("keeps ad set and ad hierarchy and fails closed on access loss or rate limits", async () => {
+  const { input, query, send } = await linkedReport();
+  for (const level of ["adset", "ad"] as const) {
+    const item = {
+      ...insight,
+      adset_id: "44",
+      adset_name: "Group",
+      ...(level === "ad" ? { ad_id: "66", ad_name: "Post" } : {}),
+    };
+    send
+      .mockResolvedValueOnce(Response.json(account("1")))
+      .mockResolvedValueOnce(Response.json({ data: [item] }));
+    const report = await run(metaAdsReport(input, { ...query, level }));
+    expect(report.rows).toMatchObject([
+      {
+        id: level === "ad" ? "66" : "44",
+        name: level === "ad" ? "Post" : "Group",
+        adSetId: "44",
+        campaignId: "22",
+      },
+    ]);
+  }
+  for (const status of [403, 429]) {
+    send
+      .mockResolvedValueOnce(Response.json(account("1")))
+      .mockResolvedValueOnce(new Response("sensitive", { status }));
+    expect(
+      await run(metaAdsReport(input, query).pipe(Effect.flip))
+    ).toMatchObject({ reason: status === 403 ? "denied" : "unavailable" });
+  }
+  expect(send).toHaveBeenCalledTimes(8);
+});
+it("isolates the creative inventory from spend, foreign accounts and report cursors", async () => {
+  const { input, query, send } = await linkedReport();
+  const selection = { accountId: query.accountId, grantId: query.grantId };
+  const creative = {
+    id: "66",
+    account_id: "1",
+    name: "Launch",
+    object_type: "VIDEO",
+    status: "ACTIVE",
+    body: "private",
+    spend: "123.4",
+  };
+  send.mockResolvedValueOnce(Response.json(account("1"))).mockResolvedValueOnce(
+    Response.json({
+      data: [creative],
+      paging: { next: "untrusted", cursors: { after: "opaque" } },
+    })
+  );
+  const first = await run(metaAdCreatives(input, selection));
+  expect(first.creatives).toEqual([
+    { id: "66", name: "Launch", objectType: "VIDEO", status: "ACTIVE" },
+  ]);
+  expect(new URL(String(send.mock.calls[1]![0])).pathname).toBe(
+    "/v25.0/act_1/adcreatives"
+  );
+  expect(
+    await run(
+      metaAdsReport(input, { ...query, cursor: first.nextCursor! }).pipe(
+        Effect.flip
+      )
+    )
+  ).toMatchObject({ reason: "invalid" });
+  expect(send).toHaveBeenCalledTimes(2);
+  send
+    .mockResolvedValueOnce(Response.json(account("1")))
+    .mockResolvedValueOnce(
+      Response.json({ data: [{ ...creative, account_id: "2" }] })
+    );
+  expect(
+    await run(
+      metaAdCreatives(input, { ...selection, cursor: first.nextCursor! }).pipe(
+        Effect.flip
+      )
+    )
+  ).toMatchObject({ reason: "invalid" });
 });
