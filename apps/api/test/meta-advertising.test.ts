@@ -7,10 +7,12 @@ import { HttpRouter, HttpServer } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import { SqlClient } from "effect/sql";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
+
 import { MetaConsentHandlers } from "../src/meta-advertising-handlers";
 import {
   advertisingBase,
   advertisingCalls,
+  cleanupEvidence,
   subjects,
 } from "./advertising-fixture";
 
@@ -294,4 +296,15 @@ it("keeps uncertain issuance terminal after the claim window closes", async () =
   });
   expect((await call("callback", payload)).status).toBe(409);
   expect(send).toHaveBeenCalledTimes(1);
+});
+
+it("retires abandoned Meta credentials only on enabled and due maintenance runs", async () => {
+  const { attempt } = await start();
+  const check = await Effect.runPromise(
+    cleanupEvidence("meta", attempt.attemptId).pipe(Effect.provide(base))
+  );
+  expect(check.disabled).toEqual([{ phase: "pending" }]);
+  expect(check.first).toEqual([{ phase: "expired" }]);
+  expect(check.lease?.lastCompletedAt).toBeInstanceOf(Date);
+  expect(check.again).toEqual(check.lease);
 });

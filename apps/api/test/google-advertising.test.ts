@@ -5,11 +5,14 @@ import { installGoogleAdsApp } from "@delulu/services/private-google-advertising
 import { Effect, Layer, Redacted } from "effect";
 import { HttpRouter, HttpServer } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
+
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { GoogleConsentHandlers } from "../src/google-advertising-handlers";
+
 import {
   advertisingBase,
   advertisingCalls,
+  cleanupEvidence,
   subjects,
 } from "./advertising-fixture";
 
@@ -217,4 +220,15 @@ it("reports an ambiguous exchange once and exposes only recovery status", async 
   expect(await failed.text()).not.toContain("private-code");
   expect(await ok("callback", payload)).toEqual({ phase: "uncertain" });
   expect(send).toHaveBeenCalledTimes(1);
+});
+
+it("retires abandoned Google credentials only on enabled and due maintenance runs", async () => {
+  const { attempt } = await start();
+  const check = await Effect.runPromise(
+    cleanupEvidence("google", attempt.attemptId).pipe(Effect.provide(base))
+  );
+  expect(check.disabled).toEqual([{ phase: "pending" }]);
+  expect(check.first).toEqual([{ phase: "expired" }]);
+  expect(check.lease?.lastCompletedAt).toBeInstanceOf(Date);
+  expect(check.again).toEqual(check.lease);
 });

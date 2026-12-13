@@ -3,8 +3,10 @@ import { UnauthorizedError } from "@delulu/contracts";
 import type { AdvertisingStart } from "@delulu/contracts/advertising";
 import { ClerkTokenVerifier, RateLimiterService } from "@delulu/services";
 import { Effect, Layer } from "effect";
+import { SqlClient } from "effect/sql";
 import { makeBaseLayer, type makePgLayer } from "../src/base-layer";
 import type { Env } from "../src/env";
+import { advertisingMaintenance } from "../src/maintenance";
 export const subjects = {
   owner: `ads_owner_${crypto.randomUUID()}`,
   stranger: `ads_stranger_${crypto.randomUUID()}`,
@@ -74,3 +76,31 @@ export function advertisingCalls(
   }
   return { call, start };
 }
+
+export const cleanupEvidence = Effect.fnUntraced(function* (
+  provider: "google" | "meta",
+  attemptId: string
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const table = sql(provider + "_ad_attempts");
+  const key = provider + "-ads-credential-cleanup";
+  yield* sql`UPDATE ${table} SET expires_at=now() WHERE id=${attemptId}`;
+  const read = () =>
+    sql<{ phase: string }>`SELECT phase FROM ${table} WHERE id=${attemptId}`;
+  const schedule = () =>
+    sql<{
+      lastCompletedAt: Date;
+    }>`SELECT last_completed_at FROM maintenance_schedules WHERE job_key=${key}`;
+  yield* advertisingMaintenance({});
+  const disabled = yield* read();
+  const options =
+    provider === "meta"
+      ? { META_ADS_CLEANUP: "true" }
+      : { GOOGLE_ADS_CLEANUP: "true" };
+  yield* advertisingMaintenance(options);
+  const first = yield* read();
+  const [lease] = yield* schedule();
+  yield* advertisingMaintenance(options);
+  const [again] = yield* schedule();
+  return { disabled, first, lease, again };
+});
