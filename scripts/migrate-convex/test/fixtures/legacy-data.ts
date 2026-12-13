@@ -650,12 +650,14 @@ export function linkedInSnapshot(visibility?: string) {
   return tables;
 }
 
-export function youtubeSnapshot(
+export function titledPostSnapshot(
+  platform: "PINTEREST" | "YOUTUBE",
   settings?: unknown,
   mode: "single" | "mixed" | "custom" = "single"
 ) {
-  const socialProviderId = "sp_alice_yt";
-  const { tables, scheduled } = channelSnapshot(socialProviderId, "YOUTUBE");
+  const socialProviderId =
+    platform === "YOUTUBE" ? "sp_alice_yt" : "sp_alice_pin";
+  const { tables, scheduled } = channelSnapshot(socialProviderId, platform);
   const content = [
     {
       order: 0,
@@ -677,7 +679,7 @@ export function youtubeSnapshot(
   }
   if (settings !== undefined) {
     scheduled.providerSettings = [
-      { socialProviderId, type: "YOUTUBE", settings },
+      { socialProviderId, type: platform, settings },
     ];
   }
   return tables;

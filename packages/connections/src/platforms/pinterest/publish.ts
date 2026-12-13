@@ -23,6 +23,7 @@ import {
   pinterestTarget,
 } from "./checkpoint";
 import { API_BASE, PROVIDER, TITLE_LIMIT } from "./constants";
+import { hasPinterestSection } from "./destinations";
 import { pinterestRules } from "./rules";
 import { preparePinterestVideo } from "./video";
 
@@ -55,12 +56,14 @@ const publishContent = (
     }
     const setting = content.providerSettings;
     const parsed = pinterestSettingsSchema.safeParse(
-      setting?.type === "PINTEREST" &&
+      content.socialProviderId === ctx.socialProviderId &&
+        setting?.type === "PINTEREST" &&
         setting.socialProviderId === ctx.socialProviderId
         ? setting.settings
         : {}
     );
-    if (!(parsed.success && parsed.data.boardId)) {
+    const boardId = parsed.data?.boardId;
+    if (!(parsed.success && boardId)) {
       return yield* publishRejected(
         PROVIDER,
         "Select a valid board and destination link before publishing"
@@ -77,7 +80,7 @@ const publishContent = (
       postId: content.postId,
       connectionId: ctx.socialProviderId,
       profileId,
-      boardId: settings.boardId,
+      boardId,
       boardSectionId: settings.boardSectionId || null,
     };
     const video =
@@ -101,7 +104,7 @@ const publishContent = (
     // A missing or revoked board must fail rather than choose another destination.
     const board = yield* Effect.tryPromise({
       try: () =>
-        axios.get(`${API_BASE}/boards/${settings.boardId}`, {
+        axios.get(`${API_BASE}/boards/${boardId}`, {
           headers: { Authorization: `Bearer ${accessToken}` },
           maxRedirects: 0,
           timeout: 30_000,
@@ -114,11 +117,24 @@ const publishContent = (
         "Choose a board that accepts organic Pins."
       );
     }
-    if (board.data?.id !== settings.boardId) {
+    if (board.data?.id !== boardId) {
       return yield* publishRejected(
         PROVIDER,
         "Pinterest returned a different board. Check the selected destination."
       );
+    }
+    const sectionId = settings.boardSectionId;
+    if (sectionId) {
+      const found = yield* Effect.tryPromise({
+        try: () => hasPinterestSection(accessToken, boardId, sectionId),
+        catch: (error) => fromUnknownHttp(PROVIDER, error),
+      });
+      if (!found) {
+        return yield* publishRejected(
+          PROVIDER,
+          "The selected section is unavailable on this Pinterest board. Check the destination."
+        );
+      }
     }
     const mediaSource = video
       ? {
@@ -145,7 +161,7 @@ const publishContent = (
           .post(
             `${API_BASE}/pins`,
             {
-              board_id: settings.boardId,
+              board_id: boardId,
               ...(settings.boardSectionId
                 ? { board_section_id: settings.boardSectionId }
                 : {}),
@@ -174,7 +190,7 @@ const publishContent = (
       Effect.mapError(() => ambiguousPublish(PROVIDER))
     );
     if (
-      (pin.board_id !== undefined && pin.board_id !== settings.boardId) ||
+      (pin.board_id !== undefined && pin.board_id !== boardId) ||
       (pin.board_section_id !== undefined &&
         (pin.board_section_id ?? "") !== (settings.boardSectionId ?? ""))
     ) {

@@ -773,3 +773,9 @@ Local tests in `.context/yt-recovery-*` cover lost responses, restart, private r
 The publisher checks every unsent segment before creating the first container. A blank segment, overlong caption or missing or invalid attachment URL stops the sequence. A valid saved receipt lets the publisher skip earlier media and continue from the previous post. Imports preserve reply controls, topic and preview link, reject malformed or mismatched explicit settings and retain the existing default when settings are absent.
 
 Six provider regressions and three importer regressions failed before the fix. Local evidence in `.context/threads-preflight-*` covers 559 provider tests, 508 worker, service and API database tests, 53 importer unit tests and six isolated importer database tests. The failed import left existing pending delivery unchanged. Live access, labels and provider rendering still need authorized verification.
+
+### Pinterest section membership and imported titles · 2026-12-14
+
+Before uploading or creating a Pin, the publisher checks the selected section on its board. The lookup follows bookmarks across empty pages, stops on a repeated cursor and shares a 30-second deadline across pages. A removed section cannot silently become a board-only Pin. Confirmed receipts remain recoverable without another section lookup. The legacy importer keeps Pin titles separate from descriptions and stops on malformed explicit destinations.
+
+Local fixtures under `.context/pin-*` cover missing sections, permission loss, rate limits, pagination, mismatched accounts, restored receipts and mixed-platform imports. Live collaborator access and actual Pin placement remain unverified.

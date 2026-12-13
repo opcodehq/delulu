@@ -2711,6 +2711,12 @@ VALUES(${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.group
     }).pipe(Effect.provide(Pg))
   );
   const get = vi.spyOn(axios, "get").mockResolvedValue({ data: { id: "222" } });
+  const sections = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      Response.json({ items: [{ id: "333", name: "Home" }], bookmark: null })
+    )
+    .mockRejectedValue(new Error("Unexpected section lookup"));
   const post = vi.spyOn(axios, "post").mockResolvedValue({
     data: { id: platformPostId, board_id: "222", board_section_id: "333" },
   });
@@ -2756,8 +2762,10 @@ VALUES(${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.group
     });
     expect(runner).toHaveBeenCalledOnce();
     expect(post).toHaveBeenCalledTimes(pinterest ? 1 : 0);
+    expect(sections).toHaveBeenCalledTimes(pinterest ? 1 : 0);
     expect(followups.slice(before)).toHaveLength(1);
   } finally {
+    sections.mockRestore();
     get.mockRestore();
     post.mockRestore();
   }

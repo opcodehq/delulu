@@ -89,6 +89,11 @@ const buildSegments = (
   });
 };
 
+const audienceOrDestination = new Map([
+  ["YOUTUBE", "YouTube"],
+  ["THREADS", "Threads"],
+  ["PINTEREST", "Pinterest"],
+]);
 const platformSettingsValue = (
   ctx: TransformContext,
   post: LegacyPost,
@@ -99,12 +104,7 @@ const platformSettingsValue = (
   const entry = post.providerSettings?.find(
     (s) => s.socialProviderId === providerLegacyId
   );
-  const provider =
-    platform === "YOUTUBE"
-      ? "YouTube"
-      : platform === "THREADS"
-        ? "Threads"
-        : undefined;
+  const provider = audienceOrDestination.get(platform);
   if (provider && entry && entry.type.toUpperCase() !== platform) {
     throw new TransformFatal("Mismatched " + provider + " provider settings");
   }
@@ -130,7 +130,7 @@ const platformSettingsValue = (
       return candidate as PlatformSettingsValue;
     }
   }
-  // Never turn an undecodable audience into a public scheduled post.
+  // Never replace an explicit audience or destination with a default.
   if (provider && entry !== undefined) {
     throw new TransformFatal(
       "Cannot safely import " +
@@ -286,13 +286,15 @@ export const transformPosts = (
     }
 
     // --- Content graph ---
-    const isYouTube = (id: string) =>
-      ctx.connectionPlatform.get(id) === "YOUTUBE";
+    const usesTitle = (id: string) => {
+      const platform = ctx.connectionPlatform.get(id);
+      return platform === "YOUTUBE" || platform === "PINTEREST";
+    };
     const hasMetadata = (items: readonly LegacyContent[]) =>
       items.some((item) => item.title || item.tags?.length);
     const defaultMetadata =
       post.socialProviderIds.length > 0 &&
-      post.socialProviderIds.every(isYouTube) &&
+      post.socialProviderIds.every(usesTitle) &&
       hasMetadata(post.content);
     const defaultGroupId = makeId(PostGroupId);
     const defaultSegments = buildSegments(
@@ -308,7 +310,7 @@ export const transformPosts = (
     ];
     const defaultKey = canonicalKey([defaultMetadata, post.content]);
 
-    // A shared legacy caption with a title needs a distinct YouTube segment.
+    // A shared legacy caption with a title needs a distinct segment for Pins and YouTube.
     // Keep the historical caption conversion for other destinations.
     const alternatives = [...(post.alternativeContent ?? [])];
     if (!defaultMetadata && hasMetadata(post.content)) {
@@ -316,7 +318,7 @@ export const transformPosts = (
         alternatives.map((item) => item.socialProviderId)
       );
       for (const socialProviderId of post.socialProviderIds) {
-        if (isYouTube(socialProviderId) && !customized.has(socialProviderId)) {
+        if (usesTitle(socialProviderId) && !customized.has(socialProviderId)) {
           alternatives.push({ socialProviderId, content: post.content });
         }
       }
@@ -325,7 +327,7 @@ export const transformPosts = (
     const altKeyToGroup = new Map<string, string>();
     for (const alt of alternatives) {
       const preserveMetadata =
-        isYouTube(alt.socialProviderId) && hasMetadata(alt.content);
+        usesTitle(alt.socialProviderId) && hasMetadata(alt.content);
       const key = canonicalKey([preserveMetadata, alt.content]);
       if (key === defaultKey) {
         ctx.counters.bump(COUNTER.altContentCollapsed);

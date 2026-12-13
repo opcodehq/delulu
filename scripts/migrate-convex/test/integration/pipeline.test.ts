@@ -21,7 +21,7 @@ import {
   linkedInSnapshot,
   threadsSnapshot,
   tikTokSnapshot,
-  youtubeSnapshot,
+  titledPostSnapshot,
 } from "../fixtures/legacy-data";
 
 const SECRET = "integration-secret";
@@ -179,7 +179,7 @@ describe("migrate-convex integration", () => {
         unsafe,
         buildSnapshotZip(
           await withEncryptedTokens(
-            youtubeSnapshot({ privacy: "PRIVATE" }),
+            titledPostSnapshot("YOUTUBE", { privacy: "PRIVATE" }),
             SECRET
           )
         )

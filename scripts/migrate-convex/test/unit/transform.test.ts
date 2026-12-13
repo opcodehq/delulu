@@ -13,7 +13,7 @@ import {
   T,
   threadsSnapshot,
   tikTokSnapshot,
-  youtubeSnapshot,
+  titledPostSnapshot,
 } from "../fixtures/legacy-data";
 
 const PUBLISH_JOB_KEY = /^publish-target:post_target_/;
@@ -351,7 +351,8 @@ describe("TikTok import consent", () => {
   });
 });
 
-describe("YouTube migration", () => {
+describe.each(["YOUTUBE", "PINTEREST"] as const)("%s migration", (platform) => {
+  const pin = platform === "PINTEREST";
   const settings = {
     privacy: "PRIVATE",
     madeForKids: true,
@@ -368,7 +369,14 @@ describe("YouTube migration", () => {
     "mixed",
     "custom",
   ] as const)("preserves %s title, tags and disclosures without changing other captions", async (mode) => {
-    const result = await migrate(youtubeSnapshot(settings, mode));
+    const values = pin
+      ? {
+          boardId: "222",
+          boardSectionId: "333",
+          destinationLink: "https://example.test/film",
+        }
+      : settings;
+    const result = await migrate(titledPostSnapshot(platform, values, mode));
     const post = postByLegacy(result, "post_alice_scheduled")!;
     const targets = result.ctx.load.postTargets.filter(
       (row) => row.postId === post.id
@@ -378,11 +386,11 @@ describe("YouTube migration", () => {
       isDefault: boolean;
       segments: unknown[];
     }[];
-    const youtube = targets.find(
-      (row) => JSON.parse(row.settings).platform === "YOUTUBE"
+    const selected = targets.find(
+      (row) => JSON.parse(row.settings).platform === platform
     )!;
-    expect(JSON.parse(youtube.settings).values).toEqual(settings);
-    expect(groups.find((g) => g.id === youtube.groupId)).toMatchObject({
+    expect(JSON.parse(selected.settings).values).toEqual(values);
+    expect(groups.find((g) => g.id === selected.groupId)).toMatchObject({
       isDefault: mode === "single",
       segments: [
         {
@@ -401,12 +409,26 @@ describe("YouTube migration", () => {
       ]);
     }
   });
+  if (pin) {
+    it.each([
+      { boardId: "other" },
+      { boardId: "222", boardSectionId: "bad" },
+      { boardId: "222", destinationLink: "file:///local" },
+    ])("rejects invalid explicit Pinterest destinations (%#)", async (values) => {
+      await expect(
+        migrate(titledPostSnapshot(platform, values))
+      ).rejects.toThrow("Pinterest");
+    });
+    return;
+  }
   it.each([
     { ...settings, privacy: "BAD" },
     { ...settings, category: { id: "oops", regionCode: "US" } },
     { privacy: "UNLISTED" },
   ])("never replaces invalid per-channel choices with public defaults (%#)", async (values) => {
-    await expect(migrate(youtubeSnapshot(values))).rejects.toThrow("YouTube");
+    await expect(migrate(titledPostSnapshot(platform, values))).rejects.toThrow(
+      "YouTube"
+    );
   });
 });
 
