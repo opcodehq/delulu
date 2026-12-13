@@ -1,5 +1,5 @@
 {
   "title": "Getting started",
   "description": "First success with the CLI, an agent, or the REST API.",
-  "pages": ["cli-quickstart", "agent-setup", "api-quickstart"]
+  "pages": ["cli-quickstart", "agent-setup", "api-quickstart", "python-sdk", "webhooks"]
 }

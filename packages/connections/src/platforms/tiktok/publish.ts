@@ -8,6 +8,7 @@ import axios from "axios";
 import { Duration, Effect } from "effect";
 import {
   ambiguousPublish,
+  apiError,
   type ConnectionError,
   fromUnknownCreate,
   fromUnknownHttp,
@@ -16,6 +17,7 @@ import {
   mediaProcessingTimeout,
   profileNotFound,
   publishRejected,
+  tokenExpired,
 } from "../../errors";
 import { ConnectionStore } from "../../services/connection-store";
 import { ensureFreshToken } from "../../services/token-service";
@@ -24,13 +26,14 @@ import type {
   PostResult,
   PublishContext,
 } from "../../types";
+import { tikTokCheckpoint } from "./checkpoint";
 import {
   PHOTO_INIT_URL,
+  PHOTO_TITLE_LIMIT,
   POLL_INTERVAL_MS,
   POLL_MAX_ATTEMPTS,
   PROVIDER,
   STATUS_FETCH_URL,
-  TITLE_LIMIT,
   VIDEO_INIT_URL,
 } from "./constants";
 import { getTikTokCreatorInfo } from "./queries";
@@ -46,16 +49,51 @@ export const buildTikTokCommercialFields = (
     promotionContent === promotionContentTypes.BOTH,
 });
 
+const aigcField = (settings: TikTokSettings) =>
+  settings.isAigc ? { is_aigc: true } : {};
+
+/** Direct Post video request. An empty caption is omitted, never invented. */
+export const buildTikTokVideoPost = (
+  videoUrl: string,
+  caption: string,
+  media: { thumbnailTimestamp?: number },
+  settings: TikTokSettings
+) => ({
+  source_info: { source: "PULL_FROM_URL" as const, video_url: videoUrl },
+  post_info: {
+    ...(caption ? { title: caption } : {}),
+    privacy_level: settings.privacy,
+    disable_duet: settings.allowDuet === false,
+    disable_comment: settings.allowComments === false,
+    disable_stitch: settings.allowStitch === false,
+    // TikTok uses the first frame when the cover timestamp is omitted.
+    ...(media.thumbnailTimestamp === undefined
+      ? {}
+      : {
+          video_cover_timestamp_ms: Math.max(
+            0,
+            Math.floor(media.thumbnailTimestamp * 1000)
+          ),
+        }),
+    ...buildTikTokCommercialFields(settings.promotionContent),
+    ...aigcField(settings),
+  },
+});
+
+/**
+ * Direct Post photo request. The authored title and caption map to TikTok's
+ * separate `title` and `description`; `is_aigc` is a top-level photo field.
+ */
 export const buildTikTokPhotoPost = (
   photoUrls: string[],
-  caption: string,
+  content: { title?: string; caption: string },
   settings: TikTokSettings
 ) => ({
   media_type: "PHOTO" as const,
   post_mode: "DIRECT_POST" as const,
   post_info: {
-    title: caption.slice(0, 90),
-    description: caption.slice(0, 4000),
+    ...(content.title ? { title: content.title } : {}),
+    ...(content.caption ? { description: content.caption } : {}),
     privacy_level: settings.privacy,
     disable_comment: settings.allowComments === false,
     auto_add_music: true,
@@ -66,7 +104,71 @@ export const buildTikTokPhotoPost = (
     photo_images: photoUrls,
     photo_cover_index: 0,
   },
+  ...aigcField(settings),
 });
+
+/** Init error codes that prove TikTok created nothing for the request. */
+const definiteInitRejections = new Set([
+  "invalid_param",
+  "spam_risk_too_many_posts",
+  "spam_risk_user_banned_from_posting",
+  "spam_risk_too_many_pending_share",
+  "reached_active_user_cap",
+  "unaudited_client_can_only_post_to_private_accounts",
+  "url_ownership_unverified",
+  "privacy_level_option_mismatch",
+  "app_version_check_failed",
+]);
+
+/** Classify a failed init request; unknown failures stay ambiguous. */
+export const classifyTikTokInitError = (error: unknown): ConnectionError => {
+  const response = (
+    error as {
+      response?: {
+        status?: number;
+        data?: { error?: { code?: string; message?: string } };
+      };
+    }
+  )?.response;
+  const code = response?.data?.error?.code;
+  const detail = response?.data?.error?.message || code;
+  if (code === "access_token_invalid" || code === "scope_not_authorized") {
+    return tokenExpired(PROVIDER, detail);
+  }
+  if (code && definiteInitRejections.has(code)) {
+    return publishRejected(PROVIDER, detail ?? code);
+  }
+  return fromUnknownCreate(PROVIDER, error);
+};
+
+const mediaFailReasons = new Set([
+  "file_format_check_failed",
+  "duration_check_failed",
+  "frame_rate_check_failed",
+  "picture_size_check_failed",
+  "video_pull_failed",
+  "photo_pull_failed",
+]);
+
+/**
+ * A FAILED status means the whole publish failed and nothing was posted, so
+ * each reason is definite except TikTok's temporary `internal` failure.
+ */
+export const classifyTikTokFailReason = (
+  reason: string | undefined
+): ConnectionError => {
+  const detail = reason || "Unknown error";
+  if (reason === "internal") {
+    return apiError(PROVIDER, 503, "TikTok processing temporarily failed");
+  }
+  if (reason === "auth_removed") {
+    return tokenExpired(PROVIDER, "The creator revoked access to TikTok");
+  }
+  if (reason && mediaFailReasons.has(reason)) {
+    return invalidMedia(PROVIDER, detail);
+  }
+  return publishRejected(PROVIDER, detail);
+};
 
 /**
  * TikTok publishing (Effect port of `worker/providers/tiktok.provider.ts`).
@@ -109,91 +211,29 @@ const getProfile = (
     } satisfies TikTokProfile;
   });
 
-/**
- * Init a video publish via PULL_FROM_URL, threading TikTok content settings
- * (privacy/comments/duet/stitch/promotion) into `post_info`. Returns publish_id.
- */
-const uploadVideo = (
+/** Send one init request; only TikTok's returned publish_id is progress. */
+const initPublish = (
   accessToken: string,
-  videoUrl: string,
-  caption: string,
-  media: { thumbnailTimestamp?: number },
-  settings: TikTokSettings
+  url: string,
+  body: unknown
 ): Effect.Effect<string, ConnectionError> =>
   Effect.gen(function* () {
-    const thumbnailTimestampMs = media.thumbnailTimestamp
-      ? Math.floor(media.thumbnailTimestamp * 1000)
-      : 1000;
-
-    // biome-ignore lint/suspicious/noExplicitAny: TikTok post_info is dynamically shaped.
-    const postInfo: any = {
-      title: caption.slice(0, TITLE_LIMIT) || "TikTok Video",
-      privacy_level: settings.privacy,
-      disable_duet: settings.allowDuet === false,
-      disable_comment: settings.allowComments === false,
-      disable_stitch: settings.allowStitch === false,
-      video_cover_timestamp_ms: thumbnailTimestampMs,
-      ...buildTikTokCommercialFields(settings.promotionContent),
-    };
-
-    const uploadData = {
-      source_info: {
-        source: "PULL_FROM_URL",
-        video_url: videoUrl,
-      },
-      post_info: postInfo,
-    };
-
     const data = yield* Effect.tryPromise({
       try: () =>
         axios
-          .post(VIDEO_INIT_URL, uploadData, {
+          .post(url, body, {
             headers: {
               Authorization: `Bearer ${accessToken}`,
               "Content-Type": "application/json; charset=UTF-8",
             },
           })
-          .then((r) => r.data as TikTokVideoInitResponse),
-      catch: (err) => fromUnknownCreate(PROVIDER, err),
-    });
-
-    const publishId = data.data?.publish_id;
-    if (!publishId) {
-      return yield* Effect.fail(
-        mediaProcessingError(PROVIDER, "Failed to get publish ID from TikTok")
-      );
-    }
-    return publishId;
-  });
-
-const uploadPhotos = (
-  accessToken: string,
-  photoUrls: string[],
-  caption: string,
-  settings: TikTokSettings
-): Effect.Effect<string, ConnectionError> =>
-  Effect.gen(function* () {
-    const data = yield* Effect.tryPromise({
-      try: () =>
-        axios
-          .post(
-            PHOTO_INIT_URL,
-            buildTikTokPhotoPost(photoUrls, caption, settings),
-            {
-              headers: {
-                Authorization: `Bearer ${accessToken}`,
-                "Content-Type": "application/json; charset=UTF-8",
-              },
-            }
-          )
           .then((response) => response.data as TikTokVideoInitResponse),
-      catch: (error) => fromUnknownCreate(PROVIDER, error),
+      catch: classifyTikTokInitError,
     });
     const publishId = data.data?.publish_id;
     if (!publishId) {
-      return yield* Effect.fail(
-        mediaProcessingError(PROVIDER, "Failed to get publish ID from TikTok")
-      );
+      // The request was accepted but the receipt is unusable.
+      return yield* Effect.fail(ambiguousPublish(PROVIDER));
     }
     return publishId;
   });
@@ -235,40 +275,21 @@ const checkPostStatus = (
     };
   });
 
-/** Poll publish status until PUBLISH_COMPLETE / FAILED / timeout. */
-const waitForPostCompletion = (
+type PollResult =
+  | { readonly status: "PUBLISH_COMPLETE"; readonly postId?: string }
+  | { readonly status: "FAILED"; readonly reason?: string }
+  | { readonly status: "SEND_TO_USER_INBOX" };
+
+/**
+ * Poll publish status until a terminal state. With `untilPublicId`, keep
+ * polling after PUBLISH_COMPLETE until moderation exposes the public post ID.
+ */
+const pollPublish = (
   accessToken: string,
   publishId: string,
+  untilPublicId: boolean,
   attempt = 0
-): Effect.Effect<string | null, ConnectionError> =>
-  Effect.gen(function* () {
-    if (attempt >= POLL_MAX_ATTEMPTS) {
-      return yield* Effect.fail(mediaProcessingTimeout(PROVIDER));
-    }
-
-    const { status, fail_reason, postId } = yield* checkPostStatus(
-      accessToken,
-      publishId
-    );
-
-    if (status === "PUBLISH_COMPLETE") {
-      return postId ?? null;
-    }
-    if (status === "FAILED") {
-      return yield* Effect.fail(
-        mediaProcessingError(PROVIDER, fail_reason || "Unknown error")
-      );
-    }
-
-    yield* Effect.sleep(Duration.millis(POLL_INTERVAL_MS));
-    return yield* waitForPostCompletion(accessToken, publishId, attempt + 1);
-  });
-
-const waitForPublicPostId = (
-  accessToken: string,
-  publishId: string,
-  attempt = 0
-): Effect.Effect<string, ConnectionError> =>
+): Effect.Effect<PollResult, ConnectionError> =>
   Effect.gen(function* () {
     if (attempt >= POLL_MAX_ATTEMPTS) {
       return yield* Effect.fail(mediaProcessingTimeout(PROVIDER));
@@ -277,16 +298,22 @@ const waitForPublicPostId = (
       accessToken,
       publishId
     );
-    if (postId) {
-      return postId;
-    }
     if (status === "FAILED") {
-      return yield* Effect.fail(
-        mediaProcessingError(PROVIDER, fail_reason || "Unknown error")
-      );
+      return { status, reason: fail_reason };
+    }
+    if (status === "SEND_TO_USER_INBOX") {
+      return { status };
+    }
+    if (status === "PUBLISH_COMPLETE" && (postId || !untilPublicId)) {
+      return { status, postId };
     }
     yield* Effect.sleep(Duration.millis(POLL_INTERVAL_MS));
-    return yield* waitForPublicPostId(accessToken, publishId, attempt + 1);
+    return yield* pollPublish(
+      accessToken,
+      publishId,
+      untilPublicId,
+      attempt + 1
+    );
   });
 
 const persistTikTokState = (
@@ -325,7 +352,16 @@ const publishContent = (
       );
     }
 
-    const caption = firstContent.text || "TikTok Video";
+    const caption = firstContent.text ?? "";
+    const photoTitle = firstContent.title?.trim() ?? "";
+    if (!videoMedia?.url && photoTitle.length > PHOTO_TITLE_LIMIT) {
+      return yield* Effect.fail(
+        publishRejected(
+          PROVIDER,
+          `Photo titles must be at most ${PHOTO_TITLE_LIMIT} characters`
+        )
+      );
+    }
 
     const tiktokSettings =
       content.providerSettings?.type === "TIKTOK"
@@ -337,25 +373,24 @@ const publishContent = (
       );
     }
 
+    const checkpoint = providerState && tikTokCheckpoint(providerState);
+    if (!checkpoint && providerState && Object.keys(providerState).length > 0) {
+      return yield* ambiguousPublish(PROVIDER);
+    }
+    if (checkpoint?.status === "SEND_TO_USER_INBOX") {
+      return yield* sentToInbox();
+    }
+    // Only a confirmed rejection permits a fresh create on a retry.
     const storedPublishId =
-      typeof providerState?.tiktokPublishId === "string"
-        ? providerState.tiktokPublishId
-        : undefined;
+      checkpoint?.status === "FAILED" ? undefined : checkpoint?.id;
     const storedPostId =
-      typeof providerState?.tiktokPublicPostId === "string"
-        ? providerState.tiktokPublicPostId
-        : undefined;
-    const storedStatus = providerState?.tiktokStatus;
-    const hasStoredPublish =
-      storedPublishId !== undefined &&
-      (storedStatus === "INITIATED" || storedStatus === "PUBLISH_COMPLETE");
+      checkpoint?.status === "PUBLISH_COMPLETE" ? checkpoint.postId : undefined;
     if (
-      storedStatus === "PUBLISH_COMPLETE" &&
-      storedPublishId !== undefined &&
+      checkpoint?.status === "PUBLISH_COMPLETE" &&
       (storedPostId !== undefined || tiktokSettings.privacy === "SELF_ONLY")
     ) {
       return {
-        platformPostId: storedPostId ?? storedPublishId,
+        platformPostId: storedPostId ?? checkpoint.id,
         postId: content.postId,
         platformId: profile.id,
         platformPostUrl: storedPostId
@@ -364,14 +399,8 @@ const publishContent = (
         postedAt: new Date(),
       } satisfies PostResult;
     }
-    if (hasStoredPublish && !persistProviderState) {
-      return yield* Effect.fail(
-        publishRejected(PROVIDER, "Durable publish progress is unavailable")
-      );
-    }
-
     const freshAccessToken = yield* ensureFreshToken(profile.id);
-    if (!hasStoredPublish) {
+    if (!storedPublishId) {
       const creator = yield* getTikTokCreatorInfo({
         accessToken: freshAccessToken,
       });
@@ -418,22 +447,28 @@ const publishContent = (
     }
 
     let publishId: string;
-    if (hasStoredPublish && storedPublishId) {
+    if (storedPublishId) {
       publishId = storedPublishId;
     } else {
       publishId = videoMedia?.url
-        ? yield* uploadVideo(
+        ? yield* initPublish(
             freshAccessToken,
-            videoMedia.url,
-            caption,
-            videoMedia,
-            tiktokSettings
+            VIDEO_INIT_URL,
+            buildTikTokVideoPost(
+              videoMedia.url,
+              caption,
+              videoMedia,
+              tiktokSettings
+            )
           )
-        : yield* uploadPhotos(
+        : yield* initPublish(
             freshAccessToken,
-            photoUrls,
-            caption,
-            tiktokSettings
+            PHOTO_INIT_URL,
+            buildTikTokPhotoPost(
+              photoUrls,
+              { title: photoTitle, caption },
+              tiktokSettings
+            )
           );
       yield* persistTikTokState(persistProviderState, {
         tiktokStatus: "INITIATED",
@@ -441,9 +476,33 @@ const publishContent = (
       });
     }
 
+    // Terminal non-published states are checkpointed before failing so a
+    // retry neither re-polls a dead publish nor reports an inbox draft as live.
+    const settle = (result: PollResult) =>
+      Effect.gen(function* () {
+        if (result.status === "FAILED") {
+          yield* persistTikTokState(persistProviderState, {
+            tiktokStatus: "FAILED",
+            tiktokPublishId: publishId,
+            ...(result.reason ? { tiktokFailReason: result.reason } : {}),
+          });
+          return yield* Effect.fail(classifyTikTokFailReason(result.reason));
+        }
+        if (result.status === "SEND_TO_USER_INBOX") {
+          yield* persistTikTokState(persistProviderState, {
+            tiktokStatus: "SEND_TO_USER_INBOX",
+            tiktokPublishId: publishId,
+          });
+          return yield* Effect.fail(sentToInbox());
+        }
+        return result.postId ?? null;
+      });
+
     let publicPostId = typeof storedPostId === "string" ? storedPostId : null;
-    if (storedStatus !== "PUBLISH_COMPLETE") {
-      publicPostId = yield* waitForPostCompletion(freshAccessToken, publishId);
+    if (checkpoint?.status !== "PUBLISH_COMPLETE") {
+      publicPostId = yield* settle(
+        yield* pollPublish(freshAccessToken, publishId, false)
+      );
       yield* persistTikTokState(persistProviderState, {
         tiktokStatus: "PUBLISH_COMPLETE",
         tiktokPublishId: publishId,
@@ -451,7 +510,17 @@ const publishContent = (
       });
     }
     if (!publicPostId && tiktokSettings.privacy !== "SELF_ONLY") {
-      publicPostId = yield* waitForPublicPostId(freshAccessToken, publishId);
+      const result = yield* pollPublish(freshAccessToken, publishId, true);
+      if (!(result.status === "PUBLISH_COMPLETE" && result.postId)) {
+        // Never downgrade a confirmed PUBLISH_COMPLETE checkpoint.
+        return yield* Effect.fail(
+          mediaProcessingError(
+            PROVIDER,
+            `TikTok reported ${result.status} after the post was published`
+          )
+        );
+      }
+      publicPostId = result.postId;
       yield* persistTikTokState(persistProviderState, {
         tiktokStatus: "PUBLISH_COMPLETE",
         tiktokPublishId: publishId,
@@ -469,6 +538,16 @@ const publishContent = (
       postedAt: new Date(),
     } satisfies PostResult;
   });
+
+/**
+ * Inbox delivery is not a publication. The content exists in the creator's
+ * TikTok inbox, so this is neither published nor safe to send again.
+ */
+const sentToInbox = () =>
+  mediaProcessingError(
+    PROVIDER,
+    "TikTok delivered the content to the creator's inbox instead of publishing it. Finish or discard it in the TikTok app."
+  );
 
 export const tiktokPublisher: PlatformPublisher = {
   id: "TIKTOK",

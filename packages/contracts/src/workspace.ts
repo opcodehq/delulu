@@ -1,9 +1,12 @@
 import {
+  BlueskyPostRef,
   PlatformSettings,
   ReviewActivityType,
   Scope,
   WorkspaceRole,
 } from "@delulu/core";
+import { parseBlueskyPost } from "@delulu/core/publishing/bluesky";
+import { youtubeRegionPattern } from "@delulu/core/publishing/youtube";
 import { Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api";
 import {
@@ -280,6 +283,8 @@ export const ReviewsGroup = HttpApiGroup.make("reviews")
   .prefix("/v1/workspaces/:workspaceId/reviews")
   .annotate(OpenApi.Title, "Reviews");
 
+export const MAX_MEDIA_BYTES = 250 * 1024 * 1024;
+
 export const MediaView = Schema.Struct({
   id: Schema.String,
   bucketKey: Schema.String,
@@ -334,6 +339,18 @@ export const MediaGroups = HttpApiGroup.make("media")
         })
       ),
       error: domainErrors,
+    }).annotate(OpenApi.Transform, (operation) => {
+      // Keep decoding old clients so they receive the service's actionable 422.
+      // New clients must supply the exact size before reserving storage.
+      const file =
+        operation.requestBody.content["application/json"].schema.items;
+      file.required = [...new Set([...file.required, "sizeBytes"])];
+      file.properties.sizeBytes = {
+        type: "integer",
+        minimum: 0,
+        maximum: MAX_MEDIA_BYTES,
+      };
+      return operation;
     }),
     HttpApiEndpoint.post("import", "/imports", {
       params: WorkspacePath,
@@ -363,6 +380,7 @@ export const MediaGroups = HttpApiGroup.make("media")
   .annotate(OpenApi.Title, "Media");
 
 export const ConnectionView = Schema.Struct({
+  authorizationId: Schema.optional(Schema.String),
   id: Schema.String,
   platform: Schema.String,
   profileId: Schema.String,
@@ -401,7 +419,7 @@ export const ConnectionsGroup = HttpApiGroup.make("connections")
   .add(
     HttpApiEndpoint.get("list", "/", {
       params: WorkspacePath,
-      query: PageQuery,
+      query: { ...PageQuery, authorizationId: Schema.optional(Schema.String) },
       success: Page(ConnectionView),
       error: domainErrors,
     }),
@@ -420,21 +438,92 @@ export const ConnectionsGroup = HttpApiGroup.make("connections")
       success: ConnectionMediaPage,
       error: [...domainErrors, ProviderUnavailableErrorResponse],
     }),
+    HttpApiEndpoint.get("blueskyPost", "/:id/bluesky-post", {
+      params: ResourcePath,
+      query: {
+        link: Schema.String.check(
+          Schema.isMaxLength(1500),
+          Schema.makeFilter(
+            (value) =>
+              !!parseBlueskyPost(value) || "Enter a Bluesky post link or AT URI"
+          )
+        ),
+      },
+      success: Schema.Struct({
+        post: BlueskyPostRef,
+        root: BlueskyPostRef,
+        handle: Schema.String,
+        text: Schema.String,
+      }),
+      error: [...domainErrors, ProviderUnavailableErrorResponse],
+    }),
+    HttpApiEndpoint.get(
+      "pinterestDestinations",
+      "/:id/pinterest-destinations",
+      {
+        params: ResourcePath,
+        query: {
+          boardId: Schema.optional(
+            Schema.String.check(Schema.isPattern(/^\d{1,64}$/))
+          ),
+          bookmark: Schema.optional(
+            Schema.NonEmptyString.check(Schema.isMaxLength(4096))
+          ),
+        },
+        success: Schema.Struct({
+          items: Schema.Array(
+            Schema.Struct({
+              id: Schema.NonEmptyString,
+              name: Schema.NonEmptyString,
+            })
+          ),
+          bookmark: Schema.NullOr(Schema.String),
+        }),
+        error: [...domainErrors, ProviderUnavailableErrorResponse],
+      }
+    ),
+    HttpApiEndpoint.get("youtubeCategories", "/:id/youtube-categories", {
+      params: ResourcePath,
+      query: {
+        regionCode: Schema.String.check(Schema.isPattern(youtubeRegionPattern)),
+      },
+      success: Schema.Array(
+        Schema.Struct({
+          id: Schema.NonEmptyString,
+          title: Schema.NonEmptyString,
+        })
+      ),
+      error: [...domainErrors, ProviderUnavailableErrorResponse],
+    }),
     HttpApiEndpoint.get("tiktokCreatorInfo", "/:id/tiktok-creator-info", {
       params: ResourcePath,
       success: TikTokCreatorInfoView,
+      error: [...domainErrors, ProviderUnavailableErrorResponse],
+    }),
+    HttpApiEndpoint.post("connectFarcaster", "/farcaster", {
+      params: WorkspacePath,
+      payload: Schema.Struct({
+        apiKey: Schema.String.check(Schema.isPattern(/^[!-~]{1,512}$/)),
+        signerUuid: Schema.String.check(Schema.isUUID()),
+      }),
+      success: Schema.Struct({ fid: Schema.String }),
       error: [...domainErrors, ProviderUnavailableErrorResponse],
     }),
     HttpApiEndpoint.post("mint", "/connect/:platform", {
       params: { ...WorkspacePath, platform: Schema.String },
       payload: Schema.Struct({
         includeInsights: Schema.optional(Schema.Boolean),
+        includeAutomations: Schema.optional(Schema.Boolean),
         client: Schema.optional(Schema.Literals(["cli", "mcp"])),
         returnTarget: Schema.optional(
           Schema.Literals(["socials", "onboarding-connect"])
         ),
       }),
-      success: Schema.Struct({ url: Schema.String, expiresIn: Schema.Number }),
+      success: Schema.Struct({
+        url: Schema.String,
+        expiresIn: Schema.Number,
+        authorizationId: Schema.optional(Schema.String),
+      }),
       error: domainErrors,
     }),
     HttpApiEndpoint.post("confirmTransfer", "/:id/transfer", {

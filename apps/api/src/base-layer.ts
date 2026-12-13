@@ -73,6 +73,7 @@ import {
   WordPressOAuthConfig,
   WorkspaceAccessService,
   WorkspaceFileService,
+  WorkspaceWebhookConfig,
 } from "@delulu/services";
 import { PgClient } from "@effect/sql-pg";
 import { String as EffectString, Layer, Redacted } from "effect";
@@ -100,6 +101,7 @@ import { messagingProvidersLayer } from "./messaging-providers";
  * dev / `wrangler dev`). Postgres comes via Hyperdrive in production.
  */
 export interface BaseLayerOverrides {
+  readonly pg?: ReturnType<typeof makePgLayer>;
   readonly clerk?: Layer.Layer<ClerkTokenVerifier>;
   readonly clerkAdmin?: Layer.Layer<ClerkAdminService>;
   readonly rateLimiter?: Layer.Layer<RateLimiterService>;
@@ -121,7 +123,7 @@ export const makeBaseLayer = (
 ): Layer.Layer<AppServices> => {
   // Transform column names only, NOT keys inside jsonb values. Content graphs
   // contain data-derived ids that recursive key transforms can corrupt.
-  const Pg = makePgLayer(env);
+  const Pg = overrides.pg ?? makePgLayer(env);
   const Config = authConfigLayer(env);
   const Deployment = DeploymentConfig.layer({
     mode:
@@ -411,6 +413,17 @@ export const makeBaseLayer = (
     Config,
     Authorization,
     Jobs,
+    Layer.succeed(WorkspaceWebhookConfig, {
+      workspaceIds: new Set(
+        (env.DELULU_WEBHOOK_WORKSPACES ?? "")
+          .split(",")
+          .map((id) => id.trim())
+          .filter(Boolean)
+      ),
+      token: env.DELULU_WEBHOOK_SVIX_TOKEN
+        ? Redacted.make(env.DELULU_WEBHOOK_SVIX_TOKEN)
+        : undefined,
+    }),
     ClerkAdmin,
     ClerkAdminConfig,
     ConnectionState,

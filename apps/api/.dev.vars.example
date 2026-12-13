@@ -35,6 +35,7 @@ INSTAGRAM_CALLBACK_URL="https://your-api-tunnel.example.com/v1/connections/callb
 FACEBOOK_CALLBACK_URL="https://your-api-tunnel.example.com/v1/connections/callback/facebook"
 PINTEREST_CALLBACK_URL="https://your-api-tunnel.example.com/v1/connections/callback/pinterest"
 YOUTUBE_CALLBACK_URL="https://your-api-tunnel.example.com/v1/connections/callback/youtube"
+GOOGLE_BUSINESS_CALLBACK_URL="https://your-api-tunnel.example.com/v1/connections/callback/google_business"
 THREADS_CALLBACK_URL="https://your-api-tunnel.example.com/v1/connections/callback/threads"
 
 # Public webhook URLs:

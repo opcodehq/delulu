@@ -13,6 +13,8 @@ import {
 import { Switch } from "@delulu/design-system/components/ui/switch";
 import { useStore } from "@/features/publishing/store";
 
+import { YouTubeCategory } from "./youtube-category";
+
 const VISIBILITY: { value: YouTubeSettings["privacy"]; label: string }[] = [
   { value: "PUBLIC", label: "Public" },
   { value: "UNLISTED", label: "Unlisted" },
@@ -71,6 +73,34 @@ export function YouTubeSettingsDisplay({ providerId }: { providerId: string }) {
           onCheckedChange={(madeForKids) => update({ madeForKids })}
         />
       </div>
+      <div className="flex items-start justify-between gap-4">
+        <div className="space-y-1">
+          <Label htmlFor={`youtube-synthetic-${providerId}`}>
+            Altered or synthetic content
+          </Label>
+          <p className="text-muted-foreground text-xs">
+            Disclose realistic scenes or people created or changed digitally.
+          </p>
+        </div>
+        <Switch
+          checked={settings.containsSyntheticMedia ?? false}
+          id={`youtube-synthetic-${providerId}`}
+          onCheckedChange={(containsSyntheticMedia) =>
+            update({ containsSyntheticMedia })
+          }
+        />
+      </div>
+      <YouTubeCategory
+        category={settings.category}
+        onChange={(category) => update({ category })}
+        providerId={providerId}
+      />
+      {settings.ageRestriction && (
+        <p role="alert">
+          YouTube cannot apply the saved age restriction through this upload.
+          Remove this target or publish directly on YouTube.
+        </p>
+      )}
     </div>
   );
 }

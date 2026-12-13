@@ -14,11 +14,18 @@ export const ArticleCreate = Schema.Struct({
   content: ArticleContent,
   idempotencyKey: Key,
 });
+const WordPressId = Schema.Number.check(
+  Schema.isInt(),
+  Schema.isGreaterThan(0),
+  Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER)
+);
 export const WordPressOptions = Schema.Struct({
   status: Schema.Literals(["draft", "publish", "private"]),
   slug: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
-  categories: Schema.optional(Schema.Array(Version)),
-  tags: Schema.optional(Schema.Array(Version)),
+  authorId: Schema.optional(WordPressId),
+  featuredMediaId: Schema.optional(WordPressId),
+  categories: Schema.optional(Schema.Array(WordPressId)),
+  tags: Schema.optional(Schema.Array(WordPressId)),
 });
 export const CmsProvider = Schema.Literals([
   "wordpress_self_hosted",

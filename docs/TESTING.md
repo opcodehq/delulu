@@ -86,6 +86,16 @@ and a local-only `ENCRYPTION_SECRET`. See `apps/api/ENVIRONMENTS.md` for API con
 If Docker/Postgres is unavailable, report that limitation; fixture tests are not
 a replacement for this layer.
 
+### Python SDK
+
+With Python 3.11+, pip, setuptools 68+ and wheel installed, run
+`python3 packages/python-sdk/verify.py` from the root. It checks generation
+against the public OpenAPI document and tests a temporary wheel installation
+outside the checkout. With the disposable database configured and migrated,
+add `--api` to run the full HTTP API integration suite. CI uses this mode to
+check that a workspace key with only accounts read access can list connections
+and gets a 403 for posts through the installed client.
+
 ## Evidence and performance
 
 Open the local HTML report with

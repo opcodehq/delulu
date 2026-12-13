@@ -11,6 +11,7 @@ import type {
   PlatformAuth,
   TokenRefreshResult,
 } from "../../types";
+import { grantsScopes, hasOfflineAccess } from "../video-consent";
 import {
   AUTHORIZE_URL,
   OAUTH_TOKEN_URL,
@@ -40,6 +41,7 @@ interface TikTokTokenResponse {
 interface TikTokUserResponse {
   data: {
     user: {
+      open_id: string;
       display_name: string;
       avatar_url: string;
       username: string;
@@ -69,7 +71,10 @@ export const tiktokAuth: PlatformAuth = {
       response_type: "code",
       client_key: tiktokEnv().TIKTOK_CLIENT_ID,
       redirect_uri: tiktokEnv().TIKTOK_CALLBACK_URL,
-      scope: SCOPES,
+      scope:
+        _ctx?.includeInsights && process.env.TIKTOK_ANALYTICS_ENABLED === "true"
+          ? SCOPES + ",video.list"
+          : SCOPES,
       state: _ctx?.state ?? nanoid(10),
     });
     return `${AUTHORIZE_URL}?${params.toString()}`;
@@ -119,6 +124,20 @@ export const tiktokAuth: PlatformAuth = {
       const response = (await tokenResponse.json()) as TikTokTokenResponse;
       const { access_token, refresh_token, expires_in, open_id } = response;
 
+      if (
+        !hasOfflineAccess(response) ||
+        typeof open_id !== "string" ||
+        !open_id.trim()
+      ) {
+        return callbackRedirect(
+          "/socials?error=auth_failed&code=AUTH_002&provider=TIKTOK"
+        );
+      }
+      if (!grantsScopes(response.scope, tiktokAuth.scopes)) {
+        return callbackRedirect(
+          "/socials?error=tiktok_insufficient_permissions&code=AUTH_003&provider=TIKTOK"
+        );
+      }
       // 2. Get TikTok user data
       const userResponse = await fetchTimeout(USER_INFO_URL, {
         method: "GET",
@@ -132,7 +151,10 @@ export const tiktokAuth: PlatformAuth = {
       }
 
       const userData = (await userResponse.json()) as TikTokUserResponse;
-      if (!userData.data?.user) {
+      if (
+        userData.data?.user?.open_id !== open_id ||
+        !userData.data.user.username?.trim()
+      ) {
         return callbackRedirect(
           "/socials?error=auth_failed&code=AUTH_002&provider=TIKTOK"
         );
@@ -147,6 +169,9 @@ export const tiktokAuth: PlatformAuth = {
         refreshToken: refresh_token,
         expiresIn: Date.now() + expires_in * 1000,
         profileId: open_id,
+        metadata: {
+          tiktokAnalytics: grantsScopes(response.scope, ["video.list"]),
+        },
         username,
         fullName: display_name,
         profileImage: avatar_url,

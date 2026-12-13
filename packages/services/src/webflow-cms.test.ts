@@ -56,6 +56,8 @@ const item = (isDraft: boolean, lastPublished: string | null = null) => ({
     name: "Launch Notes: Día 1",
     slug: "launch-notes-dia-1",
     "post-body": '<p id="x">Body</p>',
+    "post-summary": "<p>A &lt;summary&gt;</p>",
+    "main-image": { url: content.featuredImage.url, alt: "Cover" },
   },
 });
 const input = (
@@ -301,6 +303,31 @@ describe("Webflow CMS client", () => {
     expect(destination.normalizeRemoteId("not-an-id")).toBeNull();
   });
 
+  it("requires current live state on both publication and recovery", async () => {
+    const live = item(false, "2026-12-09T00:00:00Z");
+    for (const remote of [
+      { ...live, isDraft: true },
+      { ...live, isArchived: true },
+      { ...live, isDraft: undefined },
+      item(false),
+    ]) {
+      const destination = makeWebflowDestination(
+        fakeCmsHttp(remote, remote).service
+      );
+      const request = input({
+        options: { provider: "webflow", status: "published" },
+      });
+      expect(
+        await Effect.runPromise(destination.publish(request))
+      ).toMatchObject({ statusMatches: false });
+      expect(
+        await Effect.runPromise(
+          destination.verify({ ...request, remoteId: itemId })
+        )
+      ).toMatchObject({ matches: false });
+    }
+  });
+
   it("verifies the staged or live item by name, visible body and state", async () => {
     const http = fakeCmsHttp(item(true), item(false, "2026-12-09T00:00:00Z"));
     const destination = makeWebflowDestination(http.service);
@@ -334,4 +361,26 @@ describe("Webflow CMS client", () => {
       `https://api.webflow.com/v2/collections/${collectionId}/items/${itemId}/live`
     );
   });
+});
+
+it("rejects changed mapped Webflow fields and inline media during recovery", async () => {
+  const original = item(true);
+  for (const change of [
+    { "post-body": '<p>Body<img src="https://wrong.example/x"></p>' },
+    { "post-summary": "<p>Other</p>" },
+    { slug: "different" },
+    { "main-image": { url: "https://wrong.example/x", alt: "Cover" } },
+  ]) {
+    const dest = makeWebflowDestination(
+      fakeCmsHttp({
+        ...original,
+        fieldData: { ...original.fieldData, ...change },
+      }).service
+    );
+    expect(
+      (await Effect.runPromise(dest.verify({ ...input(), remoteId: itemId })))
+        .matches,
+      JSON.stringify(change)
+    ).toBe(false);
+  }
 });

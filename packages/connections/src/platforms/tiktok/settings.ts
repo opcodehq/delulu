@@ -36,5 +36,11 @@ export const tiktokSettings: PlatformSettings = {
         { value: "BOTH", label: "Both" },
       ],
     },
+    {
+      key: "isAigc",
+      label: "AI-generated content",
+      type: "boolean",
+      description: "Labels the post as AI-generated on TikTok.",
+    },
   ],
 };

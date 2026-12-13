@@ -16,6 +16,10 @@ export const youtubeSettings: PlatformSettings = {
       ],
     },
     { key: "madeForKids", label: "Made for kids", type: "boolean" },
-    { key: "ageRestriction", label: "Age-restrict (18+)", type: "boolean" },
+    {
+      key: "containsSyntheticMedia",
+      label: "Realistic altered or synthetic content",
+      type: "boolean",
+    },
   ],
 };

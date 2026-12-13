@@ -1,10 +1,10 @@
 {
   "extends": "@delulu/typescript-config/nextjs.json",
   "compilerOptions": {
+    "allowImportingTsExtensions": true,
     "baseUrl": ".",
     "paths": {
-      "@/*": ["./*"],
-      "@delulu/*": ["../../packages/*"]
+      "@/*": ["./*"]
     },
     "strictFunctionTypes": true,
     "noImplicitThis": true,

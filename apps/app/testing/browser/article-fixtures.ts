@@ -20,10 +20,12 @@ const articlePath =
 const trailingSlash = /\/$/;
 export interface ArticleFixtureConfig {
   articles?: ArticleView[];
+  holdArticleList?: boolean;
   articleConflict?: boolean;
   articleWrites?: { workspaceId: string; method: string; body: unknown }[];
   cmsConnections?: CmsConnectionView[];
   /** Provider availability; providers default to unavailable. */
+  wordpressComAvailable?: boolean;
   cmsProviders?: { shopify: boolean; wix: boolean; webflow: boolean };
   /** Destination choices by connection id. */
   cmsChoices?: Record<string, CmsDestinationChoices>;
@@ -41,7 +43,8 @@ export function createArticleFixtures(config: ArticleFixtureConfig) {
   return (
     path: string,
     method: string,
-    body: unknown
+    body: unknown,
+    cursor: string | null
   ): { status: number; body: unknown } | null => {
     const match = articlePath.exec(path);
     if (!match) {
@@ -56,7 +59,7 @@ export function createArticleFixtures(config: ArticleFixtureConfig) {
             data: connections.filter(
               (connection) => connection.workspaceId === workspaceId
             ),
-            wordpressComAvailable: false,
+            wordpressComAvailable: config.wordpressComAvailable ?? false,
             selfHostedAvailable: true,
             providers: config.cmsProviders ?? {
               shopify: false,
@@ -66,6 +69,38 @@ export function createArticleFixtures(config: ArticleFixtureConfig) {
             unavailableReason: null,
           },
         };
+      }
+      if (
+        tail === "wordpress-com/authorize" &&
+        method === "POST" &&
+        config.wordpressComAvailable
+      ) {
+        return {
+          status: 200,
+          body: {
+            url: new URL(
+              "/articles/wordpress-callback?state=wordpress-pending&code=wp-code",
+              location.origin
+            ).href,
+          },
+        };
+      }
+      if (tail === "wordpress-com/complete" && method === "POST") {
+        config.cmsWrites ??= [];
+        config.cmsWrites.push({ method, path, body });
+        const connection: CmsConnectionView = {
+          id: crypto.randomUUID(),
+          workspaceId: workspaceId!,
+          provider: "wordpress_com",
+          name: "Editorial",
+          siteUrl: "https://editorial.example.com",
+          canPublish: true,
+          destination: null,
+          ready: true,
+          connectedAt: now,
+        };
+        connections.push(connection);
+        return { status: 200, body: connection };
       }
       if (tail === "wordpress" && method === "POST") {
         const input = Schema.decodeUnknownSync(WordPressConnect)(body);
@@ -167,12 +202,19 @@ export function createArticleFixtures(config: ArticleFixtureConfig) {
       return null;
     }
     if (!tail && method === "GET") {
+      const visible = articles.filter(
+        (item) => item.workspaceId === workspaceId
+      );
+      const offset = cursor === null ? 0 : Number(cursor);
+      if (!Number.isInteger(offset) || offset < 0) {
+        return null;
+      }
       return {
         status: 200,
         body: {
-          data: articles.filter(
-            (article) => article.workspaceId === workspaceId
-          ),
+          data: visible.slice(offset, offset + 100),
+          nextCursor:
+            visible.length > offset + 100 ? String(offset + 100) : null,
         },
       };
     }
@@ -190,7 +232,7 @@ export function createArticleFixtures(config: ArticleFixtureConfig) {
         createdAt: now,
         updatedAt: now,
       };
-      articles.push(article);
+      articles.unshift(article);
       return { status: 200, body: article };
     }
     const [id, resource, publicationId, action] = tail?.split("/") ?? [];
@@ -200,6 +242,9 @@ export function createArticleFixtures(config: ArticleFixtureConfig) {
     const article = articles[index];
     if (!article) {
       return null;
+    }
+    if (!resource && method === "GET") {
+      return { status: 200, body: article };
     }
     if (!resource && method === "PATCH") {
       const input = Schema.decodeUnknownSync(ArticleSave)(body);
@@ -221,7 +266,8 @@ export function createArticleFixtures(config: ArticleFixtureConfig) {
         draftVersion: article.draftVersion + 1,
         draftRevisionId: crypto.randomUUID(),
       };
-      articles[index] = updated;
+      articles.splice(index, 1);
+      articles.unshift(updated);
       return { status: 200, body: updated };
     }
     if (resource === "publications" && !publicationId && method === "POST") {

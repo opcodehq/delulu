@@ -1,10 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { DeluluApiClient } from "../api-client.js";
+import { type ClientSource, resolveClient } from "../tool-client.ts";
 
-type ClientSource = DeluluApiClient | ((extra: unknown) => DeluluApiClient);
-const resolveClient = (client: ClientSource, extra: unknown) =>
-  typeof client === "function" ? client(extra) : client;
 const text = (value: unknown) => ({
   content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }],
 });
@@ -15,14 +12,14 @@ export function registerSetupTools(server: McpServer, client: ClientSource) {
     "Inspect deployment, billing, registration, and version capabilities",
     {},
     async (_params, extra) =>
-      text(await resolveClient(client, extra).getInstanceCapabilities())
+      text(await resolveClient(client, extra, null).getInstanceCapabilities())
   );
   server.tool(
     "list_workspaces",
     "List available workspaces and live roles",
     {},
     async (_params, extra) =>
-      text(await resolveClient(client, extra).listWorkspaces())
+      text(await resolveClient(client, extra, null).listWorkspaces())
   );
   server.tool(
     "get_setup_status",
@@ -30,7 +27,9 @@ export function registerSetupTools(server: McpServer, client: ClientSource) {
     { workspaceId: z.string().optional().describe("Workspace ID") },
     async (params, extra) =>
       text(
-        await resolveClient(client, extra).getSetupStatus(params.workspaceId)
+        await resolveClient(client, extra, "accounts:read").getSetupStatus(
+          params.workspaceId
+        )
       )
   );
   server.tool(
@@ -43,6 +42,8 @@ export function registerSetupTools(server: McpServer, client: ClientSource) {
       currency: z.enum(["USD", "INR"]),
     },
     async (params, extra) =>
-      text(await resolveClient(client, extra).createCheckout(params))
+      text(
+        await resolveClient(client, extra, "stats:read").createCheckout(params)
+      )
   );
 }

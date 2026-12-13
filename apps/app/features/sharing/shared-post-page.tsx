@@ -1,5 +1,9 @@
 "use client";
 
+import {
+  MAX_SHARE_AUTHOR_LENGTH,
+  MAX_SHARE_BODY_LENGTH,
+} from "@delulu/core/publishing/share-limits";
 import { Logo } from "@delulu/design-system/components/logo";
 import { Button } from "@delulu/design-system/components/ui/button";
 import {
@@ -25,7 +29,6 @@ import {
 import { AuthorizationShell } from "@/shell/navigation/authorization-shell";
 
 const NAME_STORAGE_KEY = "delulu:share-comment-name";
-const MAX_COMMENT_LENGTH = 2000;
 
 type Channel = SharedPost["channels"][number];
 
@@ -304,12 +307,13 @@ function FeedbackPanel({
     setName(localStorage.getItem(NAME_STORAGE_KEY) ?? "");
   }, []);
 
+  const bodyLength = Array.from(body).length;
   const trimmedName = name.trim();
   const trimmedBody = body.trim();
   const canSend =
     !sending &&
     trimmedBody.length > 0 &&
-    body.length <= MAX_COMMENT_LENGTH &&
+    bodyLength <= MAX_SHARE_BODY_LENGTH &&
     (signedIn || trimmedName.length > 0);
 
   const submit = async (event: FormEvent) => {
@@ -390,8 +394,13 @@ function FeedbackPanel({
             <Input
               autoComplete="name"
               id="share-comment-name"
-              maxLength={60}
-              onChange={(event) => setName(event.target.value)}
+              onChange={(event) =>
+                setName(
+                  Array.from(event.target.value)
+                    .slice(0, MAX_SHARE_AUTHOR_LENGTH)
+                    .join("")
+                )
+              }
               placeholder="So the team knows who it's from"
               value={name}
             />
@@ -400,16 +409,16 @@ function FeedbackPanel({
         <div className="space-y-1.5">
           <div className="flex items-baseline justify-between">
             <Label htmlFor="share-comment-body">Your feedback</Label>
-            {body.length > MAX_COMMENT_LENGTH * 0.8 && (
+            {bodyLength > MAX_SHARE_BODY_LENGTH * 0.8 && (
               <span
                 className={cn(
                   "text-xs tabular-nums",
-                  body.length > MAX_COMMENT_LENGTH
+                  bodyLength > MAX_SHARE_BODY_LENGTH
                     ? "text-destructive"
                     : "text-muted-foreground"
                 )}
               >
-                {body.length} / {MAX_COMMENT_LENGTH}
+                {bodyLength} / {MAX_SHARE_BODY_LENGTH}
               </span>
             )}
           </div>

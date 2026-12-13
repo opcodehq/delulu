@@ -1,6 +1,6 @@
 import { NotFoundError } from "@delulu/contracts";
 import {
-  type AnalyticsProviderError,
+  AnalyticsProviderError,
   calculatePublishingStreak,
   compareInsightTotals,
   InsightMedia,
@@ -18,12 +18,19 @@ import {
   recentMediaCacheKey,
 } from "./analytics-cache";
 
+import { sha256Hex } from "./crypto";
+
 const EDGE_STATS_TTL_SECONDS = 30;
 const INSIGHTS_FRESH_SECONDS = 60 * 60;
 const INSIGHTS_STALE_RETENTION_SECONDS = 24 * 60 * 60;
 
 const CachedStats = Schema.Struct({ value: WorkspaceOperationalStats });
+const rankMedia = (items: readonly InsightMedia[]) =>
+  [...items]
+    .sort((left, right) => (right.engagements ?? -1) - (left.engagements ?? -1))
+    .slice(0, 10);
 const CachedInsightPeriod = Schema.Struct({
+  media: Schema.optional(Schema.Array(InsightMedia)),
   value: InsightPeriod,
   cachedAt: Schema.String,
 });
@@ -41,24 +48,176 @@ const decodeJson = <A, I>(
 };
 
 export interface InsightPeriodRequest {
+  readonly revision: string;
   readonly workspaceId: string;
   readonly connectionId: string;
   readonly since: string;
   readonly until: string;
 }
 
-/** Provider adapter implemented by the Node-bound platform insights runtime. */
+const pacific = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/Los_Angeles",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+export function reportingRange(now: Date, days: number, usePacific: boolean) {
+  const until = usePacific
+    ? pacific.format(now)
+    : now.toISOString().slice(0, 10);
+  const offset = (n: number) =>
+    new Date(Date.parse(until) - n * 86_400_000).toISOString().slice(0, 10);
+  return { until, since: offset(days), previousSince: offset(2 * days) };
+}
+
+// Used for the initial read and the revision check under the token refresh lock.
+export const insightRefreshGrant = (sql: SqlClient.SqlClient) => sql`(
+ platform='PINTEREST'
+ OR (platform IN ('LINKEDIN','TWITTER','GOOGLE_BUSINESS') AND refresh_token IS NOT NULL)
+ OR (platform='YOUTUBE' AND metadata->>'youtubeAnalytics' = 'true')
+ OR (platform='TIKTOK' AND metadata->>'tiktokAnalytics' = 'true')
+)`;
+const reconnectMessages: Readonly<Record<string, string>> = {
+  LINKEDIN: "Reconnect LinkedIn to renew reporting access.",
+  GOOGLE_BUSINESS:
+    "Reconnect Google Business Profile to renew location access.",
+  TIKTOK: "Reconnect TikTok with video list access to view video reports.",
+  TWITTER: "Reconnect X to renew reporting access.",
+  YOUTUBE: "Reconnect YouTube with analytics access to view channel reports.",
+  PINTEREST: "Reconnect Pinterest to view Pin reports.",
+};
+const unavailable = {
+  impressions: "Unavailable",
+  engagements: "Unavailable",
+  reach: "Unavailable",
+  followersGained: "Unavailable",
+  profileViews: "Unavailable",
+};
+const reports: Readonly<
+  Record<
+    string,
+    Pick<LiveInsights["reporting"], "timeZone" | "definitions" | "ranking">
+  >
+> = {
+  FACEBOOK: {
+    timeZone: "America/Los_Angeles",
+    definitions: {
+      impressions: "Page content views including Stories and ads",
+      engagements: "Page post engagements",
+      followersGained: "New follows",
+      reach: "Daily unique media viewers",
+      profileViews: "Page profile views",
+    },
+    ranking: "Lifetime reactions among the 10 most recent published Page posts",
+  },
+  INSTAGRAM: {
+    timeZone: "UTC",
+    definitions: {
+      impressions: "Views",
+      engagements: "Total interactions",
+      followersGained: "Followers gained",
+      reach: "Unique accounts reached",
+      profileViews: "Profile views",
+    },
+    ranking: "Lifetime interactions among the 50 most recent posts",
+  },
+  YOUTUBE: {
+    timeZone: "America/Los_Angeles",
+    definitions: {
+      ...unavailable,
+      impressions: "Views",
+      engagements: "Likes, comments and shares",
+      followersGained: "Subscribers gained",
+    },
+    ranking:
+      "Interactions among the 50 most viewed videos in the selected period",
+  },
+  THREADS: {
+    timeZone: "America/Los_Angeles",
+    definitions: {
+      ...unavailable,
+      engagements: "Likes, top-level replies, reposts and quotes",
+      profileViews: "Profile views",
+    },
+    ranking: "Lifetime interactions among the 10 most recent posts",
+  },
+  GOOGLE_BUSINESS: {
+    timeZone: "UTC",
+    definitions: {
+      ...unavailable,
+      impressions: "Desktop and mobile impressions across Maps and Search",
+      engagements: "Website clicks, call clicks and direction requests",
+    },
+    ranking:
+      "Post rankings are unavailable for Google Business Profile locations",
+  },
+  TIKTOK: {
+    timeZone: "UTC",
+    definitions: {
+      ...unavailable,
+      impressions:
+        "Lifetime views of public videos grouped by publication date",
+      engagements:
+        "Lifetime likes, comments and shares grouped by publication date",
+    },
+    ranking:
+      "Lifetime interactions on up to 100 public videos published during the period",
+  },
+  TWITTER: {
+    timeZone: "UTC",
+    definitions: {
+      ...unavailable,
+      impressions:
+        "Impressions across up to 100 recent X posts, excluding reposts",
+      engagements: "X engagements across the same posts",
+    },
+    ranking:
+      "Period engagements on up to 100 recent X posts, excluding reposts",
+  },
+  LINKEDIN: {
+    timeZone: "UTC",
+    definitions: {
+      ...unavailable,
+      impressions: "Post impressions",
+      engagements: "Reactions or Page likes, comments and shares",
+    },
+    ranking:
+      "Lifetime interactions on the five most recent posts published through this workspace",
+  },
+  PINTEREST: {
+    timeZone: "UTC",
+    definitions: {
+      ...unavailable,
+      impressions: "Organic Pin impressions",
+      engagements: "Organic Pin engagements",
+    },
+    ranking: "Top 10 Pins by organic engagements in the selected period",
+  },
+};
+
+/** Implemented by the Worker using the connection's granted permissions. */
 export class LiveInsightsProvider extends Context.Service<
   LiveInsightsProvider,
   {
+    readonly xAnalyticsEnabled: boolean;
+    readonly refreshGrant: (
+      workspaceId: string,
+      connectionId: string,
+      revision: string
+    ) => Effect.Effect<void, AnalyticsProviderError>;
     readonly fetchPeriod: (
       request: InsightPeriodRequest
-    ) => Effect.Effect<InsightPeriod, AnalyticsProviderError>;
-    readonly fetchRecentMedia: (request: {
-      readonly workspaceId: string;
-      readonly connectionId: string;
-      readonly limit: number;
-    }) => Effect.Effect<readonly InsightMedia[], AnalyticsProviderError>;
+    ) => Effect.Effect<
+      InsightPeriod | { period: InsightPeriod; media: readonly InsightMedia[] },
+      AnalyticsProviderError
+    >;
+    readonly fetchRecentMedia: (
+      request: InsightPeriodRequest & {
+        readonly limit: number;
+        readonly deliveries?: readonly { id: string; publishedAt: string }[];
+      }
+    ) => Effect.Effect<readonly InsightMedia[], AnalyticsProviderError>;
   }
 >()("@delulu/services/LiveInsightsProvider") {}
 
@@ -220,7 +379,12 @@ export class AnalyticsService extends Context.Service<
           .pipe(Effect.result);
         if (fetched._tag === "Success") {
           const next = {
-            value: fetched.success,
+            ...("period" in fetched.success
+              ? {
+                  value: fetched.success.period,
+                  media: rankMedia(fetched.success.media),
+                }
+              : { value: fetched.success }),
             cachedAt: DateTime.formatIso(now),
           };
           yield* cache
@@ -228,18 +392,36 @@ export class AnalyticsService extends Context.Service<
             .pipe(Effect.ignore);
           return { ...next, stale: false };
         }
-        if (cached) {
+        if (cached && fetched.failure.retryable) {
           return { ...cached, stale: true };
         }
         return yield* fetched.failure;
       });
 
       const loadRecentMedia = Effect.fn("AnalyticsService.loadRecentMedia")(
-        function* (request: {
-          readonly workspaceId: string;
-          readonly connectionId: string;
-        }) {
-          const key = recentMediaCacheKey(request);
+        function* (request: InsightPeriodRequest & { platform: string }) {
+          // LinkedIn post analytics require explicit URNs. Never use another connection's receipts.
+          const deliveries =
+            request.platform === "LINKEDIN"
+              ? yield* sql<{
+                  id: string;
+                  publishedAt: string;
+                }>`SELECT t.platform_post_id AS id,
+ to_char(min(t.posted_at) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS published_at
+ FROM post_targets t JOIN posts p ON p.id=t.post_id
+ WHERE p.workspace_id=${request.workspaceId} AND p.deleted_at IS NULL
+ AND t.connection_id=${request.connectionId} AND t.superseded_at IS NULL
+ AND t.status='published' AND t.platform_post_id ~ '^urn:li:(share|ugcPost):[0-9]{1,20}$'
+ GROUP BY t.platform_post_id HAVING count(*)=1 AND min(t.posted_at) IS NOT NULL
+ ORDER BY min(t.posted_at) DESC,t.platform_post_id LIMIT 5`.pipe(Effect.orDie)
+              : undefined;
+          const suffix = deliveries
+            ? ":" +
+              (yield* Effect.promise(() =>
+                sha256Hex(JSON.stringify(deliveries))
+              ))
+            : "";
+          const key = recentMediaCacheKey(request) + suffix;
           const cachedRaw = yield* cache
             .get(key)
             .pipe(Effect.orElseSucceed(() => null));
@@ -259,13 +441,11 @@ export class AnalyticsService extends Context.Service<
             return { ...cached, stale: false };
           }
           const fetched = yield* provider
-            .fetchRecentMedia({ ...request, limit: 50 })
+            .fetchRecentMedia({ ...request, limit: 50, deliveries })
             .pipe(Effect.result);
           if (fetched._tag === "Success") {
             const next = {
-              value: [...fetched.success]
-                .sort((left, right) => right.engagements - left.engagements)
-                .slice(0, 10),
+              value: rankMedia(fetched.success),
               cachedAt: DateTime.formatIso(now),
             };
             yield* cache
@@ -273,7 +453,7 @@ export class AnalyticsService extends Context.Service<
               .pipe(Effect.ignore);
             return { ...next, stale: false };
           }
-          if (cached) {
+          if (cached && fetched.failure.retryable) {
             return { ...cached, stale: true };
           }
           return yield* fetched.failure;
@@ -286,38 +466,143 @@ export class AnalyticsService extends Context.Service<
           readonly connectionId: string;
           readonly windowDays: number;
         }) {
-          const owned = yield* sql<{ exists: boolean }>`SELECT EXISTS(
-          SELECT 1 FROM connections WHERE id = ${input.connectionId}
-            AND workspace_id = ${input.workspaceId}
-        ) AS exists`.pipe(Effect.orDie);
-          if (!owned[0]?.exists) {
+          // A disconnect, transfer or credential change invalidates all cached provider data.
+          const currentRevision = sql<{
+            revision: string;
+            platform: string;
+            canRefresh: boolean;
+            needsRefresh: boolean;
+          }>`SELECT xmin::text AS revision, platform,
+            ${insightRefreshGrant(sql)} AS can_refresh,
+            expires_at <= now() + interval '2 minutes' AS needs_refresh
+            FROM connections
+            WHERE id=${input.connectionId} AND workspace_id=${input.workspaceId}
+            AND disconnected_at IS NULL AND (expires_at IS NULL OR expires_at>now() OR platform IN ${sql.in(Object.keys(reconnectMessages))})`.pipe(
+            Effect.orDie
+          );
+          let connection = (yield* currentRevision)[0];
+          const platform = connection?.platform;
+          if (platform === "TWITTER" && !provider.xAnalyticsEnabled) {
+            return yield* new AnalyticsProviderError({
+              message: "X reporting is disabled for this deployment.",
+              retryable: false,
+            });
+          }
+          if (connection?.canRefresh && connection.needsRefresh) {
+            yield* provider.refreshGrant(
+              input.workspaceId,
+              input.connectionId,
+              connection.revision
+            );
+            connection = (yield* currentRevision)[0];
+          }
+          if (!connection || connection.platform !== platform) {
             return yield* new NotFoundError({
               message: "Connection not found",
               resource: "connection",
             });
           }
+          const reconnect = reconnectMessages[connection.platform];
+          if (
+            reconnect &&
+            (connection.needsRefresh ||
+              ((platform === "YOUTUBE" || platform === "TIKTOK") &&
+                !connection.canRefresh))
+          ) {
+            return yield* new AnalyticsProviderError({
+              message: reconnect,
+              retryable: false,
+            });
+          }
+          const report = reports[connection.platform];
+          if (!report) {
+            return yield* new AnalyticsProviderError({
+              message: "Reporting is unavailable for this platform",
+              retryable: false,
+            });
+          }
+          const revision = connection.revision;
           const now = yield* DateTime.now;
-          const until = DateTime.formatIsoDateUtc(now);
-          const sinceDate = DateTime.subtract(now, { days: input.windowDays });
-          const since = DateTime.formatIsoDateUtc(sinceDate);
-          const previousSince = DateTime.formatIsoDateUtc(
-            DateTime.subtract(sinceDate, { days: input.windowDays })
+          const { since, until, previousSince } = reportingRange(
+            DateTime.toDateUtc(now),
+            input.windowDays,
+            report.timeZone === "America/Los_Angeles"
           );
-          const current = yield* loadPeriod({ ...input, since, until });
+          const current = yield* loadPeriod({
+            ...input,
+            revision,
+            since,
+            until,
+          });
           const previous = yield* loadPeriod({
             ...input,
+            revision,
             since: previousSince,
             until: since,
           });
-          const recentMedia = yield* loadRecentMedia(input);
+          // Some providers return the complete report in one call, including an empty ranking when unsupported.
+          const recentMedia = current.media
+            ? {
+                value: current.media,
+                cachedAt: current.cachedAt,
+                stale: current.stale,
+              }
+            : yield* loadRecentMedia({
+                platform: connection.platform,
+                ...input,
+                revision,
+                since,
+                until,
+              });
+          // Keep local delivery identity out of the provider cache. A post may
+          // be deleted, superseded or delivered while the same metrics are warm.
+          const mediaIds = recentMedia.value.map((item) => item.id);
+          const receipts = mediaIds.length
+            ? yield* sql<{
+                platformPostId: string;
+                postId: string;
+                targetId: string;
+              }>`SELECT t.platform_post_id, min(t.post_id) AS post_id, min(t.id) AS target_id
+            FROM post_targets t JOIN posts p ON p.id=t.post_id
+            WHERE p.workspace_id=${input.workspaceId} AND p.deleted_at IS NULL
+              AND t.connection_id=${input.connectionId} AND t.superseded_at IS NULL
+              AND t.status='published' AND t.platform_post_id IN ${sql.in(mediaIds)}
+            GROUP BY t.platform_post_id HAVING count(*)=1`.pipe(Effect.orDie)
+            : [];
+          const byMedia = new Map(
+            receipts.map(({ platformPostId, postId, targetId }) => [
+              platformPostId,
+              { postId, targetId },
+            ])
+          );
+          if ((yield* currentRevision)[0]?.revision !== revision) {
+            return yield* new NotFoundError({
+              message: "Connection changed while loading insights",
+              resource: "connection",
+            });
+          }
           return {
+            reporting: {
+              platform: connection.platform,
+              ...report,
+              interval: "day" as const,
+              unit: "count" as const,
+              endExclusive: true as const,
+              maxWindowDays: 90,
+              freshSeconds: INSIGHTS_FRESH_SECONDS,
+            },
             current: current.value,
             previous: previous.value,
             percentageChange: compareInsightTotals(
               current.value.totals,
               previous.value.totals
             ),
-            topPosts: recentMedia.value,
+            topPosts: recentMedia.value
+              .filter((item) => platform !== "LINKEDIN" || byMedia.has(item.id))
+              .map((item) => ({
+                ...item,
+                receipt: byMedia.get(item.id) ?? null,
+              })),
             stale: current.stale || previous.stale || recentMedia.stale,
             cachedAt: [
               current.cachedAt,
