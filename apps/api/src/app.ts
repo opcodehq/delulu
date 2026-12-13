@@ -91,6 +91,7 @@ import {
 } from "./share-link-handlers";
 import { TranscriptionHandlers } from "./transcription-handlers";
 import { WebhookRoutes } from "./webhook-routes";
+import { WorkspaceWebhookHandlers } from "./workspace-webhook-handlers";
 
 /** Everything the assembled routes need a per-request environment to provide. */
 export type AppServices =
@@ -194,6 +195,7 @@ export const buildWebHandler = (
       AgentChannelHandlers,
       AgentComputerHandlers,
       WorkspaceFileHandlers,
+      WorkspaceWebhookHandlers,
     ])
   );
 

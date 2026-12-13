@@ -39,6 +39,7 @@ export const sdkGroupAudiences = Object.freeze({
 			"Agent computer execution and environment controls require a separate publication review.",
 	},
 	analytics: { audience: "public" },
+	workspaceWebhooks: { audience: "public" },
 	articles: { audience: "public" },
 	automations: { audience: "public" },
 	billing: {

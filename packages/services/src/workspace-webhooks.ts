@@ -24,6 +24,9 @@ const apiOrigin = (token: string) => {
   return `https://api.${region}.svix.com`;
 };
 
+export const workspaceWebhookUrl = (token: string, workspaceId: string) =>
+  `${apiOrigin(token)}/api/v1/app/${encodeURIComponent(workspaceId)}`;
+
 export const deliverPostCompletion = Effect.fn("deliverPostCompletion")(
   function* (jobId: string, workspaceId: string, completion: PostCompletion) {
     const config = yield* WorkspaceWebhookConfig;
@@ -111,7 +114,7 @@ const handoff = Effect.fn("workspaceWebhookHandoff")(function* (
 ) {
   const { id: eventId, type: eventType } = payload;
   const token = Redacted.value(secret);
-  const url = `${apiOrigin(token)}/api/v1/app/${encodeURIComponent(workspaceId)}/msg`;
+  const url = `${workspaceWebhookUrl(token, workspaceId)}/msg`;
   yield* Effect.tryPromise({
     try: async (signal) => {
       const init = {

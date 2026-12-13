@@ -4,6 +4,9 @@ import {
   MemberId,
   makeId,
   makeTokenCipher,
+  PostGroupId,
+  PostId,
+  PostRevisionId,
   WorkspaceId,
 } from "@delulu/core";
 import { makePostgresTypes } from "@delulu/db/postgres-types";
@@ -29,6 +32,7 @@ import { makeBaseLayer } from "../src/base-layer";
 import { installedPostClient } from "./installed-sdk";
 import { verifyPythonAccess } from "./python-sdk";
 import { threadsInsightsFixture } from "./sdk-threads";
+import { deliveryFixture } from "./workspace-webhook-fixture";
 
 const ISSUER = "http://localhost:8787";
 const DEV_SUB = `clerk_e2e_${crypto.randomUUID()}`;
@@ -63,6 +67,8 @@ const toPem = (der: ArrayBuffer): string => {
 
 let handler: (request: Request) => Promise<Response>;
 let personalWorkspaceId = "";
+const postWebhookWorkspace = makeId(WorkspaceId);
+const webhookWorkspace = makeId(WorkspaceId);
 const preparedJobs: JobIntent[] = [];
 
 beforeAll(async () => {
@@ -101,6 +107,9 @@ beforeAll(async () => {
   base = makeBaseLayer(
     {
       DATABASE_URL,
+      DELULU_WEBHOOK_WORKSPACES: postWebhookWorkspace,
+      DELULU_ANALYTICS_WEBHOOK_WORKSPACES: webhookWorkspace,
+      DELULU_WEBHOOK_SVIX_TOKEN: "test.eu.fixture",
       JOBS: {
         idFromName: (key) => key,
         get: () => ({
@@ -1342,12 +1351,11 @@ describe("apps/api worker (e2e over toWebHandler)", () => {
 });
 
 describe("account API request admission", () => {
-  async function paidWorkspace() {
+  async function paidWorkspace(workspaceId = makeId(WorkspaceId)) {
     const session = `test-token:bound_${crypto.randomUUID()}`;
     const { user } = (await (await get("/v1/me", session)).json()) as {
       user: { id: string };
     };
-    const workspaceId = makeId(WorkspaceId);
     await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -1359,6 +1367,183 @@ VALUES(${crypto.randomUUID()},${user.id},'ECHO','active',${crypto.randomUUID()},
     );
     return { workspaceId, session };
   }
+
+  it("checks the original post revision before webhook delivery replay", async () => {
+    const { workspaceId, session } = await paidWorkspace(postWebhookWorkspace);
+    const postId = makeId(PostId);
+    const revisionId = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO posts (id,workspace_id,status,content,created_by_member_id,source)
+SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: makeId(PostGroupId), isDefault: true, segments: [{ text: "hello", media: [] }] }] })}::jsonb,id,'api' FROM workspace_members WHERE workspace_id=${workspaceId}`;
+        const [revision] = yield* sql<{
+          id: string;
+        }>`SELECT id FROM post_revisions WHERE post_id=${postId}`;
+        return revision.id;
+      }).pipe(Effect.provide(TestPg))
+    );
+    const data = {
+      postId,
+      revisionId,
+      published: 1,
+      failed: 0,
+      status: "published",
+    };
+    const { calls, keys, attempt, event } = deliveryFixture(
+      workspaceId,
+      "post.completed",
+      data
+    );
+    try {
+      const path = `/v1/workspaces/${workspaceId}/webhooks/post.completed/events/${event.eventId}/replay`;
+      const send = () => postJson(path, { attemptId: attempt.id }, session);
+      data.revisionId = makeId(PostRevisionId);
+      expect((await send()).status).toBe(404);
+      expect(keys).toHaveLength(0);
+      data.revisionId = revisionId;
+      expect((await send()).status).toBe(200);
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`UPDATE posts SET deleted_at=now() WHERE id=${postId}`;
+        }).pipe(Effect.provide(TestPg))
+      );
+      expect((await send()).status).toBe(404);
+      expect(keys).toHaveLength(1);
+    } finally {
+      calls.mockRestore();
+    }
+  });
+
+  it("isolates webhook delivery logs and replays only failed attempts to the original endpoint", async () => {
+    const { workspaceId, session } = await paidWorkspace(webhookWorkspace);
+    const issue = async (scopes: string[]) => {
+      const result = await postJson(
+        `/v1/workspaces/${workspaceId}/api-keys`,
+        { name: "Webhook access", role: "admin", scopes },
+        session
+      );
+      expect(result.status).toBe(200);
+      return ((await result.json()) as { token: string }).token;
+    };
+    await seedPublishingConnection(workspaceId);
+    const connectionId = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const [row] = yield* sql<{
+          id: string;
+        }>`SELECT id FROM connections WHERE workspace_id=${workspaceId}`;
+        return row.id;
+      }).pipe(Effect.provide(TestPg))
+    );
+    const root = `/v1/workspaces/${workspaceId}/webhooks/analytics.completed/events`;
+    const attempts = root + "/evt_job_unique/attempts";
+    const replay = root + "/evt_job_unique/replay";
+    const { timestamp, event, payload, attempt, endpoint, keys, calls } =
+      deliveryFixture(workspaceId, "analytics.completed", {
+        connectionId,
+        windowDays: 7,
+        since: "2026-12-01",
+        until: "2026-12-08",
+      });
+    try {
+      expect((await get(root)).status).toBe(401);
+      expect(
+        (await get(root, `test-token:outside_${crypto.randomUUID()}`)).status
+      ).toBe(403);
+      expect(
+        (
+          await get(
+            root.replace("analytics.completed", "post.completed"),
+            session
+          )
+        ).status
+      ).toBe(404);
+      const reader = await issue(["webhooks:read"]);
+      const writer = await issue(["webhooks:write"]);
+      const send = (token = writer) =>
+        postJson(replay, { attemptId: attempt.id }, token);
+      expect((await get(root, writer)).status).toBe(403);
+      expect(
+        (await get(root.replace(workspaceId, makeId(WorkspaceId)), reader))
+          .status
+      ).toBe(403);
+      expect((await send(reader)).status).toBe(403);
+      expect(calls).not.toHaveBeenCalled();
+      const listed = await get(root + "?cursor=next%2Bcursor", reader);
+      expect(listed.status).toBe(200);
+      expect(listed.headers.get("cache-control")).toBe("no-store");
+      expect(await listed.json()).toEqual({
+        data: [{ id: event.eventId, type: event.eventType, timestamp }],
+        nextCursor: "next-page",
+      });
+      const log = await get(attempts, reader);
+      expect(log.status).toBe(200);
+      expect(await log.json()).toEqual({
+        data: [
+          {
+            id: attempt.id,
+            endpointId: attempt.endpointId,
+            timestamp,
+            status: "failed",
+            httpStatus: 503,
+            durationMs: 96,
+            trigger: "scheduled",
+          },
+        ],
+        nextCursor: null,
+      });
+      payload.workspaceId = makeId(WorkspaceId);
+      expect((await send()).status).toBe(404);
+      payload.workspaceId = workspaceId;
+      attempt.msgId = "msg_other";
+      expect((await send()).status).toBe(404);
+      expect((await get(attempts, reader)).status).toBe(503);
+      attempt.msgId = event.id;
+      attempt.status = 0;
+      expect((await send()).status).toBe(409);
+      attempt.status = 2;
+      endpoint.disabled = true;
+      expect((await send()).status).toBe(409);
+      endpoint.disabled = false;
+      endpoint.url = "https://other.example.test";
+      expect((await send()).status).toBe(409);
+      endpoint.url = attempt.url;
+      endpoint.filterTypes = ["post.completed"];
+      expect((await send()).status).toBe(409);
+      endpoint.filterTypes = [event.eventType];
+      endpoint.channels = ["restricted"];
+      expect((await send()).status).toBe(409);
+      endpoint.channels = [];
+      expect(keys).toEqual([]);
+      for (let i = 0; i < 2; i++) {
+        const response = await send();
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({
+          accepted: true,
+          eventId: event.eventId,
+          attemptId: attempt.id,
+        });
+      }
+      expect(keys).toHaveLength(2);
+      expect(keys[0]).toBeTruthy();
+      expect(keys[1]).toBe(keys[0]);
+      calls.mockRejectedValueOnce(new Error("sensitive"));
+      const unavailable = await get(attempts, reader);
+      expect(unavailable.status).toBe(503);
+      expect(await unavailable.text()).not.toContain("sensitive");
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`UPDATE connections SET disconnected_at=now() WHERE id=${connectionId}`;
+        }).pipe(Effect.provide(TestPg))
+      );
+      expect((await send()).status).toBe(404);
+      expect(keys).toHaveLength(2);
+    } finally {
+      calls.mockRestore();
+    }
+  });
 
   for (const [language, installed] of [
     ["JavaScript", process.env.DELULU_TEST_JS_SDK],

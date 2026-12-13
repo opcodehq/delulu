@@ -93,3 +93,47 @@ needs HTTPS. Verify the original request bytes, signature and timestamp before
 checking workspace identity, type and version. Persist the event using a
 unique workspace and event ID before returning a 2xx response. If processing
 continues asynchronously, track completion separately from receipt.
+
+## Inspect and replay a failed delivery
+
+Use a token scoped to the enrolled workspace. Request `webhooks:read` to list
+events and attempts. Replay also needs a workspace with write access and an
+admin or owner grant with `webhooks:write`. Request both scopes if one client
+does both jobs.
+
+```ts
+const params = { workspaceId, eventType: "post.completed" } as const
+const page = await client.request("workspaceWebhooks.events", { params })
+for (const event of page.data) {
+  const log = await client.request("workspaceWebhooks.attempts", {
+    params: { ...params, eventId: event.id },
+  })
+  console.log(event.id, log.data)
+}
+```
+
+Use `analytics.completed` for refresh events. Both lists return up to 25 items.
+Pass `query: { cursor: page.nextCursor }` on the same operation until
+`nextCursor` is null. The log omits URLs, message bodies and endpoint responses.
+Only events accepted by the delivery service appear here.
+
+Check for a later successful attempt at the same endpoint before replaying.
+After correcting the receiver, choose the failed attempt ID from the log.
+
+```ts
+const receipt = await client.request("workspaceWebhooks.replay", {
+  params: { ...params, eventId },
+  body: { attemptId },
+})
+```
+
+The Python methods are `workspace_webhooks_events`, `workspace_webhooks_attempts`
+and `workspace_webhooks_replay`. Use `workspace_id`, `event_type` and
+`event_id` as keyword arguments and `body={"attemptId": attempt_id}` for replay.
+
+An accepted replay queues another delivery of the original event. Check the
+attempts again to confirm success. Continue deduplicating by event ID even
+when a manual replay overlaps an automatic retry. A missing original payload
+or deleted source can return 404. A successful attempt, disabled endpoint or
+changed destination returns 409. After a timeout, inspect the log before
+retrying the same attempt ID.

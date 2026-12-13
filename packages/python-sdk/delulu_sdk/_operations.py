@@ -1199,6 +1199,42 @@ AutomationsInboxResponse = TypedDict("AutomationsInboxResponse", {
     'offset': float | Literal['Infinity', '-Infinity', 'NaN'],
 })
 
+WorkspaceWebhooksEventsResponseDataItem = TypedDict("WorkspaceWebhooksEventsResponseDataItem", {
+    'id': str,
+    'type': Literal['post.completed', 'analytics.completed'],
+    'timestamp': str,
+})
+
+WorkspaceWebhooksEventsResponse = TypedDict("WorkspaceWebhooksEventsResponse", {
+    'data': list[WorkspaceWebhooksEventsResponseDataItem],
+    'nextCursor': str | None,
+})
+
+WorkspaceWebhooksAttemptsResponseDataItem = TypedDict("WorkspaceWebhooksAttemptsResponseDataItem", {
+    'id': str,
+    'endpointId': str,
+    'timestamp': str,
+    'status': Literal['succeeded', 'pending', 'failed', 'sending'],
+    'trigger': Literal['scheduled', 'manual'],
+    'httpStatus': int | None,
+    'durationMs': int,
+})
+
+WorkspaceWebhooksAttemptsResponse = TypedDict("WorkspaceWebhooksAttemptsResponse", {
+    'data': list[WorkspaceWebhooksAttemptsResponseDataItem],
+    'nextCursor': str | None,
+})
+
+WorkspaceWebhooksReplayBody = TypedDict("WorkspaceWebhooksReplayBody", {
+    'attemptId': str,
+})
+
+WorkspaceWebhooksReplayResponse = TypedDict("WorkspaceWebhooksReplayResponse", {
+    'accepted': Literal[True],
+    'eventId': str,
+    'attemptId': str,
+})
+
 class Client(Transport):
     """Synchronous client for the public Delulu API."""
 
@@ -1284,6 +1320,9 @@ class Client(Transport):
         'automations.remove': 'automations_remove',
         'automations.runs': 'automations_runs',
         'automations.inbox': 'automations_inbox',
+        'workspaceWebhooks.events': 'workspace_webhooks_events',
+        'workspaceWebhooks.attempts': 'workspace_webhooks_attempts',
+        'workspaceWebhooks.replay': 'workspace_webhooks_replay',
     })
 
     def agencies_list(self) -> AgenciesListResponse:
@@ -1690,3 +1729,18 @@ class Client(Transport):
         """automations.inbox"""
         return self._request('GET', '/v1/workspaces/{workspaceId}/automations/{platform}/{category}/inbox', authenticated=True,
                              params={'workspaceId': workspace_id, 'platform': platform, 'category': category}, query={'limit': limit, 'offset': offset})
+
+    def workspace_webhooks_events(self, *, workspace_id: str, event_type: Literal['post.completed', 'analytics.completed'], cursor: str | None = None) -> WorkspaceWebhooksEventsResponse:
+        """workspaceWebhooks.events"""
+        return self._request('GET', '/v1/workspaces/{workspaceId}/webhooks/{eventType}/events', authenticated=True,
+                             params={'workspaceId': workspace_id, 'eventType': event_type}, query={'cursor': cursor})
+
+    def workspace_webhooks_attempts(self, *, workspace_id: str, event_type: Literal['post.completed', 'analytics.completed'], event_id: str, cursor: str | None = None) -> WorkspaceWebhooksAttemptsResponse:
+        """workspaceWebhooks.attempts"""
+        return self._request('GET', '/v1/workspaces/{workspaceId}/webhooks/{eventType}/events/{eventId}/attempts', authenticated=True,
+                             params={'workspaceId': workspace_id, 'eventType': event_type, 'eventId': event_id}, query={'cursor': cursor})
+
+    def workspace_webhooks_replay(self, *, workspace_id: str, event_type: Literal['post.completed', 'analytics.completed'], event_id: str, body: WorkspaceWebhooksReplayBody) -> WorkspaceWebhooksReplayResponse:
+        """workspaceWebhooks.replay"""
+        return self._request('POST', '/v1/workspaces/{workspaceId}/webhooks/{eventType}/events/{eventId}/replay', authenticated=True,
+                             params={'workspaceId': workspace_id, 'eventType': event_type, 'eventId': event_id}, query={}, body=body)
