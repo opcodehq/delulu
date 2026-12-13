@@ -8,10 +8,11 @@ import {
   publishRejected,
   tokenExpired,
 } from "../../errors";
-import { castHash, recordPublication } from "../../post-receipt";
+import { recordPublication } from "../../post-receipt";
 import { ConnectionStore } from "../../services/connection-store";
 import type { PlatformPublisher, PublishContext } from "../../types";
 import { signerCredentials, verifyFarcasterSigner } from "./auth";
+import { castHash } from "./cast";
 import { API_BASE, PROVIDER } from "./constants";
 import { farcasterRules } from "./rules";
 

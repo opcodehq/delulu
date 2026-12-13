@@ -274,8 +274,55 @@ it.each([
   ]);
 });
 
+it("requires review access even when the caller can read and write posts", async () => {
+  let scopes = ["posts:read", "posts:write"];
+  const requests: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (path === "/oauth/introspect") {
+        return Response.json({
+          active: true,
+          sub: "user",
+          aud: audience,
+          scopes,
+          workspaceId: "workspace_a",
+        });
+      }
+      requests.push(request.method + " " + path);
+      return Response.json({
+        id: "review_a",
+        revisionId: "revision_a",
+        postId: "post_a",
+        status: "pending",
+        contentFingerprint: "digest",
+        submittedByMemberId: "member_a",
+        resolvedByMemberId: null,
+        resolvedAt: null,
+      });
+    })
+  );
+  const read = (workspaceId?: string) =>
+    call("user", workspaceId, undefined, {
+      name: "get_post_review",
+      arguments: { postId: "post_a" },
+    });
+  expect((await read()).body).toContain('"isError":true');
+  scopes = ["reviews:read"];
+  expect((await read("workspace_b")).body).toContain('"isError":true');
+  expect((await read()).body).toContain("revision_a");
+  scopes = [];
+  expect((await read()).body).toContain('"isError":true');
+  expect(requests).toEqual([
+    "GET /v1/workspaces/workspace_a/reviews/posts/post_a",
+  ]);
+});
+
 it("replays a keyed create across hosted requests with the same grant and a later-page account", async () => {
   const writes: {
+    submitForReview?: boolean;
     externalSubmissionId?: string;
     groups: { id: string }[];
     targets: { connectionId: string; groupId: string }[];
@@ -325,7 +372,7 @@ it("replays a keyed create across hosted requests with the same grant and a late
       if (url.pathname === root + "/posts" && req.method === "POST") {
         const payload = (await req.json()) as (typeof writes)[number];
         writes.push(payload);
-        if (writes.length === 1) {
+        if (writes.length === 1 || writes.length === 5) {
           return new Response("{", {
             headers: { "content-type": "application/json" },
           });
@@ -334,7 +381,7 @@ it("replays a keyed create across hosted requests with the same grant and a late
           ...payload,
           id: "post_aaaaaaaaaaaa",
           workspaceId,
-          status: "draft",
+          status: payload.submitForReview ? "pending_review" : "draft",
           targets: [],
           externalSubmissionId: payload.externalSubmissionId ?? null,
           createdAt: "2031-01-01T00:00:00Z",
@@ -377,6 +424,114 @@ it("replays a keyed create across hosted requests with the same grant and a late
     arguments: { limit: 1, offset: 1 },
   });
   expect(page.body).toContain(account);
+  const submit = (token: string) =>
+    call(token, workspaceId, undefined, {
+      name: "submit_post_for_review",
+      arguments: {
+        idempotencyKey: "review-1",
+        content: [{ order: 0, name: "Post", text: "Check me" }],
+        socialProviderIds: [account],
+        intent: "schedule",
+        scheduledAt: 2_000_000_000,
+      },
+    });
+  expect((await submit("read")).body).toContain("isError");
+  expect(writes).toHaveLength(4);
+  expect((await submit("write")).body).toContain("isError");
+  expect((await submit("write")).body).toContain("pending_review");
+  expect(writes).toHaveLength(6);
+  expect(writes[4]).toEqual(writes[5]);
+  expect(writes[5]).toMatchObject({
+    externalSubmissionId: "review-1",
+    submitForReview: true,
+    intent: "schedule",
+    targets: [
+      { connectionId: account, scheduledAt: "2033-05-18T03:33:20.000Z" },
+    ],
+  });
+});
+
+it("requires a current account setup grant for CMS discovery and configuration", async () => {
+  const workspaceId = "workspace_bound";
+  const connectionId = "cms_site";
+  const root = `/v1/workspaces/${workspaceId}/cms-connections/${connectionId}`;
+  const destination = { provider: "wix", memberId: "author" };
+  const choices = {
+    name: "list_cms_destination_choices",
+    arguments: { connectionId },
+  };
+  const configure = {
+    name: "configure_cms_destination",
+    arguments: { connectionId, destination },
+  };
+  const calls: unknown[] = [];
+  let active = true;
+  let scopes = ["accounts:read", "posts:write"];
+  vi.stubGlobal(
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      if (url.pathname === "/oauth/introspect") {
+        return Response.json({
+          active,
+          scopes,
+          sub: "user",
+          aud: audience,
+          workspaceId,
+        });
+      }
+      calls.push([
+        request.headers.get("authorization"),
+        request.method,
+        url.pathname,
+        request.body ? await request.json() : null,
+      ]);
+      if (
+        request.method === "GET" &&
+        url.pathname === root + "/destination-choices"
+      ) {
+        return Response.json({ provider: "wix", members: [] });
+      }
+      if (request.method === "PUT" && url.pathname === root + "/destination") {
+        return Response.json({
+          id: connectionId,
+          workspaceId,
+          provider: "wix",
+          name: "Journal",
+          siteUrl: "https://journal.test",
+          destination: "Ada",
+          canPublish: true,
+          ready: true,
+          connectedAt: "2026-01-01T00:00:00Z",
+        });
+      }
+      return new Response(null, { status: 404 });
+    }
+  );
+  for (const tool of [choices, configure]) {
+    expect((await call("user", undefined, undefined, tool)).body).toContain(
+      "Missing required scope: accounts:write"
+    );
+  }
+  scopes = ["accounts:write"];
+  expect((await call("user", "other", undefined, configure)).body).toContain(
+    '"isError":true'
+  );
+  expect((await call("user", undefined, undefined, choices)).body).toContain(
+    "members"
+  );
+  expect((await call("user", undefined, undefined, configure)).body).toContain(
+    "Ada"
+  );
+  active = false;
+  expect((await call("user", undefined, undefined, configure)).status).toBe(
+    401
+  );
+  expect(calls).toEqual([
+    ["Bearer user", "GET", root + "/destination-choices", null],
+    ["Bearer user", "PUT", root + "/destination", destination],
+  ]);
 });
 
 it("lets hosted article readers page their workspace without granting publication recovery", async () => {

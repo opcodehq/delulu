@@ -136,6 +136,62 @@ test("Facebook distinguishes daily Page engagement from lifetime post reactions"
   await expect(post).toContainText("Reactions 5");
 });
 
+for (const { platform, summary, caption, permalink } of [
+  {
+    platform: "Bluesky",
+    summary: "Lifetime likes, replies, reposts and quotes",
+    caption: "Sky update",
+    permalink:
+      "https://bsky.app/profile/did:plc:abcdefghijklmnopqrstuvwx/post/first",
+  },
+  {
+    platform: "Farcaster",
+    summary: "Lifetime likes, replies and recasts",
+    caption: "Cast update",
+    permalink: "https://farcaster.xyz/~/conversations/0x" + "a".repeat(40),
+  },
+]) {
+  test(`${platform} shows lifetime workspace interactions and the original delivery`, async ({
+    page,
+  }) => {
+    await page.addInitScript((name) => {
+      window.fixtureConfig = {
+        connections: true,
+        blueskyPost: name === "Bluesky",
+      };
+      if (name === "Farcaster") {
+        sessionStorage.setItem("fixtureFarcaster", "42");
+      }
+    }, platform);
+    await page.goto("/analytics");
+    await page.getByRole("combobox", { name: "Reporting account" }).click();
+    await page.getByRole("option", { name: platform }).click();
+    await expect(
+      page.getByText(summary, {
+        exact: false,
+      })
+    ).toBeVisible();
+    const link = page.getByRole("link", { name: caption });
+    await expect(link).toHaveAttribute("href", permalink);
+    await expect(link).toContainText("Interactions 6");
+    await expect(page.getByText("No data available yet")).toHaveCount(0);
+    await page.getByText("View engagement data").click();
+    await expect(
+      page.getByRole("columnheader", { name: "Lifetime interactions" })
+    ).toBeVisible();
+    await expect(
+      page
+        .locator('[data-slot="chart-data"] tbody tr')
+        .first()
+        .getByRole("cell")
+        .last()
+    ).toHaveText("6");
+    await expect(page.getByText("Profile Views", { exact: true })).toHaveCount(
+      0
+    );
+  });
+}
+
 test("LinkedIn distinguishes account impressions from workspace delivery rankings", async ({
   page,
 }) => {

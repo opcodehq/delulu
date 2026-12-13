@@ -927,6 +927,43 @@ describe("article revision and CMS publishing", () => {
     );
   });
 
+  it("keeps a fresh CMS claim running on redelivery and expires it without a second write", async () => {
+    const h = harness();
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const articles = yield* ArticleService;
+        const sql = yield* SqlClient.SqlClient;
+        const article = yield* articles.create(f.auth, f.workspaceId, {
+          content: content(),
+          idempotencyKey: crypto.randomUUID(),
+        });
+        const publication = yield* articles.publish(
+          f.auth,
+          f.workspaceId,
+          article.id,
+          command(f.connection.id)
+        );
+        const [claim] = yield* sql<{
+          expires: Date;
+        }>`UPDATE article_publications SET status='running', updated_at=now()-interval '30 seconds' WHERE id=${publication.id} RETURNING updated_at+interval '2 minutes' AS expires`;
+        const run = () =>
+          articles.executePublication(f.workspaceId, publication.id);
+        expect(yield* run()).toBe(claim.expires.getTime());
+        expect(
+          (yield* articles.get(f.auth, f.workspaceId, article.id))
+            .publications[0]?.status
+        ).toBe("running");
+        yield* sql`UPDATE article_publications SET updated_at=now()-interval '3 minutes' WHERE id=${publication.id}`;
+        expect(yield* run()).toBeNull();
+        const [row] =
+          yield* sql`SELECT status FROM article_publications WHERE id=${publication.id}`;
+        expect(row.status).toBe("unknown");
+        expect(h.requests.filter((r) => r.method === "POST")).toHaveLength(0);
+      })
+    );
+  });
+
   it("recovers stale running claims as unknown and preserves a mismatched remote status receipt", async () => {
     const h = harness(() =>
       Effect.succeed({
@@ -1517,6 +1554,16 @@ describe("Shopify, Wix and Webflow article destinations", () => {
           article.id,
           command(connection!.id, { options })
         );
+        const selectAuthor = (authorName: string) =>
+          articles.configureDestination(f.auth, f.workspaceId, connection!.id, {
+            provider: "shopify",
+            blogId: "gid://shopify/Blog/7",
+            authorName,
+          });
+        expect((yield* selectAuthor("Editorial")).ready).toBe(true);
+        expect((yield* selectAuthor("Other").pipe(Effect.flip))._tag).toBe(
+          "ConflictError"
+        );
         yield* articles.executePublication(f.workspaceId, publication.id);
         const done = (yield* articles.get(f.auth, f.workspaceId, article.id))
           .publications[0]!;
@@ -1535,6 +1582,8 @@ describe("Shopify, Wix and Webflow article destinations", () => {
   });
 
   it("keeps Wix draft and live identities, never recreates a checkpointed draft and reconciles a lost publish", async () => {
+    let beforeDraftResponse: Effect.Effect<void> = Effect.void;
+    let lateDraft = crypto.randomUUID();
     let creates = 0;
     let changedLink = true;
     let publishAttempt = 0;
@@ -1568,16 +1617,23 @@ describe("Shopify, Wix and Webflow article destinations", () => {
         input.method === "POST"
       ) {
         creates += 1;
-        return ok({
-          draftPost: {
-            id: wixDraft,
-            status: "UNPUBLISHED",
-            url: {
-              base: "https://example.wixsite.com/journal",
-              path: "/post/x",
-            },
-          },
-        });
+        return beforeDraftResponse.pipe(
+          Effect.andThen(
+            ok({
+              draftPost: {
+                id: creates === 1 ? wixDraft : lateDraft,
+                status: "UNPUBLISHED",
+                url: {
+                  base: "https://example.wixsite.com/journal",
+                  path: "/post/x",
+                },
+              },
+            })
+          )
+        );
+      }
+      if (input.url.endsWith(`/draft-posts/${lateDraft}/publish`)) {
+        return ok({ postId: wixPost });
       }
       if (input.url.endsWith(`/draft-posts/${wixDraft}/publish`)) {
         publishAttempt += 1;
@@ -1801,6 +1857,42 @@ describe("Shopify, Wix and Webflow article destinations", () => {
           remoteUrl: "https://example.wixsite.com/journal/post/x",
         });
         expect(creates).toBe(1);
+        // A reader may have expired the claim or an operator may already
+        // have reconciled the post by the time the draft response arrives.
+        const sql = yield* SqlClient.SqlClient;
+        for (const status of ["running", "unknown", "succeeded"] as const) {
+          lateDraft = crypto.randomUUID();
+          const reviewedId =
+            status === "succeeded" ? crypto.randomUUID() : null;
+          const other = yield* createArticle(f.auth, f.workspaceId);
+          const late = yield* articles.publish(
+            f.auth,
+            f.workspaceId,
+            other.id,
+            command(connection!.id, { options })
+          );
+          beforeDraftResponse =
+            sql`UPDATE article_publications SET status=${status},remote_id=${reviewedId},updated_at=now()-interval '3 minutes' WHERE id=${late.id}`.pipe(
+              Effect.asVoid,
+              Effect.orDie
+            );
+          yield* articles.executePublication(f.workspaceId, late.id);
+          yield* articles.executePublication(f.workspaceId, late.id);
+          expect(
+            (yield* articles.get(f.auth, f.workspaceId, other.id))
+              .publications[0]
+          ).toMatchObject({
+            status: reviewedId ? "succeeded" : "unknown",
+            remoteId: reviewedId ?? lateDraft,
+            remoteLiveId: null,
+          });
+          expect(
+            h.cmsRequests.some((request) =>
+              request.url.endsWith(`/draft-posts/${lateDraft}/publish`)
+            )
+          ).toBe(false);
+        }
+        expect(creates).toBe(4);
       })
     );
   });
@@ -2021,6 +2113,15 @@ describe("Shopify, Wix and Webflow article destinations", () => {
             options: { provider: "webflow", status: "draft" },
           })
         );
+        expect(
+          (yield* articles
+            .configureDestination(f.auth, f.workspaceId, connection!.id, {
+              provider: "webflow",
+              collectionId: "c0000000000000000000000a",
+              bodyField: "body",
+            })
+            .pipe(Effect.flip))._tag
+        ).toBe("ConflictError");
         yield* articles.executePublication(f.workspaceId, publication.id);
         expect(
           (yield* articles.get(f.auth, f.workspaceId, article.id))

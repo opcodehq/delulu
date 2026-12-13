@@ -22,21 +22,45 @@ import {
   tikTokCheckpoint,
   tikTokPublication,
 } from "./platforms/tiktok/checkpoint";
+import { articleCheckpoint } from "./platforms/twitter/article-checkpoint";
 import {
   canResumeYouTube,
   confirmedYouTubePublication,
 } from "./platforms/youtube/checkpoint";
 import { recoverPublication } from "./post-receipt";
+import { type ThreadTarget, threadCheckpoint } from "./thread-checkpoint";
 import type { PostResult, PublishableSocialType } from "./types";
 
 export function canResumePublish(
   platform: PublishableSocialType,
   state: Record<string, unknown> | undefined,
   reason: "expired-lease" | "retryable-error",
-  target?: TikTokTargetInput
+  target?: TikTokTargetInput & ThreadTarget & { format?: unknown }
 ): boolean {
   if (!state) {
     return false;
+  }
+  if (platform === "TWITTER" && target?.format === "article") {
+    const saved = articleCheckpoint(state, target);
+    return (
+      target.segmentCount === 1 &&
+      !!saved?.articleTarget &&
+      !saved.articlePostId
+    );
+  }
+  if (platform === "THREADS" || platform === "TWITTER") {
+    if (
+      !target ||
+      (target.format !== undefined &&
+        !(platform === "TWITTER" && target.format === "post"))
+    ) {
+      return false;
+    }
+    const saved = threadCheckpoint(platform, state, target);
+    return Boolean(
+      saved?.threadTarget &&
+        saved.publishedSegmentIds.length < saved.threadTarget.segmentCount
+    );
   }
   if (platform === "FACEBOOK") {
     return Boolean(reelCheckpoint(state) || storyCheckpoint(state));
@@ -74,10 +98,6 @@ export function canResumePublish(
   );
 }
 
-const decimalId = /^[1-9][0-9]*$/;
-const isPostId = (id: unknown): id is string =>
-  typeof id === "string" && decimalId.test(id);
-
 // Only a complete receipt can bypass the publisher. An accepted segment
 // prefix or a public post still awaiting its identity needs separate handling.
 export function confirmedPublication(
@@ -96,14 +116,25 @@ export function confirmedPublication(
   },
   execution?: PostResult
 ) {
-  // The worker appends its result to the checkpoint. A bound TikTok
+  // The worker appends its result to the checkpoint. A bound
   // receipt must still agree with it before either can confirm delivery.
   if (execution) {
-    if (!(state && "tiktokTarget" in state)) {
+    if (
+      !(
+        state &&
+        ("articleTarget" in state ||
+          "publishingArticle" in state ||
+          "tiktokTarget" in state ||
+          "threadTarget" in state ||
+          "creatingSegment" in state)
+      )
+    ) {
       return execution;
     }
     if (
-      platform !== "TIKTOK" ||
+      ("tiktokTarget" in state
+        ? platform !== "TIKTOK"
+        : platform !== "TWITTER" && platform !== "THREADS") ||
       execution.postId !== target?.postId ||
       execution.platformId !== target?.connectionId
     ) {
@@ -224,25 +255,40 @@ export function confirmedPublication(
   }
   const format =
     "format" in settings.values ? settings.values.format : undefined;
-  if (platform === "TWITTER" && format === "article") {
-    return segmentCount === 1 &&
-      isPostId(state.articleId) &&
-      isPostId(state.articlePostId) &&
-      state.publishedSegmentIds === undefined
-      ? { platformPostId: state.articlePostId, platformPostUrl: "" }
-      : undefined;
+  const { executionOutcome, ...progress } = state;
+  if (executionOutcome && !execution) {
+    return;
   }
-  const ids = state.publishedSegmentIds;
+  if (platform === "TWITTER" && format === "article") {
+    const saved = articleCheckpoint(progress, target);
+    if (
+      segmentCount !== 1 ||
+      !saved?.articlePostId ||
+      (execution && saved.articlePostId !== execution.platformPostId)
+    ) {
+      return;
+    }
+    return {
+      platformPostId: saved.articlePostId,
+      platformPostUrl: execution?.platformPostUrl ?? "",
+    };
+  }
+  if (format !== undefined && !(platform === "TWITTER" && format === "post")) {
+    return;
+  }
+  const ids = threadCheckpoint(platform, progress, {
+    ...target,
+    segmentCount,
+  })?.publishedSegmentIds;
   if (
-    (format !== undefined && !(platform === "TWITTER" && format === "post")) ||
-    state.articleId !== undefined ||
-    state.articlePostId !== undefined ||
-    !Array.isArray(ids) ||
+    !ids ||
     ids.length !== segmentCount ||
-    !ids.every(isPostId) ||
-    new Set(ids).size !== segmentCount
+    (execution && execution.platformPostId !== ids[0])
   ) {
     return;
   }
-  return { platformPostId: ids[0] as string, platformPostUrl: "" };
+  return {
+    platformPostId: ids[0],
+    platformPostUrl: execution?.platformPostUrl ?? "",
+  };
 }

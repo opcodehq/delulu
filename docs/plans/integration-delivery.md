@@ -475,3 +475,45 @@ New [TikTok checkpoints](../../packages/connections/src/platforms/tiktok/checkpo
 Older checkpoints lack these four fields and still rely on the original target row. Keep the legacy decoder until those in-flight operations have settled. Do not infer missing historical identities. During rollout, a successful poll writes the new binding. Invalid operation IDs, multiple candidate post IDs and contradictory error or status evidence require reconciliation.
 
 Simulated public and private posts recovered after interruption with a single create and completion each. Before the change, four mismatched targets and two conflicting worker outcomes could resume or report publication. The final run passed 454 provider and five worker unit tests with one existing skip, plus 91 worker and 109 API integration tests on disposable PostgreSQL. Local evidence is in `.context/tt-binding-*.log`. Live creator access and publication remain unverified.
+
+### Interrupted X and Threads replies · 2026-12-13
+
+A worker can resume a thread after a confirmed segment when the saved platform, post, connection, profile and segment count agree. The [thread checkpoint](../../packages/connections/src/thread-checkpoint.ts) marks a public write before dispatch. An uncertain result, repeated ID, invalid receipt or failed receipt write requires reconciliation. Older partial receipts lack the dispatch marker and remain ineligible for automatic lease recovery. Keep legacy decoding until those attempts settle.
+
+Before the fix, the worker stopped after a confirmed root. The simulated Threads retry sent only the missing reply and recorded the original root. A concurrent PostgreSQL update also proved that a worker reading stale progress skips dispatch even when the attempt count stays unchanged. Local checks passed 466 provider tests, five worker unit tests with one existing skip, 95 publish-target integration tests and 109 API integration tests. Evidence is in `.context/thread-guard-*.log`. No live accounts were used.
+
+### Native X Article delivery · 2026-12-13
+
+Fixed a worker preflight that rejected long Articles under the tweet limit. Fresh and resumed long Articles reached the simulated publisher, while an equally long tweet and an Article missing its title failed validation. The [Article checkpoint](../../packages/connections/src/platforms/twitter/article-checkpoint.ts) distinguishes a saved draft from an attempted publication and verifies ownership during recovery. Contradictory responses, an in-flight marker or a conflicting saved result require reconciliation.
+
+Seven provider and recovery tests and four worker cases failed before the fixes. Local checks passed 474 provider tests, five worker unit tests with one existing skip, 101 publish-target integration tests and 109 API integration tests. Evidence is in `.context/article-*.log`. Provider eligibility and live [Article publication](https://docs.x.com/x-api/articles/publish-article) remain unverified.
+
+### CMS job redelivery and Wix draft receipts · 2026-12-13
+
+A duplicate [article job](../../packages/services/src/articles.ts) now waits for the existing two-minute claim to expire. It leaves the deadline unchanged. An expired claim with no confirmation becomes unknown and requires reconciliation. Wix records a late draft ID for review and stops before the live request. A completed review keeps its chosen ID. A fresh Wix create also requires an explicit unpublished draft status before the live write.
+
+The original worker invalidated a fresh claim and the simulated Wix publisher sent a live request after expiry. Three additional fixtures reproduced a live request after a missing, unexpected or already published draft status. The fixes passed 291 service unit tests, 261 service integration tests and 109 HTTP API integration tests. The PostgreSQL fixtures cover late receipts before and after expiry processing, a concurrent completed review and repeat deliveries. Evidence is in `.context/cms-lease-*.log`. No deployed database or live provider was contacted.
+
+### CMS setup through the CLI and hosted MCP · 2026-12-13
+
+The [destination guide](../features/cms-destinations.md) covers Shopify blog and author selection, Wix members and Webflow field discovery and mapping. Both tools use the existing accounts:write API and shared input decoder. A setup change now takes the same account lock as article scheduling and retry after validating the provider response. Repeating the current settings is safe. Changing a destination while it has queued, running or uncertain publications returns a conflict.
+
+Before the fix the CLI and MCP lacked these commands and the service accepted changes to a queued Shopify author and Webflow field map. Local checks passed 45 client, 99 CLI, 19 MCP, 244 app, 291 service unit, 261 service integration and 109 API integration tests. The hosted route test uses simulated introspection and downstream responses and rejects insufficient grants, a different workspace and revoked access. The service tests use disposable PostgreSQL and simulated providers. Builds, type checks and lint passed. Evidence is in `.context/destination-*.log`. Live consent and provider writes remain unverified.
+
+### Bluesky workspace analytics · 2026-12-13
+
+[Bluesky reports](../features/bluesky-publishing.md#workspace-analytics) use public post lookups for up to 25 unambiguous workspace deliveries per completed UTC period. The current and comparison periods group lifetime interactions by delivery day. The sample covers the first post in each thread. Incomplete samples, unavailable fields and empty periods cannot produce a misleading zero total. The dashboard, CLI, MCP and existing analytics API use the same report.
+
+Before implementation, the API rejected Bluesky and the dashboard omitted the interactions series. Local checks passed 191 API, 291 service, 474 connection, 244 app, 19 MCP and 99 CLI tests, 261 service and 110 API integration tests on disposable PostgreSQL, and 24 desktop and mobile analytics browser checks. Evidence is in `.context/sky-report-*.log` and `.context/sky-chart-*`. Confirm counts and visibility with a permitted account before claiming live accuracy.
+
+### Farcaster workspace analytics · 2026-12-13
+
+[Farcaster reports](../features/farcaster-analytics.md) count lifetime interactions by delivery day for up to 25 workspace casts in each completed UTC period. The dashboard, CLI, MCP and analytics API share the report. Refresh verifies signer approval and cast ownership. Missing counters and incomplete days remain unavailable.
+
+The API originally rejected Farcaster. The new PostgreSQL test covers both periods, delivery deletion and revoked access. Local checks passed 198 API, 291 service, 474 connection, 244 app, 19 MCP and 99 CLI tests, 261 service and 111 API integration tests on disposable PostgreSQL, and 26 desktop and mobile analytics browser checks. Evidence is in `.context/cast-report-*.log`. Live account access, counts and costs still need verification.
+
+### MCP review submissions · 2026-12-13
+
+The [MCP publishing tools](../../apps/docs/content/docs/mcp/tools.mdx) now include `submit_post_for_review` and `get_post_review`. Submission requires a delivery intent, targets and an idempotency key. Review status requires a separate read grant. Approval remains a separate decision.
+
+Before implementation, both tools were missing. The local hosted handler sent identical review payloads after a lost response and rejected unauthorized calls. In-memory transport tests covered incomplete schedules and delivery upon approval. All 20 MCP and 245 app tests passed, along with both type checks, the compiled MCP build, the connection boundary and links across 58 generated docs pages. Evidence is in `.context/mcp-review-*.log`. Deployed OAuth and real publication remain unverified.

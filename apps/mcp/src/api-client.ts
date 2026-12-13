@@ -143,9 +143,17 @@ export class DeluluApiClient {
     );
   }
 
+  async getPostReview(postId: string, requested?: string) {
+    const workspaceId = await this.resolveWorkspaceId(requested);
+    return this.run(
+      this.client.reviews.getForPost({ params: { workspaceId, postId } })
+    );
+  }
+
   async createPost(
     data: McpPostInput & {
       idempotencyKey?: string;
+      submitForReview?: true;
       story?: boolean;
       workspaceId?: string;
       intent?: "draft" | "schedule" | "publish_now";
@@ -214,7 +222,12 @@ export class DeluluApiClient {
       intent: data.intent,
     });
     return this.run(
-      this.client.posts.create({ params: { workspaceId }, payload })
+      this.client.posts.create({
+        params: { workspaceId },
+        payload: data.submitForReview
+          ? { ...payload, submitForReview: true }
+          : payload,
+      })
     );
   }
 

@@ -13,7 +13,9 @@ import { makePostgresConnectionStore } from "@delulu/db";
 import { insightRefreshGrant, LiveInsightsProvider } from "@delulu/services";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
+import { blueskyPeriod } from "./bluesky-insights";
 import { facebookPeriod, facebookPosts } from "./facebook-insights";
+import { farcasterPeriod } from "./farcaster-insights";
 import { googleBusinessPeriod } from "./google-business-insights";
 import { fetchInsightsJson, providerError } from "./insights-http";
 import { linkedinPeriod, linkedinPosts } from "./linkedin-insights";
@@ -279,7 +281,7 @@ export const LiveInsightsProviderLive = Layer.effect(
         profileId: string;
         accessToken: string;
         cipherVersion: "v1";
-      }>`SELECT platform, profile_id, access_token, cipher_version, metadata->>'linkedinTargetType' AS target_type
+      }>`SELECT platform, profile_id, CASE WHEN platform='BLUESKY' THEN '' ELSE access_token END AS access_token, cipher_version, metadata->>'linkedinTargetType' AS target_type
           FROM connections WHERE id = ${connectionId} AND disconnected_at IS NULL
             AND workspace_id = ${workspaceId} AND xmin::text=${revision}`.pipe(
         Effect.mapError(() =>
@@ -290,7 +292,15 @@ export const LiveInsightsProviderLive = Layer.effect(
       if (!row) {
         return yield* providerError("Insights connection was not found", false);
       }
+      if (row.platform === "BLUESKY") {
+        return {
+          platform: row.platform,
+          profileId: row.profileId,
+          accessToken: "",
+        };
+      }
       if (
+        row.platform !== "FARCASTER" &&
         row.platform !== "GOOGLE_BUSINESS" &&
         row.platform !== "TIKTOK" &&
         row.platform !== "TWITTER" &&
@@ -337,6 +347,12 @@ export const LiveInsightsProviderLive = Layer.effect(
           request.connectionId,
           request.revision
         );
+        if (connection.platform === "FARCASTER") {
+          return yield* farcasterPeriod(connection, request);
+        }
+        if (connection.platform === "BLUESKY") {
+          return yield* blueskyPeriod(connection.profileId, request);
+        }
         if (connection.platform === "TWITTER") {
           return yield* xPeriod(connection, request);
         }
@@ -394,6 +410,8 @@ export const LiveInsightsProviderLive = Layer.effect(
           return yield* facebookPosts(connection);
         }
         if (
+          connection.platform === "FARCASTER" ||
+          connection.platform === "BLUESKY" ||
           connection.platform === "TWITTER" ||
           connection.platform === "TIKTOK"
         ) {

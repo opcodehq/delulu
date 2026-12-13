@@ -1037,6 +1037,179 @@ describe("Durable publish outcomes", () => {
     expect(state[0]).toEqual({ status: "pending", retrySafe: true });
   });
 
+  it.each([
+    "between",
+    "in-flight",
+    "wrong-owner",
+  ])("recovers a Threads reply from a %s checkpoint", async (scenario) => {
+    const seeded = await seed(["Root", "Reply"]);
+    const profileId = crypto.randomUUID();
+    const token = await Effect.runPromise(
+      makeTokenCipher("integration-key").encrypt("threads-token")
+    );
+    const threadTarget = {
+      platform: "THREADS",
+      profileId: scenario === "wrong-owner" ? "other" : profileId,
+      postId: seeded.postId,
+      connectionId: seeded.connectionId,
+      segmentCount: 2,
+    };
+    const state = {
+      threadTarget,
+      publishedSegmentIds: ["101"],
+      ...(scenario === "in-flight" ? { creatingSegment: true } : {}),
+    };
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE connections SET platform='THREADS',profile_id=${profileId},access_token=${token.ciphertext},cipher_version='v1' WHERE id=${seeded.connectionId}`;
+        yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
+        yield* sql`INSERT INTO post_targets (id,post_id,connection_id,group_id,settings,status,attempts,retry_safe,updated_at,provider_state)
+      VALUES (${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.groupId},'{"platform":"THREADS","values":{"replyControl":"everyone"}}'::jsonb,
+      'publishing',1,false,now()-interval '1 hour',${JSON.stringify(state)}::jsonb)`;
+      }).pipe(Effect.provide(Pg))
+    );
+    const read = () =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          return (yield* sql`SELECT status,attempts,provider_state,platform_post_id FROM post_targets WHERE id=${seeded.targetId}`)[0];
+        }).pipe(Effect.provide(Pg))
+      );
+    let atWrite: unknown;
+    const post = vi
+      .spyOn(axios, "post")
+      .mockRejectedValue(new Error("Unexpected write"))
+      .mockResolvedValueOnce({ data: { id: "container" } })
+      .mockImplementationOnce(async () => {
+        atWrite = (await read()).providerState;
+        return { data: { id: "102" } };
+      });
+    const get = vi
+      .spyOn(axios, "get")
+      .mockResolvedValueOnce({ data: { status: "FINISHED" } })
+      .mockResolvedValueOnce({
+        data: {
+          id: "101",
+          permalink: "https://www.threads.net/@test/post/one",
+        },
+      });
+    try {
+      await execute(seeded, runPublish);
+      await execute(seeded, runPublish);
+      if (scenario === "between") {
+        expect(await read()).toMatchObject({
+          status: "published",
+          attempts: 2,
+          platformPostId: "101",
+          providerState: { threadTarget, publishedSegmentIds: ["101", "102"] },
+        });
+        expect(post).toHaveBeenCalledTimes(2);
+        expect(
+          new URL(post.mock.calls[0][0]).searchParams.get("reply_to_id")
+        ).toBe("101");
+        expect(atWrite).toEqual({ ...state, creatingSegment: true });
+      } else {
+        expect(await read()).toMatchObject({
+          status: "failed",
+          attempts: 1,
+          platformPostId: null,
+        });
+        expect(post).not.toHaveBeenCalled();
+      }
+    } finally {
+      post.mockRestore();
+      get.mockRestore();
+    }
+  });
+
+  it.each([
+    "fresh",
+    "draft",
+    "publishing",
+    "completed",
+    "missing title",
+    "tweet",
+  ])("applies X Article delivery rules to a long body at %s", async (scenario) => {
+    const body = "Long article paragraph. ".repeat(40);
+    const seeded = await seed(body);
+    const profileId = crypto.randomUUID();
+    const draft = {
+      articleId: "300",
+      articleTarget: {
+        profileId,
+        postId: seeded.postId,
+        connectionId: seeded.connectionId,
+      },
+    };
+    const receipt = { ...draft, articlePostId: "301" };
+    const state =
+      scenario === "completed"
+        ? receipt
+        : scenario === "publishing"
+          ? { ...draft, publishingArticle: true }
+          : scenario === "draft"
+            ? draft
+            : {};
+    const settings = {
+      platform: "TWITTER",
+      values: {
+        replyRestriction: "everyone",
+        format: scenario === "tweet" ? "post" : "article",
+        articleTitle: scenario === "missing title" ? "" : "Title",
+      },
+    };
+    const interrupted = "articleId" in state;
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE connections SET profile_id=${profileId} WHERE id=${seeded.connectionId}`;
+        yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
+        yield* sql`INSERT INTO post_targets
+        (id,post_id,connection_id,group_id,settings,status,attempts,retry_safe,updated_at,provider_state)
+        VALUES (${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.groupId},${JSON.stringify(settings)}::jsonb,
+          ${interrupted ? "publishing" : "pending"},${interrupted ? 1 : 0},false,now()-interval '1 hour',${JSON.stringify(state)}::jsonb)`;
+      }).pipe(Effect.provide(Pg))
+    );
+    const runner = vi.fn<typeof runPublish>(async (_platform, context) => {
+      expect(context.content.content[0].text).toBe(body);
+      expect(context.providerState).toEqual(state);
+      await context.persistProviderState?.(receipt);
+      return {
+        status: "PUBLISHED",
+        result: {
+          platformId: seeded.connectionId,
+          postId: seeded.postId,
+          postedAt: new Date(),
+          platformPostId: "301",
+          platformPostUrl: "https://x.com/test/status/301",
+        },
+      };
+    });
+    await execute(seeded, runner);
+    await execute(seeded, runner);
+    const sends = scenario === "fresh" || scenario === "draft";
+    expect(runner).toHaveBeenCalledTimes(sends ? 1 : 0);
+    const [row] = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql`SELECT status,error,platform_post_id FROM post_targets WHERE id=${seeded.targetId}`;
+      }).pipe(Effect.provide(Pg))
+    );
+    const published = sends || scenario === "completed";
+    expect(row.status).toBe(published ? "published" : "failed");
+    expect(row.platformPostId).toBe(published ? "301" : null);
+    if (scenario === "tweet") {
+      expect(row.error).toContain("280");
+    }
+    if (scenario === "missing title") {
+      expect(row.error).toContain("title");
+    }
+    if (scenario === "publishing") {
+      expect(row.error).toContain("uncertain");
+    }
+  });
+
   const blueskyCase = (
     scenario:
       | "expired"
@@ -1264,6 +1437,59 @@ describe("Durable publish outcomes", () => {
     expect(sent).toBe("Selected caption");
   });
 
+  const waitForBlockedWorker = Effect.fnUntraced(function* (pid: number) {
+    const sql = yield* SqlClient.SqlClient;
+    for (let index = 0; index < 1000; index++) {
+      const waiting = yield* sql<{
+        blocked: boolean;
+      }>`SELECT EXISTS(SELECT 1 FROM pg_locks waiting JOIN pg_locks held
+            ON held.transactionid = waiting.transactionid AND held.locktype = 'transactionid'
+            WHERE held.pid = ${pid} AND NOT waiting.granted) AS blocked`;
+      if (waiting[0].blocked) {
+        return;
+      }
+    }
+    throw new Error("Worker did not wait for the post lock");
+  });
+
+  it("rechecks provider progress under lock even when attempts have not changed", async () => {
+    const seeded = await seed(["Root", "Reply"]);
+    let running: Promise<number | null> | undefined;
+    const runner = vi
+      .fn<typeof runPublish>()
+      .mockRejectedValue(new Error("Stale checkpoint"));
+    const progress = { publishedSegmentIds: ["101"], creatingSegment: true };
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const [backend] = yield* sql<{
+              pid: number;
+            }>`UPDATE post_targets SET provider_state=${JSON.stringify(progress)}::jsonb WHERE id=${seeded.targetId} RETURNING pg_backend_pid() AS pid`;
+            // The uncommitted marker is invisible to preflight. Release the
+            // target only once the worker is waiting to acquire it.
+            running = execute(seeded, runner);
+            yield* waitForBlockedWorker(backend.pid);
+          })
+        );
+      }).pipe(Effect.provide(Pg))
+    );
+    expect(await running).toBeGreaterThan(0);
+    expect(runner).not.toHaveBeenCalled();
+    const [row] = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql`SELECT status,attempts,provider_state FROM post_targets WHERE id=${seeded.targetId}`;
+      }).pipe(Effect.provide(Pg))
+    );
+    expect(row).toEqual({
+      status: "pending",
+      attempts: 0,
+      providerState: progress,
+    });
+  });
+
   it("does not let an old worker preflight fail a replacement revision", async () => {
     const seeded = await seed("Old invalid media", true);
     let running: Promise<number | null> | undefined;
@@ -1282,19 +1508,7 @@ describe("Durable publish outcomes", () => {
               calls++;
               throw new Error("Old revision must not publish");
             });
-            let blocked = false;
-            for (let index = 0; index < 1000; index++) {
-              const waiting = yield* sql<{
-                blocked: boolean;
-              }>`SELECT EXISTS(SELECT 1 FROM pg_locks waiting JOIN pg_locks held
-            ON held.transactionid = waiting.transactionid AND held.locktype = 'transactionid'
-            WHERE held.pid = ${backend[0].pid} AND NOT waiting.granted) AS blocked`;
-              if (waiting[0].blocked) {
-                blocked = true;
-                break;
-              }
-            }
-            expect(blocked).toBe(true);
+            yield* waitForBlockedWorker(backend[0].pid);
             const revisionId = makeId(PostRevisionId);
             const content = {
               groups: [
@@ -2053,9 +2267,9 @@ it("publishes a stored Threads audience and first-post options through the durab
   const post = vi
     .spyOn(axios, "post")
     .mockResolvedValueOnce({ data: { id: "container1" } })
-    .mockResolvedValueOnce({ data: { id: "first" } })
+    .mockResolvedValueOnce({ data: { id: "101" } })
     .mockResolvedValueOnce({ data: { id: "container2" } })
-    .mockResolvedValueOnce({ data: { id: "second" } })
+    .mockResolvedValueOnce({ data: { id: "102" } })
     .mockRejectedValue(new Error("unexpected post"));
   const get = vi
     .spyOn(axios, "get")
@@ -2075,7 +2289,7 @@ it("publishes a stored Threads audience and first-post options through the durab
     expect(root.get("topic_tag")).toBe("Film");
     expect(root.get("link_attachment")).toBe(settings.values.previewLink);
     expect(next.get("reply_control")).toBe("followers_only");
-    expect(next.get("reply_to_id")).toBe("first");
+    expect(next.get("reply_to_id")).toBe("101");
     expect(next.has("topic_tag")).toBe(false);
     expect(next.has("link_attachment")).toBe(false);
   } finally {

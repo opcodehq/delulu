@@ -51,7 +51,9 @@ export interface DestinationPublishInput {
   readonly options: ArticlePublicationOptions;
   readonly content: DestinationContent;
   /** Durably records an intermediate remote identity before a later provider write. */
-  readonly checkpoint: (remoteId: string) => Effect.Effect<void>;
+  readonly checkpoint: (
+    remoteId: string
+  ) => Effect.Effect<void, CmsRequestError>;
 }
 
 export interface DestinationReceipt {
