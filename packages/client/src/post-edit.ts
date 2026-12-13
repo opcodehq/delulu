@@ -2,6 +2,7 @@ import type { PostView, PostWrite } from "@delulu/contracts";
 import type { LinkCard } from "@delulu/core/publishing/link-card";
 import {
   type LinkedInAudience,
+  type LinkedInMention,
   type LinkedInPoll,
   linkedInContentIssue,
 } from "@delulu/core/publishing/linkedin";
@@ -29,6 +30,7 @@ import {
 import { applyThreadsOptions, type ThreadsPostOptions } from "./threads.js";
 
 export {
+  type LinkedInMention,
   type LinkedInPoll,
   linkedInAudiences,
   linkedInCardIssue,
@@ -203,6 +205,7 @@ export interface LinkedInPostOptions {
   readonly card?: LinkCard | null;
   readonly poll?: LinkedInPoll | null;
   readonly reshareOf?: string | null;
+  readonly mentions?: readonly LinkedInMention[] | null;
 }
 
 export function applyLinkedInOptions(
@@ -234,18 +237,23 @@ export function applyLinkedInOptions(
       card: previous,
       poll: previousPoll,
       reshareOf: previousSource,
+      mentions: previousMentions,
       ...rest
     } = saved ?? {};
     const {
       card: supplied,
       poll: suppliedPoll,
       reshareOf: source,
+      mentions: suppliedMentions,
       ...changes
     } = options ?? {};
     const card = supplied === undefined ? previous : supplied;
     const poll = suppliedPoll === undefined ? previousPoll : suppliedPoll;
     const reshareOf = source === undefined ? previousSource : source;
+    const mentions =
+      suppliedMentions === undefined ? previousMentions : suppliedMentions;
     const issue = linkedInContentIssue({
+      mentions: mentions ?? undefined,
       poll: poll ?? undefined,
       card: card ?? undefined,
       reshareOf: reshareOf ?? undefined,
@@ -266,6 +274,7 @@ export function applyLinkedInOptions(
           visibility,
           ...(poll ? { poll } : {}),
           ...(reshareOf ? { reshareOf } : {}),
+          ...(mentions ? { mentions } : {}),
           ...(card ? { card } : {}),
         },
       },

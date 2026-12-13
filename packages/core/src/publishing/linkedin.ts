@@ -124,15 +124,73 @@ export const linkedInPostUrn = /^urn:li:(?:share|ugcPost):[1-9][0-9]{0,19}$/;
 export const linkedInPostUrl = (urn: string) =>
   "https://www.linkedin.com/feed/update/" + urn;
 
+export interface LinkedInMention {
+  /** Zero-based UTF-16 index in the unescaped caption. */
+  readonly start: number;
+  readonly name: string;
+  readonly urn: string;
+}
+
+export const linkedInMentionUrn =
+  /^urn:li:(?:person:[A-Za-z0-9_-]{1,128}|organization:[1-9][0-9]{0,19})$/;
+const invalidMentionName = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u;
+
+export function linkedInMentionIssue(
+  mentions: readonly LinkedInMention[] | undefined,
+  text?: string
+) {
+  if (mentions === undefined) {
+    return;
+  }
+  if (!(Array.isArray(mentions) && mentions.length)) {
+    return "Add a LinkedIn mention or remove the mentions list.";
+  }
+  let end = 0;
+  for (const mention of mentions) {
+    if (
+      !mention ||
+      typeof mention.urn !== "string" ||
+      !linkedInMentionUrn.test(mention.urn)
+    ) {
+      return "Enter a LinkedIn person or organization URN.";
+    }
+    const { name, start } = mention;
+    if (
+      typeof name !== "string" ||
+      !name ||
+      name.trim() !== name ||
+      invalidMentionName.test(name)
+    ) {
+      return "Use the exact LinkedIn name without surrounding spaces or line breaks.";
+    }
+    if (!Number.isSafeInteger(start) || start < end) {
+      return "Order LinkedIn mentions by their starting positions without overlaps.";
+    }
+    end = start + name.length;
+    if (
+      !Number.isSafeInteger(end) ||
+      (text !== undefined && text.slice(start, end) !== name)
+    ) {
+      return "A LinkedIn mention no longer matches the caption. Select the name again or remove the mention.";
+    }
+  }
+}
+
 interface LinkedInContent {
+  readonly mentions?: readonly LinkedInMention[];
   readonly reshareOf?: string;
   readonly card?: LinkCard;
   readonly poll?: LinkedInPoll;
 }
 export function linkedInContentIssue(
-  { reshareOf, card, poll }: LinkedInContent,
-  media: readonly { mediaType?: string | null; altText?: string | null }[] = []
+  { reshareOf, card, poll, mentions }: LinkedInContent,
+  media: readonly { mediaType?: string | null; altText?: string | null }[] = [],
+  text?: string
 ) {
+  const issue = linkedInMentionIssue(mentions, text);
+  if (issue) {
+    return { field: "mentions", message: issue };
+  }
   if (reshareOf !== undefined) {
     if (typeof reshareOf !== "string" || !linkedInPostUrn.test(reshareOf)) {
       return {

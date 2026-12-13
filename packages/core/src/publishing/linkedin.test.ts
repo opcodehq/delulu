@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { expect, it } from "vitest";
 import { PlatformSettings } from "../domain/post-target";
-import { linkedInCardIssue } from "./linkedin";
+import { linkedInCardIssue, linkedInMentionIssue } from "./linkedin";
 import {
   linkedInCardSchema,
   linkedInPollSchema,
@@ -91,6 +91,39 @@ it.each([
   [{ reshareOf: "urn:li:share:42", card }, false],
 ] as const)("checks LinkedIn reshare targets at both boundaries (%#)", (patch, valid) => {
   const values = { visibility: "PUBLIC", ...patch };
+  expect(Schema.is(PlatformSettings)({ platform: "LINKEDIN", values })).toBe(
+    valid
+  );
+  expect(
+    providerSettingSchema.safeParse({
+      type: "LINKEDIN",
+      socialProviderId: "member",
+      settings: values,
+    }).success
+  ).toBe(valid);
+});
+
+const jane = { start: 3, name: "Jane", urn: "urn:li:person:AB_-12" };
+it("matches only the exact named range in the selected LinkedIn caption", () => {
+  expect(linkedInMentionIssue([jane], "🌱 Jane")).toBeUndefined();
+  for (const text of ["", "🌱 jane", " Jane", "🌱 June"]) {
+    expect(linkedInMentionIssue([jane], text)).toContain("no longer matches");
+  }
+});
+it.each([
+  [[], false],
+  [[jane], true],
+  [[jane, { ...jane, start: 7 }], true],
+  [[{ ...jane, start: -1 }], false],
+  [[{ ...jane, start: 0.5 }], false],
+  [[jane, jane], false],
+  [[jane, { ...jane, start: 6 }], false],
+  [[{ ...jane, name: " Jane" }], false],
+  [[{ ...jane, name: "A\nB" }], false],
+  [[{ ...jane, urn: "urn:li:organization:no" }], false],
+  [[{ ...jane, urn: "urn:li:person:x)@[x](urn:li:person:y" }], false],
+] as const)("checks LinkedIn mention shape and ordering (%#)", (mentions, valid) => {
+  const values = { visibility: "PUBLIC", mentions };
   expect(Schema.is(PlatformSettings)({ platform: "LINKEDIN", values })).toBe(
     valid
   );

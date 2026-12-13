@@ -8,6 +8,7 @@ import {
 } from "@delulu/core/publishing/linkedin";
 import {
   linkedInCardSchema,
+  linkedInMentionsSchema,
   linkedInPollSchema,
 } from "@delulu/core/publishing/post";
 import { Effect, Schema } from "effect";
@@ -36,6 +37,7 @@ const confirmed = z.discriminatedUnion("platform", [
     disableResharing: z.boolean().optional(),
     card: linkedInCardSchema.optional(),
     poll: linkedInPollSchema.optional(),
+    mentions: linkedInMentionsSchema.optional(),
     reshareOf: linkedInPostId.optional(),
   }),
   z.strictObject({
@@ -162,6 +164,21 @@ export function recoverPublication(
       break;
     }
     case "LINKEDIN": {
+      const mentions = linkedInMentionsSchema
+        .optional()
+        .safeParse("mentions" in values ? values.mentions : undefined);
+      if (
+        !mentions.success ||
+        mentions.data?.length !== receipt.mentions?.length ||
+        mentions.data?.some(({ start, name, urn }, index) => {
+          const saved = receipt.mentions?.[index];
+          return (
+            saved?.start !== start || saved.name !== name || saved.urn !== urn
+          );
+        })
+      ) {
+        return;
+      }
       const poll = linkedInPollSchema
         .optional()
         .safeParse("poll" in values ? values.poll : undefined);

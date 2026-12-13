@@ -47,6 +47,10 @@ export const uploaded: Promise<Operations["media.complete"]["output"][number]> =
 		storageOrigin: "https://storage.test",
 	});
 
+export const linkedInMention: Operations["posts.create"]["input"]["body"]["targets"][number]["settings"] = {
+ platform:"LINKEDIN",values:{visibility:"PUBLIC",mentions:[{start:0,name:"Jane",urn:"urn:li:person:Jane123"}]},
+};
+
 export const linkedInReshare: Operations["posts.create"]["input"]["body"]["targets"][number]["settings"] = {
  platform:"LINKEDIN",values:{visibility:"LOGGED_IN",reshareOf:"urn:li:share:42"},
 };

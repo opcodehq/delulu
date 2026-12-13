@@ -54,6 +54,7 @@ const AVAILABLE_CASES = [
   "instagram-story",
   "instagram-mixed-carousel",
   "linkedin-text",
+  "linkedin-mentions",
   "linkedin-poll",
   "linkedin-article",
   "linkedin-reshare",
@@ -125,12 +126,14 @@ const assertLinkedInFormat = (entry: LiveCase, forPublication: boolean) => {
   const settings = provider?.settings;
   const issue = linkedInContentIssue(
     settings ?? {},
-    entry.content.content[0]?.media
+    entry.content.content[0]?.media,
+    entry.content.content[0]?.text ?? ""
   );
   if (issue) {
     throw new Error(issue.message);
   }
   if (
+    Boolean(settings?.mentions) !== (entry.name === "linkedin-mentions") ||
     Boolean(settings?.reshareOf) !== (entry.name === "linkedin-reshare") ||
     Boolean(settings?.poll) !== (entry.name === "linkedin-poll") ||
     Boolean(settings?.card) !== (entry.name === "linkedin-article")
@@ -139,7 +142,8 @@ const assertLinkedInFormat = (entry: LiveCase, forPublication: boolean) => {
   }
   if (
     forPublication &&
-    (settings?.reshareOf === "urn:li:share:1" ||
+    (settings?.mentions?.some((item) => item.urn === "urn:li:organization:1") ||
+      settings?.reshareOf === "urn:li:share:1" ||
       settings?.card?.uri === "https://example.test/release")
   ) {
     throw new Error("Replace the example LinkedIn source before publishing");
@@ -200,6 +204,7 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
         );
       case "linkedin-poll":
       case "linkedin-reshare":
+      case "linkedin-mentions":
       case "linkedin-text":
         return (
           segments === 1 &&
@@ -396,6 +401,20 @@ describe("live publishing case selection", () => {
     } else {
       expect(() => assertCaseShape(entry)).toThrow("attachments");
     }
+  });
+  it("requires explicit selection and a verified replacement for the sample mention", async () => {
+    Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
+    expect(selectedCaseNames()).not.toContain("linkedin-mentions");
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === "linkedin-mentions")!;
+    expect(() => assertCaseShape({ ...entry, name: "linkedin-text" })).toThrow(
+      "selected format"
+    );
+    expect(() => assertCaseShape(entry, true)).toThrow("Replace the example");
+    entry.content.content[0]!.text = "Changed";
+    expect(() => assertCaseShape(entry)).toThrow("no longer matches");
   });
   it("deduplicates an explicit subset without adding unselected platforms", () => {
     process.env.DELULU_LIVE_CASES = "linkedin-pdf,tiktok-video,linkedin-pdf";

@@ -510,6 +510,12 @@ PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5 = TypedDict("Pos
     'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5Values,
 })
 
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6ValuesMentionsOption0Item = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6ValuesMentionsOption0Item", {
+    'start': int,
+    'name': str,
+    'urn': str,
+})
+
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6ValuesPollOption0 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6ValuesPollOption0", {
     'question': str,
     'options': list[str],
@@ -520,6 +526,7 @@ PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6Values = TypedDic
     'visibility': Literal['PUBLIC', 'LOGGED_IN', 'CONNECTIONS'],
     'disableResharing': NotRequired[bool | None],
     'card': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1ValuesCardOption0 | None],
+    'mentions': NotRequired[list[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6ValuesMentionsOption0Item] | None],
     'reshareOf': NotRequired[str | None],
     'poll': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6ValuesPollOption0 | None],
 })

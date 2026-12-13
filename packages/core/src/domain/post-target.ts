@@ -13,6 +13,7 @@ import {
   linkedInAudiences,
   linkedInCardIssue,
   linkedInContentIssue,
+  linkedInMentionUrn,
   linkedInPollDurations,
   linkedInPostUrn,
 } from "../publishing/linkedin";
@@ -132,6 +133,15 @@ export const PlatformSettings = Schema.Union([
         linkCard.check(
           Schema.makeFilter((card) => linkedInCardIssue(card) ?? true)
         )
+      ),
+      mentions: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            start: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+            name: Schema.String.check(Schema.isMinLength(1)),
+            urn: Schema.String.check(Schema.isPattern(linkedInMentionUrn)),
+          })
+        ).check(Schema.isMinLength(1))
       ),
       reshareOf: Schema.optional(
         Schema.String.check(Schema.isPattern(linkedInPostUrn))

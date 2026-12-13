@@ -15,6 +15,7 @@ import { useApiClient } from "@/shell/providers/api-client";
 import { useWorkspace } from "@/shell/providers/workspace";
 import { useResourceAtom } from "@/shell/state/resources";
 import { LinkCardEditor } from "../../link-card";
+import { LinkedInMentionEditor } from "../../linkedin-mentions";
 import { LinkedInReshareEditor } from "../../linkedin-reshare";
 import { PollEditor } from "../poll-editor";
 
@@ -113,6 +114,18 @@ export function LinkedInSettingsDisplay({
           }
         />
       </div>
+      <LinkedInMentionEditor
+        key={providerId}
+        mentions={settings.mentions}
+        onChange={(mentions) =>
+          set(providerId, {
+            socialProviderId: providerId,
+            type: "LINKEDIN",
+            settings: { ...settings, mentions },
+          })
+        }
+        providerId={providerId}
+      />
       {!(settings.card || settings.poll) && (
         <LinkedInReshareEditor
           onChange={(reshareOf) =>

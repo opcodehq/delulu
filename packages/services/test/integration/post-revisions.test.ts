@@ -105,6 +105,58 @@ const changed = (
 });
 
 describe("immutable social revisions", () => {
+  it("checks LinkedIn mentions against the submitted group before review or scheduling", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const groupId = makeId(PostGroupId);
+        const mentions = [
+          { start: 3, name: "Jane", urn: "urn:li:person:Jane123" },
+        ];
+        const settings = {
+          platform: "LINKEDIN",
+          values: { visibility: "PUBLIC", mentions },
+        } as const;
+        const value = {
+          ...setup.value,
+          targets: [{ ...setup.value.targets[0]!, groupId, settings }],
+          groups: [
+            ...setup.value.groups,
+            {
+              id: groupId,
+              isDefault: false,
+              segments: [{ text: "🌱 Jane", media: [] }],
+            },
+          ],
+        };
+        const count = prepared.length;
+        for (const submitForReview of [true, false]) {
+          const result = yield* posts
+            .create({
+              ...setup,
+              value: {
+                ...value,
+                submitForReview,
+                targets: [{ ...setup.value.targets[0]!, settings }],
+                groups: setup.value.groups,
+              },
+            })
+            .pipe(Effect.result);
+          expect(result).toMatchObject({
+            _tag: "Failure",
+            failure: {
+              issues: [{ path: "targets[0].settings.values.mentions" }],
+            },
+          });
+        }
+        expect(prepared).toHaveLength(count);
+        const accepted = yield* posts.create({ ...setup, value });
+        expect(accepted.targets[0]?.settings).toEqual(settings);
+      }).pipe(Effect.provide(App))
+    );
+  });
+
   it("requires a single ready workspace image for an attached LinkedIn card thumbnail", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {

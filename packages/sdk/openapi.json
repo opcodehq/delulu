@@ -13316,6 +13316,40 @@
                                                     }
                                                   ]
                                                 },
+                                                "mentions": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "array",
+                                                      "items": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                          "start": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                          },
+                                                          "name": {
+                                                            "type": "string",
+                                                            "minLength": 1
+                                                          },
+                                                          "urn": {
+                                                            "type": "string"
+                                                          }
+                                                        },
+                                                        "required": [
+                                                          "start",
+                                                          "name",
+                                                          "urn"
+                                                        ],
+                                                        "additionalProperties": false
+                                                      },
+                                                      "minItems": 1
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
                                                 "reshareOf": {
                                                   "anyOf": [
                                                     {
@@ -14427,6 +14461,40 @@
                                                     "title"
                                                   ],
                                                   "additionalProperties": false
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            },
+                                            "mentions": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "start": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "maximum": 9007199254740991
+                                                      },
+                                                      "name": {
+                                                        "type": "string",
+                                                        "minLength": 1
+                                                      },
+                                                      "urn": {
+                                                        "type": "string"
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "start",
+                                                      "name",
+                                                      "urn"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  },
+                                                  "minItems": 1
                                                 },
                                                 {
                                                   "type": "null"
@@ -15840,6 +15908,40 @@
                                               }
                                             ]
                                           },
+                                          "mentions": {
+                                            "anyOf": [
+                                              {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "start": {
+                                                      "type": "integer",
+                                                      "minimum": 0,
+                                                      "maximum": 9007199254740991
+                                                    },
+                                                    "name": {
+                                                      "type": "string",
+                                                      "minLength": 1
+                                                    },
+                                                    "urn": {
+                                                      "type": "string"
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "start",
+                                                    "name",
+                                                    "urn"
+                                                  ],
+                                                  "additionalProperties": false
+                                                },
+                                                "minItems": 1
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
                                           "reshareOf": {
                                             "anyOf": [
                                               {
@@ -16951,6 +17053,40 @@
                                               "title"
                                             ],
                                             "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "mentions": {
+                                        "anyOf": [
+                                          {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "start": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "name": {
+                                                  "type": "string",
+                                                  "minLength": 1
+                                                },
+                                                "urn": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "start",
+                                                "name",
+                                                "urn"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            "minItems": 1
                                           },
                                           {
                                             "type": "null"
@@ -18251,6 +18387,40 @@
                                         }
                                       ]
                                     },
+                                    "mentions": {
+                                      "anyOf": [
+                                        {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "start": {
+                                                "type": "integer",
+                                                "minimum": 0,
+                                                "maximum": 9007199254740991
+                                              },
+                                              "name": {
+                                                "type": "string",
+                                                "minLength": 1
+                                              },
+                                              "urn": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "start",
+                                              "name",
+                                              "urn"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          "minItems": 1
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
                                     "reshareOf": {
                                       "anyOf": [
                                         {
@@ -19491,6 +19661,40 @@
                                               }
                                             ]
                                           },
+                                          "mentions": {
+                                            "anyOf": [
+                                              {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "start": {
+                                                      "type": "integer",
+                                                      "minimum": 0,
+                                                      "maximum": 9007199254740991
+                                                    },
+                                                    "name": {
+                                                      "type": "string",
+                                                      "minLength": 1
+                                                    },
+                                                    "urn": {
+                                                      "type": "string"
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "start",
+                                                    "name",
+                                                    "urn"
+                                                  ],
+                                                  "additionalProperties": false
+                                                },
+                                                "minItems": 1
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
                                           "reshareOf": {
                                             "anyOf": [
                                               {
@@ -20602,6 +20806,40 @@
                                               "title"
                                             ],
                                             "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "mentions": {
+                                        "anyOf": [
+                                          {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "start": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "name": {
+                                                  "type": "string",
+                                                  "minLength": 1
+                                                },
+                                                "urn": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "start",
+                                                "name",
+                                                "urn"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            "minItems": 1
                                           },
                                           {
                                             "type": "null"
@@ -21990,6 +22228,40 @@
                                                         }
                                                       ]
                                                     },
+                                                    "mentions": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "array",
+                                                          "items": {
+                                                            "type": "object",
+                                                            "properties": {
+                                                              "start": {
+                                                                "type": "integer",
+                                                                "minimum": 0,
+                                                                "maximum": 9007199254740991
+                                                              },
+                                                              "name": {
+                                                                "type": "string",
+                                                                "minLength": 1
+                                                              },
+                                                              "urn": {
+                                                                "type": "string"
+                                                              }
+                                                            },
+                                                            "required": [
+                                                              "start",
+                                                              "name",
+                                                              "urn"
+                                                            ],
+                                                            "additionalProperties": false
+                                                          },
+                                                          "minItems": 1
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
+                                                    },
                                                     "reshareOf": {
                                                       "anyOf": [
                                                         {
@@ -23101,6 +23373,40 @@
                                                         "title"
                                                       ],
                                                       "additionalProperties": false
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "mentions": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "array",
+                                                      "items": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                          "start": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                          },
+                                                          "name": {
+                                                            "type": "string",
+                                                            "minLength": 1
+                                                          },
+                                                          "urn": {
+                                                            "type": "string"
+                                                          }
+                                                        },
+                                                        "required": [
+                                                          "start",
+                                                          "name",
+                                                          "urn"
+                                                        ],
+                                                        "additionalProperties": false
+                                                      },
+                                                      "minItems": 1
                                                     },
                                                     {
                                                       "type": "null"
@@ -24462,6 +24768,40 @@
                                           }
                                         ]
                                       },
+                                      "mentions": {
+                                        "anyOf": [
+                                          {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "start": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "name": {
+                                                  "type": "string",
+                                                  "minLength": 1
+                                                },
+                                                "urn": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "start",
+                                                "name",
+                                                "urn"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            "minItems": 1
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
                                       "reshareOf": {
                                         "anyOf": [
                                           {
@@ -25703,6 +26043,40 @@
                                               }
                                             ]
                                           },
+                                          "mentions": {
+                                            "anyOf": [
+                                              {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "start": {
+                                                      "type": "integer",
+                                                      "minimum": 0,
+                                                      "maximum": 9007199254740991
+                                                    },
+                                                    "name": {
+                                                      "type": "string",
+                                                      "minLength": 1
+                                                    },
+                                                    "urn": {
+                                                      "type": "string"
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "start",
+                                                    "name",
+                                                    "urn"
+                                                  ],
+                                                  "additionalProperties": false
+                                                },
+                                                "minItems": 1
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
                                           "reshareOf": {
                                             "anyOf": [
                                               {
@@ -26814,6 +27188,40 @@
                                               "title"
                                             ],
                                             "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "mentions": {
+                                        "anyOf": [
+                                          {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "start": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "name": {
+                                                  "type": "string",
+                                                  "minLength": 1
+                                                },
+                                                "urn": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "start",
+                                                "name",
+                                                "urn"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            "minItems": 1
                                           },
                                           {
                                             "type": "null"
@@ -28180,6 +28588,40 @@
                                               }
                                             ]
                                           },
+                                          "mentions": {
+                                            "anyOf": [
+                                              {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "start": {
+                                                      "type": "integer",
+                                                      "minimum": 0,
+                                                      "maximum": 9007199254740991
+                                                    },
+                                                    "name": {
+                                                      "type": "string",
+                                                      "minLength": 1
+                                                    },
+                                                    "urn": {
+                                                      "type": "string"
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "start",
+                                                    "name",
+                                                    "urn"
+                                                  ],
+                                                  "additionalProperties": false
+                                                },
+                                                "minItems": 1
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
                                           "reshareOf": {
                                             "anyOf": [
                                               {
@@ -29291,6 +29733,40 @@
                                               "title"
                                             ],
                                             "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "mentions": {
+                                        "anyOf": [
+                                          {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "start": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "name": {
+                                                  "type": "string",
+                                                  "minLength": 1
+                                                },
+                                                "urn": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "start",
+                                                "name",
+                                                "urn"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            "minItems": 1
                                           },
                                           {
                                             "type": "null"
@@ -30591,6 +31067,40 @@
                                         }
                                       ]
                                     },
+                                    "mentions": {
+                                      "anyOf": [
+                                        {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "start": {
+                                                "type": "integer",
+                                                "minimum": 0,
+                                                "maximum": 9007199254740991
+                                              },
+                                              "name": {
+                                                "type": "string",
+                                                "minLength": 1
+                                              },
+                                              "urn": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "start",
+                                              "name",
+                                              "urn"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          "minItems": 1
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
                                     "reshareOf": {
                                       "anyOf": [
                                         {
@@ -31771,6 +32281,40 @@
                                       }
                                     ]
                                   },
+                                  "mentions": {
+                                    "anyOf": [
+                                      {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "start": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "name": {
+                                              "type": "string",
+                                              "minLength": 1
+                                            },
+                                            "urn": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "start",
+                                            "name",
+                                            "urn"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        "minItems": 1
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
                                   "reshareOf": {
                                     "anyOf": [
                                       {
@@ -32921,6 +33465,40 @@
                                     }
                                   ]
                                 },
+                                "mentions": {
+                                  "anyOf": [
+                                    {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "start": {
+                                            "type": "integer",
+                                            "minimum": 0,
+                                            "maximum": 9007199254740991
+                                          },
+                                          "name": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          },
+                                          "urn": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "start",
+                                          "name",
+                                          "urn"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      "minItems": 1
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
                                 "reshareOf": {
                                   "anyOf": [
                                     {
@@ -34017,6 +34595,40 @@
                                   }
                                 ]
                               },
+                              "mentions": {
+                                "anyOf": [
+                                  {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "start": {
+                                          "type": "integer",
+                                          "minimum": 0,
+                                          "maximum": 9007199254740991
+                                        },
+                                        "name": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        },
+                                        "urn": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "start",
+                                        "name",
+                                        "urn"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "minItems": 1
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
                               "reshareOf": {
                                 "anyOf": [
                                   {
@@ -35019,6 +35631,40 @@
                                         "title"
                                       ],
                                       "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "mentions": {
+                                  "anyOf": [
+                                    {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "start": {
+                                            "type": "integer",
+                                            "minimum": 0,
+                                            "maximum": 9007199254740991
+                                          },
+                                          "name": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          },
+                                          "urn": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "start",
+                                          "name",
+                                          "urn"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      "minItems": 1
                                     },
                                     {
                                       "type": "null"

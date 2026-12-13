@@ -7,6 +7,7 @@ import {
   decodeAutomationPatch,
   decodeAutomationWrite,
   insightsCsv,
+  type LinkedInMention,
   type LinkedInPoll,
   linkedInContentIssue,
   linkedInPollDurations,
@@ -1251,7 +1252,19 @@ function pinterestOptions(command: {
     ? undefined
     : { boardId, boardSectionId, destinationLink };
 }
+const mentionArgument = /^(0|[1-9][0-9]*):(urn:li:[^=]+)=(.+)$/u;
+function parseLinkedInMention(value: string): LinkedInMention {
+  const match = mentionArgument.exec(value);
+  if (!match) {
+    throw usageError(
+      "Use --linkedin-mention '0:urn:li:person:ABC=Jane' with a UTF-16 start offset"
+    );
+  }
+  return { start: Number(match[1]), urn: match[2], name: match[3] };
+}
 function linkedinOptions({
+  linkedinMention = [],
+  clearLinkedinMentions,
   linkedinReshare: reshareOf,
   clearLinkedinReshare,
   linkedinResharing: mode,
@@ -1264,6 +1277,8 @@ function linkedinOptions({
   linkedinPollDuration: duration,
   clearLinkedinPoll,
 }: {
+  linkedinMention?: string[];
+  clearLinkedinMentions?: boolean;
   linkedinReshare?: string;
   clearLinkedinReshare?: boolean;
   linkedinResharing?: "allow" | "disable";
@@ -1278,6 +1293,12 @@ function linkedinOptions({
 }) {
   const hasCard =
     uri !== undefined || title !== undefined || description !== undefined;
+  const mentions = linkedinMention.length
+    ? linkedinMention.map(parseLinkedInMention)
+    : undefined;
+  if (clearLinkedinMentions && mentions) {
+    throw usageError("Choose LinkedIn mentions or remove them");
+  }
   if (clearLinkedinReshare && reshareOf !== undefined) {
     throw usageError("Choose a LinkedIn reshare or remove it");
   }
@@ -1296,6 +1317,7 @@ function linkedinOptions({
     ? { question: question ?? "", options, duration }
     : undefined;
   if (
+    !(mentions || clearLinkedinMentions) &&
     reshareOf === undefined &&
     !clearLinkedinReshare &&
     !(hasCard || clear || hasPoll || clearLinkedinPoll) &&
@@ -1306,12 +1328,17 @@ function linkedinOptions({
   const card = hasCard
     ? { uri: uri ?? "", title: title ?? "", description }
     : undefined;
-  const issue = linkedInContentIssue({ card, poll, reshareOf });
+  const issue = linkedInContentIssue({ card, poll, reshareOf, mentions });
   if (issue) {
     throw usageError(issue.message);
   }
   return {
     ...(mode === undefined ? {} : { disableResharing: mode === "disable" }),
+    ...(clearLinkedinMentions
+      ? { mentions: null }
+      : mentions
+        ? { mentions }
+        : {}),
     ...(clearLinkedinReshare
       ? { reshareOf: null }
       : reshareOf
@@ -1328,6 +1355,13 @@ const withPublishingOptions = (command: Command) =>
       "--snapchat-locale <locale>",
       "Spotlight language and region, such as fr_CA"
     )
+    .option(
+      "--linkedin-mention <offset:urn=name>",
+      "Mention a person or organization at a UTF-16 offset. Repeat in caption order",
+      collect,
+      []
+    )
+    .option("--clear-linkedin-mentions", "Remove all LinkedIn mentions")
     .option(
       "--linkedin-card <url>",
       "Attach a LinkedIn article, with one optional image as thumbnail"

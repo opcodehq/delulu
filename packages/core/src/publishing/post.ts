@@ -14,10 +14,13 @@ import {
 import type { LinkCard } from "./link-card";
 import {
   type LinkedInAudience,
+  type LinkedInMention,
   type LinkedInPoll,
   linkedInAudiences,
   linkedInCardIssue,
   linkedInContentIssue,
+  linkedInMentionIssue,
+  linkedInMentionUrn,
   linkedInPollDurations,
   linkedInPollIssue,
   linkedInPostUrn,
@@ -36,6 +39,17 @@ import { youtubeCategoryIdPattern, youtubeRegionPattern } from "./youtube";
 export type { GoogleBusinessSettings } from "./google-business";
 export type { TwitterSettings } from "./twitter";
 
+export const linkedInMentionsSchema = z
+  .array(
+    z.strictObject({
+      start: z.number().int().nonnegative(),
+      name: z.string().min(1),
+      urn: z.string().regex(linkedInMentionUrn),
+    })
+  )
+  .min(1)
+  .readonly()
+  .refine((items) => !linkedInMentionIssue(items));
 export const linkedInPollSchema = z
   .strictObject({
     question: z.string(),
@@ -425,6 +439,7 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
         disableResharing: z.boolean().optional(),
         card: linkedInCardSchema.optional(),
         poll: linkedInPollSchema.optional(),
+        mentions: linkedInMentionsSchema.optional(),
         reshareOf: z.string().regex(linkedInPostUrn).optional(),
       })
       .refine((values) => !linkedInContentIssue(values)),
@@ -513,6 +528,7 @@ export interface LinkedInSettings {
   disableResharing?: boolean;
   card?: LinkCard;
   poll?: LinkedInPoll;
+  mentions?: readonly LinkedInMention[];
   reshareOf?: string;
 }
 

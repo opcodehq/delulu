@@ -433,11 +433,18 @@ function buildLinkedInPostData(
   text: string,
   media: LinkedInMediaAsset[],
   contentType: PostContentType,
-  { visibility, disableResharing, card, poll, reshareOf }: LinkedInSettings
+  {
+    visibility,
+    disableResharing,
+    card,
+    poll,
+    reshareOf,
+    mentions,
+  }: LinkedInSettings
 ) {
   const basePost = {
     author: authorUrn,
-    commentary: linkedInCommentary(text),
+    commentary: linkedInCommentary(text, mentions),
     visibility,
     distribution: {
       feedDistribution: "MAIN_FEED",
@@ -665,11 +672,12 @@ const publishContent = (
         "Expected one post with resolved attachment URLs"
       );
     }
-    const { card, poll, reshareOf } =
+    const { card, poll, reshareOf, mentions } =
       settings?.type === "LINKEDIN" ? settings.settings : {};
     const issue = linkedInContentIssue(
-      { card, poll, reshareOf },
-      firstContent.media
+      { card, poll, reshareOf, mentions },
+      firstContent.media,
+      firstContent.text
     );
     if (issue) {
       return yield* invalidMedia(PROVIDER, issue.message);
@@ -811,7 +819,7 @@ const publishContent = (
       firstContent.text,
       mediaAssets,
       profile,
-      { visibility, disableResharing, card, poll, reshareOf }
+      { visibility, disableResharing, card, poll, reshareOf, mentions }
     );
 
     return {
@@ -826,6 +834,7 @@ const publishContent = (
         ...(card ? { card } : {}),
         ...(poll ? { poll } : {}),
         ...(reshareOf ? { reshareOf } : {}),
+        ...(mentions ? { mentions } : {}),
         remoteId: postResponse.id,
       })),
       postId: content.postId,
