@@ -162,12 +162,12 @@ test("media uploads declare their exact size and forward the single-write capabi
     "content-type": "image/png",
     "if-none-match": "*",
   });
-  expect(writes[1]!.size).toBe(png.byteLength);
-  expect(writes[2]!.payload).toEqual([{ mediaId: "media_123456789012" }]);
   await expect(
     page.locator('img[alt="Preview"][src^="data:image/png"]')
   ).toHaveCount(1);
   expect(await peakControls.evaluate((read) => read())).toBe(1);
+  expect(writes[1]!.size).toBe(png.byteLength);
+  expect(writes[2]!.payload).toEqual([{ mediaId: "media_123456789012" }]);
   await expect(
     page.getByRole("button", { name: "Remove media", exact: true })
   ).toBeVisible();
