@@ -349,11 +349,27 @@ it.each([
     loginCustomerId: "11",
   });
   const { grantId } = completed.receipt as { grantId: string };
+  const creative = {
+    name: "Core searches",
+    cpcBidMicros: "1500000",
+    keywords: [
+      { text: "summer travel", matchType: "EXACT" },
+      { text: "summer trips", matchType: "PHRASE" },
+    ],
+    finalUrl: "https://example.com/trips",
+    headlines: ["Plan Your Trip", "Summer Trips", "Explore Outdoors"],
+    descriptions: [
+      "Explore our summer destinations.",
+      "Choose dates for your next trip.",
+    ],
+  };
+  const full = outcome !== "foreign";
   const draft = {
     grantId,
     customerId: "22",
     currency: "USD",
     totalBudgetMicros: "120000000",
+    ...(full ? { adGroup: creative } : {}),
     name: "Summer's promotion",
     locationIds: ["2840"],
     languageIds: ["1000"],
@@ -406,6 +422,21 @@ it.each([
             "customers/22/campaignCriteria/" + campaignId + "~" + id,
         },
       })),
+      ...(full
+        ? [
+            { adGroupResult: { resourceName: "customers/22/adGroups/51" } },
+            ...["1", "2"].map((id) => ({
+              adGroupCriterionResult: {
+                resourceName: "customers/22/adGroupCriteria/51~" + id,
+              },
+            })),
+            {
+              adGroupAdResult: {
+                resourceName: "customers/22/adGroupAds/51~44",
+              },
+            },
+          ]
+        : []),
     ],
   };
   const match = {
@@ -449,6 +480,45 @@ it.each([
     campaign: { id: campaignId },
     campaignCriterion: { ...target, negative: false, status: "ENABLED" },
   }));
+  const child = { campaign: { id: campaignId }, adGroup: { id: "51" } };
+  const groupPage = {
+    results: [
+      {
+        ...child,
+        adGroup: {
+          id: "51",
+          type: "SEARCH_STANDARD",
+          name: creative.name,
+          cpcBidMicros: creative.cpcBidMicros,
+          status: "ENABLED",
+        },
+      },
+    ],
+  };
+  const keywordPage = {
+    results: creative.keywords.map((keyword) => ({
+      ...child,
+      adGroupCriterion: {
+        keyword,
+        status: "ENABLED",
+        type: "KEYWORD",
+        negative: false,
+        effectiveCpcBidMicros: creative.cpcBidMicros,
+      },
+    })),
+  };
+  const ad = {
+    type: "RESPONSIVE_SEARCH_AD",
+    finalUrls: [creative.finalUrl],
+    responsiveSearchAd: {
+      headlines: creative.headlines.map((text) => ({ text })),
+      descriptions: creative.descriptions.map((text) => ({ text })),
+    },
+  };
+  const adPage = {
+    results: [{ ...child, adGroupAd: { status: "ENABLED", ad } }],
+  };
+  const children = full ? [groupPage, keywordPage, adPage] : [];
   const queue = (...pages: unknown[]) => {
     for (const page of pages) {
       send.mockResolvedValueOnce(Response.json(page));
@@ -461,7 +531,7 @@ it.each([
     queue(receipt);
   }
   if (outcome === "accepted") {
-    queue({ results: [match] }, { results: targets });
+    queue({ results: [match] }, { results: targets }, ...children);
   }
   if (outcome === "delayed") {
     queue({ results: [] });
@@ -516,12 +586,87 @@ it.each([
         },
       ],
       [{ results: [match] }, { results: [targets[0], targets[0]] }],
+      [
+        {
+          results: [
+            {
+              ...match,
+              campaign: {
+                ...match.campaign,
+                trackingUrlTemplate: "https://redirect.example.com",
+              },
+            },
+          ],
+        },
+      ],
+      [
+        { results: [match] },
+        {
+          results: targets.map((item) => ({
+            ...item,
+            campaignCriterion: { ...item.campaignCriterion, bidModifier: 2 },
+          })),
+        },
+      ],
       [{ results: [match] }, { results: targets.slice(1) }],
     ]) {
       queue(...verify, ...pages);
       expect(await ok(base + "reconcile", key)).toEqual(result);
     }
-    queue(...verify, { results: [match] }, { results: targets });
+    if (outcome === "lost") {
+      for (const altered of [
+        [{ results: [...groupPage.results, ...groupPage.results] }],
+        [groupPage, { results: keywordPage.results.slice(0, 1) }],
+        [
+          groupPage,
+          keywordPage,
+          { results: [...adPage.results, ...adPage.results] },
+        ],
+        [
+          groupPage,
+          {
+            results: keywordPage.results.map((item) => ({
+              ...item,
+              adGroupCriterion: {
+                ...item.adGroupCriterion,
+                effectiveCpcBidMicros: "9999999",
+              },
+            })),
+          },
+        ],
+        [
+          groupPage,
+          keywordPage,
+          {
+            results: [
+              {
+                ...child,
+                adGroupAd: {
+                  status: "ENABLED",
+                  ad: {
+                    ...ad,
+                    responsiveSearchAd: {
+                      ...ad.responsiveSearchAd,
+                      headlines: [{ text: "Changed" }],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        ],
+        [groupPage, keywordPage, { ...adPage, nextPageToken: "more" }],
+      ]) {
+        queue(
+          ...verify,
+          { results: [match] },
+          { results: targets },
+          ...altered
+        );
+        expect(await ok(base + "reconcile", key)).toEqual(result);
+      }
+    }
+    queue(...verify, { results: [match] }, { results: targets }, ...children);
   }
   const confirmed = await ok(base + "reconcile", key);
   expect(confirmed).toMatchObject({
@@ -539,6 +684,23 @@ it.each([
   expect(
     await ok(base + "history", { ...selection, after: key.revision })
   ).toEqual({ entries: [], nextCursor: null });
+  if (!full) {
+    const before = send.mock.calls.length;
+    expect(
+      (
+        await call(base + "spend/approve", {
+          ...key,
+          campaignId,
+          budgetId: "99",
+          approvalId: crypto.randomUUID(),
+          currency: "USD",
+          totalBudgetMicros: draft.totalBudgetMicros,
+          action: "APPROVE_SPEND",
+        })
+      ).status
+    ).toBe(409);
+    expect(send).toHaveBeenCalledTimes(before);
+  }
   if (outcome === "accepted") {
     const spend = base + "spend/";
     const approvalId = crypto.randomUUID();
@@ -588,7 +750,7 @@ it.each([
     });
     expect((await call(spend + "approve", approve)).status).toBe(422);
     expect(await ok(spend + "review", key)).toMatchObject({ latest: null });
-    queue(...verify, { results: [match] }, { results: targets });
+    queue(...verify, { results: [match] }, { results: targets }, ...children);
     const approved = await ok(spend + "approve", approve);
     expect(approved).toMatchObject({
       ...terms,
@@ -628,6 +790,7 @@ it.each([
     const dispatched = signal();
     const resume = signal();
     let drift = false;
+    let changeDestination = false;
     send.mockImplementation(async (url, init) => {
       if (String(url).endsWith(":mutate")) {
         const payload = JSON.parse(String(init?.body));
@@ -657,6 +820,29 @@ it.each([
       if (query.endsWith(" FROM customer")) {
         return Response.json(
           String(url).includes("/11/") ? profile : { results: [{ customer }] }
+        );
+      }
+      if (query.includes("FROM ad_group WHERE")) {
+        return Response.json(groupPage);
+      }
+      if (query.includes("FROM ad_group_criterion WHERE")) {
+        return Response.json(keywordPage);
+      }
+      if (query.includes("FROM ad_group_ad WHERE")) {
+        return Response.json(
+          changeDestination
+            ? {
+                results: [
+                  {
+                    ...child,
+                    adGroupAd: {
+                      status: "ENABLED",
+                      ad: { ...ad, finalUrls: ["https://other.example.com"] },
+                    },
+                  },
+                ],
+              }
+            : adPage
         );
       }
       if (query.includes("FROM campaign_criterion")) {
@@ -746,6 +932,10 @@ it.each([
     expect((await call(base + "activate", activate)).status).toBe(422);
     expect(mutations).toHaveLength(0);
     drift = false;
+    changeDestination = true;
+    expect((await call(base + "activate", activate)).status).toBe(422);
+    expect(mutations).toHaveLength(0);
+    changeDestination = false;
     const sending = ok(base + "activate", activate);
     try {
       await Promise.race([dispatched.promise, sending]);

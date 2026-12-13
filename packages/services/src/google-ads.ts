@@ -388,7 +388,8 @@ export const sendPausedSearch = Effect.fnUntraced(function* (
     return yield* googleAdsFailure("uncertain");
   }
   const ids = new Set<string>();
-  for (const row of responses.slice(2)) {
+  const end = 2 + draft.locationIds.length + draft.languageIds.length;
+  for (const row of responses.slice(2, end)) {
     const id = resourceId(
       row.campaignCriterionResult?.resourceName,
       base + "/campaignCriteria/" + campaignId + "~"
@@ -397,6 +398,34 @@ export const sendPausedSearch = Effect.fnUntraced(function* (
       return yield* googleAdsFailure("uncertain");
     }
     ids.add(id);
+  }
+  if (draft.adGroup) {
+    const groupId = resourceId(
+      responses[end]?.adGroupResult?.resourceName,
+      base + "/adGroups/"
+    );
+    if (
+      !(
+        groupId &&
+        resourceId(
+          responses.at(-1)?.adGroupAdResult?.resourceName,
+          base + "/adGroupAds/" + groupId + "~"
+        )
+      )
+    ) {
+      return yield* googleAdsFailure("uncertain");
+    }
+    const keywords = new Set<string>();
+    for (const row of responses.slice(end + 1, -1)) {
+      const id = resourceId(
+        row.adGroupCriterionResult?.resourceName,
+        base + "/adGroupCriteria/" + groupId + "~"
+      );
+      if (!id || keywords.has(id)) {
+        return yield* googleAdsFailure("uncertain");
+      }
+      keywords.add(id);
+    }
   }
   return { campaignId, budgetId };
 });

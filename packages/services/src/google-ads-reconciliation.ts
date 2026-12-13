@@ -7,6 +7,7 @@ import {
   resourceId,
   searchGoogleAds,
 } from "./google-ads";
+import { confirmAdGroup, noRedirects } from "./google-ads-ad-group";
 import type { SearchPlan } from "./google-ads-campaign";
 
 const criteria = googlePage(
@@ -15,6 +16,7 @@ const criteria = googlePage(
     campaignCriterion: Schema.Struct({
       type: Schema.Literals(["LOCATION", "LANGUAGE"]),
       negative: Schema.Literal(false),
+      bidModifier: Schema.optional(Schema.Literal(1)),
       status: Schema.Literal("ENABLED"),
       location: Schema.optional(
         Schema.Struct({ geoTargetConstant: Schema.String })
@@ -42,6 +44,7 @@ export const confirmSearchConfiguration = Effect.fnUntraced(function* (
         campaign: Schema.Struct({
           resourceName: Schema.String,
           id: googleAdsId,
+          ...noRedirects,
           name: Schema.Literal(providerName),
           status: Schema.Literal(expectedStatus),
           advertisingChannelType: Schema.Literal("SEARCH"),
@@ -72,7 +75,7 @@ export const confirmSearchConfiguration = Effect.fnUntraced(function* (
       })
     ),
     `SELECT campaign.resource_name, campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type,
- campaign.campaign_budget, campaign.start_date_time, campaign.end_date_time, campaign.bidding_strategy_type,
+ campaign.tracking_url_template, campaign.final_url_suffix, campaign.campaign_budget, campaign.start_date_time, campaign.end_date_time, campaign.bidding_strategy_type,
  campaign.contains_eu_political_advertising, campaign.network_settings.target_google_search,
  campaign.network_settings.target_search_network, campaign.network_settings.target_content_network,
  campaign.network_settings.target_partner_search_network, campaign.geo_target_type_setting.positive_geo_target_type,
@@ -102,7 +105,7 @@ export const confirmSearchConfiguration = Effect.fnUntraced(function* (
     credentials,
     route,
     criteria,
-    `SELECT campaign.id, campaign_criterion.type, campaign_criterion.negative, campaign_criterion.status,
+    `SELECT campaign.id, campaign_criterion.type, campaign_criterion.negative, campaign_criterion.bid_modifier, campaign_criterion.status,
  campaign_criterion.location.geo_target_constant, campaign_criterion.language.language_constant
  FROM campaign_criterion WHERE campaign.id = ${campaignId} AND campaign_criterion.status != 'REMOVED'`
   );
@@ -128,6 +131,9 @@ export const confirmSearchConfiguration = Effect.fnUntraced(function* (
     ) {
       return yield* googleAdsFailure("uncertain");
     }
+  }
+  if (draft.adGroup) {
+    yield* confirmAdGroup(credentials, route, campaignId, draft.adGroup);
   }
   return { campaignId, budgetId };
 });

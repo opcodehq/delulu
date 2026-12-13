@@ -122,8 +122,79 @@ const targets = Schema.Array(positiveInt64).check(
   Schema.makeFilter((ids) => new Set(ids).size === ids.length)
 );
 const currencyCode = Schema.String.check(Schema.isPattern(/^[A-Z]{3}$/));
+const control = /[\p{Cc}\p{Cf}]/u;
+const whitespace = /\s+/u;
+const unsafeUrl = /[\s\\]/u;
+const copy = (limit: number) =>
+  Schema.NonEmptyString.check(
+    Schema.isMaxLength(limit),
+    Schema.makeFilter((value) => value.trim() === value && !control.test(value))
+  );
+const assets = (min: number, max: number, length: number) =>
+  Schema.Array(copy(length)).check(
+    Schema.isMinLength(min),
+    Schema.isMaxLength(max),
+    Schema.makeFilter(
+      (values) =>
+        new Set(values.map((value) => value.toLowerCase())).size ===
+        values.length
+    )
+  );
+const keyword = Schema.Struct({
+  text: copy(80).check(
+    Schema.makeFilter((value) => value.split(whitespace).length <= 10)
+  ),
+  matchType: Schema.Literals(["EXACT", "PHRASE", "BROAD"]),
+});
+export const GoogleSearchAdGroup = Schema.Struct({
+  name: copy(255),
+  cpcBidMicros: positiveInt64,
+  keywords: Schema.Array(keyword).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(100),
+    Schema.makeFilter(
+      (values) =>
+        new Set(
+          values.map((item) => item.matchType + ":" + item.text.toLowerCase())
+        ).size === values.length
+    )
+  ),
+  finalUrl: copy(2048).check(
+    Schema.makeFilter((value) => {
+      if (
+        unsafeUrl.test(value) ||
+        !value.startsWith("https://") ||
+        !URL.canParse(value)
+      ) {
+        return false;
+      }
+      const url = new URL(value);
+      return !(url.username || url.password) && url.hostname.includes(".");
+    })
+  ),
+  headlines: assets(3, 15, 30),
+  descriptions: assets(2, 4, 90),
+});
+export function normalizeGoogleAdGroup(group: typeof GoogleSearchAdGroup.Type) {
+  const keywords = group.keywords
+    .map(({ text, matchType }) => ({ text, matchType }))
+    .sort((a, b) => {
+      const left = a.matchType + ":" + a.text;
+      const right = b.matchType + ":" + b.text;
+      return left < right ? -1 : left > right ? 1 : 0;
+    });
+  return {
+    name: group.name,
+    cpcBidMicros: group.cpcBidMicros,
+    keywords,
+    finalUrl: group.finalUrl,
+    headlines: group.headlines,
+    descriptions: group.descriptions,
+  };
+}
 export const GoogleSearchDraft = Schema.Struct({
   ...selection,
+  adGroup: Schema.optional(GoogleSearchAdGroup),
   name: Schema.NonEmptyString.check(
     Schema.isMaxLength(128),
     Schema.makeFilter((value) => value.trim() === value)
@@ -142,7 +213,12 @@ export const GoogleSearchDraft = Schema.Struct({
   Schema.makeFilter((draft) => {
     const days =
       (Date.parse(draft.end) - Date.parse(draft.start)) / 86_400_000 + 1;
-    return days >= 3 && days <= 90;
+    return (
+      days >= 3 &&
+      days <= 90 &&
+      (!draft.adGroup ||
+        BigInt(draft.adGroup.cpcBidMicros) <= BigInt(draft.totalBudgetMicros))
+    );
   })
 );
 const revision = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));

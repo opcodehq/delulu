@@ -7,6 +7,7 @@ import {
 } from "@delulu/client";
 import { Button } from "@delulu/design-system/components/ui/button";
 import { useState } from "react";
+import { GoogleAdSummary } from "./google-ad-fields";
 import { formatBudget } from "./google-budget";
 import type { SavedAccount } from "./linked-accounts";
 
@@ -209,61 +210,64 @@ export function GoogleSearchControls({
               ? "Contains EU political advertising"
               : "Does not contain EU political advertising"}
           </p>
-          {approval?.status === "approved" ? (
-            <>
-              <p>
-                Approved until {new Date(approval.expiresAt).toLocaleString()}.
-                Activation allows this campaign to spend the approved total.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  className="min-h-11"
-                  disabled={disabled}
-                  onClick={() =>
-                    change(() =>
-                      runEffect(
-                        client.activateGoogleSearch({
-                          params,
-                          payload: {
-                            ...terms,
-                            currency: approval.currency,
-                            totalBudgetMicros: approval.totalBudgetMicros,
-                            approvalId: approval.approvalId,
-                            action: "ACTIVATE",
-                          },
-                        })
+          <GoogleAdSummary draft={review.draft} />
+          {review.draft.adGroup ? (
+            approval?.status === "approved" ? (
+              <>
+                <p>
+                  Approved until {new Date(approval.expiresAt).toLocaleString()}
+                  . Activation allows this campaign to spend the approved total.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    className="min-h-11"
+                    disabled={disabled}
+                    onClick={() =>
+                      change(() =>
+                        runEffect(
+                          client.activateGoogleSearch({
+                            params,
+                            payload: {
+                              ...terms,
+                              currency: approval.currency,
+                              totalBudgetMicros: approval.totalBudgetMicros,
+                              approvalId: approval.approvalId,
+                              action: "ACTIVATE",
+                            },
+                          })
+                        )
                       )
-                    )
-                  }
-                >
-                  Activate campaign
-                </Button>
+                    }
+                  >
+                    Activate campaign
+                  </Button>
+                  <Button
+                    className="min-h-11"
+                    disabled={disabled}
+                    onClick={() => decide("revoke")}
+                    variant="outline"
+                  >
+                    Revoke approval
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <>
+                {approval && <p>Previous approval {approval.status}.</p>}
+                <p>
+                  Approval lasts 15 minutes. The campaign stays paused until you
+                  activate it.
+                </p>
                 <Button
                   className="min-h-11"
                   disabled={disabled}
-                  onClick={() => decide("revoke")}
-                  variant="outline"
+                  onClick={() => decide("approve")}
                 >
-                  Revoke approval
+                  Approve total spend
                 </Button>
-              </div>
-            </>
-          ) : (
-            <>
-              {approval && <p>Previous approval {approval.status}.</p>}
-              <p>
-                Approval lasts 15 minutes. The campaign stays paused until you
-                activate it.
-              </p>
-              <Button
-                className="min-h-11"
-                disabled={disabled}
-                onClick={() => decide("approve")}
-              >
-                Approve total spend
-              </Button>
-            </>
-          )}
+              </>
+            )
+          ) : null}
         </div>
       )}
     </div>

@@ -107,6 +107,7 @@ export const checkTerms = Effect.fnUntraced(function* (
   const saved = yield* paused(input, request, lock);
   const { draft } = saved.plan.preview;
   if (
+    !draft.adGroup ||
     saved.campaignId !== request.campaignId ||
     saved.budgetId !== request.budgetId ||
     draft.currency !== request.currency ||

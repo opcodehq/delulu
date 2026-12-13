@@ -362,6 +362,19 @@ test("bounds a large client list and handles empty results without changing mana
   expect(reads).toBe(2);
 });
 
+const adGroup = {
+  name: "Weekend breaks",
+  cpcBidMicros: "1250001",
+  finalUrl: "https://example.com/trips",
+  keywords: [
+    { text: "short trips", matchType: "EXACT" },
+    { text: "weekend trips", matchType: "EXACT" },
+    { text: "summer trips", matchType: "PHRASE" },
+  ],
+  headlines: ["Weekend Trips", "Explore Outdoors", "Stay by the Lake"],
+  descriptions: ["Spend a weekend outdoors.", "Pick your next destination."],
+};
+
 test("checks exact Search terms and manager identity, then recovers a lost response after reload", async ({
   page,
 }) => {
@@ -379,6 +392,7 @@ test("checks exact Search terms and manager identity, then recovers a lost respo
   await page.route(api + "campaigns/search/preview", async (request) => {
     const draft = request.request().postDataJSON();
     expect(draft).toEqual({
+      adGroup,
       customerId: "22",
       grantId,
       currency: "USD",
@@ -425,12 +439,30 @@ test("checks exact Search terms and manager identity, then recovers a lost respo
   await expect(page.getByRole("alert")).toContainText("six decimal places");
   expect(requests).toBe(0);
   await budget.fill("9007199254.740993");
+  await page.getByLabel("Include a responsive Search ad").check();
+  await page.getByLabel("Ad group name").fill(adGroup.name);
+  await page.getByLabel("Maximum cost per click").fill("1.250001");
+  await page.getByLabel("Landing page").fill(adGroup.finalUrl);
+  await page
+    .getByLabel("Exact match keywords")
+    .fill("weekend trips\nshort trips");
+  await page.getByLabel("Phrase match keywords").fill("summer trips");
+  await page.getByLabel("Headlines (").fill(adGroup.headlines.join("\n"));
+  await page.getByLabel("Descriptions (").fill("One line");
+  await validate.click();
+  await expect(page.getByRole("alert")).toContainText("distinct keywords");
+  expect(requests).toBe(0);
+  await page.getByLabel("Descriptions (").fill(adGroup.descriptions.join("\n"));
   await validate.click();
   await expect(page.getByRole("alert")).toContainText("Couldn’t verify");
   await validate.click();
   await expect(page.getByText("Validated paused draft")).toBeVisible();
   await expect(
     page.getByText("Customer 22 · USD 9007199254.740993 total")
+  ).toBeVisible();
+  await expect(page.getByText("USD 1.250001 max CPC")).toBeVisible();
+  await expect(
+    page.getByText("EXACT · short trips · weekend trips")
   ).toBeVisible();
   await budget.fill("20");
   await expect(page.getByText("Validated paused draft")).toHaveCount(0);
@@ -509,6 +541,7 @@ test("separates approval from activation, recovers an uncertain activation and p
     ...selection,
     currency: "USD",
     name: "Campaign",
+    adGroup,
     totalBudgetMicros: "120000001",
     start: "2096-04-01",
     end: "2096-04-07",
@@ -640,6 +673,8 @@ test("separates approval from activation, recovers an uncertain activation and p
   mismatch = false;
   await button("Review spend").click();
   await expect(page.getByText("USD 120.000001 total")).toBeVisible();
+  await expect(page.getByText(adGroup.finalUrl)).toBeVisible();
+  await expect(page.getByText("PHRASE · summer trips")).toBeVisible();
   await expect(button("Activate campaign")).toHaveCount(0);
   await button("Approve total spend").click();
   await button("Revoke approval").click();

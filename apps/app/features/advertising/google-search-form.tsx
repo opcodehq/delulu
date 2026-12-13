@@ -9,14 +9,17 @@ import { Button } from "@delulu/design-system/components/ui/button";
 import { Input } from "@delulu/design-system/components/ui/input";
 import { Label } from "@delulu/design-system/components/ui/label";
 import { type FormEvent, useState } from "react";
-import { formatBudget } from "./google-budget";
+import {
+  GoogleAdFields,
+  GoogleAdSummary,
+  readAdGroup,
+} from "./google-ad-fields";
+import { formatBudget, parseBudget } from "./google-budget";
 import { campaignMessage, GoogleSearchHistory } from "./google-search-history";
 import type { SavedAccount } from "./linked-accounts";
 
 const marker = /^DL-[a-f0-9]{32}-/;
-const decimal = /^[0-9]{1,13}(?:\.[0-9]{1,6})?$/;
 const id = /^[1-9][0-9]{0,18}$/;
-const leadingZeros = /^0+/;
 function targets(text: string) {
   const values = text
     .split(",")
@@ -43,6 +46,7 @@ function matches(
     preview.loginCustomerId === account.loginCustomerId &&
     preview.testAccount === account.testAccount &&
     preview.timeZone === account.timeZone &&
+    !!preview.draft.adGroup === !!draft.adGroup &&
     Object.entries(draft).every(
       ([key, value]) =>
         JSON.stringify(preview.draft[key as keyof SearchDraft]) ===
@@ -109,16 +113,8 @@ export function GoogleSearchForm({
     setPreview(undefined);
     const data = new FormData(event.currentTarget);
     const read = (key: string) => String(data.get(key) ?? "").trim();
-    const amount = read("budget");
-    const [whole, fraction = ""] = amount.split(".");
-    const totalBudgetMicros = (whole + fraction.padEnd(6, "0")).replace(
-      leadingZeros,
-      ""
-    );
-    if (
-      !(decimal.test(amount) && totalBudgetMicros) ||
-      BigInt(totalBudgetMicros) > 9223372036854775807n
-    ) {
+    const totalBudgetMicros = parseBudget(read("budget"));
+    if (!totalBudgetMicros) {
       setError("Enter a positive total with up to six decimal places.");
       return;
     }
@@ -133,7 +129,19 @@ export function GoogleSearchForm({
       setError("Choose whether this contains EU political advertising.");
       return;
     }
+    const includeAd = data.has("includeAd");
+    const adGroup = includeAd ? readAdGroup(read) : undefined;
+    if (
+      includeAd &&
+      (!adGroup || BigInt(adGroup.cpcBidMicros) > BigInt(totalBudgetMicros))
+    ) {
+      setError(
+        "Check the HTTPS address, distinct keywords and copy, and enter a positive bid within the total budget."
+      );
+      return;
+    }
     const payload: SearchDraft = {
+      ...(adGroup ? { adGroup } : {}),
       customerId: account.id,
       grantId: account.grantId,
       currency: account.currency,
@@ -229,6 +237,7 @@ export function GoogleSearchForm({
               ))}
             </div>
           </fieldset>
+          <GoogleAdFields currency={account.currency} />
           <Button className="min-h-11" type="submit">
             {busy ? "Please wait…" : "Validate draft"}
           </Button>
@@ -258,6 +267,7 @@ export function GoogleSearchForm({
                 ? "Contains EU political advertising"
                 : "Does not contain EU political advertising"}
             </span>
+            <GoogleAdSummary draft={preview.draft} />
           </output>
         )}
       </form>

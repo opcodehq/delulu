@@ -129,3 +129,114 @@ it("refuses currency drift, stale dates and unknown time zones", async () => {
     ).reason
   ).toBe("invalid");
 });
+
+const adGroup = {
+  name: "Summer trips",
+  cpcBidMicros: "1200001",
+  keywords: [
+    { text: "lake trips", matchType: "PHRASE" },
+    { text: "quick getaways", matchType: "EXACT" },
+  ],
+  finalUrl: "https://example.com/trips",
+  headlines: ["Book a Trip", "Weekend Tours", "Discover the Lake"],
+  descriptions: ["Plan your next trip.", "Explore new destinations."],
+};
+it.each([
+  { name: " " },
+  { cpcBidMicros: "0" },
+  { cpcBidMicros: "9007199254740994" },
+  { cpcBidMicros: "1.25" },
+  { keywords: [] },
+  { keywords: [{ text: "test", matchType: "DYNAMIC" }] },
+  {
+    keywords: [
+      {
+        text: "one two three four five six seven eight nine ten eleven",
+        matchType: "BROAD",
+      },
+    ],
+  },
+  {
+    keywords: [
+      adGroup.keywords[0],
+      { text: "LAKE TRIPS", matchType: "PHRASE" },
+    ],
+  },
+  { headlines: ["Only one"] },
+  { headlines: ["One", "Two", "one"] },
+  { headlines: ["First", "Second", "x".repeat(31)] },
+  { descriptions: ["One"] },
+  { descriptions: ["First", "x".repeat(91)] },
+  { finalUrl: "javascript:alert(1)" },
+  { finalUrl: "https://user:pw@example.com" },
+  { finalUrl: "http://example.com" },
+  { status: "ENABLED" },
+  { trackingUrlTemplate: "https://other.example.com" },
+])("rejects invalid Search ad input %j", async (patch) => {
+  const error = await run(
+    Effect.flip(
+      parseSearchDraft({ ...draft, adGroup: { ...adGroup, ...patch } })
+    )
+  );
+  expect(error.reason).toBe("invalid");
+});
+it("binds every keyword, bid and responsive ad to the paused campaign revision", async () => {
+  const planFor = async (group: typeof adGroup) =>
+    run(
+      searchCampaignPlan(
+        await run(parseSearchDraft({ ...draft, adGroup: group })),
+        account,
+        "grant-A"
+      )
+    );
+  const original = await planFor(adGroup);
+  const parent = "customers/22/adGroups/-3";
+  expect(original.operations.slice(-4)).toEqual([
+    {
+      adGroupOperation: {
+        create: {
+          resourceName: parent,
+          campaign: "customers/22/campaigns/-2",
+          name: adGroup.name,
+          status: "ENABLED",
+          type: "SEARCH_STANDARD",
+          cpcBidMicros: "1200001",
+        },
+      },
+    },
+    ...[...adGroup.keywords].reverse().map((keyword) => ({
+      adGroupCriterionOperation: {
+        create: { adGroup: parent, status: "ENABLED", keyword },
+      },
+    })),
+    {
+      adGroupAdOperation: {
+        create: {
+          adGroup: parent,
+          status: "ENABLED",
+          ad: {
+            finalUrls: [adGroup.finalUrl],
+            responsiveSearchAd: {
+              headlines: adGroup.headlines.map((text) => ({ text })),
+              descriptions: adGroup.descriptions.map((text) => ({ text })),
+            },
+          },
+        },
+      },
+    },
+  ]);
+  expect(
+    await planFor({ ...adGroup, keywords: [...adGroup.keywords].reverse() })
+  ).toEqual(original);
+  for (const patch of [
+    { cpcBidMicros: "1200002" },
+    { finalUrl: "https://example.com/other" },
+    { keywords: [{ text: "other", matchType: "BROAD" }] },
+    { headlines: ["A", "B", "C"] },
+    { descriptions: ["Now", "Later"] },
+  ]) {
+    const changed = await planFor({ ...adGroup, ...patch });
+    expect(changed.prefix).not.toBe(original.prefix);
+    expect(changed.preview.revision).not.toBe(original.preview.revision);
+  }
+});

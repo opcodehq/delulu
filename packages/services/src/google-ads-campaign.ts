@@ -1,4 +1,7 @@
-import { GoogleSearchDraft } from "@delulu/contracts/google-advertising";
+import {
+  GoogleSearchDraft,
+  normalizeGoogleAdGroup,
+} from "@delulu/contracts/google-advertising";
 import { Clock, Effect, Schema } from "effect";
 import { digest } from "./advertising-session";
 import { googleAdsFailure } from "./google-ads";
@@ -11,8 +14,10 @@ export const parseSearchDraft = Effect.fnUntraced(function* (input: unknown) {
   if (emptyOrControl.test(draft.name)) {
     return yield* googleAdsFailure("invalid");
   }
+  const group = draft.adGroup;
   return {
     ...draft,
+    ...(group ? { adGroup: normalizeGoogleAdGroup(group) } : {}),
     locationIds: [...draft.locationIds].sort(),
     languageIds: [...draft.languageIds].sort(),
   };
@@ -26,7 +31,7 @@ interface Account {
 }
 
 // Temporary resource names let Google validate the budget, campaign and all
-// criteria as one transaction. No ads or ad groups are included in this draft.
+// criteria, keywords and responsive ad as one transaction.
 export const searchCampaignPlan = Effect.fnUntraced(function* (
   draft: typeof GoogleSearchDraft.Type,
   account: Account,
@@ -59,6 +64,7 @@ export const buildSearchPlan = Effect.fnUntraced(function* (
 ) {
   // A deterministic prefix supports a read-only lookup after a lost reply.
   // Use ordered primitives so jsonb key ordering cannot change the identity.
+  const group = draft.adGroup;
   const marker = yield* digest(
     JSON.stringify([
       binding,
@@ -70,6 +76,16 @@ export const buildSearchPlan = Effect.fnUntraced(function* (
       draft.locationIds,
       draft.languageIds,
       draft.politicalAdvertising,
+      ...(group
+        ? [
+            group.name,
+            group.cpcBidMicros,
+            group.keywords.map((item) => [item.text, item.matchType]),
+            group.finalUrl,
+            group.headlines,
+            group.descriptions,
+          ]
+        : []),
     ])
   );
   const prefix = "DL-" + marker.slice(0, 32) + "-";
@@ -77,6 +93,7 @@ export const buildSearchPlan = Effect.fnUntraced(function* (
   const base = "customers/" + draft.customerId;
   const campaign = base + "/campaigns/-2";
   const budget = base + "/campaignBudgets/-1";
+  const adGroup = base + "/adGroups/-3";
   const operations = [
     {
       campaignBudgetOperation: {
@@ -127,6 +144,46 @@ export const buildSearchPlan = Effect.fnUntraced(function* (
         },
       },
     })),
+    ...(group
+      ? [
+          {
+            adGroupOperation: {
+              create: {
+                resourceName: adGroup,
+                campaign,
+                name: group.name,
+                type: "SEARCH_STANDARD",
+                status: "ENABLED",
+                cpcBidMicros: group.cpcBidMicros,
+              },
+            },
+          },
+          ...group.keywords.map(({ text, matchType }) => ({
+            adGroupCriterionOperation: {
+              create: {
+                adGroup,
+                status: "ENABLED",
+                keyword: { text, matchType },
+              },
+            },
+          })),
+          {
+            adGroupAdOperation: {
+              create: {
+                adGroup,
+                status: "ENABLED",
+                ad: {
+                  finalUrls: [group.finalUrl],
+                  responsiveSearchAd: {
+                    headlines: group.headlines.map((text) => ({ text })),
+                    descriptions: group.descriptions.map((text) => ({ text })),
+                  },
+                },
+              },
+            },
+          },
+        ]
+      : []),
   ];
   const revision = yield* digest(
     JSON.stringify([

@@ -8,10 +8,12 @@ import {
   type GoogleAdsStatus,
   type GoogleCampaignState,
   GoogleConsentApi,
+  GoogleSearchAdGroup,
   type GoogleSearchDraft,
   type GoogleSearchHistory,
   type GoogleSearchPreview,
   type GoogleSpendReview,
+  normalizeGoogleAdGroup,
 } from "@delulu/contracts/google-advertising";
 import { Effect, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
@@ -185,4 +187,10 @@ export function googleAdsConsent(
     },
     cancel,
   };
+}
+
+export function prepareGoogleAdGroup(value: unknown) {
+  return Schema.is(GoogleSearchAdGroup)(value)
+    ? normalizeGoogleAdGroup(value)
+    : undefined;
 }
