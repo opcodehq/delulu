@@ -520,7 +520,7 @@ describe("LinkedIn current API contract", () => {
               {
                 order: 0,
                 name: "Post",
-                text: "Hello from the Page",
+                text: "Hello from the Page\n#Launch! https://example.test/#section",
                 tags: [],
                 media: [],
               },
@@ -533,6 +533,8 @@ describe("LinkedIn current API contract", () => {
     expect(post.mock.calls[0]?.[0]).toBe("https://api.linkedin.com/rest/posts");
     expect(post.mock.calls[0]?.[1]).toMatchObject({
       author: "urn:li:organization:123",
+      commentary:
+        "Hello from the Page\n{hashtag|\\#|Launch}! https://example.test/\\#section",
     });
   });
 
@@ -741,7 +743,7 @@ describe("LinkedIn current API contract", () => {
             {
               order: 0,
               name: "Image",
-              text: "Image post",
+              text: "Image post #Café_2026, #東京",
               tags: [],
               media: Array.from({ length: count }, (_, i) => ({
                 mediaType: "IMAGE" as const,
@@ -770,6 +772,7 @@ describe("LinkedIn current API contract", () => {
       visibility: "CONNECTIONS",
       isReshareDisabledByAuthor: true,
       author: "urn:li:person:member_1",
+      commentary: "Image post {hashtag|\\#|Café\\_2026}, {hashtag|\\#|東京}",
     });
     expect(payload).toHaveProperty(
       "content",

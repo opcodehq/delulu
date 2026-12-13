@@ -715,3 +715,9 @@ Local evidence under `.context/page-sdk-*` includes 42 JavaScript SDK tests, 18 
 The public SDKs expose `getDeliveryTarget` and `get_delivery_target` to read a selected target without analytics access. Both verify the workspace, post, revision and target. JavaScript and TypeScript consumers can now import `deliveryReport` directly. Both SDKs keep the receipt and omit metrics when multiple ranked entries match.
 
 External JavaScript and Python consumers used a viewer key with only `posts:read` after a simulated publish. They read the published target, got HTTP 403 on the insights request and made zero provider calls before a separate reporting key obtained the match. Local evidence under `.context/target-sdk-*` includes 45 JavaScript and 20 Python SDK tests, 204 API unit tests, 119 database integration tests with the installed Python wheel, the installed JavaScript flow and links across 45 pages. No provider access or package release was needed.
+
+### LinkedIn hashtags · 2026-12-14
+
+The shared publisher formats standalone Unicode hashtags in commentary for members and Pages. URLs with fragments, numeric issue references and raw mention syntax remain literal. The [acceptance matrix](launch-provider-acceptance.md) describes the separate opt-in `linkedin-text` check. Rendering and click behavior still need live verification.
+
+Four fixture assertions reproduced the escaped hashtags. Local evidence under `.context/linkedin-tags-*` covers 515 provider tests, six worker manifest tests, 110 disposable database tests including video restart and acceptance recovery, two package type checks and links across 45 pages. The production-account test stayed disabled.

@@ -26,6 +26,7 @@ import type {
   PublishContext,
 } from "../../types";
 import { linkedInUpload } from "./checkpoint";
+import { linkedInCommentary } from "./commentary";
 import {
   linkedinHeaders,
   MAX_DOCUMENT_BYTES,
@@ -401,14 +402,6 @@ const waitForVideoProcessing = (
 
 // ── Post creation ─────────────────────────────────────────────────────────────
 
-// LinkedIn's "little text format" requires reserved characters to be escaped.
-// See: https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/little-text-format
-const LITTLE_TEXT_RESERVED = /[|{}@[\]()<>#\\*_~]/g;
-
-function escapeLinkedInText(text: string): string {
-  return text.replace(LITTLE_TEXT_RESERVED, (char) => `\\${char}`);
-}
-
 function buildLinkedInPostData(
   authorUrn: string,
   text: string,
@@ -419,7 +412,7 @@ function buildLinkedInPostData(
 ) {
   const basePost = {
     author: authorUrn,
-    commentary: escapeLinkedInText(text),
+    commentary: linkedInCommentary(text),
     visibility,
     distribution: {
       feedDistribution: "MAIN_FEED",
