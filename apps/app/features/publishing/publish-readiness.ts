@@ -5,7 +5,10 @@ import {
 } from "@delulu/core/publishing/bluesky";
 import { facebookStoryIssue } from "@delulu/core/publishing/facebook";
 import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
-import { linkedInCardIssue } from "@delulu/core/publishing/linkedin";
+import {
+  linkedInCardIssue,
+  linkedInPollIssue,
+} from "@delulu/core/publishing/linkedin";
 import type {
   FullPostType,
   ProviderSetting,
@@ -95,6 +98,14 @@ export function getPublishIssues(
       }
     }
     if (socialType === "LINKEDIN" && target?.type === "LINKEDIN") {
+      const poll = linkedInPollIssue(
+        target.settings.poll,
+        Boolean(target.settings.card),
+        Boolean(segments[0]?.media?.length)
+      );
+      if (poll) {
+        push("poll", poll);
+      }
       const card = linkedInCardIssue(target.settings.card, segments[0]?.media);
       if (card) {
         push("card", card);

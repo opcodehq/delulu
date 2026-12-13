@@ -501,10 +501,17 @@ PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption4 = TypedDict("Pos
     'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption4Values,
 })
 
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5ValuesPollOption0 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5ValuesPollOption0", {
+    'question': str,
+    'options': list[str],
+    'duration': Literal['ONE_DAY', 'THREE_DAYS', 'SEVEN_DAYS', 'FOURTEEN_DAYS'],
+})
+
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5Values", {
     'visibility': Literal['PUBLIC', 'CONNECTIONS'],
     'disableResharing': NotRequired[bool | None],
     'card': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesCardOption0 | None],
+    'poll': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5ValuesPollOption0 | None],
 })
 
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5", {

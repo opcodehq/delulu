@@ -1,9 +1,10 @@
-import type { LinkCard } from "@delulu/core/publishing/link-card";
 import {
   isLinkedInPage,
   linkedInAudienceIssue,
   linkedInCardIssue,
+  linkedInPollIssue,
 } from "@delulu/core/publishing/linkedin";
+import type { LinkedInSettings } from "@delulu/core/publishing/post";
 import { getValidMediaUrls } from "@delulu/core/publishing/post";
 import axios from "axios";
 import { Duration, Effect } from "effect";
@@ -69,8 +70,6 @@ type VideoStatus =
   | "PROCESSING"
   | "PROCESSING_FAILED"
   | "WAITING_UPLOAD";
-
-type Visibility = "PUBLIC" | "CONNECTIONS";
 
 const restOptions = (accessToken: string) => ({
   headers: linkedinHeaders(accessToken),
@@ -434,9 +433,7 @@ function buildLinkedInPostData(
   text: string,
   media: LinkedInMediaAsset[],
   contentType: PostContentType,
-  visibility: Visibility,
-  disableResharing: boolean,
-  card?: LinkCard
+  { visibility, disableResharing, card, poll }: LinkedInSettings
 ) {
   const basePost = {
     author: authorUrn,
@@ -451,6 +448,18 @@ function buildLinkedInPostData(
     isReshareDisabledByAuthor: disableResharing,
   };
 
+  if (poll) {
+    return {
+      ...basePost,
+      content: {
+        poll: {
+          question: poll.question,
+          options: poll.options.map((text) => ({ text })),
+          settings: { duration: poll.duration },
+        },
+      },
+    };
+  }
   if (card) {
     const image = media[0];
     return {
@@ -525,9 +534,7 @@ const createAndPublishPost = (
   text: string,
   mediaAssets: LinkedInMediaAsset[],
   profile: LinkedInProfile,
-  visibility: Visibility,
-  disableResharing: boolean,
-  card?: LinkCard
+  options: LinkedInSettings
 ): Effect.Effect<{ id: string }, ConnectionError> =>
   Effect.gen(function* () {
     const authorUrn = ownerUrn(
@@ -554,9 +561,7 @@ const createAndPublishPost = (
       text,
       mediaAssets,
       contentType,
-      visibility,
-      disableResharing,
-      card
+      options
     );
 
     const response = yield* Effect.tryPromise({
@@ -652,9 +657,14 @@ const publishContent = (
         "Expected one post with resolved attachment URLs"
       );
     }
-    const card =
-      settings?.type === "LINKEDIN" ? settings.settings.card : undefined;
-    const cardIssue = linkedInCardIssue(card, firstContent.media);
+    const { card, poll } =
+      settings?.type === "LINKEDIN" ? settings.settings : {};
+    const cardIssue =
+      linkedInPollIssue(
+        poll,
+        Boolean(card),
+        Boolean(firstContent.media?.length)
+      ) ?? linkedInCardIssue(card, firstContent.media);
     if (cardIssue) {
       return yield* invalidMedia(PROVIDER, cardIssue);
     }
@@ -795,9 +805,7 @@ const publishContent = (
       firstContent.text,
       mediaAssets,
       profile,
-      visibility,
-      disableResharing,
-      card
+      { visibility, disableResharing, card, poll }
     );
 
     return {
@@ -810,6 +818,7 @@ const publishContent = (
         visibility,
         disableResharing,
         ...(card ? { card } : {}),
+        ...(poll ? { poll } : {}),
         remoteId: postResponse.id,
       })),
       postId: content.postId,

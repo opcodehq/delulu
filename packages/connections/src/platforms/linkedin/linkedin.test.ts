@@ -751,13 +751,24 @@ describe("LinkedIn current API contract", () => {
   });
 
   it.each([
-    [1, false],
-    [2, false],
-    [20, false],
-    [21, false],
-    [1, true],
-    [2, true],
-  ] as const)("keeps the audience and descriptions on a %i-image post (article %s)", async (count, article) => {
+    [1, "image"],
+    [2, "image"],
+    [20, "image"],
+    [21, "image"],
+    [1, "article"],
+    [2, "article"],
+    [0, "poll"],
+    [1, "poll"],
+  ] as const)("checks a member post with %i images and format %s", async (count, format) => {
+    const article = format === "article";
+    const poll =
+      format === "poll"
+        ? {
+            question: "Which day?",
+            options: ["Monday", "Tuesday"],
+            duration: "SEVEN_DAYS" as const,
+          }
+        : undefined;
     const card = {
       uri: "https://example.test/news?a=1",
       title: "Research & development",
@@ -811,6 +822,7 @@ describe("LinkedIn current API contract", () => {
               visibility: "CONNECTIONS",
               disableResharing: true,
               ...(article ? { card } : {}),
+              ...(poll ? { poll } : {}),
             },
           },
           socialProviderId: "connection_linkedin",
@@ -831,6 +843,12 @@ describe("LinkedIn current API contract", () => {
       })
       .pipe(Effect.provide(Store));
 
+    if (poll && count > 0) {
+      await expect(Effect.runPromise(publish)).rejects.toThrow("attachments");
+      expect(post).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+      return;
+    }
     if (article && count > 1) {
       await expect(Effect.runPromise(publish)).rejects.toThrow(
         "one optional image"
@@ -857,6 +875,17 @@ describe("LinkedIn current API contract", () => {
       author: "urn:li:person:member_1",
       commentary: "Image post {hashtag|\\#|Café\\_2026}, {hashtag|\\#|東京}",
     });
+    if (poll) {
+      expect(payload).toHaveProperty("content", {
+        poll: {
+          question: "Which day?",
+          options: [{ text: "Monday" }, { text: "Tuesday" }],
+          settings: { duration: "SEVEN_DAYS" },
+        },
+      });
+      expect(post).toHaveBeenCalledOnce();
+      return;
+    }
     expect(payload).toHaveProperty(
       "content",
       article

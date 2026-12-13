@@ -35,7 +35,7 @@ import {
   twitterGroupWrites,
 } from "@/features/publishing/twitter-group";
 
-import { TwitterPollEditor } from "./twitter-poll";
+import { PollEditor } from "./poll-editor";
 
 type ReplyRestriction = TwitterSettings["replyRestriction"];
 
@@ -169,8 +169,9 @@ export function TwitterComposerBar({
       </ToggleGroup>
       {actions}
       {!twitter.isArticle && (canAddPoll || twitter.settings.poll) && (
-        <TwitterPollEditor
+        <PollEditor
           onChange={(poll) => twitter.update({ poll })}
+          platform="X"
           poll={twitter.settings.poll}
         />
       )}

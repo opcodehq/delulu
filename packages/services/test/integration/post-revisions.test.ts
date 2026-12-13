@@ -121,12 +121,29 @@ describe("immutable social revisions", () => {
             card: { uri: "https://example.test/story", title: "News" },
           },
         } as const;
-        const create = () =>
+        const create = (asPoll = false) =>
           posts.create({
             ...setup,
             value: {
               ...setup.value,
-              targets: [{ ...setup.value.targets[0]!, settings }],
+              targets: [
+                {
+                  ...setup.value.targets[0]!,
+                  settings: asPoll
+                    ? {
+                        platform: "LINKEDIN",
+                        values: {
+                          visibility: "PUBLIC",
+                          poll: {
+                            question: "Which day?",
+                            options: ["Monday", "Tuesday"],
+                            duration: "THREE_DAYS",
+                          },
+                        },
+                      }
+                    : settings,
+                },
+              ],
               groups: [
                 {
                   ...setup.value.groups[0]!,
@@ -144,6 +161,11 @@ describe("immutable social revisions", () => {
         });
         expect(prepared.length).toBe(before);
         yield* sql`UPDATE media SET media_type='image',mime_type='image/png',bucket_key='cover.png',url='https://example.test/cover.png' WHERE id=${id}`;
+        expect(yield* create(true).pipe(Effect.result)).toMatchObject({
+          _tag: "Failure",
+          failure: { issues: [{ path: "targets[0].settings.values.poll" }] },
+        });
+        expect(prepared.length).toBe(before);
         const result = yield* create();
         expect(result.targets[0]?.settings).toEqual(settings);
         expect(result.selectedGroups?.[0]?.segments[0]?.media[0]?.altText).toBe(

@@ -3,7 +3,10 @@ import {
   isLinkedInPage,
   linkedInAudienceIssue,
 } from "@delulu/core/publishing/linkedin";
-import { linkedInCardSchema } from "@delulu/core/publishing/post";
+import {
+  linkedInCardSchema,
+  linkedInPollSchema,
+} from "@delulu/core/publishing/post";
 import { Effect, Schema } from "effect";
 import { z } from "zod";
 import { facebookMediaId, pagePostId } from "./platforms/facebook/checkpoint";
@@ -31,6 +34,7 @@ const confirmed = z.discriminatedUnion("platform", [
     visibility: z.enum(["PUBLIC", "CONNECTIONS"]),
     disableResharing: z.boolean().optional(),
     card: linkedInCardSchema.optional(),
+    poll: linkedInPollSchema.optional(),
   }),
   z.strictObject({
     ...binding,
@@ -157,10 +161,21 @@ export function recoverPublication(
       break;
     }
     case "LINKEDIN": {
+      const poll = linkedInPollSchema
+        .optional()
+        .safeParse("poll" in values ? values.poll : undefined);
       const card = linkedInCardSchema
         .optional()
         .safeParse("card" in values ? values.card : undefined);
       if (
+        !poll.success ||
+        (poll.data && receipt.card) ||
+        poll.data?.question !== receipt.poll?.question ||
+        poll.data?.duration !== receipt.poll?.duration ||
+        poll.data?.options.length !== receipt.poll?.options.length ||
+        poll.data?.options.some(
+          (text, index) => text !== receipt.poll?.options[index]
+        ) ||
         !card.success ||
         card.data?.uri !== receipt.card?.uri ||
         card.data?.title !== receipt.card?.title ||

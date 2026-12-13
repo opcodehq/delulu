@@ -1,6 +1,7 @@
 "use client";
 
 import { invalidateWorkspaceResource } from "@delulu/client";
+import { linkedInPollLabels } from "@delulu/core/publishing/linkedin";
 import { Button } from "@delulu/design-system/components/ui/button";
 import {
   Dialog,
@@ -237,6 +238,20 @@ function ReviewDestination({
         </p>
         {boardSectionId && <p>Section {boardSectionId}</p>}
         {destinationLink && <p>Pin link · {destinationLink}</p>}
+      </div>
+    );
+  }
+  if (settings.platform === "LINKEDIN" && settings.values.poll) {
+    const { question, options, duration } = settings.values.poll;
+    return (
+      <div className="space-y-1 break-words text-sm">
+        <p className="font-medium">{question}</p>
+        <ol className="list-inside list-decimal">
+          {options.map((choice, index) => (
+            <li key={index + "-" + choice}>{choice}</li>
+          ))}
+        </ol>
+        <p>Poll duration · {linkedInPollLabels[duration]}</p>
       </div>
     );
   }

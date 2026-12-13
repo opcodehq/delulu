@@ -120,6 +120,15 @@ const revisionPost = (
               platform,
               values: {
                 visibility: "CONNECTIONS",
+                ...(window.fixtureConfig?.linkedinPoll
+                  ? {
+                      poll: {
+                        question: "Which day?",
+                        options: ["Monday", "Tuesday"],
+                        duration: "THREE_DAYS",
+                      },
+                    }
+                  : {}),
                 ...(window.fixtureConfig?.linkedinCard
                   ? {
                       card: {
@@ -165,7 +174,9 @@ const revisionPost = (
         segments: [
           {
             text: "New draft caption",
-            ...(platform === "LINKEDIN" && !window.fixtureConfig?.linkedinCard
+            ...(platform === "LINKEDIN" &&
+            !window.fixtureConfig?.linkedinCard &&
+            !window.fixtureConfig?.linkedinPoll
               ? {
                   title: "Quarterly results",
                   media: [
@@ -359,6 +370,7 @@ export interface FixtureConfig
   pinterestPost?: boolean;
   linkedinPost?: "member" | "organization";
   linkedinCard?: boolean;
+  linkedinPoll?: boolean;
   revisionPost?: "scheduled" | "published";
   revisionWrites?: unknown[];
   pendingReview?: boolean;

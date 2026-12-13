@@ -8,8 +8,8 @@ import { useStore } from "@/features/publishing/store";
 import { useApiClient } from "@/shell/providers/api-client";
 import { useWorkspace } from "@/shell/providers/workspace";
 import { useResourceAtom } from "@/shell/state/resources";
-
 import { LinkCardEditor } from "../../link-card";
+import { PollEditor } from "../poll-editor";
 
 export function LinkedInSettingsDisplay({
   providerId,
@@ -92,17 +92,32 @@ export function LinkedInSettingsDisplay({
           }
         />
       </div>
-      <LinkCardEditor
-        card={settings.card}
-        platform="LinkedIn"
-        setCard={(card) =>
-          set(providerId, {
-            socialProviderId: providerId,
-            type: "LINKEDIN",
-            settings: { ...settings, card },
-          })
-        }
-      />
+      {!settings.poll && (
+        <LinkCardEditor
+          card={settings.card}
+          platform="LinkedIn"
+          setCard={(card) =>
+            set(providerId, {
+              socialProviderId: providerId,
+              type: "LINKEDIN",
+              settings: { ...settings, card },
+            })
+          }
+        />
+      )}
+      {!settings.card && (
+        <PollEditor
+          onChange={(poll) =>
+            set(providerId, {
+              socialProviderId: providerId,
+              type: "LINKEDIN",
+              settings: { ...settings, poll },
+            })
+          }
+          platform="LinkedIn"
+          poll={settings.poll}
+        />
+      )}
     </div>
   );
 }

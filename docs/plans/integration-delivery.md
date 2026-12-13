@@ -727,3 +727,9 @@ Four fixture assertions reproduced the escaped hashtags. Local evidence under `.
 Members and Pages can attach an authored URL, title and optional description to a post. A single image becomes the thumbnail and its description supplies alt text. The composer, approval dialog, CLI, MCP and generated clients use the same target settings. Submission checks the attachment in the workspace. Receipt recovery checks the saved card fields before accepting a confirmed ID. Image and document uploads now validate their registration URLs and asset types before transferring bytes.
 
 Evidence under `.context/li-card-*` includes 38 passing desktop and mobile checks, 502 disposable database tests, 519 provider tests, 65 public SDK tests and links across 45 pages. The worker resumed after simulated Page acceptance without another create. A member fixture checked the article payload with thumbnail and alt text. Both installed SDKs also passed their existing Threads journey. The live matrix remained off. Article rendering, destination and thumbnail behavior on LinkedIn still require authorized member and Page checks.
+
+### LinkedIn polls · 2026-12-14
+
+Members and Pages can draft organic polls through the composer, CLI, MCP and SDKs. The approval view shows the question, voting order and duration. Delivery rejects mixed attachments before upload. Recovery compares the saved question, choices in order and duration before attributing a receipt.
+
+Local evidence under `.context/li-poll-*` includes 42 desktop and mobile checks, 503 database tests, 521 provider tests, both installed SDKs and links across 45 docs pages. The simulated Page publish recovered after acceptance with one create. A member fixture verified the restricted audience and resharing controls. Live member and Page verification remains pending under [PV04](launch-provider-acceptance.md).

@@ -9,7 +9,11 @@ import {
 } from "../publishing/bluesky";
 import { isDestinationLink } from "../publishing/destination-link";
 import { GoogleBusinessTargetValues } from "../publishing/google-business";
-import { linkedInCardIssue } from "../publishing/linkedin";
+import {
+  linkedInCardIssue,
+  linkedInPollDurations,
+  linkedInPollIssue,
+} from "../publishing/linkedin";
 import { PinterestTargetValues } from "../publishing/pinterest";
 import {
   threadsPreviewIssue,
@@ -120,7 +124,18 @@ export const PlatformSettings = Schema.Union([
           Schema.makeFilter((card) => linkedInCardIssue(card) ?? true)
         )
       ),
-    })
+      poll: Schema.optional(
+        Schema.Struct({
+          question: Schema.String,
+          options: Schema.Array(Schema.String),
+          duration: Schema.Literals(linkedInPollDurations),
+        })
+      ),
+    }).check(
+      Schema.makeFilter(
+        (values) => linkedInPollIssue(values.poll, Boolean(values.card)) ?? true
+      )
+    )
   ),
   settings("PINTEREST", PinterestTargetValues),
   settings(

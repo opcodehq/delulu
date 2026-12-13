@@ -1,6 +1,13 @@
 "use client";
 
 import {
+  type LinkedInPoll,
+  linkedInPollDurations,
+  linkedInPollIssue,
+  linkedInPollLabels,
+  linkedInPollLimits,
+} from "@delulu/core/publishing/linkedin";
+import {
   type TwitterPoll,
   twitterPollIssue,
   xPollLimits,
@@ -19,13 +26,21 @@ import { Input } from "@delulu/design-system/components/ui/input";
 import { Label } from "@delulu/design-system/components/ui/label";
 import { useId, useState } from "react";
 
-export function TwitterPollEditor({
-  poll,
-  onChange,
-}: {
-  poll?: TwitterPoll;
-  onChange: (poll: TwitterPoll | undefined) => void;
-}) {
+interface PollProps<T> {
+  poll?: T;
+  onChange: (poll: T | undefined) => void;
+}
+export function PollEditor(
+  props:
+    | ({ platform: "X" } & PollProps<TwitterPoll>)
+    | ({ platform: "LinkedIn" } & PollProps<LinkedInPoll>)
+) {
+  const linkedIn = props.platform === "LinkedIn";
+  const limits = linkedIn ? linkedInPollLimits : xPollLimits;
+  const { poll } = props;
+  const [question, setQuestion] = useState("");
+  const [duration, setDuration] =
+    useState<LinkedInPoll["duration"]>("SEVEN_DAYS");
   const [open, setOpen] = useState(false);
   const [choices, setChoices] = useState<readonly string[]>([]);
   const [minutes, setMinutes] = useState("");
@@ -34,9 +49,20 @@ export function TwitterPollEditor({
     options: choices.map((choice) => choice.trim()),
     durationMinutes: Number(minutes),
   };
-  const issue = twitterPollIssue({ poll: next }, false);
-  const save = (value?: TwitterPoll) => {
-    onChange(value);
+  const linkedInPoll = {
+    question: question.trim(),
+    options: next.options,
+    duration,
+  };
+  const issue = linkedIn
+    ? linkedInPollIssue(linkedInPoll)
+    : twitterPollIssue({ poll: next }, false);
+  const save = (remove = false) => {
+    if (linkedIn) {
+      props.onChange(remove ? undefined : linkedInPoll);
+    } else {
+      props.onChange(remove ? undefined : next);
+    }
     setOpen(false);
   };
   return (
@@ -44,7 +70,12 @@ export function TwitterPollEditor({
       onOpenChange={(value) => {
         if (value) {
           setChoices(poll?.options ?? ["", ""]);
-          setMinutes(String(poll?.durationMinutes ?? 1440));
+          if (linkedIn) {
+            setQuestion(props.poll?.question ?? "");
+            setDuration(props.poll?.duration ?? "SEVEN_DAYS");
+          } else {
+            setMinutes(String(props.poll?.durationMinutes ?? 1440));
+          }
         }
         setOpen(value);
       }}
@@ -57,10 +88,11 @@ export function TwitterPollEditor({
       </DialogTrigger>
       <DialogContent className="max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>X poll</DialogTitle>
+          <DialogTitle>{props.platform} poll</DialogTitle>
           <DialogDescription>
-            Use the first post as your question. Each choice can have up to 25
-            characters.
+            {linkedIn
+              ? "The author or Page admins can see each vote. Do not ask about politics, health or other sensitive information."
+              : "Use the first post as your question. Each choice can have up to 25 characters."}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -69,10 +101,21 @@ export function TwitterPollEditor({
             event.preventDefault();
             event.stopPropagation();
             if (!issue) {
-              save(next);
+              save();
             }
           }}
         >
+          {linkedIn && (
+            <div className="space-y-2">
+              <Label htmlFor={id + "-question"}>Poll question</Label>
+              <Input
+                id={id + "-question"}
+                onChange={(event) => setQuestion(event.target.value)}
+                required
+                value={question}
+              />
+            </div>
+          )}
           {choices.map((choice, index) => {
             const fieldId = `${id}-choice-${index}`;
             const count = [...choice.trim()].length;
@@ -84,12 +127,12 @@ export function TwitterPollEditor({
                     className="text-muted-foreground text-sm"
                     id={fieldId + "-count"}
                   >
-                    {count}/{xPollLimits.maxLength}
+                    {count}/{limits.maxLength}
                   </span>
                 </div>
                 <Input
                   aria-describedby={fieldId + "-count"}
-                  aria-invalid={count > xPollLimits.maxLength}
+                  aria-invalid={count > limits.maxLength}
                   id={fieldId}
                   onChange={(event) =>
                     setChoices(
@@ -105,7 +148,7 @@ export function TwitterPollEditor({
             );
           })}
           <div className="flex flex-wrap gap-2">
-            {choices.length < xPollLimits.maxChoices && (
+            {choices.length < limits.maxChoices && (
               <Button
                 className="max-sm:min-h-11"
                 onClick={() => setChoices([...choices, ""])}
@@ -115,7 +158,7 @@ export function TwitterPollEditor({
                 Add choice
               </Button>
             )}
-            {choices.length > xPollLimits.minChoices && (
+            {choices.length > limits.minChoices && (
               <Button
                 className="max-sm:min-h-11"
                 onClick={() => setChoices(choices.slice(0, -1))}
@@ -126,27 +169,57 @@ export function TwitterPollEditor({
               </Button>
             )}
           </div>
-          <div className="space-y-2">
-            <Label htmlFor={id + "-minutes"}>Duration in minutes</Label>
-            <Input
-              id={id + "-minutes"}
-              max={xPollLimits.maxMinutes}
-              min={xPollLimits.minMinutes}
-              onChange={(event) => setMinutes(event.target.value)}
-              required
-              step={1}
-              type="number"
-              value={minutes}
-            />
-            <p className="text-muted-foreground text-sm">
-              Choose 5 minutes to 7 days (10,080 minutes).
-            </p>
-          </div>
+          {linkedIn ? (
+            <div className="space-y-2">
+              <Label htmlFor={id + "-days"}>Poll duration</Label>
+              <select
+                className="min-h-11 w-full rounded-md border bg-background px-3 text-sm"
+                id={id + "-days"}
+                onChange={(event) => {
+                  const value = linkedInPollDurations.find(
+                    (item) => item === event.target.value
+                  );
+                  if (value) {
+                    setDuration(value);
+                  }
+                }}
+                value={duration}
+              >
+                {linkedInPollDurations.map((value) => (
+                  <option key={value} value={value}>
+                    {linkedInPollLabels[value]}
+                  </option>
+                ))}
+              </select>
+              {issue && (
+                <output className="text-muted-foreground text-sm">
+                  {issue}
+                </output>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <Label htmlFor={id + "-minutes"}>Duration in minutes</Label>
+              <Input
+                id={id + "-minutes"}
+                max={xPollLimits.maxMinutes}
+                min={xPollLimits.minMinutes}
+                onChange={(event) => setMinutes(event.target.value)}
+                required
+                step={1}
+                type="number"
+                value={minutes}
+              />
+              <p className="text-muted-foreground text-sm">
+                Choose 5 minutes to 7 days (10,080 minutes).
+              </p>
+            </div>
+          )}
           <DialogFooter>
             {poll && (
               <Button
                 className="max-sm:min-h-11"
-                onClick={() => save()}
+                onClick={() => save(true)}
                 type="button"
                 variant="ghost"
               >

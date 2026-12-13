@@ -135,6 +135,27 @@ it("checks the selected Instagram Story separately from the default caption", ()
   ).toEqual([]);
 });
 
+it("requires media removal before a LinkedIn poll can publish", () => {
+  const issues = getPublishIssues(
+    [provider("li", SocialTypes.LINKEDIN)],
+    post([segment("Read", [{ mediaType: "IMAGE", bucketKey: "cover.jpg" }])]),
+    {
+      li: {
+        type: SocialTypes.LINKEDIN,
+        socialProviderId: "li",
+        settings: {
+          visibility: "PUBLIC",
+          poll: {
+            question: "Day?",
+            options: ["Mon", "Tue"],
+            duration: "ONE_DAY",
+          },
+        },
+      },
+    }
+  );
+  expect(issues).toMatchObject([{ id: "li:poll" }]);
+});
 it("allows an optional LinkedIn card image but blocks video and extra images", () => {
   const check = (media: FullPostType["content"][number]["media"]) =>
     getPublishIssues(

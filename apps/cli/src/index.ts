@@ -7,7 +7,10 @@ import {
   decodeAutomationPatch,
   decodeAutomationWrite,
   insightsCsv,
+  type LinkedInPoll,
   linkedInCardIssue,
+  linkedInPollDurations,
+  linkedInPollIssue,
   makeComposerPostWrite,
   makePostEdit,
   pinBlueskyPost,
@@ -1255,30 +1258,53 @@ function linkedinOptions({
   linkedinCardTitle: title,
   linkedinCardDescription: description,
   clearLinkedinCard: clear,
+  linkedinPollQuestion: question,
+  linkedinPollOption: options = [],
+  linkedinPollDuration: duration,
+  clearLinkedinPoll,
 }: {
   linkedinResharing?: "allow" | "disable";
   linkedinCard?: string;
   linkedinCardTitle?: string;
   linkedinCardDescription?: string;
   clearLinkedinCard?: boolean;
+  linkedinPollQuestion?: string;
+  linkedinPollOption?: string[];
+  linkedinPollDuration?: LinkedInPoll["duration"];
+  clearLinkedinPoll?: boolean;
 }) {
   const hasCard =
     uri !== undefined || title !== undefined || description !== undefined;
   if (clear && hasCard) {
     throw usageError("Choose a LinkedIn link card or remove it");
   }
-  if (!(hasCard || clear) && mode === undefined) {
+  const hasPoll =
+    question !== undefined || options.length > 0 || duration !== undefined;
+  if (clearLinkedinPoll && hasPoll) {
+    throw usageError("Choose a LinkedIn poll or remove it");
+  }
+  if (hasPoll && !duration) {
+    throw usageError("Specify --linkedin-poll-duration");
+  }
+  const poll = duration
+    ? { question: question ?? "", options, duration }
+    : undefined;
+  if (
+    !(hasCard || clear || hasPoll || clearLinkedinPoll) &&
+    mode === undefined
+  ) {
     return;
   }
   const card = hasCard
     ? { uri: uri ?? "", title: title ?? "", description }
     : undefined;
-  const issue = linkedInCardIssue(card);
+  const issue = linkedInPollIssue(poll, hasCard) ?? linkedInCardIssue(card);
   if (issue) {
     throw usageError(issue);
   }
   return {
     ...(mode === undefined ? {} : { disableResharing: mode === "disable" }),
+    ...(clearLinkedinPoll ? { poll: null } : poll ? { poll } : {}),
     ...(clear ? { card: null } : card ? { card } : {}),
   };
 }
@@ -1294,6 +1320,23 @@ const withPublishingOptions = (command: Command) =>
       "--linkedin-card-description <text>",
       "LinkedIn article description"
     )
+    .option(
+      "--linkedin-poll-question <text>",
+      "LinkedIn poll question (up to 140 characters)"
+    )
+    .option(
+      "--linkedin-poll-option <text>",
+      "Repeat for 2–4 LinkedIn poll choices",
+      collect,
+      []
+    )
+    .addOption(
+      new Option(
+        "--linkedin-poll-duration <duration>",
+        "LinkedIn poll duration"
+      ).choices(linkedInPollDurations)
+    )
+    .option("--clear-linkedin-poll", "Remove the LinkedIn poll")
     .option("--clear-linkedin-card", "Remove the LinkedIn article card")
     .option("--pinterest-board <id>", "Publish to this Pinterest board")
     .option(
