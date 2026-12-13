@@ -441,7 +441,28 @@ it("uses the Instagram ID when permalink recovery has ended for the same profile
 });
 
 it("refuses to attribute a confirmed post to another destination or revision target", () => {
+  const card = {
+    uri: "https://example.test",
+    title: "Release",
+    description: "Details",
+  };
   const cases = [
+    {
+      platform: "LINKEDIN",
+      values: { visibility: "PUBLIC", card },
+      receipt: {
+        organization: false,
+        visibility: "PUBLIC",
+        card,
+        remoteId: "urn:li:share:42",
+      },
+      changes: [
+        { card: undefined },
+        { card: { ...card, title: "other" } },
+        { card: { ...card, description: "other" } },
+        { card: { ...card, uri: "https://other.test" } },
+      ],
+    },
     {
       platform: "LINKEDIN",
       values: { visibility: "CONNECTIONS" },
@@ -453,6 +474,7 @@ it("refuses to attribute a confirmed post to another destination or revision tar
       changes: [
         { organization: true },
         { disableResharing: true },
+        { card: { uri: "https://example.test", title: "Different" } },
         { visibility: "PUBLIC" },
         { remoteId: "urn:li:person:123" },
       ],

@@ -37,6 +37,7 @@ import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
 import {
   isLinkedInPage,
   linkedInAudienceIssue,
+  linkedInCardIssue,
   linkedInImageLimitIssue,
 } from "@delulu/core/publishing/linkedin";
 import { PinterestTargetValues } from "@delulu/core/publishing/pinterest";
@@ -494,8 +495,10 @@ export class PostService extends Context.Service<
           }
           submittedGroups.add(target.groupId);
           if (
-            target.settings.platform === "FACEBOOK" &&
-            target.settings.values.shareToStory
+            (target.settings.platform === "FACEBOOK" &&
+              target.settings.values.shareToStory) ||
+            (target.settings.platform === "LINKEDIN" &&
+              target.settings.values.card)
           ) {
             const media = segmentsByGroup.get(target.groupId)?.[0]?.media[0];
             if (media) {
@@ -553,6 +556,29 @@ export class PostService extends Context.Service<
             if (message) {
               issues.push({
                 path: `targets[${index}].settings.values.previewLink`,
+                message,
+              });
+            }
+          }
+          if (
+            (submitting || value.submitForReview) &&
+            target.settings.platform === "LINKEDIN" &&
+            target.settings.values.card
+          ) {
+            const attachments = (segments[0]?.media ?? []).map((ref) => {
+              const row = mediaById.get(ref.id);
+              return {
+                mediaType: row?.mediaType,
+                altText: ref.altText ?? row?.altText,
+              };
+            });
+            const message = linkedInCardIssue(
+              target.settings.values.card,
+              attachments
+            );
+            if (message) {
+              issues.push({
+                path: `targets[${index}].settings.values.card`,
                 message,
               });
             }

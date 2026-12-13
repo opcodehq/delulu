@@ -9,6 +9,7 @@ import {
 } from "../publishing/bluesky";
 import { isDestinationLink } from "../publishing/destination-link";
 import { GoogleBusinessTargetValues } from "../publishing/google-business";
+import { linkedInCardIssue } from "../publishing/linkedin";
 import { PinterestTargetValues } from "../publishing/pinterest";
 import {
   threadsPreviewIssue,
@@ -48,16 +49,19 @@ export const BlueskyPostRef = Schema.Struct({
   uri: Schema.String.check(Schema.isPattern(blueskyPostUri)),
   cid: Schema.String.check(Schema.isPattern(blueskyPostCid)),
 });
+const linkCard = Schema.Struct({
+  uri: Schema.String,
+  title: Schema.String,
+  description: Schema.optional(Schema.String),
+});
 export const PlatformSettings = Schema.Union([
   settings(
     "BLUESKY",
     Schema.Struct({
       card: Schema.optional(
-        Schema.Struct({
-          uri: Schema.String,
-          title: Schema.String,
-          description: Schema.optional(Schema.String),
-        }).check(Schema.makeFilter((card) => blueskyCardIssue(card) ?? true))
+        linkCard.check(
+          Schema.makeFilter((card) => blueskyCardIssue(card) ?? true)
+        )
       ),
       replyDisabled: Schema.optional(Schema.Boolean),
       reference: Schema.optional(
@@ -111,6 +115,11 @@ export const PlatformSettings = Schema.Union([
     Schema.Struct({
       visibility: Schema.Literals(["PUBLIC", "CONNECTIONS"]),
       disableResharing: Schema.optional(Schema.Boolean),
+      card: Schema.optional(
+        linkCard.check(
+          Schema.makeFilter((card) => linkedInCardIssue(card) ?? true)
+        )
+      ),
     })
   ),
   settings("PINTEREST", PinterestTargetValues),

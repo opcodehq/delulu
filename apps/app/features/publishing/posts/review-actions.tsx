@@ -21,7 +21,8 @@ import {
   useResourceAtom,
   useResourceRegistry,
 } from "@/shell/state/resources";
-import { BlueskyCardPreview, BlueskyPostLink } from "../bluesky-post-link";
+import { BlueskyPostLink } from "../bluesky-post-link";
+import { LinkCardPreview } from "../link-card";
 
 interface ReviewActionsProps {
   postId: string;
@@ -239,12 +240,15 @@ function ReviewDestination({
       </div>
     );
   }
+  if (settings.platform === "LINKEDIN" && settings.values.card) {
+    return <LinkCardPreview card={settings.values.card} platform="LinkedIn" />;
+  }
   if (settings.platform === "BLUESKY") {
     const { reference, card } = settings.values;
     return (
       <>
         {reference && <BlueskyPostLink value={reference} />}
-        {card && <BlueskyCardPreview card={card} />}
+        {card && <LinkCardPreview card={card} platform="Bluesky" />}
       </>
     );
   }

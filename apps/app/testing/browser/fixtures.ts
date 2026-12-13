@@ -120,6 +120,14 @@ const revisionPost = (
               platform,
               values: {
                 visibility: "CONNECTIONS",
+                ...(window.fixtureConfig?.linkedinCard
+                  ? {
+                      card: {
+                        uri: "https://example.test/story",
+                        title: "Selected article",
+                      },
+                    }
+                  : {}),
                 disableResharing:
                   window.fixtureConfig?.linkedinPost === "member",
               },
@@ -157,7 +165,7 @@ const revisionPost = (
         segments: [
           {
             text: "New draft caption",
-            ...(platform === "LINKEDIN"
+            ...(platform === "LINKEDIN" && !window.fixtureConfig?.linkedinCard
               ? {
                   title: "Quarterly results",
                   media: [
@@ -350,6 +358,7 @@ export interface FixtureConfig
   facebookPage?: boolean;
   pinterestPost?: boolean;
   linkedinPost?: "member" | "organization";
+  linkedinCard?: boolean;
   revisionPost?: "scheduled" | "published";
   revisionWrites?: unknown[];
   pendingReview?: boolean;

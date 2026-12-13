@@ -832,7 +832,11 @@ it("pins the resolved Bluesky quote only on matching targets and clears it indep
 });
 
 it("MCP limits LinkedIn options to LinkedIn and preserves a restricted audience on edits", async () => {
-  const values = { visibility: "CONNECTIONS", disableResharing: true };
+  const values = {
+    visibility: "CONNECTIONS",
+    disableResharing: true,
+    card: { uri: "https://example.test/news", title: "News" },
+  };
   const saved = {
     connectionId: linkedin.id,
     groupId: "default",
@@ -853,6 +857,7 @@ it("MCP limits LinkedIn options to LinkedIn and preserves a restricted audience 
     const targets = targetSettings(create.mock.calls[0]?.[0]);
     expect(targets[0]?.settings).toEqual(saved.settings);
     expect(targets[1]?.settings).not.toHaveProperty("values.disableResharing");
+    expect(targets[1]?.settings).not.toHaveProperty("values.card");
     expect(
       (
         await tools.callTool({
@@ -868,6 +873,22 @@ it("MCP limits LinkedIn options to LinkedIn and preserves a restricted audience 
     expect(targetSettings(update.mock.calls[0]?.[0])[0]?.settings).toEqual({
       platform: "LINKEDIN",
       values: { ...values, disableResharing: false },
+    });
+    expect(
+      (
+        await tools.callTool({
+          name: "update_post",
+          arguments: {
+            workspaceId,
+            id: "post_aaaaaaaaaaaa",
+            linkedin: { card: null },
+          },
+        })
+      ).isError
+    ).toBeFalsy();
+    expect(targetSettings(update.mock.calls[1]?.[0])[0]?.settings).toEqual({
+      platform: "LINKEDIN",
+      values: { visibility: "CONNECTIONS", disableResharing: true },
     });
     expect(
       (

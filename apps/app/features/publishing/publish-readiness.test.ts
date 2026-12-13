@@ -134,3 +134,28 @@ it("checks the selected Instagram Story separately from the default caption", ()
     )
   ).toEqual([]);
 });
+
+it("allows an optional LinkedIn card image but blocks video and extra images", () => {
+  const check = (media: FullPostType["content"][number]["media"]) =>
+    getPublishIssues(
+      [provider("li", SocialTypes.LINKEDIN)],
+      post([segment("Read", media)]),
+      {
+        li: {
+          type: SocialTypes.LINKEDIN,
+          socialProviderId: "li",
+          settings: {
+            visibility: "PUBLIC",
+            card: { uri: "https://example.test/", title: "News" },
+          },
+        },
+      }
+    );
+  const image = { mediaType: "IMAGE", bucketKey: "cover.jpg" } as const;
+  expect(check([])).toEqual([]);
+  expect(check([image])).toEqual([]);
+  expect(check([image, image])).toMatchObject([{ id: "li:card" }]);
+  expect(check([{ mediaType: "VIDEO", bucketKey: "intro.mp4" }])).toMatchObject(
+    [{ id: "li:card" }]
+  );
+});

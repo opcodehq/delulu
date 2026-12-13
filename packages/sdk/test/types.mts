@@ -47,6 +47,11 @@ export const uploaded: Promise<Operations["media.complete"]["output"][number]> =
 		storageOrigin: "https://storage.test",
 	});
 
+export const linkedInArticle: Operations["posts.create"]["input"]["body"]["targets"][number]["settings"] = {
+ platform:"LINKEDIN",
+ values:{visibility:"CONNECTIONS",card:{uri:"https://example.test/news",title:"Release",description:"Summary"}},
+};
+
 export const posts: Promise<Operations["posts.list"]["output"]> =
 	client.request("posts.list", {
 		params: { workspaceId: "workspace" },

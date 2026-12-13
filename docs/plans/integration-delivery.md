@@ -721,3 +721,9 @@ External JavaScript and Python consumers used a viewer key with only `posts:read
 The shared publisher formats standalone Unicode hashtags in commentary for members and Pages. URLs with fragments, numeric issue references and raw mention syntax remain literal. The [acceptance matrix](launch-provider-acceptance.md) describes the separate opt-in `linkedin-text` check. Rendering and click behavior still need live verification.
 
 Four fixture assertions reproduced the escaped hashtags. Local evidence under `.context/linkedin-tags-*` covers 515 provider tests, six worker manifest tests, 110 disposable database tests including video restart and acceptance recovery, two package type checks and links across 45 pages. The production-account test stayed disabled.
+
+### LinkedIn article cards · 2026-12-14
+
+Members and Pages can attach an authored URL, title and optional description to a post. A single image becomes the thumbnail and its description supplies alt text. The composer, approval dialog, CLI, MCP and generated clients use the same target settings. Submission checks the attachment in the workspace. Receipt recovery checks the saved card fields before accepting a confirmed ID. Image and document uploads now validate their registration URLs and asset types before transferring bytes.
+
+Evidence under `.context/li-card-*` includes 38 passing desktop and mobile checks, 502 disposable database tests, 519 provider tests, 65 public SDK tests and links across 45 pages. The worker resumed after simulated Page acceptance without another create. A member fixture checked the article payload with thumbnail and alt text. Both installed SDKs also passed their existing Threads journey. The live matrix remained off. Article rendering, destination and thumbnail behavior on LinkedIn still require authorized member and Page checks.

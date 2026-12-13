@@ -5,6 +5,7 @@ import {
 } from "@delulu/core/publishing/bluesky";
 import { facebookStoryIssue } from "@delulu/core/publishing/facebook";
 import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
+import { linkedInCardIssue } from "@delulu/core/publishing/linkedin";
 import type {
   FullPostType,
   ProviderSetting,
@@ -91,6 +92,12 @@ export function getPublishIssues(
       }
       if (preview) {
         push("preview", preview);
+      }
+    }
+    if (socialType === "LINKEDIN" && target?.type === "LINKEDIN") {
+      const card = linkedInCardIssue(target.settings.card, segments[0]?.media);
+      if (card) {
+        push("card", card);
       }
     }
     if (socialType === "BLUESKY" && target?.type === "BLUESKY") {

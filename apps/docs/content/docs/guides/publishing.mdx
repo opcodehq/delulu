@@ -25,6 +25,42 @@ or omit the field to leave it unspecified on a new upload.
 [YouTube records these choices separately](https://developers.google.com/youtube/data/reference/rest/v3/videos#paidProductPlacementDetails).
 A resumed upload keeps the metadata sent when the upload started.
 
+## Attach a LinkedIn article card
+
+In the LinkedIn account settings, choose **Add link card**. Supply a URL, title
+and optional description. Attach one image to the post to use it as a thumbnail.
+Its alt text becomes the thumbnail description. Videos, documents and multiple
+images cannot accompany a card on the same LinkedIn target.
+
+```bash
+delulu post "What changed this month" --to linkedin:connection_abc123 --draft \
+  --linkedin-card https://example.com/releases --linkedin-card-title "Release notes" \
+  --linkedin-card-description "June highlights"
+```
+
+For the REST API and SDKs, use these target settings.
+
+```json
+{
+  "platform": "LINKEDIN",
+  "values": {
+    "visibility": "PUBLIC",
+    "card": {
+      "uri": "https://example.com/releases",
+      "title": "Release notes",
+      "description": "June highlights"
+    }
+  }
+}
+```
+
+Use an HTTP or HTTPS URL without credentials, up to 2,048 characters.
+The title can contain up to 399 characters. The description and thumbnail
+alt text can each contain up to 4,085 characters.
+[LinkedIn uses authored article metadata](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api?view=li-lms-2026-07).
+Delulu leaves links in the caption alone and never fetches the destination to
+generate a preview. Review the card before approving the selected revision.
+
 ## Write LinkedIn hashtags
 
 Type tags directly in the post text. For example, `Release notes #Release #Café_2026`

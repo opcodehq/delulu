@@ -11,6 +11,8 @@ import {
   type GoogleBusinessSettings,
   googleBusinessSettingsSchema,
 } from "./google-business";
+import type { LinkCard } from "./link-card";
+import { linkedInCardIssue } from "./linkedin";
 import { pinterestSettingsSchema } from "./pinterest";
 import {
   threadsPreviewIssue,
@@ -23,6 +25,15 @@ import { youtubeCategoryIdPattern, youtubeRegionPattern } from "./youtube";
 
 export type { GoogleBusinessSettings } from "./google-business";
 export type { TwitterSettings } from "./twitter";
+
+const linkCardSchema = z.object({
+  uri: z.string(),
+  title: z.string(),
+  description: z.string().optional(),
+});
+export const linkedInCardSchema = linkCardSchema.refine(
+  (card) => !linkedInCardIssue(card)
+);
 
 export const videoTypes = ["MP4", "MOV", "MKV", "WEBM"];
 export const allowedImageTypes = ["JPEG", "GIF", "PNG", "HEIC", "WEBP"];
@@ -392,6 +403,7 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
     settings: z.object({
       visibility: z.enum(["PUBLIC", "CONNECTIONS"]),
       disableResharing: z.boolean().optional(),
+      card: linkedInCardSchema.optional(),
     }),
   }),
   z.object({
@@ -426,14 +438,7 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
     type: z.literal(SocialTypes.BLUESKY),
     settings: z.object({
       replyDisabled: z.boolean().optional(),
-      card: z
-        .object({
-          uri: z.string(),
-          title: z.string(),
-          description: z.string().optional(),
-        })
-        .refine((card) => !blueskyCardIssue(card))
-        .optional(),
+      card: linkCardSchema.refine((card) => !blueskyCardIssue(card)).optional(),
       reference: blueskyReference.optional(),
       languages: z
         .array(z.string())
@@ -478,6 +483,7 @@ export interface FacebookSettings {
 export interface LinkedInSettings {
   visibility: "PUBLIC" | "CONNECTIONS";
   disableResharing?: boolean;
+  card?: LinkCard;
 }
 
 export interface ThreadsSettings {

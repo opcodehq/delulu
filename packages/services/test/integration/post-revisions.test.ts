@@ -105,6 +105,53 @@ const changed = (
 });
 
 describe("immutable social revisions", () => {
+  it("requires a single ready workspace image for an attached LinkedIn card thumbnail", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const sql = yield* SqlClient.SqlClient;
+        const posts = yield* PostService;
+        const id = makeId(MediaId);
+        yield* sql`INSERT INTO media (id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,status)
+       VALUES (${id},${setup.workspaceId},'demo.mp4','https://example.test/demo.mp4','video','video/mp4',100,'ready')`;
+        const settings = {
+          platform: "LINKEDIN",
+          values: {
+            visibility: "PUBLIC",
+            card: { uri: "https://example.test/story", title: "News" },
+          },
+        } as const;
+        const create = () =>
+          posts.create({
+            ...setup,
+            value: {
+              ...setup.value,
+              targets: [{ ...setup.value.targets[0]!, settings }],
+              groups: [
+                {
+                  ...setup.value.groups[0]!,
+                  segments: [
+                    { text: "Caption", media: [{ id, altText: "Cover" }] },
+                  ],
+                },
+              ],
+            },
+          });
+        const before = prepared.length;
+        expect(yield* create().pipe(Effect.result)).toMatchObject({
+          _tag: "Failure",
+          failure: { issues: [{ path: "targets[0].settings.values.card" }] },
+        });
+        expect(prepared.length).toBe(before);
+        yield* sql`UPDATE media SET media_type='image',mime_type='image/png',bucket_key='cover.png',url='https://example.test/cover.png' WHERE id=${id}`;
+        const result = yield* create();
+        expect(result.targets[0]?.settings).toEqual(settings);
+        expect(result.selectedGroups?.[0]?.segments[0]?.media[0]?.altText).toBe(
+          "Cover"
+        );
+      }).pipe(Effect.provide(App))
+    );
+  });
   it("rejects a 21st LinkedIn attachment before queueing a delivery", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {
@@ -145,7 +192,11 @@ describe("immutable social revisions", () => {
         const target = setup.value.targets[0]!;
         const settings = {
           platform: "LINKEDIN",
-          values: { visibility: "CONNECTIONS", disableResharing: true },
+          values: {
+            visibility: "CONNECTIONS",
+            disableResharing: true,
+            card: { uri: "https://example.test/news", title: "News" },
+          },
         } as const;
         const value = { ...setup.value, targets: [{ ...target, settings }] };
         const member = yield* posts.create({ ...setup, value });
