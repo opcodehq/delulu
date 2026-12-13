@@ -40,18 +40,21 @@ const input: PublishContext = {
     },
   },
 };
-const publish = (overrides: Partial<PublishContext> = {}) =>
+const account = () => ({
+  _id: "account",
+  socialType: "SNAPCHAT" as const,
+  accessToken: "access",
+  profileId: id,
+  refreshToken: "refresh",
+  expiresIn: Date.now() + 3_500_000,
+});
+const publish = (
+  overrides: Partial<PublishContext> = {},
+  load: () => ReturnType<typeof account> | null = account
+) =>
   snapchatPublisher.publish({ ...input, ...overrides }).pipe(
     Effect.provideService(ConnectionStore, {
-      getSocialProviderWithDecryptedTokens: () =>
-        Effect.succeed({
-          _id: "account",
-          socialType: "SNAPCHAT",
-          accessToken: "access",
-          profileId: id,
-          refreshToken: "refresh",
-          expiresIn: Date.now() + 3_500_000,
-        }),
+      getSocialProviderWithDecryptedTokens: () => Effect.sync(load),
       updateSocialProvider: () => Effect.void,
     }),
     Effect.result,
@@ -521,4 +524,65 @@ it("requires durable progress and matching settings before uploading", async () 
     });
   }
   expect(request).not.toHaveBeenCalled();
+});
+
+it.each([
+  "disconnect",
+  "transfer",
+  "profile",
+  "rotation",
+  "rotation to another profile",
+] as const)("checks the current grant after finalizing Spotlight media (%s)", async (change) => {
+  let current: ReturnType<typeof account> | null = account();
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(profile))
+    .mockResolvedValueOnce(inspect(20))
+    .mockResolvedValueOnce(Response.json(media))
+    .mockResolvedValueOnce(range(0, 19, 20))
+    .mockResolvedValueOnce(Response.json(ok))
+    .mockResolvedValueOnce(Response.json(ok))
+    .mockResolvedValueOnce(
+      Response.json(
+        change === "rotation to another profile"
+          ? {
+              ...ok,
+              public_profile: {
+                ...profile.public_profile,
+                id: crypto.randomUUID(),
+              },
+            }
+          : profile
+      )
+    )
+    .mockResolvedValueOnce(Response.json({ ...ok, spotlight_id: "posted" }));
+  vi.stubGlobal("fetch", request);
+  const save = vi.fn(async (state: Record<string, unknown>) => {
+    if ("snapchatReady" in state) {
+      const rotated = { ...account(), accessToken: "rotated" };
+      current = {
+        disconnect: null,
+        transfer: { ...account(), _id: "different" },
+        profile: { ...account(), profileId: crypto.randomUUID() },
+        rotation: rotated,
+        "rotation to another profile": rotated,
+      }[change];
+    }
+  });
+  const result = await publish({ persistProviderState: save }, () => current);
+  if (change === "rotation") {
+    expect(result).toMatchObject({ success: { platformPostId: "posted" } });
+    expect(request.mock.calls[6]?.[0]).toBe(
+      api + "/v1/public_profiles/my_profile"
+    );
+    expect(request.mock.calls[7]?.[1].headers.Authorization).toBe(
+      "Bearer rotated"
+    );
+  } else {
+    expect(request).toHaveBeenCalledTimes(
+      change === "rotation to another profile" ? 7 : 6
+    );
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(result._tag).toBe("Failure");
+  }
 });

@@ -8,6 +8,7 @@ import {
   publishRejected,
   tokenExpired,
 } from "../../errors";
+import { ConnectionStore } from "../../services/connection-store";
 import { ensureFreshCredentials } from "../../services/token-service";
 import type { PlatformPublisher, PublishContext } from "../../types";
 import { api, myProfile } from "./auth";
@@ -99,30 +100,40 @@ const publish = Effect.fn("Snapchat.publish")(function* ({
       return yield* ambiguousPublish(provider);
     }
   }
-  const {
-    socialType,
-    profileId,
-    accessToken: token,
-  } = yield* ensureFreshCredentials(socialProviderId);
-  if (socialType !== "SNAPCHAT" || !profileId) {
-    return yield* profileNotFound(provider);
-  }
-  if (ready && ready.profileId !== profileId) {
-    return yield* ambiguousPublish(provider);
-  }
-  const profile = yield* Effect.tryPromise({
-    try: () => myProfile(token),
-    catch: () =>
-      publishRejected(provider, "Unable to verify the Public Profile"),
-  });
-  if (profile?.id !== profileId) {
-    return yield* tokenExpired(
-      provider,
-      "Reconnect the selected Snapchat Public Profile"
+  const store = yield* ConnectionStore;
+  const readGrant = Effect.gen(function* () {
+    const selected =
+      yield* store.getSocialProviderWithDecryptedTokens(socialProviderId);
+    if (selected?.socialType !== "SNAPCHAT" || !selected.profileId) {
+      return yield* profileNotFound(provider);
+    }
+    if (ready && ready.profileId !== selected.profileId) {
+      return yield* ambiguousPublish(provider);
+    }
+    const { accessToken } = yield* ensureFreshCredentials(
+      socialProviderId,
+      selected
     );
-  }
+    return { profileId: selected.profileId, token: accessToken };
+  });
+  const { profileId, token } = yield* readGrant;
+  const verifyProfile = (token: string) =>
+    Effect.gen(function* () {
+      const profile = yield* Effect.tryPromise({
+        try: () => myProfile(token),
+        catch: () =>
+          publishRejected(provider, "Unable to verify the Public Profile"),
+      });
+      if (profile?.id !== profileId) {
+        return yield* tokenExpired(
+          provider,
+          "Reconnect the selected Snapchat Public Profile"
+        );
+      }
+    });
+  yield* verifyProfile(token);
   const owner = {
-    profileId: profile.id,
+    profileId,
     connectionId: socialProviderId,
     postId: content.postId,
     locale,
@@ -130,7 +141,7 @@ const publish = Effect.fn("Snapchat.publish")(function* ({
   const mediaId =
     ready?.mediaId ??
     (yield* Effect.tryPromise({
-      try: () => uploadSpotlight(profile.id, token, url),
+      try: () => uploadSpotlight(profileId, token, url),
       catch: () =>
         publishRejected(
           provider,
@@ -145,7 +156,7 @@ const publish = Effect.fn("Snapchat.publish")(function* ({
       try: () =>
         persistProviderState({
           snapchatReady: {
-            profileId: profile.id,
+            profileId,
             mediaId,
             fingerprint,
             finalizedAt: Date.now(),
@@ -154,21 +165,36 @@ const publish = Effect.fn("Snapchat.publish")(function* ({
       catch: () => publishRejected(provider, "Could not save finalized media"),
     });
   }
+  // A multipart upload may outlive the grant or its access token.
+  const current = yield* readGrant;
+  if (current.profileId !== profileId) {
+    return yield* profileNotFound(provider);
+  }
+  if (current.token !== token) {
+    yield* verifyProfile(current.token);
+  }
   yield* Effect.tryPromise({
     try: () =>
-      persistProviderState({
-        snapchatAttempt: { ...owner, mediaId },
-      }),
-    catch: () => publishRejected(provider, "Could not save media receipt"),
+      persistProviderState(
+        {
+          snapchatAttempt: { ...owner, mediaId },
+        },
+        { beforePublishTo: profileId }
+      ),
+    catch: () =>
+      publishRejected(
+        provider,
+        "Could not confirm the active target for Spotlight submission"
+      ),
   });
   const response = yield* Effect.tryPromise({
     try: () =>
-      fetch(api + "/v1/public_profiles/" + profile.id + "/spotlights", {
+      fetch(api + "/v1/public_profiles/" + profileId + "/spotlights", {
         method: "POST",
         redirect: "error",
         signal: AbortSignal.timeout(30_000),
         headers: {
-          Authorization: "Bearer " + token,
+          Authorization: "Bearer " + current.token,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({

@@ -181,6 +181,8 @@ describe("Durable publish outcomes", () => {
   it.each([
     "ready",
     "renewed",
+    "disconnect before submission",
+    "disconnect after acceptance",
     "wrong profile",
     "conflicting receipt",
     "attempted",
@@ -266,7 +268,31 @@ describe("Durable publish outcomes", () => {
         Response.json({ request_status: "SUCCESS", spotlight_id: "posted" })
       );
     vi.stubGlobal("fetch", request);
-    const runner = vi.fn(runPublish);
+    const runner = vi.fn<typeof runPublish>(async (type, ctx, store) =>
+      runPublish(
+        type,
+        {
+          ...ctx,
+          persistProviderState: async (state, ...args) => {
+            if (
+              (stage === "disconnect before submission" &&
+                "snapchatAttempt" in state) ||
+              (stage === "disconnect after acceptance" &&
+                state.stage === "spotlight_published")
+            ) {
+              await Effect.runPromise(
+                Effect.gen(function* () {
+                  const sql = yield* SqlClient.SqlClient;
+                  yield* sql`UPDATE connections SET disconnected_at=now() WHERE id=${seeded.connectionId}`;
+                }).pipe(Effect.provide(Pg))
+              );
+            }
+            await ctx.persistProviderState!(state, ...args);
+          },
+        },
+        store
+      )
+    );
     try {
       if (renewed) {
         for (const key of [
@@ -300,9 +326,24 @@ describe("Durable publish outcomes", () => {
       const [target] = await Effect.runPromise(
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
-          return yield* sql`SELECT status,retry_safe,platform_post_id,error FROM post_targets WHERE id=${seeded.targetId}`;
+          return yield* sql`SELECT status,retry_safe,platform_post_id,error,provider_state FROM post_targets WHERE id=${seeded.targetId}`;
         }).pipe(Effect.provide(Pg))
       );
+      if (stage === "disconnect before submission") {
+        expect(request).toHaveBeenCalledTimes(1);
+        expect(target).toMatchObject({
+          status: "failed",
+          platformPostId: null,
+          providerState: { snapchatReady: { mediaId } },
+        });
+        return;
+      }
+      if (stage === "disconnect after acceptance") {
+        expect(target?.providerState).toMatchObject({
+          stage: "spotlight_published",
+          spotlightId: "posted",
+        });
+      }
       expect(target).toMatchObject(
         blocked
           ? { status: "failed", retrySafe: false, platformPostId: null }
