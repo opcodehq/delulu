@@ -34,6 +34,7 @@ const commands = [
 const invokeHelp = (mode: "--toon" | "--json" | "--pretty", command: string) =>
   spawnSync(process.execPath, [entrypoint, mode, "help", command], {
     encoding: "utf8",
+    timeout: 5000,
     env: {
       ...process.env,
       DELULU_TELEMETRY_DISABLED: "1",
@@ -42,19 +43,18 @@ const invokeHelp = (mode: "--toon" | "--json" | "--pretty", command: string) =>
   });
 
 describe("public command output contract", () => {
-  it("emits decodable TOON help for every journey command", () => {
-    for (const command of commands) {
-      const result = invokeHelp("--toon", command);
-      expect(result.status, result.stderr).toBe(0);
-      expect(decode(result.stdout)).toMatchObject({
-        schema: "delulu.cli/v1",
-        status: "ok",
-        data: {
-          resultFields: ["status", "message", "summary", "data", "next"],
-        },
-      });
-    }
-  }, 30_000);
+  it.each(commands)("emits decodable TOON help for %s", (command) => {
+    const result = invokeHelp("--toon", command);
+    expect(result.status, result.stderr).toBe(0);
+    expect(decode(result.stdout)).toMatchObject({
+      schema: "delulu.cli/v1",
+      status: "ok",
+      message: `Help for ${command}`,
+      data: {
+        resultFields: ["status", "message", "summary", "data", "next"],
+      },
+    });
+  });
 
   it("keeps JSON and pretty help aligned", () => {
     const json = invokeHelp("--json", "post");
