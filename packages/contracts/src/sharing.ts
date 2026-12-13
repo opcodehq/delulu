@@ -4,7 +4,12 @@ import {
   MAX_SHARE_BODY_LENGTH,
 } from "@delulu/core/publishing/share-limits";
 import { Schema } from "effect";
-import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api";
+import {
+  HttpApi,
+  HttpApiEndpoint,
+  HttpApiGroup,
+  OpenApi,
+} from "effect/http-api";
 import {
   ConflictErrorResponse,
   ForbiddenErrorResponse,
@@ -179,6 +184,7 @@ export const ShareLinksGroup = HttpApiGroup.make("shareLinks")
     })
   )
   .middleware(Authentication)
+  .annotate(HttpApi.RedactedNames, { params: ["token"] })
   .annotate(OpenApi.Title, "Share links");
 
 /** Anonymous visitors of links shared with "anyone". */
@@ -201,4 +207,5 @@ export const PublicSharesGroup = HttpApiGroup.make("publicShares")
       ],
     })
   )
+  .annotate(HttpApi.RedactedNames, { params: ["token"] })
   .annotate(OpenApi.Title, "Public share links");

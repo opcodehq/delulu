@@ -21,7 +21,7 @@ import {
 } from "@delulu/services";
 import { Effect, Layer, Option } from "effect";
 import { SqlClient } from "effect/sql";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildWebHandler } from "../src/app";
 import { makeBaseLayer } from "../src/base-layer";
 import type { Env } from "../src/env";
@@ -148,6 +148,29 @@ describe("share link HTTP routes", () => {
       displayName: "Studio",
       segments: [{ text: "Launch thread", media: [] }],
     });
+  });
+
+  it("redacts link tokens in request logs even on failed access", async () => {
+    const log = vi.spyOn(console, "log").mockReturnValue(undefined);
+    try {
+      for (const prefix of ["/v1/public/shares", "/v1/shares"]) {
+        const path = prefix + "/private-preview-token";
+        await call(path);
+        await call(path + "/comments", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ body: "Check", authorName: "Guest" }),
+        });
+      }
+      const output = JSON.stringify(log.mock.calls);
+      expect(output).not.toContain("private-preview-token");
+      for (const prefix of ["/v1/public/shares", "/v1/shares"]) {
+        expect(output).toContain(prefix + "/REDACTED/comments");
+        expect(output).toContain(prefix + '/REDACTED"');
+      }
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("uses only the published brand of the link owner and honors revocation", async () => {
