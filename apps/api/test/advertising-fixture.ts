@@ -36,7 +36,7 @@ export const advertisingBase = (pg: ReturnType<typeof makePgLayer>) =>
     {
       clerk,
       pg,
-      rateLimiter: RateLimiterService.inMemoryLayer({ sessionPerMinute: 100 }),
+      rateLimiter: RateLimiterService.inMemoryLayer({ sessionPerMinute: 200 }),
     }
   );
 export function advertisingCalls(

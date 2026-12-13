@@ -49,3 +49,30 @@ CREATE TABLE google_ad_accounts (
 );
 CREATE INDEX google_ad_expiry ON google_ad_accounts(refresh_expires_at)
   WHERE encrypted_token IS NOT NULL;
+
+-- Keep the exact validated draft and operator history after disconnect. The
+-- old grant cannot authorize further commands against a reconnected account.
+CREATE TABLE google_ad_campaigns (
+  workspace_id text NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  revision text NOT NULL CHECK (revision ~ '^[0-9a-f]{64}$'),
+  grant_id uuid NOT NULL,
+  customer_id text NOT NULL,
+  draft jsonb NOT NULL,
+  previewed_by text NOT NULL,
+  validated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  phase text NOT NULL DEFAULT 'previewed'
+    CHECK (phase IN ('previewed','creating','uncertain','paused')),
+  requested_by text,
+  requested_at timestamptz,
+  campaign_id text,
+  budget_id text,
+  confirmed_at timestamptz,
+  recovered_by text,
+  PRIMARY KEY (workspace_id, revision),
+  UNIQUE (workspace_id, customer_id, campaign_id),
+  CHECK ((phase='previewed') = (requested_at IS NULL)),
+  CHECK ((phase='previewed') = (requested_by IS NULL)),
+  CHECK ((campaign_id IS NULL) = (budget_id IS NULL)),
+  CHECK (phase<>'paused' OR campaign_id IS NOT NULL),
+  CHECK ((phase='paused') = (confirmed_at IS NOT NULL))
+);

@@ -5,9 +5,14 @@ export {
   startGoogleAds,
 } from "./google-ads-consent";
 export {
+  createPausedSearch,
+  previewGoogleSearch,
+  reconcileSearch,
+  searchStatus,
+} from "./google-ads-delivery";
+export {
   disconnectGoogleAds,
   listLinkedGoogleAds,
-  previewGoogleSearch,
   readLinkedGoogleAds,
 } from "./google-ads-grants";
 export {

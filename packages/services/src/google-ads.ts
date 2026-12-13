@@ -333,3 +333,70 @@ export const validateGoogleAdsOperations = Effect.fnUntraced(function* (
     }
   }
 });
+
+export { search as searchGoogleAds };
+const mutationReceipt = Schema.Struct({
+  mutateOperationResponses: Schema.Array(
+    Schema.Record(
+      Schema.String,
+      Schema.Struct({ resourceName: Schema.NonEmptyString })
+    )
+  ),
+  partialFailureError: Schema.optional(Schema.Unknown),
+});
+export function resourceId(resourceName: string | undefined, base: string) {
+  if (!resourceName?.startsWith(base)) {
+    return;
+  }
+  const id = resourceName.slice(base.length);
+  return Schema.is(googleAdsId)(id) ? id : undefined;
+}
+export const sendPausedSearch = Effect.fnUntraced(function* (
+  credentials: GoogleAdsCredentials,
+  plan: import("./google-ads-campaign").SearchPlan
+) {
+  const { draft, loginCustomerId } = plan.preview;
+  const base = "customers/" + draft.customerId;
+  const result = yield* request(
+    credentials,
+    base + "/googleAds:mutate",
+    mutationReceipt,
+    {
+      loginCustomerId,
+      body: {
+        mutateOperations: plan.operations,
+        validateOnly: false,
+        partialFailure: false,
+      },
+    }
+  );
+  const responses = result.mutateOperationResponses;
+  const budgetId = resourceId(
+    responses[0]?.campaignBudgetResult?.resourceName,
+    base + "/campaignBudgets/"
+  );
+  const campaignId = resourceId(
+    responses[1]?.campaignResult?.resourceName,
+    base + "/campaigns/"
+  );
+  if (
+    !(budgetId && campaignId) ||
+    result.partialFailureError !== undefined ||
+    responses.length !== plan.operations.length ||
+    responses.some((row) => Object.keys(row).length !== 1)
+  ) {
+    return yield* googleAdsFailure("uncertain");
+  }
+  const ids = new Set<string>();
+  for (const row of responses.slice(2)) {
+    const id = resourceId(
+      row.campaignCriterionResult?.resourceName,
+      base + "/campaignCriteria/" + campaignId + "~"
+    );
+    if (!id || ids.has(id)) {
+      return yield* googleAdsFailure("uncertain");
+    }
+    ids.add(id);
+  }
+  return { campaignId, budgetId };
+});

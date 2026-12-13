@@ -144,12 +144,28 @@ export const GoogleSearchDraft = Schema.Struct({
     return days >= 3 && days <= 90;
   })
 );
+const revision = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
+export const GoogleCampaignKey = Schema.Struct({ ...selection, revision });
+export const GoogleCampaignState = Schema.Union([
+  Schema.Struct({
+    ...GoogleCampaignKey.fields,
+    phase: Schema.Literals(["previewed", "creating", "uncertain"]),
+  }),
+  Schema.Struct({
+    ...GoogleCampaignKey.fields,
+    phase: Schema.Literal("paused"),
+    campaignId: id,
+    budgetId: id,
+    confirmedAt: Schema.NonEmptyString,
+  }),
+]);
 export const GoogleSearchPreview = Schema.Struct({
   draft: GoogleSearchDraft,
   loginCustomerId: Schema.NullOr(id),
   timeZone: Schema.NonEmptyString,
   testAccount: Schema.Boolean,
-  revision: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+  revision,
+  providerName: Schema.NonEmptyString,
   channel: Schema.Literal("SEARCH"),
   status: Schema.Literal("PAUSED"),
   bidding: Schema.Literal("MANUAL_CPC"),
@@ -159,6 +175,28 @@ export const GoogleSearchPreview = Schema.Struct({
 });
 const group = HttpApiGroup.make("googleAds")
   .add(
+    HttpApiEndpoint.post(
+      "createPausedSearch",
+      "/campaigns/search/create-paused",
+      {
+        ...common,
+        payload: Schema.Struct({
+          ...GoogleCampaignKey.fields,
+          action: Schema.Literal("CREATE_PAUSED"),
+        }),
+        success: GoogleCampaignState,
+      }
+    ),
+    HttpApiEndpoint.post("searchStatus", "/campaigns/search/status", {
+      ...common,
+      payload: GoogleCampaignKey,
+      success: GoogleCampaignState,
+    }),
+    HttpApiEndpoint.post("reconcileSearch", "/campaigns/search/reconcile", {
+      ...common,
+      payload: GoogleCampaignKey,
+      success: GoogleCampaignState,
+    }),
     HttpApiEndpoint.post("previewSearch", "/campaigns/search/preview", {
       ...common,
       payload: GoogleSearchDraft,

@@ -1,4 +1,3 @@
-import type { GoogleSearchDraft } from "@delulu/contracts/google-advertising";
 import { Clock, Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { type AdvertisingSession, digest } from "./advertising-session";
@@ -6,10 +5,7 @@ import {
   type GoogleAdsRoute,
   googleAdsFailure,
   googleAdsId,
-  validateGoogleAdsOperations,
-  verifyGoogleAdsCustomer,
 } from "./google-ads";
-import { parseSearchDraft, searchCampaignPlan } from "./google-ads-campaign";
 import { issueGoogleAdsToken } from "./google-ads-oauth";
 import {
   googleAdsAssets,
@@ -100,21 +96,22 @@ export const disconnectGoogleAds = Effect.fnUntraced(function* (
   );
 });
 
-const loadAccount = Effect.fnUntraced(function* (
+export const loadAccount = Effect.fnUntraced(function* (
   input: AdvertisingSession,
-  selection: Selection
+  selection: Selection,
+  lock = false
 ) {
   if (!validSelection(selection)) {
     return yield* googleAdsFailure("invalid");
   }
   const sql = yield* SqlClient.SqlClient;
-  yield* authorize(input);
+  yield* authorize(input, lock);
   const [row] = yield* sql<
     SavedAccount & { refreshingAt: Date | null }
   >`SELECT a.workspace_id,a.customer_id,a.login_customer_id,a.grant_id,a.revision_id,a.encrypted_token,
  a.currency,a.time_zone,a.test_account,a.refreshing_at,r.encrypted_app FROM google_ad_accounts a JOIN google_ad_apps r USING(workspace_id,revision_id)
  WHERE a.workspace_id=${input.workspaceId} AND a.customer_id=${selection.customerId} AND a.grant_id=${selection.grantId}
- AND a.encrypted_token IS NOT NULL AND (a.refresh_expires_at IS NULL OR a.refresh_expires_at>clock_timestamp())`;
+ AND a.encrypted_token IS NOT NULL AND (a.refresh_expires_at IS NULL OR a.refresh_expires_at>clock_timestamp()) ${lock ? sql`FOR SHARE OF a,r` : sql``}`;
   if (!row) {
     return yield* googleAdsFailure("denied");
   }
@@ -124,7 +121,7 @@ const loadAccount = Effect.fnUntraced(function* (
   return row;
 });
 
-const credentialsFor = Effect.fnUntraced(function* (
+export const credentialsFor = Effect.fnUntraced(function* (
   input: AdvertisingSession,
   row: SavedAccount
 ) {
@@ -215,7 +212,7 @@ export const readLinkedGoogleAds = Effect.fnUntraced(function* (
   return { ...page, nextCursor };
 });
 
-const recheckAccount = Effect.fnUntraced(function* (
+export const recheckAccount = Effect.fnUntraced(function* (
   input: AdvertisingSession,
   row: SavedAccount,
   account: Pick<SavedAccount, "currency" | "timeZone" | "testAccount">
@@ -230,19 +227,4 @@ const recheckAccount = Effect.fnUntraced(function* (
   ) {
     return yield* googleAdsFailure("conflict");
   }
-});
-
-export const previewGoogleSearch = Effect.fnUntraced(function* (
-  input: AdvertisingSession,
-  request: typeof GoogleSearchDraft.Type
-) {
-  const draft = yield* parseSearchDraft(request);
-  const row = yield* loadAccount(input, draft);
-  const plan = yield* searchCampaignPlan(draft, row, grantBinding(row));
-  const credentials = yield* credentialsFor(input, row);
-  const account = yield* verifyGoogleAdsCustomer(credentials, row);
-  yield* recheckAccount(input, row, account);
-  yield* validateGoogleAdsOperations(credentials, account, plan.operations);
-  yield* recheckAccount(input, row, account);
-  return plan.preview;
 });

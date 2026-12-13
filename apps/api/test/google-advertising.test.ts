@@ -325,3 +325,201 @@ it("validates only paused Search plans with a bound manager and rejects invalid 
   expect(send).toHaveBeenCalledTimes(20);
   await ok("disconnect", { customerId: "22", grantId });
 });
+
+it.each([
+  "accepted",
+  "lost",
+  "foreign",
+  "delayed",
+])("claims a paused campaign once and verifies a %s response", async (outcome) => {
+  const { attempt, state } = await start();
+  const send = replies(tokens, ...verify, ...verify, {});
+  await ok("callback", { ...attempt, state, code: "private-code" });
+  const completed = await ok("complete", {
+    ...attempt,
+    customerId: "22",
+    loginCustomerId: "11",
+  });
+  const { grantId } = completed.receipt as { grantId: string };
+  const draft = {
+    grantId,
+    customerId: "22",
+    currency: "USD",
+    totalBudgetMicros: "120000000",
+    name: "Summer's promotion",
+    locationIds: ["2840"],
+    languageIds: ["1000"],
+    start: "2096-04-01",
+    end: "2096-04-07",
+    politicalAdvertising: "DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING",
+  };
+  const base = "campaigns/search/";
+  const preview = await ok(base + "preview", draft);
+  const key = { customerId: "22", grantId, revision: preview.revision };
+  const action = { ...key, action: "CREATE_PAUSED" };
+  const createPath = base + "create-paused";
+  expect(await ok(base + "status", key)).toEqual({
+    ...key,
+    phase: "previewed",
+  });
+  expect((await call(createPath, key)).status).toBe(400);
+  expect(
+    (await call(createPath, { ...action, totalBudgetMicros: "1" })).status
+  ).toBe(400);
+  expect((await call(createPath, action, "stranger")).status).toBe(403);
+  expect(send).toHaveBeenCalledTimes(10);
+  const budget = "customers/22/campaignBudgets/99";
+  const campaignId = String(
+    80 + ["accepted", "lost", "foreign", "delayed"].indexOf(outcome)
+  );
+  const campaign = "customers/22/campaigns/" + campaignId;
+  const receipt = {
+    mutateOperationResponses: [
+      { campaignBudgetResult: { resourceName: budget } },
+      {
+        campaignResult: {
+          resourceName:
+            outcome === "foreign"
+              ? "customers/33/campaigns/" + campaignId
+              : campaign,
+        },
+      },
+      ...["1", "2"].map((id) => ({
+        campaignCriterionResult: {
+          resourceName:
+            "customers/22/campaignCriteria/" + campaignId + "~" + id,
+        },
+      })),
+    ],
+  };
+  const match = {
+    campaign: {
+      id: campaignId,
+      resourceName: campaign,
+      name: preview.providerName,
+      campaignBudget: budget,
+      status: "PAUSED",
+      advertisingChannelType: "SEARCH",
+      biddingStrategyType: "MANUAL_CPC",
+      startDateTime: draft.start + " 00:00:00",
+      endDateTime: draft.end + " 23:59:59",
+      containsEuPoliticalAdvertising: draft.politicalAdvertising,
+      networkSettings: {
+        targetGoogleSearch: true,
+        targetSearchNetwork: false,
+        targetContentNetwork: false,
+        targetPartnerSearchNetwork: false,
+      },
+      geoTargetTypeSetting: { positiveGeoTargetType: "PRESENCE" },
+    },
+    campaignBudget: {
+      resourceName: budget,
+      explicitlyShared: false,
+      period: "CUSTOM_PERIOD",
+      deliveryMethod: "STANDARD",
+      totalAmountMicros: draft.totalBudgetMicros,
+    },
+  };
+  const targets = [
+    {
+      type: "LOCATION",
+      location: { geoTargetConstant: "geoTargetConstants/2840" },
+    },
+    {
+      type: "LANGUAGE",
+      language: { languageConstant: "languageConstants/1000" },
+    },
+  ].map((target) => ({
+    campaign: { id: campaignId },
+    campaignCriterion: { ...target, negative: false, status: "ENABLED" },
+  }));
+  const queue = (...pages: unknown[]) => {
+    for (const page of pages) {
+      send.mockResolvedValueOnce(Response.json(page));
+    }
+  };
+  queue(...verify);
+  if (outcome === "lost") {
+    send.mockRejectedValueOnce(new Error("lost response"));
+  } else {
+    queue(receipt);
+  }
+  if (outcome === "accepted") {
+    queue({ results: [match] }, { results: targets });
+  }
+  if (outcome === "delayed") {
+    queue({ results: [] });
+  }
+  const result = await ok(createPath, action);
+  expect(JSON.parse(String(send.mock.calls[14]?.[1]?.body))).toEqual({
+    ...JSON.parse(String(send.mock.calls[9]?.[1]?.body)),
+    validateOnly: false,
+  });
+  const count = send.mock.calls.length;
+  expect(await ok(createPath, action)).toEqual(result);
+  expect(send).toHaveBeenCalledTimes(count);
+  if (outcome !== "accepted") {
+    expect(result).toEqual({ ...key, phase: "uncertain" });
+    if (outcome === "delayed") {
+      queue(...verify, {
+        results: [
+          {
+            ...match,
+            campaign: {
+              ...match.campaign,
+              id: "66",
+              resourceName: "customers/22/campaigns/66",
+            },
+          },
+        ],
+      });
+      expect(await ok(base + "reconcile", key)).toEqual(result);
+    }
+    for (const pages of [
+      [{ results: [] }],
+      [{ results: [match, match] }],
+      [{ results: [match], nextPageToken: "more" }],
+      [
+        {
+          results: [
+            {
+              ...match,
+              campaignBudget: {
+                ...match.campaignBudget,
+                totalAmountMicros: "1",
+              },
+            },
+          ],
+        },
+      ],
+      [
+        {
+          results: [
+            { ...match, campaign: { ...match.campaign, status: "ENABLED" } },
+          ],
+        },
+      ],
+      [{ results: [match] }, { results: [targets[0], targets[0]] }],
+      [{ results: [match] }, { results: targets.slice(1) }],
+    ]) {
+      queue(...verify, ...pages);
+      expect(await ok(base + "reconcile", key)).toEqual(result);
+    }
+    queue(...verify, { results: [match] }, { results: targets });
+  }
+  const confirmed = await ok(base + "reconcile", key);
+  expect(confirmed).toMatchObject({
+    ...key,
+    phase: "paused",
+    campaignId,
+    budgetId: "99",
+  });
+  expect(await ok(createPath, action)).toEqual(confirmed);
+  expect(await ok(base + "status", key)).toEqual(confirmed);
+  expect(
+    send.mock.calls.filter(([url]) => String(url).endsWith(":mutate"))
+  ).toHaveLength(2);
+  expect(JSON.stringify(send.mock.calls.slice(15))).not.toContain("Summer");
+  await ok("disconnect", { customerId: "22", grantId });
+  expect((await call(base + "status", key)).status).toBe(403);
+});

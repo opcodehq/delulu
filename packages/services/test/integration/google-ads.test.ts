@@ -10,6 +10,11 @@ import {
   startGoogleAds,
 } from "../../src/google-ads-consent";
 import {
+  createPausedSearch,
+  previewGoogleSearch,
+  searchStatus,
+} from "../../src/google-ads-delivery";
+import {
   disconnectGoogleAds,
   listLinkedGoogleAds,
   readLinkedGoogleAds,
@@ -401,5 +406,85 @@ it("refuses a copied credential envelope before any account request", async () =
   expect(
     await run(Effect.flip(readLinkedGoogleAds(input, receipt, report)))
   ).toMatchObject({ reason: "invalid" });
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+async function previewCampaign() {
+  const { input, receipt, fetch } = await link();
+  for (const value of [roots, profile, {}]) {
+    fetch.mockResolvedValueOnce(Response.json(value));
+  }
+  const { grantId, customerId } = receipt;
+  const { revision } = await run(
+    previewGoogleSearch(input, {
+      customerId,
+      grantId,
+      name: "Sale",
+      currency: "USD",
+      totalBudgetMicros: "50000000",
+      locationIds: ["2840"],
+      languageIds: ["1000"],
+      start: "2096-03-01",
+      end: "2096-03-07",
+      politicalAdvertising: "DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING",
+    })
+  );
+  fetch.mockClear();
+  return {
+    input,
+    fetch,
+    key: { customerId, grantId, revision, action: "CREATE_PAUSED" as const },
+  };
+}
+
+it("claims once under concurrent creation and never redispatches after a crash", async () => {
+  const { input, fetch, key } = await previewCampaign();
+  let mutations = 0;
+  fetch.mockImplementation(async (url) => {
+    if (String(url).endsWith(":mutate")) {
+      mutations++;
+      throw new Error("lost");
+    }
+    return Response.json(
+      String(url).includes("listAccessibleCustomers") ? roots : profile
+    );
+  });
+  await Promise.all([
+    run(createPausedSearch(input, key)),
+    run(createPausedSearch(input, key)),
+  ]);
+  expect(mutations).toBe(1);
+  expect((await run(searchStatus(input, key))).phase).toBe("uncertain");
+  await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE google_ad_campaigns SET phase='creating',requested_at=clock_timestamp()-interval '2 minutes' WHERE revision=${key.revision}`;
+    })
+  );
+  fetch.mockClear();
+  expect((await run(createPausedSearch(input, key))).phase).toBe("uncertain");
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("refuses expired previews and stored draft changes before contacting Google", async () => {
+  const { input, key, fetch } = await previewCampaign();
+  await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE google_ad_campaigns SET validated_at=clock_timestamp()-interval '16 minutes' WHERE revision=${key.revision}`;
+    })
+  );
+  expect(await run(Effect.flip(createPausedSearch(input, key)))).toMatchObject({
+    reason: "conflict",
+  });
+  await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE google_ad_campaigns SET validated_at=clock_timestamp(),draft=draft||'{"totalBudgetMicros":"99999999"}'::jsonb WHERE revision=${key.revision}`;
+    })
+  );
+  expect(await run(Effect.flip(createPausedSearch(input, key)))).toMatchObject({
+    reason: "conflict",
+  });
   expect(fetch).not.toHaveBeenCalled();
 });

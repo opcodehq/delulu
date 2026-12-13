@@ -4,6 +4,7 @@ import {
   acceptGoogleAdsCode,
   cancelGoogleAds,
   completeGoogleAds,
+  createPausedSearch,
   disconnectGoogleAds,
   googleAdsStatus,
   inspectGoogleAdsRoot,
@@ -12,6 +13,8 @@ import {
   listLinkedGoogleAds,
   previewGoogleSearch,
   readLinkedGoogleAds,
+  reconcileSearch,
+  searchStatus,
   startGoogleAds,
 } from "@delulu/services/private-google-advertising";
 import { Effect, Layer } from "effect";
@@ -26,6 +29,31 @@ export const GoogleConsentHandlers = HttpApiBuilder.group(
   "googleAds",
   (handlers) =>
     handlers
+      .handle(
+        "createPausedSearch",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* createPausedSearch(
+            yield* session(params),
+            payload
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "searchStatus",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* searchStatus(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
+      .handle(
+        "reconcileSearch",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* reconcileSearch(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
       .handle(
         "previewSearch",
         Effect.fnUntraced(function* ({ params, payload }) {
