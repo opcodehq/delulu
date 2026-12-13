@@ -4,6 +4,7 @@ import { threadIssue } from "@delulu/connections/catalog";
 import {
   ConnectionStore,
   canResumePublish,
+  confirmedThreadRoot,
   runPublish,
 } from "@delulu/connections/worker";
 import {
@@ -131,16 +132,46 @@ const updatePostStatus = Effect.fnUntraced(function* (
   });
 });
 
-const savedPublication = (row: Record<string, unknown>) =>
-  (
-    row.providerState as {
-      executionOutcome?: Awaited<ReturnType<PublishRunner>>;
-    } | null
-  )?.executionOutcome;
+interface DeliveryReceipt {
+  status: "PUBLISHED";
+  result: { platformPostId: string; platformPostUrl: string };
+}
+
+function savedPublication(
+  row: Record<string, unknown>,
+  segmentCount: number,
+  exhausted: boolean
+): DeliveryReceipt | undefined {
+  const state = row.providerState as Record<string, unknown> | undefined;
+  const saved = state?.executionOutcome as
+    | Awaited<ReturnType<PublishRunner>>
+    | undefined;
+  if (saved?.status === "PUBLISHED") {
+    return saved;
+  }
+  // Give the current publisher time to finish its optional permalink lookup.
+  if (row.status !== "publishing" || !(exhausted || row.leaseExpired)) {
+    return;
+  }
+  const id = confirmedThreadRoot(
+    String(row.platform),
+    row.settings,
+    state,
+    segmentCount
+  );
+  if (id) {
+    return {
+      status: "PUBLISHED",
+      result: { platformPostId: id, platformPostUrl: "" },
+    };
+  }
+}
 
 const finalizeOutcome = (
   row: Record<string, unknown>,
-  outcome: Exclude<Awaited<ReturnType<PublishRunner>>, { status: "CONTINUE" }>,
+  outcome:
+    | DeliveryReceipt
+    | Extract<Awaited<ReturnType<PublishRunner>>, { status: "FAILED" }>,
   mediaIds: string[],
   acquired: number
 ) =>
@@ -158,12 +189,26 @@ const finalizeOutcome = (
         if (!parents[0]) {
           return;
         }
-        const fence = yield* sql<{
+        const [fence] = yield* sql<{
           attempts: number;
-        }>`SELECT attempts FROM post_targets
-          WHERE id = ${targetId} AND revision_id = ${row.revisionId} AND superseded_at IS NULL AND status IN ('pending','publishing','failed') FOR UPDATE`;
-        if (fence[0]?.attempts !== acquired) {
+          status: string;
+          platformPostId: string | null;
+        }>`SELECT attempts, status, platform_post_id FROM post_targets
+          WHERE id = ${targetId} AND revision_id = ${row.revisionId} AND superseded_at IS NULL FOR UPDATE`;
+        if (fence?.attempts !== acquired) {
           throw new Error("Publish attempt was superseded");
+        }
+        if (fence.status === "published") {
+          // Another recovery committed this exact receipt while we waited.
+          if (
+            outcome.status === "PUBLISHED" &&
+            fence.platformPostId === outcome.result.platformPostId
+          ) {
+            return;
+          }
+          throw new Error(
+            "Publish result conflicts with the committed receipt"
+          );
         }
         if (outcome.status === "PUBLISHED") {
           yield* sql`UPDATE post_targets SET status = 'published', platform_post_id = ${outcome.result.platformPostId},
@@ -264,6 +309,7 @@ const loadSelectedTarget = Effect.fnUntraced(function* (
   const rows = yield* sql<Record<string, unknown>>`
       SELECT t.id, t.post_id, t.connection_id, t.group_id, t.settings, t.revision_id,
              t.provider_state, t.status, t.attempts, t.retry_safe,
+             t.updated_at < now() - interval '15 minutes' AS lease_expired,
              r.content, p.workspace_id, c.platform, p.status AS post_status
       FROM post_targets t JOIN posts p ON p.id = t.post_id
       JOIN connections c ON c.id = t.connection_id AND c.workspace_id = p.workspace_id
@@ -336,14 +382,10 @@ export const exhaustPublishTarget = Effect.fn("exhaustPublishTarget")(
         if (!row || row.postId !== parents[0].id) {
           return;
         }
-        const saved = savedPublication(row);
-        if (saved?.status === "PUBLISHED") {
-          yield* finalizeOutcome(
-            row,
-            saved,
-            targetMedia(row).mediaIds,
-            Number(row.attempts)
-          );
+        const { group, mediaIds } = targetMedia(row);
+        const saved = savedPublication(row, group?.segments.length ?? 0, true);
+        if (saved) {
+          yield* finalizeOutcome(row, saved, mediaIds, Number(row.attempts));
         } else if (row.status === "pending" || row.status === "publishing") {
           yield* finalizeOutcome(
             row,
@@ -414,14 +456,21 @@ const processProgram = (
     const providerState = row.providerState as
       | Record<string, unknown>
       | undefined;
-    const savedOutcome = savedPublication(row);
-    if (row.status === "failed" && savedOutcome?.status !== "PUBLISHED") {
-      return;
-    }
     const { group, mediaIds } = targetMedia(row);
-    if (savedOutcome?.status === "PUBLISHED") {
+    const savedOutcome = savedPublication(
+      row,
+      group?.segments.length ?? 0,
+      false
+    );
+    if (savedOutcome) {
       yield* finalizeOutcome(row, savedOutcome, mediaIds, Number(row.attempts));
       return;
+    }
+    if (row.status === "failed") {
+      return;
+    }
+    if (row.status === "publishing" && !row.leaseExpired) {
+      return Date.now() + 15 * 60 * 1000;
     }
     if (!group) {
       yield* failBeforePublish("Target content group not found");
@@ -546,7 +595,6 @@ const processProgram = (
         yield* lockBillingAccount({ workspaceId: String(row.workspaceId) });
         if (
           !(
-            savedOutcome ||
             (yield* entitlements.isCommunity) ||
             (yield* workspaceSubscriptionActive(String(row.workspaceId)))
           )
@@ -572,18 +620,15 @@ const processProgram = (
         }
         const targets = yield* sql<{
           status: string;
-          updatedAt: Date;
+          leaseExpired: boolean;
           attempts: number;
-        }>`SELECT status, updated_at, attempts FROM post_targets
+        }>`SELECT status, updated_at < now() - interval '15 minutes' AS lease_expired, attempts FROM post_targets
           WHERE id = ${targetId} AND superseded_at IS NULL AND revision_id = ${row.revisionId} FOR UPDATE`;
         const target = targets[0];
         if (
           !target ||
           (target.status !== "pending" &&
-            !(
-              target.status === "publishing" &&
-              target.updatedAt.getTime() < Date.now() - 15 * 60 * 1000
-            ))
+            !(target.status === "publishing" && target.leaseExpired))
         ) {
           return target?.status === "publishing" ? false : null;
         }
@@ -592,7 +637,6 @@ const processProgram = (
         }
         if (
           target.status === "publishing" &&
-          !savedOutcome &&
           !canResumePublish(platform, providerState, "expired-lease")
         ) {
           yield* failBeforePublish(
@@ -622,30 +666,28 @@ const processProgram = (
       });
       return;
     }
-    let outcome =
-      savedOutcome ??
-      (yield* Effect.promise(() =>
-        publishRunner(
-          platform,
-          {
-            content: publishInput,
-            socialProviderId: String(row.connectionId),
-            providerState,
-            persistProviderState: async (state) => {
-              const updated = await Effect.runPromise(
-                sql<{ id: string }>`UPDATE post_targets
+    let outcome = yield* Effect.promise(() =>
+      publishRunner(
+        platform,
+        {
+          content: publishInput,
+          socialProviderId: String(row.connectionId),
+          providerState,
+          persistProviderState: async (state) => {
+            const updated = await Effect.runPromise(
+              sql<{ id: string }>`UPDATE post_targets
                 SET provider_state = ${JSON.stringify(state)}::jsonb
                 WHERE id = ${targetId} AND status = 'publishing' AND attempts = ${acquired}
                 RETURNING id`
-              );
-              if (updated.length !== 1) {
-                throw new Error("Publish progress lease is no longer active");
-              }
-            },
+            );
+            if (updated.length !== 1) {
+              throw new Error("Publish progress lease is no longer active");
+            }
           },
-          connectionStore
-        )
-      ));
+        },
+        connectionStore
+      )
+    );
     if (outcome.status === "FAILED" && outcome.retryable) {
       const states = yield* sql<{
         providerState: Record<string, unknown>;
@@ -668,7 +710,7 @@ const processProgram = (
     }
     // Persist the confirmed result before ancillary work can fail. A restart
     // finalizes this result without sending another provider create request.
-    if (outcome.status === "PUBLISHED" && !savedOutcome) {
+    if (outcome.status === "PUBLISHED") {
       const persisted = yield* sql<{ id: string }>`UPDATE post_targets
         SET provider_state = provider_state || ${JSON.stringify({ executionOutcome: outcome })}::jsonb
         WHERE id = ${targetId} AND status = 'publishing' AND attempts = ${acquired} RETURNING id`;

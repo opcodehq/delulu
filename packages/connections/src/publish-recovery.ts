@@ -50,3 +50,54 @@ export function canResumePublish(
     (reason === "retryable-error" && checkpoint.reason === "internal")
   );
 }
+
+const decimalId = /^[1-9][0-9]*$/;
+const isPostId = (id: unknown): id is string =>
+  typeof id === "string" && decimalId.test(id);
+
+// A segment prefix cannot prove whether the next create went through. Only
+// the full ordered set, or an Article's published post ID, closes the target.
+export function confirmedThreadRoot(
+  platform: string,
+  settings: unknown,
+  state: Record<string, unknown> | undefined,
+  segmentCount: number
+): string | undefined {
+  if (
+    !(state && segmentCount) ||
+    (platform !== "THREADS" && platform !== "TWITTER") ||
+    !settings ||
+    typeof settings !== "object" ||
+    !("platform" in settings) ||
+    settings.platform !== platform ||
+    !("values" in settings) ||
+    !settings.values ||
+    typeof settings.values !== "object" ||
+    Array.isArray(settings.values)
+  ) {
+    return;
+  }
+  const format =
+    "format" in settings.values ? settings.values.format : undefined;
+  if (platform === "TWITTER" && format === "article") {
+    return segmentCount === 1 &&
+      isPostId(state.articleId) &&
+      isPostId(state.articlePostId) &&
+      state.publishedSegmentIds === undefined
+      ? state.articlePostId
+      : undefined;
+  }
+  const ids = state.publishedSegmentIds;
+  if (
+    (format !== undefined && !(platform === "TWITTER" && format === "post")) ||
+    state.articleId !== undefined ||
+    state.articlePostId !== undefined ||
+    !Array.isArray(ids) ||
+    ids.length !== segmentCount ||
+    !ids.every(isPostId) ||
+    new Set(ids).size !== segmentCount
+  ) {
+    return;
+  }
+  return ids[0];
+}

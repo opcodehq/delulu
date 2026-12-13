@@ -30,7 +30,7 @@ import axios from "axios";
 import { Effect, String as EffectString, Layer, Redacted } from "effect";
 import { SqlClient } from "effect/sql";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { publishTarget } from "./publish-target";
+import { exhaustPublishTarget, publishTarget } from "./publish-target";
 
 const followups: unknown[] = [];
 const execute = (
@@ -46,38 +46,7 @@ const execute = (
       runAt: Date.now(),
       maxAttempts: 5,
     },
-    Layer.mergeAll(
-      Pg,
-      Layer.succeed(WorkspaceWebhookConfig, {
-        workspaceIds: new Set(enableWebhooks ? [seeded.workspaceId] : []),
-        token: undefined,
-      }),
-      EntitlementPolicy.layer.pipe(
-        Layer.provide(
-          DeploymentConfig.layer({
-            mode: "hosted",
-            registrationEnabled: true,
-            version: "test",
-            communityApiRatePerMinute: 120,
-          })
-        )
-      ),
-      Layer.succeed(
-        TokenCipher,
-        TokenCipher.of(makeTokenCipher("integration-key"))
-      ),
-      Layer.succeed(
-        JobService,
-        JobService.of({
-          enqueue: (input) =>
-            Effect.sync(() => {
-              followups.push(input);
-              return crypto.randomUUID();
-            }),
-          cancel: () => Effect.void,
-        })
-      )
-    ),
+    workerLayer(seeded.workspaceId, enableWebhooks),
     runner
   );
 
@@ -90,6 +59,40 @@ const Pg = PgClient.layer({
     process.env.DATABASE_URL ?? "postgres://delulu:delulu@localhost:5432/delulu"
   ),
 });
+
+const workerLayer = (workspaceId: string, enableWebhooks: boolean) =>
+  Layer.mergeAll(
+    Pg,
+    Layer.succeed(WorkspaceWebhookConfig, {
+      workspaceIds: new Set(enableWebhooks ? [workspaceId] : []),
+      token: undefined,
+    }),
+    EntitlementPolicy.layer.pipe(
+      Layer.provide(
+        DeploymentConfig.layer({
+          mode: "hosted",
+          registrationEnabled: true,
+          version: "test",
+          communityApiRatePerMinute: 120,
+        })
+      )
+    ),
+    Layer.succeed(
+      TokenCipher,
+      TokenCipher.of(makeTokenCipher("integration-key"))
+    ),
+    Layer.succeed(
+      JobService,
+      JobService.of({
+        enqueue: (input) =>
+          Effect.sync(() => {
+            followups.push(input);
+            return crypto.randomUUID();
+          }),
+        cancel: () => Effect.void,
+      })
+    )
+  );
 
 const seed = (
   text: string | string[],
@@ -783,6 +786,90 @@ describe("Durable publish outcomes", () => {
       }).pipe(Effect.provide(Pg))
     );
     expect(state[0]).toEqual({ status: "pending", retrySafe: true });
+  });
+
+  it.each([
+    { platform: "THREADS", ids: ["101", "102"], status: "published" },
+    { platform: "TWITTER", ids: ["101", "102"], status: "published" },
+    { platform: "THREADS", ids: ["101"], status: "failed" },
+    { platform: "TWITTER", ids: ["101", "101"], status: "failed" },
+    {
+      platform: "THREADS",
+      ids: ["101", "102"],
+      status: "publishing",
+      active: true,
+    },
+    { platform: "TWITTER", ids: [], status: "published", article: true },
+  ])("reconciles $platform receipts $ids as $status without sending a create", async ({
+    platform,
+    ids,
+    status,
+    active,
+    article,
+  }) => {
+    const seeded = await seed(article ? "Article" : ["Root", "Reply"]);
+    const state = article
+      ? { articleId: "300", articlePostId: "101" }
+      : { publishedSegmentIds: ids };
+    const settings = { platform, values: article ? { format: "article" } : {} };
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE connections SET platform=${platform} WHERE id=${seeded.connectionId}`;
+        yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
+        yield* sql`INSERT INTO post_targets
+        (id,post_id,connection_id,group_id,settings,status,attempts,retry_safe,updated_at,provider_state)
+        VALUES (${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.groupId},${JSON.stringify(settings)}::jsonb,
+          'publishing',1,false,${new Date(Date.now() - (active || article ? 0 : 3_600_000))},${JSON.stringify(state)}::jsonb)`;
+      }).pipe(Effect.provide(Pg))
+    );
+    const runner = vi
+      .fn<typeof runPublish>()
+      .mockRejectedValue(new Error("Unexpected redelivery"));
+    const before = followups.length;
+    if (article) {
+      await Effect.runPromise(
+        exhaustPublishTarget(
+          seeded.workspaceId,
+          seeded.targetId,
+          "Attempts exhausted"
+        ).pipe(Effect.provide(workerLayer(seeded.workspaceId, true)))
+      );
+    } else if (status === "published") {
+      await Promise.all(
+        Array.from({ length: 4 }, () => execute(seeded, runner, true))
+      );
+    } else {
+      const resumeAt = await execute(seeded, runner, true);
+      if (active) {
+        expect(resumeAt).toBeGreaterThan(Date.now());
+      }
+    }
+    await execute(seeded, runner, true);
+    expect(runner).not.toHaveBeenCalled();
+    const [target] = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql`SELECT status,attempts,retry_safe,platform_post_id,provider_state FROM post_targets WHERE id=${seeded.targetId}`;
+      }).pipe(Effect.provide(Pg))
+    );
+    expect(target).toMatchObject({
+      status,
+      attempts: 1,
+      retrySafe: false,
+      platformPostId: status === "published" ? "101" : null,
+      providerState: state,
+    });
+    expect(followups.slice(before)).toHaveLength(active ? 0 : 1);
+    if (!active) {
+      expect(followups[before]).toMatchObject({
+        payload: {
+          _tag: "DeliverPostCompletion",
+          status,
+          postId: seeded.postId,
+        },
+      });
+    }
   });
 
   it("preserves partial receipts and blocks redelivery of an uncertain create", async () => {

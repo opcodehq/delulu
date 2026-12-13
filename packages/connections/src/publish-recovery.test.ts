@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { canResumePublish } from "./publish-recovery";
+import { canResumePublish, confirmedThreadRoot } from "./publish-recovery";
 
 const tiktokPublishId = "publish_existing";
 
@@ -121,4 +121,69 @@ it("only resumes a Pinterest media check before the create boundary", () => {
       ).toBe(false);
     }
   }
+});
+
+const threadSettings = { platform: "THREADS", values: {} };
+const articleSettings = { platform: "TWITTER", values: { format: "article" } };
+
+it.each(
+  [
+    undefined,
+    null,
+    [],
+    ["123"],
+    ["123", "456", "789"],
+    ["123", "123"],
+    ["123", null],
+    ["123", 456],
+    ["123", " 456"],
+    ["123", "0"],
+    ["123", "456/789"],
+  ].map((ids) => ({ ids }))
+)("rejects incomplete or invalid segment evidence $ids", ({ ids }) => {
+  expect(
+    confirmedThreadRoot(
+      "THREADS",
+      threadSettings,
+      { publishedSegmentIds: ids },
+      2
+    )
+  ).toBeUndefined();
+});
+
+it("requires receipt evidence matching the exact destination and format", () => {
+  const state = { publishedSegmentIds: ["111", "222"] };
+  expect(confirmedThreadRoot("THREADS", threadSettings, state, 2)).toBe("111");
+  expect(
+    confirmedThreadRoot("TWITTER", threadSettings, state, 2)
+  ).toBeUndefined();
+  expect(
+    confirmedThreadRoot(
+      "LINKEDIN",
+      { platform: "LINKEDIN", values: {} },
+      state,
+      2
+    )
+  ).toBeUndefined();
+  expect(
+    confirmedThreadRoot("TWITTER", articleSettings, state, 2)
+  ).toBeUndefined();
+  expect(
+    confirmedThreadRoot("TWITTER", articleSettings, { articleId: "300" }, 1)
+  ).toBeUndefined();
+  const published = { articleId: "300", articlePostId: "301" };
+  expect(confirmedThreadRoot("TWITTER", articleSettings, published, 1)).toBe(
+    "301"
+  );
+  expect(
+    confirmedThreadRoot("TWITTER", articleSettings, published, 2)
+  ).toBeUndefined();
+  expect(
+    confirmedThreadRoot(
+      "TWITTER",
+      articleSettings,
+      { ...published, ...state },
+      1
+    )
+  ).toBeUndefined();
 });
