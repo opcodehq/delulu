@@ -786,6 +786,12 @@ New Bluesky checkpoints include the post, connection, author DID and segment cou
 
 A competing-worker regression reproduced a deadlock between the workspace stats trigger and the worker’s billing lock. Lease acquisition now skips locked posts and targets and requests a fresh read after one second. It does not increment the target attempt counter while waiting. The local worker suite covers both lock conflicts, concurrent recovery, changed identity and conflicting outcomes. Evidence is in `.context/bs-deadlock-red.log` and `.context/bs-ownership-*`. No deployed database or live Bluesky account was used.
 
+### Advertising approval deadlines · private verification
+
+Meta and Google review panels and audit entries update at the approval deadline and on tab restoration. Google also checks the deadline on activation. A contradictory revocation response clears the decision and asks for a fresh review. The display uses the device clock, so clock skew can affect when controls disappear. The server independently checks permission and expiry.
+
+Four browser cases failed before the fix. App typechecking, 255 unit tests and all 38 desktop and dark mobile checks passed after the change. See `.context/ads-deadline-*.log` and `.context/approval-deadline-expired-*.png`. Tests use the local fixture and exercise the 15-minute boundary without live accounts or spend.
+
 ### Advertising approvals on disconnect · private verification
 
 Disconnecting a Google Ads or Meta account now withdraws its unexpired, unused approvals in the same transaction. Replacing a Meta grant withdraws approvals for the accounts that move. The audit records the acting user and time. Stale disconnects leave replacement grants untouched. This operation does not pause ads already running at the provider.

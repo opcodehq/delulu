@@ -84,11 +84,15 @@ export function MetaBudgetAudit({
           <ul className="space-y-2 break-words">
             {page.entries.map((row) => (
               <li className="border-t pt-2" key={row.approvalId}>
-                <p>
-                  {row.lifetimeBudgetMinor} {row.currency} minor units ·{" "}
-                  {row.status}
-                </p>
-                <ApprovalRecord row={row} />
+                <ApprovalRecord
+                  amount={
+                    row.lifetimeBudgetMinor +
+                    " " +
+                    row.currency +
+                    " minor units"
+                  }
+                  row={row}
+                />
               </li>
             ))}
           </ul>
