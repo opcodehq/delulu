@@ -1271,7 +1271,7 @@ it("publishes a stored Threads audience and first-post options through the durab
   await Effect.runPromise(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* sql`UPDATE connections SET platform='THREADS',profile_id='4321',access_token=${access.ciphertext},cipher_version='v1',expires_at=now()+interval '1 day' WHERE id=${seeded.connectionId}`;
+      yield* sql`UPDATE connections SET platform='THREADS',access_token=${access.ciphertext},cipher_version='v1',expires_at=now()+interval '1 day' WHERE id=${seeded.connectionId}`;
       yield* sql`UPDATE post_targets SET settings=${JSON.stringify(settings)}::jsonb WHERE id=${seeded.targetId}`;
     }).pipe(Effect.provide(Pg))
   );
