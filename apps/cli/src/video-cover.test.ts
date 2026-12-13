@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { withCliApi } from "./cli-fixture.js";
+import { type CliRunner, withCliApi } from "./cli-fixture.js";
 
 const coverKey = /:cover$/;
 
@@ -81,14 +81,24 @@ const mediaView = (id: string) => ({
   status: id === pending ? "pending" : "ready",
   createdAt,
 });
-it("binds frame and image selections to replay and edits the draft without changing its other media fields", async () => {
+const create = ["post", "--draft", "--to", instagram, "--media", video];
+const edit = ["edit", post.id];
+interface CoverWrite {
+  groups: { segments: { media: unknown[] }[] }[];
+  externalSubmissionId: string;
+}
+function withCoverApi(
+  check: (fixture: {
+    run: CliRunner;
+    reads: string[];
+    writes: CoverWrite[];
+    imports: unknown[];
+  }) => Promise<void>
+) {
+  const writes: CoverWrite[] = [];
   const imports: unknown[] = [];
-  const writes: {
-    groups: { segments: { media: unknown[] }[] }[];
-    externalSubmissionId: string;
-  }[] = [];
   const reads: string[] = [];
-  await withCliApi(
+  return withCliApi(
     async (request, response) => {
       response.setHeader("content-type", "application/json");
       const path = new URL(request.url!, "http://localhost").pathname;
@@ -135,8 +145,15 @@ it("binds frame and image selections to replay and edits the draft without chang
         response.writeHead(404).end();
       }
     },
-    async (run) => {
-      const create = ["post", "--draft", "--to", instagram, "--media", video];
+    (run) => check({ run, writes, reads, imports }),
+    ([command]) => (command === "post" ? "Film" : "")
+  );
+}
+
+it(
+  "binds frame and image selections to replay",
+  () =>
+    withCoverApi(async ({ run, writes, reads }) => {
       await run(...create, "--cover-frame", "0");
       await run(...create, "--cover-frame", "0.0");
       expect(reads).toEqual([video]);
@@ -148,20 +165,34 @@ it("binds frame and image selections to replay and edits the draft without chang
         [{ id: video, thumbnailMediaId: image }],
       ]);
       expect(new Set(writes.map((w) => w.externalSubmissionId)).size).toBe(3);
-      const edit = ["edit", post.id];
+    }),
+  20_000
+);
+it(
+  "edits and clears a saved cover without losing other media fields",
+  () =>
+    withCoverApi(async ({ run, writes }) => {
       await run(...edit, "--cover-frame", "0");
       await run(...edit, "--cover-frame", "0");
       await run(...edit, "--clear-cover");
-      expect(writes[3]).toMatchObject({
+      expect(writes[0]).toMatchObject({
         expectedDraftVersion: 3,
         groups: [{ segments: [{ text: "Film", title: "My title" }] }],
       });
-      expect(writes[3]?.groups[0]?.segments[0]?.media).toEqual([
+      expect(writes[0]?.groups[0]?.segments[0]?.media).toEqual([
         { id: video, altText: "Sun", thumbnailTimestamp: 0 },
       ]);
-      expect(writes[4]?.groups[0]?.segments[0]?.media).toEqual([
+      expect(writes[1]?.groups[0]?.segments[0]?.media).toEqual([
         { id: video, altText: "Sun" },
       ]);
+      expect(writes).toHaveLength(2);
+    }),
+  20_000
+);
+it(
+  "imports one cover for a replayed mixed TikTok and YouTube post",
+  () =>
+    withCoverApi(async ({ run, writes, imports }) => {
       const url = "https://example.test/thumb.jpg";
       const mixed = [
         "post",
@@ -179,30 +210,35 @@ it("binds frame and image selections to replay and edits the draft without chang
       ];
       await run(...mixed);
       await run(...mixed);
-      expect(writes[5]?.groups[0]?.segments[0]?.media).toEqual([
+      expect(writes[0]?.groups[0]?.segments[0]?.media).toEqual([
         { id: video, thumbnailMediaId: image, thumbnailTimestamp: 0 },
       ]);
       expect(imports).toEqual([
         { url, idempotencyKey: expect.stringMatching(coverKey) },
       ]);
-      for (const args of [
-        [...create, "--story", "--cover-frame", "0"],
-        [...create, "--cover-frame=-1"],
-        [...create, "--media", image, "--cover-frame", "1"],
-        ["post", "--to", instagram, "--cover-frame", "1"],
-        [...create, "--cover-frame", "3"],
-        [...create, "--cover-image", pending],
-        [...create, "--cover-image", video],
-        [...edit, "--clear-cover", "--cover-frame", "0"],
-        ["post", "--to", youtube, "--media", video, "--cover-frame", "1"],
-      ]) {
-        await expect(run(...args)).rejects.toMatchObject({ code: 2 });
-      }
-      expect(writes).toHaveLength(6);
-    },
-    ([command]) => (command === "post" ? "Film" : "")
-  );
-}, 20_000);
+      expect(writes).toHaveLength(1);
+    }),
+  20_000
+);
+it.each([
+  [...create, "--story", "--cover-frame", "0"],
+  [...create, "--cover-frame=-1"],
+  [...create, "--media", image, "--cover-frame", "1"],
+  ["post", "--to", instagram, "--cover-frame", "1"],
+  [...create, "--cover-frame", "3"],
+  [...create, "--cover-image", pending],
+  [...create, "--cover-image", video],
+  [...edit, "--clear-cover", "--cover-frame", "0"],
+  ["post", "--to", youtube, "--media", video, "--cover-frame", "1"],
+])(
+  "rejects invalid cover arguments without a post write %#",
+  (...args) =>
+    withCoverApi(async ({ run, writes }) => {
+      await expect(run(...args)).rejects.toMatchObject({ code: 2 });
+      expect(writes).toEqual([]);
+    }),
+  20_000
+);
 
 it("retries a lost post acknowledgment without reuploading the video or its cover", async () => {
   const uploads: string[] = [];

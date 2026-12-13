@@ -35,6 +35,11 @@ const fakeApi = (targets: readonly unknown[] = [], draft: object = {}) => {
       list: () =>
         Effect.succeed({
           data: [x, linkedin, facebook, bluesky, youtube, pinterest],
+          get total() {
+            return this.data.length;
+          },
+          offset: 0,
+          limit: 100,
         }),
     },
     posts: {
@@ -81,6 +86,46 @@ const connectTools = async (client: DeluluApiClient) => {
   ]);
   return mcp;
 };
+
+it("sends the same keyed post on reconnect and keeps different workspaces independent", async () => {
+  const { client, create } = fakeApi();
+  const args = {
+    idempotencyKey: "post-run-1",
+    socialProviderIds: [x.id],
+    content: [{ order: 0, name: "Post", text: "Original" }],
+    intent: "publish_now",
+  };
+  for (const workspace of [
+    workspaceId,
+    workspaceId,
+    "workspace_bbbbbbbbbbbb",
+  ]) {
+    const tools = await connectTools(client);
+    try {
+      expect(
+        (
+          await tools.callTool({
+            name: "create_post",
+            arguments: { ...args, workspaceId: workspace },
+          })
+        ).isError
+      ).toBeFalsy();
+    } finally {
+      await tools.close();
+    }
+  }
+  const requests = create.mock.calls.map(
+    ([request]) =>
+      request as {
+        payload: { externalSubmissionId: string; groups: { id: string }[] };
+      }
+  );
+  expect(requests[0]?.payload.externalSubmissionId).toBe(args.idempotencyKey);
+  expect(requests[1]).toEqual(requests[0]);
+  expect(requests[2]?.payload.groups[0]?.id).not.toBe(
+    requests[0]?.payload.groups[0]?.id
+  );
+});
 
 describe("MCP X options", () => {
   it("create_post quotes from X targets only", async () => {

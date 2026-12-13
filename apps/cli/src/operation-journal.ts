@@ -165,15 +165,6 @@ export const completeOperation = async (
   }));
 };
 
-// The server fingerprints the whole post, including the group and attachment IDs.
-// Derive the group from the submission key even when retrying from a fresh journal.
-export function submissionGroupId(workspaceId: string, key: string) {
-  const digest = createHash("sha256")
-    .update(JSON.stringify([workspaceId, key]))
-    .digest("base64url");
-  return "post_group_" + digest.slice(0, 12);
-}
-
 export async function prepareLocalUpload(
   operation: PreparedOperation,
   slot: string,

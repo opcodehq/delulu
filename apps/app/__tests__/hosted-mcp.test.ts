@@ -9,7 +9,7 @@ const call = async (
   signal?: AbortSignal,
   tool = {
     name: "list_accounts",
-    arguments: {} as Record<string, string | undefined>,
+    arguments: {} as Record<string, unknown>,
   }
 ) => {
   const response = await POST(
@@ -177,6 +177,111 @@ it.each([
     "Bearer read /v1/workspaces/workspace_bound/connections/connection_channel/" +
       expected,
   ]);
+});
+
+it("replays a keyed create across hosted requests with the same grant and a later-page account", async () => {
+  const writes: {
+    externalSubmissionId?: string;
+    groups: { id: string }[];
+    targets: { connectionId: string; groupId: string }[];
+  }[] = [];
+  const reads: string[] = [];
+  const workspaceId = "workspace_aaaaaaaaaaaa";
+  const account = "connection_bbbbbbbbbbbb";
+  const root = "/v1/workspaces/" + workspaceId;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = new Request(input, init);
+      const url = new URL(req.url);
+      if (url.pathname === "/oauth/introspect") {
+        const token = new URLSearchParams(await req.text()).get("token");
+        return Response.json({
+          active: true,
+          sub: "user",
+          aud: audience,
+          workspaceId,
+          scopes:
+            token === "read"
+              ? ["accounts:read"]
+              : ["accounts:read", "posts:write"],
+        });
+      }
+      if (url.pathname === root + "/connections" && req.method === "GET") {
+        reads.push(url.search);
+        const offset = Number(url.searchParams.get("offset"));
+        return Response.json({
+          data: [
+            {
+              id: offset === 0 ? "connection_aaaaaaaaaaaa" : account,
+              platform: "LINKEDIN",
+              profileId: "profile",
+              username: null,
+              displayName: null,
+              profileImage: null,
+              expiresAt: null,
+            },
+          ],
+          total: 2,
+          offset,
+          limit: 1,
+        });
+      }
+      if (url.pathname === root + "/posts" && req.method === "POST") {
+        const payload = (await req.json()) as (typeof writes)[number];
+        writes.push(payload);
+        if (writes.length === 1) {
+          return new Response("{", {
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return Response.json({
+          ...payload,
+          id: "post_aaaaaaaaaaaa",
+          workspaceId,
+          status: "draft",
+          targets: [],
+          externalSubmissionId: payload.externalSubmissionId ?? null,
+          createdAt: "2031-01-01T00:00:00Z",
+          updatedAt: "2031-01-01T00:00:00Z",
+        });
+      }
+      throw new Error("Unexpected " + url.pathname);
+    })
+  );
+  const create = (key?: string, token = "write", workspace?: string) =>
+    call(token, workspace, undefined, {
+      name: "create_post",
+      arguments: {
+        idempotencyKey: key,
+        content: [{ order: 0, name: "Post", text: "Hello" }],
+        socialProviderIds: [account],
+      },
+    });
+  const key = "launch-1";
+  expect((await create(key, "read")).body).toContain("isError");
+  expect((await create(key, "write", "other")).body).toContain("isError");
+  expect(reads).toEqual([]);
+  expect((await create(key)).body).toContain("isError");
+  expect(writes).toHaveLength(1);
+  expect((await create(key)).body).toContain("post_aaaaaaaaaaaa");
+  expect(writes).toEqual([writes[0], writes[0]]);
+  expect(writes[0]).toMatchObject({
+    externalSubmissionId: key,
+    targets: [{ connectionId: account, groupId: writes[0]?.groups[0]?.id }],
+  });
+  expect((await create("   ")).body).toContain("isError");
+  expect(writes).toHaveLength(2);
+  await create();
+  await create();
+  expect(writes).toHaveLength(4);
+  expect(writes[2]?.groups[0]?.id).not.toBe(writes[3]?.groups[0]?.id);
+  expect(writes[2]?.externalSubmissionId).toBeUndefined();
+  const page = await call("read", undefined, undefined, {
+    name: "list_accounts",
+    arguments: { limit: 1, offset: 1 },
+  });
+  expect(page.body).toContain(account);
 });
 
 it("lets hosted article readers page their workspace without granting publication recovery", async () => {

@@ -38,7 +38,7 @@ Create hosted checkout for an eligible payer.
 
 ### `list_accounts`
 
-List connected accounts. Optional field: `workspaceId`.
+List connected accounts in the resolved workspace or pass `workspaceId`. Use `limit` (1–100, default 20) and `offset` (default 0) to page through the results. For the next page, increment the offset by the number of accounts returned. Stop when you reach `total`.
 
 ### `get_account`
 
@@ -108,11 +108,18 @@ Create once with explicit intent.
 | `scheduledAt` | Unix seconds | schedule only | — |
 | `privacyStatus` | `PUBLIC`, `PRIVATE`, or `UNLISTED` | no | provider default |
 | `workspaceId` | string | no | resolved workspace |
+| `idempotencyKey` | 1–100 characters without whitespace | no | — |
 | `intent` | `draft`, `schedule`, or `publish_now` | no | `draft` |
 
 Each content item has `order`, `name`, `text`, optional `tags`, and `media`, where every media item contains a completed workspace media `id`.
 
 `intent` controls delivery. The legacy `status` is normalized from intent for compatibility; do not call `publish_post_now` after `create_post` when intent is already `publish_now`.
+
+Choose a unique `idempotencyKey` before the first call, especially when
+scheduling or publishing immediately. If the response is lost, retry with
+the same workspace, key, media IDs, ordered targets and content. An identical
+request returns the existing post. Changing the request under the same key
+causes a conflict. Without a key each call can create another post.
 
 ### `update_post`
 

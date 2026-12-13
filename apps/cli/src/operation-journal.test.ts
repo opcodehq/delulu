@@ -8,7 +8,6 @@ import {
   journalPath,
   prepareLocalUpload,
   prepareOperation,
-  submissionGroupId,
 } from "./operation-journal.js";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -114,10 +113,4 @@ it("keeps concurrent retries on one attachment ID without dropping other uploads
   expect(await readFile(journalPath(), "utf8")).not.toContain("private");
   const fresh = await prepareOperation({ ...input, forceNew: true });
   expect(fresh.uploads).toBeUndefined();
-  expect(submissionGroupId("ws", fresh.idempotencyKey)).not.toBe(
-    submissionGroupId("ws", operation.idempotencyKey)
-  );
-  expect(submissionGroupId("other", operation.idempotencyKey)).not.toBe(
-    submissionGroupId("ws", operation.idempotencyKey)
-  );
 });

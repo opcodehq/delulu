@@ -269,6 +269,20 @@ const validateMedia = (segments: readonly SimplePostSegment[]) => {
   }
 };
 
+// The server fingerprints the entire post. Keep the group ID stable across
+// retries, even when a different process handles the second request.
+export async function submissionGroupId(workspaceId: string, key: string) {
+  const input = new TextEncoder().encode(JSON.stringify([workspaceId, key]));
+  const digest = await crypto.subtle.digest("SHA-256", input);
+  const bytes = new Uint8Array(digest, 0, 9);
+  return (
+    "post_group_" +
+    btoa(String.fromCharCode(...bytes))
+      .replaceAll("+", "-")
+      .replaceAll("/", "_")
+  );
+}
+
 const makeGroup = (
   segments: readonly SimplePostSegment[],
   isDefault: boolean,

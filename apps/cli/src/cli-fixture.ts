@@ -6,12 +6,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 
+export type CliRunner = (...args: string[]) => Promise<{ stdout: string }>;
+
 export async function withCliApi(
   handler: RequestListener,
-  check: (
-    run: (...args: string[]) => Promise<{ stdout: string }>,
-    home: string
-  ) => Promise<void>,
+  check: (run: CliRunner, home: string) => Promise<void>,
   stdin: (args: string[]) => string = () => ""
 ) {
   const server = createServer(handler);

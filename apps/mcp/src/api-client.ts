@@ -14,9 +14,11 @@ import {
   type PinterestPostOptions,
   type PostSegmentEdit,
   pinBlueskyPost,
+  resolveWorkspaceAccounts,
   runEffect,
   type SimplePostSegment,
   storySettings,
+  submissionGroupId,
   type TwitterPostOptions,
   type YouTubePostOptions,
 } from "@delulu/client";
@@ -142,6 +144,7 @@ export class DeluluApiClient {
 
   async createPost(
     data: McpPostInput & {
+      idempotencyKey?: string;
       story?: boolean;
       workspaceId?: string;
       intent?: "draft" | "schedule" | "publish_now";
@@ -173,6 +176,15 @@ export class DeluluApiClient {
       );
     }
     const payload = makeComposerPostWrite({
+      ...(data.idempotencyKey
+        ? {
+            idempotencyKey: data.idempotencyKey,
+            defaultGroupId: await submissionGroupId(
+              workspaceId,
+              data.idempotencyKey
+            ),
+          }
+        : {}),
       source: "api",
       segments: data.content,
       connections: data.story
@@ -275,12 +287,15 @@ export class DeluluApiClient {
     );
   }
 
-  async listAccounts(workspaceId?: string) {
+  async listAccounts(workspaceId?: string, limit?: number, offset?: number) {
     const resolvedWorkspaceId = await this.resolveWorkspaceId(workspaceId);
     return this.run(
       this.client.connections.list({
         params: { workspaceId: resolvedWorkspaceId },
-        query: {},
+        query: {
+          ...(limit === undefined ? {} : { limit }),
+          ...(offset === undefined ? {} : { offset }),
+        },
       })
     );
   }
@@ -313,11 +328,10 @@ export class DeluluApiClient {
   }
 
   async getAccount(id: string, workspaceId?: string) {
-    const result = await this.listAccounts(workspaceId);
-    const account = result.data.find((item) => item.id === id);
-    if (!account) {
-      throw new Error(`Connection ${id} was not found in the workspace`);
-    }
+    const [account] = await this.selectedConnections(
+      await this.resolveWorkspaceId(workspaceId),
+      [id]
+    );
     return account;
   }
 
@@ -447,16 +461,13 @@ export class DeluluApiClient {
     workspaceId: string,
     connectionIds: readonly string[]
   ) {
-    const result = await this.run(
-      this.client.connections.list({ params: { workspaceId }, query: {} })
+    return resolveWorkspaceAccounts(
+      (query) =>
+        this.run(
+          this.client.connections.list({ params: { workspaceId }, query })
+        ),
+      connectionIds
     );
-    return connectionIds.map((id) => {
-      const connection = result.data.find((item) => item.id === id);
-      if (!connection) {
-        throw new Error(`Connection ${id} was not found in the workspace`);
-      }
-      return connection;
-    });
   }
 }
 

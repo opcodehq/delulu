@@ -30,6 +30,7 @@ const youtube = z
   .strict()
   .optional()
   .describe("Apply only to selected YouTube channels");
+const submissionKey = /^\S+$/;
 const attachment = z
   .object({
     id: z.string().describe("Completed workspace media ID"),
@@ -186,8 +187,17 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
 
   server.tool(
     "create_post",
-    "Create a new post",
+    "Create a new post. Supply a unique idempotencyKey and reuse it only for identical retries.",
     {
+      idempotencyKey: z
+        .string()
+        .min(1)
+        .max(100)
+        .regex(submissionKey)
+        .optional()
+        .describe(
+          "Unique submission key within this workspace. Use the same key after a lost response."
+        ),
       content,
       socialProviderIds: z
         .array(z.string())

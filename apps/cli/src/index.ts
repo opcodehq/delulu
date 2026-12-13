@@ -10,7 +10,9 @@ import {
   makePostEdit,
   makeSimplePostWrite,
   pinBlueskyPost,
+  resolveWorkspaceAccounts,
   runEffect,
+  submissionGroupId,
 } from "@delulu/client";
 import { Command, CommanderError } from "commander";
 import { boundWorkspaceId } from "./api.js";
@@ -32,7 +34,6 @@ import {
   completeOperation,
   findOperation,
   prepareOperation,
-  submissionGroupId,
 } from "./operation-journal.js";
 import { formatError, resolveOutputMode } from "./output.js";
 import {
@@ -103,14 +104,14 @@ const listAccounts = async (
   workspaceId: string,
   authorizationId?: string
 ) =>
-  (
-    await runEffect(
+  resolveWorkspaceAccounts((query) =>
+    runEffect(
       client.connections.list({
         params: { workspaceId },
-        query: { limit: 100, ...(authorizationId ? { authorizationId } : {}) },
+        query: { ...query, ...(authorizationId ? { authorizationId } : {}) },
       })
     )
-  ).data;
+  );
 
 const automationScope = (workspaceId: string) => ({
   workspaceId,
@@ -331,13 +332,8 @@ program
   .action(() =>
     run(async ({ client, workspaceId, options: global }) => {
       const id = await workspaceId();
-      const page = await runEffect(
-        client.connections.list({
-          params: { workspaceId: id },
-          query: { limit: 100 },
-        })
-      );
-      return presentAccounts(page, global.full);
+      const data = await listAccounts(client, id);
+      return presentAccounts({ data, total: data.length }, global.full);
     })
   );
 
@@ -1510,7 +1506,7 @@ withPublishingOptions(program.command("post [caption]"))
                 client.posts.create({
                   params: { workspaceId: id },
                   payload: makeSimplePostWrite({
-                    defaultGroupId: submissionGroupId(
+                    defaultGroupId: await submissionGroupId(
                       id,
                       operation.idempotencyKey
                     ),
