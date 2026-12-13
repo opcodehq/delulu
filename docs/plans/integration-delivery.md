@@ -252,3 +252,9 @@ Local checks cover a 90-day range, overlapping samples, a daylight-saving transi
 Choose **Post languages** in the account options or use `delulu post --to bluesky --bluesky-languages en,hi --draft "Hello"`. API and SDK clients set `{"platform":"BLUESKY","values":{"languages":["en","hi"]}}` on the target settings. MCP accepts `blueskyLanguages` on create and update. Omit the setting to leave the language unspecified on new posts. The composer can clear a saved choice.
 
 The [Bluesky post lexicon](https://github.com/bluesky-social/atproto/blob/main/packages/api/lexicons/app/bsky/feed/post.json) accepts up to three tags. Use distinct language tags with a two- or three-letter primary code. Each segment of a thread receives the same canonical tags. Submission rejects unsupported reply restrictions. Local checks cover validation, revision storage and reload, thread payloads, mixed targets and editor behavior. Verify actual rendering with an authorized account. Quote posts and external link cards remain open.
+
+### Google Ads account selection and reporting · local verification
+
+The private adapter checks direct access and the selected manager hierarchy on each read. It loads aggregated account, campaign, ad group and ad metrics and lists creative assets separately. Spend retains integer micros and a six-place decimal string. Missing counters remain null.
+
+30 Google Ads fixture tests passed within 224 service tests. Fresh disposable PostgreSQL 18 passed 233 service integration tests and three Meta advertising HTTP tests. Those database checks cover existing services including Meta. Google Ads still needs persistent grants, authorized routes, account selection UI and live reporting comparison. No ad changes or live calls were made.

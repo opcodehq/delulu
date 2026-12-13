@@ -1,11 +1,11 @@
 import {
   MetaAccountId,
-  MetaCount,
   type MetaReportRequest,
   MetaSpend,
 } from "@delulu/contracts/meta-advertising";
+import { AdvertisingCount } from "@delulu/core/domain/advertising";
 import { Effect, Redacted, Schema } from "effect";
-import { readBoundedJson } from "./bounded-json";
+import { advertisingJson } from "./advertising-http";
 import { bytesToHex, hmacSha256 } from "./crypto";
 
 const version = "v25.0";
@@ -63,8 +63,8 @@ const insights = Schema.Struct({
       ad_id: Schema.optional(digits),
       ad_name: Schema.optional(Schema.String),
       spend: Schema.optional(Schema.NullOr(MetaSpend)),
-      impressions: Schema.optional(Schema.NullOr(MetaCount)),
-      clicks: Schema.optional(Schema.NullOr(MetaCount)),
+      impressions: Schema.optional(Schema.NullOr(AdvertisingCount)),
+      clicks: Schema.optional(Schema.NullOr(AdvertisingCount)),
       attribution_setting: Schema.optional(Schema.NullOr(Schema.String)),
     })
   ).check(Schema.isMaxLength(25)),
@@ -114,28 +114,8 @@ function request<S extends Schema.Decoder<unknown, never>>(
   init: RequestInit,
   schema: S
 ) {
-  return Effect.tryPromise({
-    try: async (signal) => {
-      const response = await fetch(url, {
-        ...init,
-        redirect: "error",
-        signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
-      });
-      if (!response.ok) {
-        await response.body?.cancel();
-        throw metaError(
-          [401, 403].includes(response.status) ? "denied" : "unavailable"
-        );
-      }
-      return await readBoundedJson(response, 512 * 1024);
-    },
-    catch: (cause) =>
-      cause instanceof MetaAdsError ? cause : metaError("unavailable"),
-  }).pipe(
-    Effect.flatMap((value) => Schema.decodeUnknownEffect(schema)(value)),
-    Effect.mapError((error) =>
-      error instanceof MetaAdsError ? error : metaError("invalid")
-    )
+  return advertisingJson(url, init, schema, 512 * 1024).pipe(
+    Effect.mapError(metaError)
   );
 }
 

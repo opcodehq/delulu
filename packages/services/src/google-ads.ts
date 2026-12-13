@@ -1,0 +1,296 @@
+import { Effect, Redacted, Schema } from "effect";
+import { advertisingJson } from "./advertising-http";
+
+export interface GoogleAdsCredentials {
+  readonly developerToken: Redacted.Redacted<string>;
+  readonly accessToken: Redacted.Redacted<string>;
+}
+export interface GoogleAdsRoute {
+  readonly customerId: string;
+  readonly loginCustomerId: string | null;
+}
+export class GoogleAdsError extends Schema.TaggedError<GoogleAdsError>()(
+  "GoogleAdsError",
+  {
+    reason: Schema.Literals(["invalid", "denied", "unavailable"]),
+  }
+) {}
+export const googleAdsFailure = (reason: GoogleAdsError["reason"]) =>
+  new GoogleAdsError({ reason });
+export const googleAdsId = Schema.String.check(
+  Schema.isPattern(/^[1-9][0-9]{0,18}$/)
+);
+export const googlePageToken = Schema.String.check(
+  Schema.isPattern(/^[!-~]{1,4096}$/)
+);
+const resource = Schema.String.check(
+  Schema.isPattern(/^customers\/[1-9][0-9]{0,18}$/)
+);
+const metadata = {
+  id: googleAdsId,
+  descriptiveName: Schema.optional(Schema.String),
+  currencyCode: Schema.String.check(Schema.isPattern(/^[A-Z]{3}$/)),
+  timeZone: Schema.NonEmptyString,
+  manager: Schema.Boolean,
+  testAccount: Schema.Boolean,
+  status: Schema.NonEmptyString,
+};
+const customer = Schema.Struct({ ...metadata, resourceName: resource });
+const client = Schema.Struct({
+  ...metadata,
+  clientCustomer: resource,
+  level: Schema.String.check(Schema.isPattern(/^[1-9][0-9]*$/)),
+});
+const roots = Schema.Struct({
+  resourceNames: Schema.optional(Schema.Array(resource)),
+});
+export function googlePage<T extends Schema.Top>(row: T) {
+  return Schema.Struct({
+    results: Schema.optional(
+      Schema.Array(row).check(Schema.isMaxLength(10_000))
+    ),
+    nextPageToken: Schema.optional(googlePageToken),
+  });
+}
+const profilePage = googlePage(Schema.Struct({ customer }));
+const clients = googlePage(Schema.Struct({ customerClient: client }));
+const fields = [
+  "id",
+  "descriptive_name",
+  "currency_code",
+  "time_zone",
+  "status",
+  "manager",
+  "test_account",
+];
+const profileQuery =
+  "SELECT customer.resource_name, " +
+  fields.map((f) => "customer." + f).join(", ") +
+  " FROM customer";
+const hierarchyQuery =
+  "SELECT customer_client.client_customer, customer_client.level, " +
+  fields.map((f) => "customer_client." + f).join(", ") +
+  " FROM customer_client WHERE customer_client.level > 0";
+
+function request<S extends Schema.Decoder<unknown, never>>(
+  credentials: GoogleAdsCredentials,
+  path: string,
+  schema: S,
+  search?: {
+    query: string;
+    loginCustomerId: string | null;
+    pageToken?: string | undefined;
+  }
+) {
+  const headers: Record<string, string> = {
+    authorization: "Bearer " + Redacted.value(credentials.accessToken),
+    "developer-token": Redacted.value(credentials.developerToken),
+  };
+  if (search) {
+    headers["content-type"] = "application/json";
+    if (search.loginCustomerId) {
+      headers["login-customer-id"] = search.loginCustomerId;
+    }
+  }
+  return advertisingJson(
+    new URL("https://googleads.googleapis.com/v26/" + path),
+    {
+      headers,
+      ...(search
+        ? {
+            method: "POST",
+            body: JSON.stringify({
+              query: search.query,
+              pageToken: search.pageToken,
+            }),
+          }
+        : { method: "GET" }),
+    },
+    schema,
+    8 * 1024 * 1024
+  ).pipe(Effect.mapError(googleAdsFailure));
+}
+
+export const directGoogleAdsCustomers = Effect.fn("GoogleAds.direct")(
+  function* (credentials: GoogleAdsCredentials) {
+    const response = yield* request(
+      credentials,
+      "customers:listAccessibleCustomers",
+      roots
+    );
+    return [
+      ...new Set(
+        (response.resourceNames ?? []).map((r) => r.slice("customers/".length))
+      ),
+    ];
+  }
+);
+
+function project(
+  row: typeof customer.Type | typeof client.Type,
+  loginCustomerId: string | null
+) {
+  return {
+    customerId: row.id,
+    loginCustomerId,
+    name: row.descriptiveName ?? null,
+    currency: row.currencyCode,
+    timeZone: row.timeZone,
+    manager: row.manager,
+    testAccount: row.testAccount,
+    status: row.status,
+  };
+}
+
+function search<S extends Schema.Decoder<unknown, never>>(
+  credentials: GoogleAdsCredentials,
+  route: GoogleAdsRoute,
+  schema: S,
+  query: string,
+  pageToken?: string
+) {
+  return request(
+    credentials,
+    "customers/" + route.customerId + "/googleAds:search",
+    schema,
+    { query, loginCustomerId: route.loginCustomerId, pageToken }
+  );
+}
+
+const profile = Effect.fn("GoogleAds.profile")(function* (
+  credentials: GoogleAdsCredentials,
+  route: GoogleAdsRoute
+) {
+  const response = yield* search(credentials, route, profilePage, profileQuery);
+  const row = response.results?.[0]?.customer;
+  if (
+    !row ||
+    response.results?.length !== 1 ||
+    response.nextPageToken ||
+    row.id !== route.customerId ||
+    row.resourceName !== "customers/" + route.customerId
+  ) {
+    return yield* googleAdsFailure("invalid");
+  }
+  return project(row, route.loginCustomerId);
+});
+
+export const describeGoogleAdsRoot = Effect.fn("GoogleAds.root")(function* (
+  credentials: GoogleAdsCredentials,
+  customerId: string
+) {
+  if (!Schema.is(googleAdsId)(customerId)) {
+    return yield* googleAdsFailure("invalid");
+  }
+  const accessible = yield* directGoogleAdsCustomers(credentials);
+  if (!accessible.includes(customerId)) {
+    return yield* googleAdsFailure("denied");
+  }
+  return yield* profile(credentials, { customerId, loginCustomerId: null });
+});
+
+const descendants = Effect.fn("GoogleAds.descendants")(function* (
+  credentials: GoogleAdsCredentials,
+  rootId: string,
+  after?: string,
+  selected?: string
+) {
+  if (after !== undefined && !Schema.is(googlePageToken)(after)) {
+    return yield* googleAdsFailure("invalid");
+  }
+  const root = yield* describeGoogleAdsRoot(credentials, rootId);
+  if (!root.manager || root.status !== "ENABLED") {
+    return yield* googleAdsFailure("denied");
+  }
+  const query =
+    hierarchyQuery +
+    (selected ? " AND customer_client.id = " + selected : "") +
+    " ORDER BY customer_client.id";
+  const page = yield* search(
+    credentials,
+    { customerId: rootId, loginCustomerId: rootId },
+    clients,
+    query,
+    after
+  );
+  if (page.nextPageToken && (selected || after === page.nextPageToken)) {
+    return yield* googleAdsFailure("invalid");
+  }
+  const seen = new Set<string>();
+  const accounts = [];
+  for (const { customerClient: row } of page.results ?? []) {
+    if (
+      seen.has(row.id) ||
+      row.id === rootId ||
+      row.testAccount !== root.testAccount ||
+      row.clientCustomer !== "customers/" + row.id ||
+      (selected && selected !== row.id)
+    ) {
+      return yield* googleAdsFailure("invalid");
+    }
+    seen.add(row.id);
+    accounts.push({ ...project(row, rootId), level: row.level });
+  }
+  return { accounts, nextPageToken: page.nextPageToken ?? null };
+});
+
+export function managedGoogleAdsCustomers(
+  credentials: GoogleAdsCredentials,
+  rootId: string,
+  after?: string
+) {
+  return descendants(credentials, rootId, after);
+}
+
+export const verifyGoogleAdsCustomer = Effect.fn("GoogleAds.verify")(function* (
+  credentials: GoogleAdsCredentials,
+  route: GoogleAdsRoute
+) {
+  const { customerId, loginCustomerId } = route;
+  if (!Schema.is(googleAdsId)(customerId) || loginCustomerId === customerId) {
+    return yield* googleAdsFailure("invalid");
+  }
+  if (loginCustomerId === null) {
+    const account = yield* describeGoogleAdsRoot(credentials, customerId);
+    if (account.manager || account.status !== "ENABLED") {
+      return yield* googleAdsFailure("denied");
+    }
+    return account;
+  }
+  const page = yield* descendants(
+    credentials,
+    loginCustomerId,
+    undefined,
+    customerId
+  );
+  const child = page.accounts[0];
+  if (!child || child.manager || child.status !== "ENABLED") {
+    return yield* googleAdsFailure("denied");
+  }
+  const account = yield* profile(credentials, route);
+  if (
+    account.manager ||
+    account.status !== "ENABLED" ||
+    child.currency !== account.currency ||
+    child.timeZone !== account.timeZone ||
+    child.testAccount !== account.testAccount
+  ) {
+    return yield* googleAdsFailure("denied");
+  }
+  return account;
+});
+
+// Keep account verification and the subsequent read on the same login route.
+export function readGoogleAdsPage<S extends Schema.Decoder<unknown, never>>(
+  credentials: GoogleAdsCredentials,
+  route: GoogleAdsRoute,
+  schema: S,
+  query: string,
+  pageToken?: string
+) {
+  return Effect.gen(function* () {
+    const account = yield* verifyGoogleAdsCustomer(credentials, route);
+    const page = yield* search(credentials, account, schema, query, pageToken);
+    return { account, page };
+  });
+}

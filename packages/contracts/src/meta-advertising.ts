@@ -1,3 +1,7 @@
+import {
+  AdvertisingCount,
+  AdvertisingDay,
+} from "@delulu/core/domain/advertising";
 import { Schema } from "effect";
 import { HttpApi, HttpApiEndpoint, HttpApiGroup } from "effect/http-api";
 import {
@@ -82,18 +86,10 @@ export const MetaCreativePage = Schema.Struct({
   ).check(Schema.isMaxLength(25)),
   nextCursor: Schema.NullOr(cursor),
 });
-const day = Schema.String.check(
-  Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/),
-  Schema.makeFilter(
-    (value) =>
-      Number.isFinite(Date.parse(value)) &&
-      new Date(value).toISOString().slice(0, 10) === value
-  )
-);
 const reportRange = {
   level: Schema.Literals(["account", "campaign", "adset", "ad"]),
-  since: day,
-  until: day,
+  since: AdvertisingDay,
+  until: AdvertisingDay,
 };
 export const MetaReportRequest = Schema.Struct({
   ...MetaDisconnect.fields,
@@ -102,9 +98,6 @@ export const MetaReportRequest = Schema.Struct({
 }).check(Schema.makeFilter((value) => value.since <= value.until));
 export const MetaSpend = Schema.String.check(
   Schema.isPattern(/^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/)
-);
-export const MetaCount = Schema.String.check(
-  Schema.isPattern(/^(?:0|[1-9][0-9]*)$/)
 );
 export const MetaReportPage = Schema.Struct({
   ...reportRange,
@@ -119,8 +112,8 @@ export const MetaReportPage = Schema.Struct({
       campaignId: Schema.NullOr(Schema.String),
       adSetId: Schema.NullOr(Schema.String),
       spend: Schema.NullOr(MetaSpend),
-      impressions: Schema.NullOr(MetaCount),
-      clicks: Schema.NullOr(MetaCount),
+      impressions: Schema.NullOr(AdvertisingCount),
+      clicks: Schema.NullOr(AdvertisingCount),
       attributionSetting: Schema.NullOr(Schema.String),
     })
   ).check(Schema.isMaxLength(25)),
