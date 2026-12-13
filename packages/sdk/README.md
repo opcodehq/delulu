@@ -26,6 +26,22 @@ Actual streamed responses are bounded to 8 MiB by default (`maxResponseBytes` is
 
 This package is prepared for distribution and has not been published. Evaluate locally with `npm pack --ignore-scripts` and install the resulting archive. Generation is build-only: `pnpm --filter @delulu/sdk generate`. Every API group needs an explicit public/private classification; new or stale groups fail generation. Run `test`, `typecheck` and `test:package` before release.
 
+## Choose a publishing account
+
+`listWorkspaceAccounts` reads all pages with `accounts:read`. Pass `authorizationId` to restrict the result to one authorization or `signal` to cancel. Use the connection ID selected by the user. Multiple accounts can share a platform.
+
+```js
+import { listWorkspaceAccounts } from "@delulu/sdk";
+
+const accounts = await listWorkspaceAccounts(client, {
+  workspaceId: process.env.DELULU_WORKSPACE_ID,
+});
+const destination = accounts.find(({ id }) => id === process.env.DELULU_CONNECTION_ID);
+if (!destination) throw new Error("Select an active account");
+```
+
+A changing total, repeated ID, stalled page or unexpected offset fails the lookup. Start a fresh lookup after checking the error. Each page has its own database snapshot, so changes that preserve the count can still go undetected.
+
 ## Upload a file before drafting a post
 
 Use a workspace credential with `media:write`. Configure the exact HTTPS origin of the signed upload service independently, without a trailing slash. The origin can differ from the public media CDN. Loopback HTTP is supported for development.

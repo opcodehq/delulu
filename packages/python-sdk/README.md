@@ -24,6 +24,22 @@ Methods use snake case and keyword-only arguments. JSON bodies and responses ret
 
 The default socket timeout is 30 seconds and the response limit is 8 MiB. Configure `timeout` in seconds and `max_response_bytes` in bytes. There are no automatic retries or redirects. Inspect `ApiError.status`, `code`, `request_id` and `retry_after` on rejection. When `ProtocolError.may_have_succeeded` is true, check the remote state before repeating a write.
 
+## Choose a publishing account
+
+`list_workspace_accounts` reads all pages with `accounts:read`. Pass `authorization_id` to restrict the result to one authorization. Use the connection ID selected by the user. Multiple accounts can share a platform.
+
+```python
+from delulu_sdk import list_workspace_accounts
+
+accounts = list_workspace_accounts(client, workspace_id=os.environ["DELULU_WORKSPACE_ID"])
+selected = os.environ["DELULU_CONNECTION_ID"]
+destination = next((item for item in accounts if item["id"] == selected), None)
+if destination is None:
+    raise ValueError("Select an active account")
+```
+
+A changing total, repeated ID, stalled page or unexpected offset fails the lookup. Start a fresh lookup after checking the error. Each page has its own database snapshot, so changes that preserve the count can still go undetected.
+
 ## Upload a file before drafting a post
 
 Use a workspace credential with `media:write`. Configure the exact HTTPS origin of the signed upload service independently, without a trailing slash. The origin can differ from the public media CDN. Loopback HTTP works for development.

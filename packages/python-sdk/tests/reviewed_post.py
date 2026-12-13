@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 sys.path.insert(0, os.environ["SDK"])
-from delulu_sdk import ApiError, Client, ProtocolError, delivery_report, upload_media
+from delulu_sdk import ApiError, Client, ProtocolError, delivery_report, list_workspace_accounts, upload_media
 
 origin = os.environ["ORIGIN"]
 assert urlsplit(origin).hostname == "127.0.0.1"
@@ -46,9 +46,9 @@ def upload(interrupted):
 
 
 def submit():
-    accounts = client.connections_list(workspace_id=workspace)
-    account, = accounts["data"]
-    assert accounts["total"] == 1 and account["platform"] == "THREADS"
+    accounts = list_workspace_accounts(client, workspace_id=workspace)
+    account, = (item for item in accounts if item["platform"] == "THREADS")
+    assert len(accounts) == 101 and account["id"] == accounts[100]["id"]
     image = upload(False)
     group = "post_group_" + secrets.token_urlsafe(9)
     when = datetime.now(UTC) + timedelta(hours=1)

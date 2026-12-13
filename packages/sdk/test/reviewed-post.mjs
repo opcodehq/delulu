@@ -6,6 +6,7 @@ import {
 	createClient,
 	DeluluApiError,
 	DeluluProtocolError,
+	listWorkspaceAccounts,
 	uploadMedia,
 } from "@delulu/sdk";
 
@@ -53,10 +54,12 @@ async function upload(interrupted) {
 }
 
 async function submit() {
-	const accounts = await client.request("connections.list", { params });
-	assert.equal(accounts.total, 1);
-	const [account] = accounts.data;
-	assert.equal(account.platform, "THREADS");
+	const accounts = await listWorkspaceAccounts(client, { workspaceId });
+	assert.equal(accounts.length, 101);
+	const matches = accounts.filter((item) => item.platform === "THREADS");
+	assert.equal(matches.length, 1);
+	const [account] = matches;
+	assert.equal(account.id, accounts[100].id);
 	const image = await upload(false);
 	const groupId = "post_group_" + randomBytes(9).toString("base64url");
 	const scheduledAt = new Date(Date.now() + 3600000).toISOString();

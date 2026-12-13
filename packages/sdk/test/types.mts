@@ -1,5 +1,6 @@
 import {
 	createClient,
+	listWorkspaceAccounts,
 	type Operations,
 	operations,
 	uploadMedia,
@@ -8,6 +9,13 @@ import {
 const client = createClient({
 	baseUrl: "https://example.test",
 	token: () => "key",
+});
+export const accounts: Promise<
+	Operations["connections.list"]["output"]["data"]
+> = listWorkspaceAccounts(client, {
+	workspaceId: "ws",
+	authorizationId: "attempt",
+	signal: new AbortController().signal,
 });
 export const uploaded: Promise<Operations["media.complete"]["output"][number]> =
 	uploadMedia(client, {

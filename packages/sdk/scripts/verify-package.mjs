@@ -26,6 +26,7 @@ try {
 		),
 	)[0];
 	for (const name of [
+		"account-pages.js",
 		"examples/delivery-report.mjs",
 		"index.js",
 		"index.d.ts",

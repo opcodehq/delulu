@@ -22,6 +22,9 @@ export function accountPages<T extends { readonly id: string }>() {
     },
     append(page: AccountPage<T>) {
       const offset = accounts.size;
+      if (!Array.isArray(page?.data) || page.data.length > 100) {
+        return changed();
+      }
       total ??= page.total;
       if (
         page.offset !== offset ||
@@ -33,7 +36,7 @@ export function accountPages<T extends { readonly id: string }>() {
         return changed();
       }
       for (const item of page.data) {
-        if (accounts.has(item.id)) {
+        if (typeof item?.id !== "string" || !item.id || accounts.has(item.id)) {
           return changed();
         }
         accounts.set(item.id, item);

@@ -33,6 +33,14 @@ export interface DeluluClient {
 	): Promise<Operations[K]["output"]>;
 }
 export declare function createClient(options: ClientOptions): DeluluClient;
+/** Read all active accounts, rejecting inconsistent pages without returning partial results. */
+export declare function listWorkspaceAccounts(
+	client: DeluluClient,
+	input: RequestOptions & {
+		readonly workspaceId: string;
+		readonly authorizationId?: string;
+	},
+): Promise<Operations["connections.list"]["output"]["data"]>;
 export type ProtocolFailureReason =
 	| "unexpected_status"
 	| "unexpected_body"

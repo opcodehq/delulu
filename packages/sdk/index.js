@@ -1,3 +1,4 @@
+import { resolveWorkspaceAccounts } from "./account-pages.js";
 import { operations } from "./operations.js";
 import {
 	parseSuccessBody,
@@ -234,3 +235,25 @@ export function createClient({
 	};
 }
 export { uploadMedia } from "./upload.js";
+
+export function listWorkspaceAccounts(
+	client,
+	{ workspaceId, authorizationId, signal },
+) {
+	return resolveWorkspaceAccounts(async ({ limit, offset = 0 }) => {
+		const page = await client.request("connections.list", {
+			params: { workspaceId },
+			query: { limit: String(limit), offset: String(offset), authorizationId },
+			signal,
+		});
+		if (
+			authorizationId !== undefined &&
+			page?.data?.some(
+				(account) => account?.authorizationId !== authorizationId,
+			)
+		) {
+			throw new Error("Account authorization changed during pagination.");
+		}
+		return page;
+	});
+}
