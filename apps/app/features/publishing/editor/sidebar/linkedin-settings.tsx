@@ -1,0 +1,70 @@
+"use client";
+
+import { DEFAULT_LINKEDIN_SETTINGS } from "@delulu/core/publishing/constants/settings";
+import { isLinkedInPage } from "@delulu/core/publishing/linkedin";
+import { Label } from "@delulu/design-system/components/ui/label";
+import { Switch } from "@delulu/design-system/components/ui/switch";
+import { useStore } from "@/features/publishing/store";
+import { useApiClient } from "@/shell/providers/api-client";
+import { useWorkspace } from "@/shell/providers/workspace";
+import { useResourceAtom } from "@/shell/state/resources";
+
+export function LinkedInSettingsDisplay({
+  providerId,
+}: {
+  providerId: string;
+}) {
+  const { workspaceId } = useWorkspace();
+  const { resources } = useApiClient();
+  const connections = useResourceAtom({
+    ...resources.connections.list(workspaceId ?? "", { limit: 100 }),
+    enabled: Boolean(workspaceId),
+  });
+  const account = connections.data?.data.find((item) => item.id === providerId);
+  const stored = useStore((state) => state.providerSettings[providerId]);
+  const set = useStore((state) => state.setProviderSettings);
+  const settings =
+    stored?.type === "LINKEDIN" ? stored.settings : DEFAULT_LINKEDIN_SETTINGS;
+  const restricted = settings.visibility === "CONNECTIONS";
+  const page =
+    account && isLinkedInPage(account.profileId, account.accountType);
+  const id = `linkedin-audience-${providerId}`;
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <div className="space-y-1">
+        <Label htmlFor={id}>Connections only</Label>
+        <p
+          className="text-muted-foreground text-sm"
+          id={`${id}-hint`}
+          role={page && restricted ? "alert" : undefined}
+        >
+          {account
+            ? page
+              ? restricted
+                ? "LinkedIn Pages can only post publicly. Turn this off to make the post public or choose a member account."
+                : "LinkedIn Page posts are public."
+              : restricted
+                ? "Only your LinkedIn connections can see this post."
+                : "Anyone can see this post."
+            : "Unable to confirm this account’s audience options."}
+        </p>
+      </div>
+      <Switch
+        aria-describedby={`${id}-hint`}
+        checked={restricted}
+        disabled={!account || (page && !restricted)}
+        id={id}
+        onCheckedChange={(checked) =>
+          set(providerId, {
+            socialProviderId: providerId,
+            type: "LINKEDIN",
+            settings: {
+              ...settings,
+              visibility: checked ? "CONNECTIONS" : "PUBLIC",
+            },
+          })
+        }
+      />
+    </div>
+  );
+}

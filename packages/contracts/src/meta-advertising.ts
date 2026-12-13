@@ -1,0 +1,327 @@
+import {
+  AdvertisingCount,
+  AdvertisingDay,
+} from "@delulu/core/domain/advertising";
+import { Schema } from "effect";
+import { HttpApi, HttpApiEndpoint, HttpApiGroup } from "effect/http-api";
+import {
+  AdvertisingAttemptId,
+  AdvertisingCallback,
+  AdvertisingProof,
+  AdvertisingStart,
+  common,
+  cursor,
+} from "./advertising";
+import { Authentication } from "./middleware";
+
+export const MetaAccessMode = Schema.Literals(["report", "manage"]);
+export type MetaMode = typeof MetaAccessMode.Type;
+export const metaAdsScope = (mode: MetaMode) =>
+  mode === "manage" ? "ads_read,ads_management" : "ads_read";
+export const MetaAccountId = Schema.String.check(
+  Schema.isPattern(/^act_[1-9][0-9]{0,24}$/)
+);
+export const MetaAttemptId = AdvertisingAttemptId;
+export const MetaReceipt = Schema.Struct({
+  completionId: MetaAttemptId,
+  accountIds: Schema.Array(MetaAccountId).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(25)
+  ),
+});
+
+export const MetaStart = AdvertisingStart;
+export const MetaProof = AdvertisingProof;
+export const MetaCallback = AdvertisingCallback;
+const attempt = MetaProof.fields;
+export const MetaStatus = Schema.Union([
+  Schema.Struct({
+    management: Schema.optional(Schema.Literal(true)),
+    phase: Schema.Literals([
+      "pending",
+      "issuing",
+      "received",
+      "selecting",
+      "cancelled",
+      "expired",
+      "uncertain",
+    ]),
+  }),
+  Schema.Struct({ phase: Schema.Literal("completed"), receipt: MetaReceipt }),
+]);
+export const MetaPageRequest = Schema.Struct({
+  ...attempt,
+  cursor: Schema.optional(cursor),
+});
+const MetaAccount = Schema.Struct({
+  id: MetaAccountId,
+  name: Schema.NonEmptyString,
+  status: Schema.Int,
+  currency: Schema.NonEmptyString,
+  timeZone: Schema.NonEmptyString,
+});
+export const MetaDisconnect = Schema.Struct({
+  accountId: MetaAccountId,
+  grantId: MetaAttemptId,
+});
+const unsafeName = /[\p{Cc}\p{Cf}]/u;
+export const MetaCampaignDraft = Schema.Struct({
+  ...MetaDisconnect.fields,
+  name: Schema.NonEmptyString.check(
+    Schema.isMaxLength(128),
+    Schema.makeFilter(
+      (value) => value.trim() === value && !unsafeName.test(value)
+    )
+  ),
+  currency: Schema.String.check(Schema.isPattern(/^[A-Z]{3}$/)),
+  lifetimeBudgetMinor: Schema.String.check(
+    Schema.isPattern(/^[1-9][0-9]{0,18}$/),
+    Schema.makeFilter(
+      (value) => value.length < 19 || value <= "9223372036854775807"
+    )
+  ),
+  objective: Schema.Literals([
+    "OUTCOME_TRAFFIC",
+    "OUTCOME_AWARENESS",
+    "OUTCOME_ENGAGEMENT",
+    "OUTCOME_LEADS",
+    "OUTCOME_SALES",
+    "OUTCOME_APP_PROMOTION",
+  ]),
+  categories: Schema.Array(
+    Schema.Literals([
+      "NONE",
+      "EMPLOYMENT",
+      "HOUSING",
+      "CREDIT",
+      "ISSUES_ELECTIONS_POLITICS",
+      "ONLINE_GAMBLING_AND_GAMING",
+      "FINANCIAL_PRODUCTS_SERVICES",
+    ])
+  ).check(Schema.isMinLength(1), Schema.isMaxLength(6)),
+  categoryCountries: Schema.Array(
+    Schema.String.check(Schema.isPattern(/^[A-Z]{2}$/))
+  ).check(Schema.isMaxLength(100)),
+}).check(
+  Schema.makeFilter(
+    ({ categories, categoryCountries }) =>
+      new Set(categories).size === categories.length &&
+      new Set(categoryCountries).size === categoryCountries.length &&
+      (categories.includes("NONE")
+        ? categories.length === 1 && !categoryCountries.length
+        : categoryCountries.length > 0)
+  )
+);
+export const MetaCampaignPreview = Schema.Struct({
+  draft: MetaCampaignDraft,
+  revision: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+  status: Schema.Literal("PAUSED"),
+  validationOnly: Schema.Literal(true),
+  buyingType: Schema.Literal("AUCTION"),
+  bidStrategy: Schema.Literal("LOWEST_COST_WITHOUT_CAP"),
+  timeZone: Schema.NonEmptyString,
+});
+export const MetaCampaignKey = Schema.Struct({
+  ...MetaDisconnect.fields,
+  revision: MetaCampaignPreview.fields.revision,
+});
+export const CreatePausedMetaCampaign = Schema.Struct({
+  ...MetaCampaignKey.fields,
+  action: Schema.Literal("CREATE_PAUSED"),
+  draft: MetaCampaignDraft,
+});
+export const MetaCampaignState = Schema.Union([
+  Schema.Struct({
+    ...MetaCampaignKey.fields,
+    phase: Schema.Literals(["previewed", "creating", "uncertain"]),
+  }),
+  Schema.Struct({
+    ...MetaCampaignKey.fields,
+    phase: Schema.Literal("paused"),
+    campaignId: Schema.String.check(Schema.isPattern(/^[1-9][0-9]{0,24}$/)),
+    confirmedAt: Schema.NonEmptyString,
+  }),
+]);
+export const MetaHistoryRequest = Schema.Struct({
+  ...MetaDisconnect.fields,
+  after: Schema.optional(MetaCampaignKey.fields.revision),
+});
+export const MetaCampaignHistory = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      state: MetaCampaignState,
+      name: MetaCampaignDraft.fields.name,
+      currency: MetaCampaignDraft.fields.currency,
+      lifetimeBudgetMinor: MetaCampaignDraft.fields.lifetimeBudgetMinor,
+      requestedAt: Schema.NonEmptyString,
+    })
+  ).check(Schema.isMaxLength(25)),
+  nextCursor: Schema.NullOr(MetaCampaignKey.fields.revision),
+});
+export const MetaCreativeRequest = Schema.Struct({
+  ...MetaDisconnect.fields,
+  cursor: Schema.optional(cursor),
+});
+export const MetaCreativePage = Schema.Struct({
+  accountId: MetaAccountId,
+  fetchedAt: Schema.NonEmptyString,
+  creatives: Schema.Array(
+    Schema.Struct({
+      id: Schema.NonEmptyString,
+      name: Schema.NullOr(Schema.String),
+      status: Schema.NullOr(Schema.String),
+      objectType: Schema.NullOr(Schema.String),
+    })
+  ).check(Schema.isMaxLength(25)),
+  nextCursor: Schema.NullOr(cursor),
+});
+const reportRange = {
+  level: Schema.Literals(["account", "campaign", "adset", "ad"]),
+  since: AdvertisingDay,
+  until: AdvertisingDay,
+};
+export const MetaReportRequest = Schema.Struct({
+  ...MetaDisconnect.fields,
+  ...reportRange,
+  cursor: Schema.optional(cursor),
+}).check(Schema.makeFilter((value) => value.since <= value.until));
+export const MetaSpend = Schema.String.check(
+  Schema.isPattern(/^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/)
+);
+export const MetaReportPage = Schema.Struct({
+  ...reportRange,
+  accountId: MetaAccountId,
+  currency: Schema.NonEmptyString,
+  timeZone: Schema.NonEmptyString,
+  fetchedAt: Schema.NonEmptyString,
+  rows: Schema.Array(
+    Schema.Struct({
+      id: Schema.NonEmptyString,
+      name: Schema.NullOr(Schema.String),
+      campaignId: Schema.NullOr(Schema.String),
+      adSetId: Schema.NullOr(Schema.String),
+      spend: Schema.NullOr(MetaSpend),
+      impressions: Schema.NullOr(AdvertisingCount),
+      clicks: Schema.NullOr(AdvertisingCount),
+      attributionSetting: Schema.NullOr(Schema.String),
+    })
+  ).check(Schema.isMaxLength(25)),
+  nextCursor: Schema.NullOr(cursor),
+});
+export const MetaLinkedPage = Schema.Struct({
+  accounts: Schema.Array(
+    Schema.Struct({
+      ...MetaAccount.fields,
+      mode: MetaAccessMode,
+      grantId: MetaAttemptId,
+      expiresAt: Schema.NonEmptyString,
+      access: Schema.Literals(["connected", "retired", "expired"]),
+    })
+  ).check(Schema.isMaxLength(25)),
+  nextCursor: Schema.NullOr(MetaAccountId),
+});
+export const MetaPage = Schema.Struct({
+  accounts: Schema.Array(MetaAccount).check(Schema.isMaxLength(25)),
+  nextCursor: Schema.NullOr(cursor),
+});
+export const MetaCompletion = Schema.Struct({
+  ...attempt,
+  ...MetaReceipt.fields,
+});
+// The browser forwards the callback once. Codes and proofs never enter API URLs.
+export const MetaAdsGroup = HttpApiGroup.make("metaAds")
+  .add(
+    HttpApiEndpoint.post("metaCampaignHistory", "/campaigns/history", {
+      ...common,
+      payload: MetaHistoryRequest,
+      success: MetaCampaignHistory,
+    }),
+    HttpApiEndpoint.post(
+      "createPausedMetaCampaign",
+      "/campaigns/create-paused",
+      {
+        ...common,
+        payload: CreatePausedMetaCampaign,
+        success: MetaCampaignState,
+      }
+    ),
+    HttpApiEndpoint.post("metaCampaignStatus", "/campaigns/status", {
+      ...common,
+      payload: MetaCampaignKey,
+      success: MetaCampaignState,
+    }),
+    HttpApiEndpoint.post("reconcileMetaCampaign", "/campaigns/reconcile", {
+      ...common,
+      payload: MetaCampaignKey,
+      success: MetaCampaignState,
+    }),
+    HttpApiEndpoint.post("previewMetaCampaign", "/campaigns/preview", {
+      ...common,
+      payload: MetaCampaignDraft,
+      success: MetaCampaignPreview,
+    }),
+    HttpApiEndpoint.post("creatives", "/creatives", {
+      ...common,
+      payload: MetaCreativeRequest,
+      success: MetaCreativePage,
+    }),
+    HttpApiEndpoint.post("report", "/report", {
+      ...common,
+      payload: MetaReportRequest,
+      success: MetaReportPage,
+    }),
+    HttpApiEndpoint.post("linked", "/linked", {
+      ...common,
+      payload: Schema.Struct({ after: Schema.optional(MetaAccountId) }),
+      success: MetaLinkedPage,
+    }),
+    HttpApiEndpoint.post("disconnect", "/disconnect", {
+      ...common,
+      payload: MetaDisconnect,
+      success: Schema.Struct({ disconnected: Schema.Boolean }),
+    }),
+    HttpApiEndpoint.post("start", "/start", {
+      ...common,
+      payload: Schema.Struct({ mode: Schema.optional(MetaAccessMode) }),
+      success: MetaStart,
+    }),
+    HttpApiEndpoint.post("status", "/status", {
+      ...common,
+      payload: MetaProof,
+      success: MetaStatus,
+    }),
+    HttpApiEndpoint.post("resume", "/resume", {
+      ...common,
+      payload: MetaProof,
+      success: MetaStatus,
+    }),
+    HttpApiEndpoint.post("accounts", "/accounts", {
+      ...common,
+      payload: MetaPageRequest,
+      success: MetaPage,
+    }),
+    HttpApiEndpoint.post("complete", "/complete", {
+      ...common,
+      payload: MetaCompletion,
+      success: MetaReceipt,
+    }),
+    HttpApiEndpoint.post("cancel", "/cancel", {
+      ...common,
+      payload: MetaProof,
+      success: Schema.Struct({ phase: Schema.Literal("cancelled") }),
+    }),
+    HttpApiEndpoint.post("callback", "/callback", {
+      ...common,
+      payload: MetaCallback,
+      success: MetaStatus,
+    })
+  )
+  .annotate(HttpApi.PayloadParseOptions, { onExcessProperty: "error" })
+  .annotate(HttpApi.RedactedNames, {
+    query: ["code", "proof", "state", "cursor"],
+  })
+  .middleware(Authentication)
+  .prefix("/v1/workspaces/:workspaceId/advertising/meta");
+
+// Private until the advertising migration is released.
+export const MetaConsentApi = HttpApi.make("metaConsent").add(MetaAdsGroup);

@@ -2,6 +2,23 @@
   "name": "@delulu/design-system",
   "version": "0.0.0",
   "private": true,
+  "exports": {
+    ".": "./index.tsx",
+    "./components/event-calendar": "./components/event-calendar/index.ts",
+    "./components/event-calendar/constants": "./components/event-calendar/constants.ts",
+    "./components/event-calendar/types": "./components/event-calendar/types.ts",
+    "./components/event-calendar/utils": "./components/event-calendar/utils.ts",
+    "./components/event-calendar/hooks/*": "./components/event-calendar/hooks/*.ts",
+    "./components/social-preview": "./components/social-preview/index.ts",
+    "./components/*": "./components/*.tsx",
+    "./hooks/*": "./hooks/*.ts",
+    "./icons": "./icons/index.tsx",
+    "./icons/*": "./icons/*.tsx",
+    "./lib/*": "./lib/*.ts",
+    "./providers/*": "./providers/*.tsx",
+    "./styles/*": "./styles/*",
+    "./postcss.config.mjs": "./postcss.config.mjs"
+  },
   "scripts": {
     "clean": "git clean -xdf .cache .turbo dist node_modules",
     "typecheck": "tsc --noEmit --emitDeclarationOnly false"

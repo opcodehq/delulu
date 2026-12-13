@@ -13,6 +13,8 @@ export interface SocialProviderTokens {
   refreshTokenExpiresIn?: number;
   /** LinkedIn author kind; absent for legacy member connections and other providers. */
   linkedinTargetType?: "member" | "organization";
+  /** Business Profile `accounts/{id}` that manages the connected location. */
+  googleBusinessAccount?: string;
 }
 
 export interface SocialProviderUpdate {

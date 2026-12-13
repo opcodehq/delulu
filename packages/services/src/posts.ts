@@ -1,4 +1,5 @@
 import { connectionRegistry } from "@delulu/connections";
+import { threadIssue } from "@delulu/connections/catalog";
 import {
   ConflictError,
   NotFoundError,
@@ -19,8 +20,28 @@ import {
   type WorkspaceId,
   type WorkspaceRole,
 } from "@delulu/core";
+import { blueskyCardIssue } from "@delulu/core/publishing/bluesky";
+import {
+  type FacebookStoryMedia,
+  facebookLinkIssue,
+  facebookPageAudienceIssue,
+  facebookStoryIssue,
+  facebookStoryMediaIssue,
+} from "@delulu/core/publishing/facebook";
+import {
+  GoogleBusinessTargetValues,
+  validateGoogleBusinessContent,
+} from "@delulu/core/publishing/google-business";
+import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
+import {
+  isLinkedInPage,
+  linkedInAudienceIssue,
+  linkedInImageLimitIssue,
+} from "@delulu/core/publishing/linkedin";
 import { PinterestTargetValues } from "@delulu/core/publishing/pinterest";
+import { threadsPreviewIssue } from "@delulu/core/publishing/threads";
 import { validateTwitterContent } from "@delulu/core/publishing/twitter";
+import { youtubeContentIssue } from "@delulu/core/publishing/youtube";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { JobService } from "./jobs";
@@ -42,24 +63,58 @@ const decodePlatformSettings = Schema.decodeUnknownSync(PlatformSettings);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const isValidPinterestValue = Object.fromEntries(
-  Object.entries(PinterestTargetValues.fields).map(([key, field]) => [
-    key,
-    Schema.is(Schema.Struct({ [key]: field })),
-  ])
-);
-// Older Pinterest targets stored free-text board names. Drop values the
-// publisher cannot use so the user reselects them; writes stay strict.
-const viewablePinterestValues = (values: Record<string, unknown>) => {
-  const isValid = (key: string) =>
-    isValidPinterestValue[key]?.({ [key]: values[key] }) === true;
+/** Per-field validity so one bad stored value cannot hide the whole post. */
+const fieldValidators = (
+  fields: Readonly<Record<string, Schema.Top>>
+): Readonly<Record<string, (values: Record<string, unknown>) => boolean>> =>
+  Object.fromEntries(
+    Object.entries(fields).map(([key, field]) => {
+      const is = Schema.is(Schema.Struct({ [key]: field }) as never);
+      return [
+        key,
+        (values: Record<string, unknown>) => is({ [key]: values[key] }),
+      ];
+    })
+  );
+
+/**
+ * Platforms whose stored values are dropped field-by-field when invalid so the
+ * user re-enters them; write and publish validation stay strict. Older
+ * Pinterest targets stored free-text board names.
+ */
+const viewableFieldRules: Partial<
+  Record<
+    string,
+    {
+      readonly isValid: ReturnType<typeof fieldValidators>;
+      readonly dependsOn?: Readonly<Record<string, string>>;
+    }
+  >
+> = {
+  PINTEREST: {
+    isValid: fieldValidators(PinterestTargetValues.fields),
+    // A section belongs to the board being replaced.
+    dependsOn: { boardSectionId: "boardId" },
+  },
+  GOOGLE_BUSINESS: {
+    isValid: fieldValidators(GoogleBusinessTargetValues.fields),
+  },
+};
+
+const viewableValues = (
+  platform: string,
+  values: Record<string, unknown>
+): Record<string, unknown> => {
+  const rules = viewableFieldRules[platform];
+  if (!rules) {
+    return values;
+  }
+  const isValid = (key: string) => rules.isValid[key]?.(values) === true;
   return Object.fromEntries(
-    Object.entries(values).filter(
-      ([key]) =>
-        isValid(key) &&
-        // A section belongs to the board being replaced.
-        (key !== "boardSectionId" || isValid("boardId"))
-    )
+    Object.entries(values).filter(([key]) => {
+      const parent = rules.dependsOn?.[key];
+      return isValid(key) && (parent === undefined || isValid(parent));
+    })
   );
 };
 
@@ -82,9 +137,7 @@ export const decodePostTargetSettingsForView = (
       ...value,
       values: {
         ...definition.settings.defaults,
-        ...(value.platform === "PINTEREST"
-          ? viewablePinterestValues(values)
-          : values),
+        ...viewableValues(value.platform, values),
       },
     });
   }
@@ -146,6 +199,8 @@ const TargetRow = Schema.Struct({
   attempts: Schema.Number,
 });
 const ConnectionPlatform = Schema.Struct({
+  profileId: Schema.String,
+  accountType: Schema.NullOr(Schema.String),
   id: Schema.String,
   platform: Schema.String,
 });
@@ -415,12 +470,60 @@ export class PostService extends Context.Service<
             : yield* SqlSchema.findAll({
                 Request: Schema.Void,
                 Result: ConnectionPlatform,
-                execute: () => sql`SELECT id, platform FROM active_connections
+                execute:
+                  () => sql`SELECT id, platform, profile_id, metadata->>'linkedinTargetType' AS account_type FROM active_connections
                 WHERE workspace_id = ${workspaceId} AND id IN ${sql.in(connectionIds)}`,
               })(undefined).pipe(Effect.orDie);
-        const platformById = new Map(rows.map((row) => [row.id, row.platform]));
+        const connectionsById = new Map(rows.map((row) => [row.id, row]));
+        const segmentsByGroup = new Map(
+          value.groups.map((group) => [group.id, group.segments])
+        );
+        const isSubmitting = (scheduledAt: string | null) =>
+          value.intent !== "draft" &&
+          (value.intent !== undefined || scheduledAt !== null);
+        const storyIds = new Set<string>();
+        for (const target of value.targets) {
+          if (
+            target.settings.platform === "FACEBOOK" &&
+            target.settings.values.shareToStory &&
+            isSubmitting(target.scheduledAt)
+          ) {
+            const media = segmentsByGroup.get(target.groupId)?.[0]?.media[0];
+            if (media) {
+              storyIds.add(media.id);
+            }
+          }
+        }
+        const storyRows = storyIds.size
+          ? yield* sql<
+              FacebookStoryMedia & { id: string }
+            >`SELECT id,media_type,mime_type,size_bytes,width,height,duration_seconds,alt_text
+          FROM media WHERE workspace_id=${workspaceId} AND id IN ${sql.in([...storyIds])} AND status='ready' AND deleted_at IS NULL`.pipe(
+              Effect.orDie
+            )
+          : [];
+        const storyMedia = new Map(storyRows.map((item) => [item.id, item]));
         value.targets.forEach((target, index) => {
-          const platform = platformById.get(target.connectionId);
+          const segments = segmentsByGroup.get(target.groupId) ?? [];
+          const submitting = isSubmitting(target.scheduledAt);
+          if (submitting && target.settings.platform === "THREADS") {
+            const message = threadsPreviewIssue(
+              target.settings.values.previewLink,
+              Boolean(segments[0]?.media.length)
+            );
+            if (message) {
+              issues.push({
+                path: `targets[${index}].settings.values.previewLink`,
+                message,
+              });
+            }
+          }
+          const thread = threadIssue(target.settings.platform, segments.length);
+          if (submitting && thread) {
+            issues.push({ path: `targets[${index}].groupId`, message: thread });
+          }
+          const connection = connectionsById.get(target.connectionId);
+          const platform = connection?.platform;
           if (!platform) {
             issues.push({
               path: `targets[${index}].connectionId`,
@@ -431,6 +534,83 @@ export class PostService extends Context.Service<
               path: `targets[${index}].settings.platform`,
               message: "Provider settings do not match the connection platform",
             });
+          }
+          if (submitting && target.settings.platform === "BLUESKY") {
+            const message = blueskyCardIssue(
+              target.settings.values.card,
+              Boolean(segments[0]?.media.length)
+            );
+            if (message) {
+              issues.push({
+                path: `targets[${index}].settings.values.card`,
+                message,
+              });
+            }
+          }
+          if (
+            submitting &&
+            target.settings.platform === "BLUESKY" &&
+            target.settings.values.replyDisabled
+          ) {
+            issues.push({
+              path: `targets[${index}].settings.values.replyDisabled`,
+              message: "Bluesky reply restrictions are unavailable",
+            });
+          }
+          if (
+            submitting &&
+            connection?.platform === "LINKEDIN" &&
+            target.settings.platform === "LINKEDIN"
+          ) {
+            const imageIssue = linkedInImageLimitIssue(
+              segments[0]?.media.length ?? 0
+            );
+            if (imageIssue) {
+              issues.push({
+                path: `targets[${index}].groupId`,
+                message: imageIssue,
+              });
+            }
+            const message = linkedInAudienceIssue(
+              target.settings.values.visibility,
+              isLinkedInPage(connection.profileId, connection.accountType)
+            );
+            if (message) {
+              issues.push({
+                path: `targets[${index}].settings.values.visibility`,
+                message,
+              });
+            }
+          }
+          if (target.settings.platform === "FACEBOOK") {
+            if (submitting) {
+              const values = target.settings.values;
+              const issue = values.shareToStory
+                ? (facebookStoryIssue(values, segments) ??
+                  facebookStoryMediaIssue(
+                    storyMedia.get(segments[0].media[0].id)
+                  ))
+                : facebookLinkIssue(values.destinationLink, segments);
+              if (issue) {
+                const field = values.shareToStory
+                  ? "shareToStory"
+                  : "destinationLink";
+                issues.push({
+                  path: `targets[${index}].settings.values.${field}`,
+                  message: issue,
+                });
+              }
+            }
+            const message = facebookPageAudienceIssue(
+              target.settings.values.privacy,
+              { intent: value.intent, scheduledAt: target.scheduledAt }
+            );
+            if (message) {
+              issues.push({
+                path: `targets[${index}].settings.values.privacy`,
+                message,
+              });
+            }
           }
           if (
             target.settings.platform === "PINTEREST" &&
@@ -444,12 +624,41 @@ export class PostService extends Context.Service<
             });
           }
           if (
+            target.settings.platform === "GOOGLE_BUSINESS" &&
+            value.intent !== "draft"
+          ) {
+            for (const message of validateGoogleBusinessContent(
+              target.settings.values,
+              segments
+            )) {
+              issues.push({ path: `targets[${index}].settings`, message });
+            }
+          }
+          if (
+            target.settings.platform === "INSTAGRAM" &&
+            value.intent !== "draft"
+          ) {
+            const message = instagramStoryIssue(
+              target.settings.values,
+              segments
+            );
+            if (message) {
+              issues.push({ path: `targets[${index}].settings`, message });
+            }
+          }
+          if (target.settings.platform === "YOUTUBE" && submitting) {
+            const message = youtubeContentIssue(
+              segments,
+              target.settings.values.ageRestriction
+            );
+            if (message) {
+              issues.push({ path: `targets[${index}].settings`, message });
+            }
+          }
+          if (
             target.settings.platform === "TWITTER" &&
             value.intent !== "draft"
           ) {
-            const segments =
-              value.groups.find((group) => group.id === target.groupId)
-                ?.segments ?? [];
             for (const message of validateTwitterContent(
               target.settings.values,
               segments

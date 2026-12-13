@@ -55,9 +55,12 @@ const article = (isPublished: boolean) => ({
   id: "gid://shopify/Article/42",
   title: "Launch notes",
   body: "<p>Body</p>\n",
+  summary: "<p>A &lt;summary&gt;</p>",
+  tags: ["launch", "news"],
+  image: content.featuredImage,
   isPublished,
   handle: "launch-notes",
-  blog: { handle: "news" },
+  blog: { id: "gid://shopify/Blog/7", handle: "news" },
   author: { name: "Editorial" },
 });
 const publishInput = (
@@ -341,6 +344,34 @@ describe("Shopify article client", () => {
     expect(http.requests).toHaveLength(0);
   });
 
+  it("rejects receipts from another blog and malformed article IDs", async () => {
+    for (const remote of [
+      {
+        ...article(true),
+        blog: { id: "gid://shopify/Blog/8", handle: "news" },
+      },
+      { ...article(true), id: "42" },
+    ]) {
+      const http = fakeCmsHttp(
+        { data: { articleCreate: { article: remote, userErrors: [] } } },
+        { data: { article: remote } }
+      );
+      const destination = makeShopifyDestination(http.service);
+      expect(await run(destination.publish(publishInput()))).toMatchObject({
+        _tag: "Failure",
+        failure: { outcome: "unknown" },
+      });
+      expect(
+        await Effect.runPromise(
+          destination.verify({
+            ...publishInput(),
+            remoteId: article(true).id,
+          })
+        )
+      ).toMatchObject({ matches: false });
+    }
+  });
+
   it("verifies a remote article by identity, visible text and visibility", async () => {
     const remote = { ...article(true), body: "<p>\n  Body\n</p>" };
     const http = fakeCmsHttp(
@@ -385,4 +416,31 @@ describe("Shopify article client", () => {
       )
     ).toContain("255");
   });
+});
+
+it("requires the selected Shopify fields and markup even when visible text matches", async () => {
+  const original = article(true);
+  const input = { ...publishInput(), remoteId: original.id };
+  for (const change of [
+    { body: '<p><a href="https://wrong.example">Body</a></p>' },
+    { body: "<p>Bo dy</p>" },
+    { summary: null },
+    { author: { name: "Other" } },
+    { tags: ["news"] },
+    { handle: "other" },
+    { image: { ...original.image, altText: "Other" } },
+    { image: null },
+  ]) {
+    const dest = makeShopifyDestination(
+      fakeCmsHttp({ data: { article: { ...original, ...change } } }).service
+    );
+    expect(
+      (await Effect.runPromise(dest.verify(input))).matches,
+      JSON.stringify(change)
+    ).toBe(false);
+  }
+  const dest = makeShopifyDestination(
+    fakeCmsHttp({ data: { article: original } }).service
+  );
+  expect((await Effect.runPromise(dest.verify(input))).matches).toBe(true);
 });

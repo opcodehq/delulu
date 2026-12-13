@@ -140,6 +140,15 @@ describe("share link HTTP routes", () => {
     const ok = await post({ authorName: "Priya", body: "Looks great" });
     expect(ok.status).toBe(200);
     expect(await ok.json()).toMatchObject({ authorName: "Priya" });
+    const authorName = "😀".repeat(60);
+    const body = "😀".repeat(2000);
+    const boundary = await post({ authorName, body });
+    expect(boundary.status).toBe(200);
+    expect(await boundary.json()).toMatchObject({ authorName, body });
+    expect((await post({ authorName: authorName + "a", body })).status).toBe(
+      400
+    );
+    expect((await post({ authorName, body: body + "a" })).status).toBe(400);
     expect((await post({ authorName: "", body: "x" })).status).toBe(400);
     expect(
       (await post({ authorName: "Priya", body: "a".repeat(2001) })).status

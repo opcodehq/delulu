@@ -1,0 +1,258 @@
+import { ProviderUnavailableError } from "@delulu/contracts";
+import { GoogleConsentApi } from "@delulu/contracts/google-advertising";
+import {
+  acceptGoogleAdsCode,
+  activateGoogleSearch,
+  approveGoogleSpend,
+  cancelGoogleAds,
+  completeGoogleAds,
+  createPausedSearch,
+  disconnectGoogleAds,
+  googleAdsStatus,
+  inspectGoogleAdsRoot,
+  listGoogleAdsClients,
+  listGoogleAdsRoots,
+  listLinkedGoogleAds,
+  pauseGoogleSearch,
+  previewGoogleSearch,
+  readLinkedGoogleAds,
+  reconcileGoogleChange,
+  reconcileSearch,
+  reviewGoogleSpend,
+  revokeGoogleSpend,
+  searchHistory,
+  searchStatus,
+  startGoogleAds,
+} from "@delulu/services/private-google-advertising";
+import { Effect, Layer } from "effect";
+import { HttpApiBuilder } from "effect/http-api";
+import { advertisingFailure, attempt, session } from "./advertising-http";
+import { AuthenticationLive } from "./auth-middleware";
+
+const failure = advertisingFailure("google_ads");
+
+export const GoogleConsentHandlers = HttpApiBuilder.group(
+  GoogleConsentApi,
+  "googleAds",
+  (handlers) =>
+    handlers
+      .handle(
+        "createPausedSearch",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* createPausedSearch(
+            yield* session(params),
+            payload
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "reviewGoogleSpend",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* reviewGoogleSpend(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
+      .handle(
+        "approveGoogleSpend",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* approveGoogleSpend(
+            yield* session(params),
+            payload
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "revokeGoogleSpend",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* revokeGoogleSpend(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
+      .handle(
+        "activateGoogleSearch",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* activateGoogleSearch(
+            yield* session(params),
+            payload
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "pauseGoogleSearch",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* pauseGoogleSearch(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
+      .handle(
+        "reconcileGoogleChange",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* reconcileGoogleChange(
+            yield* session(params),
+            payload
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "searchHistory",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* searchHistory(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
+      .handle(
+        "searchStatus",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* searchStatus(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
+      .handle(
+        "reconcileSearch",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* reconcileSearch(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
+      .handle(
+        "previewSearch",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* previewGoogleSearch(
+            yield* session(params),
+            payload
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "start",
+        Effect.fnUntraced(function* ({ params }) {
+          return yield* startGoogleAds(yield* session(params)).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
+      .handle(
+        "callback",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* acceptGoogleAdsCode(
+            yield* attempt(params, payload),
+            payload.state,
+            payload.code
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "status",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* googleAdsStatus(yield* attempt(params, payload)).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
+      .handle(
+        "cancel",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* cancelGoogleAds(yield* attempt(params, payload)).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
+      .handle(
+        "roots",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* listGoogleAdsRoots(
+            yield* attempt(params, payload)
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "inspect",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* inspectGoogleAdsRoot(
+            yield* attempt(params, payload),
+            payload.rootId
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "clients",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* listGoogleAdsClients(
+            yield* attempt(params, payload),
+            payload.rootId,
+            payload.cursor
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "complete",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* completeGoogleAds(
+            yield* attempt(params, payload),
+            payload
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "linked",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* listLinkedGoogleAds(
+            yield* session(params),
+            payload.after
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "disconnect",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* disconnectGoogleAds(
+            yield* session(params),
+            payload
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "report",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          const page = yield* readLinkedGoogleAds(
+            yield* session(params),
+            payload,
+            payload,
+            payload.cursor
+          ).pipe(Effect.mapError(failure));
+          if (!("rows" in page)) {
+            return yield* new ProviderUnavailableError({
+              message: "Unexpected Google Ads response",
+              provider: "google_ads",
+              retryable: false,
+            });
+          }
+          return page;
+        })
+      )
+      .handle(
+        "assets",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          const page = yield* readLinkedGoogleAds(
+            yield* session(params),
+            payload,
+            "assets",
+            payload.cursor
+          ).pipe(Effect.mapError(failure));
+          if (!("assets" in page)) {
+            return yield* new ProviderUnavailableError({
+              message: "Unexpected Google Ads response",
+              provider: "google_ads",
+              retryable: false,
+            });
+          }
+          return page;
+        })
+      )
+).pipe(Layer.provide(AuthenticationLive));

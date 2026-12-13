@@ -34,7 +34,32 @@ test("saved Pinterest destinations load and edits preserve the scheduled selecti
   await expect(
     page.getByLabel("Destination link", { exact: true })
   ).toHaveValue("https://shop.example.test/vase");
-  await page.getByLabel("Board ID", { exact: true }).fill("999");
+  const section = page.getByLabel("Board section ID", { exact: true });
+  const board = page.getByLabel("Board ID", { exact: true });
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await click("Browse sections");
+  await expect(page.getByText("No sections on this page.")).toBeVisible();
+  await expect(section).toHaveValue("333");
+  await board.fill("777");
+  await expect(section).toHaveValue("");
+  await click("Browse sections");
+  await expect(
+    page.getByRole("button", { name: "Retry sections" })
+  ).toBeVisible();
+  await expect(board).toHaveValue("777");
+  await click("Browse boards");
+  await click("Next boards");
+  await click("Previous boards");
+  await click("Next boards");
+  await click("Travel 999");
+  await expect(board).toHaveValue("999");
+  await expect(
+    page.getByRole("button", { name: "Retry sections" })
+  ).toHaveCount(0);
+  await click("Browse sections");
+  await click("Markets 888");
+  await expect(section).toHaveValue("888");
   await page
     .getByLabel("Destination link", { exact: true })
     .fill("https://shop.example.test/new");
@@ -68,7 +93,7 @@ test("saved Pinterest destinations load and edits preserve the scheduled selecti
           platform: "PINTEREST",
           values: {
             boardId: "999",
-            boardSectionId: "333",
+            boardSectionId: "888",
             destinationLink: "https://shop.example.test/new",
           },
         },

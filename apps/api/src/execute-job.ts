@@ -1,4 +1,4 @@
-import { MediaId, rollupPostStatus } from "@delulu/core";
+import { MediaId } from "@delulu/core";
 import {
   ArticleService,
   AutomationService,
@@ -7,6 +7,7 @@ import {
   ChannelMessageService,
   ClerkAdminService,
   type DurableJob,
+  deliverPostCompletion,
   JobService,
   LifecycleService,
   lockBillingAccount,
@@ -19,7 +20,10 @@ import {
 } from "@delulu/services";
 import { Effect, type Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
-import { publishTarget } from "../../../packages/worker/publish-target";
+import {
+  exhaustPublishTarget,
+  publishTarget,
+} from "../../../packages/worker/publish-target";
 import type { AppServices } from "./app";
 
 /** Execute one DO-owned job. No Postgres queue, leases or transport dispatch. */
@@ -33,6 +37,12 @@ export const executeJob = (
     const sql = yield* SqlClient.SqlClient;
     const clerk = yield* ClerkAdminService;
     switch (job.payload._tag) {
+      case "DeliverPostCompletion":
+        return yield* deliverPostCompletion(
+          job.id,
+          job.workspaceId,
+          job.payload
+        );
       case "RecoverMediaUpload":
         return yield* (yield* MediaService).cleanupUpload(
           job.workspaceId,
@@ -226,30 +236,7 @@ export const failJob = (
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     if (job.payload._tag === "PublishTarget") {
-      const targetId = job.payload.targetId;
-      const confirmed = yield* sql<{ confirmed: boolean }>`SELECT
-        provider_state->'executionOutcome'->>'status' = 'PUBLISHED' AS confirmed
-        FROM post_targets WHERE id = ${targetId}`;
-      if (confirmed[0]?.confirmed) {
-        yield* Effect.promise(() => publishTarget(job, layer));
-        return;
-      }
-      yield* sql.withTransaction(
-        Effect.gen(function* () {
-          const targets = yield* sql<{ postId: string }>`UPDATE post_targets
-          SET status = 'failed', error = ${error}
-          WHERE id = ${targetId} AND status IN ('pending', 'publishing')
-            AND superseded_at IS NULL RETURNING post_id`;
-          if (targets[0]) {
-            const statuses = yield* sql<{
-              status: "pending" | "publishing" | "published" | "failed";
-            }>`
-            SELECT status FROM post_targets WHERE post_id = ${targets[0].postId} AND superseded_at IS NULL`;
-            yield* sql`UPDATE posts SET status = ${rollupPostStatus(statuses.map((t) => t.status))}::post_status
-            WHERE id = ${targets[0].postId}`;
-          }
-        })
-      );
+      yield* exhaustPublishTarget(job.workspaceId, job.payload.targetId, error);
     } else if (job.payload._tag === "PublishArticle") {
       yield* sql`UPDATE article_publications SET
         status = CASE WHEN status = 'running' THEN 'unknown' ELSE 'failed' END,

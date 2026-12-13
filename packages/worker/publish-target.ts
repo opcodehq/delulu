@@ -1,7 +1,20 @@
 import { POST_PUBLISH_FAILED, POST_PUBLISHED } from "@delulu/analytics/events";
 import { getConnection } from "@delulu/connections";
-import { ConnectionStore, runPublish } from "@delulu/connections/worker";
-import { rollupPostStatus, type TokenCipher } from "@delulu/core";
+import { threadIssue } from "@delulu/connections/catalog";
+import {
+  ConnectionStore,
+  canResumePublish,
+  runPublish,
+} from "@delulu/connections/worker";
+import {
+  PostCompletion,
+  rollupPostStatus,
+  type TokenCipher,
+} from "@delulu/core";
+import {
+  type FacebookStoryMedia,
+  facebookStoryMediaIssue,
+} from "@delulu/core/publishing/facebook";
 import type {
   ProviderSetting,
   SocialPublishInputType,
@@ -14,9 +27,10 @@ import {
   EntitlementPolicy,
   JobService,
   lockBillingAccount,
+  WorkspaceWebhookConfig,
   workspaceSubscriptionActive,
 } from "@delulu/services";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { resolveMediaUrls } from "./resolve-media-urls";
 
@@ -59,6 +73,67 @@ export interface WorkerTelemetry {
   }) => void;
 }
 
+// Call with the parent locked so concurrent target completions converge.
+const updatePostStatus = Effect.fnUntraced(function* (
+  postId: string,
+  revisionId: string
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const statuses = yield* sql<{
+    status: "pending" | "publishing" | "published" | "failed";
+  }>`SELECT status FROM post_targets WHERE post_id = ${postId} AND revision_id = ${revisionId} AND superseded_at IS NULL`;
+  const status = rollupPostStatus(statuses.map((entry) => entry.status));
+  const updated = yield* sql<{
+    workspaceId: string;
+  }>`UPDATE posts SET status = ${status}::post_status,
+          published_at = CASE WHEN ${status} IN ('published', 'partially_failed') THEN COALESCE(published_at, now()) ELSE published_at END
+          WHERE id = ${postId} AND selected_revision_id = ${revisionId} AND deleted_at IS NULL
+          AND status IS DISTINCT FROM ${status}::post_status RETURNING workspace_id`;
+  const workspaceId = updated[0]?.workspaceId;
+  if (
+    !(
+      workspaceId &&
+      (status === "published" ||
+        status === "partially_failed" ||
+        status === "failed")
+    )
+  ) {
+    return;
+  }
+  const config = yield* WorkspaceWebhookConfig;
+  if (!config.workspaceIds.has(workspaceId)) {
+    return;
+  }
+  const published = statuses.filter(
+    (entry) => entry.status === "published"
+  ).length;
+  const now = new Date();
+  // Preparing this intent inside the post transaction makes rollback invisible
+  // to the dispatcher. A later explicit retry can produce a new completion.
+  yield* (yield* JobService).enqueue({
+    workspaceId,
+    payload: Schema.decodeUnknownSync(PostCompletion)({
+      _tag: "DeliverPostCompletion",
+      postId,
+      revisionId,
+      status,
+      published,
+      failed: statuses.length - published,
+      occurredAt: now.toISOString(),
+    }),
+    idempotencyKey: `post-completed:${workspaceId}:${crypto.randomUUID()}`,
+    runAt: now,
+    maxAttempts: 12,
+  });
+});
+
+const savedPublication = (row: Record<string, unknown>) =>
+  (
+    row.providerState as {
+      executionOutcome?: Awaited<ReturnType<PublishRunner>>;
+    } | null
+  )?.executionOutcome;
+
 const finalizeOutcome = (
   row: Record<string, unknown>,
   outcome: Exclude<Awaited<ReturnType<PublishRunner>>, { status: "CONTINUE" }>,
@@ -71,11 +146,18 @@ const finalizeOutcome = (
     const targetId = String(row.id);
     yield* sql.withTransaction(
       Effect.gen(function* () {
-        yield* sql`SELECT id FROM posts WHERE id = ${row.postId} FOR UPDATE`;
+        const parents = yield* sql<{
+          id: string;
+        }>`SELECT id FROM posts WHERE id = ${row.postId}
+            AND workspace_id = ${row.workspaceId} AND selected_revision_id = ${row.revisionId}
+            AND deleted_at IS NULL FOR UPDATE`;
+        if (!parents[0]) {
+          return;
+        }
         const fence = yield* sql<{
           attempts: number;
         }>`SELECT attempts FROM post_targets
-          WHERE id = ${targetId} AND status IN ('pending','publishing','failed') FOR UPDATE`;
+          WHERE id = ${targetId} AND revision_id = ${row.revisionId} AND superseded_at IS NULL AND status IN ('pending','publishing','failed') FOR UPDATE`;
         if (fence[0]?.attempts !== acquired) {
           throw new Error("Publish attempt was superseded");
         }
@@ -164,16 +246,117 @@ const finalizeOutcome = (
           yield* sql`UPDATE post_targets SET status = ${outcome.retryable ? "pending" : "failed"}::target_status,
             error = ${outcome.message}, retry_safe = ${outcome.retryable || outcome.retrySafe === true} WHERE id = ${targetId}`;
         }
-        const statuses = yield* sql<{
-          status: "pending" | "publishing" | "published" | "failed";
-        }>`SELECT status FROM post_targets WHERE post_id = ${row.postId} AND superseded_at IS NULL`;
-        const status = rollupPostStatus(statuses.map((entry) => entry.status));
-        yield* sql`UPDATE posts SET status = ${status}::post_status,
-          published_at = CASE WHEN ${status} IN ('published', 'partially_failed') THEN COALESCE(published_at, now()) ELSE published_at END
-          WHERE id = ${row.postId}`;
+        yield* updatePostStatus(String(row.postId), String(row.revisionId));
       })
     );
   });
+
+const loadSelectedTarget = Effect.fnUntraced(function* (
+  workspaceId: string,
+  targetId: string,
+  lock: boolean
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<Record<string, unknown>>`
+      SELECT t.id, t.post_id, t.connection_id, t.group_id, t.settings, t.revision_id,
+             t.provider_state, t.status, t.attempts, t.retry_safe,
+             r.content, p.workspace_id, c.platform, p.status AS post_status
+      FROM post_targets t JOIN posts p ON p.id = t.post_id
+      JOIN connections c ON c.id = t.connection_id AND c.workspace_id = p.workspace_id
+      JOIN post_revisions r ON r.id = t.revision_id AND r.post_id = p.id
+      WHERE t.id = ${targetId} AND p.workspace_id = ${workspaceId} AND p.deleted_at IS NULL AND t.superseded_at IS NULL
+        AND t.revision_id = p.selected_revision_id
+        ${lock ? sql`FOR UPDATE OF t` : sql``}`;
+  const row = rows[0];
+  if (!row) {
+    return;
+  }
+  if (
+    row.status === "published" ||
+    row.postStatus === "draft" ||
+    row.postStatus === "pending_review" ||
+    row.postStatus === "changes_requested"
+  ) {
+    return;
+  }
+  return row;
+});
+
+const targetMedia = (row: Record<string, unknown>) => {
+  const content = row.content as {
+    groups: Array<{
+      id: string;
+      segments: Array<{
+        text: string;
+        title?: string;
+        tags?: string[];
+        media: Array<{
+          id: string;
+          altText?: string;
+          thumbnailMediaId?: string;
+          thumbnailTimestamp?: number;
+        }>;
+        delayMinutes?: number;
+      }>;
+    }>;
+  };
+  const group = content.groups.find((entry) => entry.id === row.groupId);
+  const primaryMediaIds = (group?.segments ?? []).flatMap((segment) =>
+    segment.media.map((item) => item.id)
+  );
+  const thumbnailMediaIds = (group?.segments ?? []).flatMap((segment) =>
+    segment.media.flatMap((item) =>
+      item.thumbnailMediaId ? [item.thumbnailMediaId] : []
+    )
+  );
+  const mediaIds = [...primaryMediaIds, ...thumbnailMediaIds];
+  return { group, mediaIds, thumbnailMediaIds };
+};
+
+// Lock in the same order as publication. A receipt committed while the
+// scheduler waited for the target must win over the exhaustion error.
+export const exhaustPublishTarget = Effect.fn("exhaustPublishTarget")(
+  function* (workspaceId: string, targetId: string, message: string) {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const parents = yield* sql<{ id: string }>`SELECT p.id FROM posts p
+      JOIN post_targets t ON t.post_id = p.id
+      WHERE t.id = ${targetId} AND p.workspace_id = ${workspaceId}
+        AND p.deleted_at IS NULL AND t.superseded_at IS NULL
+      FOR UPDATE OF p`;
+        if (!parents[0]) {
+          return;
+        }
+        const row = yield* loadSelectedTarget(workspaceId, targetId, true);
+        if (!row || row.postId !== parents[0].id) {
+          return;
+        }
+        const saved = savedPublication(row);
+        if (saved?.status === "PUBLISHED") {
+          yield* finalizeOutcome(
+            row,
+            saved,
+            targetMedia(row).mediaIds,
+            Number(row.attempts)
+          );
+        } else if (row.status === "pending" || row.status === "publishing") {
+          yield* finalizeOutcome(
+            row,
+            {
+              status: "FAILED",
+              retryable: false,
+              retrySafe: row.retrySafe === true,
+              message,
+            },
+            [],
+            Number(row.attempts)
+          );
+        }
+      })
+    );
+  }
+);
 
 const processProgram = (
   job: DurableJob,
@@ -188,25 +371,8 @@ const processProgram = (
       throw new Error("Expected publish target");
     }
     const targetId = job.payload.targetId;
-    const rows = yield* sql<Record<string, unknown>>`
-      SELECT t.id, t.post_id, t.connection_id, t.group_id, t.settings, t.revision_id,
-             t.provider_state, t.status, t.attempts,
-             r.content, p.workspace_id, c.platform, p.status AS post_status
-      FROM post_targets t JOIN posts p ON p.id = t.post_id
-      JOIN connections c ON c.id = t.connection_id
-      JOIN post_revisions r ON r.id = t.revision_id AND r.post_id = p.id
-      WHERE t.id = ${targetId} AND p.workspace_id = ${job.workspaceId} AND p.deleted_at IS NULL AND t.superseded_at IS NULL
-        AND t.revision_id = p.selected_revision_id`;
-    const row = rows[0];
+    const row = yield* loadSelectedTarget(job.workspaceId, targetId, false);
     if (!row) {
-      return;
-    }
-    if (
-      row.status === "published" ||
-      row.postStatus === "draft" ||
-      row.postStatus === "pending_review" ||
-      row.postStatus === "changes_requested"
-    ) {
       return;
     }
     // Failures before any provider request are definite unless the outcome of
@@ -216,7 +382,7 @@ const processProgram = (
       {
         expectedAttempts = Number(row.attempts),
         acquiredLease = false,
-        retrySafe = true,
+        retrySafe = row.status !== "publishing",
       } = {}
     ) =>
       sql.withTransaction(
@@ -230,54 +396,25 @@ const processProgram = (
           }
           const failed = yield* sql<{
             id: string;
-          }>`UPDATE post_targets SET status = 'failed', error = ${messageText}, retry_safe = ${retrySafe}
+          }>`UPDATE post_targets SET status = 'failed', error = ${messageText}, retry_safe = ${retrySafe} AND provider_state = '{}'::jsonb
             WHERE id = ${targetId} AND revision_id = ${row.revisionId} AND superseded_at IS NULL
+              AND (provider_state->'executionOutcome'->>'status') IS DISTINCT FROM 'PUBLISHED'
               AND attempts = ${expectedAttempts} AND (status = 'pending' OR
                 (status = 'publishing' AND (${acquiredLease} OR updated_at < now() - interval '15 minutes'))) RETURNING id`;
           if (!failed[0]) {
             return;
           }
-          const statuses = yield* sql<{
-            status: "pending" | "publishing" | "published" | "failed";
-          }>`
-            SELECT status FROM post_targets WHERE post_id = ${row.postId} AND superseded_at IS NULL`;
-          yield* sql`UPDATE posts SET status = ${rollupPostStatus(statuses.map((entry) => entry.status))}::post_status
-            WHERE id = ${row.postId}`;
+          yield* updatePostStatus(String(row.postId), String(row.revisionId));
         })
       );
-    const savedOutcome = (
-      row.providerState as Record<string, unknown> | undefined
-    )?.executionOutcome as Awaited<ReturnType<PublishRunner>> | undefined;
+    const providerState = row.providerState as
+      | Record<string, unknown>
+      | undefined;
+    const savedOutcome = savedPublication(row);
     if (row.status === "failed" && savedOutcome?.status !== "PUBLISHED") {
       return;
     }
-    const content = row.content as {
-      groups: Array<{
-        id: string;
-        segments: Array<{
-          text: string;
-          title?: string;
-          tags?: string[];
-          media: Array<{
-            id: string;
-            altText?: string;
-            thumbnailMediaId?: string;
-            thumbnailTimestamp?: number;
-          }>;
-          delayMinutes?: number;
-        }>;
-      }>;
-    };
-    const group = content.groups.find((entry) => entry.id === row.groupId);
-    const primaryMediaIds = (group?.segments ?? []).flatMap((segment) =>
-      segment.media.map((item) => item.id)
-    );
-    const thumbnailMediaIds = (group?.segments ?? []).flatMap((segment) =>
-      segment.media.flatMap((item) =>
-        item.thumbnailMediaId ? [item.thumbnailMediaId] : []
-      )
-    );
-    const mediaIds = [...primaryMediaIds, ...thumbnailMediaIds];
+    const { group, mediaIds, thumbnailMediaIds } = targetMedia(row);
     if (savedOutcome?.status === "PUBLISHED") {
       yield* finalizeOutcome(row, savedOutcome, mediaIds, Number(row.attempts));
       return;
@@ -295,7 +432,7 @@ const processProgram = (
     const mediaRows =
       mediaIds.length === 0
         ? []
-        : yield* sql<Record<string, unknown>>`
+        : yield* sql<Record<string, unknown> & FacebookStoryMedia>`
       SELECT id, url, bucket_key, media_type, mime_type, size_bytes, width, height,
              duration_seconds, alt_text, thumbnails FROM media
       WHERE id IN ${sql.in(mediaIds)} AND workspace_id = ${row.workspaceId}
@@ -316,6 +453,15 @@ const processProgram = (
         `Thumbnail ${invalidThumbnailId} must be an image`
       );
       return;
+    }
+    const settings = providerSettings(String(row.connectionId), row.settings);
+    if (settings?.type === "FACEBOOK" && settings.settings.shareToStory) {
+      const id = group.segments[0]?.media[0]?.id;
+      const issue = facebookStoryMediaIssue(id ? byMedia.get(id) : undefined);
+      if (issue) {
+        yield* failBeforePublish(issue);
+        return;
+      }
     }
     const publishInput: SocialPublishInputType = {
       postId: String(row.postId),
@@ -361,10 +507,7 @@ const processProgram = (
           };
         }),
       })),
-      providerSettings: providerSettings(
-        String(row.connectionId),
-        row.settings
-      ),
+      providerSettings: settings,
     };
     const platform = String(row.platform) as Exclude<
       SocialType,
@@ -375,6 +518,11 @@ const processProgram = (
       rules = getConnection(platform).rules;
     } catch {
       yield* failBeforePublish(`Unsupported platform ${platform}`);
+      return;
+    }
+    const thread = threadIssue(platform, publishInput.content.length);
+    if (thread) {
+      yield* failBeforePublish(thread);
       return;
     }
     for (const segment of publishInput.content) {
@@ -441,10 +589,7 @@ const processProgram = (
         if (
           target.status === "publishing" &&
           !savedOutcome &&
-          !(
-            platform === "YOUTUBE" &&
-            (row.providerState as Record<string, unknown>)?.youtubeUploadUrl
-          )
+          !canResumePublish(platform, providerState, "expired-lease")
         ) {
           yield* failBeforePublish(
             "Publication outcome is uncertain. Verify the provider account before retrying to avoid a duplicate.",
@@ -481,7 +626,7 @@ const processProgram = (
           {
             content: publishInput,
             socialProviderId: String(row.connectionId),
-            providerState: row.providerState as Record<string, unknown>,
+            providerState,
             persistProviderState: async (state) => {
               const updated = await Effect.runPromise(
                 sql<{ id: string }>`UPDATE post_targets
@@ -501,12 +646,9 @@ const processProgram = (
       const states = yield* sql<{
         providerState: Record<string, unknown>;
       }>`SELECT provider_state FROM post_targets WHERE id = ${targetId}`;
-      const state = states[0]?.providerState ?? {};
-      const resumable =
-        (platform === "YOUTUBE" &&
-          typeof state.youtubeUploadUrl === "string") ||
-        (platform === "TIKTOK" && typeof state.tiktokPublishId === "string");
-      if (!resumable) {
+      if (
+        !canResumePublish(platform, states[0]?.providerState, "retryable-error")
+      ) {
         outcome = {
           ...outcome,
           retryable: false,

@@ -18,7 +18,11 @@ import { DurableJobObject, type JobState } from "./durable-job";
 import { appOrigins, type Env, type ExecutionContext } from "./env";
 import { executeJob, failJob } from "./execute-job";
 import { makeJobRuntime, sendIntent } from "./job-runtime";
-import { maintenanceResponse, runMaintenance } from "./maintenance";
+import {
+  advertisingMaintenance,
+  maintenanceResponse,
+  runMaintenance,
+} from "./maintenance";
 import { handleProviderIngress } from "./provider-ingress";
 
 export {
@@ -476,7 +480,9 @@ export class JobExecutor extends DurableJobObject {
 export default {
   scheduled(_controller: unknown, env: Env, ctx: ExecutionContext): void {
     if (env.DATABASE_URL || env.HYPERDRIVE) {
-      ctx.waitUntil(runMaintenance(makeBaseLayer(env)));
+      ctx.waitUntil(
+        runMaintenance(makeBaseLayer(env), advertisingMaintenance(env))
+      );
     }
   },
   async fetch(

@@ -1,13 +1,20 @@
 #!/usr/bin/env node
+import { writeFile } from "node:fs/promises";
 import {
   type ApiClient,
+  type BlueskyLink,
+  blueskyCardIssue,
   decodeAutomationPatch,
   decodeAutomationWrite,
+  insightsCsv,
+  makePostEdit,
   makeSimplePostWrite,
+  pinBlueskyPost,
   runEffect,
 } from "@delulu/client";
 import { Command, CommanderError } from "commander";
 import { boundWorkspaceId } from "./api.js";
+import { registerArticleCommands } from "./articles.js";
 import {
   buildCommonAutomation,
   readAutomationJson,
@@ -29,6 +36,7 @@ import {
 import { formatError, resolveOutputMode } from "./output.js";
 import {
   canonicalAccountSelector,
+  matchesAuthorization,
   type PostAccount,
   type PostFlowResult,
   parseTwitterOptions,
@@ -63,6 +71,7 @@ import {
 } from "./telemetry.js";
 import { uploadLocalMedia } from "./upload.js";
 import { CLI_VERSION } from "./version.js";
+import { withVideoOptions, youtubeOptions } from "./youtube.js";
 
 const program = new Command();
 const TRAILING_SLASH = /\/$/;
@@ -83,12 +92,16 @@ const run = async (
   commandSucceeded &&= code === 0;
 };
 
-const listAccounts = async (client: ApiClient, workspaceId: string) =>
+const listAccounts = async (
+  client: ApiClient,
+  workspaceId: string,
+  authorizationId?: string
+) =>
   (
     await runEffect(
       client.connections.list({
         params: { workspaceId },
-        query: { limit: 100 },
+        query: { limit: 100, ...(authorizationId ? { authorizationId } : {}) },
       })
     )
   ).data;
@@ -173,6 +186,7 @@ const helpExamples: Readonly<Record<string, readonly string[]>> = {
   connect: ["delulu connect linkedin"],
   post: [
     'delulu post "Caption" --to linkedin --draft',
+    "delulu post --to instagram --story --media story.jpg --draft",
     'delulu post "Caption" --to linkedin --media video.mp4 --now',
     'delulu post "Caption" --to instagram --media video.mp4 --trial-reel --now',
     'delulu post "Take" --to x --quote https://x.com/user/status/123 --replies following',
@@ -351,6 +365,116 @@ program
         })
       );
       return presentAccounts(page, global.full);
+    })
+  );
+
+registerArticleCommands(program, run);
+
+program
+  .command("pinterest-destinations <connection-id>")
+  .description("List Pinterest boards or sections in a board")
+  .option("--board <id>", "List sections in this board")
+  .option("--bookmark <cursor>", "Continue a previous page")
+  .action((connectionId: string, command) =>
+    run(async ({ client, workspaceId }) => {
+      const id = await workspaceId();
+      const data = await runEffect(
+        client.connections.pinterestDestinations({
+          params: { workspaceId: id, id: connectionId },
+          query: { boardId: command.board, bookmark: command.bookmark },
+        })
+      );
+      return {
+        status: "ok",
+        message: command.board ? "Pinterest sections" : "Pinterest boards",
+        summary: {
+          workspace: id,
+          connection: connectionId,
+          count: data.items.length,
+          bookmark: data.bookmark,
+        },
+        data,
+      };
+    })
+  );
+
+program
+  .command("youtube-categories <connection-id> <country>")
+  .description("List available YouTube video categories for a country")
+  .action((connectionId: string, country: string) =>
+    run(async ({ client, workspaceId }) => {
+      const regionCode = country.toUpperCase();
+      const id = await workspaceId();
+      const categories = await runEffect(
+        client.connections.youtubeCategories({
+          params: { workspaceId: id, id: connectionId },
+          query: { regionCode },
+        })
+      );
+      return {
+        status: "ok",
+        message: "YouTube video categories",
+        summary: {
+          workspace: id,
+          connection: connectionId,
+          regionCode,
+          count: categories.length,
+        },
+        data: categories,
+      };
+    })
+  );
+
+program
+  .command("insights <connection-id>")
+  .description(
+    "Read Facebook Pages, Google Business Profile, Instagram, LinkedIn, Pinterest, Threads, TikTok, X or YouTube analytics for a connected account"
+  )
+  .option("--days <count>", "Completed reporting days (1 to 90)", "30")
+  .option("--csv <path>", "Save the report to a new CSV file")
+  .action((connectionId: string, command) =>
+    run(async ({ client, workspaceId }) => {
+      const windowDays = positiveInteger(command.days, "--days", 90);
+      const id = await workspaceId();
+      const report = await runEffect(
+        client.analytics.insights({
+          params: { workspaceId: id, connectionId },
+          query: { windowDays },
+        })
+      );
+      if (command.csv !== undefined) {
+        try {
+          await writeFile(command.csv, insightsCsv(id, connectionId, report), {
+            flag: "wx",
+            mode: 0o600,
+          });
+        } catch (cause) {
+          throw new CliError({
+            code: "export_failed",
+            exitCode: 1,
+            message:
+              cause instanceof Error &&
+              "code" in cause &&
+              cause.code === "EEXIST"
+                ? "The export file already exists. Choose a new path."
+                : "Unable to save the CSV file. Check the destination and permissions.",
+          });
+        }
+      }
+      return {
+        status: "ok",
+        message: `${report.reporting.platform} insights`,
+        summary: {
+          workspace: id,
+          connection: connectionId,
+          since: report.current.since,
+          untilExclusive: report.current.until,
+          timeZone: report.reporting.timeZone,
+          ...(command.csv ? { csv: command.csv } : {}),
+          stale: report.stale,
+        },
+        data: report,
+      };
     })
   );
 
@@ -735,6 +859,10 @@ automation
 program
   .command("connect <platform>")
   .description("Connect a social account")
+  .option(
+    "--include-automations",
+    "Request Instagram comment and message permissions for automations"
+  )
   .option("--no-wait", "Return after creating the authorization URL")
   .option("--timeout <seconds>", "Callback wait timeout", "600")
   .option("--new", "Connect another account on the same platform")
@@ -742,12 +870,19 @@ program
     run(async (context) => {
       const timeout = positiveNumber(command.timeout, "--timeout");
       const workspaceId = await context.workspaceId();
+      if (
+        command.includeAutomations &&
+        String(platform).toUpperCase() !== "INSTAGRAM"
+      ) {
+        throw usageError("--include-automations requires Instagram");
+      }
       const before = await listAccounts(context.client, workspaceId);
       const operation = await prepareOperation({
         command: "connect",
         fingerprintValue: {
           workspaceId,
           platform: String(platform).toUpperCase(),
+          ...(command.includeAutomations ? { includeAutomations: true } : {}),
         },
         forceNew: command.new,
       });
@@ -778,7 +913,11 @@ program
       const result = await runEffect(
         context.client.connections.mint({
           params: { workspaceId, platform: String(platform).toUpperCase() },
-          payload: { includeInsights: true, client: "cli" },
+          payload: {
+            includeInsights: true,
+            includeAutomations: Boolean(command.includeAutomations),
+            client: "cli",
+          },
         })
       );
       context.progress({
@@ -803,11 +942,18 @@ program
       const deadline = Date.now() + timeout * 1000;
       while (Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 2000));
-        const after = await listAccounts(context.client, workspaceId);
-        const connected = after.find(
-          (account) =>
-            !before.some((previous) => previous.id === account.id) &&
-            account.platform.toLowerCase() === String(platform).toLowerCase()
+        const after = await listAccounts(
+          context.client,
+          workspaceId,
+          result.authorizationId
+        );
+        const connected = after.find((account) =>
+          matchesAuthorization(
+            account,
+            before,
+            platform,
+            result.authorizationId
+          )
         );
         if (connected) {
           await completeOperation(operation.operationId, connected.id);
@@ -1030,8 +1176,102 @@ program
     })
   );
 
-program
-  .command("post [caption]")
+const blueskyLink = (command: {
+  blueskyQuote?: string;
+  blueskyReply?: string;
+  clearBlueskyReference?: boolean;
+}): BlueskyLink | null | undefined => {
+  const {
+    blueskyQuote: quote,
+    blueskyReply: reply,
+    clearBlueskyReference: clear,
+  } = command;
+  if ([quote, reply, clear].filter((value) => value !== undefined).length > 1) {
+    throw usageError("Choose one Bluesky quote, reply or removal");
+  }
+  if (quote !== undefined) {
+    return { kind: "quote", link: quote };
+  }
+  if (reply !== undefined) {
+    return { kind: "reply", link: reply };
+  }
+  return clear ? null : undefined;
+};
+function readBlueskyCard({
+  blueskyCard: uri,
+  blueskyCardTitle: title,
+  blueskyCardDescription: description,
+  clearBlueskyCard: clear,
+  media,
+}: {
+  blueskyCard?: string;
+  blueskyCardTitle?: string;
+  blueskyCardDescription?: string;
+  clearBlueskyCard?: boolean;
+  media?: readonly string[];
+}) {
+  if (uri === undefined && title === undefined && description === undefined) {
+    return clear ? null : undefined;
+  }
+  if (clear) {
+    throw usageError("Choose a Bluesky link card or remove it");
+  }
+  const card = { uri: uri ?? "", title: title ?? "", description };
+  const issue = blueskyCardIssue(card, splitValues(media).length > 0);
+  if (issue) {
+    throw usageError(issue);
+  }
+  return card;
+}
+function pinterestOptions(command: {
+  pinterestBoard?: string;
+  pinterestSection?: string;
+  pinterestLink?: string;
+  clearPinterestSection?: boolean;
+  clearPinterestLink?: boolean;
+}) {
+  const {
+    pinterestBoard: boardId,
+    pinterestSection: section,
+    pinterestLink: link,
+    clearPinterestSection,
+    clearPinterestLink,
+  } = command;
+  if (
+    (clearPinterestSection && section !== undefined) ||
+    (clearPinterestLink && link !== undefined)
+  ) {
+    throw usageError("Set or clear each Pinterest field once");
+  }
+  const boardSectionId = clearPinterestSection ? null : section;
+  const destinationLink = clearPinterestLink ? null : link;
+  return boardId === undefined &&
+    boardSectionId === undefined &&
+    destinationLink === undefined
+    ? undefined
+    : { boardId, boardSectionId, destinationLink };
+}
+const withPublishingOptions = (command: Command) =>
+  withVideoOptions(command)
+    .option("--pinterest-board <id>", "Publish to this Pinterest board")
+    .option(
+      "--pinterest-section <id>",
+      "Choose a section in the selected board"
+    )
+    .option("--pinterest-link <url>", "Website opened by the Pin")
+    .option(
+      "--bluesky-card <url>",
+      "Attach a Bluesky link card to the first post"
+    )
+    .option("--bluesky-card-title <title>", "Title for the Bluesky link card")
+    .option(
+      "--bluesky-card-description <text>",
+      "Description for the Bluesky link card"
+    )
+    .option("--bluesky-quote <link>", "Quote a public Bluesky post")
+    .option("--bluesky-reply <link>", "Reply to a public Bluesky post");
+
+withPublishingOptions(program.command("post [caption]"))
   .description("Create a draft, schedule, or publish atomically")
   .option("--file <path>", "Read content from a UTF-8 file")
   .requiredOption(
@@ -1051,6 +1291,14 @@ program
   .option("--now", "Publish immediately")
   .option("--at <timestamp>", "Schedule at an ISO 8601 timestamp")
   .option("--privacy <status>", "Platform privacy setting")
+  .option(
+    "--story",
+    "Publish one image or video as an Instagram or Facebook Page Story only"
+  )
+  .option(
+    "--bluesky-languages <tags>",
+    "Up to three comma-separated Bluesky language tags, e.g. en,hi,pt-BR"
+  )
   .option("--trial-reel", "Publish Instagram video as a Trial Reel")
   .option(
     "--graduation-strategy <strategy>",
@@ -1072,7 +1320,7 @@ program
         argument: caption,
         file: command.file,
         stdin: process.stdin,
-        required: true,
+        required: !command.story,
       });
       const intents = [command.draft, command.now, command.at].filter(
         Boolean
@@ -1102,9 +1350,22 @@ program
         : command.at
           ? "schedule"
           : "draft";
+      const youtube = youtubeOptions(command);
+      const reference = blueskyLink(command);
+      const blueskyCard = readBlueskyCard(command);
+      const pinterest = pinterestOptions(command);
+      const blueskyLanguages = command.blueskyLanguages
+        ?.split(",")
+        .map((tag: string) => tag.trim());
       const fingerprintValue = {
         workspaceId: id,
-        content,
+        ...(youtube ? { youtube } : {}),
+        ...(reference === undefined ? {} : { reference }),
+        ...(blueskyCard === undefined ? {} : { blueskyCard }),
+        ...(pinterest ? { pinterest } : {}),
+        ...(blueskyLanguages ? { blueskyLanguages } : {}),
+        content: content ?? "",
+        ...(command.story ? { story: true } : {}),
         to: splitValues(command.to).sort(),
         media: splitValues(command.media),
         intent,
@@ -1179,12 +1440,31 @@ program
           },
         };
       }
+      if (reference && !availableAccounts) {
+        availableAccounts = await listAccounts(client, id);
+      }
+      const blueskyReference =
+        reference && availableAccounts
+          ? await pinBlueskyPost(
+              client,
+              runEffect,
+              id,
+              resolveAccounts(availableAccounts, command.to),
+              reference
+            )
+          : undefined;
       let mediaIndex = 0;
       let result: PostFlowResult;
       try {
         result = await submitPost(
           {
-            caption: content as string,
+            caption: content ?? "",
+            pinterest,
+            blueskyCard,
+            blueskyLanguages,
+            blueskyReference,
+            youtube,
+            story: Boolean(command.story),
             accountSelectors: command.to,
             mediaSources: command.media,
             altText: command.alt,
@@ -1214,7 +1494,7 @@ program
                 altText,
                 idempotencyKey: `${operation.idempotencyKey}:media:${mediaIndex++}`,
               });
-              if (!command.trialReel) {
+              if (!(command.trialReel || command.story)) {
                 return { id: mediaId, mediaType: "UNKNOWN" };
               }
               const media = await runEffect(
@@ -1335,9 +1615,12 @@ program
     })
   );
 
-program
-  .command("edit <post-id> [caption]")
+withPublishingOptions(program.command("edit <post-id> [caption]"))
   .description("Edit a draft or scheduled post without publishing it")
+  .option("--clear-pinterest-section", "Remove the saved board section")
+  .option("--clear-pinterest-link", "Remove the Pin destination link")
+  .option("--clear-bluesky-card", "Remove the Bluesky link card")
+  .option("--clear-bluesky-reference", "Remove a quote or reply from the draft")
   .option("--file <path>", "Read replacement content from a UTF-8 file")
   .option("-t, --to <account>", "Replace target accounts", collect, [])
   .option("-m, --media <source>", "Replace media", collect, [])
@@ -1351,6 +1634,10 @@ program
       if (command.at && command.draft) {
         throw usageError("Choose only one of --at or --draft");
       }
+      const youtube = youtubeOptions(command);
+      const reference = blueskyLink(command);
+      const blueskyCard = readBlueskyCard(command);
+      const pinterest = pinterestOptions(command);
       const replacement = await resolveContent({
         argument: caption,
         file: command.file,
@@ -1363,6 +1650,10 @@ program
           workspaceId: id,
           postId,
           replacement,
+          ...(youtube ? { youtube } : {}),
+          ...(reference === undefined ? {} : { reference }),
+          ...(blueskyCard === undefined ? {} : { blueskyCard }),
+          ...(pinterest ? { pinterest } : {}),
           to: splitValues(command.to).sort(),
           media: splitValues(command.media),
           privacy: command.privacy,
@@ -1385,19 +1676,21 @@ program
         client.posts.get({ params: { workspaceId: id, id: postId } })
       );
       if (
-        current.groups.length !== 1 ||
-        current.groups[0]?.segments.length !== 1
+        (replacement || command.media.length) &&
+        (current.groups.length !== 1 ||
+          current.groups[0]?.segments.length !== 1)
       ) {
         throw new CliError({
           code: "COMPLEX_POST_EDIT",
-          message: "This post has multiple segments; edit it in the web editor",
+          message:
+            "Use the web editor to replace content with multiple groups or segments",
           exitCode: 5,
         });
       }
       const accounts = await listAccounts(client, id);
       const selected: readonly PostAccount[] = command.to.length
         ? resolveAccounts(accounts, command.to)
-        : current.targets.map((target) => {
+        : (current.draftTargets ?? current.targets).map((target) => {
             const account = accounts.find(
               (item) => item.id === target.connectionId
             );
@@ -1408,37 +1701,51 @@ program
             }
             return account;
           });
-      const existingMedia =
-        current.groups[0].segments[0]?.media.map((media) => media.id) ?? [];
-      const mediaIds = command.media.length
-        ? await Promise.all(
-            command.media.map((source: string, index: number) =>
-              addMedia({
-                client,
-                workspaceId: id,
-                source,
-                altText: command.alt,
-                idempotencyKey: `${operation.idempotencyKey}:media:${index}`,
-              })
-            )
-          )
-        : existingMedia;
-      const scheduledAt = command.at
-        ? isoTimestamp(command.at)
-        : command.draft
-          ? null
-          : (current.targets[0]?.scheduledAt ?? null);
-      const payload = makeSimplePostWrite({
-        caption: replacement ?? current.groups[0].segments[0]?.text ?? "",
-        connections: selected.map((account) => ({
-          id: account.id,
-          platform: account.platform,
-        })),
-        mediaIds,
-        intent: scheduledAt ? "schedule" : "draft",
-        scheduledAt,
+      const edit = {
+        pinterest,
+        blueskyCard,
+        blueskyReference: await pinBlueskyPost(
+          client,
+          runEffect,
+          id,
+          selected,
+          reference
+        ),
+        connections: selected.map(({ id, platform }) => ({ id, platform })),
+        scheduledAt: command.at
+          ? isoTimestamp(command.at)
+          : command.draft
+            ? null
+            : undefined,
         privacy: command.privacy,
+        youtube,
+      };
+      let payload = makePostEdit(current, {
+        ...edit,
+        content: replacement ? [{ text: replacement }] : undefined,
       });
+      if (command.media.length) {
+        const media = await Promise.all(
+          command.media.map(async (source: string, index: number) => ({
+            id: await addMedia({
+              client,
+              workspaceId: id,
+              source,
+              altText: command.alt,
+              idempotencyKey: `${operation.idempotencyKey}:media:${index}`,
+            }),
+          }))
+        );
+        payload = makePostEdit(current, {
+          ...edit,
+          content: [
+            {
+              text: replacement || current.groups[0]!.segments[0]!.text,
+              media,
+            },
+          ],
+        });
+      }
       const updated = await runEffect(
         client.posts.update({
           params: { workspaceId: id, id: postId },

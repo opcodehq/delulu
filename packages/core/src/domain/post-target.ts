@@ -1,8 +1,25 @@
 import { Effect, Schema } from "effect";
 import { Model } from "effect/schema";
 import { ConnectionId, PostGroupId, PostId, PostTargetId } from "../kernel/ids";
+import {
+  blueskyCardIssue,
+  blueskyLanguageIssue,
+  blueskyPostCid,
+  blueskyPostUri,
+} from "../publishing/bluesky";
+import { isDestinationLink } from "../publishing/destination-link";
+import { GoogleBusinessTargetValues } from "../publishing/google-business";
 import { PinterestTargetValues } from "../publishing/pinterest";
+import {
+  threadsPreviewIssue,
+  threadsReplyChoices,
+  threadsTopicIssue,
+} from "../publishing/threads";
 import { parseTwitterPostId } from "../publishing/twitter";
+import {
+  youtubeCategoryIdPattern,
+  youtubeRegionPattern,
+} from "../publishing/youtube";
 import {
   domainErrorFields,
   entityFields,
@@ -22,21 +39,59 @@ const settings = <Platform extends string, Values extends Schema.Top>(
   platform: Platform,
   values: Values
 ) => Schema.Struct({ platform: Schema.Literal(platform), values });
+export const BlueskyPostRef = Schema.Struct({
+  uri: Schema.String.check(Schema.isPattern(blueskyPostUri)),
+  cid: Schema.String.check(Schema.isPattern(blueskyPostCid)),
+});
 export const PlatformSettings = Schema.Union([
   settings(
     "BLUESKY",
-    Schema.Struct({ replyDisabled: Schema.optional(Schema.Boolean) })
+    Schema.Struct({
+      card: Schema.optional(
+        Schema.Struct({
+          uri: Schema.String,
+          title: Schema.String,
+          description: Schema.optional(Schema.String),
+        }).check(Schema.makeFilter((card) => blueskyCardIssue(card) ?? true))
+      ),
+      replyDisabled: Schema.optional(Schema.Boolean),
+      reference: Schema.optional(
+        Schema.Struct({
+          kind: Schema.Literals(["quote", "reply"]),
+          post: BlueskyPostRef,
+          root: BlueskyPostRef,
+        })
+      ),
+      languages: Schema.optional(
+        Schema.Array(Schema.String).check(
+          Schema.isMinLength(1),
+          Schema.isMaxLength(3),
+          Schema.makeFilter((tags) => blueskyLanguageIssue(tags) ?? true)
+        )
+      ),
+    })
   ),
   settings(
     "FACEBOOK",
     Schema.Struct({
       privacy: Schema.Literals(["PUBLIC", "FRIENDS", "ONLY_ME"]),
+      shareToStory: Schema.optional(Schema.Boolean),
+      destinationLink: Schema.optional(
+        Schema.String.check(
+          Schema.makeFilter(
+            (value) =>
+              isDestinationLink(value) ||
+              "Enter an HTTP or HTTPS link without credentials"
+          )
+        )
+      ),
     })
   ),
   settings(
     "FARCASTER",
     Schema.Struct({ channelId: Schema.optional(Schema.String) })
   ),
+  settings("GOOGLE_BUSINESS", GoogleBusinessTargetValues),
   settings(
     "INSTAGRAM",
     Schema.Struct({
@@ -54,7 +109,17 @@ export const PlatformSettings = Schema.Union([
   settings(
     "THREADS",
     Schema.Struct({
-      replyControl: Schema.Literals(["everyone", "following", "mentioned"]),
+      replyControl: Schema.Literals(threadsReplyChoices),
+      topicTag: Schema.optional(
+        Schema.String.check(
+          Schema.makeFilter((value) => threadsTopicIssue(value) ?? true)
+        )
+      ),
+      previewLink: Schema.optional(
+        Schema.String.check(
+          Schema.makeFilter((value) => threadsPreviewIssue(value) ?? true)
+        )
+      ),
     })
   ),
   settings(
@@ -70,6 +135,7 @@ export const PlatformSettings = Schema.Union([
       allowDuet: Schema.Boolean,
       allowStitch: Schema.Boolean,
       promotionContent: Schema.Literals(["NONE", "SELF", "PAID", "BOTH"]),
+      isAigc: Schema.optional(Schema.Boolean),
     })
   ),
   settings(
@@ -98,6 +164,15 @@ export const PlatformSettings = Schema.Union([
       privacy: Schema.Literals(["PUBLIC", "PRIVATE", "UNLISTED"]),
       madeForKids: Schema.Boolean,
       ageRestriction: Schema.optional(Schema.Boolean),
+      containsSyntheticMedia: Schema.optional(Schema.Boolean),
+      category: Schema.optional(
+        Schema.Struct({
+          id: Schema.String.check(Schema.isPattern(youtubeCategoryIdPattern)),
+          regionCode: Schema.String.check(
+            Schema.isPattern(youtubeRegionPattern)
+          ),
+        })
+      ),
     })
   ),
 ]);

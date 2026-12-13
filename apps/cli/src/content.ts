@@ -71,3 +71,24 @@ export const resolveContent = async (input: {
   }
   return normalized;
 };
+
+export const readJsonObject = async (path: string, label: string) => {
+  const content = await resolveContent({
+    file: path === "-" ? undefined : path,
+    stdin: path === "-" ? process.stdin : undefined,
+    required: true,
+  });
+  try {
+    const parsed: unknown = JSON.parse(content as string);
+    if (!(parsed && typeof parsed === "object" && !Array.isArray(parsed))) {
+      throw new Error("Expected an object");
+    }
+    return parsed as Record<string, unknown>;
+  } catch {
+    throw new CliError({
+      code: "INVALID_USAGE",
+      exitCode: 2,
+      message: label + " JSON is invalid. Expected a JSON object.",
+    });
+  }
+};

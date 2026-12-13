@@ -14,9 +14,11 @@ export const VIDEO_RULES = {
   allowedFormats: ["video/mp4", "video/quicktime", "video/webm"] as const,
 };
 
-/** OAuth scopes required for upload + channel read + profile. */
+/** OAuth scopes required for upload and channel selection. */
 export const SCOPES = [
   "https://www.googleapis.com/auth/youtube.upload",
   "https://www.googleapis.com/auth/youtube.readonly",
-  "https://www.googleapis.com/auth/userinfo.profile",
 ];
+
+export const ANALYTICS_SCOPE =
+  "https://www.googleapis.com/auth/yt-analytics.readonly";
