@@ -9,6 +9,7 @@ import {
 import { issueGoogleAdsToken } from "./google-ads-oauth";
 import {
   googleAdsAssets,
+  googleAdsCampaigns,
   googleAdsReport,
   reportQuery,
 } from "./google-ads-reports";
@@ -185,16 +186,20 @@ type Report = Omit<typeof reportQuery.Type, "pageToken">;
 export const readLinkedGoogleAds = Effect.fnUntraced(function* (
   input: AdvertisingSession,
   selection: Selection,
-  report: Report | "assets",
+  report: Report | "assets" | "campaigns",
   cursor?: string
 ) {
-  if (report !== "assets" && !Schema.is(reportQuery)(report)) {
+  if (
+    report !== "assets" &&
+    report !== "campaigns" &&
+    !Schema.is(reportQuery)(report)
+  ) {
     return yield* googleAdsFailure("invalid");
   }
   const row = yield* loadAccount(input, selection);
   const params =
-    report === "assets"
-      ? ["assets"]
+    typeof report === "string"
+      ? [report]
       : [report.level, report.since, report.until];
   const key = yield* digest(
     JSON.stringify([grantBinding(row), input.auth.userId, ...params])
@@ -202,9 +207,11 @@ export const readLinkedGoogleAds = Effect.fnUntraced(function* (
   const pageToken = yield* readCursor(key, cursor);
   const credentials = yield* credentialsFor(input, row);
   const { nextPageToken, ...page } =
-    report === "assets"
-      ? yield* googleAdsAssets(credentials, row, pageToken)
-      : yield* googleAdsReport(credentials, row, { ...report, pageToken });
+    report === "campaigns"
+      ? yield* googleAdsCampaigns(credentials, row, pageToken)
+      : report === "assets"
+        ? yield* googleAdsAssets(credentials, row, pageToken)
+        : yield* googleAdsReport(credentials, row, { ...report, pageToken });
   const nextCursor = nextPageToken
     ? yield* seal({ key, after: nextPageToken })
     : null;

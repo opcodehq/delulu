@@ -84,6 +84,27 @@ export const GoogleAdsAssets = Schema.Struct({
   ).check(Schema.isMaxLength(10_000)),
 });
 const count = Schema.NullOr(AdvertisingCount);
+export const GoogleAdsCampaigns = Schema.Struct({
+  ...page,
+  campaigns: Schema.Array(
+    Schema.Struct({
+      id,
+      name: label,
+      status: Schema.NonEmptyString,
+      channel: Schema.NonEmptyString,
+      biddingStrategy: label,
+      budget: Schema.NullOr(
+        Schema.Struct({
+          id,
+          period: label,
+          amountMicros: count,
+          totalAmountMicros: count,
+          shared: Schema.NullOr(Schema.Boolean),
+        })
+      ),
+    })
+  ).check(Schema.isMaxLength(10_000)),
+});
 export const GoogleAdsReport = Schema.Struct({
   ...page,
   ...googleReportRange,
@@ -488,6 +509,11 @@ const group = HttpApiGroup.make("googleAds")
       ...common,
       payload: report,
       success: GoogleAdsReport,
+    }),
+    HttpApiEndpoint.post("campaigns", "/campaigns", {
+      ...common,
+      payload: Schema.Struct(request),
+      success: GoogleAdsCampaigns,
     }),
     HttpApiEndpoint.post("assets", "/assets", {
       ...common,

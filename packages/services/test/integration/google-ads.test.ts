@@ -306,6 +306,11 @@ it("uses saved Google credentials, binds report cursors to the grant and query, 
       )
     )
   );
+  await run(
+    Effect.flip(
+      readLinkedGoogleAds(input, receipt, "campaigns", page.nextCursor!)
+    )
+  );
   expect(fetch).toHaveBeenCalledTimes(3);
   const end = await run(
     readLinkedGoogleAds(input, receipt, report, page.nextCursor!)

@@ -11,6 +11,7 @@ import {
   googlePage,
   googlePageToken,
   readGoogleAdsPage,
+  resourceId,
 } from "./google-ads";
 
 export const reportQuery = Schema.Struct({
@@ -197,6 +198,96 @@ export const googleAdsAssets = Effect.fn("GoogleAds.assets")(function* (
   return {
     account,
     assets,
+    nextPageToken: page.nextPageToken ?? null,
+    fetchedAt: Date.now(),
+  };
+});
+
+const campaignSettingsPage = googlePage(
+  Schema.Struct({
+    campaign: Schema.Struct({
+      ...entity.fields,
+      resourceName: Schema.NonEmptyString,
+      status: Schema.NonEmptyString,
+      advertisingChannelType: Schema.NonEmptyString,
+      biddingStrategyType: Schema.optional(Schema.NonEmptyString),
+      campaignBudget: Schema.optional(Schema.NonEmptyString),
+    }),
+    campaignBudget: Schema.optional(
+      Schema.Struct({
+        resourceName: Schema.NonEmptyString,
+        period: Schema.optional(Schema.NonEmptyString),
+        amountMicros: Schema.optional(AdvertisingCount),
+        totalAmountMicros: Schema.optional(AdvertisingCount),
+        explicitlyShared: Schema.optional(Schema.Boolean),
+      })
+    ),
+  })
+);
+
+export const googleAdsCampaigns = Effect.fn("GoogleAds.campaigns")(function* (
+  credentials: GoogleAdsCredentials,
+  route: GoogleAdsRoute,
+  after?: string
+) {
+  if (after !== undefined && !Schema.is(googlePageToken)(after)) {
+    return yield* googleAdsFailure("invalid");
+  }
+  const { account, page } = yield* readGoogleAdsPage(
+    credentials,
+    route,
+    campaignSettingsPage,
+    `SELECT campaign.resource_name, campaign.id, campaign.name, campaign.status,
+ campaign.advertising_channel_type, campaign.bidding_strategy_type, campaign.campaign_budget,
+ campaign_budget.resource_name, campaign_budget.period, campaign_budget.amount_micros,
+ campaign_budget.total_amount_micros, campaign_budget.explicitly_shared
+ FROM campaign ORDER BY campaign.id`,
+    after
+  );
+  if (page.nextPageToken && page.nextPageToken === after) {
+    return yield* googleAdsFailure("invalid");
+  }
+  const base = "customers/" + account.customerId;
+  const seen = new Set<string>();
+  const campaigns = [];
+  for (const { campaign, campaignBudget } of page.results ?? []) {
+    if (
+      seen.has(campaign.id) ||
+      campaign.resourceName !== base + "/campaigns/" + campaign.id ||
+      campaign.campaignBudget !== campaignBudget?.resourceName
+    ) {
+      return yield* googleAdsFailure("invalid");
+    }
+    seen.add(campaign.id);
+    let budget = null;
+    if (campaignBudget) {
+      const id = resourceId(
+        campaignBudget.resourceName,
+        base + "/campaignBudgets/"
+      );
+      if (!id) {
+        return yield* googleAdsFailure("invalid");
+      }
+      budget = {
+        id,
+        period: campaignBudget.period ?? null,
+        amountMicros: campaignBudget.amountMicros ?? null,
+        totalAmountMicros: campaignBudget.totalAmountMicros ?? null,
+        shared: campaignBudget.explicitlyShared ?? null,
+      };
+    }
+    campaigns.push({
+      id: campaign.id,
+      name: campaign.name ?? null,
+      status: campaign.status,
+      channel: campaign.advertisingChannelType,
+      biddingStrategy: campaign.biddingStrategyType ?? null,
+      budget,
+    });
+  }
+  return {
+    account,
+    campaigns,
     nextPageToken: page.nextPageToken ?? null,
     fetchedAt: Date.now(),
   };

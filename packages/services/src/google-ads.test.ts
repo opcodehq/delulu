@@ -5,7 +5,11 @@ import {
   managedGoogleAdsCustomers,
   verifyGoogleAdsCustomer,
 } from "./google-ads";
-import { googleAdsAssets, googleAdsReport } from "./google-ads-reports";
+import {
+  googleAdsAssets,
+  googleAdsCampaigns,
+  googleAdsReport,
+} from "./google-ads-reports";
 
 const privateData = /private-provider-body|test-access|test-developer/;
 const run = Effect.runPromise;
@@ -289,4 +293,91 @@ it("scopes asset identity to the selected account and keeps spend separate", asy
   expect(
     (await run(Effect.flip(googleAdsAssets(credentials, direct)))).reason
   ).toBe("invalid");
+});
+
+const settings = {
+  id: "42",
+  resourceName: "customers/22/campaigns/42",
+  status: "ENABLED",
+  advertisingChannelType: "SEARCH",
+};
+const linkedBudget = "customers/22/campaignBudgets/53";
+it("keeps shared Google budgets distinct from spend, preserves zero and paginates by campaign", async () => {
+  const campaignBudget = {
+    resourceName: linkedBudget,
+    period: "CUSTOM_PERIOD",
+    totalAmountMicros: "0",
+    explicitlyShared: false,
+  };
+  const rows = [
+    { campaign: { ...settings, campaignBudget: linkedBudget }, campaignBudget },
+    {
+      campaign: {
+        ...settings,
+        id: "43",
+        resourceName: "customers/22/campaigns/43",
+      },
+    },
+  ];
+  const send = fixture(
+    roots,
+    profile,
+    { results: rows, nextPageToken: "next" },
+    roots,
+    profile,
+    {}
+  );
+  const first = await run(googleAdsCampaigns(credentials, direct));
+  expect(first.campaigns).toMatchObject([
+    {
+      id: "42",
+      budget: {
+        id: "53",
+        amountMicros: null,
+        totalAmountMicros: "0",
+        shared: false,
+      },
+    },
+    { id: "43", budget: null },
+  ]);
+  expect(
+    await run(googleAdsCampaigns(credentials, direct, first.nextPageToken!))
+  ).toMatchObject({ campaigns: [], nextPageToken: null });
+  const body = JSON.parse(String(send.mock.calls[5]?.[1]?.body));
+  expect(body.pageToken).toBe("next");
+  expect(body.query).toContain("FROM campaign ORDER BY campaign.id");
+  expect(body.query).not.toContain("metrics.");
+});
+it.each([
+  { results: [{ campaign: settings }, { campaign: settings }] },
+  {
+    results: [
+      { campaign: { ...settings, resourceName: "customers/11/campaigns/42" } },
+    ],
+  },
+  {
+    results: [
+      {
+        campaign: { ...settings, campaignBudget: linkedBudget },
+        campaignBudget: { resourceName: linkedBudget + "1" },
+      },
+    ],
+  },
+  {
+    results: [
+      {
+        campaign: {
+          ...settings,
+          campaignBudget: "customers/11/campaignBudgets/53",
+        },
+        campaignBudget: { resourceName: "customers/11/campaignBudgets/53" },
+      },
+    ],
+  },
+  { nextPageToken: "repeat" },
+])("rejects inconsistent campaign inventory %j", async (response) => {
+  fixture(roots, profile, response);
+  expect(
+    await run(Effect.flip(googleAdsCampaigns(credentials, direct, "repeat")))
+  ).toMatchObject({ reason: "invalid" });
 });

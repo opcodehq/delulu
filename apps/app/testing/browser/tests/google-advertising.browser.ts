@@ -28,6 +28,15 @@ const manager = {
 };
 const receipt = { ...route, grantId };
 
+const mismatches = [
+  { status: "SUSPENDED" },
+  { loginCustomerId: null },
+  { customerId: "888" },
+  { currency: "CAD" },
+  { testAccount: false },
+  { timeZone: "Asia/Kolkata" },
+];
+
 async function setup(
   page: Page,
   mode: "recover" | "direct" | "denied" | "badLink" | "wrongReceipt" = "recover"
@@ -62,6 +71,7 @@ async function setup(
     })
   );
   let saved = false;
+  const overrides = [...mismatches];
   await page.route(api + "*", async (request) => {
     const req = request.request();
     const op = req.url().slice(api.length);
@@ -180,7 +190,7 @@ async function setup(
         expect(body).not.toHaveProperty("loginCustomerId");
         return request.fulfill({
           json: {
-            account,
+            account: { ...account, ...overrides.shift() },
             level: body.level,
             since: body.since,
             until: body.until,
@@ -201,6 +211,37 @@ async function setup(
                 impressions: null,
               },
             ],
+          },
+        });
+      case "campaigns":
+        expect(body).toEqual({
+          customerId: "22",
+          grantId,
+          ...(body.cursor ? { cursor: "settings-page-2" } : {}),
+        });
+        return request.fulfill({
+          json: {
+            account,
+            fetchedAt: Date.now(),
+            nextCursor: body.cursor ? null : "settings-page-2",
+            campaigns: body.cursor
+              ? []
+              : [
+                  {
+                    id: "13",
+                    name: "Autumn launch",
+                    status: "PAUSED",
+                    channel: "SEARCH",
+                    biddingStrategy: "MANUAL_CPC",
+                    budget: {
+                      id: "66",
+                      period: "DAILY",
+                      amountMicros: "9007199254740993",
+                      totalAmountMicros: null,
+                      shared: true,
+                    },
+                  },
+                ],
           },
         });
       case "assets":
@@ -254,13 +295,44 @@ test("recovers lost callback and completion responses, verifies the manager rout
   await button("View report").click();
   await page.getByRole("combobox", { name: "Report level" }).click();
   await page.getByRole("option", { name: "Ad group" }).click();
+  const panel = page.getByRole("region", {
+    name: "Reporting for North Studio",
+  });
+  for (const mismatch of mismatches) {
+    await button("Run report").click();
+    await expect(
+      panel.getByRole("alert"),
+      JSON.stringify(mismatch)
+    ).toBeVisible();
+    await expect(panel.getByText("USD 0.000000")).toHaveCount(0);
+  }
   await button("Run report").click();
+  await expect(panel.getByRole("alert")).toHaveCount(0);
   await expect(page.getByText("USD 0.000000")).toBeVisible();
   await expect(page.getByText("Unavailable", { exact: true })).toBeVisible();
   await page.getByRole("combobox", { name: "Report level" }).click();
   await page.getByRole("option", { name: "Creative library" }).click();
   await button("Load creatives").click();
   await expect(page.getByText("Cover · 99")).toBeVisible();
+  await panel.getByRole("combobox", { name: "Report level" }).click();
+  await page.getByRole("option", { name: "Campaign settings" }).click();
+  await expect(panel.getByLabel("Start date")).toHaveCount(0);
+  await button("Load campaigns").click();
+  for (const label of [
+    "Autumn launch · 13",
+    "SEARCH",
+    "PAUSED",
+    "MANUAL_CPC",
+    "Shared budget · 66",
+    "USD 9007199254.740993",
+  ]) {
+    await expect(panel.getByText(label, { exact: true })).toBeVisible();
+  }
+  await button("Next results").click();
+  await expect(
+    panel.getByText("Google Ads returned no campaigns.")
+  ).toBeVisible();
+  await expect(panel.getByText("Autumn launch · 13")).toHaveCount(0);
   await button("Disconnect North Studio").click();
   await button("Confirm disconnect").click();
   await expect(page.getByText("No saved ad accounts.")).toBeVisible();

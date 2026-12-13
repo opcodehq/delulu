@@ -446,7 +446,7 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
         currency: "USD",
         timeZone: saved.timeZone,
         level: "campaign",
-        since: query.since,
+        since: requests.length === 1 ? "2026-01-31" : query.since,
         until: query.until,
         fetchedAt: "2026-03-01T00:00:00Z",
         rows: payload.cursor
@@ -487,6 +487,9 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
   await report.getByRole("combobox", { name: "Report level" }).click();
   await page.getByRole("option", { name: "Campaign", exact: true }).click();
   await run.click();
+  await expect(report.getByRole("alert")).toBeVisible();
+  await expect(report.getByText("USD 123456789012345678.90")).toHaveCount(0);
+  await run.click();
   await expect(report.getByText("USD 123456789012345678.90")).toBeVisible();
   await expect(report.getByText("0", { exact: true })).toBeVisible();
   await expect(report.getByText("Unavailable", { exact: true })).toBeVisible();
@@ -495,7 +498,7 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
   await expect(
     report.getByText("Meta returned no rows for these dates.")
   ).toBeVisible();
-  expect(requests).toEqual([query, { ...query, cursor: "opaque" }]);
+  expect(requests).toEqual([query, query, { ...query, cursor: "opaque" }]);
   await report.getByRole("combobox", { name: "Report level" }).click();
   await page.getByRole("option", { name: "Creative library" }).click();
   await expect(report.getByLabel("Start date")).toHaveCount(0);

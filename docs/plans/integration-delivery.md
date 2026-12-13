@@ -597,3 +597,13 @@ Choose **Campaign settings** and **Load campaigns** for a linked Meta account. T
 Use the dated **Campaign** report for spend. Current settings cannot establish historical budgets or authorize delivery. Compare settings and pagination with Ads Manager using an authorized account before enabling this private route in production.
 
 The first HTTP regression returned 404. Verification with simulated provider data passed 788 unit tests, 385 disposable PostgreSQL integration tests, 38 desktop and mobile advertising checks, five type checks, lint, the Workers boundary and the example Next build with local workerd loopback warnings. Tests cover grant loss, workspace isolation, foreign and duplicate campaigns, cross-resource cursors, missing values and exact large budgets. Evidence is in `.context/campaigns-*.log`.
+
+### Google Ads campaign settings · private verification
+
+In the Google Ads fixture, open a linked customer and choose **Campaign settings** and **Load campaigns**. The private `POST /v1/workspaces/:workspaceId/advertising/google/campaigns` endpoint takes `customerId`, `grantId` and an optional opaque cursor. The server verifies direct or manager access and checks the saved grant again after each page. Campaigns, dated reports and assets use separate cursors.
+
+The view shows [campaign status, channel and bidding strategy](https://developers.google.com/google-ads/api/fields/v26/campaign) and [budget period, sharing and amounts](https://developers.google.com/google-ads/api/fields/v26/campaign_budget). Amounts arrive as decimal strings in micros. The dashboard displays six decimal places in account currency. Multiple campaigns can reference one budget. Never sum those rows to infer spend. Use the dated report for delivery metrics.
+
+The first HTTP test returned 404. The first desktop check showed that a report with a different manager could appear under the selected customer. The dashboard now checks the customer, manager, account type, status, currency and time zone before displaying Google data. Both Meta and Google dated reports must match the requested level and date range. Before release, compare shared and individual budgets with an authorized test account and check pagination and grant removal. No real account or ad delivery was used.
+
+Local verification passed 794 unit tests, 385 isolated PostgreSQL integration tests, 38 desktop and mobile browser checks, five type checks, lint, the Workers boundary and the Next production build with example settings and local workerd loopback warnings. Evidence is in `.context/gsettings-*.log`.

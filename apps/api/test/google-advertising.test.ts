@@ -177,6 +177,27 @@ it("selects a managed customer, recovers the receipt and reports only under the 
           },
         },
       ],
+    },
+    ...verify,
+    {
+      results: [
+        {
+          campaign: {
+            id: "123",
+            resourceName: "customers/22/campaigns/123",
+            name: "Summer",
+            status: "PAUSED",
+            advertisingChannelType: "SEARCH",
+            campaignBudget: "customers/22/campaignBudgets/66",
+          },
+          campaignBudget: {
+            resourceName: "customers/22/campaignBudgets/66",
+            period: "DAILY",
+            amountMicros: "9007199254740993",
+            explicitlyShared: true,
+          },
+        },
+      ],
     }
   );
   const callback = { ...attempt, state, code: "private-code" };
@@ -221,10 +242,35 @@ it("selects a managed customer, recovers the receipt and reports only under the 
   expect(await ok("assets", selection)).toMatchObject({
     assets: [{ id: "33", type: "IMAGE" }],
   });
+  expect((await call("campaigns", selection, "stranger")).status).toBe(403);
+  expect((await call("campaigns", report)).status).toBe(400);
+  expect(
+    (await call("campaigns", { ...selection, loginCustomerId: "11" })).status
+  ).toBe(400);
+  expect(await ok("campaigns", selection)).toMatchObject({
+    account: route,
+    campaigns: [
+      {
+        id: "123",
+        name: "Summer",
+        status: "PAUSED",
+        channel: "SEARCH",
+        budget: {
+          id: "66",
+          period: "DAILY",
+          amountMicros: "9007199254740993",
+          totalAmountMicros: null,
+          shared: true,
+        },
+      },
+    ],
+    nextCursor: null,
+  });
   expect(await ok("disconnect", selection)).toEqual({ disconnected: true });
   expect((await call("report", report)).status).toBe(403);
   expect(await ok("linked", {})).toEqual({ accounts: [], nextCursor: null });
-  expect(send).toHaveBeenCalledTimes(21);
+  expect((await call("campaigns", selection)).status).toBe(403);
+  expect(send).toHaveBeenCalledTimes(26);
 });
 it("reports an ambiguous exchange once and exposes only recovery status", async () => {
   const { attempt, state } = await start();
