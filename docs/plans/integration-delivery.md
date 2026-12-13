@@ -785,3 +785,9 @@ Local fixtures under `.context/pin-*` cover missing sections, permission loss, r
 New Bluesky checkpoints include the post, connection, author DID and segment count. Reclaiming an expired job requires a matching partial sequence with no in-flight create. The worker checks a saved execution result against the root receipt. Imports stop on malformed explicit references or language settings. Complete legacy sequences remain readable. Remove legacy handling after older jobs are reconciled.
 
 A competing-worker regression reproduced a deadlock between the workspace stats trigger and the worker’s billing lock. Lease acquisition now skips locked posts and targets and requests a fresh read after one second. It does not increment the target attempt counter while waiting. The local worker suite covers both lock conflicts, concurrent recovery, changed identity and conflicting outcomes. Evidence is in `.context/bs-deadlock-red.log` and `.context/bs-ownership-*`. No deployed database or live Bluesky account was used.
+
+### Google Business Profile processing and refresh · 2026-12-14
+
+The publisher stops if the connection, provider, managing account or location changes under the token refresh lock. A new post with a missing or malformed photo URL fails before submission. Processing checkpoints bind the post, connection and topic to the account and location in the provider resource name. Earlier checkpoints still permit a read of the exact saved resource. Remove that compatibility path once older processing jobs have drained.
+
+The worker checks the completed receipt against the saved execution result. If the final receipt write failed after a successful poll, the worker can recover a matching saved result without creating another post. Local evidence in `.context/gbp-*` covers updates, events, offers, invalid media, token changes, processing and receipt conflicts. Live location eligibility, project access and grant verification remain outstanding.

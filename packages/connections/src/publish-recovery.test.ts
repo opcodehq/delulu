@@ -875,3 +875,155 @@ it("reclaims an X Article only before publication on the same target", () => {
     )
   ).toBeUndefined();
 });
+
+it("only reclaims a Google Business poll for the original post, topic, account and location", () => {
+  const owner = {
+    postId: "post",
+    connectionId: "connection",
+    topicType: "OFFER",
+  };
+  const target = {
+    ...owner,
+    profileId: "locations/2",
+    googleBusinessAccount: "accounts/1",
+    segmentCount: 1,
+  };
+  const state = {
+    googleBusinessTarget: owner,
+    googleBusinessPost: "accounts/1/locations/2/localPosts/3",
+    googleBusinessPolls: 0,
+  };
+  expect(
+    canResumePublish("GOOGLE_BUSINESS", state, "expired-lease", target)
+  ).toBe(true);
+  for (const patch of [
+    { postId: "other" },
+    { connectionId: "other" },
+    { profileId: "locations/3" },
+    { topicType: "EVENT" },
+    { segmentCount: 2 },
+    { googleBusinessAccount: "accounts/9" },
+  ]) {
+    expect(
+      canResumePublish("GOOGLE_BUSINESS", state, "expired-lease", {
+        ...target,
+        ...patch,
+      })
+    ).toBe(false);
+  }
+});
+it("rejects a worker result conflicting with the confirmed Google Business location receipt", () => {
+  const target = {
+    postId: "post",
+    connectionId: "conn",
+    profileId: "locations/2",
+    googleBusinessAccount: "accounts/1",
+    username: "",
+  };
+  const settings = {
+    platform: "GOOGLE_BUSINESS",
+    values: { topicType: "EVENT" },
+  };
+  const remoteId = "accounts/1/locations/2/localPosts/3";
+  const result = {
+    postId: "post",
+    platformId: "locations/2",
+    platformPostId: remoteId,
+    platformPostUrl: "",
+    postedAt: new Date(),
+  };
+  const state = {
+    postId: "post",
+    connectionId: "conn",
+    profileId: "locations/2",
+    platform: "GOOGLE_BUSINESS",
+    topicType: "EVENT",
+    remoteId,
+    searchUrl: "",
+    executionOutcome: { status: "PUBLISHED", result },
+  };
+  expect(
+    confirmedPublication("GOOGLE_BUSINESS", settings, state, 1, target, result)
+      ?.platformPostId
+  ).toBe(remoteId);
+  for (const patch of [
+    { platformPostId: remoteId + "9" },
+    { postId: "other" },
+    { platformId: "locations/3" },
+  ]) {
+    expect(
+      confirmedPublication("GOOGLE_BUSINESS", settings, state, 1, target, {
+        ...result,
+        ...patch,
+      })
+    ).toBeUndefined();
+  }
+  expect(
+    confirmedPublication(
+      "GOOGLE_BUSINESS",
+      settings,
+      { ...state, connectionId: "other" },
+      1,
+      target,
+      result
+    )
+  ).toBeUndefined();
+});
+
+it("recovers a fenced Google Business result if the final receipt write failed after polling", () => {
+  const target = {
+    postId: "post",
+    connectionId: "conn",
+    profileId: "locations/2",
+    googleBusinessAccount: "accounts/1",
+    username: "",
+  };
+  const settings = {
+    platform: "GOOGLE_BUSINESS",
+    values: { topicType: "EVENT" },
+  };
+  const remoteId = "accounts/1/locations/2/localPosts/3";
+  const result = {
+    postId: "post",
+    platformId: "locations/2",
+    platformPostId: remoteId,
+    platformPostUrl: "https://local.google.com/place",
+    postedAt: new Date(),
+  };
+  const state = {
+    googleBusinessTarget: {
+      postId: "post",
+      connectionId: "conn",
+      topicType: "EVENT",
+    },
+    googleBusinessPost: remoteId,
+    googleBusinessPolls: 1,
+    executionOutcome: { status: "PUBLISHED", result },
+  };
+  const recover = (progress: Record<string, unknown>) =>
+    confirmedPublication(
+      "GOOGLE_BUSINESS",
+      settings,
+      progress,
+      1,
+      target,
+      result
+    );
+  expect(recover(state)).toMatchObject({
+    platformPostId: remoteId,
+    platformPostUrl: result.platformPostUrl,
+  });
+  expect(
+    recover({ ...state, googleBusinessPost: remoteId + "4" })
+  ).toBeUndefined();
+  expect(
+    recover({
+      ...state,
+      googleBusinessTarget: {
+        ...state.googleBusinessTarget,
+        topicType: "OFFER",
+      },
+    })
+  ).toBeUndefined();
+  expect(recover({ ...state, unexpected: true })).toBeUndefined();
+});

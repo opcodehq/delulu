@@ -2231,10 +2231,31 @@ describe("Google Business Profile through the publish pipeline", () => {
     );
   });
 
-  it("checks a saved processing receipt after a crash before the worker released its lease", async () => {
+  it.each([
+    "legacy",
+    "matched",
+    "wrong post",
+    "wrong topic",
+    "wrong connection",
+  ])("checks a %s processing receipt after a worker crash", async (scenario) => {
     const seeded = await seedLocation();
     const name = `accounts/987/${seeded.location}/localPosts/555`;
-    const state = { googleBusinessPost: name, googleBusinessPolls: 1 };
+    const state = {
+      googleBusinessPost: name,
+      googleBusinessPolls: 1,
+      ...(scenario === "legacy"
+        ? {}
+        : {
+            googleBusinessTarget: {
+              postId: scenario === "wrong post" ? "another" : seeded.postId,
+              connectionId:
+                scenario === "wrong connection"
+                  ? "another"
+                  : seeded.connectionId,
+              topicType: scenario === "wrong topic" ? "STANDARD" : "OFFER",
+            },
+          }),
+    };
     await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -2249,8 +2270,20 @@ describe("Google Business Profile through the publish pipeline", () => {
       .fn()
       .mockResolvedValueOnce(Response.json({ name, state: "LIVE" }));
     vi.stubGlobal("fetch", fetcher);
-    await execute(seeded, runPublish);
-    await execute(seeded, runPublish);
+    const runner = vi.fn(runPublish);
+    await execute(seeded, runner);
+    await execute(seeded, runner);
+    if (scenario.startsWith("wrong")) {
+      expect(runner).not.toHaveBeenCalled();
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(await readTarget(seeded.targetId)).toMatchObject({
+        status: "failed",
+        retrySafe: false,
+        platformPostId: null,
+      });
+      return;
+    }
+    expect(runner).toHaveBeenCalledOnce();
     expect(fetcher).toHaveBeenCalledOnce();
     expect(fetcher).toHaveBeenCalledWith(
       `https://mybusiness.googleapis.com/v4/${name}`,

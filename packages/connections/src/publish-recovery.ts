@@ -7,7 +7,10 @@ import {
   reelCheckpoint,
   storyCheckpoint,
 } from "./platforms/facebook/checkpoint";
-import { pendingPost } from "./platforms/google-business/checkpoint";
+import {
+  type GoogleBusinessTargetInput,
+  pendingPost,
+} from "./platforms/google-business/checkpoint";
 import { instagramCheckpoint } from "./platforms/instagram/checkpoint";
 import { linkedInUpload } from "./platforms/linkedin/checkpoint";
 import {
@@ -25,7 +28,7 @@ import {
   canResumeYouTube,
   confirmedYouTubePublication,
 } from "./platforms/youtube/checkpoint";
-import { recoverPublication } from "./post-receipt";
+import { googlePostLink, recoverPublication } from "./post-receipt";
 import { type ThreadTarget, threadCheckpoint } from "./thread-checkpoint";
 import type { PostResult, PublishableSocialType } from "./types";
 
@@ -35,7 +38,8 @@ export function canResumePublish(
   reason: "expired-lease" | "retryable-error",
   target?: TikTokTargetInput &
     PinterestTargetInput &
-    ThreadTarget & { format?: unknown }
+    ThreadTarget &
+    GoogleBusinessTargetInput & { format?: unknown }
 ): boolean {
   if (!state) {
     return false;
@@ -66,7 +70,7 @@ export function canResumePublish(
     return Boolean(reelCheckpoint(state) || storyCheckpoint(state));
   }
   if (platform === "GOOGLE_BUSINESS") {
-    return Boolean(pendingPost(state));
+    return Boolean(target && pendingPost(state, target));
   }
   if (platform === "BLUESKY") {
     // Legacy prefixes lack the ownership evidence required for an automatic retry.
@@ -126,6 +130,20 @@ export function confirmedPublication(
   // The worker appends its result to the checkpoint. A bound
   // receipt must still agree with it before either can confirm delivery.
   if (
+    execution &&
+    state &&
+    (state.platform === "GOOGLE_BUSINESS" ||
+      "googleBusinessPost" in state ||
+      "googleBusinessTarget" in state)
+  ) {
+    if (
+      platform !== "GOOGLE_BUSINESS" ||
+      execution.postId !== target?.postId ||
+      execution.platformId !== target?.profileId
+    ) {
+      return;
+    }
+  } else if (
     execution &&
     state &&
     (state.stage === "pinterest_published" || "pinterestTarget" in state)
@@ -202,6 +220,41 @@ export function confirmedPublication(
       execution?.platformPostId
     );
   }
+  if (platform === "GOOGLE_BUSINESS") {
+    const { executionOutcome, ...receipt } = state;
+    if (segmentCount !== 1 || (executionOutcome && !execution)) {
+      return;
+    }
+    if (execution && "googleBusinessPost" in receipt) {
+      // A successful poll can leave the prior checkpoint if saving the
+      // final receipt failed but the worker committed its fenced outcome.
+      const pending = pendingPost(receipt, {
+        ...target,
+        segmentCount,
+        topicType:
+          "topicType" in settings.values
+            ? settings.values.topicType
+            : undefined,
+      });
+      if (!pending || pending.googleBusinessPost !== execution.platformPostId) {
+        return;
+      }
+      return {
+        platformPostId: pending.googleBusinessPost,
+        platformPostUrl: googlePostLink(execution.platformPostUrl),
+      };
+    }
+    const result = recoverPublication(
+      platform,
+      receipt,
+      settings.values,
+      target
+    );
+    if (execution && execution.platformPostId !== result?.platformPostId) {
+      return;
+    }
+    return result;
+  }
   if (platform === "INSTAGRAM") {
     // Keep the optional permalink lookup on ordinary resume. Once retries
     // end the bound media ID is enough to confirm the original publication.
@@ -222,8 +275,7 @@ export function confirmedPublication(
   if (
     platform === "FACEBOOK" ||
     platform === "LINKEDIN" ||
-    platform === "FARCASTER" ||
-    platform === "GOOGLE_BUSINESS"
+    platform === "FARCASTER"
   ) {
     return segmentCount === 1
       ? recoverPublication(platform, state, settings.values, target)

@@ -601,6 +601,11 @@ const processProgram = (
       connectionId: row.connectionId,
       profileId: row.profileId,
       segmentCount: group.segments.length,
+      googleBusinessAccount: row.googleBusinessAccount,
+      topicType:
+        settings?.type === "GOOGLE_BUSINESS"
+          ? settings.settings?.topicType
+          : undefined,
       ...(settings?.type === "PINTEREST"
         ? {
             boardId: settings.settings?.boardId,

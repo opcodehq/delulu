@@ -56,7 +56,7 @@ const confirmed = z.discriminatedUnion("platform", [
 ]);
 type Receipt = z.infer<typeof confirmed>;
 
-function googlePostLink(raw: string) {
+export function googlePostLink(raw: string) {
   const fallback = "https://business.google.com/";
   try {
     const url = new URL(raw);
