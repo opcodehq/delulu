@@ -425,3 +425,89 @@ it.each([
     "public.api.bsky.app/xrpc/app.bsky.feed.getPosts"
   );
 });
+
+it("indexes Unicode tags without punctuation or overlapping URL fragments", async () => {
+  const post = createRecord.mockResolvedValue({ data: ref(1) });
+  await run(
+    context("🌱 #café！ ＃猫。 https://example.org/#sky #123 #... x#y")
+  );
+  expect(post.mock.calls[0][1]).toHaveProperty("record.facets", [
+    {
+      index: { byteStart: 5, byteEnd: 11 },
+      features: [{ $type: "app.bsky.richtext.facet#tag", tag: "café" }],
+    },
+    {
+      index: { byteStart: 15, byteEnd: 21 },
+      features: [{ $type: "app.bsky.richtext.facet#tag", tag: "猫" }],
+    },
+    {
+      index: { byteStart: 25, byteEnd: 49 },
+      features: [
+        {
+          $type: "app.bsky.richtext.facet#link",
+          uri: "https://example.org/#sky",
+        },
+      ],
+    },
+  ]);
+});
+
+it("limits tag bytes and graphemes independently without dropping post text", async () => {
+  const tag = "e\u0301".repeat(64);
+  const text = `#${tag} #${tag}a #${"e" + "\u0301".repeat(320)}`;
+  const post = createRecord.mockResolvedValue({ data: ref(1) });
+  await run(context(text));
+  expect(post.mock.calls[0][1]).toMatchObject({
+    record: { text, facets: [{ features: [{ tag }] }] },
+  });
+});
+
+const card = { uri: "https://example.test/page", title: "Read more" };
+it("attaches an authored card only to the first quote without fetching its URL", async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(view());
+  vi.stubGlobal("fetch", fetcher);
+  const ctx = context("one", "two");
+  ctx.content.providerSettings = {
+    type: "BLUESKY",
+    socialProviderId: "bsky",
+    settings: {
+      card,
+      reference: { kind: "quote", post: quoted, root: original },
+    },
+  };
+  createRecord
+    .mockResolvedValueOnce({ data: ref(1) })
+    .mockResolvedValueOnce({ data: ref(2) });
+  await run(ctx);
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(createRecord.mock.calls[0][1]).toHaveProperty("record.embed", {
+    $type: "app.bsky.embed.recordWithMedia",
+    record: { $type: "app.bsky.embed.record", record: quoted },
+    media: {
+      $type: "app.bsky.embed.external",
+      external: { ...card, description: "" },
+    },
+  });
+  expect(createRecord.mock.calls[1][1]).not.toHaveProperty("record.embed");
+});
+it.each([
+  card,
+  { ...card, title: " " },
+  { ...card, uri: "https://user:pass@example.test" },
+  { ...card, uri: "javascript:alert(1)" },
+  { ...card, description: "x".repeat(1001) },
+])("rejects conflicting media or invalid card before writing %#", async (value) => {
+  const ctx = context("one");
+  if (value === card) {
+    ctx.content.content[0].media = [
+      { mediaType: "IMAGE", url: "https://example.test/file" },
+    ];
+  }
+  ctx.content.providerSettings = {
+    type: "BLUESKY",
+    socialProviderId: "bsky",
+    settings: { card: value },
+  };
+  await expect(run(ctx)).rejects.toMatchObject({ code: "PUBLISH_REJECTED" });
+  expect(createRecord).not.toHaveBeenCalled();
+});

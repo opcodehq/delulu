@@ -3,6 +3,7 @@ import { writeFile } from "node:fs/promises";
 import {
   type ApiClient,
   type BlueskyLink,
+  blueskyCardIssue,
   decodeAutomationPatch,
   decodeAutomationWrite,
   insightsCsv,
@@ -1165,8 +1166,43 @@ const blueskyLink = (command: {
   }
   return clear ? null : undefined;
 };
+function readBlueskyCard({
+  blueskyCard: uri,
+  blueskyCardTitle: title,
+  blueskyCardDescription: description,
+  clearBlueskyCard: clear,
+  media,
+}: {
+  blueskyCard?: string;
+  blueskyCardTitle?: string;
+  blueskyCardDescription?: string;
+  clearBlueskyCard?: boolean;
+  media?: readonly string[];
+}) {
+  if (uri === undefined && title === undefined && description === undefined) {
+    return clear ? null : undefined;
+  }
+  if (clear) {
+    throw usageError("Choose a Bluesky link card or remove it");
+  }
+  const card = { uri: uri ?? "", title: title ?? "", description };
+  const issue = blueskyCardIssue(card, splitValues(media).length > 0);
+  if (issue) {
+    throw usageError(issue);
+  }
+  return card;
+}
 const withPublishingOptions = (command: Command) =>
   withVideoOptions(command)
+    .option(
+      "--bluesky-card <url>",
+      "Attach a Bluesky link card to the first post"
+    )
+    .option("--bluesky-card-title <title>", "Title for the Bluesky link card")
+    .option(
+      "--bluesky-card-description <text>",
+      "Description for the Bluesky link card"
+    )
     .option("--bluesky-quote <link>", "Quote a public Bluesky post")
     .option("--bluesky-reply <link>", "Reply to a public Bluesky post");
 
@@ -1251,6 +1287,7 @@ withPublishingOptions(program.command("post [caption]"))
           : "draft";
       const youtube = youtubeOptions(command);
       const reference = blueskyLink(command);
+      const blueskyCard = readBlueskyCard(command);
       const blueskyLanguages = command.blueskyLanguages
         ?.split(",")
         .map((tag: string) => tag.trim());
@@ -1258,6 +1295,7 @@ withPublishingOptions(program.command("post [caption]"))
         workspaceId: id,
         ...(youtube ? { youtube } : {}),
         ...(reference === undefined ? {} : { reference }),
+        ...(blueskyCard === undefined ? {} : { blueskyCard }),
         ...(blueskyLanguages ? { blueskyLanguages } : {}),
         content: content ?? "",
         ...(command.story ? { story: true } : {}),
@@ -1354,6 +1392,7 @@ withPublishingOptions(program.command("post [caption]"))
         result = await submitPost(
           {
             caption: content ?? "",
+            blueskyCard,
             blueskyLanguages,
             blueskyReference,
             youtube,
@@ -1510,6 +1549,7 @@ program
 
 withPublishingOptions(program.command("edit <post-id> [caption]"))
   .description("Edit a draft or scheduled post without publishing it")
+  .option("--clear-bluesky-card", "Remove the Bluesky link card")
   .option("--clear-bluesky-reference", "Remove a quote or reply from the draft")
   .option("--file <path>", "Read replacement content from a UTF-8 file")
   .option("-t, --to <account>", "Replace target accounts", collect, [])
@@ -1526,6 +1566,7 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
       }
       const youtube = youtubeOptions(command);
       const reference = blueskyLink(command);
+      const blueskyCard = readBlueskyCard(command);
       const replacement = await resolveContent({
         argument: caption,
         file: command.file,
@@ -1540,6 +1581,7 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
           replacement,
           ...(youtube ? { youtube } : {}),
           ...(reference === undefined ? {} : { reference }),
+          ...(blueskyCard === undefined ? {} : { blueskyCard }),
           to: splitValues(command.to).sort(),
           media: splitValues(command.media),
           privacy: command.privacy,
@@ -1588,6 +1630,7 @@ withPublishingOptions(program.command("edit <post-id> [caption]"))
             return account;
           });
       const edit = {
+        blueskyCard,
         blueskyReference: await pinBlueskyPost(
           client,
           runEffect,

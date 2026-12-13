@@ -6,6 +6,7 @@ import {
   applyBlueskyOptions,
   applyTwitterPostOptions,
   applyYouTubeOptions,
+  type BlueskyCard,
   type BlueskyLink,
   createApiClient,
   type EffectRunner,
@@ -150,6 +151,7 @@ export class DeluluApiClient {
         data.content[0].media?.length !== 1 ||
         data.youtube ||
         data.privacyStatus ||
+        data.blueskyCard ||
         data.blueskyReference ||
         data.blueskyLanguages ||
         data.x)
@@ -168,17 +170,17 @@ export class DeluluApiClient {
             settings: storySettings(platform),
           }))
         : applyYouTubeOptions(
-            applyBlueskyOptions(
-              applyTwitterPostOptions(connections, data.x),
-              data.blueskyLanguages,
-              await pinBlueskyPost(
+            applyBlueskyOptions(applyTwitterPostOptions(connections, data.x), {
+              blueskyCard: data.blueskyCard,
+              blueskyLanguages: data.blueskyLanguages,
+              blueskyReference: await pinBlueskyPost(
                 this.client,
                 this.run,
                 workspaceId,
                 connections,
                 data.blueskyReference
-              )
-            ),
+              ),
+            }),
             data.youtube,
             data.privacyStatus
           ),
@@ -217,6 +219,7 @@ export class DeluluApiClient {
     );
     const payload = makePostEdit(current, {
       connections,
+      blueskyCard: data.blueskyCard,
       blueskyReference: await pinBlueskyPost(
         this.client,
         this.run,
@@ -439,6 +442,7 @@ interface McpPostInput {
   readonly status: "SAVED" | "SCHEDULED";
   readonly scheduledAt?: number;
   readonly privacyStatus?: string;
+  readonly blueskyCard?: BlueskyCard | null;
   readonly blueskyReference?: BlueskyLink | null;
   readonly blueskyLanguages?: readonly string[];
   readonly x?: TwitterPostOptions;

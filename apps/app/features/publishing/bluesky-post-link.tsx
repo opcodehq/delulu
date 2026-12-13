@@ -1,5 +1,34 @@
-import { parseBlueskyPost } from "@delulu/core/publishing/bluesky";
+import {
+  type BlueskyCard,
+  blueskyCardIssue,
+  parseBlueskyPost,
+} from "@delulu/core/publishing/bluesky";
 import type { BlueskySettings } from "@delulu/core/publishing/post";
+
+export function BlueskyCardPreview({ card }: { card: BlueskyCard }) {
+  const issue = blueskyCardIssue(card);
+  if (issue) {
+    return (
+      <p className="text-destructive text-sm" role="alert">
+        {issue}
+      </p>
+    );
+  }
+  return (
+    <div className="rounded-md border p-3 text-sm [overflow-wrap:anywhere]">
+      <p className="font-medium">{card.title}</p>
+      {card.description && <p>{card.description}</p>}
+      <a
+        className="flex min-h-11 items-center underline"
+        href={card.uri}
+        rel="noopener noreferrer"
+        target="_blank"
+      >
+        {card.uri}
+      </a>
+    </div>
+  );
+}
 
 export function BlueskyPostLink({
   value,

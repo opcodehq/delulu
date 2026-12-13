@@ -6,6 +6,7 @@ import {
 import {
   applyBlueskyOptions,
   applyTwitterPostOptions,
+  type BlueskyCard,
   type BlueskyPostReference,
   makePostGraphWrite,
   type SimplePostConnection,
@@ -88,6 +89,7 @@ interface Edit {
   scheduledAt?: string | null;
   privacy?: string;
   youtube?: YouTubePostOptions;
+  blueskyCard?: BlueskyCard | null;
   blueskyReference?: BlueskyPostReference | null;
   blueskyLanguages?: readonly string[];
   x?: TwitterPostOptions;
@@ -184,11 +186,7 @@ export function makePostEdit(
     }
   );
   const configured = applyYouTubeOptions(
-    applyBlueskyOptions(
-      applyTwitterPostOptions(connections, edit.x),
-      edit.blueskyLanguages,
-      edit.blueskyReference
-    ),
+    applyBlueskyOptions(applyTwitterPostOptions(connections, edit.x), edit),
     edit.youtube,
     edit.privacy
   );

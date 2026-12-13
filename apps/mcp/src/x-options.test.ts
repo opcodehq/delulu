@@ -417,7 +417,11 @@ it("pins the resolved Bluesky quote only on matching targets and clears it indep
       scheduledAt: null,
       settings: {
         platform: "BLUESKY",
-        values: { reference, languages: ["hi"] },
+        values: {
+          card: { uri: "https://example.test", title: "Saved" },
+          reference,
+          languages: ["hi"],
+        },
       },
     },
   ]);
@@ -428,6 +432,7 @@ it("pins the resolved Bluesky quote only on matching targets and clears it indep
       workspaceId,
       content: [{ order: 0, name: "Post", text: "Caption" }],
       socialProviderIds: [x.id, bluesky.id],
+      blueskyCard: { uri: "https://example.test", title: "New" },
       blueskyReference: { kind: "quote", link: link + "?share=1" },
     };
     const created = await mcp.callTool({
@@ -443,7 +448,10 @@ it("pins the resolved Bluesky quote only on matching targets and clears it indep
       { connectionId: x.id, settings: { platform: "TWITTER" } },
       {
         connectionId: bluesky.id,
-        settings: { platform: "BLUESKY", values: { reference } },
+        settings: {
+          platform: "BLUESKY",
+          values: { card: args.blueskyCard, reference },
+        },
       },
     ]);
     const changed = await mcp.callTool({
@@ -451,6 +459,7 @@ it("pins the resolved Bluesky quote only on matching targets and clears it indep
       arguments: {
         workspaceId,
         id: "post_aaaaaaaaaaaa",
+        blueskyCard: null,
         blueskyReference: null,
       },
     });

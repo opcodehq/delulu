@@ -58,6 +58,10 @@ test("approval previews the selected publication and submits the viewed revision
   await expect(
     dialog.getByText("New draft caption", { exact: true })
   ).toHaveCount(0);
+  await expect(dialog.getByText("Selected link card")).toBeVisible();
+  await expect(
+    dialog.getByRole("link", { name: "https://example.test/story" })
+  ).toHaveAttribute("href", "https://example.test/story");
   await expect(dialog.getByText("Quoting", { exact: true })).toBeVisible();
   await expect(
     dialog.getByRole("link", {

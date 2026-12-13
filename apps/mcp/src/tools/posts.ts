@@ -44,6 +44,18 @@ const content = z
     "Segments in delivery order. Omit media to keep existing attachments when editing."
   );
 
+const blueskyCard = z
+  .object({
+    uri: z.string(),
+    title: z.string(),
+    description: z.string().optional(),
+  })
+  .strict()
+  .nullable()
+  .optional()
+  .describe(
+    "Bluesky link card for a first segment without attachments. Null clears the saved card."
+  );
 const blueskyReference = z
   .object({ kind: z.enum(["quote", "reply"]), link: z.string().max(1500) })
   .strict()
@@ -169,6 +181,7 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
           "Story only on Facebook Pages or Instagram. Use one image or video with empty text. Facebook Stories are public."
         ),
       youtube,
+      blueskyCard,
       blueskyReference,
       blueskyLanguages,
       x: xOptions,
@@ -204,6 +217,7 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
         .describe("Updated schedule time (Unix timestamp)"),
       workspaceId: z.string().optional().describe("Workspace ID"),
       youtube,
+      blueskyCard,
       blueskyReference,
       blueskyLanguages,
       x: xOptions,

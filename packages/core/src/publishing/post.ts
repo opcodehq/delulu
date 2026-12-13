@@ -1,5 +1,7 @@
 import { z } from "zod";
 import {
+  type BlueskyCard,
+  blueskyCardIssue,
   blueskyLanguageIssue,
   blueskyPostCid,
   blueskyPostUri,
@@ -422,6 +424,14 @@ export const providerSettingSchema = z.discriminatedUnion("type", [
     type: z.literal(SocialTypes.BLUESKY),
     settings: z.object({
       replyDisabled: z.boolean().optional(),
+      card: z
+        .object({
+          uri: z.string(),
+          title: z.string(),
+          description: z.string().optional(),
+        })
+        .refine((card) => !blueskyCardIssue(card))
+        .optional(),
       reference: blueskyReference.optional(),
       languages: z
         .array(z.string())
@@ -483,6 +493,7 @@ export interface FarcasterSettings {
 }
 
 export interface BlueskySettings {
+  card?: BlueskyCard;
   reference?: z.infer<typeof blueskyReference>;
   replyDisabled?: boolean;
   languages?: readonly string[];

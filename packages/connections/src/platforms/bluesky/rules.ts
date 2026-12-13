@@ -12,6 +12,8 @@ import { CHARACTER_LIMIT, MAX_IMAGES } from "./constants";
  * multiple videos.
  */
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+export const graphemeCount = (value: string) =>
+  Array.from(graphemes.segment(value)).length;
 const utf8 = new TextEncoder();
 export const blueskyRules: PlatformRules = {
   maxLength: CHARACTER_LIMIT,
@@ -28,7 +30,7 @@ export const blueskyRules: PlatformRules = {
 
     if (
       utf8.encode(input.text).length > 3000 ||
-      Array.from(graphemes.segment(input.text)).length > CHARACTER_LIMIT
+      graphemeCount(input.text) > CHARACTER_LIMIT
     ) {
       errors.push(`Text exceeds Bluesky's ${CHARACTER_LIMIT} character limit`);
     }

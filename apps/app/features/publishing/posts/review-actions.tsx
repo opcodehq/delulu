@@ -21,7 +21,7 @@ import {
   useResourceAtom,
   useResourceRegistry,
 } from "@/shell/state/resources";
-import { BlueskyPostLink } from "../bluesky-post-link";
+import { BlueskyCardPreview, BlueskyPostLink } from "../bluesky-post-link";
 
 interface ReviewActionsProps {
   postId: string;
@@ -261,8 +261,16 @@ function ReviewDialog({
           <p className="font-medium text-sm">Selected publication</p>
           {!selectionChanged &&
             targets?.map(({ id, settings }) =>
-              settings.platform === "BLUESKY" && settings.values.reference ? (
-                <BlueskyPostLink key={id} value={settings.values.reference} />
+              settings.platform === "BLUESKY" &&
+              (settings.values.reference || settings.values.card) ? (
+                <div key={id}>
+                  {settings.values.reference && (
+                    <BlueskyPostLink value={settings.values.reference} />
+                  )}
+                  {settings.values.card && (
+                    <BlueskyCardPreview card={settings.values.card} />
+                  )}
+                </div>
               ) : null
             )}
           {selectionChanged ? (

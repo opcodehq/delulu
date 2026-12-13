@@ -96,7 +96,7 @@ The work below is on review branches. None of these results confirms live provid
 | 305 | Publishing consent at `484fb6f5` passed 122 provider tests. | On reconnect, require offline credentials. Keep the shared Google OAuth helpers from 280 and check the refresh grant before storing credentials. |
 | 306 | Page links at `70431fcb` passed eight composer browser checks, seven shared URL codec checks and provider and service tests. | Supports a message with a destination URL. Media and links cannot share a Page target. Verify the rendered preview on an authorized Page. |
 | 307, 308 | Pinterest token exchange and configuration checks at `aac1a465`. Video Pins at `a5ded184` stream the signed upload and resume by media ID. The worker uses a connection lock when refreshing. | Reconnect accounts missing account or Pin read access. Verify upload, processing, cover and final link on a reviewer board. A lost create needs reconciliation. |
-| 309 | Bluesky publishing at `65849093` retains the thread root and parent, saves confirmed records, resolves mentions and preserves attachment alt text. | 310 merged into 309. Reply disabling is rejected. Quote posts, custom languages and link previews remain open. |
+| 309 | Bluesky publishing at `65849093` retains the thread root and parent, saves confirmed records, resolves mentions and preserves attachment alt text. | 310 merged into 309. Reply disabling is rejected. See the later Bluesky updates for quotes, languages and link cards. |
 | 310 | Bluesky OAuth at `b51eb6fa` serves client metadata, verifies encrypted pending state and uses the resolved personal data server for proof-bound requests. Token rotation uses the existing connection lock. | Bluesky-hosted accounts only. Reconnect legacy accounts. Confirm production metadata, proof challenges, provider revocation and media delivery. |
 | 311 | Transfer isolation at `2d07339a` keeps pending credentials encrypted and separate until ownership changes. A source row change invalidates the grant. | Pending OAuth confirmations from an earlier deployment need fresh authorization. Test region changes and temporary storage outages. |
 | 312 | X media at `e522d918` validates thread attachments and checks the description receipt against the uploaded media ID before posting. | Check live rendering, account entitlements, polls and reply targets. |
@@ -287,6 +287,10 @@ The [Bluesky post lexicon](https://github.com/bluesky-social/atproto/blob/main/p
 ### Bluesky quotes and outbound replies · local verification
 
 The [publishing guide](../features/bluesky-publishing.md) covers the composer, CLI, MCP, HTTP and SDKs. Authors preview a public post and save its URI, CID and thread root. The publisher compares those references before the first media upload or record creation. Restart tests retain the external root and the last confirmed parent. The approval view uses the selected revision. The public lookup requires an active workspace connection and sends no account credentials upstream. Live rendering and access remain unverified.
+
+### Bluesky hashtags and link cards
+
+The publisher marks tags with UTF-8 byte offsets and leaves URL fragments intact. The first segment accepts an authored link card alongside a quote or outbound reply. The approved revision carries its URL, title and optional description. Delulu never looks up the destination for metadata. Submission and delivery reject a first-segment attachment conflict. Confirm live rendering during PV09.
 
 ### Google Ads account selection and reporting · local verification
 

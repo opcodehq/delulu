@@ -29,7 +29,7 @@ Evidence: [X create post](https://docs.x.com/x-api/posts/create-post) and [media
 
 Still open are live member and organization grant checks, video thumbnails, hashtag and mention behavior, article cards, polls, reshares, reshare controls and signed-in-only visibility.
 
-**PV09 Bluesky update · 2026-12-13.** Local checks cover OAuth session handling, thread checkpoints, image and video embeds, alt text, mention resolution, language tags and existing post references. Reply restrictions are rejected. Hashtag facets and external webpage cards remain open. Check actual MP4 processing and display before advertising video support.
+**PV09 Bluesky update · 2026-12-13.** Local checks cover OAuth session handling, thread checkpoints, image and video embeds, alt text, mention resolution, language tags and existing post references. Reply restrictions are rejected. Local fixtures cover Unicode hashtag facets and authored external cards on the first segment. Confirm card and hashtag rendering with provider access. Check actual MP4 processing and display before advertising video support.
 
 ## Channel publishing
 

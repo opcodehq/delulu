@@ -1,13 +1,36 @@
 import axios from "axios";
 import { Effect } from "effect";
 import { validDid } from "./checkpoint";
+import { graphemeCount } from "./rules";
 
 // Keep links as a single token, even when their path includes a handle.
 const tokens =
-  /https?:\/\/[^\s<>]+|(?<![\w@])@(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z][a-z\d-]{0,62}(?![\w-])/gi;
+  /https?:\/\/[^\s<>]+|(?<![\w@])@(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z][a-z\d-]{0,62}(?![\w-])|(?<!\S)[#＃](?!\uFE0F)(?:(?!\u20e2)[^\s\u00ad\u2060\u200b-\u200d])+/giu;
 const punctuation = /[.,!?;:]+$/;
 const utf8 = new TextEncoder();
 
+const tagPunctuation = /\p{P}+$/u;
+const tagContent = /[^\d\p{P}]/u;
+function facet(token: string, identities: Map<string, string | undefined>) {
+  if (token.startsWith("@")) {
+    const did = identities.get(token.slice(1).toLowerCase());
+    return did ? { $type: "app.bsky.richtext.facet#mention", did } : undefined;
+  }
+  if (token.startsWith("#") || token.startsWith("＃")) {
+    const tag = token.slice(1);
+    if (
+      tagContent.test(tag) &&
+      utf8.encode(tag).length <= 640 &&
+      graphemeCount(tag) <= 64
+    ) {
+      return { $type: "app.bsky.richtext.facet#tag", tag };
+    }
+    return;
+  }
+  return URL.canParse(token)
+    ? { $type: "app.bsky.richtext.facet#link", uri: token }
+    : undefined;
+}
 export const postFacets = (text: string) =>
   Effect.gen(function* () {
     const matches = Array.from(text.matchAll(tokens));
@@ -40,23 +63,27 @@ export const postFacets = (text: string) =>
       handles.map((handle, index) => [handle, resolved[index]])
     );
     const facets = [];
+    let cursor = 0;
+    let offset = 0;
     for (const match of matches) {
-      const token = match[0].replace(punctuation, "");
-      const mention = token.startsWith("@");
-      const did = mention
-        ? identities.get(token.slice(1).toLowerCase())
-        : undefined;
-      if (mention ? !did : !URL.canParse(token)) {
+      const raw = match[0];
+      const token = raw.replace(
+        raw.startsWith("#") || raw.startsWith("＃")
+          ? tagPunctuation
+          : punctuation,
+        ""
+      );
+      const feature = facet(token, identities);
+      if (!feature) {
         continue;
       }
-      const byteStart = utf8.encode(text.slice(0, match.index)).length;
+      const byteStart =
+        offset + utf8.encode(text.slice(cursor, match.index)).length;
+      offset = byteStart + utf8.encode(token).length;
+      cursor = match.index + token.length;
       facets.push({
-        index: { byteStart, byteEnd: byteStart + utf8.encode(token).length },
-        features: [
-          did
-            ? { $type: "app.bsky.richtext.facet#mention", did }
-            : { $type: "app.bsky.richtext.facet#link", uri: token },
-        ],
+        index: { byteStart, byteEnd: offset },
+        features: [feature],
       });
     }
     return facets;

@@ -1,3 +1,47 @@
+import { isDestinationLink } from "./destination-link";
+
+export interface BlueskyCard {
+  readonly uri: string;
+  readonly title: string;
+  readonly description?: string;
+}
+
+const cardUrl = /^https?:\/\/[^\s/\\?#@]+(?:[/?#][^\s\\]*)?$/i;
+
+export function blueskyCardIssue(
+  card: BlueskyCard | undefined,
+  hasMedia = false
+) {
+  if (card === undefined) {
+    return;
+  }
+  if (hasMedia) {
+    return "Remove the Bluesky link card or the first post’s media.";
+  }
+  if (
+    !card ||
+    typeof card.uri !== "string" ||
+    card.uri.length > 2048 ||
+    !cardUrl.test(card.uri) ||
+    !isDestinationLink(card.uri)
+  ) {
+    return "Enter a Bluesky card URL using HTTP or HTTPS without credentials (up to 2048 characters).";
+  }
+  if (
+    typeof card.title !== "string" ||
+    !card.title.trim() ||
+    card.title.length > 200
+  ) {
+    return "Enter a Bluesky card title of up to 200 characters.";
+  }
+  if (
+    card.description !== undefined &&
+    (typeof card.description !== "string" || card.description.length > 1000)
+  ) {
+    return "Use up to 1000 characters for the Bluesky card description.";
+  }
+}
+
 // Intl alone also accepts free text such as "english" as a primary subtag.
 const languageCode = /^[a-z]{2,3}(?:-|$)/i;
 

@@ -80,6 +80,10 @@ it("resolves a reply before creating a draft and keeps a replay from resolving t
         "--draft",
         "--to",
         id,
+        "--bluesky-card",
+        "https://example.test",
+        "--bluesky-card-title",
+        "Read more",
         "--bluesky-reply",
         link,
         "--bluesky-languages",
@@ -97,6 +101,7 @@ it("resolves a reply before creating a draft and keeps a replay from resolving t
               settings: {
                 platform: "BLUESKY",
                 values: {
+                  card: { uri: "https://example.test", title: "Read more" },
                   languages: ["hi"],
                   reference: { kind: "reply", post, root },
                 },

@@ -1411,6 +1411,11 @@ it("hands the pinned Bluesky reply and external root to the worker once", async 
     cid: "bafyreig2fjxi3rptqdgylg7e5hmjl6mcke7rn2b6cugzlqq3i4zu6rq52q",
   };
   const values = {
+    card: {
+      uri: "https://example.test",
+      title: "Test",
+      description: "Summary",
+    },
     languages: ["hi"],
     reference: {
       kind: "reply",
