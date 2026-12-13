@@ -6,19 +6,15 @@ import type {
 } from "../../types";
 import { CAPTION_LIMIT, MAX_CAROUSEL_IMAGES } from "./constants";
 
-/**
- * Threads rules — the THREADS slice of the old `platform-rules.ts` (media
- * optional, no video mixing, up to 10 carousel images), plus the caption limit
- * the provider enforced. Text-only posts are allowed; media is never required.
- */
+/** Threads supports text, a single media item, or up to 20 mixed carousel items. */
 export const threadsRules: PlatformRules = {
   maxLength: CAPTION_LIMIT,
   media: {
     requiresVideo: false,
     requiresImage: false,
     requiresEither: false,
-    allowsMultipleImages: false,
-    allowsMultipleVideos: false,
+    allowsMultipleImages: true,
+    allowsMultipleVideos: true,
     maxImages: MAX_CAROUSEL_IMAGES,
   },
   validate(input: ValidateInput): ValidationResult {
@@ -29,17 +25,13 @@ export const threadsRules: PlatformRules = {
     }
 
     const valid = getValidMediaUrls(input.media);
-    const videos = valid.filter((m) => m.mediaType === "VIDEO");
-    const images = valid.filter((m) => m.mediaType === "IMAGE");
-
-    if (videos.length > 1) {
-      errors.push("Threads supports only one video per post");
+    if (valid.some((item) => item.mediaType === "DOCUMENT")) {
+      errors.push("Threads does not support documents");
     }
-    if (videos.length > 0 && images.length > 0) {
-      errors.push("Threads does not support mixing videos and images");
-    }
-    if (images.length > MAX_CAROUSEL_IMAGES) {
-      errors.push(`Threads supports at most ${MAX_CAROUSEL_IMAGES} images`);
+    if (valid.length > MAX_CAROUSEL_IMAGES) {
+      errors.push(
+        `Threads supports at most ${MAX_CAROUSEL_IMAGES} media items`
+      );
     }
 
     return { valid: errors.length === 0, errors };

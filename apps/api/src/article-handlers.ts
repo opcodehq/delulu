@@ -11,9 +11,13 @@ export const ArticleHandlers = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const articles = yield* ArticleService;
     return handlers
-      .handle("list", ({ params }) =>
+      .handle("list", ({ params, query }) =>
         Effect.gen(function* () {
-          return yield* articles.list(yield* CurrentAuth, params.workspaceId);
+          return yield* articles.list(
+            yield* CurrentAuth,
+            params.workspaceId,
+            query.cursor
+          );
         })
       )
       .handle("get", ({ params }) =>

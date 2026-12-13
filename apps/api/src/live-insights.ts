@@ -1,21 +1,41 @@
+import {
+  ConnectionStore,
+  ensureFreshToken,
+  networkError,
+} from "@delulu/connections";
 import { TokenCipher } from "@delulu/core";
 import {
-  AnalyticsProviderError,
+  type AnalyticsProviderError,
   InsightMedia,
-  InsightPeriod,
+  type InsightPeriod,
 } from "@delulu/core/domain/analytics";
-import { LiveInsightsProvider } from "@delulu/services";
+import { makePostgresConnectionStore } from "@delulu/db";
+import { insightRefreshGrant, LiveInsightsProvider } from "@delulu/services";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
+import { facebookPeriod, facebookPosts } from "./facebook-insights";
+import { googleBusinessPeriod } from "./google-business-insights";
+import { fetchInsightsJson, providerError } from "./insights-http";
+import { linkedinPeriod, linkedinPosts } from "./linkedin-insights";
+import {
+  MetricsResponse,
+  mediaTotals,
+  reportingWindows,
+  summarizePeriod,
+} from "./meta-period";
+import { pinterestPeriod, pinterestPins } from "./pinterest-insights";
+import {
+  THREADS_BASE,
+  THREADS_METRICS,
+  threadsMediaTotals,
+  threadsPeriod,
+} from "./threads-insights";
+import { tiktokPeriod } from "./tiktok-insights";
+import { xPeriod } from "./x-insights";
+import { youtubePeriod, youtubeVideos } from "./youtube-insights";
 
+const threadsId = /^\d+$/;
 const API_BASE = "https://graph.instagram.com/v24.0";
-const PERIOD_METRICS = [
-  "views",
-  "reach",
-  "total_interactions",
-  "follower_count",
-  "profile_views",
-].join(",");
 const MEDIA_METRICS = [
   "views",
   "reach",
@@ -26,62 +46,176 @@ const MEDIA_METRICS = [
   "total_interactions",
 ].join(",");
 
-const MetricValue = Schema.Struct({
-  value: Schema.Number,
-  end_time: Schema.optional(Schema.String),
-});
-const Metric = Schema.Struct({
-  name: Schema.String,
-  values: Schema.optional(Schema.Array(MetricValue)),
-  total_value: Schema.optional(Schema.Struct({ value: Schema.Number })),
-});
-const MetricsResponse = Schema.Struct({ data: Schema.Array(Metric) });
 const MediaItem = Schema.Struct({
   id: Schema.String,
   caption: Schema.optional(Schema.String),
+  text: Schema.optional(Schema.String),
+  owner: Schema.optional(Schema.Struct({ id: Schema.String })),
   media_type: Schema.String,
   timestamp: Schema.String,
   permalink: Schema.optional(Schema.String),
 });
-const MediaResponse = Schema.Struct({ data: Schema.Array(MediaItem) });
-
-const providerError = (message: string, retryable: boolean) =>
-  new AnalyticsProviderError({ message, retryable });
-
-const fetchJson = Effect.fn("LiveInsights.fetchJson")(function* <A, I>(
-  schema: Schema.Codec<A, I>,
-  url: URL,
-  accessToken: string
-) {
-  url.searchParams.set("access_token", accessToken);
-  const response = yield* Effect.tryPromise({
-    try: () => fetch(url),
-    catch: (cause) =>
-      providerError(`Insights request failed: ${String(cause)}`, true),
-  });
-  if (!response.ok) {
-    const body = yield* Effect.promise(() => response.text().catch(() => ""));
-    return yield* providerError(
-      `Insights provider returned ${response.status}: ${body.slice(0, 240)}`,
-      response.status === 429 || response.status >= 500
-    );
-  }
-  const json = yield* Effect.tryPromise({
-    try: () => response.json(),
-    catch: (cause) =>
-      providerError(`Insights response was not JSON: ${String(cause)}`, false),
-  });
-  return yield* Schema.decodeUnknownEffect(schema)(json).pipe(
-    Effect.mapError((cause) =>
-      providerError(`Insights response was invalid: ${String(cause)}`, false)
-    )
-  );
+const MediaResponse = Schema.Struct({
+  data: Schema.Array(MediaItem),
+  paging: Schema.optional(
+    Schema.Struct({
+      next: Schema.optional(Schema.String),
+      cursors: Schema.optional(
+        Schema.Struct({ after: Schema.optional(Schema.String) })
+      ),
+    })
+  ),
 });
 
 interface ConnectionCredentials {
+  readonly platform?: string;
+  readonly targetType?: string | null;
   readonly profileId: string;
   readonly accessToken: string;
 }
+
+export const instagramPeriod = Effect.fn("Instagram.period")(function* (
+  connection: ConnectionCredentials,
+  request: { since: string; until: string }
+) {
+  const today = yield* DateTime.now;
+  const oldest = DateTime.formatIsoDateUtc(
+    DateTime.subtract(today, { days: 90 })
+  );
+  if (request.since < oldest) {
+    return summarizePeriod(request.since, request.until, []);
+  }
+  const windows = yield* Effect.forEach(
+    reportingWindows(request.since, request.until),
+    (window) =>
+      Effect.gen(function* () {
+        const load = (metric: string, type: "total_value" | "time_series") => {
+          const url = new URL(
+            API_BASE +
+              "/" +
+              encodeURIComponent(connection.profileId) +
+              "/insights"
+          );
+          url.searchParams.set("metric", metric);
+          url.searchParams.set("metric_type", type);
+          url.searchParams.set("period", "day");
+          url.searchParams.set(
+            "since",
+            String(Date.parse(window.since) / 1000)
+          );
+          url.searchParams.set(
+            "until",
+            String(Date.parse(window.until) / 1000)
+          );
+          return fetchInsightsJson(
+            MetricsResponse,
+            url,
+            connection.accessToken
+          );
+        };
+        const totals = yield* load(
+          "views,reach,total_interactions,profile_views",
+          "total_value"
+        );
+        const daily = yield* load("reach,follower_count", "time_series");
+        return [...totals.data, ...daily.data];
+      })
+  );
+  return summarizePeriod(request.since, request.until, windows);
+});
+
+export const recentMetaMedia = Effect.fn("Meta.recentMedia")(function* (
+  connection: ConnectionCredentials,
+  requestedLimit: number
+) {
+  const threads = connection.platform === "THREADS";
+  const provider = threads ? "Threads" : "Instagram";
+  const base = threads ? THREADS_BASE : API_BASE;
+  const limit = threads ? Math.min(10, requestedLimit) : requestedLimit;
+  const items = new Map<string, typeof MediaItem.Type>();
+  const cursors = new Set<string>();
+  let after: string | undefined;
+  for (let page = 0; page < 10 && items.size < limit; page++) {
+    const url = new URL(
+      base +
+        "/" +
+        encodeURIComponent(connection.profileId) +
+        (threads ? "/threads" : "/media")
+    );
+    url.searchParams.set(
+      "fields",
+      threads
+        ? "id,text,owner,media_type,timestamp,permalink"
+        : "id,caption,media_type,timestamp,permalink"
+    );
+    url.searchParams.set("limit", String(Math.min(25, limit - items.size)));
+    if (after) {
+      url.searchParams.set("after", after);
+    }
+    const media = yield* fetchInsightsJson(
+      MediaResponse,
+      url,
+      connection.accessToken,
+      provider
+    );
+    for (const item of media.data) {
+      if (items.size >= limit) {
+        break;
+      }
+      if (
+        threads &&
+        (item.owner?.id !== connection.profileId || !threadsId.test(item.id))
+      ) {
+        return yield* providerError("Unexpected Threads post identity", false);
+      }
+      if (item.id) {
+        items.set(item.id, item);
+      }
+    }
+    after = media.paging?.cursors?.after;
+    if (!(media.paging?.next && after) || cursors.has(after)) {
+      break;
+    }
+    cursors.add(after);
+  }
+  return yield* Effect.forEach(
+    [...items.values()],
+    (item) =>
+      Effect.gen(function* () {
+        const published = DateTime.make(item.timestamp);
+        if (published._tag === "None") {
+          return yield* providerError(
+            "Invalid " + provider + " publication time",
+            false
+          );
+        }
+        const url = new URL(
+          base + "/" + encodeURIComponent(item.id) + "/insights"
+        );
+        url.searchParams.set(
+          "metric",
+          threads ? THREADS_METRICS : MEDIA_METRICS
+        );
+        const metrics = yield* fetchInsightsJson(
+          MetricsResponse,
+          url,
+          connection.accessToken,
+          provider
+        );
+        return InsightMedia.make({
+          id: item.id,
+          caption: (threads ? item.text : item.caption) ?? null,
+          mediaType: item.media_type,
+          permalink: item.permalink ?? null,
+          publishedAt: DateTime.formatIso(published.value),
+          ...(threads
+            ? yield* threadsMediaTotals(metrics.data)
+            : mediaTotals(metrics.data)),
+        });
+      }),
+    { concurrency: 5 }
+  );
+});
 
 /** Worker-safe live insights adapter. Provider calls are cached by AnalyticsService. */
 export const LiveInsightsProviderLive = Layer.effect(
@@ -90,18 +224,64 @@ export const LiveInsightsProviderLive = Layer.effect(
     const sql = yield* SqlClient.SqlClient;
     const cipher = yield* TokenCipher;
 
+    const store = yield* makePostgresConnectionStore;
+    const refreshGrant = Effect.fn("LiveInsights.refreshGrant")(function* (
+      workspaceId: string,
+      connectionId: string,
+      revision: string
+    ) {
+      if (!store.withTokenRefreshLock) {
+        return yield* providerError("Token refresh unavailable", true);
+      }
+      // Lock in the same order as publishing. A waiting reader must not rotate
+      // a grant that has already changed, moved or been disconnected.
+      yield* store
+        .withTokenRefreshLock(
+          connectionId,
+          Effect.gen(function* () {
+            const rows =
+              yield* sql`SELECT id FROM connections WHERE id=${connectionId}
+          AND workspace_id=${workspaceId} AND xmin::text=${revision} AND ${insightRefreshGrant(sql)} AND disconnected_at IS NULL FOR UPDATE`.pipe(
+                Effect.mapError(() =>
+                  networkError("Analytics", "check analytics grant")
+                )
+              );
+            if (rows.length === 0) {
+              return;
+            }
+            yield* ensureFreshToken(connectionId).pipe(
+              Effect.provideService(ConnectionStore, {
+                ...store,
+                withTokenRefreshLock: undefined,
+              })
+            );
+          })
+        )
+        .pipe(
+          Effect.mapError((error) =>
+            providerError(
+              error.retryable
+                ? "Analytics token renewal failed"
+                : "Reconnect the account to renew analytics access.",
+              error.retryable
+            )
+          )
+        );
+    });
     const credentials = Effect.fn("LiveInsights.credentials")(function* (
       workspaceId: string,
-      connectionId: string
+      connectionId: string,
+      revision: string
     ): Effect.fn.Return<ConnectionCredentials, AnalyticsProviderError> {
       const rows = yield* sql<{
         platform: string;
+        targetType: string | null;
         profileId: string;
         accessToken: string;
         cipherVersion: "v1";
-      }>`SELECT platform, profile_id, access_token, cipher_version
-          FROM active_connections WHERE id = ${connectionId}
-            AND workspace_id = ${workspaceId}`.pipe(
+      }>`SELECT platform, profile_id, access_token, cipher_version, metadata->>'linkedinTargetType' AS target_type
+          FROM connections WHERE id = ${connectionId} AND disconnected_at IS NULL
+            AND workspace_id = ${workspaceId} AND xmin::text=${revision}`.pipe(
         Effect.mapError(() =>
           providerError("Unable to load the insights connection", true)
         )
@@ -110,7 +290,17 @@ export const LiveInsightsProviderLive = Layer.effect(
       if (!row) {
         return yield* providerError("Insights connection was not found", false);
       }
-      if (row.platform !== "INSTAGRAM") {
+      if (
+        row.platform !== "GOOGLE_BUSINESS" &&
+        row.platform !== "TIKTOK" &&
+        row.platform !== "TWITTER" &&
+        row.platform !== "LINKEDIN" &&
+        row.platform !== "INSTAGRAM" &&
+        row.platform !== "YOUTUBE" &&
+        row.platform !== "THREADS" &&
+        row.platform !== "PINTEREST" &&
+        row.platform !== "FACEBOOK"
+      ) {
         return yield* providerError(
           `Live insights are not supported for ${row.platform}`,
           false
@@ -126,96 +316,55 @@ export const LiveInsightsProviderLive = Layer.effect(
             providerError("Unable to decrypt the insights credential", false)
           )
         );
-      return { profileId: row.profileId, accessToken };
+      return {
+        targetType: row.targetType,
+        platform: row.platform,
+        profileId: row.profileId,
+        accessToken,
+      };
     });
 
     const fetchPeriod = Effect.fn("LiveInsights.fetchPeriod")(
       function* (
         request
-      ): Effect.fn.Return<typeof InsightPeriod.Type, AnalyticsProviderError> {
+      ): Effect.fn.Return<
+        | typeof InsightPeriod.Type
+        | { period: InsightPeriod; media: readonly InsightMedia[] },
+        AnalyticsProviderError
+      > {
         const connection = yield* credentials(
           request.workspaceId,
-          request.connectionId
+          request.connectionId,
+          request.revision
         );
-        const url = new URL(`${API_BASE}/${connection.profileId}/insights`);
-        url.searchParams.set("metric", PERIOD_METRICS);
-        url.searchParams.set("period", "day");
-        url.searchParams.set("since", request.since);
-        url.searchParams.set("until", request.until);
-        const response = yield* fetchJson(
-          MetricsResponse,
-          url,
-          connection.accessToken
-        );
-        const byDate = new Map<
-          string,
-          {
-            impressions: number;
-            reach: number;
-            engagements: number;
-            followersGained: number;
-            profileViews: number;
-          }
-        >();
-        for (const metric of response.data) {
-          for (const point of metric.values ?? []) {
-            if (!point.end_time) {
-              continue;
-            }
-            const parsed = DateTime.make(point.end_time);
-            if (parsed._tag === "None") {
-              continue;
-            }
-            const date = DateTime.formatIsoDateUtc(parsed.value);
-            const entry = byDate.get(date) ?? {
-              impressions: 0,
-              reach: 0,
-              engagements: 0,
-              followersGained: 0,
-              profileViews: 0,
-            };
-            if (metric.name === "views") {
-              entry.impressions += point.value;
-            }
-            if (metric.name === "reach") {
-              entry.reach += point.value;
-            }
-            if (metric.name === "total_interactions") {
-              entry.engagements += point.value;
-            }
-            if (metric.name === "follower_count") {
-              entry.followersGained += point.value;
-            }
-            if (metric.name === "profile_views") {
-              entry.profileViews += point.value;
-            }
-            byDate.set(date, entry);
-          }
+        if (connection.platform === "TWITTER") {
+          return yield* xPeriod(connection, request);
         }
-        const points = [...byDate.entries()]
-          .sort(([left], [right]) => left.localeCompare(right))
-          .map(([date, values]) => ({ date, ...values }));
-        return InsightPeriod.make({
-          since: request.since,
-          until: request.until,
-          totals: points.reduce(
-            (total, point) => ({
-              impressions: total.impressions + point.impressions,
-              reach: total.reach + point.reach,
-              engagements: total.engagements + point.engagements,
-              followersGained: total.followersGained + point.followersGained,
-              profileViews: total.profileViews + point.profileViews,
-            }),
-            {
-              impressions: 0,
-              reach: 0,
-              engagements: 0,
-              followersGained: 0,
-              profileViews: 0,
-            }
-          ),
-          points,
-        });
+        if (connection.platform === "TIKTOK") {
+          return yield* tiktokPeriod(connection, request);
+        }
+        if (connection.platform === "GOOGLE_BUSINESS") {
+          return {
+            period: yield* googleBusinessPeriod(connection, request),
+            media: [],
+          };
+        }
+        if (connection.platform === "YOUTUBE") {
+          return yield* youtubePeriod(connection, request);
+        }
+        if (connection.platform === "LINKEDIN") {
+          return yield* linkedinPeriod(connection, request);
+        }
+        if (connection.platform === "THREADS") {
+          return yield* threadsPeriod(connection, request);
+        }
+        if (connection.platform === "PINTEREST") {
+          return yield* pinterestPeriod(connection, request);
+        }
+        if (connection.platform === "FACEBOOK") {
+          return yield* facebookPeriod(connection, request);
+        }
+        return yield* instagramPeriod(connection, request);
       }
     );
 
@@ -228,62 +377,45 @@ export const LiveInsightsProviderLive = Layer.effect(
       > {
         const connection = yield* credentials(
           request.workspaceId,
-          request.connectionId
+          request.connectionId,
+          request.revision
         );
-        const url = new URL(`${API_BASE}/${connection.profileId}/media`);
-        url.searchParams.set(
-          "fields",
-          "id,caption,media_type,timestamp,permalink"
-        );
-        url.searchParams.set("limit", String(Math.min(25, request.limit)));
-        const media = yield* fetchJson(
-          MediaResponse,
-          url,
-          connection.accessToken
-        );
-        return yield* Effect.forEach(
-          media.data,
-          Effect.fn("LiveInsights.fetchMediaItem")(function* (item) {
-            const metricsUrl = new URL(`${API_BASE}/${item.id}/insights`);
-            metricsUrl.searchParams.set("metric", MEDIA_METRICS);
-            const metrics = yield* fetchJson(
-              MetricsResponse,
-              metricsUrl,
-              connection.accessToken
-            );
-            const totals = Object.fromEntries(
-              metrics.data.map((metric) => [
-                metric.name,
-                metric.total_value?.value ??
-                  (metric.values ?? []).reduce(
-                    (sum, value) => sum + value.value,
-                    0
-                  ),
-              ])
-            );
-            return InsightMedia.make({
-              id: item.id,
-              caption: item.caption ?? null,
-              mediaType: item.media_type,
-              permalink: item.permalink ?? null,
-              publishedAt: DateTime.formatIso(
-                DateTime.makeUnsafe(item.timestamp)
-              ),
-              impressions: totals.views ?? 0,
-              reach: totals.reach ?? 0,
-              engagements:
-                totals.total_interactions ??
-                (totals.likes ?? 0) +
-                  (totals.comments ?? 0) +
-                  (totals.saved ?? 0) +
-                  (totals.shares ?? 0),
-            });
-          }),
-          { concurrency: 5 }
-        );
+        if (connection.platform === "YOUTUBE") {
+          return yield* youtubeVideos(connection, request);
+        }
+        if (connection.platform === "LINKEDIN") {
+          return yield* linkedinPosts(connection, request.deliveries ?? []);
+        }
+
+        if (connection.platform === "PINTEREST") {
+          return yield* pinterestPins(connection, request);
+        }
+        if (connection.platform === "FACEBOOK") {
+          return yield* facebookPosts(connection);
+        }
+        if (
+          connection.platform === "TWITTER" ||
+          connection.platform === "TIKTOK"
+        ) {
+          return yield* providerError(
+            "Rankings require a period report",
+            false
+          );
+        }
+        if (connection.platform === "GOOGLE_BUSINESS") {
+          return [];
+        }
+        return yield* recentMetaMedia(connection, request.limit);
       }
     );
 
-    return LiveInsightsProvider.of({ fetchPeriod, fetchRecentMedia });
+    return LiveInsightsProvider.of({
+      get xAnalyticsEnabled() {
+        return process.env.X_ANALYTICS_ENABLED === "true";
+      },
+      refreshGrant,
+      fetchPeriod,
+      fetchRecentMedia,
+    });
   })
 );

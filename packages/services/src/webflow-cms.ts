@@ -1,8 +1,5 @@
 import type { WebflowOptions } from "@delulu/core/domain/article";
-import {
-  comparableText,
-  escapeHtml,
-} from "@delulu/core/domain/content-renderer";
+import { escapeHtml } from "@delulu/core/domain/content-renderer";
 import { Effect, Schema } from "effect";
 import {
   type ArticleDestination,
@@ -13,6 +10,7 @@ import {
   publicUrl,
   slugify,
 } from "./article-destination";
+import { matchesArticleHtml } from "./article-verification";
 import { type CmsHttp, CmsRequestError } from "./cms-http";
 
 const api = "https://api.webflow.com";
@@ -63,13 +61,18 @@ const CollectionDetail = Schema.Struct({
   slug: Schema.optional(Schema.String),
   fields: Schema.Array(Field),
 });
+const itemIdPattern = /^[0-9a-f]{24}$/;
 const Item = Schema.Struct({
-  id: Schema.String,
+  id: Schema.String.check(Schema.isPattern(itemIdPattern)),
+  isArchived: Schema.optional(Schema.Boolean),
   isDraft: Schema.optional(Schema.Boolean),
   lastPublished: Schema.optional(Schema.NullOr(Schema.String)),
   fieldData: Schema.Record(Schema.String, Schema.Unknown),
 });
-const itemIdPattern = /^[0-9a-f]{24}$/;
+const matchesState = (item: typeof Item.Type, live: boolean) =>
+  item.isArchived !== true &&
+  item.isDraft === !live &&
+  (!live || Boolean(item.lastPublished));
 const builtInFields = new Set(["name", "slug"]);
 
 const rejected = (message: string) =>
@@ -401,7 +404,7 @@ export const makeWebflowDestination = (
       remoteId: item.id,
       remoteUrl: itemUrl(input.connection, settings, item, live),
       remoteLiveId: null,
-      statusMatches: (item.isDraft ?? false) === !live,
+      statusMatches: matchesState(item, live),
     };
   }),
   verify: Effect.fnUntraced(function* (input: DestinationVerifyInput) {
@@ -418,14 +421,32 @@ export const makeWebflowDestination = (
         Effect.flatMap((value) => Schema.decodeUnknownEffect(Item)(value)),
         Effect.mapError(invalidResponse)
       );
-    const body = item.fieldData[settings.body];
+    const wanted = fieldData(input.content, options, settings);
+    const remote = item.fieldData;
+    const summary = settings.summary;
+    const image = settings.image ? remote[settings.image] : undefined;
+    const cover = input.content.featuredImage;
     return {
       matches:
         item.id === input.remoteId &&
-        item.fieldData.name === input.content.title &&
-        typeof body === "string" &&
-        comparableText(body) === comparableText(input.content.html) &&
-        (live ? Boolean(item.lastPublished) : (item.isDraft ?? false) === true),
+        remote.name === wanted.name &&
+        remote.slug === wanted.slug &&
+        matchesArticleHtml(input.content.html, remote[settings.body]) &&
+        (!(summary && input.content.summary) ||
+          (summary.type === "RichText"
+            ? matchesArticleHtml(
+                String(wanted[summary.slug]),
+                remote[summary.slug]
+              )
+            : remote[summary.slug] === wanted[summary.slug])) &&
+        (!(settings.image && cover) ||
+          (typeof image === "object" &&
+            image !== null &&
+            "url" in image &&
+            image.url === cover.url &&
+            (cover.altText === undefined ||
+              ("alt" in image && image.alt === cover.altText)))) &&
+        matchesState(item, live),
       remoteUrl: itemUrl(input.connection, settings, item, live),
       remoteLiveId: null,
     };

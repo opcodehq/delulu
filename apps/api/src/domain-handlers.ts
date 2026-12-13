@@ -480,7 +480,8 @@ export const ConnectionsHandlers = HttpApiBuilder.group(
           return yield* connections.list(
             access.workspaceId,
             paging.limit,
-            paging.offset
+            paging.offset,
+            query.authorizationId
           );
         })
       )
@@ -513,6 +514,52 @@ export const ConnectionsHandlers = HttpApiBuilder.group(
           });
         })
       )
+      .handle("blueskyPost", ({ params, query }) =>
+        Effect.gen(function* () {
+          const auth = yield* CurrentAuth;
+          const access = yield* workspaces.require({
+            workspaceId: params.workspaceId,
+            auth,
+            scope: "accounts:read",
+          });
+          return yield* connections.getBlueskyPost({
+            workspaceId: access.workspaceId,
+            connectionId: params.id,
+            link: query.link,
+          });
+        })
+      )
+      .handle("pinterestDestinations", ({ params, query }) =>
+        Effect.gen(function* () {
+          const auth = yield* CurrentAuth;
+          const access = yield* workspaces.require({
+            workspaceId: params.workspaceId,
+            auth,
+            scope: "accounts:read",
+          });
+          return yield* connections.getPinterestDestinations({
+            workspaceId: access.workspaceId,
+            connectionId: params.id,
+            boardId: query.boardId,
+            bookmark: query.bookmark,
+          });
+        })
+      )
+      .handle("youtubeCategories", ({ params, query }) =>
+        Effect.gen(function* () {
+          const auth = yield* CurrentAuth;
+          const access = yield* workspaces.require({
+            workspaceId: params.workspaceId,
+            auth,
+            scope: "accounts:read",
+          });
+          return yield* connections.getYouTubeCategories({
+            workspaceId: access.workspaceId,
+            connectionId: params.id,
+            regionCode: query.regionCode,
+          });
+        })
+      )
       .handle("tiktokCreatorInfo", ({ params }) =>
         Effect.gen(function* () {
           const auth = yield* CurrentAuth;
@@ -525,6 +572,20 @@ export const ConnectionsHandlers = HttpApiBuilder.group(
             workspaceId: access.workspaceId,
             connectionId: params.id,
           });
+        })
+      )
+      .handle("connectFarcaster", ({ params, payload }) =>
+        Effect.gen(function* () {
+          const auth = yield* CurrentAuth;
+          const access = yield* workspaces.require({
+            workspaceId: params.workspaceId,
+            auth,
+            scope: "accounts:write",
+          });
+          return yield* connections.connectFarcaster(
+            access.workspaceId,
+            payload
+          );
         })
       )
       .handle("mint", ({ params, payload }) =>
@@ -541,7 +602,8 @@ export const ConnectionsHandlers = HttpApiBuilder.group(
             auth,
             payload.includeInsights,
             payload.client,
-            payload.returnTarget
+            payload.returnTarget,
+            payload.includeAutomations
           );
         })
       )

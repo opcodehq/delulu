@@ -2,6 +2,8 @@
 
 import { lazy, Suspense } from "react";
 import ExtensionAuthSuccessPage from "@/app/extension-auth-success/page";
+import { FacebookPageSelect } from "@/app/facebook-page-select/facebook-page-select";
+import { GoogleBusinessLocationSelect } from "@/app/google-business-location-select/google-business-location-select";
 import { LinkedInAccountSelect } from "@/app/linkedin-account-select/linkedin-account-select";
 import "@/app/styles.css";
 import { DesignSystemProvider } from "@delulu/design-system";
@@ -30,6 +32,8 @@ import { PublicBrandPreview } from "@/testing/browser/brand-preview";
 import { ControlPreview } from "@/testing/browser/control-preview";
 import { DmPreview } from "@/testing/browser/dm-preview";
 import { installFixtures, pending, requests } from "@/testing/browser/fixtures";
+import { GoogleAdsPreview } from "@/testing/browser/google-ads-preview";
+import { MetaPreview } from "@/testing/browser/meta-preview";
 import { navigate, usePathname } from "@/testing/browser/navigation";
 import { TwitterEditorFixture } from "@/testing/browser/twitter-preview";
 
@@ -48,7 +52,7 @@ const EngagementChart = lazy(() =>
 const chartPoints = Array.from({ length: 30 }, (_, i) => ({
   date: new Date(Date.UTC(2026, 8, i + 1)).toISOString(),
   impressions: 80 + i * 12 + (i % 3) * 40,
-  reach: 40 + i * 8,
+  reach: i === 8 ? null : 40 + i * 8,
   profileViews: 10 + i * 2,
   engagements: 12 + i,
   followersGained: i % 5,
@@ -76,10 +80,18 @@ function App() {
         }}
         searchParams={location.search}
       >
-        {route.startsWith("/b/") ? (
+        {route === "/__google-ads" ? (
+          <GoogleAdsPreview />
+        ) : route === "/__meta" ? (
+          <MetaPreview />
+        ) : route.startsWith("/b/") ? (
           <PublicBrandPreview key={route} slug={route.slice(3)} />
         ) : route.startsWith("/share/") ? (
           <SharedPostPage token={route.slice("/share/".length)} />
+        ) : route === "/google-business-location-select" ? (
+          <GoogleBusinessLocationSelect />
+        ) : route === "/facebook-page-select" ? (
+          <FacebookPageSelect />
         ) : route === "/linkedin-account-select" ? (
           <LinkedInAccountSelect />
         ) : route === "/extension-auth-success" ? (
@@ -119,6 +131,8 @@ function App() {
               <AgencyClient />
             ) : route === "/articles" ||
               route === "/articles/wordpress-callback" ||
+              route === "/articles/shopify-callback" ||
+              route === "/articles/wix-callback" ||
               route === "/articles/webflow-callback" ? (
               <ArticlesClient />
             ) : route === "/channel-messages" ? (

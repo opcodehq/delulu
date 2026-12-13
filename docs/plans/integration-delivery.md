@@ -1,0 +1,362 @@
+# Integration delivery queue
+
+Planning snapshot for 2026-12-12 at main `77e67a55`. This is a work plan. A registered publisher, passing fixture or open PR alone cannot establish production availability.
+
+The release test is that a developer can onboard a client, connect a destination, upload media, schedule an approved revision, recover its receipt, retrieve metrics and manage an explicitly authorized campaign. The same project can offer that journey under its own brand. Preserve existing individual workspaces.
+
+## 0. Finish the open work
+
+Capture current branch heads, review threads and required checks again before acting. Preserve the original integration workspace if located. Capture its tracked changes and untracked source privately, exclude credentials and data, and verify a clean restore against its base `030bc193`. Compare recovered files with main and every open branch. The handoff alone cannot reconstruct the code. If recovery fails, record missing deliverables, continue independent PRs and rebuild only verified gaps.
+
+| PR at planning time | Required outcome |
+| --- | --- |
+| [270](https://github.com/opcodehq/delulu/pull/270) · conflicting browser fixtures | Compare the date, sharing and origin checks against main. Port any missing assertion. Close as superseded with evidence if already covered. |
+| [290](https://github.com/opcodehq/delulu/pull/290) · migration guard | Test duplicate IDs and wrong applied names before schema work, concurrent runners, normal upgrades and older binaries. Rejecting a mismatch still leaves the histories to reconcile. |
+| [281](https://github.com/opcodehq/delulu/pull/281) · thread recovery | Preserve accepted segments across rejection, restart and retry. Assert each accepted segment is sent once. |
+| [283](https://github.com/opcodehq/delulu/pull/283) · Threads | Verify image and video ordering, invalid combinations, partial processing and final receipt after rebasing on recovery fixes. |
+| [289](https://github.com/opcodehq/delulu/pull/289) · JS/TS SDK | Recheck the changed head against six open threads. Test credential cancellation, open/empty object typing, group publication, nested immutability, empty decoder output and stalled streams. Install the packed artifact outside the monorepo. Keep registry publication separate. |
+| [280](https://github.com/opcodehq/delulu/pull/280) · Google Business Profile | Reconcile any recovered location selection and STANDARD receipts with PR event, offer and UI work. Test reconnect, location changes, dates and interrupted publication. |
+| [284](https://github.com/opcodehq/delulu/pull/284) · Telegram | Resolve migration history first. Check bot permissions, channel identity, albums and partial delivery. |
+| [285](https://github.com/opcodehq/delulu/pull/285) · branded notices | Stacked on 284. Rebase after it lands. Reproduce the reported supportEmail payload mismatch in both browser projects, verify omitted vs cleared values, sender isolation and invitation links. Keep this limited to transactional mail. |
+
+**Database decision.** Main ends at 0044. PRs 284 and 285 use 0045 and 0046 for channels and support email. Drafts 314 and 315 propose 0047 and 0048 for provider constraints. All four numbers are provisional pending reconciliation. The handoff reports advertising and OAuth using the same IDs in an applied series through 0058. Inspect retained local, staging and production journal IDs, names and corresponding schema evidence with authorized read access. If only one history has been applied, preserve it and append unapplied work. If both exist, design and test a forward upgrade for each starting state before combining them. Never infer the history from the greatest ID. Test fresh, 0044, both divergent histories and reruns on disposable copies. Hold affected merges while evidence is missing.
+
+Use the [read-only evidence query](migration-evidence.sql) in a fresh, authorized session with the migration runner’s search path. Keep each environment’s journal, column inventory and constraint results together privately. Compare the full ordered list with the original SQL files and check that the corresponding schema changes exist. A missing journal, limited visibility or an unrecognized name needs investigation. Never create a journal to fill a gap. The query distinguished disposable 0044 and channel 0048 databases, including the Slack constraint and brand support address. Neither copy establishes the history of a deployed database.
+
+**Two additional fixes before expanding coverage**
+
+- In [publish-target](../../packages/worker/publish-target.ts), let the publisher interpret its saved state for a crash or a reported failure. Keep leases and receipts in the worker. Test TikTok polling after restart without a second create, terminal failure, inbox handoff, malformed state, unknown outcomes and YouTube resume. Require reconciliation when safety is uncertain.
+- In the [MCP server](../../apps/mcp/src/index.ts), remove the single replaceable SSE transport. Keep stdio working. For shared hosting, bind each transport to an authenticated session and project, enforce scopes per call and clean up on disconnect. Test two concurrent clients, invalid session IDs, revoked access, reconnect and cancellation. Compare any recovered hosted implementation first.
+
+Exit when each PR is merged or superseded with evidence, both reliability fixes have regression coverage, and affected migrations have verified upgrade paths. Keep blocked work visible and continue independent checks.
+
+## 1. Publishing
+
+Use the [format and operation matrix](launch-provider-acceptance.md) as requirements. Its original implementation notes predate the four CMS publishers. Recheck actual source before estimating work.
+
+| Order | Destinations | Prove first |
+| --- | --- | --- |
+| 1A | Instagram, Facebook Pages, Threads, TikTok, YouTube | Media combinations, visibility and disclosure settings, processing, resumable uploads and final identity. Distinguish creator handoff from public delivery. |
+| 1B | X, LinkedIn, Pinterest, Bluesky, Google Business Profile | Threads, member vs organization, board selection, identity/session renewal and location-specific operations. |
+| 1C | Telegram, Discord, Slack | Outbound channel publishing, membership changes, mentions, attachments, permissions and durable message IDs. |
+| 1D | WordPress, Shopify, Wix, Webflow | Verify existing connectors, target blog/site/collection, structured content, staged vs live state, update and removal. |
+| 1E | Farcaster and Snapchat | Preserve and verify the existing Farcaster publisher. Add Snapchat Public Profile publishing where eligible. Track both separately from the original 17. |
+
+For every row, prove connect, reconnect, select, validate, upload, save, reload, approve, schedule, cancel, execute and reconcile. Test partial success and revoked access. Track remote edit, delete, unpublish and native scheduling separately. Never create a replacement silently. Record an explicit restriction for every unavailable operation.
+
+## 2. Analytics
+
+Start with Instagram and the same published receipt used in 1A. Recover or implement YouTube, Threads, Pinterest, Facebook, LinkedIn, X, TikTok and Google Business next. Assess every remaining destination for available account, post and channel metrics. Keep operational delivery counts separate from provider metrics.
+
+Expose metric definitions, units, time zones, periods, freshness, pagination, backfill limits and missing-data reasons in API and dashboard. Test real zero vs unavailable, duplicate pages, rate limits, token expiry and late corrections. Compare an authorized sample with provider reporting before claiming live accuracy. Add exports and scoped completion events.
+
+## 3. Advertising and measurement
+
+1. Begin with Google Ads and Meta. Separate advertising grants from social publishing. Verify direct and manager account selection. Recover Google consent work. For Meta finish paginated discovery, atomic selection/grant/receipt persistence, safe completed status, expiry, cancellation and proof-bound browser recovery before exposing public operations.
+2. Deliver read-only account, campaign, ad group or ad set, creative, ad and spend reports. Preserve currency, attribution windows and provider-specific fields. Verify account boundaries, revoked grants and reporting totals.
+3. Add preview, targeting validation, paused campaign creation, budget caps, explicit spend authorization, activation, pause, audit and reconciliation. Bind approval to the exact account, revision, currency and limit. Test changed budgets, duplicate submissions and lost acknowledgements without live spend.
+4. Add eligible boosts, consent-aware conversion events, deduplication, delivery diagnostics and attribution. Then address audiences, leads, experiments and bounded rules from the [broader inventory](platform-capability-roadmap.md#ads-conversions-and-measurement).
+5. Repeat read-first acceptance for TikTok, LinkedIn, Pinterest, X and Snapchat, then Microsoft, Reddit, Amazon, Apple Ads, The Trade Desk and OpenAI Ads. Verify each program's third-party access before committing delivery dates. Track partner-only or unavailable operations explicitly.
+
+## 4. Hosted white-labeling
+
+Follow the [white-label requirements](white-label-delivery.md). Finish custom domain ownership, TLS, sign-in and callback routing, branded onboarding, invitations, review links, errors, billing returns, revocation and fallback. Support platform-managed and eligible agency-owned applications with pinned revisions. Display actual provider consent identity. Test two agencies and an individual across domains, cache, files, redirects, roles, quotas and billing. Domain removal must invalidate prior routing safely.
+
+## 5. Developer platform release
+
+Build the public contract alongside each feature. Use the existing typed contract, services and storage. Classify public, project-authorized and internal operations explicitly. Generate OpenAPI, JS/TS and Python SDKs and eligible MCP tools. Test CLI workflows against the same behavior. Reject unclassified operations and accidental internal exposure in CI.
+
+Complete scoped keys, delegated OAuth, rotation, revocation, quotas, request IDs, structured errors, idempotent writes, pagination and versioning. Deliver signed webhooks with retry, replay, deduplication and delivery logs. Provide test projects, runnable examples, changelog and migration guidance. Verify a clean external app can complete the release journey with packed clients and hosted MCP without private imports or privileged dashboard credentials.
+
+## Access work starts during phase 0
+
+Use the [provider access register](provider-access.md). Prepare evidence while engineering proceeds. Hold only the affected operation when an external decision is pending. Keep approval, implementation and live verification separate.
+
+## Evidence and deferred scope
+
+Follow [local verification](../TESTING.md). Add failing regressions before fixes, then run affected tests, typechecks, boundary checks, lint, disposable PostgreSQL and desktop/mobile browser tests where applicable. Record commit, environment, evidence and outstanding failures per capability. Run a production build with valid configuration. Real OAuth, staging, publishing, application submissions, registry releases and ad spend require separate authorization.
+
+After the core release, schedule commerce, CRM, creator tools, voice, messaging and broader automations. Leave customer email, calendars, cloud files, and especially a unified comment, reply or DM inbox for the final backlog. Existing scheduling, transactional invitations and publishing status events remain in scope.
+
+## Verification record · 2026-12-12
+
+The work below is on review branches. None of these results confirms live provider access. Production deployment runs on pushes to main under [the infrastructure workflow](../../.github/workflows/deploy-infra.yml). Hold those pushes for deployment authorization.
+
+| Change | Evidence | Remaining work |
+| --- | --- | --- |
+| 270, 281, 283 | 270 closed as superseded. 283 at `f7cad382` incorporates the original 281. Include the subsequent X media changes before release. Segment retries and mixed carousel ordering exercised locally. | Confirm the final merge base and live account eligibility. |
+| 289, 290 | SDK at `a7df33c1` passed external package installation. Migration guard at `6bde3989` passed 15 integration and 15 unit tests. It rejects missing known steps below the journal head. | Regenerate the SDK after the integration contracts land. Guard tests do not resolve the divergent 0045 histories. |
+| 284, 285 | Telegram and support-email changes tested together on disposable PostgreSQL. Browser coverage includes explicit clearing of a saved address at `ade5e830`. | Obtain journal and schema evidence before merging. The original workspace snapshot remains unavailable. |
+| 291, 293, 280 | Local SSE isolation and tool cancellation at `1916c464`, TikTok worker recovery at `c5cfcce7`, Google Business processing and receipt recovery at `0ca0d8f8`. After integrating 305 and the Pinterest changes from 293, 280 passed 218 provider, 32 worker and eight composer checks at `0e15bce2`. | Check live grants and recovery using authorized accounts. |
+| 294, 295, 296, 297 | Time zone assertions at `df869cb4`, Instagram mixed media at `7e056e97`, Story delivery at `c1414655`, Facebook audience and receipt safety at `38cdb9ef`. | Preserve both service validators and their tests during integration. Confirm live account eligibility. Facebook Page Stories remain open. |
+| 298, 299 | Repeatable checkout fixture at `cadeae16`. Signed Instagram automation opt-in at `4ebb108f` with dashboard, CLI, MCP and SDK coverage. | Existing automation users must request `includeAutomations` on reconnect. Verify granted scopes with a test account. |
+| 300, 301 | Hosted MCP and workspace visibility at `97619c6b` passed two hosted handler tests, six local MCP tests, a production Next build and compiled stdio discovery of 16 tools. OAuth family revocation at `be2af065` passed API and service checks. | Older access tokens without a family ID require one refresh. Verify hosted transport and revocation together on an authorized deployment. |
+| 302 | Reel recovery at `848f0f26` includes 293 and 297. 141 connection tests and 26 worker database tests passed. A lost acknowledgement resumes by polling the original video. | A crash after saving the video ID but before sending finish may require reconciliation. Confirm status semantics on a reviewer Page. |
+| 303, 304 | YouTube upload recovery at `b935dbfb` and authored metadata at `1727a733`. Six composer browser tests passed. Saved video IDs bypass repeat upload. | No forced Shorts tag, category or language. Unsupported age restriction blocks delivery. Confirm final visibility and eligibility after processing. |
+| 305 | Publishing consent at `484fb6f5` passed 122 provider tests. | On reconnect, require offline credentials. Keep the shared Google OAuth helpers from 280 and check the refresh grant before storing credentials. |
+| 306 | Page links at `70431fcb` passed eight composer browser checks, seven shared URL codec checks and provider and service tests. | Supports a message with a destination URL. Media and links cannot share a Page target. Verify the rendered preview on an authorized Page. |
+| 307, 308 | Pinterest token exchange and configuration checks at `aac1a465`. Video Pins at `a5ded184` stream the signed upload and resume by media ID. The worker uses a connection lock when refreshing. | Reconnect accounts missing account or Pin read access. Verify upload, processing, cover and final link on a reviewer board. A lost create needs reconciliation. |
+| 309 | Bluesky publishing at `65849093` retains the thread root and parent, saves confirmed records, resolves mentions and preserves attachment alt text. | 310 merged into 309. Reply disabling is rejected. See the later Bluesky updates for quotes, languages and link cards. |
+| 310 | Bluesky OAuth at `b51eb6fa` serves client metadata, verifies encrypted pending state and uses the resolved personal data server for proof-bound requests. Token rotation uses the existing connection lock. | Bluesky-hosted accounts only. Reconnect legacy accounts. Confirm production metadata, proof challenges, provider revocation and media delivery. |
+| 311 | Transfer isolation at `2d07339a` keeps pending credentials encrypted and separate until ownership changes. A source row change invalidates the grant. | Pending OAuth confirmations from an earlier deployment need fresh authorization. Test region changes and temporary storage outages. |
+| 312 | X media at `e522d918` validates thread attachments and checks the description receipt against the uploaded media ID before posting. | Check live rendering, account entitlements, polls and reply targets. |
+| 313 | LinkedIn at `8745339d` applies member visibility and per-image descriptions, blocks restricted Page sends and treats missing receipts as unknown. | Check live member and Page permissions. Verify document titles, polls and video thumbnails separately. |
+| 314 | Discord at `2e1e8dc0` adds incoming webhook credentials, channel verification, scheduled text and multipart file sends, mention suppression and edits. | Draft. Hold proposed 0047. Check webhook moves, revoked access and real delivery. Bot installation, forum posts, polls and announcement crossposting remain open. |
+| 315 | Slack at `181b666f` adds existing bot installations, membership verification, formatted posts, thread replies, edits and private file upload followed by a single share. | Draft. Hold proposed 0048. Hosted OAuth and reviewer-channel checks remain open. File receipts cannot be used as thread parents. |
+| 316 | WordPress at `f2584630` adds author and featured media IDs, terms and slug selection. A receipt mismatch stays unresolved. 18 database and 14 desktop and mobile article tests passed. | Supply an existing media ID. Test site roles, media and taxonomy permissions on a reviewer site. |
+| 317 | CMS verification at `17b4fe73` validates Shopify blog identity, current Webflow visibility and Wix draft and live IDs. 70 adapter and 18 database tests passed. | Test against reviewer sites. Remote removal is still separate. |
+| 318 | Farcaster at `f36ba02e` replaces the inactive connect screen with an approved Neynar signer flow. 113 provider tests, ten database lifecycle tests, 207 app tests and four browser checks passed. | Existing credentials require reconnection. Hosted enrollment, automatic revocation, cross-workspace transfer and live testing remain open. |
+| 319 | Publishing choices at `4136a7f7` expose Bluesky and Pinterest in onboarding and Connected Accounts. 18 onboarding tests and two browser checks passed. | Requires 307 and 310 plus valid deployment settings. Confirm reviewer consent flows. |
+| 320 | Snapchat Spotlight at `9b7e4a99` adds profile consent, identity recheck, bounded encrypted upload, locale selection and checkpointed submission. The multipart test verifies recovered bytes. | Draft. Snap allowlisting and live verification pending. MP4 only, 280 MiB limit. Stories need separate receipt handling. |
+| 321 | Insights at `6852ff4e` checks credentials on cached reads, splits Instagram requests into 30-day windows and matches recent media to current published targets. 114 API tests, nine database tests and two desktop and mobile chart checks passed locally. | Refresh credentials before capturing the cache revision when adding rotating adapters. Provider metric coverage and accuracy remain separate. |
+
+Local verification used Node 24, pnpm 10.8, PostgreSQL 18 and Chromium. Through 301 the combined run passed 196 browser tests with eight skips, 204 connection tests, 196 service integration tests, 30 worker tests, 65 API tests, 47 CLI tests, seven MCP tests and 32 SDK tests. After the 297 and 300 follow-ups, the combined MCP build, client, MCP, hosted handler and service suites passed again. The OpenNext landing build passed locally through 296 with self-host test configuration and analytics disabled. Recheck landing builds on 280, 285 and 295 after branch updates. Use Cloudflare logs to diagnose any remaining failures.
+
+The local verification branch contains temporary merges and generated SDK updates. Keep it out of the release history. Preserve both feature flags when integrating Google Business and Telegram. Regenerate and check the SDK against Google Business, Telegram and branded notices together. The combined packed SDK exposed 91 operations in local checks.
+
+After integrating 302–305 locally, 240 provider and 32 SDK tests passed. Through 304, 197 service integration tests, 32 worker tests and eight composer checks passed. The externally installed SDK covered 91 operations after regeneration. Preserve all four recovery checks (TikTok, YouTube, Facebook and Google Business) and the delivery validators when reconciling branches. Regenerate the public schema after adding the YouTube disclosure.
+
+## Integration order after release clearance
+
+Recheck all heads and bases before merging. Each arrow means that the change on the left must be present when verifying the one on the right. Retarget stacked PRs after their base lands. Some dependencies are included as branch merges. Check ancestry before applying changes a second time.
+
+- Start with 290 and 294. The checkout fixture from 298 is now in 291 via 301. Keep 284 → 285 → 314 → 315 on hold until both database histories are accounted for.
+- Verify 280 and 283 together before releasing either. The former includes Google authorization and the Pinterest grants needed by the latter. The latter carries recovery from 293, including the original thread work and the X media update. Keep the Google offline credential and channel identity checks, Pinterest video support and photo-only Google Business limits.
+- Integrate 297 with its Reel recovery and Page links. Preserve account selection in the Page and Google Business settings dialogs and all recovery tests, including malformed state and expired leases.
+- When integrating 299 and 310 preserve Instagram automation consent, issuer and token cipher fields. Combine 311 with the existing API test workspace imports.
+- Apply 316 → 317 and 311 → 318. Preserve both the Instagram and Farcaster browser handlers and both Google Business and Farcaster exports. Apply 319 after 307 and 310. Extend the shared OAuth choices with the separate Farcaster form and the gated Google Business option in Connected Accounts.
+- Apply 320 after 311 and combine the Snapchat admin flag with the existing Google Business and channel flags. Preserve the Facebook and Pinterest fixture paths. Confirm ten OAuth choices matching the browser test filter for an admin after 319, plus Farcaster and Google Business. Regenerate the SDK target settings. Apply 321 before expanding analytics.
+- Keep 300 and 301 with 291 for delegated access coverage. Verify workspace isolation after revocation and rotation.
+- Apply 289 → 299 and regenerate the SDK against every accepted contract change, including 304 and 306. Test from an external install. Keep registry publication separate.
+
+Local verification through 306 passed 244 connection tests, 197 service integration tests, ten composer checks and external installation of the regenerated 91-operation SDK. This verification used manual conflict resolutions on a disposable branch. Repeat it on the actual release candidate.
+
+Through 309, local checks passed 286 provider tests, 34 PostgreSQL worker tests, ten composer rule tests, Worker import boundaries and app, connections and worker typechecks. Desktop and mobile coverage passed 12 composer and Pinterest checks together through 308 before the final refresh fix. The Bluesky branch passed six composer smoke checks separately. These browser tests cover editing and saved destinations. They do not exercise real consent or upload.
+
+Through 311 the combined checkout passed 66 API and 197 service integration tests plus API, services and connections typechecks. With 312 it passed 293 connection tests, the connection typecheck and Worker import checks. The Worker bundle dry run passed on 310. No live credentials were used.
+
+Through 313 the combined checkout passed 295 provider tests. Channel checks through 315 passed 13 adapter tests, 13 PostgreSQL channel tests and 12 desktop and mobile browser tests. A fresh database reached 0047 and upgraded to 0048. A separate combined checkout upgraded from 0046 through both constraint changes. These checks cover only the channel history. After 315 the combined suite passed 66 API tests and 199 service integration tests. The regenerated SDK passed 32 tests and an external install with 93 operations. Regenerate after accepting both channel contracts.
+
+Through 318 the combined checkout passed 299 provider tests, 201 service integration tests, 66 API tests and an external install of the regenerated 94-operation SDK. The combined app typecheck and four desktop and mobile account checks passed through 319. After the Pinterest configuration and Farcaster test updates, 305 provider tests and 218 app tests passed together.
+
+Through 320 the combined checkout passed 312 provider tests, 219 app tests, 202 service integration tests, eight account and editor browser checks and external installation of the regenerated 94-operation SDK. Through 321 it passed 203 service and 66 API integration tests. These runs used local PostgreSQL and provider fixtures. No live approval, delivery or reporting was verified.
+
+### Feature branch merges · 2026-12-12
+
+Sixteen child PRs merged into their parent branches. The parent branches still require release review. In the earlier integration order, treat each merged child as part of its parent.
+
+| Parent | Merged changes |
+| --- | --- |
+| 281 | 312 X media |
+| 283 | 295 Instagram mixed carousels, including 296 Stories |
+| 289 | 299 explicit Instagram automation consent |
+| 291 | 300 hosted MCP session binding |
+| 293 | 303 YouTube recovery, 304 metadata, 308 Pinterest video, 309 Bluesky recovery, 310 Bluesky OAuth and 319 account choices |
+| 297 | 302 Facebook Reel recovery, including 306 Page links |
+| 305 | 307 Pinterest authorization |
+| 311 | 318 Farcaster |
+| 316 | 317 CMS receipt validation |
+
+Queued CI checks on several branches failed before test execution when GitHub could no longer restore the install saved by setup. Commit `8b54d1e0` restores the same commit-specific cache and runs a frozen install on a miss. Keep every validation job enabled. Confirm the complete check suite on the accepted heads.
+
+Instagram reporting uses completed UTC days. The existing impressions field carries views. Missing metrics and percentage changes without a nonzero baseline are nullable. A 90-day request omits the previous comparison outside the reporting horizon. Weekly reach is the average of daily values. Multi-window unique reach stays unavailable. Recent posts use lifetime interactions, independently of the date selector. Local receipt links require one unambiguous published target on the same connection and workspace. Resolve links again on cached reads. Regenerate the SDK before release. The combined package passed 32 tests and external installation with 94 operations. Provider comparison, exports and completion events remain open.
+
+The upload transition at `76084a9b` retains a single preview when the server assigns the media ID. Both browser projects reproduced two controls before the fix and one afterward. When 284 joins 311, preserve the region-scoped assertion and the upload transition check together. The combined checkout passed 314 provider, 34 worker, 16 browser, 203 service, 66 API and 15 database integration or fixture tests, plus nine local MCP and two hosted MCP tests. The MCP cancellation tests use the same request ID on simultaneous clients. Closing one stream or cancelling its tool stops only its downstream call.
+
+### Follow-up verification · 2026-12-12
+
+| Review branch | Evidence |
+| --- | --- |
+| 280 | The complete 305 head `19ae2fe7` is an ancestor of `0e15bce2`. Closed 305 as superseded. The shared Google helper checks every requested scope and the YouTube callback still requires offline access. |
+| 283 | Includes the full 293 head `c7654c8b` and the merge of 281 at `19fe6cfd`. Closed 293 as superseded. The exact merge passed 210 provider and 30 PostgreSQL worker tests, both typechecks and the Worker import check. |
+| 301 | Includes 298 at `3e6581d9`. The checkout fixture collision reproduced before integration. All 62 API checks passed twice against the same disposable database afterward. Access and introspection reject both generations of credentials after refresh reuse. |
+| 291 with 301 | The merge at `41cadfea` matched the tested tree `5c2542fc` and passed 63 API, eight OAuth, eight local MCP and two hosted MCP tests, the MCP build and four typechecks. |
+
+Instagram checkpoints retain ordered container IDs, processing progress and the confirmed receipt. A lost acknowledgement at publication requires reconciliation. The first worker fixture missed two read mocks because the packages resolved different Axios copies. Instagram rejected the synthetic credentials. The worker integration suite now shares Axios and fails on unmocked HTTP. No live post was attempted.
+
+The composer, scheduling service and worker now enforce the same thread capability. Drafts can retain extra segments. Only X, Threads and Bluesky accept them for delivery. The combined verification checkout passed 323 provider, 38 worker, 203 service, 66 HTTP API and 223 app tests plus 18 desktop and mobile checks. These counts overlap with the focused runs above.
+
+The Google Business branch at `ae869534` integrates 283 with 280. It preserves the Google Business flag, the shared publishing choices, the provider-specific recovery handlers and validation for each selected destination. Verification passed 287 provider, 36 worker, 183 service, 63 API, 215 app and 16 browser checks. The repeated checkout test required the isolated identifiers from 298 here too.
+
+The Facebook branch at `e3bfe2a2` integrates 297 with that Google Business head. Both Threads and Instagram reproduced missing controls when a carousel began with a video. The editor now shows every attachment, preserves thread controls and offers another upload alongside the thumbnail picker for a single Reel. Verification passed 306 provider, 38 worker, 184 service, 63 API, 219 app and 18 browser checks. The combined verification checkout also retained the stable upload preview from 311.
+
+### SDK integration verification · 2026-12-13
+
+PR 283 includes 280, 297 and 289 at `e6fb26e4`. The full 311 history is in 289. The CLI matches the signed Instagram authorization receipt across account listings. A pending transfer retains the optional automation grant and waits for the ownership change before requesting a webhook subscription.
+
+| Review | Checked result |
+| --- | --- |
+| 291 at `7ce6f05c` | MCP checks account write access for each connection while keeping the optional Instagram grant off by default. Nine local MCP, two hosted MCP, eight OAuth and 65 API tests passed. |
+| 316 at `572a6125` | A consumer compile reproduced the missing WordPress author and featured media options. Regenerating the SDK fixed it. All 14 article browser checks passed. |
+| 321 at `c4d34b36` | The SDK now accepts unavailable reach and percentage changes, missing metric reasons and post receipts. Both analytics browser checks passed. |
+| 320 at `206ac374` | The draft preserves all publishing choices and keeps Snapchat admin-only. All 18 browser checks passed. Allowlisting and reviewer access remain open. |
+| 285 at `f9133448` | A shared checkout ID reproduced a conflict on repeated runs. Both runs passed all seven affected API checks after isolating provider IDs. The migration hold remains. |
+
+The local tree `b06047ab` combines 291, 316 and 321 with 283 through the SDK merge. It passed 190 service, 65 API, 222 app, nine MCP and 32 SDK tests. The externally installed package verified 78 operations. The desktop and mobile suite passed 44 checks and skipped two desktop-only scenarios on mobile. App, service, API and SDK typechecks passed. This tree excludes the channel migrations and Snapchat.
+
+### Publishing and reporting verification · 2026-12-13
+
+PR 283 at `a6eef639` incorporates 291, 316, 321, 313 and 294. Scheduling tests cover UTC and Asia/Kolkata. YouTube reporting requests optional consent and exposes completed Pacific days, incomplete periods and the video ranking window through the API, dashboard, SDK, CLI and MCP. Instagram reuses lifetime post metrics across reporting windows. Existing YouTube connections need to reconnect to grant reporting access.
+
+Local checks used disposable PostgreSQL through migration 0044 and synthetic provider responses. The run passed 320 connection, 186 service unit, 192 service integration, 129 API unit, 66 API integration, 224 app, 10 MCP, 49 CLI and 32 SDK tests. The packed SDK passed external JavaScript and TypeScript checks for 78 operations. Analytics, scheduling and navigation passed 42 desktop and mobile cases with two skipped. Typechecks and the Workers import boundary passed.
+
+Keep the migration guard separately releasable. The four stacked migration branches still need retained journal evidence. Snapchat remains a draft pending allowlist evidence. Provider grants, production releases and reporting parity against live accounts remain unverified.
+
+### Location and video reporting · 2026-12-13
+
+PR 283 now includes the migration guard from 290. The independent guard branch remains at `6bde3989`. The integration branch still ends at migration 0044. The channel migrations remain on hold pending journal evidence. The 320 rehearsal against `e3a85a29` passed 334 provider tests, 46 insights unit tests, seven API database tests and 42 browser checks, with two mobile skips.
+
+LinkedIn at `433e2dfe` verifies the member or organization and looks up the five most recent unambiguous workspace deliveries. X at `e3a85a29` samples up to 100 timeline posts per period. Google Business Profile at `73ff0458` reports daily location performance. Google retired local post insights. TikTok groups lifetime counters by public video publication date and leaves incomplete days unreported when it reaches the five-page limit. X reads, TikTok video list consent and LinkedIn member analytics consent default to disabled. See the [access register](provider-access.md) before enabling them.
+
+Combined fixture verification passed 329 provider tests, 186 service unit and 194 service database tests, 178 API unit and 74 API database tests, 224 app, 10 MCP, 49 CLI and 32 SDK tests. The external SDK installation checked 78 operations. Browser coverage passed 58 cases with two desktop-only skips on mobile. Typechecks, changed-file lint, the documentation build and the Workers import check passed. These checks use synthetic provider data. Live access, comparison against provider reports and production release remain outstanding.
+
+## Meta advertising consent · private verification
+
+The [service](../../packages/services/src/meta-advertising-oauth.ts) defaults to reporting access. Requesting campaign management explicitly adds `ads_management` to `ads_read`. Each attempt binds the access mode, workspace, session user, browser proof and app revision. A lost exchange response requires a fresh attempt after uncertainty. Once the encrypted response is stored, resume verifies it without repeating the exchange. Loss of browser proof requires new consent. Never recover from the principal alone.
+
+The [candidate SQL](../../packages/db/proposals/meta-advertising.sql) runs only in a disposable test schema. Before promotion, recover both migration journals and any earlier advertising tables, reconcile identifiers and data, and test upgrades from both histories. Keep the private modules outside the service entry point until that work is complete.
+
+- Run `pnpm --filter @delulu/services test:integration meta-advertising-oauth.test.ts` with a disposable database and `pnpm --filter @delulu/services test meta-advertising.test.ts` for the local HTTP exchange. Both use synthetic credentials.
+- The [isolated HTTP group](../../packages/contracts/src/meta-advertising.ts) accepts POST requests to start, check status, resume, discover accounts, complete, cancel, list saved accounts and disconnect a saved account, plus a browser-only callback. The [handler tests](../../apps/api/test/meta-advertising.test.ts) use the real authentication middleware and PostgreSQL with simulated Clerk and Meta responses. Run `pnpm --filter @delulu/http-api test:integration meta-advertising.test.ts`.
+- The [dashboard form](../../apps/app/features/advertising/meta-connect.tsx) runs only in the browser fixture. Run `pnpm --filter app test:browser meta-advertising.browser.ts` for desktop and mobile coverage of response loss, duplicate state, consent denial, missing proof and session changes. The browser scopes storage by workspace, user and session. The server verifies user, workspace and proof. A retry after an interrupted submission must reuse the same completion ID and account set.
+- Owners and admins can review saved accounts in pages of 25, including expired authorizations and retired app revisions. These reflect the last recorded provider state. A disconnect must match both the account and its grant. It removes local access and deletes the encrypted credential when its last account is removed. It leaves Meta permissions and running campaigns untouched. A consent receipt records the original selection and cannot restore a disconnected account.
+- After schema promotion, connect the authenticated dashboard and API routes, register the exact browser return URI, and check that callback parameters are excluded from ingress logs, analytics and referrers before enabling live consent. Keep the callback outside generated public clients. Classify each operation against its session requirement before updating SDK and MCP surfaces.
+- Provision app revisions through an operator-only path. After schema promotion enable `META_ADS_CLEANUP=true` for `retireMetaCredentials` to clear up to 100 abandoned attempts, 100 expired grant tokens and 100 expired unsubmitted campaign previews per run. Rotating an app revision clears its grant tokens immediately. Keep account history visible and require an active revision, an unexpired grant and a bound token before fetching reports. Confirm the app registration and granted scopes with an authorized test account. These controls remain private. Production campaign writes and spend remain disabled.
+
+### Meta campaign preview · private verification
+
+Only active management connections expose [Preview campaign](../../apps/app/features/advertising/meta-campaign-form.tsx). Enter a name, objective and lifetime budget in account currency minor units. Choose None alone or select applicable special categories and list two-letter country codes. Editing the form clears the result.
+
+The [preview service](../../packages/services/src/meta-advertising-campaign.ts) verifies the subject, permissions, active account, ADVERTISE task, currency and time zone, then checks the grant again after validation. The server fixes the status to paused and requests [validation only](https://developers.facebook.com/docs/marketing-api/reference/ad-account/campaigns/). Only an explicit success response without extra fields is accepted. Verify the actual provider response with a separately authorized account before promotion.
+### Meta paused campaign creation · private verification
+
+After validation, the same owner or admin has 15 minutes to choose **Create paused campaign**. The service checks the current grant and account permissions and claims the exact saved revision in PostgreSQL before calling Meta. A changed budget, currency, objective, name, category or country requires another preview. A second request for a claimed revision returns the recorded state. The private handler is excluded from the deployed API. Ad sets, activation and spend remain disabled.
+
+[Campaign history](../../apps/app/features/advertising/meta-campaign-history.tsx) lists submissions for the selected account and grant, newest first in pages of 25. A confirmed result describes the last [campaign readback](https://developers.facebook.com/docs/marketing-api/reference/ad-campaign-group/). It checks identity, account, name, objective, budget, buying and bid settings, special categories and countries, and both paused statuses. A missing response, a mismatch or a claim outstanding for 60 seconds leaves creation uncertain. **Check creation status** only reads the ID returned by Meta. If no ID was recorded, inspect Ads Manager before any new submission. Reconnecting replaces the grant and limits visible history to the new connection. A database constraint still blocks an identical unresolved submission for the same workspace and ad account across reconnects.
+
+Run `pnpm --filter @delulu/http-api test:integration meta-advertising.test.ts` against a disposable database and `pnpm verify:browser meta-advertising.browser.ts` for the desktop and mobile recovery flow. Both simulate Meta. Check the actual creation receipt, paused readback and Ads Manager settings with separate authorization before enabling production access.
+
+### Meta Ads reporting · private verification
+
+The [report service](../../packages/services/src/meta-advertising-reports.ts) uses the selected workspace account and its exact grant. The browser defaults to the last seven complete calendar days in the account time zone. Both endpoints require an owner or admin session. The service verifies the current account, currency and time zone, checks access again before returning results and never follows provider pagination URLs.
+
+- `POST /v1/workspaces/:workspaceId/advertising/meta/report` takes `accountId`, `grantId`, `level` (account, campaign, adset or ad), inclusive `since` and `until` dates, and an optional opaque cursor. [Insights](https://developers.facebook.com/docs/graph-api/reference/adaccount/insights/) returns spend in the reported currency, clicks, impressions and the provider attribution setting when available. Counts and spend stay strings. Missing values remain null. Each page contains at most 25 rows. A page of results is never treated as an account total.
+- `POST /v1/workspaces/:workspaceId/advertising/meta/creatives` reads the [creative inventory](https://developers.facebook.com/docs/marketing-api/reference/ad-account/adcreatives/) with the same account and grant, plus an optional cursor. It returns current creative IDs, names, status and object types. A creative can appear across multiple ads. The inventory does not assign spend to it.
+- Run the service, HTTP and browser commands above against the private fixtures. Verify real access separately. Compare account and campaign values, currency, date boundaries and attribution with Ads Manager for the same account, dates and reporting settings. Confirm a second page, a disabled account, provider-side revocation and a reconnect before release. Manager access, conversion metrics, asynchronous large reports and campaign changes remain open.
+
+## Facebook Page Stories · local verification
+
+The dashboard option **Publish as Story only**, CLI `--story`, MCP `create_post` with `story: true`, and the typed API target `{ "platform": "FACEBOOK", "values": { "privacy": "PUBLIC", "shareToStory": true } }` select Story delivery. Omit the flag for the existing feed and Reel behavior. Roll out the API and worker together before enabling new clients. Older binaries can ignore an unfamiliar setting.
+
+Choose one ready workspace photo or vertical MP4 without a caption, Page link, alt text or custom cover. Scheduled delivery uses the local scheduler. The API and worker check stored format, image size and available video metadata. Unknown dimensions, duration, frame rate and codec still require provider validation. The [Meta Stories documentation](https://developers.facebook.com/documentation/video-api/page-stories-api) lists a 60-second limit under limitations. The implementation uses 3–60 seconds.
+
+Each delivery stages fresh media. The worker saves the Page ID, media kind and upload ID before the final publish request. A restart looks for a published or archived Story matching the exact media on the same Page. It checks up to 100 results per poll and stops after 30 attempts. A missing match, lost checkpoint write or interrupted handoff can require manual reconciliation. Never treat the staged media ID as the post ID. After confirmation the worker makes one listing request with a two-second timeout. It saves a Facebook Story link only for a unique media match with the confirmed post ID. A failed or delayed listing leaves the receipt intact without a link. Story insights, remote editing, deletion and native scheduling remain unverified.
+
+Run `pnpm --filter @delulu/connections test platforms/facebook/facebook.test.ts`, the post revisions and worker integration suites, and `pnpm --filter app test:browser composer.browser.ts facebook.browser.ts`. The tests simulate Meta, including lost responses and delayed visibility. Live OAuth, permissions, formats and delivery require separate authorized verification.
+
+### Facebook reporting and delivery links
+
+[Meta's Page metric definitions](https://developers.facebook.com/docs/graph-api/reference/insights/) include Stories and ads in content views. The report shows Page totals and ranks recent published posts separately. It cannot assign Page views to individual Stories. Page history uses consecutive windows of up to 30 Pacific days. A failed window fails the refresh so a partial period cannot replace the last complete snapshot.
+
+Local checks cover a 90-day range, overlapping samples, a daylight-saving transition, throttling, reaction totals, conflicting duplicate posts and delivery links. The worker keeps a confirmed receipt when the returned link is missing or unsupported. Compare the same dates against an authorized Page and verify direct links for each format before enabling live reporting.
+
+### YouTube channel checks and categories · local verification
+
+The [CLI and MCP guide](../features/youtube-publishing.md) covers category discovery, private drafts, explicit clearing and scheduling. Both tools save against the latest draft version and retain channel settings, per-target timing and attachment metadata on edits. The compiled CLI fixture verifies replay and the hosted MCP check rejects missing scope and mismatched workspace before category lookup.
+
+Open the YouTube channel options and enter a two-letter country code to browse [assignable categories](https://developers.google.com/youtube/data/reference/rest/v3/videoCategories). Keep **YouTube default** to omit the category. Changing the country or encountering a lookup error leaves the saved choice intact until the author selects another category or clears it.
+
+API and SDK clients with `accounts:read` can request `GET /v1/workspaces/{workspaceId}/connections/{id}/youtube-categories?regionCode=US`. Save the chosen ID and country together in the target settings, for example `{"platform":"YOUTUBE","values":{"category":{"id":"27","regionCode":"US"},"privacy":"PRIVATE","madeForKids":false}}`. The publisher checks availability when starting a new upload. Resuming the same upload keeps its original metadata.
+
+New checkpoints bind the upload to its post, connection and channel. The publisher verifies the refreshed channel before sending media and checks the channel on the video receipt. The worker regression simulates a lost final response, successful recovery from the same session, a failed thumbnail and a replay. Live checks still require an authorized channel, upload access and verification of the processed video.
+
+### Threads publishing controls · local verification
+
+Select a Threads account and open its options. The [composer](../../apps/app/features/publishing/editor/sidebar/threads-settings.tsx) and both SDKs use `replyControl` with `everyone`, `following`, `mentioned` or `followers`. The [publisher](../../packages/connections/src/platforms/threads/publish.ts) translates that setting to [Meta’s reply controls](https://developers.facebook.com/documentation/threads/reference/publishing) for every segment, including a resumed carousel. Individual carousel items carry media and alt text only.
+
+Optional `topicTag` and `previewLink` apply to the first post. Use a topic of 1–50 characters without periods or ampersands. A custom preview requires a text-only first post and a public HTTP or HTTPS URL without credentials. When omitted, [Threads handles the first link](https://developers.facebook.com/documentation/threads/posts). A link to another Threads post can become a quote. Check actual audience restrictions, topics and previews with an authorized profile before release.
+
+The scheduled revision test saves and reloads both settings snapshots. The [worker test](../../packages/worker/publish-target.integration.test.ts) runs the same job twice against simulated provider responses and checks the outgoing parameters. The connection tests also interrupt a mixed-media sequence and verify the resumed parent. The browser composer tests cover validation, account settings and clearing fields.
+
+### Pinterest board and section discovery
+
+The [Pinterest publishing guide](../features/pinterest-publishing.md) covers the editor, CLI, HTTP, SDKs and MCP. Destination pages require an active Pinterest account and workspace account-read access. Board changes reset the section. Approval shows the selected revision’s destination. Delivery rejects mismatched and ad-only board lookups before upload. A conflicting creation receipt requires reconciliation. Verify live boards, sections and permissions separately.
+
+### Bluesky language tags
+
+Choose **Post languages** in the account options or use `delulu post --to bluesky --bluesky-languages en,hi --draft "Hello"`. API and SDK clients set `{"platform":"BLUESKY","values":{"languages":["en","hi"]}}` on the target settings. MCP accepts `blueskyLanguages` on create and update. Omit the setting to leave the language unspecified on new posts. The composer can clear a saved choice.
+
+The [Bluesky post lexicon](https://github.com/bluesky-social/atproto/blob/main/packages/api/lexicons/app/bsky/feed/post.json) accepts up to three tags. Use distinct language tags with a two- or three-letter primary code. Each segment of a thread receives the same canonical tags. Submission rejects unsupported reply restrictions. Local checks cover validation, revision storage and reload, thread payloads, mixed targets and editor behavior. Verify actual rendering with an authorized account. External link cards remain open.
+
+### Bluesky quotes and outbound replies · local verification
+
+The [publishing guide](../features/bluesky-publishing.md) covers the composer, CLI, MCP, HTTP and SDKs. Authors preview a public post and save its URI, CID and thread root. The publisher compares those references before the first media upload or record creation. Restart tests retain the external root and the last confirmed parent. The approval view uses the selected revision. The public lookup requires an active workspace connection and sends no account credentials upstream. Live rendering and access remain unverified.
+
+### Bluesky hashtags and link cards
+
+The publisher marks tags with UTF-8 byte offsets and leaves URL fragments intact. The first segment accepts an authored link card alongside a quote or outbound reply. The approved revision carries its URL, title and optional description. Delulu never looks up the destination for metadata. Submission and delivery reject a first-segment attachment conflict. Confirm live rendering during PV09.
+
+### Google Ads account selection and reporting · local verification
+
+The private adapter checks direct access and the selected manager hierarchy on each read. It loads aggregated account, campaign, ad group and ad metrics and lists creative assets separately. Spend retains integer micros and a six-place decimal string. Missing counters remain null.
+
+30 Google Ads fixture tests passed within 224 service tests. Fresh disposable PostgreSQL 18 passed 233 service integration tests and three Meta advertising HTTP tests. Those database checks cover existing services including Meta. No ad changes or live calls were made.
+
+The Google Ads consent helper now builds offline authorization with a fresh S256 challenge and state. It requires an independent app configuration, exchanges codes and caps access by the refresh grant lifetime. Fourteen simulated consent and refresh checks passed. See [Google Ads OAuth](https://developers.google.com/google-ads/api/docs/oauth/internals) and [time-based access](https://developers.google.com/identity/protocols/oauth2/web-server#time-based-access).
+
+The private Google Ads services bind each consent to the signing user, workspace, browser proof and encrypted app revision. A committed code claim prevents duplicate exchanges. Interrupted exchanges become uncertain and require fresh consent. A verified direct or manager selection commits one encrypted customer grant and a recoverable receipt together. Disconnect the saved grant before selecting a different route for that customer. Reads recheck access before returning results. Refresh claims protect rotated tokens. Ambiguous refresh outcomes require reconnecting after cleanup.
+
+The [Google Ads proposal](../../packages/db/proposals/google-advertising.sql) runs only in isolated test schemas. Parallel setup and teardown initially blocked unrelated account writes through foreign keys to shared users and workspaces. Both advertising test fixtures now run the full migration history and proposal in a private schema. All HTTP services, including identity resolution, use the same isolated Postgres layer. No shared migration or live provider call was performed.
+
+### Google Ads private HTTP and browser checks
+
+- The [private contract](../../packages/contracts/src/google-advertising.ts) and [handlers](../../apps/api/src/google-advertising-handlers.ts) use authenticated workspace sessions and POST bodies. The [HTTP suite](../../apps/api/test/google-advertising.test.ts) verifies the complete manager flow, direct root inspection, permission failures, ambiguous exchange recovery, reporting, creative inventory and disconnect. Provider calls and Clerk responses are simulated.
+- The [account picker](../../apps/app/features/advertising/google-connect.tsx) runs in the browser fixture at `/__google-ads`. Browser storage is scoped to the workspace, user and session. The browser strips callback parameters, checks the Google authorization URL, remembers the exact selection across retries and verifies the receipt. Reports start with the last seven complete days in the account time zone. Client lists and report results show at most 25 entries at a time.
+- Both [credential cleanup jobs](../../apps/api/ENVIRONMENTS.md#advertising-credential-cleanup) have independent leases. Enable them only after the respective schema is promoted. Tests cover disabled cleanup, an expired attempt and immediate reentry.
+- Remaining release work includes reconciling migration history, mounting the private routes and dashboard in the authenticated application, verifying ingress and analytics redaction, configuring approved credentials, testing revocation and comparing reporting totals on an authorized account. Public SDK, CLI and MCP access requires separate classification and scope checks.
+
+Verification for `913bb233`, `521796bb` and `eee4178d` on 2026-12-13 used Node 24, disposable PostgreSQL 18 and local Chromium. The service and HTTP integration suites passed 245 and 92 tests. Unit checks passed 238 service, 184 API, 224 app and 33 client tests. The full browser suite passed 254 tests with eight existing skips. All 12 Google Ads and 14 Meta cases passed across desktop and mobile. Run `pnpm verify:browser` for the report under `apps/app/testing/browser/.cache/browser-report`. The Next production build using the self-host example settings succeeded with local workerd loopback connection warnings. The configured Wrangler dry run passed. These builds do not prove hosted OAuth or live reporting.
+
+### Google Search campaign preview and paused creation · private verification
+
+The private `POST /v1/workspaces/:workspaceId/advertising/google/campaigns/search/preview` operation verifies the stored customer, login route and grant, then prepares a [Search campaign](https://developers.google.com/google-ads/api/docs/campaigns/search-campaigns/getting-started) with manual CPC bidding, Google Search only and [presence targeting](https://developers.google.com/google-ads/api/docs/targeting/location-targeting). It requires location and language IDs, an explicit EU political advertising declaration and a future start in the account time zone.
+
+Use the account currency and an integer string for the total amount in millionths. The preview uses an [unshared total budget](https://developers.google.com/google-ads/api/docs/campaigns/budgets/create-budgets) over [3 to 90 days](https://support.google.com/google-ads/faq/10286469?hl=en). The server fixes the requested status to paused and the [validation flag](https://developers.google.com/google-ads/api/reference/rpc/v26/MutateGoogleAdsRequest) to true. It rejects unexpected mutation results. The revision digest covers the grant binding, currency, time zone, account type and normalized operations. This digest grants no permission to spend.
+
+The private `create-paused` operation requires the same operator, grant, customer and revision within 15 minutes of preview, plus an explicit `CREATE_PAUSED` action. It claims the saved draft before dispatch. The provider name includes a deterministic prefix for lookup. On a valid receipt the service saves the campaign and budget IDs and checks the paused configuration and exact targeting against Google before confirming. The `status` operation returns the last recorded result and confirmation time.
+
+A lost reply or a claim older than 60 seconds becomes uncertain. Repeated creation requests return the recorded state. Use `reconcile` to look up the campaign without issuing another mutation. Missing, ambiguous, paginated or changed results stay uncertain. A crash before dispatch can therefore require operator review.
+
+The private browser fixture accepts decimal currency amounts with up to six fractional digits. It validates the returned account, manager, campaign name and draft before offering a separate **Create paused campaign** button. Editing a field discards the preview. After a lost response, reopen the account and use **View submitted campaigns**. The private `history` operation lists 25 submissions per page for the current grant, ordered by request time and revision. **Check Google** performs read-only reconciliation. History excludes unsubmitted previews and stays on the server.
+
+The schema remains a proposal and the routes stay outside the production API. Verification used simulated replies and disposable PostgreSQL. All 260 service, 184 API, 224 app and 33 client unit tests passed, along with 248 service and 97 HTTP integration tests. The local Next production build passed using example self-host settings with workerd loopback warnings. Google test-account verification remains open.
+
+The preview browser run passed 256 cases with eight existing skips. An expanded recovery case caught a null first-page cursor. After omitting absent cursors, all 14 Google Ads cases passed on desktop and dark mobile fixtures. The test drops the create response, reloads, looks up the submission and verifies a single creation request across reconciliation.
+
+### Google Search spend decisions · private verification
+
+Use `campaigns/search/spend/review` to read the saved paused campaign and its latest decision. This is a local snapshot. The separate `spend/approve` request requires a signed-in owner or admin, an approval UUID, the exact grant, customer, campaign, budget and revision, the currency and total in millionths, and the explicit `APPROVE_SPEND` action. The service checks the current Google account and reads back the paused campaign and targeting before recording approval. The campaign must still have a future start in the account time zone.
+
+The proposed approval window is 15 minutes. Reusing an ID returns its recorded decision without extending the window. A second approval needs a new ID and the prior decision must have expired or been revoked. The `spend/revoke` operation addresses one approval and records the revoking operator and time. Approval and revocation leave the campaign status unchanged. A consumed approval cannot be revoked. Use the separate pause action to stop an enabled campaign.
+
+The private HTTP fixture checks mismatched budgets and currency, changed provider data, access denial, concurrent submissions, expiration and replay after revocation. The tests use disposable PostgreSQL and simulated Google responses. The schema remains outside the migration registry and these endpoints remain outside the production router.
+
+### Google Search activation and pause · private verification
+
+In the Google Ads fixture, open submitted campaigns and choose **Review spend** for a paused campaign. **Approve total spend** and **Activate campaign** are separate actions. Only the operator who approved the exact terms can activate. The private API rechecks account access, targeting, schedule and budget, then consumes the approval and records the change in one database transaction before sending a [status-only update](https://developers.google.com/google-ads/api/rest/common/mutate). The [provider status](https://developers.google.com/google-ads/api/reference/rpc/v26/CampaignStatusEnum.CampaignStatus) is read back before confirmation. Activation alone cannot establish policy eligibility or delivery.
+
+If a response is lost, refresh submitted campaigns. After 60 seconds a change still in progress is reported as uncertain. **Check status at Google** reads the provider state without repeating the mutation. A repeated activation with the same approval ID returns current state, including after a later pause. Each explicit **Pause campaign** action gets its own request ID. Pause remains available for uncertain changes and verifies the exact customer, campaign and paused status even if budget or targeting changed.
+
+The private schema records each request, operator, target state and confirmation. The spend window limits when activation may start. It does not automatically stop delivery. An external edit between the provider read and write is still possible. Validate these operations on an authorized Google test account before enabling any production route. No live changes or spend were requested during verification.
+
+Verification passed 701 unit tests across the app, API, services and client, and 345 API and service integration tests. The full Chromium suite passed 258 cases with eight existing skips. Desktop and dark mobile both covered manager mismatch, review, approval, revocation, activation recovery and pause. The Next production build passed with example self-host settings and local workerd loopback warnings. Type checks, SDK generation checks and connection boundaries passed.
+
+### Google Search ad group and responsive ad · private verification
+
+Select **Include a responsive Search ad** in the account fixture. The private API accepts one [standard Search ad group](https://developers.google.com/google-ads/api/docs/campaigns/search-campaigns/getting-started) with a manual CPC bid, one to 100 [keywords](https://developers.google.com/google-ads/api/reference/rpc/v26/KeywordInfo), an HTTPS landing page, three to fifteen headlines and two to four descriptions. Exact, phrase and broad matches are explicit. The form accepts up to six decimal places for the bid and prevents a bid larger than the total budget.
+
+The server orders keywords before hashing the draft. The saved revision binds the bid, every keyword and match type, destination and text assets. The parent campaign is created paused. Its group, keywords and ad are enabled in the same request so they can serve after a separate approved activation. A draft without the group can be created paused but cannot receive spend approval.
+
+Recovery, approval and activation verify the [group](https://developers.google.com/google-ads/api/fields/v26/ad_group), [criteria](https://developers.google.com/google-ads/api/fields/v26/ad_group_criterion) and [ad](https://developers.google.com/google-ads/api/fields/v26/ad_group_ad) under the saved campaign. Checks reject extra or missing children, unexpected pagination, bid changes, changed copy, URL overrides and changed targeting. Operators can still request a pause after drift. The verification fixtures use mock provider responses. Test-account acceptance must confirm live query compatibility, returned field defaults, provider normalization of copy and URLs, and policy review before enabling production writes.
+
+Local checks passed 720 unit tests, 345 integration tests and 258 browser cases with eight existing skips. All 16 Google Ads browser cases passed. The Next production build passed using self-host example values with local workerd loopback warnings. Contract, client, service, app and API type checks passed alongside Biome, SDK generation and the connection boundary check.

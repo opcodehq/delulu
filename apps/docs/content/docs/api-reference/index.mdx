@@ -39,6 +39,48 @@ Content-Type: application/json
 
 Use the `content-type` header only when a request has a JSON body. OAuth form endpoints use `application/x-www-form-urlencoded`.
 
+## Connection insights
+
+Use a credential with `stats:read` in the connection's workspace.
+
+```http
+GET /v1/workspaces/{workspaceId}/analytics/connections/{connectionId}/insights?windowDays=7
+```
+
+The SDK operation is `analytics.insights`. Request 1 to 90 completed days. The default is 30. Each period includes `since` and excludes `until`. Compare `current` with `previous` using the same number of days. Read `reporting.timeZone` and `reporting.definitions` before combining accounts.
+
+| Platform | Reporting day | How top posts are ranked |
+| --- | --- | --- |
+| Facebook Pages | Pacific time | Lifetime reactions across up to 10 recently published Page posts |
+| Google Business Profile | UTC date window | Location metrics only. Google retired post insights. |
+| Instagram | UTC | Lifetime interactions across up to 50 recent posts |
+| LinkedIn members and Pages | UTC | Lifetime interactions on up to five recent workspace deliveries |
+| Pinterest | UTC | Organic engagements on up to 10 of your Pins during the period |
+| Threads | Pacific time | Lifetime interactions across up to 10 recent posts |
+| TikTok | UTC publication date | Lifetime likes, comments and shares across up to 100 public videos published during the period |
+| X | UTC | Period engagements across up to 100 recent posts from the connected account, excluding reposts |
+| YouTube | Pacific time | Likes, comments and shares among the 50 most viewed videos in the period |
+
+For Facebook, request `includeInsights: true` to add `read_insights` to the [Page publishing permissions](https://developers.facebook.com/docs/graph-api/reference/page/feed/). Reconnect older grants missing `pages_read_engagement`. Open the returned authorization URL and choose a Page. The picker requires permission to create content. Reports also require the `ANALYZE` task and [Page Insights eligibility](https://developers.facebook.com/docs/graph-api/reference/insights/). Personal profiles are unsupported.
+
+Facebook maps content views, including ads, to `impressions`. The account's `engagements` measures post engagement during the period. Each top post reports lifetime reactions in that field. Daily `reach` counts unique media viewers. Viewers can appear on several days, so the API leaves multi-day reach null.
+
+Google Business Profile uses `business.manage` and the [Performance API](https://developers.google.com/my-business/reference/performance/rest/v1/locations/fetchMultiDailyMetricsTimeSeries) for the chosen location. Impressions sum four device and surface counts across desktop, mobile, Maps and Search. One person can count on multiple surfaces. Engagements sum call clicks, website clicks and direction requests. An [omitted value on a dated observation](https://developers.google.com/my-business/reference/performance/rest/v1/TimeSeries) counts as zero. A missing observation leaves the total incomplete. Google [retired local post insights](https://developers.google.com/my-business/content/sunset-dates), so `topPosts` is empty.
+
+LinkedIn reports daily impressions and interactions across the connected account. Interactions combine reactions (likes for Pages), comments and shares. Rankings use only unambiguous publishing receipts from this workspace. [Page reports](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/organizations/share-statistics) require administrator access and `rw_organization_admin`. [Member reports](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/members/post-statistics) require `r_member_postAnalytics`. After approval, operators can set `LINKEDIN_MEMBER_ANALYTICS_ENABLED=true` and members can reconnect with `includeInsights: true`.
+
+Pinterest uses `user_accounts:read` and `pins:read`. Reconnect legacy accounts missing either permission. Reports cover organic activity on your Pins. Paid activity is excluded. A comparison that starts more than 90 days ago has the missing reason `outside_history`. Processing and estimated values stay null. Deleted and non-owned Pins are omitted from the ranking. See the [Pinterest API contract](https://github.com/pinterest/api-description/blob/main/v5/openapi.yaml).
+
+For Threads, set `includeInsights: true` during authorization to request `threads_manage_insights`. Reconnect accounts that only granted publishing access. [Threads Insights](https://developers.facebook.com/documentation/threads/insights.md) returns daily profile views in `profileViews`. The account's `engagements` total combines likes, top-level replies, reposts and quotes. Daily interaction counts are unavailable. Only individual posts report views in `impressions`.
+
+TikTok uses [List Videos](https://developers.tiktok.com/doc/tiktok-api-v2-video-list/). After approval for `video.list`, set `TIKTOK_ANALYTICS_ENABLED=true` and reconnect with `includeInsights: true`. The [video counters](https://developers.tiktok.com/doc/tiktok-api-v2-video-object/) reflect lifetime views and interactions as of retrieval. Each day groups videos by publication date. Older videos have had longer to collect views. We read up to five pages per period. Days outside those pages or cut short by the page limit remain incomplete.
+
+X reporting is off by default. Operators can enable `X_ANALYTICS_ENABLED=true` after verifying plan access and read costs. The integration uses `tweet.read` and `users.read`. Each period uses a single [timeline page](https://docs.x.com/x-api/posts/timelines/integrate) ending at its exclusive cutoff. The posts can differ between periods. Counts come from [daily post analytics](https://docs.x.com/x-api/posts/get-post-analytics). Missing daily metrics leave the affected total null. Rankings reuse the period response.
+
+For YouTube, request `includeInsights: true` when connecting. Reconnect older channels to grant `yt-analytics.readonly`. Upload access alone cannot read reports. See Google's [channel reports](https://developers.google.com/youtube/analytics/channel_reports) and [day boundaries](https://developers.google.com/youtube/analytics/dimensions#day).
+
+YouTube maps views to `impressions` and new subscribers to `followersGained`. Reach and profile views are unavailable. Preserve reported zeros and use `missing` to explain null totals. A missing day makes the corresponding YouTube totals null until the provider supplies the data. Reports stay fresh for up to an hour. Check `stale` for cached results served after a transient failure.
+
 ## Pagination
 
 Most list endpoints use `limit` and `offset`. Responses include `data`, `total`, `limit`, and `offset`. Limits are validated by each endpoint; clients should treat `total` as authoritative.

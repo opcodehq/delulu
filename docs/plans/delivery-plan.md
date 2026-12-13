@@ -1,12 +1,16 @@
-# Publishing and hosted branding delivery plan
-
-Planning date: 2026-12-07. This is the implementation-plan entry point and priority order. Supporting documents contain detailed requirements; their earlier slice ordering does not override the confirmed scope here. Research and source audits are complete enough to begin the detailed architecture/contract work. Application implementation and launch verification are not claimed by this document.
+# Integration delivery plan
 
 Execution update: the [foundation implementation report](foundation-implementation.md) records implemented code, local verification and the remaining release work. Use that report for current completion status; this document defines the broader delivery sequence.
 
 Dependency baseline: the [Effect stable upgrade](effect-stable-upgrade.md) is implemented and verified before further feature work; subsequent slices use the coordinated 4.2.1 packages and Node >=22.19.
 
-## Release outcome
+## Current order, 2026-12-12
+
+The [integration delivery queue](integration-delivery.md) sets priority and acceptance criteria. Finish the open pull requests and reliability fixes first. Then complete publishing, analytics, advertising, hosted white-labeling and developer platform release, in that order. Include the public contract and developer tooling with every integration. Start provider access preparation immediately.
+
+The original foundation steps below describe reusable implementation requirements. Their staffing, parallel work, timing and release sequence are historical. The new order takes precedence across supporting plans.
+
+## Hosted product outcome
 
 An agency can configure its hosted branded product, create customer contexts, invite scoped team/client roles, connect supported accounts, author the appropriate content, obtain approval when required, schedule/publish and recover from failures. Existing individuals keep their current experience and subscriptions.
 
@@ -17,8 +21,6 @@ Launch targets are the confirmed 17 destination families:
 - Articles/CMS: WordPress, Shopify, Wix, Webflow.
 
 Full branding covers supported dashboard, custom domain, login/onboarding, invitations/mail, links/reviews, metadata/errors, domain lifecycle and applicable billing-return surfaces. Native provider consent retains the actual registered application identity where that is outside our control. Agencies pay the platform and invoice their clients externally.
-
-Analytics/inbox expansion, public API/SDK expansion, advertising implementation, commerce and additional providers follow this release. Existing behavior in those areas must not regress. Internal API/schema design happens now. Advertising gets a domain boundary now, not premature production tables or adapter implementation.
 
 ## Decisions already made
 

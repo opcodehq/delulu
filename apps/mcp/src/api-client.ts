@@ -3,24 +3,42 @@
  */
 import {
   type ApiClient,
-  applyTwitterPostOptions,
+  applyPublishingOptions,
+  articleCommands,
+  type BlueskyCard,
+  type BlueskyLink,
   createApiClient,
-  makeSimplePostWrite,
+  type EffectRunner,
+  makeComposerPostWrite,
+  makePostEdit,
+  type PinterestPostOptions,
+  pinBlueskyPost,
   runEffect,
-  type SimplePostConnection,
+  type SimplePostSegment,
+  storySettings,
   type TwitterPostOptions,
+  type YouTubePostOptions,
 } from "@delulu/client";
 
 const TRAILING_SLASH = /\/$/;
 
+interface HostedGrant {
+  readonly workspaceId: string | null;
+  readonly signal: AbortSignal;
+}
 export class DeluluApiClient {
+  private readonly hosted?: HostedGrant;
+  private readonly run: EffectRunner["run"];
   private readonly client: ApiClient;
   private workspaceId: string | undefined;
 
   constructor(
     baseUrl: string,
-    token: string | (() => string | Promise<string>)
+    token: string | (() => string | Promise<string>),
+    context?: HostedGrant | { readonly signal: AbortSignal }
   ) {
+    this.hosted = context && "workspaceId" in context ? context : undefined;
+    this.run = (effect) => runEffect(effect, context?.signal);
     const resolvedBaseUrl = baseUrl.replace(TRAILING_SLASH, "");
     const getToken = typeof token === "function" ? token : () => token;
     this.client = createApiClient({
@@ -30,18 +48,26 @@ export class DeluluApiClient {
   }
 
   private async resolveWorkspaceId(requested?: string) {
+    if (this.hosted?.workspaceId) {
+      if (requested !== undefined && requested !== this.hosted.workspaceId) {
+        throw new Error("Workspace does not match the OAuth grant");
+      }
+      return this.hosted.workspaceId;
+    }
     if (requested) {
       return requested;
     }
     if (this.workspaceId) {
       return this.workspaceId;
     }
-    const configured = process.env.DELULU_WORKSPACE_ID;
+    const configured = this.hosted
+      ? undefined
+      : process.env.DELULU_WORKSPACE_ID;
     if (configured) {
       this.workspaceId = configured;
       return configured;
     }
-    const memberships = await runEffect(this.client.me.workspaces());
+    const memberships = await this.run(this.client.me.workspaces());
     if (memberships.data.length !== 1) {
       throw new Error(
         "Multiple workspaces are available. Pass workspaceId explicitly."
@@ -55,20 +81,28 @@ export class DeluluApiClient {
   }
 
   async listWorkspaces() {
-    return runEffect(this.client.me.workspaces());
+    return this.run(this.client.me.workspaces());
   }
 
   async getInstanceCapabilities() {
-    return runEffect(this.client.instance.capabilities());
+    return this.run(this.client.instance.capabilities());
   }
 
   async getSetupStatus(workspaceId?: string) {
     const resolved = await this.resolveWorkspaceId(workspaceId);
     const [instance, setup] = await Promise.all([
       this.getInstanceCapabilities(),
-      runEffect(this.client.me.setup({ params: { workspaceId: resolved } })),
+      this.run(this.client.me.setup({ params: { workspaceId: resolved } })),
     ]);
     return { instance, setup };
+  }
+
+  async articles(workspaceId?: string) {
+    return articleCommands(
+      this.client,
+      this.run,
+      await this.resolveWorkspaceId(workspaceId)
+    );
   }
 
   // Posts
@@ -84,7 +118,7 @@ export class DeluluApiClient {
       throw new Error("The workspace API accepts a numeric pagination cursor.");
     }
     const workspaceId = await this.resolveWorkspaceId(params?.workspaceId);
-    return runEffect(
+    return this.run(
       this.client.posts.list({
         params: { workspaceId },
         query: {
@@ -98,7 +132,7 @@ export class DeluluApiClient {
 
   async getPost(id: string, workspaceId?: string) {
     const resolvedWorkspaceId = await this.resolveWorkspaceId(workspaceId);
-    return runEffect(
+    return this.run(
       this.client.posts.get({
         params: { workspaceId: resolvedWorkspaceId, id },
       })
@@ -107,6 +141,7 @@ export class DeluluApiClient {
 
   async createPost(
     data: McpPostInput & {
+      story?: boolean;
       workspaceId?: string;
       intent?: "draft" | "schedule" | "publish_now";
     }
@@ -116,12 +151,44 @@ export class DeluluApiClient {
       workspaceId,
       data.socialProviderIds
     );
-    const payload = makeSimplePostWrite({
-      caption: data.content.map((segment) => segment.text).join("\n\n"),
-      connections: applyTwitterPostOptions(connections, data.x),
-      mediaIds: data.content.flatMap((segment) =>
-        segment.media.map((media) => media.id)
-      ),
+    if (
+      data.story &&
+      (!connections.length ||
+        data.content.length !== 1 ||
+        data.content[0].text.trim() ||
+        data.content[0].media?.length !== 1 ||
+        data.youtube ||
+        data.privacyStatus ||
+        data.pinterest ||
+        data.blueskyCard ||
+        data.blueskyReference ||
+        data.blueskyLanguages ||
+        data.x)
+    ) {
+      throw new Error(
+        "A Story requires a selected account and one image or video without text, privacy overrides or channel options"
+      );
+    }
+    const payload = makeComposerPostWrite({
+      source: "api",
+      segments: data.content,
+      connections: data.story
+        ? connections.map(({ id, platform }) => ({
+            id,
+            platform,
+            settings: storySettings(platform),
+          }))
+        : applyPublishingOptions(connections, {
+            ...data,
+            privacy: data.privacyStatus,
+            blueskyReference: await pinBlueskyPost(
+              this.client,
+              this.run,
+              workspaceId,
+              connections,
+              data.blueskyReference
+            ),
+          }),
       scheduledAt:
         data.status === "SCHEDULED" && data.scheduledAt
           ? new Date(data.scheduledAt * 1000).toISOString()
@@ -129,7 +196,7 @@ export class DeluluApiClient {
       privacy: data.privacyStatus,
       intent: data.intent,
     });
-    return runEffect(
+    return this.run(
       this.client.posts.create({ params: { workspaceId }, payload })
     );
   }
@@ -139,57 +206,53 @@ export class DeluluApiClient {
     data: Partial<McpPostInput> & { workspaceId?: string }
   ) {
     const workspaceId = await this.resolveWorkspaceId(data.workspaceId);
-    const current = await runEffect(
+    const current = await this.run(
       this.client.posts.get({ params: { workspaceId, id } })
     );
-    const connectionIds = data.socialProviderIds ?? [
-      ...new Set(current.targets.map((target) => target.connectionId)),
-    ];
-    const selected = await this.selectedConnections(workspaceId, connectionIds);
-    // Keep each target's saved settings so an edit does not reset them. A new
-    // privacy value rebuilds non-X settings, which is where privacy lives.
-    const connections = selected.map((connection): SimplePostConnection => {
-      const saved = current.targets.find(
-        (target) => target.connectionId === connection.id
-      )?.settings;
-      return saved &&
-        (data.privacyStatus === undefined || saved.platform === "TWITTER")
-        ? { id: connection.id, platform: connection.platform, settings: saved }
-        : connection;
-    });
-    const currentCaption = current.groups
-      .flatMap((group) => group.segments.map((segment) => segment.text))
-      .join("\n\n");
-    const currentMediaIds = current.groups.flatMap((group) =>
-      group.segments.flatMap((segment) =>
-        segment.media.map((media) => media.id)
-      )
+    const targets = current.draftTargets ?? current.targets;
+    const connectionIds =
+      data.socialProviderIds ?? targets.map((target) => target.connectionId);
+    if (data.status === "SCHEDULED" && data.scheduledAt === undefined) {
+      throw new Error("Provide scheduledAt when scheduling a post");
+    }
+    if (data.status === "SAVED" && data.scheduledAt !== undefined) {
+      throw new Error("Remove scheduledAt when moving a post to drafts");
+    }
+    const connections = await this.selectedConnections(
+      workspaceId,
+      connectionIds
     );
-    const payload = makeSimplePostWrite({
-      caption:
-        data.content?.map((segment) => segment.text).join("\n\n") ??
-        currentCaption,
-      mediaIds:
-        data.content?.flatMap((segment) =>
-          segment.media.map((media) => media.id)
-        ) ?? currentMediaIds,
-      connections: applyTwitterPostOptions(connections, data.x),
+    const payload = makePostEdit(current, {
+      connections,
+      blueskyCard: data.blueskyCard,
+      blueskyReference: await pinBlueskyPost(
+        this.client,
+        this.run,
+        workspaceId,
+        connections,
+        data.blueskyReference
+      ),
+      content: data.content,
+      privacy: data.privacyStatus,
+      pinterest: data.pinterest,
+      youtube: data.youtube,
+      blueskyLanguages: data.blueskyLanguages,
+      x: data.x,
       scheduledAt:
         data.status === "SAVED"
           ? null
-          : data.scheduledAt
-            ? new Date(data.scheduledAt * 1000).toISOString()
-            : current.targets[0]?.scheduledAt,
-      privacy: data.privacyStatus,
+          : data.scheduledAt === undefined
+            ? undefined
+            : new Date(data.scheduledAt * 1000).toISOString(),
     });
-    return runEffect(
+    return this.run(
       this.client.posts.update({ params: { workspaceId, id }, payload })
     );
   }
 
   async deletePost(id: string, workspaceId?: string) {
     const resolvedWorkspaceId = await this.resolveWorkspaceId(workspaceId);
-    return runEffect(
+    return this.run(
       this.client.posts.remove({
         params: { workspaceId: resolvedWorkspaceId, id },
       })
@@ -199,7 +262,7 @@ export class DeluluApiClient {
   // Accounts
   async publishPostNow(id: string, workspaceId?: string) {
     const resolvedWorkspaceId = await this.resolveWorkspaceId(workspaceId);
-    return runEffect(
+    return this.run(
       this.client.posts.publishNow({
         params: { workspaceId: resolvedWorkspaceId, id },
       })
@@ -208,10 +271,37 @@ export class DeluluApiClient {
 
   async listAccounts(workspaceId?: string) {
     const resolvedWorkspaceId = await this.resolveWorkspaceId(workspaceId);
-    return runEffect(
+    return this.run(
       this.client.connections.list({
         params: { workspaceId: resolvedWorkspaceId },
         query: {},
+      })
+    );
+  }
+
+  async pinterestDestinations(
+    id: string,
+    query: { boardId?: string; bookmark?: string },
+    workspaceId?: string
+  ) {
+    const resolved = await this.resolveWorkspaceId(workspaceId);
+    return this.run(
+      this.client.connections.pinterestDestinations({
+        params: { workspaceId: resolved, id },
+        query,
+      })
+    );
+  }
+  async youtubeCategories(
+    id: string,
+    regionCode: string,
+    workspaceId?: string
+  ) {
+    const resolved = await this.resolveWorkspaceId(workspaceId);
+    return this.run(
+      this.client.connections.youtubeCategories({
+        params: { workspaceId: resolved, id },
+        query: { regionCode },
       })
     );
   }
@@ -227,13 +317,21 @@ export class DeluluApiClient {
 
   async connectAccount(
     platform: string,
-    options: { workspaceId?: string; includeInsights?: boolean } = {}
+    options: {
+      workspaceId?: string;
+      includeInsights?: boolean;
+      includeAutomations?: boolean;
+    } = {}
   ) {
     const workspaceId = await this.resolveWorkspaceId(options.workspaceId);
-    return runEffect(
+    return this.run(
       this.client.connections.mint({
         params: { workspaceId, platform },
-        payload: { includeInsights: options.includeInsights, client: "mcp" },
+        payload: {
+          includeInsights: options.includeInsights,
+          includeAutomations: options.includeAutomations,
+          client: "mcp",
+        },
       })
     );
   }
@@ -245,7 +343,7 @@ export class DeluluApiClient {
     currency: "USD" | "INR";
   }) {
     const workspaceId = await this.resolveWorkspaceId(input.workspaceId);
-    return runEffect(
+    return this.run(
       this.client.billing.checkout({
         params: { workspaceId },
         payload: {
@@ -265,7 +363,7 @@ export class DeluluApiClient {
     idempotencyKey?: string;
   }) {
     const workspaceId = await this.resolveWorkspaceId(input.workspaceId);
-    return runEffect(
+    return this.run(
       this.client.media.import({
         params: { workspaceId },
         payload: {
@@ -286,7 +384,7 @@ export class DeluluApiClient {
     altText?: string;
   }) {
     const workspaceId = await this.resolveWorkspaceId(input.workspaceId);
-    const uploads = await runEffect(
+    const uploads = await this.run(
       this.client.media.uploads({
         params: { workspaceId },
         payload: [
@@ -302,8 +400,9 @@ export class DeluluApiClient {
     return { workspaceId, upload: uploads[0] };
   }
 
-  async completeMediaUpload(workspaceId: string, mediaId: string) {
-    return runEffect(
+  async completeMediaUpload(requested: string, mediaId: string) {
+    const workspaceId = await this.resolveWorkspaceId(requested);
+    return this.run(
       this.client.media.complete({
         params: { workspaceId },
         payload: [{ mediaId }],
@@ -312,14 +411,28 @@ export class DeluluApiClient {
   }
 
   // Stats
+  async getInsights(input: {
+    connectionId: string;
+    windowDays: number;
+    workspaceId?: string;
+  }) {
+    const workspaceId = await this.resolveWorkspaceId(input.workspaceId);
+    return this.run(
+      this.client.analytics.insights({
+        params: { workspaceId, connectionId: input.connectionId },
+        query: { windowDays: input.windowDays },
+      })
+    );
+  }
+
   async getUsage(requestedWorkspaceId?: string) {
     const workspaceId = await this.resolveWorkspaceId(requestedWorkspaceId);
-    return runEffect(this.client.billing.usage({ params: { workspaceId } }));
+    return this.run(this.client.billing.usage({ params: { workspaceId } }));
   }
 
   async getSubscription(requestedWorkspaceId?: string) {
     const workspaceId = await this.resolveWorkspaceId(requestedWorkspaceId);
-    return runEffect(
+    return this.run(
       this.client.billing.subscription({ params: { workspaceId } })
     );
   }
@@ -328,7 +441,7 @@ export class DeluluApiClient {
     workspaceId: string,
     connectionIds: readonly string[]
   ) {
-    const result = await runEffect(
+    const result = await this.run(
       this.client.connections.list({ params: { workspaceId }, query: {} })
     );
     return connectionIds.map((id) => {
@@ -342,13 +455,15 @@ export class DeluluApiClient {
 }
 
 interface McpPostInput {
-  readonly content: readonly {
-    readonly text: string;
-    readonly media: readonly { readonly id: string }[];
-  }[];
+  readonly content: readonly SimplePostSegment[];
+  readonly pinterest?: PinterestPostOptions;
+  readonly youtube?: YouTubePostOptions;
   readonly socialProviderIds: readonly string[];
   readonly status: "SAVED" | "SCHEDULED";
   readonly scheduledAt?: number;
   readonly privacyStatus?: string;
+  readonly blueskyCard?: BlueskyCard | null;
+  readonly blueskyReference?: BlueskyLink | null;
+  readonly blueskyLanguages?: readonly string[];
   readonly x?: TwitterPostOptions;
 }

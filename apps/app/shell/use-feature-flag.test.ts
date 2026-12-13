@@ -23,6 +23,12 @@ describe("social connection availability", () => {
     );
   });
 
+  it("keeps Google Business Profile hidden for ordinary members", () => {
+    expect(
+      renderHook(() => useFeatureFlag("googleBusiness")).result.current
+    ).toBe(false);
+  });
+
   it("keeps unrelated features admin-only", () => {
     expect(renderHook(() => useFeatureFlag("affiliates")).result.current).toBe(
       false

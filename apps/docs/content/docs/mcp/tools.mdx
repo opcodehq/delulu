@@ -56,6 +56,9 @@ Start provider consent and return its authorization URL.
 | `platform` | string | yes | — |
 | `workspaceId` | string | no | resolved workspace |
 | `includeInsights` | boolean | no | `true` |
+| `includeAutomations` | boolean | no | `false` |
+
+For Instagram, enable `includeAutomations` when reconnecting an account that needs comment and message permissions for existing automations. Publishing and insights work independently of this option.
 
 The caller must surface the URL and inspect account/setup status after the callback.
 
@@ -136,6 +139,16 @@ Publish an existing prepared post. Live roles and review rules apply.
 | --- | --- | --- |
 | `id` | post ID | yes |
 | `workspaceId` | string | no |
+
+## Connection insights
+
+Call `get_insights` with `stats:read` and a `connectionId` from `list_accounts`. Pass `workspaceId` to select a workspace. The optional `windowDays` accepts integers from 1 through 90 and defaults to 30.
+
+```json
+{ "connectionId": "CONNECTION_ID", "windowDays": 7 }
+```
+
+The [report](/api-reference/#connection-insights) includes comparison dates, missing metrics, top posts and a stale flag. Keep null values distinct from reported zeros.
 
 ## Usage
 

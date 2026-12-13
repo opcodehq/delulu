@@ -1,3 +1,4 @@
+import { UnauthorizedError } from "@delulu/contracts";
 import {
   makeId,
   makeOAuthAuthorizationCodeRepository,
@@ -15,7 +16,11 @@ import {
 } from "@delulu/core";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { AsTokenService, REFRESH_TOKEN_TTL_SECONDS } from "./as-token";
+import {
+  type AccessTokenClaims,
+  AsTokenService,
+  REFRESH_TOKEN_TTL_SECONDS,
+} from "./as-token";
 import { randomTokenBase64Url, sha256Hex } from "./crypto";
 import { MembershipService } from "./membership";
 import { verifyPkceS256 } from "./pkce";
@@ -204,6 +209,9 @@ export class OAuthFlowService extends Context.Service<
     readonly exchangeDeviceCode: (
       input: ExchangeDeviceCodeInput
     ) => Effect.Effect<OAuthTokenResponse, OAuthError>;
+    readonly verifyAccessToken: (
+      token: string
+    ) => Effect.Effect<AccessTokenClaims, UnauthorizedError>;
     readonly revoke: (token: string) => Effect.Effect<void>;
   }
 >()("@delulu/services/OAuthFlowService") {
@@ -278,28 +286,34 @@ export class OAuthFlowService extends Context.Service<
         userId: string,
         clientId: string,
         scopes: readonly Scope[]
-      ): Effect.Effect<OAuthGrantId> =>
-        findGrant({ userId, clientId }).pipe(
-          Effect.flatMap(
-            Option.match({
-              onSome: (grant) => Effect.succeed(grant.id),
-              onNone: () =>
-                grantRepo
-                  .insert(
-                    OAuthGrant.insert.make({
-                      id: makeId(OAuthGrantId),
-                      legacyConvexId: null,
-                      userId: userId as OAuthGrant["userId"],
-                      clientId,
-                      scopes,
-                      revokedAt: null,
-                    })
-                  )
-                  .pipe(Effect.map((grant) => grant.id)),
-            })
-          ),
-          Effect.orDie
-        );
+      ): Effect.Effect<OAuthGrantId, OAuthError> =>
+        Effect.gen(function* () {
+          yield* sql`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify(["oauth-grant", userId, clientId])},0))`.pipe(
+            Effect.orDie
+          );
+          const grant = yield* findGrant({ userId, clientId }).pipe(
+            Effect.orDie
+          );
+          if (Option.isSome(grant)) {
+            if (grant.value.revokedAt !== null) {
+              return yield* invalidGrant("Authorization grant revoked");
+            }
+            return grant.value.id;
+          }
+          const created = yield* grantRepo
+            .insert(
+              OAuthGrant.insert.make({
+                id: makeId(OAuthGrantId),
+                legacyConvexId: null,
+                userId: userId as OAuthGrant["userId"],
+                clientId,
+                scopes,
+                revokedAt: null,
+              })
+            )
+            .pipe(Effect.orDie);
+          return created.id;
+        });
 
       const mintRefreshToken = (input: {
         readonly grantId: OAuthGrantId;
@@ -341,6 +355,7 @@ export class OAuthFlowService extends Context.Service<
         });
 
       const issueTokenResponse = (input: {
+        readonly familyId: string;
         readonly userId: string;
         readonly scopes: readonly Scope[];
         readonly resource: string;
@@ -350,6 +365,7 @@ export class OAuthFlowService extends Context.Service<
         tokens
           .issueAccessToken({
             sub: input.userId,
+            familyId: input.familyId,
             scopes: input.scopes,
             resource: input.resource,
             workspaceId: input.workspaceId,
@@ -413,62 +429,81 @@ export class OAuthFlowService extends Context.Service<
         });
 
       const exchangeCode = (input: ExchangeCodeInput) =>
-        Effect.gen(function* () {
-          const codeHash = yield* Effect.promise(() => sha256Hex(input.code));
-          const maybeCode = yield* findCode(codeHash).pipe(Effect.orDie);
-          if (Option.isNone(maybeCode)) {
-            return yield* Effect.fail(
-              invalidGrant("Unknown authorization code")
-            );
-          }
-          const code = maybeCode.value;
-          const now = yield* DateTime.now;
-          if (
-            code.consumedAt !== null ||
-            DateTime.isLessThan(code.expiresAt, now) ||
-            code.clientId !== input.clientId ||
-            code.redirectUri !== input.redirectUri
-          ) {
-            return yield* Effect.fail(
-              invalidGrant("Authorization code is invalid or expired")
-            );
-          }
-          const pkceOk = yield* Effect.promise(() =>
-            verifyPkceS256(input.codeVerifier, code.codeChallenge)
-          );
-          if (!pkceOk) {
-            return yield* Effect.fail(invalidGrant("PKCE verification failed"));
-          }
-          // Single-use: consume the code before issuing tokens.
-          yield* sql`UPDATE oauth_authorization_codes SET consumed_at = now() WHERE id = ${code.id}`.pipe(
-            Effect.orDie
-          );
+        sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const codeHash = yield* Effect.promise(() =>
+                sha256Hex(input.code)
+              );
+              const maybeCode = yield* findCode(codeHash).pipe(Effect.orDie);
+              if (Option.isNone(maybeCode)) {
+                return yield* Effect.fail(
+                  invalidGrant("Unknown authorization code")
+                );
+              }
+              const code = maybeCode.value;
+              const now = yield* DateTime.now;
+              if (
+                code.consumedAt !== null ||
+                DateTime.isLessThan(code.expiresAt, now) ||
+                code.clientId !== input.clientId ||
+                code.redirectUri !== input.redirectUri
+              ) {
+                return yield* Effect.fail(
+                  invalidGrant("Authorization code is invalid or expired")
+                );
+              }
+              const pkceOk = yield* Effect.promise(() =>
+                verifyPkceS256(input.codeVerifier, code.codeChallenge)
+              );
+              if (!pkceOk) {
+                return yield* Effect.fail(
+                  invalidGrant("PKCE verification failed")
+                );
+              }
+              // Single-use: consume the code before issuing tokens.
+              const consumed =
+                yield* sql`UPDATE oauth_authorization_codes SET consumed_at = now() WHERE id = ${code.id} AND consumed_at IS NULL AND expires_at>now() RETURNING id`;
+              if (!consumed.length) {
+                return yield* invalidGrant(
+                  "Authorization code is invalid or expired"
+                );
+              }
 
-          const resource = code.resource ?? "";
-          const grantId = yield* ensureGrant(
-            code.userId,
-            code.clientId,
-            code.scopes
-          );
-          const familyId = randomTokenBase64Url(16);
-          const refreshToken = yield* mintRefreshToken({
-            grantId,
-            userId: code.userId,
-            clientId: code.clientId,
-            scopes: code.scopes,
-            resource: code.resource,
-            workspaceId: code.workspaceId,
-            familyId,
-            rotatedFrom: null,
-          });
-          return yield* issueTokenResponse({
-            userId: code.userId,
-            scopes: code.scopes,
-            resource,
-            workspaceId: code.workspaceId,
-            refreshToken,
-          });
-        });
+              const resource = code.resource ?? "";
+              const grantId = yield* ensureGrant(
+                code.userId,
+                code.clientId,
+                code.scopes
+              );
+              const familyId = randomTokenBase64Url(16);
+              const refreshToken = yield* mintRefreshToken({
+                grantId,
+                userId: code.userId,
+                clientId: code.clientId,
+                scopes: code.scopes,
+                resource: code.resource,
+                workspaceId: code.workspaceId,
+                familyId,
+                rotatedFrom: null,
+              });
+              return yield* issueTokenResponse({
+                familyId,
+                userId: code.userId,
+                scopes: code.scopes,
+                resource,
+                workspaceId: code.workspaceId,
+                refreshToken,
+              });
+            })
+          )
+          .pipe(Effect.catchTag("SqlError", Effect.die));
+
+      // Rotation and revocation must serialize across successive rows of the same family.
+      const lockFamily = (id: string) =>
+        sql`SELECT pg_advisory_xact_lock(hashtextextended(${"oauth-family:" + id},0))`;
+      const revokeFamily = (id: string) =>
+        sql`UPDATE oauth_refresh_tokens SET revoked_at=now() WHERE family_id=${id} AND revoked_at IS NULL`;
 
       const refresh = (input: RefreshInput) =>
         Effect.gen(function* () {
@@ -483,40 +518,40 @@ export class OAuthFlowService extends Context.Service<
           if (token.clientId !== input.clientId) {
             return yield* Effect.fail(invalidGrant("Client mismatch"));
           }
-          // Reuse detection: a rotated (revoked) token being presented again
-          // means the family is compromised — revoke every token in it.
-          if (token.revokedAt !== null) {
-            yield* sql`UPDATE oauth_refresh_tokens SET revoked_at = now() WHERE family_id = ${token.familyId} AND revoked_at IS NULL`.pipe(
-              Effect.orDie
-            );
-            return yield* Effect.fail(
-              invalidGrant("Refresh token reuse detected")
-            );
+          const rotated = yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                yield* lockFamily(token.familyId);
+                const consumed =
+                  yield* sql`UPDATE oauth_refresh_tokens SET revoked_at=now() WHERE id=${token.id} AND revoked_at IS NULL AND expires_at>now() AND EXISTS (SELECT 1 FROM oauth_grants WHERE id=${token.grantId} AND revoked_at IS NULL) RETURNING id`;
+                if (!consumed.length) {
+                  // Commit revocation before returning the OAuth error to the caller.
+                  yield* revokeFamily(token.familyId);
+                  return null;
+                }
+                return yield* mintRefreshToken({
+                  grantId: token.grantId,
+                  userId: token.userId,
+                  clientId: token.clientId,
+                  scopes: token.scopes,
+                  resource: token.resource,
+                  workspaceId: token.workspaceId,
+                  familyId: token.familyId,
+                  rotatedFrom: token.id,
+                });
+              })
+            )
+            .pipe(Effect.catchTag("SqlError", Effect.die));
+          if (!rotated) {
+            return yield* invalidGrant("Refresh token expired or reused");
           }
-          const now = yield* DateTime.now;
-          if (DateTime.isLessThan(token.expiresAt, now)) {
-            return yield* Effect.fail(invalidGrant("Refresh token expired"));
-          }
-          // Rotate: consume the presented token, mint its successor.
-          yield* sql`UPDATE oauth_refresh_tokens SET revoked_at = now() WHERE id = ${token.id}`.pipe(
-            Effect.orDie
-          );
-          const newRefresh = yield* mintRefreshToken({
-            grantId: token.grantId,
-            userId: token.userId,
-            clientId: token.clientId,
-            scopes: token.scopes,
-            resource: token.resource,
-            workspaceId: token.workspaceId,
-            familyId: token.familyId,
-            rotatedFrom: token.id,
-          });
           return yield* issueTokenResponse({
+            familyId: token.familyId,
             userId: token.userId,
             scopes: token.scopes,
             resource: token.resource ?? "",
             workspaceId: token.workspaceId,
-            refreshToken: newRefresh,
+            refreshToken: rotated,
           });
         });
 
@@ -705,6 +740,7 @@ export class OAuthFlowService extends Context.Service<
           return yield* invalidGrant("Approved device has no user");
         }
         const approvedUserId = device.userId;
+        const familyId = randomTokenBase64Url(16);
         const refreshToken = yield* sql
           .withTransaction(
             Effect.gen(function* () {
@@ -731,13 +767,14 @@ export class OAuthFlowService extends Context.Service<
                 scopes: device.scopes,
                 resource: device.resource,
                 workspaceId: device.workspaceId,
-                familyId: randomTokenBase64Url(16),
+                familyId,
                 rotatedFrom: null,
               });
             })
           )
           .pipe(Effect.catchTag("SqlError", Effect.die));
         return yield* issueTokenResponse({
+          familyId,
           userId: approvedUserId,
           scopes: device.scopes,
           resource: device.resource ?? "",
@@ -746,13 +783,51 @@ export class OAuthFlowService extends Context.Service<
         });
       });
 
+      const verifyAccessToken = (value: string) =>
+        Effect.gen(function* () {
+          const { familyId, ...claims } =
+            yield* tokens.verifySignedToken(value);
+          const active =
+            yield* sql`SELECT 1 FROM oauth_refresh_tokens r JOIN oauth_grants g ON g.id=r.grant_id
+                    WHERE r.family_id=${familyId} AND r.user_id=${claims.sub} AND r.workspace_id IS NOT DISTINCT FROM ${claims.workspaceId}
+                    AND r.revoked_at IS NULL AND r.expires_at>now() AND g.revoked_at IS NULL LIMIT 1`.pipe(
+              Effect.orDie
+            );
+          if (!active.length) {
+            return yield* new UnauthorizedError({
+              message: "Authorization expired or revoked",
+            });
+          }
+          return claims;
+        });
+
       const revoke = (token: string) =>
         Effect.gen(function* () {
-          const tokenHash = yield* Effect.promise(() => sha256Hex(token));
-          yield* sql`UPDATE oauth_refresh_tokens SET revoked_at = now() WHERE token_hash = ${tokenHash} AND revoked_at IS NULL`;
-        }).pipe(Effect.ignore);
+          const familyId = yield* Effect.gen(function* () {
+            if (token.includes(".")) {
+              const claims = yield* tokens
+                .verifySignedToken(token)
+                .pipe(Effect.option);
+              return Option.isSome(claims) ? claims.value.familyId : undefined;
+            }
+            const hash = yield* Effect.promise(() => sha256Hex(token));
+            const row = yield* findRefresh(hash).pipe(Effect.orDie);
+            return Option.isSome(row) ? row.value.familyId : undefined;
+          });
+          if (familyId) {
+            yield* sql
+              .withTransaction(
+                Effect.gen(function* () {
+                  yield* lockFamily(familyId);
+                  yield* revokeFamily(familyId);
+                })
+              )
+              .pipe(Effect.orDie);
+          }
+        });
 
       return OAuthFlowService.of({
+        verifyAccessToken,
         issueCode,
         exchangeCode,
         refresh,

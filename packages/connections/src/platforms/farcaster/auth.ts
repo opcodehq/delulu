@@ -1,27 +1,57 @@
+import { z } from "zod";
 import { callbackRedirect } from "../../callback-response";
-import type { CallbackContext, PlatformAuth } from "../../types";
-import { CONNECT_URL } from "./constants";
+import type { PlatformAuth } from "../../types";
+import { API_BASE } from "./constants";
 
-/**
- * Farcaster has no standard OAuth. Connecting happens through Warpcast's
- * signed-key-request (signer approval) flow, which lives in the app route
- * (`apps/app/app/api/farcaster/connect`) — it generates an Ed25519 keypair,
- * signs an EIP-712 signed-key-request, and polls Warpcast for approval. There is
- * no OAuth-style code exchange callback to port here, so `getConnectUrl` returns
- * the static Warpcast URL and `handleCallback` simply redirects to the socials
- * success page.
- */
+export const signerCredentials = z.object({
+  apiKey: z
+    .string()
+    .trim()
+    .min(1)
+    .max(512)
+    .regex(/^[!-~]+$/),
+  signerUuid: z.string().trim().uuid().toLowerCase(),
+});
+export type SignerCredentials = z.infer<typeof signerCredentials>;
+
+const approvedSigner = z.object({
+  status: z.literal("approved"),
+  signer_uuid: z.string().uuid().toLowerCase(),
+  fid: z.number().int().positive().safe(),
+});
+
+export async function verifyFarcasterSigner(credentials: SignerCredentials) {
+  const { apiKey, signerUuid } = signerCredentials.parse(credentials);
+  const url = new URL(API_BASE + "/signer/");
+  url.searchParams.set("signer_uuid", signerUuid);
+  const response = await fetch(url, {
+    headers: { "x-api-key": apiKey },
+    redirect: "error",
+    cache: "no-store",
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) {
+    if ([400, 401, 403, 404].includes(response.status)) {
+      return null;
+    }
+    throw new Error("Signer lookup unavailable");
+  }
+  const result = approvedSigner.safeParse(await response.json());
+  if (!result.success || result.data.signer_uuid !== signerUuid) {
+    return null;
+  }
+  return String(result.data.fid);
+}
+
 export const farcasterAuth: PlatformAuth = {
   scopes: [],
   isMultiStep: false,
-
-  getConnectUrl(): string {
-    return CONNECT_URL;
+  getConnectUrl() {
+    throw new Error("Use the Farcaster signer connection endpoint");
   },
-
-  handleCallback(_ctx: CallbackContext): Promise<Response> {
+  handleCallback() {
     return Promise.resolve(
-      callbackRedirect("/socials?success=true&provider=farcaster")
+      callbackRedirect("/socials?error=farcaster_signer_required")
     );
   },
 };

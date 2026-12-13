@@ -48,7 +48,12 @@ export const linkedinAuth: PlatformAuth = {
   getConnectUrl(ctx?: ConnectContext): string {
     const clientId = process.env.LINKEDIN_CLIENT_ID ?? "";
     const callbackUrl = process.env.LINKEDIN_CALLBACK_URL ?? "";
-    const scopes = SCOPES.join("%20");
+    const scopes = (
+      ctx?.includeInsights &&
+      process.env.LINKEDIN_MEMBER_ANALYTICS_ENABLED === "true"
+        ? [...SCOPES, "r_member_postAnalytics"]
+        : SCOPES
+    ).join("%20");
 
     const state = ctx?.state ? `&state=${encodeURIComponent(ctx.state)}` : "";
     return `https://www.linkedin.com/oauth/v2/authorization?response_type=code&client_id=${clientId}&redirect_uri=${callbackUrl}&scope=${scopes}${state}`;

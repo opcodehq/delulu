@@ -91,6 +91,8 @@ export interface AgentRuntimeGatewayBinding {
  */
 export interface Env {
   readonly JOBS?: JobNamespace;
+  readonly DELULU_WEBHOOK_WORKSPACES?: string;
+  readonly DELULU_WEBHOOK_SVIX_TOKEN?: string;
   readonly SCHEDULER_URL?: string;
   readonly SCHEDULER_SECRET?: string;
   readonly SCHEDULER_PAUSED?: string;
@@ -148,6 +150,8 @@ export interface Env {
   readonly WHATSAPP_VERIFY_TOKEN?: string;
   readonly WHATSAPP_APP_SECRET?: string;
   readonly WHATSAPP_ACCESS_TOKEN?: string;
+  readonly GOOGLE_ADS_CLEANUP?: string;
+  readonly META_ADS_CLEANUP?: string;
   readonly API_MAINTENANCE?: string;
   readonly DATABASE_URL?: string;
   readonly HYPERDRIVE?: Hyperdrive;

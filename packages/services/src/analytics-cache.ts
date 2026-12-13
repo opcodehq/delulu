@@ -94,13 +94,18 @@ export const operationalStatsVersionKey = (workspaceId: string): string =>
 export const insightPeriodCacheKey = (input: {
   readonly workspaceId: string;
   readonly connectionId: string;
+  readonly revision: string;
   readonly since: string;
   readonly until: string;
 }): string =>
-  `analytics:insights:${input.workspaceId}:${input.connectionId}:${input.since}:${input.until}`;
+  `analytics:insights:v3:${input.workspaceId}:${input.connectionId}:${input.revision}:${input.since}:${input.until}`;
 
 export const recentMediaCacheKey = (input: {
+  readonly platform: string;
+  readonly since: string;
+  readonly until: string;
   readonly workspaceId: string;
   readonly connectionId: string;
+  readonly revision: string;
 }): string =>
-  `analytics:insights:${input.workspaceId}:${input.connectionId}:recent-media`;
+  `analytics:insights:v3:${input.workspaceId}:${input.connectionId}:${input.revision}:recent-media:${input.platform === "YOUTUBE" || input.platform === "PINTEREST" ? `${input.since}:${input.until}` : "lifetime"}`;

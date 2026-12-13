@@ -38,3 +38,11 @@ Device authorization works for pasted skills, terminal tools, and agents that ca
 ## Credential boundaries
 
 The packaged skill stores no credentials. The CLI credential file is mode `0600`, and machine output never contains access or refresh tokens. Hosted MCP receives bearer tokens through its transport and validates them with the app authorization server.
+
+## Rotation and revocation
+
+Serialize refresh requests per authorization and store each returned refresh token before making another request. Reusing a rotated refresh token invalidates every access and refresh token from that authorization. A separately approved login remains independent.
+
+Send a form-encoded `token` to `POST /oauth/revoke` to end an authorization. Supply its current access token or a refresh token from the same rotation chain. After revocation, introspection reports the access token as inactive and new API requests fail authentication. A request already accepted by a publishing provider may still complete.
+
+During the upgrade to family-bound access tokens, earlier access tokens without a family identifier will receive a 401. Refresh once using the stored refresh token. If refresh fails with `invalid_grant`, restart authorization. Never replay a write with an unknown outcome without first checking the operation status.

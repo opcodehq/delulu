@@ -4,6 +4,9 @@ import { ConnectionStore } from "../../services/connection-store";
 import type { PublishContext } from "../../types";
 import { youtubePublisher } from "./publish";
 
+const channelResponse = () => Response.json({ items: [{ id: "channel" }] });
+const videoResponse = (id: string) =>
+  Response.json({ id, snippet: { channelId: "channel" } });
 const Store = Layer.succeed(
   ConnectionStore,
   ConnectionStore.of({
@@ -53,12 +56,14 @@ describe("durable YouTube upload", () => {
       vi.fn(async (url) =>
         String(url).includes("oauth2")
           ? Response.json({ access_token: "access" })
-          : String(url).includes("media.test")
-            ? new Response("v", {
-                status: 206,
-                headers: { "content-range": "bytes 0-0/5" },
-              })
-            : new Response("expired", { status })
+          : String(url).includes("/youtube/v3/channels?")
+            ? channelResponse()
+            : String(url).includes("media.test")
+              ? new Response("v", {
+                  status: 206,
+                  headers: { "content-range": "bytes 0-0/5" },
+                })
+              : new Response("expired", { status })
       )
     );
     await expect(run(ctx)).rejects.toMatchObject({
@@ -82,17 +87,19 @@ describe("durable YouTube upload", () => {
       vi.fn(async (url) =>
         String(url).includes("oauth2")
           ? Response.json({ access_token: "access" })
-          : String(url).includes("media.test")
-            ? new Response("v", {
-                status: 206,
-                headers: { "content-range": "bytes 0-0/5" },
-              })
-            : ++calls === 1 || pending
-              ? new Response(null, {
-                  status: 308,
-                  headers: { range: "bytes=0-4" },
+          : String(url).includes("/youtube/v3/channels?")
+            ? channelResponse()
+            : String(url).includes("media.test")
+              ? new Response("v", {
+                  status: 206,
+                  headers: { "content-range": "bytes 0-0/5" },
                 })
-              : Response.json({ id: "complete" })
+              : ++calls === 1 || pending
+                ? new Response(null, {
+                    status: 308,
+                    headers: { range: "bytes=0-4" },
+                  })
+                : videoResponse("complete")
       )
     );
     if (pending) {
@@ -128,6 +135,9 @@ describe("durable YouTube upload", () => {
         if (String(url).includes("oauth2")) {
           return Response.json({ access_token: "access" });
         }
+        if (String(url).includes("/youtube/v3/channels?")) {
+          return channelResponse();
+        }
         if (String(url).includes("media.test")) {
           const range = new Headers(init.headers).get("range");
           return range === "bytes=0-0"
@@ -148,7 +158,7 @@ describe("durable YouTube upload", () => {
                 status: 308,
                 headers: { range: "bytes=0-4" },
               })
-            : Response.json({ id: "confirmed" });
+            : videoResponse("confirmed");
       })
     );
     const result = await run(ctx);
@@ -167,16 +177,18 @@ describe("durable YouTube upload", () => {
     const fetcher = vi.fn(async (url) =>
       String(url).includes("oauth2")
         ? Response.json({ access_token: "access" })
-        : String(url).includes("media.test")
-          ? new Response("v", {
-              status: 206,
-              headers: { "content-range": "bytes 0-0/5" },
-            })
-          : Response.json({ id: "already-published" })
+        : String(url).includes("/youtube/v3/channels?")
+          ? channelResponse()
+          : String(url).includes("media.test")
+            ? new Response("v", {
+                status: 206,
+                headers: { "content-range": "bytes 0-0/5" },
+              })
+            : videoResponse("already-published")
     );
     vi.stubGlobal("fetch", fetcher);
     expect((await run(ctx)).platformPostId).toBe("already-published");
-    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(fetcher).toHaveBeenCalledTimes(4);
   });
   it("preserves a published video when an optional thumbnail is rejected", async () => {
     const ctx = context({ youtubeVideoId: "published" });
@@ -187,12 +199,319 @@ describe("durable YouTube upload", () => {
       vi.fn(async (url) =>
         String(url).includes("oauth2")
           ? Response.json({ access_token: "access" })
-          : new Response("denied", { status: 403 })
+          : String(url).includes("/youtube/v3/channels?")
+            ? channelResponse()
+            : new Response("denied", { status: 403 })
       )
     );
     expect((await run(ctx)).platformPostId).toBe("published");
     expect(ctx.persistProviderState).toHaveBeenCalledWith(
       expect.objectContaining({ youtubeThumbnailError: expect.any(String) })
     );
+  });
+});
+
+it("recovers a confirmed video without another OAuth exchange", async () => {
+  const fetcher = vi.fn().mockRejectedValue(new Error("offline"));
+  vi.stubGlobal("fetch", fetcher);
+  const result = await run(context({ youtubeVideoId: "existing" }));
+  expect(result.platformPostId).toBe("existing");
+  expect(fetcher).not.toHaveBeenCalled();
+});
+it.each([
+  "bytes=2-3",
+  "bytes=0-5",
+  "bytes=0-1.5",
+  "nonsense",
+  "bytes=0-0,2-3",
+])("rejects an impossible probe range %s before sending a chunk", async (range) => {
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ access_token: "access" }))
+    .mockResolvedValueOnce(channelResponse())
+    .mockResolvedValueOnce(
+      new Response("v", {
+        status: 206,
+        headers: { "content-range": "bytes 0-0/5" },
+      })
+    )
+    .mockResolvedValueOnce(
+      new Response(null, { status: 308, headers: { range } })
+    )
+    .mockRejectedValue(new Error("unexpected"));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(
+    run(
+      context({ youtubeUploadUrl: "https://www.googleapis.com/upload/session" })
+    )
+  ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH", retryable: false });
+  expect(fetcher).toHaveBeenCalledTimes(4);
+});
+it.each([
+  { youtubeUploadUrl: " " },
+  { youtubeVideoId: 123 },
+  { youtubeVideoId: " " },
+  { youtubeUploadUrl: "https://www.googleapis.com:444/upload/session" },
+])("never creates another upload with malformed progress %j", async (state) => {
+  const fetcher = vi.fn().mockRejectedValue(new Error("offline"));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(run(context(state))).rejects.toMatchObject({
+    code: "AMBIGUOUS_PUBLISH",
+  });
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("sends authored metadata, visibility and disclosures without adding Shorts or a category", async () => {
+  const ctx = context();
+  ctx.content.providerSettings = {
+    type: "YOUTUBE",
+    socialProviderId: "youtube",
+    settings: {
+      privacy: "UNLISTED",
+      madeForKids: true,
+      containsSyntheticMedia: true,
+    },
+  };
+  ctx.content.content[0].tags = ["two words", "tag"];
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ access_token: "access" }))
+    .mockResolvedValueOnce(channelResponse())
+    .mockResolvedValueOnce(
+      new Response("v", {
+        status: 206,
+        headers: { "content-range": "bytes 0-0/5" },
+      })
+    )
+    .mockResolvedValueOnce(
+      new Response(null, {
+        headers: { location: "https://www.googleapis.com/upload/session" },
+      })
+    )
+    .mockResolvedValueOnce(videoResponse("confirmed"));
+  vi.stubGlobal("fetch", fetcher);
+  const result = await run(ctx);
+  expect(JSON.parse(fetcher.mock.calls[3][1].body)).toEqual({
+    snippet: {
+      title: "Title",
+      description: "Caption",
+      tags: ["two words", "tag"],
+    },
+    status: {
+      privacyStatus: "unlisted",
+      selfDeclaredMadeForKids: true,
+      containsSyntheticMedia: true,
+    },
+  });
+  expect(result.platformPostUrl).toBe(
+    "https://www.youtube.com/watch?v=confirmed"
+  );
+});
+
+it.each([
+  "age restriction",
+  "extra segment",
+  "extra media",
+  "invalid title",
+  "overlong tags",
+])("blocks %s before a new upload", async (reason) => {
+  const ctx = context();
+  const segment = ctx.content.content[0];
+  if (reason === "age restriction") {
+    ctx.content.providerSettings = {
+      type: "YOUTUBE",
+      socialProviderId: "youtube",
+      settings: {
+        privacy: "PRIVATE",
+        madeForKids: false,
+        ageRestriction: true,
+      },
+    };
+  }
+  if (reason === "extra segment") {
+    ctx.content.content.push(segment);
+  }
+  if (reason === "extra media") {
+    segment.media.push(segment.media[0]);
+  }
+  if (reason === "invalid title") {
+    segment.title = "<hidden>";
+  }
+  if (reason === "overlong tags") {
+    segment.tags = ["a".repeat(494), "two b"];
+  }
+  const fetcher = vi.fn().mockRejectedValue(new Error("unexpected"));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(run(ctx)).rejects.toMatchObject({ code: "INVALID_MEDIA" });
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it.each([
+  {},
+  { youtubeUploadUrl: "https://www.googleapis.com/upload/session" },
+])("rejects the wrong refreshed channel before reading media or uploading %j", async (state) => {
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ access_token: "access" }))
+    .mockResolvedValueOnce(Response.json({ items: [{ id: "wrong" }] }))
+    .mockRejectedValue(new Error("unexpected request"));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(run(context(state))).rejects.toMatchObject({
+    code:
+      "youtubeUploadUrl" in state ? "AMBIGUOUS_PUBLISH" : "PROFILE_NOT_FOUND",
+    retryable: false,
+  });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  const channel = new URL(String(fetcher.mock.calls[1][0]));
+  expect(channel.pathname).toBe("/youtube/v3/channels");
+  expect(channel.searchParams.get("mine")).toBe("true");
+  expect(channel.searchParams.has("access_token")).toBe(false);
+  expect(fetcher.mock.calls[1][1].redirect).toBe("error");
+});
+
+const binding = {
+  postId: "post",
+  connectionId: "youtube",
+  channelId: "channel",
+};
+const session = "https://www.googleapis.com/upload/session";
+
+it.each([
+  { youtubeBinding: { ...binding, postId: "other" }, youtubeVideoId: "saved" },
+  {
+    youtubeBinding: { ...binding, channelId: "other" },
+    youtubeUploadUrl: session,
+  },
+  {
+    youtubeBinding: { ...binding, connectionId: "other" },
+    youtubeVideoId: "saved",
+  },
+  { youtubeBinding: binding },
+  { youtubeVideoId: "saved", youtubeUploadUrl: session },
+])("rejects an unrelated or incomplete YouTube checkpoint %j", async (state) => {
+  const fetcher = vi.fn().mockRejectedValue(new Error("unexpected request"));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(run(context(state))).rejects.toMatchObject({
+    code: "AMBIGUOUS_PUBLISH",
+    retryable: false,
+  });
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it.each([
+  { id: "foreign", snippet: { channelId: "different" } },
+  { id: "missing" },
+])("refuses to confirm a video without the selected channel %j", async (receipt) => {
+  const ctx = context({ youtubeUploadUrl: session, youtubeBinding: binding });
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ access_token: "access" }))
+    .mockResolvedValueOnce(channelResponse())
+    .mockResolvedValueOnce(
+      new Response("v", {
+        status: 206,
+        headers: { "content-range": "bytes 0-0/5" },
+      })
+    )
+    .mockResolvedValueOnce(Response.json(receipt));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(run(ctx)).rejects.toMatchObject({
+    code: "AMBIGUOUS_PUBLISH",
+    retryable: false,
+  });
+  expect(ctx.persistProviderState).not.toHaveBeenCalled();
+  expect(fetcher).toHaveBeenCalledTimes(4);
+});
+
+it("preserves the original video and skips thumbnail I/O after a channel change", async () => {
+  const ctx = context({ youtubeVideoId: "saved", youtubeBinding: binding });
+  ctx.content.content[0].media[0].thumbnailBucketUrl =
+    "https://media.test/thumb.jpg";
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ access_token: "access" }))
+    .mockResolvedValueOnce(Response.json({ items: [{ id: "other" }] }));
+  vi.stubGlobal("fetch", fetcher);
+  expect((await run(ctx)).platformPostId).toBe("saved");
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(ctx.persistProviderState).toHaveBeenCalledWith({
+    youtubeVideoId: "saved",
+    youtubeBinding: binding,
+    youtubeThumbnailComplete: true,
+    youtubeThumbnailError: expect.any(String),
+  });
+});
+
+it.each([
+  403, 429, 503,
+])("classifies a failed channel check without returning response details (%i)", async (status) => {
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ access_token: "credential" }))
+    .mockResolvedValueOnce(new Response("private error", { status }));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(run(context())).rejects.toMatchObject({
+    code: status === 429 ? "RATE_LIMITED" : "API_ERROR",
+    retryable: status !== 403,
+    message: "YouTube API error (" + status + ")",
+  });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  true,
+  false,
+])("checks category assignment before creating a new upload (assignable %s)", async (assignable) => {
+  const ctx = context();
+  ctx.content.providerSettings = {
+    type: "YOUTUBE",
+    socialProviderId: "youtube",
+    settings: {
+      privacy: "PRIVATE",
+      madeForKids: false,
+      category: { id: "27", regionCode: "US" },
+    },
+  };
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ access_token: "access" }))
+    .mockResolvedValueOnce(channelResponse())
+    .mockResolvedValueOnce(
+      Response.json({
+        items: [{ id: "27", snippet: { title: "Education", assignable } }],
+      })
+    )
+    .mockResolvedValueOnce(
+      new Response("v", {
+        status: 206,
+        headers: { "content-range": "bytes 0-0/5" },
+      })
+    )
+    .mockResolvedValueOnce(
+      new Response(null, { headers: { location: session } })
+    )
+    .mockResolvedValueOnce(videoResponse("confirmed"));
+  vi.stubGlobal("fetch", fetcher);
+  if (!assignable) {
+    await expect(run(ctx)).rejects.toMatchObject({ code: "INVALID_MEDIA" });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(ctx.persistProviderState).not.toHaveBeenCalled();
+    return;
+  }
+  await run(ctx);
+  expect(new URL(fetcher.mock.calls[2][0]).searchParams.get("regionCode")).toBe(
+    "US"
+  );
+  expect(JSON.parse(fetcher.mock.calls[4][1].body)).toMatchObject({
+    snippet: { categoryId: "27" },
+    status: { privacyStatus: "private" },
+  });
+  expect(ctx.persistProviderState).toHaveBeenNthCalledWith(1, {
+    youtubeUploadUrl: session,
+    youtubeBinding: binding,
+  });
+  expect(ctx.persistProviderState).toHaveBeenNthCalledWith(2, {
+    youtubeVideoId: "confirmed",
+    youtubeBinding: binding,
   });
 });

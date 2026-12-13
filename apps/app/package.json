@@ -33,6 +33,7 @@
     "@delulu/next-config": "workspace:*",
     "@delulu/notifications": "workspace:*",
     "@delulu/observability": "workspace:*",
+    "@delulu/payments": "workspace:*",
     "@delulu/security": "workspace:*",
     "@delulu/seo": "workspace:*",
     "@delulu/webhooks": "workspace:*",

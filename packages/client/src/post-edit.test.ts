@@ -1,0 +1,96 @@
+import { expect, it } from "vitest";
+import { makePostEdit } from "./post-edit.js";
+
+const connections = [
+  { id: "channel", platform: "YOUTUBE" },
+  { id: "page", platform: "FACEBOOK" },
+];
+const media = [
+  {
+    id: "media_aaaaaaaaaaaa",
+    thumbnailMediaId: "media_bbbbbbbbbbbb",
+    altText: "Waves",
+  },
+];
+const segment = { text: "Film", title: "Summer", tags: ["Festival"], media };
+const current = {
+  groups: [{ id: "default", isDefault: true, segments: [segment] }],
+  draftVersion: 7,
+  targets: [],
+  draftTargets: [
+    {
+      connectionId: "channel",
+      groupId: "default",
+      scheduledAt: "2030-05-01T12:00:00Z",
+      settings: {
+        platform: "YOUTUBE",
+        values: {
+          privacy: "PRIVATE",
+          madeForKids: true,
+          category: { id: "27", regionCode: "US" },
+        },
+      },
+    },
+    {
+      connectionId: "page",
+      groupId: "default",
+      scheduledAt: "2030-05-01T13:00:00Z",
+      settings: {
+        platform: "FACEBOOK",
+        values: {
+          privacy: "PUBLIC",
+          destinationLink: "https://example.com/film",
+        },
+      },
+    },
+  ],
+} as const;
+
+it("keeps both target times and attachment metadata on caption edits", () => {
+  for (const change of [
+    { text: "New" },
+    { text: "New", media: [{ id: media[0]!.id }] },
+  ]) {
+    const edit = makePostEdit(current, { connections, content: [change] });
+    expect(edit).toMatchObject({
+      expectedDraftVersion: 7,
+      replaceSelectedRevision: false,
+      groups: [{ segments: [{ ...segment, text: "New" }] }],
+    });
+    expect(edit.targets).toEqual(current.draftTargets);
+  }
+});
+it("changes only the YouTube audience and keeps the Page destination", () => {
+  const edit = makePostEdit(current, {
+    connections,
+    youtube: { privacy: "UNLISTED", madeForKids: false },
+  });
+  expect(edit.targets[0]?.settings.values).toEqual({
+    privacy: "UNLISTED",
+    madeForKids: false,
+    category: { id: "27", regionCode: "US" },
+  });
+  expect(edit.targets[1]).toEqual(current.draftTargets[1]);
+});
+it("replaces the selected revision only for explicit scheduling or unscheduling", () => {
+  for (const scheduledAt of [null, "2032-03-04T00:00:00Z"]) {
+    const edit = makePostEdit(current, { connections, scheduledAt });
+    expect(edit.replaceSelectedRevision).toBe(true);
+    expect(edit.intent).toBe(scheduledAt ? "schedule" : "draft");
+    expect(edit.targets.map((t) => t.scheduledAt)).toEqual([
+      scheduledAt,
+      scheduledAt,
+    ]);
+  }
+});
+it("rejects accidental segment loss and invalid replacement media", () => {
+  expect(() => makePostEdit(current, { connections, content: [] })).toThrow(
+    "number of segments"
+  );
+  expect(() =>
+    makePostEdit(current, {
+      connections,
+      content: [{ text: "Film", media: [{ id: "temporary" }] }],
+    })
+  ).toThrow("not ready");
+});

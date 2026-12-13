@@ -54,7 +54,10 @@ const publish = (value = content()) =>
       .pipe(Effect.provide(Store))
   );
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe("Pinterest selected destination", () => {
   it("uses the selected board and authored link and returns the Pin permalink", async () => {
@@ -162,4 +165,315 @@ describe("Pinterest selected destination", () => {
     });
     expect(get).not.toHaveBeenCalled();
   });
+});
+
+const pinVideo = () => {
+  const value = content();
+  value.content[0].media = [
+    {
+      mediaType: "VIDEO",
+      url: "https://media.example.test/video.mp4",
+      thumbnailTimestamp: 2.7,
+      altText: "Spinning vase",
+    },
+  ];
+  return value;
+};
+const progress = {
+  pinterestMediaId: "123",
+  pinterestBoardId: "222",
+  pinterestConnectionId: "connection_pinterest",
+  pinterestPolls: 1,
+};
+const videoRun = (
+  state: Record<string, unknown>,
+  persist: (s: Record<string, unknown>) => Promise<void>,
+  value = pinVideo()
+) =>
+  Effect.runPromise(
+    pinterestPublisher
+      .publish({
+        socialProviderId: "connection_pinterest",
+        content: value,
+        providerState: state,
+        persistProviderState: persist,
+      })
+      .pipe(Effect.provide(Store))
+  );
+
+it("streams a signed upload once, resumes processing and closes recovery before creating one Pin", async () => {
+  let saved: Record<string, unknown> = {};
+  const persist = async (s: Record<string, unknown>) => {
+    saved = s;
+  };
+  const uploadUrl =
+    "https://pinterest-media-upload.s3-accelerate.amazonaws.com/";
+  const post = vi
+    .spyOn(axios, "post")
+    .mockResolvedValueOnce({
+      data: {
+        media_type: "video",
+        media_id: "123",
+        upload_url: uploadUrl,
+        upload_parameters: {
+          key: "file-key",
+          policy: "signed",
+          "Content-Type": "multipart/form-data",
+        },
+      },
+    })
+    .mockRejectedValueOnce(new Error("lost response"));
+  vi.spyOn(axios, "get").mockImplementation(async (url) => ({
+    data: url.includes("/boards/")
+      ? { id: "222" }
+      : {
+          media_id: "123",
+          media_type: "video",
+          status: saved.pinterestPolls === 0 ? "processing" : "succeeded",
+        },
+  }));
+  let uploaded: Request | undefined;
+  let form: FormData | undefined;
+  const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+    if (url === uploadUrl) {
+      uploaded = new Request(url, init);
+      form = await uploaded.formData();
+      return new Response(null, { status: 204 });
+    }
+    return new Response("video", {
+      headers: { "content-length": "5", "content-type": "video/mp4" },
+    });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  await expect(videoRun(saved, persist)).rejects.toMatchObject({
+    code: "PUBLISH_CONTINUATION",
+  });
+  expect(saved).toEqual(progress);
+  expect(uploaded?.headers.has("authorization")).toBe(false);
+
+  expect(form?.get("policy")).toBe("signed");
+  expect(await (form?.get("file") as File).text()).toBe("video");
+  await expect(videoRun(saved, persist)).rejects.toMatchObject({
+    code: "AMBIGUOUS_PUBLISH",
+  });
+  expect(post.mock.calls[1]?.[1]).toMatchObject({
+    board_id: "222",
+    board_section_id: "333",
+    alt_text: "Spinning vase",
+    media_source: {
+      source_type: "video_id",
+      media_id: "123",
+      cover_image_key_frame_time: 2,
+    },
+  });
+  await expect(videoRun(saved, persist)).rejects.toMatchObject({
+    code: "AMBIGUOUS_PUBLISH",
+  });
+  expect(post).toHaveBeenCalledTimes(2);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it("prefers an authored cover and records a confirmed video Pin", async () => {
+  const value = pinVideo();
+  value.content[0].media[0].thumbnailBucketUrl =
+    "https://media.example.test/cover.jpg";
+  vi.spyOn(axios, "get")
+    .mockResolvedValueOnce({ data: { id: "222" } })
+    .mockResolvedValueOnce({
+      data: { media_id: "123", media_type: "video", status: "succeeded" },
+    });
+  const post = vi
+    .spyOn(axios, "post")
+    .mockResolvedValue({ data: { id: "555" } });
+  const result = await videoRun(progress, vi.fn(), value);
+  expect(result.platformPostId).toBe("555");
+  expect(post.mock.calls[0]?.[1]).toHaveProperty("media_source", {
+    source_type: "video_id",
+    media_id: "123",
+    cover_image_url: "https://media.example.test/cover.jpg",
+  });
+});
+it.each([
+  "failed",
+  "unknown",
+  "wrong id",
+  "expired",
+  "lease lost",
+])("never creates a video Pin after %s", async (reason) => {
+  vi.spyOn(axios, "get")
+    .mockResolvedValueOnce({ data: { id: "222" } })
+    .mockResolvedValueOnce({
+      data: {
+        media_id: reason === "wrong id" ? "999" : "123",
+        media_type: "video",
+        status:
+          reason === "expired"
+            ? "processing"
+            : reason === "lease lost"
+              ? "succeeded"
+              : reason,
+      },
+    });
+  const post = vi
+    .spyOn(axios, "post")
+    .mockRejectedValue(new Error("unexpected"));
+  await expect(
+    videoRun(
+      { ...progress, pinterestPolls: reason === "expired" ? 29 : 1 },
+      async () => {
+        if (reason === "lease lost") {
+          throw new Error("lease lost");
+        }
+      }
+    )
+  ).rejects.toMatchObject({
+    code:
+      reason === "lease lost" ? "AMBIGUOUS_PUBLISH" : "MEDIA_PROCESSING_FAILED",
+  });
+  expect(post).not.toHaveBeenCalled();
+});
+
+it.each([
+  "truncated",
+  "oversized",
+  "unknown length",
+  "unsigned endpoint",
+])("rejects a %s video transfer without sending a Pin", async (reason) => {
+  vi.spyOn(axios, "get").mockResolvedValue({ data: { id: "222" } });
+  const post = vi.spyOn(axios, "post").mockResolvedValueOnce({
+    data: {
+      media_type: "video",
+      media_id: "123",
+      upload_url:
+        reason === "unsigned endpoint"
+          ? "http://example.test/"
+          : "https://pinterest-media-upload.s3-accelerate.amazonaws.com/",
+      upload_parameters: { key: "key" },
+    },
+  });
+  const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+    if (init.method === "POST") {
+      await new Request(url, init).arrayBuffer();
+      return new Response(null, { status: 204 });
+    }
+    return new Response("video", {
+      headers:
+        reason === "unknown length"
+          ? {}
+          : { "content-length": reason === "truncated" ? "6" : "4" },
+    });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const save = vi.fn();
+  await expect(videoRun({}, save)).rejects.toBeDefined();
+  expect(save).not.toHaveBeenCalled();
+  expect(post).toHaveBeenCalledOnce();
+  if (reason === "unsigned endpoint") {
+    expect(fetcher).not.toHaveBeenCalled();
+  }
+});
+
+it.each([
+  { pinterestConnectionId: "other" },
+  { pinterestBoardId: "999" },
+])("rejects video progress for a different destination %j", async (change) => {
+  vi.spyOn(axios, "get").mockResolvedValue({ data: { id: "222" } });
+  const post = vi
+    .spyOn(axios, "post")
+    .mockRejectedValue(new Error("unexpected"));
+  await expect(
+    videoRun({ ...progress, ...change }, vi.fn())
+  ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+  expect(post).not.toHaveBeenCalled();
+});
+
+it("refreshes under the connection lock before a scheduled Pin reads the board", async () => {
+  const update = vi.fn(() => Effect.void);
+  const lock = vi.fn();
+  const store = Layer.succeed(
+    ConnectionStore,
+    ConnectionStore.of({
+      getSocialProviderWithDecryptedTokens: () =>
+        Effect.succeed({
+          _id: "connection_pinterest",
+          socialType: "PINTEREST",
+          accessToken: "expired",
+          refreshToken: "renew",
+          expiresIn: 0,
+        }),
+      updateSocialProvider: update,
+      withTokenRefreshLock: <A, E>(
+        id: string,
+        refresh: Effect.Effect<A, E>
+      ) => {
+        lock(id);
+        return refresh;
+      },
+    })
+  );
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValueOnce(
+      Response.json({
+        access_token: "fresh",
+        refresh_token: "rotated",
+        expires_in: 86_400,
+      })
+    )
+  );
+  const get = vi.spyOn(axios, "get").mockResolvedValue({ data: { id: "222" } });
+  vi.spyOn(axios, "post").mockResolvedValue({ data: { id: "555" } });
+  await Effect.runPromise(
+    pinterestPublisher
+      .publish({ socialProviderId: "connection_pinterest", content: content() })
+      .pipe(Effect.provide(store))
+  );
+  expect(lock).toHaveBeenCalledTimes(1);
+  expect(update).toHaveBeenCalledWith(
+    expect.objectContaining({ accessToken: "fresh", refreshToken: "rotated" })
+  );
+  expect(get).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ headers: { Authorization: "Bearer fresh" } })
+  );
+});
+
+it.each([
+  content,
+  pinVideo,
+])("rejects a different board before any upload or Pin creation", async (make) => {
+  vi.spyOn(axios, "get").mockResolvedValue({ data: { id: "999" } });
+  const post = vi
+    .spyOn(axios, "post")
+    .mockResolvedValue({ data: { id: "555" } });
+  await expect(videoRun({}, vi.fn(), make())).rejects.toMatchObject({
+    code: "PUBLISH_REJECTED",
+  });
+  expect(post).not.toHaveBeenCalled();
+});
+
+it.each([
+  { board_id: "999" },
+  { board_section_id: "999" },
+])("requires reconciliation on a conflicting Pin receipt %j", async (change) => {
+  vi.spyOn(axios, "get").mockResolvedValue({ data: { id: "222" } });
+  const post = vi
+    .spyOn(axios, "post")
+    .mockResolvedValue({ data: { id: "555", ...change } });
+  await expect(publish()).rejects.toMatchObject({
+    code: "AMBIGUOUS_PUBLISH",
+    retryable: false,
+  });
+  expect(post).toHaveBeenCalledOnce();
+});
+
+it("rejects an ad-only board even when its ID was entered manually", async () => {
+  vi.spyOn(axios, "get").mockResolvedValue({
+    data: { id: "222", is_ads_only: true },
+  });
+  const post = vi
+    .spyOn(axios, "post")
+    .mockResolvedValue({ data: { id: "555" } });
+  await expect(publish()).rejects.toMatchObject({ code: "PUBLISH_REJECTED" });
+  expect(post).not.toHaveBeenCalled();
 });

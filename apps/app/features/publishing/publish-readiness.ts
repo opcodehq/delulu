@@ -1,12 +1,23 @@
+import { threadIssue } from "@delulu/connections/catalog";
+import {
+  blueskyCardIssue,
+  blueskyLanguageIssue,
+} from "@delulu/core/publishing/bluesky";
+import { facebookStoryIssue } from "@delulu/core/publishing/facebook";
+import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
 import type {
   FullPostType,
+  ProviderSetting,
   SocialProviderType,
   SocialType,
 } from "@delulu/core/publishing/post";
 import {
+  threadsPreviewIssue,
+  threadsTopicIssue,
+} from "@delulu/core/publishing/threads";
+import {
   PLATFORM_CHARACTER_LIMITS,
   PLATFORM_MEDIA_RULES,
-  shouldUseMultiPostLayout,
 } from "@/features/publishing/platform-rules";
 
 export interface PublishIssue {
@@ -42,7 +53,8 @@ function mediaIssue(socialType: SocialType, segments: Segment[]) {
  */
 export function getPublishIssues(
   selected: SocialProviderType[],
-  post: Pick<FullPostType, "content" | "alternativeContent">
+  post: Pick<FullPostType, "content" | "alternativeContent">,
+  settings: Record<string, ProviderSetting> = {}
 ): PublishIssue[] {
   if (selected.length === 0) {
     return [{ id: "channels", message: "Choose at least one channel" }];
@@ -62,12 +74,52 @@ export function getPublishIssues(
         message: `${name}: ${message}`,
       });
 
-    // Mirrors the save-time guard in use-post-actions: only X and Threads
-    // accept ordered threads.
-    if (segments.length > 1 && !shouldUseMultiPostLayout(socialType, [])) {
-      push("thread", "Threads aren't supported. Keep a single post");
+    const thread = threadIssue(socialType, segments.length);
+    if (thread) {
+      push("thread", thread);
     }
 
+    const target = settings[socialId];
+    if (socialType === "THREADS" && target?.type === "THREADS") {
+      const topic = threadsTopicIssue(target.settings.topicTag);
+      const preview = threadsPreviewIssue(
+        target.settings.previewLink,
+        Boolean(segments[0]?.media.length)
+      );
+      if (topic) {
+        push("topic", topic);
+      }
+      if (preview) {
+        push("preview", preview);
+      }
+    }
+    if (socialType === "BLUESKY" && target?.type === "BLUESKY") {
+      const card = blueskyCardIssue(
+        target.settings.card,
+        Boolean(segments[0]?.media.length)
+      );
+      if (card) {
+        push("preview", card);
+      }
+      const issue = blueskyLanguageIssue(target.settings.languages);
+      if (issue) {
+        push("languages", issue);
+      }
+    }
+    if (socialType === "FACEBOOK" && target?.type === "FACEBOOK") {
+      const issue = facebookStoryIssue(target.settings, segments);
+      if (issue) {
+        push("story", issue);
+        continue;
+      }
+    }
+    if (socialType === "INSTAGRAM" && target?.type === "INSTAGRAM") {
+      const issue = instagramStoryIssue(target.settings, segments);
+      if (issue) {
+        push("story", issue);
+        continue;
+      }
+    }
     const media = mediaIssue(socialType, segments);
     if (media) {
       push("media", media);

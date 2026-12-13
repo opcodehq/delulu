@@ -33,6 +33,48 @@ export const createConnectionEffects = defineResourceEffects(({ client }) => ({
           query,
         }),
     }),
+  blueskyPost: (workspaceId: string, id: string, link: string) =>
+    resourceEffect({
+      queryKey: workspaceKeys.list(workspaceId, "connection-bluesky-post", {
+        id,
+        link,
+      }),
+      effect: () =>
+        client.connections.blueskyPost({
+          params: { workspaceId, id },
+          query: { link },
+        }),
+    }),
+  pinterestDestinations: (
+    workspaceId: string,
+    id: string,
+    query: EndpointQuery<ApiClient["connections"]["pinterestDestinations"]>
+  ) =>
+    resourceEffect({
+      queryKey: workspaceKeys.list(
+        workspaceId,
+        "connection-pinterest-destinations",
+        { id, ...query }
+      ),
+      effect: () =>
+        client.connections.pinterestDestinations({
+          params: { workspaceId, id },
+          query,
+        }),
+    }),
+  youtubeCategories: (workspaceId: string, id: string, regionCode: string) =>
+    resourceEffect({
+      queryKey: workspaceKeys.list(
+        workspaceId,
+        "connection-youtube-categories",
+        { id, regionCode }
+      ),
+      effect: () =>
+        client.connections.youtubeCategories({
+          params: { workspaceId, id },
+          query: { regionCode },
+        }),
+    }),
   tiktokCreatorInfo: (workspaceId: string, id: string) =>
     resourceEffect({
       queryKey: workspaceKeys.detail(
@@ -50,6 +92,17 @@ export const createConnectionEffects = defineResourceEffects(({ client }) => ({
       mutationKey: workspaceKeys.resource(workspaceId, "connections"),
       effect: (id: string) =>
         client.connections.remove({ params: { workspaceId, id } }),
+    }),
+  connectFarcaster: (workspaceId: string) =>
+    mutationEffect({
+      mutationKey: workspaceKeys.resource(workspaceId, "connections"),
+      effect: (
+        payload: EndpointPayload<ApiClient["connections"]["connectFarcaster"]>
+      ) =>
+        client.connections.connectFarcaster({
+          params: { workspaceId },
+          payload,
+        }),
     }),
   mint: (workspaceId: string, platform: string) =>
     mutationEffect({
