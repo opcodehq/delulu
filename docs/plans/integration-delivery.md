@@ -545,3 +545,9 @@ The initial route test returned 404. Local checks passed 779 unit tests, 263 ser
 The previous status command described an absent journal as an unmigrated database. The revised command reports unknown history and leaves the journal absent. Status and the migration runner share checks for duplicates, mismatched names and missing known steps. An older runner can still read a newer matching history without applying changes.
 
 On disposable PostgreSQL, the 0044 checkout reported 44 recorded and zero pending on the base database. The same checkout reported unknown IDs 0045 through 0048 on the channel replay and exited unsuccessfully. All 15 database unit tests and 16 integration tests passed, including the real CLI against a missing journal, a prefix, mixed conflicts and an unknown later release. Database type checking, lint and validation of 44 forward migrations passed. Evidence is in `.context/journal-*.log`. No deployed history was inspected.
+
+### Agency domain ownership and routing eligibility · private verification
+
+The [domain workflow](../features/brand-domains.md) uses a separate DNS challenge for each claim. The private owner API can claim, inspect, refresh and revoke. The resolver checks the exact operator mapping, a current verification and a published brand. The proposed table remains outside the migration journal and the HTTP handlers remain outside production routing.
+
+Simulated DNS and Cloudflare checks and isolated PostgreSQL tests covered malformed hosts, conflicting records, separate TLS and routing states, foreign sessions, concurrent claims, ownership changes, stale responses, expiry, revocation and transfer. Local verification passed 507 unit tests and 394 integration tests across database, services and HTTP API, plus type checks, lint and the Workers import boundary. Evidence is in `.context/brand-domain-*.log`. No external domain was provisioned or queried.
