@@ -176,6 +176,17 @@ const seed = (
     }).pipe(Effect.provide(Pg))
   );
 
+const changeDestination = (
+  connectionId: string,
+  metadata: Record<string, string>
+) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE connections SET metadata=${JSON.stringify(metadata)}::jsonb WHERE id=${connectionId}`;
+    }).pipe(Effect.provide(Pg))
+  );
+
 const disconnectDuringUpload = (connectionId: string) =>
   Effect.runPromise(
     Effect.gen(function* () {
@@ -298,6 +309,7 @@ describe("Durable publish outcomes", () => {
 
   it.each([
     "matched",
+    "disconnect",
     "creating",
     "profile",
     "post",
@@ -305,7 +317,7 @@ describe("Durable publish outcomes", () => {
     "video",
     "legacy",
   ])("checks a Pinterest video checkpoint before worker dispatch (%s)", async (scenario) => {
-    const blocked = scenario !== "matched";
+    const blocked = scenario !== "matched" && scenario !== "disconnect";
     const profileId = crypto.randomUUID();
     const seeded = await seed("Pin video", true, true);
     const token = await Effect.runPromise(
@@ -346,8 +358,13 @@ describe("Durable publish outcomes", () => {
     const get = vi
       .spyOn(axios, "get")
       .mockResolvedValueOnce({ data: { id: "222" } })
-      .mockResolvedValueOnce({
-        data: { media_id: "123", media_type: "video", status: "succeeded" },
+      .mockImplementationOnce(async () => {
+        if (scenario === "disconnect") {
+          await disconnectDuringUpload(seeded.connectionId);
+        }
+        return {
+          data: { media_id: "123", media_type: "video", status: "succeeded" },
+        };
       })
       .mockRejectedValue(new Error("Unexpected Pinterest request"));
     const post = vi
@@ -356,6 +373,15 @@ describe("Durable publish outcomes", () => {
     const runner = vi.fn(runPublish);
     try {
       await execute(seeded, runner, true);
+      if (scenario === "disconnect") {
+        expect(get).toHaveBeenCalledTimes(2);
+        expect(post).not.toHaveBeenCalled();
+        expect(await deliveryState(seeded.targetId)).toMatchObject({
+          status: "failed",
+          providerState: checkpoint,
+        });
+        return;
+      }
       await execute(seeded, runner, true);
       expect(runner).toHaveBeenCalledTimes(blocked ? 0 : 1);
       expect(get).toHaveBeenCalledTimes(blocked ? 0 : 2);
@@ -1869,7 +1895,10 @@ it.each([
   "LINKEDIN_RESTART",
   "LINKEDIN_MEMBER_RESTART",
   "FARCASTER",
-])("recovers the original %s post after acceptance without another create", async (scenario) => {
+  "LINKEDIN_DISCONNECT",
+  "LINKEDIN_KIND_CHANGE",
+  "FARCASTER_DISCONNECT",
+])("checks authorization and recovery for %s", async (scenario) => {
   const mentions =
     scenario === "LINKEDIN_MENTIONS"
       ? [
@@ -1879,7 +1908,12 @@ it.each([
       : undefined;
   const member = scenario === "LINKEDIN_MEMBER_RESTART";
   const visibility = member ? "LOGGED_IN" : "PUBLIC";
-  const restart = member || scenario === "LINKEDIN_RESTART";
+  const revoked =
+    scenario.endsWith("_DISCONNECT") || scenario === "LINKEDIN_KIND_CHANGE";
+  const restart =
+    (revoked && scenario.startsWith("LINKEDIN")) ||
+    member ||
+    scenario === "LINKEDIN_RESTART";
   const withCover = restart || scenario === "LINKEDIN_VIDEO";
   const card =
     scenario === "LINKEDIN_CARD"
@@ -1901,7 +1935,7 @@ it.each([
     scenario === "LINKEDIN_RESHARE"
       ? "urn:li:share:6957408550713184256"
       : undefined;
-  const platform = scenario === "FARCASTER" ? "FARCASTER" : "LINKEDIN";
+  const platform = scenario.startsWith("FARCASTER") ? "FARCASTER" : "LINKEDIN";
   const linkedIn = platform === "LINKEDIN";
   const seeded = await seed(
     mentions
@@ -1953,13 +1987,16 @@ it.each([
   const urn = "urn:li:ugcPost:68447855235931240";
   const request = vi
     .fn()
-    .mockResolvedValueOnce(
-      Response.json({
+    .mockImplementationOnce(async () => {
+      if (revoked) {
+        await disconnectDuringUpload(seeded.connectionId);
+      }
+      return Response.json({
         signer_uuid: signerUuid,
         status: "approved",
         fid,
-      })
-    )
+      });
+    })
     .mockResolvedValueOnce(
       Response.json({ success: true, cast: { hash, author: { fid } } })
     );
@@ -2013,8 +2050,15 @@ it.each([
       .mockResolvedValueOnce({ data: {} });
   }
   if (withCover) {
-    status.mockResolvedValue({
-      data: { id: video, owner: profileId, status: "AVAILABLE" },
+    status.mockImplementation(async () => {
+      if (scenario === "LINKEDIN_KIND_CHANGE") {
+        await changeDestination(seeded.connectionId, {
+          linkedinTargetType: "member",
+        });
+      } else if (revoked) {
+        await disconnectDuringUpload(seeded.connectionId);
+      }
+      return { data: { id: video, owner: profileId, status: "AVAILABLE" } };
     });
   }
   try {
@@ -2041,6 +2085,19 @@ it.each([
             'publishing',1,false,now()-interval '1 hour',${JSON.stringify(checkpoint)}::jsonb)`;
         }).pipe(Effect.provide(Pg))
       );
+    }
+    if (revoked) {
+      await execute(seeded, runPublish, true);
+      expect(linkedIn ? status : request).toHaveBeenCalledOnce();
+      expect(post).not.toHaveBeenCalled();
+      const state = await deliveryState(seeded.targetId);
+      expect(state).toMatchObject({ status: "failed", platformPostId: null });
+      if (linkedIn) {
+        expect(state?.providerState).toMatchObject({
+          stage: "linkedin_processing",
+        });
+      }
+      return;
     }
     const result = await interruptAcceptedPublish(seeded);
     const platformPostId = linkedIn ? urn : hash;
@@ -2181,6 +2238,23 @@ describe("Google Business Profile through the publish pipeline", () => {
       }).pipe(Effect.provide(Pg))
     );
   afterEach(() => vi.unstubAllGlobals());
+
+  it("stops when the manager account changes before dispatch", async () => {
+    const seeded = await seedLocation();
+    const fetcher = vi.fn().mockRejectedValue(new Error("Unexpected request"));
+    vi.stubGlobal("fetch", fetcher);
+    await execute(seeded, async (type, ctx, store) => {
+      await changeDestination(seeded.connectionId, {
+        googleBusinessAccount: "accounts/321",
+      });
+      return runPublish(type, ctx, store);
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await readTarget(seeded.targetId)).toMatchObject({
+      status: "failed",
+      platformPostId: null,
+    });
+  });
 
   it("publishes a scheduled offer with photo to the selected location", async () => {
     const seeded = await seedLocation();
@@ -3023,8 +3097,11 @@ it("hands the pinned Bluesky reply and external root to the worker once", async 
 
 it.each([
   "PINTEREST",
+  "PIN_DISCONNECT",
   "INSTAGRAM",
-] as const)("retains a confirmed %s receipt when execution stops before the worker outcome", async (platform) => {
+] as const)("checks %s authorization and receipt recovery", async (scenario) => {
+  const disconnected = scenario === "PIN_DISCONNECT";
+  const platform = disconnected ? "PINTEREST" : scenario;
   const pinterest = platform === "PINTEREST";
   const seeded = await seed("Confirmed", !pinterest, pinterest);
   const profileId = crypto.randomUUID();
@@ -3046,9 +3123,15 @@ VALUES(${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.group
   const get = vi.spyOn(axios, "get").mockResolvedValue({ data: { id: "222" } });
   const sections = vi
     .spyOn(globalThis, "fetch")
-    .mockResolvedValueOnce(
-      Response.json({ items: [{ id: "333", name: "Home" }], bookmark: null })
-    )
+    .mockImplementationOnce(async () => {
+      if (disconnected) {
+        await disconnectDuringUpload(seeded.connectionId);
+      }
+      return Response.json({
+        items: [{ id: "333", name: "Home" }],
+        bookmark: null,
+      });
+    })
     .mockRejectedValue(new Error("Unexpected section lookup"));
   const post = vi.spyOn(axios, "post").mockResolvedValue({
     data: { id: platformPostId, board_id: "222", board_section_id: "333" },
@@ -3070,6 +3153,16 @@ VALUES(${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.group
     throw new Error("Interrupted after receipt");
   });
   try {
+    if (disconnected) {
+      await execute(seeded, runPublish, true);
+      expect(sections).toHaveBeenCalledOnce();
+      expect(post).not.toHaveBeenCalled();
+      expect(await deliveryState(seeded.targetId)).toMatchObject({
+        status: "failed",
+        platformPostId: null,
+      });
+      return;
+    }
     await expect(execute(seeded, runner, true)).rejects.toThrow(
       "Interrupted after receipt"
     );

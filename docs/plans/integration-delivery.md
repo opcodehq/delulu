@@ -786,6 +786,12 @@ New Bluesky checkpoints include the post, connection, author DID and segment cou
 
 A competing-worker regression reproduced a deadlock between the workspace stats trigger and the worker’s billing lock. Lease acquisition now skips locked posts and targets and requests a fresh read after one second. It does not increment the target attempt counter while waiting. The local worker suite covers both lock conflicts, concurrent recovery, changed identity and conflicting outcomes. Evidence is in `.context/bs-deadlock-red.log` and `.context/bs-ownership-*`. No deployed database or live Bluesky account was used.
 
+### Social publishing after destination changes · 2026-12-14
+
+Six worker regressions reproduced a public write after a Pinterest board section or video lookup, LinkedIn video processing, Farcaster signer verification or a Google Business manager change. All six now stop before dispatch. The worker checks the LinkedIn target type and Google Business manager alongside the profile. Bluesky checks each record before saving its create intent. Token refresh refuses to switch accounts under the lock.
+
+Local verification on the #283 branch used mocked providers and disposable PostgreSQL. All 146 worker integration cases passed within 561 database tests. Five backend packages passed typechecks and 1,298 unit tests with one skip. Biome and the connections boundary passed. A disconnect after dispatch cannot retract a request already sent.
+
 ### Video uploads and creator authorization · 2026-12-14
 
 The worker reads the same active connection, profile, workspace, selected revision and attempt used for submission checkpoints before TikTok initialization, YouTube session creation, each video chunk and thumbnail upload. These reads do not rewrite progress or renew a lease. TikTok checks the selected creator again under the token refresh lock. A request already made cannot be recalled.

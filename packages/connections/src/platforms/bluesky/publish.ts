@@ -13,6 +13,7 @@ import {
   profileNotFound,
   publishRejected,
 } from "../../errors";
+import { savePublishProgress } from "../../publish-progress";
 import { publishSegments } from "../../segment-checkpoints";
 import { ConnectionStore } from "../../services/connection-store";
 import type { PlatformPublisher } from "../../types";
@@ -170,17 +171,16 @@ export const blueskyPublisher: PlatformPublisher = {
               ...(parent && root ? { reply: { root, parent } } : {}),
             };
             // A crash after dispatch must not turn the prior receipt into permission to resend.
-            if (save) {
-              yield* Effect.tryPromise({
-                try: () =>
-                  save({
-                    blueskyTarget,
-                    blueskyCreating: true,
-                    blueskyReceipts: [...previous],
-                  }),
-                catch: () => ambiguousPublish(PROVIDER),
-              });
-            }
+            yield* savePublishProgress(
+              PROVIDER,
+              save,
+              {
+                blueskyTarget,
+                blueskyCreating: true,
+                blueskyReceipts: [...previous],
+              },
+              did
+            );
             const data = yield* Effect.tryPromise({
               try: async () => {
                 const response = await session.fetchHandler(

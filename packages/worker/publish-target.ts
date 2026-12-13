@@ -773,6 +773,8 @@ const processProgram = (
                   AND p.status = 'publishing' AND c.id = post_targets.connection_id
                   AND c.platform = ${row.platform} AND c.profile_id = ${row.profileId}
                   AND c.profile_id = ${profileId}
+                  AND (c.platform <> 'LINKEDIN' OR (c.metadata->>'linkedinTargetType') IS NOT DISTINCT FROM ${row.linkedinTargetType}::text)
+                  AND (c.platform <> 'GOOGLE_BUSINESS' OR (c.metadata->>'googleBusinessAccount') IS NOT DISTINCT FROM ${row.googleBusinessAccount}::text)
               )`;
     let outcome = yield* Effect.promise(() =>
       publishRunner(

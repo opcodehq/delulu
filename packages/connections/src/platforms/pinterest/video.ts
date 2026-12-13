@@ -140,12 +140,17 @@ export const preparePinterestVideo = (
       }
       const persist = async (polls: number, creating = false) => {
         try {
-          await save({
+          const progress = {
             pinterestMediaId: mediaId,
             pinterestTarget: target,
             pinterestPolls: polls,
             ...(creating ? { pinterestCreating: true } : {}),
-          });
+          };
+          if (creating) {
+            await save(progress, { beforePublishTo: target.profileId });
+          } else {
+            await save(progress);
+          }
         } catch {
           throw ambiguousPublish(PROVIDER);
         }

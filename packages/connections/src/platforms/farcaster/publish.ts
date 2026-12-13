@@ -9,6 +9,7 @@ import {
   tokenExpired,
 } from "../../errors";
 import { recordPublication } from "../../post-receipt";
+import { requirePublishAccess } from "../../publish-progress";
 import { ConnectionStore } from "../../services/connection-store";
 import type { PlatformPublisher, PublishContext } from "../../types";
 import { signerCredentials, verifyFarcasterSigner } from "./auth";
@@ -91,6 +92,7 @@ const publish = Effect.fn("Farcaster.publish")(function* (ctx: PublishContext) {
   const idem = yield* Effect.promise(() =>
     castKey(content.postId, socialProviderId)
   );
+  yield* requirePublishAccess(ctx, PROVIDER, fid);
   const response = yield* Effect.tryPromise({
     try: () =>
       fetch(API_BASE + "/cast/", {

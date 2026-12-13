@@ -10,6 +10,7 @@ import {
   profileNotFound,
   publishRejected,
 } from "../../errors";
+import { requirePublishAccess } from "../../publish-progress";
 import { ensureFreshCredentials } from "../../services/token-service";
 import type {
   PlatformPublisher,
@@ -155,6 +156,9 @@ const publishContent = (
               }),
         }
       : { source_type: "image_url", url: media.url };
+    if (!video) {
+      yield* requirePublishAccess(ctx, PROVIDER, profileId);
+    }
     const response = yield* Effect.tryPromise({
       try: () =>
         axios

@@ -436,7 +436,7 @@ it.each([
   expect(post).not.toHaveBeenCalled();
 });
 
-it("matches upload ownership against the token reloaded inside the refresh lock", async () => {
+it("rejects a changed account before resuming the upload after token refresh", async () => {
   let locked = false;
   const store = Layer.succeed(
     ConnectionStore,
@@ -477,7 +477,7 @@ it("matches upload ownership against the token reloaded inside the refresh lock"
         })
         .pipe(Effect.provide(store))
     )
-  ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
+  ).rejects.toMatchObject({ code: "PROFILE_NOT_FOUND" });
   expect(locked).toBe(true);
   expect(get).not.toHaveBeenCalled();
   expect(post).not.toHaveBeenCalled();
