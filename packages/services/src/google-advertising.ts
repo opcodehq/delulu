@@ -7,6 +7,7 @@ export {
 export {
   disconnectGoogleAds,
   listLinkedGoogleAds,
+  previewGoogleSearch,
   readLinkedGoogleAds,
 } from "./google-ads-grants";
 export {

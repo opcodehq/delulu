@@ -232,3 +232,96 @@ it("retires abandoned Google credentials only on enabled and due maintenance run
   expect(check.lease?.lastCompletedAt).toBeInstanceOf(Date);
   expect(check.again).toEqual(check.lease);
 });
+
+it("validates only paused Search plans with a bound manager and rejects invalid targeting and execution flags", async () => {
+  const { attempt, state } = await start();
+  const send = replies(tokens, ...verify, ...verify, {});
+  await ok("callback", { ...attempt, state, code: "private-code" });
+  const completed = await ok("complete", {
+    ...attempt,
+    customerId: "22",
+    loginCustomerId: "11",
+  });
+  const { grantId } = completed.receipt as { grantId: string };
+  const draft = {
+    grantId,
+    customerId: "22",
+    currency: "USD",
+    totalBudgetMicros: "120000000",
+    name: "Spring week",
+    locationIds: ["2840"],
+    languageIds: ["1000"],
+    start: "2096-04-01",
+    end: "2096-04-07",
+    politicalAdvertising: "DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING",
+  };
+  const path = "campaigns/search/preview";
+  for (const patch of [
+    { validateOnly: false },
+    { locationIds: [] },
+    { loginCustomerId: "11" },
+    { totalBudgetMicros: "0" },
+  ]) {
+    expect((await call(path, { ...draft, ...patch })).status).toBe(400);
+  }
+  expect((await call(path, { ...draft, currency: "EUR" })).status).toBe(422);
+  expect((await call(path, draft, "stranger")).status).toBe(403);
+  expect(send).toHaveBeenCalledTimes(5);
+  const preview = await ok(path, draft);
+  expect(preview).toMatchObject({
+    draft,
+    status: "PAUSED",
+    loginCustomerId: "11",
+    validationOnly: true,
+  });
+  expect(preview.revision).toHaveLength(64);
+  const validation = send.mock.calls.at(-1)!;
+  expect(String(validation[0])).toBe(
+    "https://googleads.googleapis.com/v26/customers/22/googleAds:mutate"
+  );
+  expect(validation[1]?.headers).toHaveProperty("login-customer-id", "11");
+  const body = JSON.parse(String(validation[1]?.body));
+  expect(body).toMatchObject({ validateOnly: true, partialFailure: false });
+  expect(body.mutateOperations).toMatchObject([
+    {
+      campaignBudgetOperation: {
+        create: { totalAmountMicros: "120000000", explicitlyShared: false },
+      },
+    },
+    { campaignOperation: { create: { status: "PAUSED" } } },
+    {
+      campaignCriterionOperation: {
+        create: {
+          campaign: "customers/22/campaigns/-2",
+          location: { geoTargetConstant: "geoTargetConstants/2840" },
+        },
+      },
+    },
+    {
+      campaignCriterionOperation: {
+        create: {
+          campaign: "customers/22/campaigns/-2",
+          language: { languageConstant: "languageConstants/1000" },
+        },
+      },
+    },
+  ]);
+  for (const refused of [
+    Response.json({ message: "private-target" }, { status: 400 }),
+    Response.json({
+      mutateOperationResponses: [
+        { campaignResult: { resourceName: "private-result" } },
+      ],
+    }),
+  ]) {
+    for (const item of verify) {
+      send.mockResolvedValueOnce(Response.json(item));
+    }
+    send.mockResolvedValueOnce(refused);
+    const response = await call(path, draft);
+    expect(response.status).toBe(422);
+    expect(await response.text()).not.toContain("private-");
+  }
+  expect(send).toHaveBeenCalledTimes(20);
+  await ok("disconnect", { customerId: "22", grantId });
+});

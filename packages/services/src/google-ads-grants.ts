@@ -1,3 +1,4 @@
+import type { GoogleSearchDraft } from "@delulu/contracts/google-advertising";
 import { Clock, Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { type AdvertisingSession, digest } from "./advertising-session";
@@ -5,7 +6,10 @@ import {
   type GoogleAdsRoute,
   googleAdsFailure,
   googleAdsId,
+  validateGoogleAdsOperations,
+  verifyGoogleAdsCustomer,
 } from "./google-ads";
+import { parseSearchDraft, searchCampaignPlan } from "./google-ads-campaign";
 import { issueGoogleAdsToken } from "./google-ads-oauth";
 import {
   googleAdsAssets,
@@ -207,15 +211,38 @@ export const readLinkedGoogleAds = Effect.fnUntraced(function* (
   const nextCursor = nextPageToken
     ? yield* seal({ key, after: nextPageToken })
     : null;
-  const current = yield* loadAccount(input, selection);
+  yield* recheckAccount(input, row, page.account);
+  return { ...page, nextCursor };
+});
+
+const recheckAccount = Effect.fnUntraced(function* (
+  input: AdvertisingSession,
+  row: SavedAccount,
+  account: Pick<SavedAccount, "currency" | "timeZone" | "testAccount">
+) {
+  const current = yield* loadAccount(input, row);
   if (
     grantBinding(current) !== grantBinding(row) ||
     current.encryptedApp !== row.encryptedApp ||
-    page.account.currency !== current.currency ||
-    page.account.timeZone !== current.timeZone ||
-    page.account.testAccount !== current.testAccount
+    account.currency !== current.currency ||
+    account.timeZone !== current.timeZone ||
+    account.testAccount !== current.testAccount
   ) {
     return yield* googleAdsFailure("conflict");
   }
-  return { ...page, nextCursor };
+});
+
+export const previewGoogleSearch = Effect.fnUntraced(function* (
+  input: AdvertisingSession,
+  request: typeof GoogleSearchDraft.Type
+) {
+  const draft = yield* parseSearchDraft(request);
+  const row = yield* loadAccount(input, draft);
+  const plan = yield* searchCampaignPlan(draft, row, grantBinding(row));
+  const credentials = yield* credentialsFor(input, row);
+  const account = yield* verifyGoogleAdsCustomer(credentials, row);
+  yield* recheckAccount(input, row, account);
+  yield* validateGoogleAdsOperations(credentials, account, plan.operations);
+  yield* recheckAccount(input, row, account);
+  return plan.preview;
 });

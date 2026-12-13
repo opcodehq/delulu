@@ -10,6 +10,7 @@ import {
   listGoogleAdsClients,
   listGoogleAdsRoots,
   listLinkedGoogleAds,
+  previewGoogleSearch,
   readLinkedGoogleAds,
   startGoogleAds,
 } from "@delulu/services/private-google-advertising";
@@ -25,6 +26,15 @@ export const GoogleConsentHandlers = HttpApiBuilder.group(
   "googleAds",
   (handlers) =>
     handlers
+      .handle(
+        "previewSearch",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* previewGoogleSearch(
+            yield* session(params),
+            payload
+          ).pipe(Effect.mapError(failure));
+        })
+      )
       .handle(
         "start",
         Effect.fnUntraced(function* ({ params }) {

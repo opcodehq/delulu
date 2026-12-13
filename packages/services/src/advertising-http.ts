@@ -6,7 +6,7 @@ export function advertisingJson<S extends Schema.Decoder<unknown, never>>(
   init: RequestInit,
   schema: S,
   limit: number,
-  deniedStatuses: readonly number[] = [401, 403]
+  badRequest: "invalid" | "denied" | "unavailable" = "unavailable"
 ) {
   return Effect.gen(function* () {
     const result = yield* Effect.tryPromise({
@@ -28,8 +28,11 @@ export function advertisingJson<S extends Schema.Decoder<unknown, never>>(
       catch: () => "unavailable" as const,
     });
     if (!result.ok) {
+      if (result.status === 400) {
+        return yield* Effect.fail(badRequest);
+      }
       return yield* Effect.fail(
-        deniedStatuses.includes(result.status)
+        [401, 403].includes(result.status)
           ? ("denied" as const)
           : ("unavailable" as const)
       );

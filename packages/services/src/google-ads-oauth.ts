@@ -114,7 +114,7 @@ export const issueGoogleAdsToken = Effect.fn("GoogleAds.issue")(function* (
     },
     issued,
     64 * 1024,
-    [400, 401, 403]
+    "denied"
   ).pipe(Effect.mapError(googleAdsFailure));
   // A refresh may omit the unchanged scope and refresh token.
   if (

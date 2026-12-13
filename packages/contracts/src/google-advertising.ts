@@ -1,5 +1,6 @@
 import {
   AdvertisingCount,
+  AdvertisingDay,
   googleReportRange,
   GoogleCustomerId as id,
 } from "@delulu/core/domain/advertising";
@@ -109,8 +110,60 @@ const report = Schema.Struct({ ...request, ...googleReportRange }).check(
   Schema.makeFilter((q) => q.since <= q.until)
 );
 const root = { ...proof.fields, rootId: id };
+const positiveInt64 = Schema.String.check(
+  Schema.isPattern(/^[1-9][0-9]{0,18}$/),
+  Schema.makeFilter(
+    (value) => value.length < 19 || value <= "9223372036854775807"
+  )
+);
+const targets = Schema.Array(positiveInt64).check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(100),
+  Schema.makeFilter((ids) => new Set(ids).size === ids.length)
+);
+export const GoogleSearchDraft = Schema.Struct({
+  ...selection,
+  name: Schema.NonEmptyString.check(
+    Schema.isMaxLength(128),
+    Schema.makeFilter((value) => value.trim() === value)
+  ),
+  currency: Schema.String.check(Schema.isPattern(/^[A-Z]{3}$/)),
+  totalBudgetMicros: positiveInt64,
+  start: AdvertisingDay,
+  end: AdvertisingDay,
+  locationIds: targets,
+  languageIds: targets,
+  politicalAdvertising: Schema.Literals([
+    "CONTAINS_EU_POLITICAL_ADVERTISING",
+    "DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING",
+  ]),
+}).check(
+  Schema.makeFilter((draft) => {
+    const days =
+      (Date.parse(draft.end) - Date.parse(draft.start)) / 86_400_000 + 1;
+    return days >= 3 && days <= 90;
+  })
+);
+export const GoogleSearchPreview = Schema.Struct({
+  draft: GoogleSearchDraft,
+  loginCustomerId: Schema.NullOr(id),
+  timeZone: Schema.NonEmptyString,
+  testAccount: Schema.Boolean,
+  revision: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+  channel: Schema.Literal("SEARCH"),
+  status: Schema.Literal("PAUSED"),
+  bidding: Schema.Literal("MANUAL_CPC"),
+  geoTargeting: Schema.Literal("PRESENCE"),
+  network: Schema.Literal("GOOGLE_SEARCH"),
+  validationOnly: Schema.Literal(true),
+});
 const group = HttpApiGroup.make("googleAds")
   .add(
+    HttpApiEndpoint.post("previewSearch", "/campaigns/search/preview", {
+      ...common,
+      payload: GoogleSearchDraft,
+      success: GoogleSearchPreview,
+    }),
     HttpApiEndpoint.post("start", "/start", {
       ...common,
       payload: Schema.Struct({}),

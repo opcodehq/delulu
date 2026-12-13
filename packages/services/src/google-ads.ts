@@ -82,38 +82,32 @@ function request<S extends Schema.Decoder<unknown, never>>(
   credentials: GoogleAdsCredentials,
   path: string,
   schema: S,
-  search?: {
-    query: string;
-    loginCustomerId: string | null;
-    pageToken?: string | undefined;
-  }
+  post?: { loginCustomerId: string | null; body: object }
 ) {
   const headers: Record<string, string> = {
     authorization: "Bearer " + Redacted.value(credentials.accessToken),
     "developer-token": Redacted.value(credentials.developerToken),
   };
-  if (search) {
+  if (post) {
     headers["content-type"] = "application/json";
-    if (search.loginCustomerId) {
-      headers["login-customer-id"] = search.loginCustomerId;
+    if (post.loginCustomerId) {
+      headers["login-customer-id"] = post.loginCustomerId;
     }
   }
   return advertisingJson(
     new URL("https://googleads.googleapis.com/v26/" + path),
     {
       headers,
-      ...(search
+      ...(post
         ? {
             method: "POST",
-            body: JSON.stringify({
-              query: search.query,
-              pageToken: search.pageToken,
-            }),
+            body: JSON.stringify(post.body),
           }
         : { method: "GET" }),
     },
     schema,
-    8 * 1024 * 1024
+    8 * 1024 * 1024,
+    "invalid"
   ).pipe(Effect.mapError(googleAdsFailure));
 }
 
@@ -159,7 +153,7 @@ function search<S extends Schema.Decoder<unknown, never>>(
     credentials,
     "customers/" + route.customerId + "/googleAds:search",
     schema,
-    { query, loginCustomerId: route.loginCustomerId, pageToken }
+    { body: { query, pageToken }, loginCustomerId: route.loginCustomerId }
   );
 }
 
@@ -300,3 +294,42 @@ export function readGoogleAdsPage<S extends Schema.Decoder<unknown, never>>(
     return { account, page };
   });
 }
+
+// Validation has no successful mutation results. Never allow a caller to
+// supply the request envelope, execution mode or partial-failure setting.
+export const validateGoogleAdsOperations = Effect.fnUntraced(function* (
+  credentials: GoogleAdsCredentials,
+  route: GoogleAdsRoute,
+  operations: readonly object[]
+) {
+  if (
+    !Schema.is(googleAdsId)(route.customerId) ||
+    (route.loginCustomerId !== null &&
+      !Schema.is(googleAdsId)(route.loginCustomerId)) ||
+    operations.length === 0
+  ) {
+    return yield* googleAdsFailure("invalid");
+  }
+  const result = yield* request(
+    credentials,
+    "customers/" + route.customerId + "/googleAds:mutate",
+    Schema.Record(Schema.String, Schema.Unknown),
+    {
+      loginCustomerId: route.loginCustomerId,
+      body: {
+        mutateOperations: operations,
+        validateOnly: true,
+        partialFailure: false,
+      },
+    }
+  );
+  for (const [key, value] of Object.entries(result)) {
+    if (
+      key !== "mutateOperationResponses" ||
+      !Array.isArray(value) ||
+      value.length
+    ) {
+      return yield* googleAdsFailure("invalid");
+    }
+  }
+});
