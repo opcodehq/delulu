@@ -786,6 +786,26 @@ New Bluesky checkpoints include the post, connection, author DID and segment cou
 
 A competing-worker regression reproduced a deadlock between the workspace stats trigger and the worker’s billing lock. Lease acquisition now skips locked posts and targets and requests a fresh read after one second. It does not increment the target attempt counter while waiting. The local worker suite covers both lock conflicts, concurrent recovery, changed identity and conflicting outcomes. Evidence is in `.context/bs-deadlock-red.log` and `.context/bs-ownership-*`. No deployed database or live Bluesky account was used.
 
+### Video uploads and creator authorization · 2026-12-14
+
+The worker reads the same active connection, profile, workspace, selected revision and attempt used for submission checkpoints before TikTok initialization, YouTube session creation, each video chunk and thumbnail upload. These reads do not rewrite progress or renew a lease. TikTok checks the selected creator again under the token refresh lock. A request already made cannot be recalled.
+
+A lost YouTube response still triggers a probe of the original upload. A conflicting worker result cannot override the saved video ID, channel or job. A thumbnail disconnect leaves the confirmed video intact. Local evidence in .context/video-grant-red.log, .context/video-receipt-red.log and .context/video-final-* uses mocked providers and disposable PostgreSQL. Live grants and provider visibility remain unverified.
+
+### Instagram and Facebook publishing authorization · 2026-12-14
+
+The worker checks the selected revision, attempt, active connection and profile immediately before Instagram publication, Facebook feed creation, Story submission and Reel finalization. A disconnect during upload or processing stops the public write. A request already sent can still produce a receipt. An interrupted Facebook feed request without a confirmed ID requires reconciliation.
+
+Recovery compares the worker result with the original post, connection, profile and provider receipt. Older Instagram jobs with only a worker result require a valid media ID and matching post and connection. Older Facebook feed results require a Page-qualified post ID. Remove these compatibility paths once jobs from workers without those checkpoints have drained.
+
+All four disconnect regressions reproduced with local PostgreSQL and mocked provider calls. See .context/meta-guard-red.log and .context/meta-verified-* for the worker and provider checks. Live permissions, account eligibility and delivery remain unverified.
+
+### Threads and X authorization during delivery · 2026-12-14
+
+The worker now checks the active connection, workspace, profile, selected revision and attempt when recording the intent to publish each Threads or X segment, including single posts and the public step of X Articles. Receipts can still be saved after disconnect. A disconnect cannot recall a request already sent. X also checks that a token refresh still belongs to the selected profile.
+
+Local regressions reproduced a Threads disconnect or profile change during processing and a disconnect after an accepted root. The worker now leaves the root receipt intact and stops before sending the reply. The X refresh regression stopped a replacement account’s credential from reaching the client. Evidence is in .context/threads-grant-*, .context/x-token-*, .context/thread-final-* and .context/threads-guard-*. Provider calls were mocked. Live acceptance remains open.
+
 ### Google Business Profile processing and refresh · 2026-12-14
 
 The publisher stops if the connection, provider, managing account or location changes under the token refresh lock. A new post with a missing or malformed photo URL fails before submission. Processing checkpoints bind the post, connection and topic to the account and location in the provider resource name. Earlier checkpoints still permit a read of the exact saved resource. Remove that compatibility path once older processing jobs have drained.

@@ -13,6 +13,7 @@ import {
   PublishContinuation,
   profileNotFound,
 } from "../../errors";
+import { checkPublishAccess } from "../../publish-progress";
 import { inspectMedia, readMediaRange } from "../../remote-media";
 import { ConnectionStore } from "../../services/connection-store";
 import type { PlatformPublisher, PublishContext } from "../../types";
@@ -149,6 +150,7 @@ async function uploadVideo(
       paid === undefined
         ? "snippet,status"
         : "snippet,status,paidProductPlacementDetails";
+    await checkPublishAccess(ctx, PROVIDER, identity.channelId);
     const response = await check(
       await timedFetch(
         `https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=${parts}`,
@@ -228,6 +230,7 @@ async function uploadVideo(
       }
       const end = Math.min(offset + 8 * 1024 * 1024, size) - 1;
       const bytes = await readMediaRange(videoUrl, offset, end);
+      await checkPublishAccess(ctx, PROVIDER, identity.channelId);
       response = await timedFetch(session, {
         method: "PUT",
         redirect: "manual",
@@ -283,13 +286,7 @@ async function uploadVideo(
   ) {
     throw ambiguousPublish(PROVIDER);
   }
-  const {
-    youtubeUploadUrl: _finished,
-    youtubeUploadSize: _size,
-    ...progress
-  } = state;
   const confirmed = {
-    ...progress,
     youtubeVideoId: receipt.id,
     youtubeThumbnailComplete: !video.thumbnailBucketUrl,
     youtubeBinding: identity,
@@ -299,6 +296,8 @@ async function uploadVideo(
 }
 
 async function uploadThumbnail(
+  ctx: PublishContext,
+  channelId: string,
   id: string,
   thumbnailUrl: string,
   accessToken: string
@@ -310,6 +309,7 @@ async function uploadThumbnail(
     thumbnail.size - 1,
     2 * 1024 * 1024
   );
+  await checkPublishAccess(ctx, PROVIDER, channelId);
   const response = await check(
     await timedFetch(
       `https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${encodeURIComponent(id)}`,
@@ -415,7 +415,14 @@ export const youtubePublisher: PlatformPublisher = {
         ).pipe(
           Effect.flatMap((token) =>
             Effect.tryPromise({
-              try: () => uploadThumbnail(videoId, thumbnailUrl, token),
+              try: () =>
+                uploadThumbnail(
+                  ctx,
+                  identity.channelId,
+                  videoId,
+                  thumbnailUrl,
+                  token
+                ),
               catch: (error) => fromUnknownHttp(PROVIDER, error),
             })
           ),

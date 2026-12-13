@@ -230,6 +230,8 @@ export interface PublishContext {
   socialProviderId: string;
   /** Provider-owned resumable state persisted with the post target. */
   providerState?: Record<string, unknown>;
+  /** Check the worker attempt and active destination without changing the checkpoint. */
+  isPublishActive?: (profileId: string) => Promise<boolean>;
   /** Durably replace provider state after each externally visible step. */
   persistProviderState?: (
     state: Record<string, unknown>,

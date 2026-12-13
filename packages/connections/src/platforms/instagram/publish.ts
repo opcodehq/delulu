@@ -16,6 +16,7 @@ import {
   postContainer,
   REQUEST_TIMEOUT,
 } from "../../meta-container";
+import { savePublishProgress } from "../../publish-progress";
 import { ConnectionStore } from "../../services/connection-store";
 import type {
   PlatformPublisher,
@@ -67,7 +68,11 @@ const getProfile = (
     const store = yield* ConnectionStore;
     const profile =
       yield* store.getSocialProviderWithDecryptedTokens(socialProviderId);
-    if (!(profile?.accessToken && profile.profileId)) {
+    if (
+      !(profile?.accessToken && profile.profileId) ||
+      profile._id !== socialProviderId ||
+      profile.socialType !== "INSTAGRAM"
+    ) {
       return yield* Effect.fail(profileNotFound(PROVIDER));
     }
     return {
@@ -163,16 +168,17 @@ const createChildren = (items: InstagramMedia[], profile: IgProfile) =>
     { concurrency: 4 }
   );
 
-const saveProgress = (ctx: PublishContext, state: Record<string, unknown>) => {
-  const persist = ctx.persistProviderState;
-  if (!persist) {
-    return Effect.void;
-  }
-  return Effect.tryPromise({
-    try: () => persist(state),
-    catch: () => ambiguousPublish(PROVIDER),
-  });
-};
+const saveProgress = (
+  ctx: PublishContext,
+  state: Record<string, unknown>,
+  beforePublishTo?: string
+) =>
+  savePublishProgress(
+    PROVIDER,
+    ctx.persistProviderState,
+    state,
+    beforePublishTo
+  );
 
 type Processing = Exclude<
   InstagramCheckpoint,
@@ -271,6 +277,14 @@ const publishContent = (
 ): Effect.Effect<PostResult, ConnectionError> =>
   Effect.gen(function* () {
     const { content, providerState = {} } = ctx;
+    if (
+      content.socialProviderId !== profile.id ||
+      (content.providerSettings &&
+        (content.providerSettings.type !== "INSTAGRAM" ||
+          content.providerSettings.socialProviderId !== profile.id))
+    ) {
+      return yield* profileNotFound(PROVIDER);
+    }
     const identity = {
       postId: content.postId,
       profileId: profile.profileId,
@@ -305,9 +319,9 @@ const publishContent = (
       return yield* withPermalink(saved.mediaId);
     }
     const firstContent = content.content[0];
-    if (!firstContent) {
+    if (!firstContent || content.content.length !== 1) {
       return yield* Effect.fail(
-        invalidMedia(PROVIDER, "No content to publish")
+        invalidMedia(PROVIDER, "Expected one Instagram post")
       );
     }
 
@@ -403,11 +417,15 @@ const publishContent = (
       profile.accessToken
     );
     // An interruption beyond this point may mean a public post already exists.
-    yield* saveProgress(ctx, {
-      ...identity,
-      stage: "instagram_publishing",
-      containerId: processing.containerId,
-    });
+    yield* saveProgress(
+      ctx,
+      {
+        ...identity,
+        stage: "instagram_publishing",
+        containerId: processing.containerId,
+      },
+      profile.profileId
+    );
     const published = yield* publishContainer(processing.containerId, profile);
     const confirmed = {
       ...identity,

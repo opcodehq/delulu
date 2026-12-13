@@ -23,9 +23,10 @@ import {
   profileNotFound,
   publishRejected,
 } from "../../errors";
+import { savePublishProgress } from "../../publish-progress";
 import { inspectMedia, readMediaRange } from "../../remote-media";
 import { ConnectionStore } from "../../services/connection-store";
-import { ensureFreshToken } from "../../services/token-service";
+import { ensureFreshCredentials } from "../../services/token-service";
 import { isPostId, publishThread } from "../../thread-checkpoint";
 import type {
   PlatformPublisher,
@@ -108,16 +109,20 @@ const getProfile = (
     const profile =
       yield* store.getSocialProviderWithDecryptedTokens(socialProviderId);
     if (
-      !profile?.accessToken ||
+      !(profile?.accessToken && profile.profileId) ||
       profile._id !== socialProviderId ||
       profile.socialType !== "TWITTER"
     ) {
       return yield* Effect.fail(profileNotFound(PROVIDER));
     }
+    const { accessToken } = yield* ensureFreshCredentials(
+      socialProviderId,
+      profile
+    );
     return {
       id: profile._id,
-      profileId: profile.profileId ?? "",
-      accessToken: profile.accessToken,
+      profileId: profile.profileId,
+      accessToken,
       username: profile.username ?? undefined,
     };
   });
@@ -425,7 +430,7 @@ const publishTwitterThread = (
   postId: string,
   settings: TwitterSettings,
   providerState?: Record<string, unknown>,
-  persistProviderState?: (state: Record<string, unknown>) => Promise<void>
+  persistProviderState?: PublishContext["persistProviderState"]
 ): Effect.Effect<PostResult, ConnectionError> =>
   Effect.gen(function* () {
     const client = new Client({ accessToken: profile.accessToken });
@@ -461,7 +466,7 @@ const publishTwitterArticle = Effect.fn("publishTwitterArticle")(function* (
   settings: TwitterSettings,
   profile: TwitterProfile,
   providerState?: Record<string, unknown>,
-  persistProviderState?: (state: Record<string, unknown>) => Promise<void>
+  persistProviderState?: PublishContext["persistProviderState"]
 ): Effect.fn.Return<PostResult, ConnectionError> {
   if (!persistProviderState) {
     return yield* publishRejected(
@@ -490,11 +495,8 @@ const publishTwitterArticle = Effect.fn("publishTwitterArticle")(function* (
   if (saved?.articlePostId) {
     return twitterResult(profile, content.postId, saved.articlePostId);
   }
-  const save = (state: Record<string, unknown>) =>
-    Effect.tryPromise({
-      try: () => persistProviderState(state),
-      catch: () => ambiguousPublish(PROVIDER),
-    });
+  const save = (state: Record<string, unknown>, beforePublishTo?: string) =>
+    savePublishProgress(PROVIDER, persistProviderState, state, beforePublishTo);
   let articleId = saved?.articleId;
   if (!articleId) {
     const mediaIds = yield* uploadTweetMedia(segment.media, client);
@@ -526,7 +528,10 @@ const publishTwitterArticle = Effect.fn("publishTwitterArticle")(function* (
     yield* save({ articleTarget, articleId });
   }
   const progress = { articleTarget, articleId };
-  yield* save({ ...progress, publishingArticle: true });
+  yield* save(
+    { ...progress, publishingArticle: true },
+    articleTarget.profileId
+  );
   const published = yield* Effect.tryPromise({
     try: () => client.articles.articlePublish(progress.articleId),
     catch: (error) => fromUnknownCreate(PROVIDER, error),
@@ -549,7 +554,7 @@ const publishContent = Effect.fn("publishTwitterContent")(function* (
   content: SocialPublishInputType,
   profile: TwitterProfile,
   providerState?: Record<string, unknown>,
-  persistProviderState?: (state: Record<string, unknown>) => Promise<void>
+  persistProviderState?: PublishContext["persistProviderState"]
 ): Effect.fn.Return<PostResult, ConnectionError> {
   if (
     content.socialProviderId !== profile.id ||
@@ -606,15 +611,11 @@ export const twitterPublisher: PlatformPublisher = {
   publish: (ctx: PublishContext) =>
     getProfile(ctx.socialProviderId).pipe(
       Effect.flatMap((profile) =>
-        ensureFreshToken(ctx.socialProviderId).pipe(
-          Effect.flatMap((accessToken) =>
-            publishContent(
-              ctx.content,
-              { ...profile, accessToken },
-              ctx.providerState,
-              ctx.persistProviderState
-            )
-          )
+        publishContent(
+          ctx.content,
+          profile,
+          ctx.providerState,
+          ctx.persistProviderState
         )
       )
     ),

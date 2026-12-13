@@ -13,10 +13,15 @@ import {
 } from "@delulu/core/publishing/post";
 import { Effect, Schema } from "effect";
 import { z } from "zod";
-import { facebookMediaId, pagePostId } from "./platforms/facebook/checkpoint";
+import {
+  facebookMediaId,
+  pagePostId,
+  reelCheckpoint,
+  storyCheckpoint,
+} from "./platforms/facebook/checkpoint";
 import { castHash, castPermalink } from "./platforms/farcaster/cast";
 import { LocalPostName } from "./platforms/google-business/checkpoint";
-import type { PublishContext } from "./types";
+import type { PostResult, PublishContext } from "./types";
 
 export const linkedInPostId = z.string().regex(linkedInPostUrn);
 const id = z.string().regex(/^\S+$/);
@@ -125,6 +130,48 @@ export function recordPublication(
     }
     return link ? { ...result, platformPostUrl: yield* link } : result;
   });
+}
+
+const feedAttempt = z.strictObject({
+  ...binding,
+  stage: z.literal("facebook_feed_publishing"),
+});
+
+/** Recover a confirmed response when the final Page receipt write failed. */
+export function facebookExecutionReceipt(
+  state: Record<string, unknown>,
+  result: PostResult
+) {
+  // Older Page feed workers could save only the execution result. Accept a
+  // Page-qualified post ID, never guess ownership from a bare numeric ID.
+  if (Object.keys(state).length === 0 && result.platformPostId.includes("_")) {
+    return {
+      platform: "FACEBOOK",
+      kind: "feed",
+      profileId: result.platformPostId.split("_")[0],
+      postId: result.postId,
+      connectionId: result.platformId,
+      remoteId: result.platformPostId,
+    };
+  }
+  const feed = feedAttempt.safeParse(state).data;
+  const reel = reelCheckpoint(state);
+  const story = storyCheckpoint(state);
+  const profileId = feed?.profileId ?? reel?.pageId ?? story?.pageId;
+  if (!profileId) {
+    return state;
+  }
+  if (reel && reel.videoId !== result.platformPostId) {
+    return;
+  }
+  return {
+    platform: "FACEBOOK",
+    kind: feed ? "feed" : reel ? "reel" : "story",
+    profileId,
+    connectionId: feed?.connectionId ?? result.platformId,
+    postId: feed?.postId ?? result.postId,
+    remoteId: result.platformPostId,
+  };
 }
 
 export function recoverPublication(

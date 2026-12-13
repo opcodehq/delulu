@@ -17,6 +17,7 @@ import {
   profileNotFound,
 } from "../../errors";
 import { recordPublication } from "../../post-receipt";
+import { savePublishProgress } from "../../publish-progress";
 import { ConnectionStore } from "../../services/connection-store";
 import type {
   PlatformPublisher,
@@ -181,17 +182,16 @@ const processReelMedia = (
     const { providerState: state = {}, persistProviderState: persist } = ctx;
     const saved = reelCheckpoint(state);
     const save = (videoId: string, polls: number) =>
-      persist
-        ? Effect.tryPromise({
-            try: () =>
-              persist({
-                facebookReelId: videoId,
-                facebookPageId: profile.profileId,
-                facebookPolls: polls,
-              }),
-            catch: () => ambiguousPublish(PROVIDER),
-          })
-        : Effect.void;
+      savePublishProgress(
+        PROVIDER,
+        persist,
+        {
+          facebookPageId: profile.profileId,
+          facebookReelId: videoId,
+          facebookPolls: polls,
+        },
+        polls === 0 ? profile.profileId : undefined
+      );
 
     const defer = (videoId: string, polls: number) =>
       Effect.gen(function* () {
@@ -415,6 +415,17 @@ const publishContent = (
     const mediaIds = yield* Effect.all(
       validMedia.map((media) => uploadPhoto(media, profile)),
       { concurrency: 4 }
+    );
+    yield* savePublishProgress(
+      PROVIDER,
+      ctx.persistProviderState,
+      {
+        stage: "facebook_feed_publishing",
+        postId: content.postId,
+        connectionId: profile.id,
+        profileId: profile.profileId,
+      },
+      profile.profileId
     );
     const postResponse = yield* createFeedPost(
       profile,

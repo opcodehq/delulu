@@ -30,37 +30,46 @@ const binding = z.strictObject({
 });
 export type YouTubeBinding = z.infer<typeof binding>;
 
+// Session cleanup retains unrelated metadata. A session with a worker
+// outcome or thumbnail progress is not a resumable partial upload.
+const upload = z.object({
+  executionOutcome: z.never().optional(),
+  youtubeThumbnailComplete: z.never().optional(),
+  youtubeThumbnailError: z.never().optional(),
+  youtubeUploadUrl: z.string().refine(validUploadSession),
+  youtubeUploadSize: z.number().int().positive().max(MAX_FILE_SIZE).optional(),
+  youtubeBinding: binding.optional(),
+});
+const video = z.strictObject({
+  youtubeVideoId: z.string().regex(videoIdPattern),
+  youtubeThumbnailComplete: z.boolean().optional(),
+  youtubeThumbnailError: z.string().optional(),
+  youtubeBinding: binding.optional(),
+});
+
 export function canResumeYouTube(
   state: Record<string, unknown>,
   expected?: YouTubeBinding
 ) {
-  if (
-    "youtubeUploadSize" in state &&
-    (!("youtubeBinding" in state && "youtubeUploadUrl" in state) ||
-      typeof state.youtubeUploadSize !== "number" ||
-      !Number.isSafeInteger(state.youtubeUploadSize) ||
-      state.youtubeUploadSize <= 0 ||
-      state.youtubeUploadSize > MAX_FILE_SIZE)
-  ) {
+  const saved =
+    "youtubeVideoId" in state
+      ? video.safeParse(state).data
+      : upload.safeParse(state).data;
+  if (!saved) {
     return false;
   }
   // Existing uploads predate the binding. They still require a live channel
   // check before any upload or thumbnail request.
-  if ("youtubeBinding" in state) {
-    const saved = binding.safeParse(state.youtubeBinding).data;
-    if (
-      !saved ||
-      (expected &&
-        (saved.channelId !== expected.channelId ||
-          saved.connectionId !== expected.connectionId ||
-          saved.postId !== expected.postId))
-    ) {
-      return false;
-    }
+  const owner = saved.youtubeBinding;
+  if (!owner) {
+    return !("youtubeUploadSize" in state || "youtubeBinding" in state);
   }
-  return "youtubeVideoId" in state
-    ? !("youtubeUploadUrl" in state) && validVideoId(state.youtubeVideoId)
-    : validUploadSession(state.youtubeUploadUrl);
+  return (
+    !expected ||
+    (owner.channelId === expected.channelId &&
+      owner.connectionId === expected.connectionId &&
+      owner.postId === expected.postId)
+  );
 }
 
 export const youtubePublication = (videoId: string) => ({

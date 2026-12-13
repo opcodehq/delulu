@@ -1027,3 +1027,172 @@ it("recovers a fenced Google Business result if the final receipt write failed a
   ).toBeUndefined();
   expect(recover({ ...state, unexpected: true })).toBeUndefined();
 });
+
+it.each([
+  "instagram",
+  "feed",
+  "story",
+  "reel",
+])("requires matching Meta execution and provider evidence for %s", (kind) => {
+  const owner = { postId: "post", connectionId: "connection", profileId: "42" };
+  const platform = kind === "instagram" ? "INSTAGRAM" : "FACEBOOK";
+  const settings = {
+    platform,
+    values:
+      platform === "INSTAGRAM"
+        ? {}
+        : { privacy: "PUBLIC", shareToStory: kind === "story" },
+  };
+  const remoteId =
+    kind === "reel" ? "123" : kind === "instagram" ? "ig_123" : "42_123";
+  const receipt =
+    kind === "instagram"
+      ? { ...owner, stage: "instagram_published", mediaId: remoteId }
+      : { ...owner, platform, kind, remoteId };
+  const pending =
+    kind === "instagram"
+      ? { ...owner, stage: "instagram_publishing", containerId: "container" }
+      : kind === "feed"
+        ? { ...owner, stage: "facebook_feed_publishing" }
+        : kind === "story"
+          ? {
+              facebookStoryMediaId: "888",
+              facebookStoryType: "photo",
+              facebookPageId: "42",
+              facebookPolls: 0,
+            }
+          : {
+              facebookReelId: remoteId,
+              facebookPageId: "42",
+              facebookPolls: 0,
+            };
+  const result = {
+    postId: "post",
+    platformId: "connection",
+    platformPostId: remoteId,
+    platformPostUrl: "",
+    postedAt: new Date(),
+  };
+  const read = (
+    state: object,
+    change: Partial<typeof result> = {},
+    profileId = "42"
+  ) => {
+    const execution = { ...result, ...change };
+    return confirmedPublication(
+      platform,
+      settings,
+      {
+        ...state,
+        executionOutcome: { status: "PUBLISHED", result: execution },
+      },
+      1,
+      { ...owner, username: "user", profileId },
+      execution
+    );
+  };
+  for (const state of [receipt, pending]) {
+    expect(read(state)?.platformPostId).toBe(remoteId);
+    expect(read(state, { postId: "another" })).toBeUndefined();
+    expect(read(state, { platformId: "another" })).toBeUndefined();
+    expect(read(state, { platformPostId: "../invalid" })).toBeUndefined();
+    expect(read(state, {}, "other")).toBeUndefined();
+    expect(read({ ...state, unexpected: true })).toBeUndefined();
+  }
+  if (kind === "instagram") {
+    expect(read({})?.platformPostId).toBe(remoteId);
+    expect(read({}, { platformId: "INSTAGRAM" })).toBeUndefined();
+    expect(read({}, { platformPostId: "../invalid" })).toBeUndefined();
+  }
+  if (kind === "feed") {
+    expect(read({})?.platformPostId).toBe(remoteId);
+    expect(read({}, { platformPostId: "123" })).toBeUndefined();
+    expect(read({}, {}, "other")).toBeUndefined();
+  }
+  expect(read({ unknownMarker: true })).toBeUndefined();
+  expect(read({}, { postId: "another" })).toBeUndefined();
+  expect(read(receipt, { platformPostId: "456" })).toBeUndefined();
+  if (kind === "reel") {
+    expect(read(pending, { platformPostId: "456" })).toBeUndefined();
+  }
+});
+
+it("requires the YouTube worker result to match the video, channel and job before recovery", () => {
+  const owner = {
+    postId: "post",
+    profileId: "channel",
+    connectionId: "connection",
+    username: "creator",
+  };
+  const youtubeBinding = {
+    channelId: owner.profileId,
+    connectionId: owner.connectionId,
+    postId: owner.postId,
+  };
+  const receipt = {
+    youtubeVideoId: "original",
+    youtubeBinding,
+    youtubeThumbnailComplete: true,
+  };
+  const result = {
+    postId: "post",
+    platformId: "connection",
+    platformPostId: "original",
+    platformPostUrl: "https://example.test/other",
+    postedAt: new Date(),
+  };
+  const recover = (state: object, change: Partial<typeof result> = {}) => {
+    const execution = { ...result, ...change };
+    const saved = {
+      ...state,
+      executionOutcome: { status: "PUBLISHED", result: execution },
+    };
+    return confirmedPublication(
+      "YOUTUBE",
+      { platform: "YOUTUBE", values: {} },
+      saved,
+      1,
+      owner,
+      execution
+    );
+  };
+  for (const change of [
+    { postId: "other" },
+    { platformId: "other" },
+    { platformPostId: "replacement" },
+  ]) {
+    expect(recover(receipt, change)).toBeUndefined();
+  }
+  for (const state of [
+    { ...receipt, youtubeBinding: { ...youtubeBinding, channelId: "other" } },
+    { ...receipt, unknown: true },
+    {
+      youtubeBinding,
+      youtubeUploadUrl: "https://www.googleapis.com/upload/session",
+    },
+    { ...receipt, youtubeThumbnailComplete: "true" },
+  ]) {
+    expect(recover(state)).toBeUndefined();
+  }
+  expect(
+    canResumePublish(
+      "YOUTUBE",
+      { ...receipt, executionOutcome: { status: "PUBLISHED", result } },
+      "expired-lease"
+    )
+  ).toBe(false);
+  expect(
+    canResumePublish(
+      "YOUTUBE",
+      {
+        youtubeUploadUrl: "https://www.googleapis.com/upload/session",
+        executionOutcome: { status: "PUBLISHED", result },
+      },
+      "expired-lease"
+    )
+  ).toBe(false);
+  expect(recover(receipt)).toEqual({
+    platformPostId: "original",
+    platformPostUrl: "https://www.youtube.com/watch?v=original",
+  });
+});
