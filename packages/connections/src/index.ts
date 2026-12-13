@@ -32,6 +32,10 @@ export {
   type GoogleBusinessLocation,
   listStoredGoogleBusinessLocations,
 } from "./platforms/google-business/locations";
+export {
+  GOOGLE_AUTHORIZE_URL,
+  GOOGLE_TOKEN_URL,
+} from "./platforms/google-oauth";
 export { linkedinHeaders } from "./platforms/linkedin/constants";
 export {
   connectLinkedInTarget,
