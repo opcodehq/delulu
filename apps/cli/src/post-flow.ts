@@ -1,9 +1,11 @@
 import {
   applyBlueskyLanguages,
   applyTwitterPostOptions,
+  applyYouTubeOptions,
   type SimplePostConnection,
   storySettings,
   type TwitterPostOptions,
+  type YouTubePostOptions,
 } from "@delulu/client";
 import { CliError } from "./cli-error.js";
 
@@ -124,6 +126,7 @@ export interface SubmitPostInput {
   readonly idempotencyKey?: string;
   readonly scheduledAt?: string;
   readonly privacy?: string;
+  readonly youtube?: YouTubePostOptions;
   readonly blueskyLanguages?: readonly string[];
   readonly story?: boolean;
   readonly trialReel?: boolean;
@@ -447,6 +450,19 @@ export const submitPost = async (
   } catch (cause) {
     throw new CliError({
       code: "INVALID_BLUESKY_LANGUAGES",
+      message: cause instanceof Error ? cause.message : String(cause),
+      exitCode: 2,
+    });
+  }
+  try {
+    connections = applyYouTubeOptions(
+      connections,
+      input.youtube,
+      input.privacy
+    );
+  } catch (cause) {
+    throw new CliError({
+      code: "INVALID_YOUTUBE_OPTIONS",
       message: cause instanceof Error ? cause.message : String(cause),
       exitCode: 2,
     });

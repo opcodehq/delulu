@@ -6,7 +6,8 @@ import { POST } from "../app/mcp/route";
 const call = async (
   token: string,
   workspaceId?: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  tool = { name: "list_accounts", arguments: {} as Record<string, string> }
 ) => {
   const response = await POST(
     new Request("https://app.test/mcp", {
@@ -21,7 +22,10 @@ const call = async (
         jsonrpc: "2.0",
         id: 1,
         method: "tools/call",
-        params: { name: "list_accounts", arguments: { workspaceId } },
+        params: {
+          name: tool.name,
+          arguments: { workspaceId, ...tool.arguments },
+        },
       }),
     })
   );
@@ -110,4 +114,46 @@ it("cancels an in-flight provider request when its caller disconnects", async ()
   );
   await call("token", "workspace_bound", controller.signal);
   expect(downstream?.aborted).toBe(true);
+});
+
+it("requires accounts:read and the bound workspace for YouTube category discovery", async () => {
+  const downstream: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      if (url.pathname === "/oauth/introspect") {
+        const token = new URLSearchParams(await request.text()).get("token");
+        return Response.json({
+          active: true,
+          sub: "user",
+          aud: audience,
+          workspaceId: "workspace_bound",
+          scopes: token === "read" ? ["accounts:read"] : ["posts:write"],
+        });
+      }
+      downstream.push(
+        request.headers.get("authorization") + " " + url.pathname + url.search
+      );
+      return Response.json([{ id: "27", title: "Education" }]);
+    })
+  );
+  const tool = {
+    name: "list_youtube_categories",
+    arguments: { id: "connection_channel", regionCode: "US" },
+  };
+  expect((await call("write", undefined, undefined, tool)).body).toContain(
+    "isError"
+  );
+  expect(
+    (await call("read", "workspace_other", undefined, tool)).body
+  ).toContain("isError");
+  expect(downstream).toEqual([]);
+  expect((await call("read", undefined, undefined, tool)).body).toContain(
+    "Education"
+  );
+  expect(downstream).toEqual([
+    "Bearer read /v1/workspaces/workspace_bound/connections/connection_channel/youtube-categories?regionCode=US",
+  ]);
 });

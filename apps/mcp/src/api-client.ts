@@ -5,13 +5,16 @@ import {
   type ApiClient,
   applyBlueskyLanguages,
   applyTwitterPostOptions,
+  applyYouTubeOptions,
   createApiClient,
   type EffectRunner,
-  makeSimplePostWrite,
+  makeComposerPostWrite,
+  makePostEdit,
   runEffect,
-  type SimplePostConnection,
+  type SimplePostSegment,
   storySettings,
   type TwitterPostOptions,
+  type YouTubePostOptions,
 } from "@delulu/client";
 
 const TRAILING_SLASH = /\/$/;
@@ -142,30 +145,33 @@ export class DeluluApiClient {
       (!connections.length ||
         data.content.length !== 1 ||
         data.content[0].text.trim() ||
-        data.content[0].media.length !== 1 ||
+        data.content[0].media?.length !== 1 ||
+        data.youtube ||
         data.privacyStatus ||
         data.blueskyLanguages ||
         data.x)
     ) {
       throw new Error(
-        "A Story requires a selected account and one image or video without text, privacy overrides, Bluesky languages or X options"
+        "A Story requires a selected account and one image or video without text, privacy overrides or channel options"
       );
     }
-    const payload = makeSimplePostWrite({
-      caption: data.content.map((segment) => segment.text).join("\n\n"),
+    const payload = makeComposerPostWrite({
+      source: "api",
+      segments: data.content,
       connections: data.story
         ? connections.map(({ id, platform }) => ({
             id,
             platform,
             settings: storySettings(platform),
           }))
-        : applyBlueskyLanguages(
-            applyTwitterPostOptions(connections, data.x),
-            data.blueskyLanguages
+        : applyYouTubeOptions(
+            applyBlueskyLanguages(
+              applyTwitterPostOptions(connections, data.x),
+              data.blueskyLanguages
+            ),
+            data.youtube,
+            data.privacyStatus
           ),
-      mediaIds: data.content.flatMap((segment) =>
-        segment.media.map((media) => media.id)
-      ),
       scheduledAt:
         data.status === "SCHEDULED" && data.scheduledAt
           ? new Date(data.scheduledAt * 1000).toISOString()
@@ -186,67 +192,28 @@ export class DeluluApiClient {
     const current = await this.run(
       this.client.posts.get({ params: { workspaceId, id } })
     );
-    const connectionIds = data.socialProviderIds ?? [
-      ...new Set(current.targets.map((target) => target.connectionId)),
-    ];
-    const selected = await this.selectedConnections(workspaceId, connectionIds);
-    if (
-      current.targets.some(
-        ({ settings }) =>
-          (settings.platform === "FACEBOOK" ||
-            settings.platform === "INSTAGRAM") &&
-          settings.values.shareToStory
-      ) &&
-      (data.privacyStatus !== undefined ||
-        selected.some(
-          (item) =>
-            !current.targets.some((target) => target.connectionId === item.id)
-        ))
-    ) {
-      throw new Error(
-        "Create a separate post to change the audience or add targets to a Story"
-      );
+    const targets = current.draftTargets ?? current.targets;
+    const connectionIds =
+      data.socialProviderIds ?? targets.map((target) => target.connectionId);
+    if (data.status === "SCHEDULED" && data.scheduledAt === undefined) {
+      throw new Error("Provide scheduledAt when scheduling a post");
     }
-    // Keep each target's saved settings so an edit does not reset them. A new
-    // privacy value leaves language and X options intact.
-    const connections = selected.map((connection): SimplePostConnection => {
-      const saved = current.targets.find(
-        (target) => target.connectionId === connection.id
-      )?.settings;
-      return saved &&
-        (data.privacyStatus === undefined ||
-          saved.platform === "TWITTER" ||
-          saved.platform === "BLUESKY")
-        ? { id: connection.id, platform: connection.platform, settings: saved }
-        : connection;
-    });
-    const currentCaption = current.groups
-      .flatMap((group) => group.segments.map((segment) => segment.text))
-      .join("\n\n");
-    const currentMediaIds = current.groups.flatMap((group) =>
-      group.segments.flatMap((segment) =>
-        segment.media.map((media) => media.id)
-      )
-    );
-    const payload = makeSimplePostWrite({
-      caption:
-        data.content?.map((segment) => segment.text).join("\n\n") ??
-        currentCaption,
-      mediaIds:
-        data.content?.flatMap((segment) =>
-          segment.media.map((media) => media.id)
-        ) ?? currentMediaIds,
-      connections: applyBlueskyLanguages(
-        applyTwitterPostOptions(connections, data.x),
-        data.blueskyLanguages
-      ),
+    if (data.status === "SAVED" && data.scheduledAt !== undefined) {
+      throw new Error("Remove scheduledAt when moving a post to drafts");
+    }
+    const payload = makePostEdit(current, {
+      connections: await this.selectedConnections(workspaceId, connectionIds),
+      content: data.content,
+      privacy: data.privacyStatus,
+      youtube: data.youtube,
+      blueskyLanguages: data.blueskyLanguages,
+      x: data.x,
       scheduledAt:
         data.status === "SAVED"
           ? null
-          : data.scheduledAt
-            ? new Date(data.scheduledAt * 1000).toISOString()
-            : current.targets[0]?.scheduledAt,
-      privacy: data.privacyStatus,
+          : data.scheduledAt === undefined
+            ? undefined
+            : new Date(data.scheduledAt * 1000).toISOString(),
     });
     return this.run(
       this.client.posts.update({ params: { workspaceId, id }, payload })
@@ -278,6 +245,20 @@ export class DeluluApiClient {
       this.client.connections.list({
         params: { workspaceId: resolvedWorkspaceId },
         query: {},
+      })
+    );
+  }
+
+  async youtubeCategories(
+    id: string,
+    regionCode: string,
+    workspaceId?: string
+  ) {
+    const resolved = await this.resolveWorkspaceId(workspaceId);
+    return this.run(
+      this.client.connections.youtubeCategories({
+        params: { workspaceId: resolved, id },
+        query: { regionCode },
       })
     );
   }
@@ -431,10 +412,8 @@ export class DeluluApiClient {
 }
 
 interface McpPostInput {
-  readonly content: readonly {
-    readonly text: string;
-    readonly media: readonly { readonly id: string }[];
-  }[];
+  readonly content: readonly SimplePostSegment[];
+  readonly youtube?: YouTubePostOptions;
   readonly socialProviderIds: readonly string[];
   readonly status: "SAVED" | "SCHEDULED";
   readonly scheduledAt?: number;

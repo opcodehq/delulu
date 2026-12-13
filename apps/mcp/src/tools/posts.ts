@@ -2,6 +2,48 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { type ClientSource, resolveClient } from "../tool-client.ts";
 
+const youtube = z
+  .object({
+    privacy: z.enum(["PUBLIC", "PRIVATE", "UNLISTED"]).optional(),
+    madeForKids: z.boolean().optional(),
+    containsSyntheticMedia: z.boolean().optional(),
+    category: z
+      .object({ id: z.string(), regionCode: z.string() })
+      .strict()
+      .nullable()
+      .optional()
+      .describe(
+        "Category ID and two-letter country code. Null restores the YouTube default."
+      ),
+  })
+  .strict()
+  .optional()
+  .describe("Apply only to selected YouTube channels");
+const content = z
+  .array(
+    z.object({
+      order: z.number(),
+      name: z.string(),
+      text: z.string(),
+      title: z.string().optional(),
+      tags: z.array(z.string()).optional(),
+      media: z
+        .array(
+          z.object({
+            id: z.string().describe("Completed workspace media ID"),
+            altText: z.string().optional(),
+            thumbnailMediaId: z.string().optional(),
+            thumbnailTimestamp: z.number().optional(),
+          })
+        )
+        .optional(),
+    })
+  )
+  .min(1)
+  .describe(
+    "Segments in delivery order. Omit media to keep existing attachments when editing."
+  );
+
 const blueskyLanguages = z
   .array(z.string())
   .min(1)
@@ -90,23 +132,7 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
     "create_post",
     "Create a new post",
     {
-      content: z
-        .array(
-          z.object({
-            order: z.number(),
-            name: z.string(),
-            text: z.string(),
-            media: z
-              .array(
-                z.object({
-                  id: z.string().describe("Completed workspace media ID"),
-                })
-              )
-              .default([]),
-            tags: z.array(z.string()).optional(),
-          })
-        )
-        .describe("Post content slides"),
+      content,
       socialProviderIds: z
         .array(z.string())
         .default([])
@@ -134,6 +160,7 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
         .describe(
           "Story only on Facebook Pages or Instagram. Use one image or video with empty text. Facebook Stories are public."
         ),
+      youtube,
       blueskyLanguages,
       x: xOptions,
     },
@@ -154,27 +181,10 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
 
   server.tool(
     "update_post",
-    "Update an existing post",
+    "Edit the latest draft. Only explicit scheduling or moving to SAVED replaces a selected revision.",
     {
       id: z.string().describe("Post ID"),
-      content: z
-        .array(
-          z.object({
-            order: z.number(),
-            name: z.string(),
-            text: z.string(),
-            media: z
-              .array(
-                z.object({
-                  id: z.string().describe("Completed workspace media ID"),
-                })
-              )
-              .default([]),
-            tags: z.array(z.string()).optional(),
-          })
-        )
-        .optional()
-        .describe("Updated content"),
+      content: content.optional(),
       status: z
         .enum(["SAVED", "SCHEDULED"])
         .optional()
@@ -184,6 +194,7 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
         .optional()
         .describe("Updated schedule time (Unix timestamp)"),
       workspaceId: z.string().optional().describe("Workspace ID"),
+      youtube,
       blueskyLanguages,
       x: xOptions,
     },

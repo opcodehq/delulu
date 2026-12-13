@@ -613,3 +613,54 @@ it("applies language tags only to Bluesky and validates them before uploads", as
     })
   );
 });
+
+it("rejects invalid YouTube privacy before uploading and keeps disclosure scoped to YouTube", async () => {
+  const create = vi.fn(async () => post("draft"));
+  const addMedia = vi.fn(async () => ({
+    id: "media_aaaaaaaaaaaa",
+    mediaType: "VIDEO",
+  }));
+  const adapter = adapterFor({
+    create,
+    addMedia,
+    listAccounts: async () => [
+      { id: "connection_youtube0001", platform: "YOUTUBE" },
+      { id: "connection_twitter0001", platform: "TWITTER" },
+    ],
+  });
+  const youtube = {
+    madeForKids: true,
+    containsSyntheticMedia: false,
+    category: { id: "27", regionCode: "US" },
+  };
+  const input = {
+    caption: "Film",
+    intent: "draft" as const,
+    accountSelectors: ["youtube", "twitter"],
+    mediaSources: ["video.mp4"],
+    youtube,
+  };
+  await expect(
+    submitPost({ ...input, privacy: "PRIVTE" }, adapter)
+  ).rejects.toThrow("YouTube");
+  await expect(
+    submitPost({ ...input, accountSelectors: ["twitter"] }, adapter)
+  ).rejects.toThrow("YouTube");
+  expect(addMedia).not.toHaveBeenCalled();
+  await submitPost({ ...input, privacy: "PRIVATE" }, adapter);
+  expect(create).toHaveBeenCalledWith(
+    expect.objectContaining({
+      connections: [
+        {
+          id: "connection_youtube0001",
+          platform: "YOUTUBE",
+          settings: {
+            platform: "YOUTUBE",
+            values: { privacy: "PRIVATE", ...youtube },
+          },
+        },
+        { id: "connection_twitter0001", platform: "TWITTER" },
+      ],
+    })
+  );
+});

@@ -156,7 +156,17 @@ export function storySettings(platform: string): TargetSettings {
   }
 }
 
-const settingsFor = (platform: string, input: ComposerPostInput) => {
+export function youtubeVisibility(value = "PUBLIC") {
+  if (value !== "PRIVATE" && value !== "UNLISTED" && value !== "PUBLIC") {
+    throw new Error("YouTube privacy must be PRIVATE, UNLISTED or PUBLIC");
+  }
+  return value;
+}
+
+const settingsFor = (
+  platform: string,
+  input: Pick<ComposerPostInput, "intent" | "scheduledAt" | "privacy">
+) => {
   const { privacy } = input;
   switch (platform.toUpperCase()) {
     case "SNAPCHAT":
@@ -227,10 +237,7 @@ const settingsFor = (platform: string, input: ComposerPostInput) => {
       return {
         platform: "YOUTUBE",
         values: {
-          privacy:
-            privacy === "PRIVATE" || privacy === "UNLISTED"
-              ? privacy
-              : "PUBLIC",
+          privacy: youtubeVisibility(privacy),
           madeForKids: false,
         },
       } as const;
@@ -276,12 +283,6 @@ const makeGroup = (
 export const makeComposerPostWrite = (
   input: ComposerPostInput
 ): typeof PostWrite.Type => {
-  const allSegments = [
-    ...input.segments,
-    ...input.connections.flatMap((connection) => connection.segments ?? []),
-  ];
-  validateMedia(allSegments);
-
   const defaultGroup = makeGroup(input.segments, true);
   const customGroups = new Map(
     input.connections.flatMap((connection) =>
@@ -291,19 +292,50 @@ export const makeComposerPostWrite = (
     )
   );
 
-  return Schema.decodeUnknownSync(PostWrite)({
+  return makePostGraphWrite({
+    ...input,
     groups: [defaultGroup, ...customGroups.values()],
-    targets: input.connections.map((connection) => ({
-      connectionId: connection.id,
-      groupId: customGroups.get(connection.id)?.id ?? defaultGroup.id,
-      settings: connection.settings ?? settingsFor(connection.platform, input),
+    targetFor: (id) => ({
+      groupId: customGroups.get(id)?.id ?? defaultGroup.id,
       scheduledAt: input.scheduledAt ?? null,
-    })),
-    intent: input.intent,
-    externalSubmissionId: input.idempotencyKey,
-    source: input.source ?? "app",
+    }),
   });
 };
+
+interface PostGraphWrite extends Omit<ComposerPostInput, "segments"> {
+  readonly groups: (typeof PostWrite.Type)["groups"];
+  readonly expectedDraftVersion?: number;
+  readonly replaceSelectedRevision?: boolean;
+  readonly targetFor: (id: string) => {
+    groupId: string;
+    scheduledAt: string | null;
+  };
+}
+
+export function makePostGraphWrite(
+  input: PostGraphWrite
+): typeof PostWrite.Type {
+  validateMedia(input.groups.flatMap((group) => group.segments));
+  return Schema.decodeUnknownSync(PostWrite)({
+    groups: input.groups,
+    targets: input.connections.map((connection) => ({
+      connectionId: connection.id,
+      ...input.targetFor(connection.id),
+      settings: connection.settings ?? settingsFor(connection.platform, input),
+    })),
+    intent: input.intent,
+    ...(input.expectedDraftVersion === undefined
+      ? {}
+      : { expectedDraftVersion: input.expectedDraftVersion }),
+    ...(input.replaceSelectedRevision === undefined
+      ? {}
+      : { replaceSelectedRevision: input.replaceSelectedRevision }),
+    ...(input.idempotencyKey === undefined
+      ? {}
+      : { externalSubmissionId: input.idempotencyKey }),
+    source: input.source ?? "app",
+  });
+}
 
 export const makeSimplePostWrite = (
   input: SimplePostInput
