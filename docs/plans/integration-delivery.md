@@ -393,3 +393,11 @@ The disposable PostgreSQL post revision suite passed 21 tests, including concurr
 At `692c90af`, published welcome pages lead to `/b/{slug}/sign-in` and `/b/{slug}/sign-up` on the configured app host. Each route checks the requested slug against the public presentation and keeps Clerk steps within that brand. Successful authentication returns to the ordinary workspace and onboarding flow. A slug grants no membership. Both standard and branded registration require an explicit enabled response from the configured instance API. If that check fails, sign-in remains available.
 
 Local verification passed 241 app tests, 284 browser cases with eight skips, app type checking, the connection boundary and a production Next build. With Next bound to `localhost` and a loopback API fixture, HTTP checks covered two brands, a nested factor step, no-store responses, disabled and unavailable registration, unknown routes and revocation. The browser fixtures replace Clerk. The example Clerk development handshake was observed without following it. Real sessions, custom domains, DNS, TLS and provider callbacks still require separate verification.
+
+### Central-host review links · 2026-12-13
+
+At `cdaa1e03`, public and member previews use the published brand of the workspace that owns the link. A query parameter cannot select another agency. Successful responses disallow caching. The browser scopes saved guest names to the brand and post, ignores the previous global name and clears drafts when the link or session changes. The SDK contract accepts older servers that omit the brand.
+
+At `11100fe4`, the API request logger redacts the token on all four matched preview and feedback routes. A regression reproduced the original log exposure with a synthetic token and verified redaction even on denied requests. This change does not remove historical entries. Check hosting and proxy logs separately before rollout.
+
+Local checks passed 751 unit tests across the app, services, API and JavaScript SDK, 260 service and 106 HTTP integration tests on disposable PostgreSQL, both installed SDK checks, and 286 browser cases with eight skips. The app production build passed with local workerd connection warnings. No custom host, production log or live provider was accessed.
