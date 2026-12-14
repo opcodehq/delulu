@@ -202,6 +202,81 @@ const disconnectDuringUpload = (connectionId: string) =>
     }).pipe(Effect.provide(Pg))
   );
 
+const seedSpotlight = async () => {
+  const seeded = await seed("Spotlight", true);
+  const profileId = crypto.randomUUID();
+
+  const token = await Effect.runPromise(
+    makeTokenCipher("integration-key").encrypt("test-snap-token")
+  );
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE connections SET platform='SNAPCHAT',profile_id=${profileId},access_token=${token.ciphertext},expires_at=now()+interval '1 day' WHERE id=${seeded.connectionId}`;
+    }).pipe(Effect.provide(Pg))
+  );
+  return { seeded, profileId };
+};
+
+it("stops a Spotlight upload when the connection is revoked during a video read", async () => {
+  const { seeded, profileId } = await seedSpotlight();
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
+      yield* sql`INSERT INTO post_targets (id,post_id,connection_id,group_id,settings,status)
+      VALUES (${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.groupId},
+      '{"platform":"SNAPCHAT","values":{"locale":"fr_CA"}}'::jsonb,'pending')`;
+    }).pipe(Effect.provide(Pg))
+  );
+  const mediaId = crypto.randomUUID();
+  const path =
+    "/us/v1/public_profiles/" +
+    profileId +
+    "/media/" +
+    mediaId +
+    "/multipart-upload";
+  const ok = { request_status: "SUCCESS" };
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({
+        ...ok,
+        public_profile: { id: profileId, display_name: "Test" },
+      })
+    )
+    .mockResolvedValueOnce(
+      new Response(null, {
+        headers: { "content-type": "video/mp4", "content-length": "100" },
+      })
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        ...ok,
+        media_id: mediaId,
+        add_path: path,
+        finalize_path: path,
+      })
+    )
+    .mockImplementationOnce(async () => {
+      await disconnectDuringUpload(seeded.connectionId);
+      return new Response(new Uint8Array(100), {
+        status: 206,
+        headers: { "content-range": "bytes 0-99/100" },
+      });
+    });
+  vi.stubGlobal("fetch", request);
+  try {
+    await execute(seeded, runPublish);
+    expect(request).toHaveBeenCalledTimes(4);
+    expect(await deliveryState(seeded.targetId)).toMatchObject({
+      status: "failed",
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 describe("Durable publish outcomes", () => {
   it.each([
     "ready",
@@ -219,12 +294,8 @@ describe("Durable publish outcomes", () => {
       "conflicting receipt",
     ].includes(stage);
     const renewed = stage === "renewed";
-    const seeded = await seed("Spotlight", true);
-    const profileId = crypto.randomUUID();
+    const { seeded, profileId } = await seedSpotlight();
     const mediaId = crypto.randomUUID();
-    const token = await Effect.runPromise(
-      makeTokenCipher("integration-key").encrypt("test-snap-token")
-    );
     const fingerprint = createHash("sha256")
       .update(
         JSON.stringify([
@@ -271,7 +342,6 @@ describe("Durable publish outcomes", () => {
     await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* sql`UPDATE connections SET platform='SNAPCHAT',profile_id=${profileId},access_token=${token.ciphertext},expires_at=now()+interval '1 day' WHERE id=${seeded.connectionId}`;
         if (renewed) {
           yield* sql`UPDATE media SET url='https://media.delulu.social/video.mp4' WHERE id=${seeded.mediaId}`;
         }

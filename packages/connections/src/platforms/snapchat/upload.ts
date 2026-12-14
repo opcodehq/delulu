@@ -55,7 +55,8 @@ async function sendPart(
 export async function uploadSpotlight(
   profileId: string,
   token: string,
-  url: string
+  url: string,
+  beforeWrite: () => Promise<void>
 ) {
   const { size, mimeType } = await inspectMedia(url);
   if (
@@ -69,6 +70,7 @@ export async function uploadSpotlight(
   const key = await crypto.subtle.importKey("raw", raw, "AES-CBC", false, [
     "encrypt",
   ]);
+  await beforeWrite();
   const response = await fetch(
     api + "/v1/public_profiles/" + profileId + "/media",
     {
@@ -104,8 +106,10 @@ export async function uploadSpotlight(
     // Snap decrypts the concatenated stream. Only the final range keeps Web Crypto padding.
     const part = end === size ? encrypted : encrypted.slice(0, partSize);
     iv = new Uint8Array(part.slice(-16));
+    await beforeWrite();
     await sendPart(add, token, { bytes: part, number: 1 + start / partSize });
   }
+  await beforeWrite();
   await sendPart(finalize, token);
   return media.media_id;
 }

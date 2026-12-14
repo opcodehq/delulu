@@ -4,10 +4,12 @@ import { z } from "zod";
 import {
   ambiguousPublish,
   invalidMedia,
+  isConnectionError,
   profileNotFound,
   publishRejected,
   tokenExpired,
 } from "../../errors";
+import { checkPublishAccess } from "../../publish-progress";
 import { ConnectionStore } from "../../services/connection-store";
 import { ensureFreshCredentials } from "../../services/token-service";
 import type { PlatformPublisher, PublishContext } from "../../types";
@@ -26,12 +28,9 @@ const receipt = z.object({
   request_status: z.literal("SUCCESS"),
   spotlight_id: spotlightId,
 });
-const publish = Effect.fn("Snapchat.publish")(function* ({
-  content,
-  socialProviderId,
-  providerState,
-  persistProviderState,
-}: PublishContext) {
+const publish = Effect.fn("Snapchat.publish")(function* (ctx: PublishContext) {
+  const { content, socialProviderId, providerState, persistProviderState } =
+    ctx;
   const ready = providerState && spotlightCheckpoint(providerState);
   if (!(ready || emptyState.safeParse(providerState).success)) {
     return yield* ambiguousPublish(provider);
@@ -141,12 +140,17 @@ const publish = Effect.fn("Snapchat.publish")(function* ({
   const mediaId =
     ready?.mediaId ??
     (yield* Effect.tryPromise({
-      try: () => uploadSpotlight(profileId, token, url),
-      catch: () =>
-        publishRejected(
-          provider,
-          "Media upload did not complete. Verify Public Profile permissions and source availability."
+      try: () =>
+        uploadSpotlight(profileId, token, url, () =>
+          checkPublishAccess(ctx, provider, profileId)
         ),
+      catch: (error) =>
+        isConnectionError(error)
+          ? error
+          : publishRejected(
+              provider,
+              "Media upload did not complete. Verify Public Profile permissions and source availability."
+            ),
     }));
   if (!mediaId) {
     return yield* invalidMedia(provider, "Use an MP4 video up to 280 MiB");

@@ -150,6 +150,30 @@ const range = (start: number, end: number, total: number) =>
     status: 206,
     headers: { "content-range": "bytes " + start + "-" + end + "/" + total },
   });
+it.each([
+  ["create", 2],
+  ["part", 4],
+  ["finalize", 5],
+] as const)("stops before Spotlight media %s when the attempt is superseded", async (_, limit) => {
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(profile))
+    .mockResolvedValueOnce(inspect(20))
+    .mockResolvedValueOnce(Response.json(media))
+    .mockResolvedValueOnce(range(0, 19, 20))
+    .mockResolvedValueOnce(Response.json(ok))
+    .mockResolvedValueOnce(Response.json(ok));
+  vi.stubGlobal("fetch", request);
+  const save = vi.fn();
+  const result = await publish({
+    persistProviderState: save,
+    isPublishActive: async (profileId) =>
+      profileId === id && request.mock.calls.length < limit,
+  });
+  expect(request).toHaveBeenCalledTimes(limit);
+  expect(save).not.toHaveBeenCalled();
+  expect(result).toMatchObject({ failure: { code: "PROFILE_NOT_FOUND" } });
+});
 it("uploads one CBC stream across bounded reads before submitting the exact finalized media", async () => {
   const part = 8 * 1024 * 1024;
   const size = part + 17;
@@ -166,9 +190,17 @@ it("uploads one CBC stream across bounded reads before submitting the exact fina
     .mockResolvedValueOnce(Response.json({ ...ok, spotlight_id: "posted-id" }));
   vi.stubGlobal("fetch", request);
   const save = vi.fn().mockResolvedValue(undefined);
-  expect(await publish({ persistProviderState: save })).toMatchObject({
-    success: { platformPostId: "posted-id" },
+  const checks: number[] = [];
+  const result = await publish({
+    persistProviderState: save,
+    isPublishActive: async (profileId) => {
+      checks.push(request.mock.calls.length);
+      return profileId === id;
+    },
   });
+  expect(result).toMatchObject({ success: { platformPostId: "posted-id" } });
+  // Create, each part after its range read, then finalize.
+  expect(checks).toEqual([2, 4, 6, 7]);
   const credentials = JSON.parse(request.mock.calls[2]?.[1].body);
   const decipher = createDecipheriv(
     "aes-256-cbc",
