@@ -589,8 +589,46 @@ VALUES (${id},${setup.workspaceId},'vase.jpg','https://example.test/vase.jpg','i
           _tag: "Failure",
           failure: { _tag: "ValidationError" },
         });
-        yield* sql`UPDATE media SET duration_seconds=15 WHERE id=${mediaId}`;
-        const scheduled = yield* posts.create({ ...setup, value: withVideo });
+        for (const [mime, size] of [
+          ["video/webm", 1500],
+          ["video/mp4", 293_601_281],
+        ] as const) {
+          yield* sql`UPDATE media SET duration_seconds=15, mime_type=${mime},size_bytes=${size} WHERE id=${mediaId}`;
+          expect(
+            yield* posts
+              .create({ ...setup, value: withVideo })
+              .pipe(Effect.result)
+          ).toMatchObject({
+            _tag: "Failure",
+            failure: {
+              _tag: "ValidationError",
+              issues: [{ path: "targets[0].settings" }],
+            },
+          });
+        }
+        yield* sql`UPDATE media SET size_bytes=293601280 WHERE id=${mediaId}`;
+        const caption = (length: number) => ({
+          ...withVideo,
+          groups: withVideo.groups.map((group) => ({
+            ...group,
+            segments: [{ text: "🌱".repeat(length), media: [{ id: mediaId }] }],
+          })),
+        });
+        expect(
+          yield* posts
+            .create({ ...setup, value: caption(161) })
+            .pipe(Effect.result)
+        ).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag: "ValidationError",
+            issues: [{ path: "targets[0].settings" }],
+          },
+        });
+        const scheduled = yield* posts.create({
+          ...setup,
+          value: caption(160),
+        });
         expect(scheduled.status).toBe("scheduled");
         expect(scheduled.targets[0]?.settings).toEqual(settings);
       }).pipe(Effect.provide(App))

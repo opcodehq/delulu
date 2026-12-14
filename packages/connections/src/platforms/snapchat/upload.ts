@@ -1,6 +1,6 @@
 import {
   snapchatPartBytes as partSize,
-  spotlightLimits,
+  spotlightFileValid,
 } from "@delulu/core/publishing/snapchat";
 import { z } from "zod";
 import { inspectMedia, readMediaRange } from "../../remote-media";
@@ -59,10 +59,7 @@ export async function uploadSpotlight(
   beforeWrite: () => Promise<void>
 ) {
   const { size, mimeType } = await inspectMedia(url);
-  if (
-    size > spotlightLimits.maxFileSize ||
-    mimeType.split(";")[0]?.toLowerCase() !== "video/mp4"
-  ) {
+  if (!spotlightFileValid(mimeType.split(";")[0]?.toLowerCase() ?? "", size)) {
     return null;
   }
   const raw = crypto.getRandomValues(new Uint8Array(32));

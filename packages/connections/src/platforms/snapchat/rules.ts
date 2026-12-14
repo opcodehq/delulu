@@ -1,4 +1,7 @@
-import { spotlightLimits } from "@delulu/core/publishing/snapchat";
+import {
+  spotlightErrors,
+  spotlightLimits,
+} from "@delulu/core/publishing/snapchat";
 import type { PlatformMeta, PlatformRules } from "../../types";
 
 export const snapchatMeta: PlatformMeta = {
@@ -26,23 +29,7 @@ export const snapchatRules: PlatformRules = {
     maxImages: 0,
   },
   validate({ text, media }) {
-    const errors: string[] = [];
-    const video = media[0];
-    if (media.length !== 1 || video?.mediaType !== "VIDEO") {
-      errors.push("Spotlight requires one MP4 video");
-    }
-    const seconds = video?.durationSeconds;
-    if (
-      seconds !== undefined &&
-      (!Number.isFinite(seconds) ||
-        seconds < spotlightLimits.minDuration ||
-        seconds > spotlightLimits.maxDuration)
-    ) {
-      errors.push("Spotlight videos must be 5 to 300 seconds long");
-    }
-    if (Array.from(text).length > spotlightLimits.maxDescription) {
-      errors.push("Spotlight descriptions can contain up to 160 characters");
-    }
+    const errors = spotlightErrors(text, media);
     return { valid: errors.length === 0, errors };
   },
 };

@@ -7,6 +7,10 @@ import {
 import { CAST_BYTE_LIMIT, castBytes } from "@delulu/core/publishing/farcaster";
 import { PINTEREST_TITLE_LIMIT } from "@delulu/core/publishing/pin-content";
 import { type SocialType, SocialTypes } from "@delulu/core/publishing/post";
+import {
+  spotlightLength,
+  spotlightLimits,
+} from "@delulu/core/publishing/snapchat";
 import { Button } from "@delulu/design-system/components/ui/button";
 import { Input } from "@delulu/design-system/components/ui/input";
 import { Label } from "@delulu/design-system/components/ui/label";
@@ -122,19 +126,24 @@ export function ContentModule({
             )
           : platformsInDefault
       )
-    : usesMultiPostLayout
+    : usesMultiPostLayout || socialType === SocialTypes.SNAPCHAT
       ? PLATFORM_CHARACTER_LIMITS[socialType]
       : undefined;
   const includesCast = isGlobal
     ? platformsInDefault.includes(SocialTypes.FARCASTER)
     : socialType === SocialTypes.FARCASTER;
   const captionLength =
-    characterLimit === BLUESKY_CHARACTER_LIMIT &&
+    characterLimit === spotlightLimits.maxDescription &&
     (isGlobal
-      ? platformsInDefault.includes(SocialTypes.BLUESKY)
-      : socialType === SocialTypes.BLUESKY)
-      ? graphemeCount
-      : codeUnitLength;
+      ? platformsInDefault.includes(SocialTypes.SNAPCHAT)
+      : socialType === SocialTypes.SNAPCHAT)
+      ? spotlightLength
+      : characterLimit === BLUESKY_CHARACTER_LIMIT &&
+          (isGlobal
+            ? platformsInDefault.includes(SocialTypes.BLUESKY)
+            : socialType === SocialTypes.BLUESKY)
+        ? graphemeCount
+        : codeUnitLength;
   const content = isGlobal
     ? post.content
     : post.alternativeContent.find(

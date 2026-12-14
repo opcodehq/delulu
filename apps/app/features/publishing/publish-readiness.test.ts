@@ -58,6 +58,30 @@ describe("getPublishIssues", () => {
     expect(getPublishIssues(x, post([segment("Shipped")]))).toEqual([]);
   });
 
+  it("checks Spotlight video, Unicode description and locale for the selected profile", () => {
+    const selected = [provider("snap", SocialTypes.SNAPCHAT)];
+    const video = { mediaType: "VIDEO", durationSeconds: 15 } as const;
+    const check = (item: ReturnType<typeof segment>, locale = "fr_CA") =>
+      getPublishIssues(selected, post([item]), {
+        snap: {
+          type: "SNAPCHAT",
+          socialProviderId: "snap",
+          settings: { locale },
+        },
+      });
+    const valid = segment("🌱".repeat(160), [video]);
+    expect(check(valid)).toEqual([]);
+    expect(check(valid, "fr-ca")).toMatchObject([{ id: "snap:locale" }]);
+    for (const item of [
+      segment(""),
+      segment("", [video, video]),
+      segment("🌱".repeat(161), [video]),
+      segment("", [{ ...video, durationSeconds: 301 }]),
+    ]) {
+      expect(check(item)).toMatchObject([{ id: "snap:spotlight" }]);
+    }
+  });
+
   it("checks Farcaster bytes and image embeds on the selected cast", () => {
     const cast = [provider("cast", SocialTypes.FARCASTER)];
     const check = (part: ReturnType<typeof segment>) =>

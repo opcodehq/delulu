@@ -33,6 +33,7 @@ import {
   SocialPublishInputSchema,
   type SocialPublishInputType,
 } from "@delulu/core/publishing/post";
+import { spotlightFileValid } from "@delulu/core/publishing/snapchat";
 import {
   threadsPreviewIssue,
   threadsSequenceIssue,
@@ -73,6 +74,7 @@ const DEFAULT_CASES = [
 ] as const;
 const AVAILABLE_CASES = [
   ...DEFAULT_CASES,
+  "snapchat-spotlight",
   "google_business-update",
   "google_business-event",
   "google_business-offer",
@@ -119,6 +121,7 @@ const HTTPS_URL = /^https:\/\//;
 const PublishablePlatform = z.enum([
   "GOOGLE_BUSINESS",
   "FARCASTER",
+  "SNAPCHAT",
   "BLUESKY",
   "FACEBOOK",
   "INSTAGRAM",
@@ -151,6 +154,7 @@ const LiveCase = z.object({
     .string()
     .regex(/^locations\/[A-Za-z0-9_-]+$/)
     .optional(),
+  snapchatProfileId: z.string().uuid().optional(),
   farcasterFid: profileId,
   pageId: profileId,
   threadsProfileId: profileId,
@@ -239,6 +243,9 @@ function isExampleUrl(value: string | undefined) {
 }
 
 function verificationProfile(entry: LiveCase) {
+  if (entry.platform === "SNAPCHAT") {
+    return entry.snapchatProfileId;
+  }
   if (entry.platform === "FARCASTER") {
     return entry.farcasterFid;
   }
@@ -683,7 +690,7 @@ function assertBusinessReceipt(
   }
 }
 
-function assertCastReceipt(
+function assertSinglePublicationReceipt(
   entry: LiveCase,
   target: {
     receipt: unknown;
@@ -694,25 +701,32 @@ function assertCastReceipt(
 ) {
   const { state, execution } = verificationReceipt(target.receipt);
   const saved = confirmedPublication(
-    "FARCASTER",
-    { platform: "FARCASTER", values: entry.content.providerSettings?.settings },
+    entry.platform,
+    {
+      platform: entry.platform,
+      values: entry.content.providerSettings?.settings,
+    },
     state,
     1,
     {
       postId: target.postId,
       connectionId: entry.connectionId,
-      profileId: entry.farcasterFid,
+      profileId: verificationProfile(entry),
       username: null,
     },
     execution?.result
   );
   if (
-    state.platform !== "FARCASTER" ||
+    (entry.platform === "FARCASTER" && state.platform !== "FARCASTER") ||
     !saved ||
     saved.platformPostId !== target.platformPostId ||
     saved.platformPostUrl !== target.platformPostUrl
   ) {
-    throw new Error("Missing or mismatched Farcaster receipt");
+    throw new Error(
+      entry.platform === "SNAPCHAT"
+        ? "Missing or mismatched Spotlight receipt"
+        : "Missing or mismatched Farcaster receipt"
+    );
   }
 }
 
@@ -780,6 +794,43 @@ function assertThreadsReceipt(
 const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
   if (entry.platform === "GOOGLE_BUSINESS") {
     assertBusinessFormat(entry, forPublication);
+  }
+  if (entry.platform === "SNAPCHAT") {
+    const provider = entry.content.providerSettings;
+    const segment = entry.content.content[0];
+    const media = segment?.media[0];
+    if (
+      !entry.snapchatProfileId ||
+      provider?.type !== "SNAPCHAT" ||
+      provider.socialProviderId !== entry.connectionId ||
+      entry.content.socialProviderId !== entry.connectionId
+    ) {
+      throw new Error(
+        "Select a matching Spotlight connection and public profile"
+      );
+    }
+    if (
+      segment?.order !== 0 ||
+      media?.durationSeconds === undefined ||
+      media.thumbnailTimestamp !== undefined ||
+      media.thumbnailBucketUrl ||
+      media.thumbnailBucketKey ||
+      media.thumbnailMediaId
+    ) {
+      throw new Error(
+        "Spotlight requires a video with a declared duration and no custom thumbnail"
+      );
+    }
+    if (
+      forPublication &&
+      (entry.connectionId === "connection_snapchat" ||
+        entry.snapchatProfileId === "11111111-1111-4111-8111-111111111111" ||
+        isExampleUrl(media.url))
+    ) {
+      throw new Error(
+        "Replace example Spotlight connection, public profile and video"
+      );
+    }
   }
   const types = mediaTypes(entry);
   const segments = entry.content.content.length;
@@ -850,6 +901,7 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
       case "threads-image":
         return segments === 1 && exact("IMAGE", 1);
       case "pinterest-video":
+      case "snapchat-spotlight":
       case "bluesky-video":
       case "threads-video":
         return segments === 1 && exact("VIDEO", 1);
@@ -1059,15 +1111,27 @@ const preflightMedia = async (manifest: z.infer<typeof LiveManifest>) => {
       }
     })
   );
-  const stories = new Map<string, ReturnType<typeof mediaMetadata>>();
+  const verifiedMedia = new Map<string, ReturnType<typeof mediaMetadata>>();
   for (const entry of prepared.cases) {
-    if (entry.platform !== "FACEBOOK" || facebookKind(entry) !== "story") {
+    if (
+      entry.platform !== "SNAPCHAT" &&
+      (entry.platform !== "FACEBOOK" || facebookKind(entry) !== "story")
+    ) {
       continue;
     }
     const item = entry.content.content[0]?.media[0];
     const info = item?.url ? metadata.get(item.url) : undefined;
     if (!(item && info)) {
-      throw new Error("Missing Story media");
+      throw new Error("Missing media metadata for " + entry.name);
+    }
+    if (entry.platform === "SNAPCHAT") {
+      if (!spotlightFileValid(info.mimeType, info.sizeBytes)) {
+        throw new Error(
+          "Spotlight requires an MP4 with a known size within the upload limit"
+        );
+      }
+      verifiedMedia.set(entry.name, info);
+      continue;
     }
     const issue = facebookStoryMediaIssue({
       ...info,
@@ -1080,9 +1144,9 @@ const preflightMedia = async (manifest: z.infer<typeof LiveManifest>) => {
     if (issue) {
       throw new Error(issue);
     }
-    stories.set(entry.name, info);
+    verifiedMedia.set(entry.name, info);
   }
-  return stories;
+  return verifiedMedia;
 };
 
 const mimeType = (url: string, type: "IMAGE" | "VIDEO" | "DOCUMENT") => {
@@ -1179,6 +1243,112 @@ describe("live publishing case selection", () => {
     } finally {
       request.mockRestore();
       vi.unstubAllEnvs();
+    }
+  });
+
+  it("requires explicit Spotlight selection and binds the receipt to the approved identity", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === "snapchat-spotlight")!;
+    Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
+    expect(entry).toBeDefined();
+    expect(selectedCaseNames()).not.toContain(entry.name);
+    expect(() => assertCaseShape(entry, true)).toThrow(
+      "Replace example Spotlight"
+    );
+    const provider = entry.content.providerSettings!;
+    const media = entry.content.content[0]!.media[0]!;
+    entry.snapchatProfileId = "da8fed52-b710-4510-933b-6240152151a0";
+    entry.connectionId = "selected";
+    entry.content.socialProviderId = "selected";
+    expect(() => assertCaseShape(entry, true)).toThrow("Spotlight connection");
+    provider.socialProviderId = "selected";
+    expect(() => assertCaseShape(entry, true)).toThrow(
+      "Replace example Spotlight"
+    );
+    media.url = "https://cdn.example.org/clip.mp4";
+    expect(() =>
+      assertCaseShape({ ...entry, snapchatProfileId: undefined }, true)
+    ).toThrow("Spotlight connection");
+    for (const duration of [undefined, 4, 301]) {
+      media.durationSeconds = duration;
+      expect(() => assertCaseShape(entry, true)).toThrow("Spotlight");
+    }
+    media.durationSeconds = 15;
+    assertCaseShape(entry, true);
+    expect(verificationProfile(entry)).toBe(entry.snapchatProfileId);
+    expect(await contentFingerprint(entry)).not.toBe(
+      await contentFingerprint({ ...entry, snapchatProfileId: undefined })
+    );
+    const receipt = {
+      stage: "spotlight_published",
+      spotlightId: "clip",
+      postId: "post",
+      connectionId: "selected",
+      profileId: entry.snapchatProfileId,
+      locale: "fr_CA",
+    };
+    const target = {
+      receipt,
+      postId: "post",
+      platformPostId: "clip",
+      platformPostUrl: "https://www.snapchat.com/spotlight/clip",
+    };
+    assertSinglePublicationReceipt(entry, target);
+    for (const invalid of [
+      { ...target, platformPostId: "changed" },
+      { ...target, platformPostUrl: null },
+      {
+        ...target,
+        platformPostUrl: "https://www.snapchat.com/spotlight/other",
+      },
+      ...[
+        { profileId: "11111111-1111-4111-8111-111111111111" },
+        { locale: "en_US" },
+        { connectionId: "other" },
+        { postId: "other" },
+      ].map((change) => ({ ...target, receipt: { ...receipt, ...change } })),
+    ]) {
+      expect(() => assertSinglePublicationReceipt(entry, invalid)).toThrow(
+        "Spotlight receipt"
+      );
+    }
+  });
+
+  it("checks Spotlight MP4 type and complete size before inserting jobs", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === "snapchat-spotlight")!;
+    const response = (mime: string, size: string) =>
+      new Response(null, {
+        status: 206,
+        headers: {
+          "content-type": mime,
+          "content-range": "bytes 0-0/" + size,
+          "content-length": "1",
+        },
+      });
+    const request = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(response("video/mp4", "293601280"));
+    try {
+      const run = () => preflightMedia({ cases: [entry] });
+      expect((await run()).get(entry.name)).toEqual({
+        mimeType: "video/mp4",
+        sizeBytes: 293_601_280,
+      });
+      for (const invalid of [
+        response("video/webm", "25"),
+        response("video/mp4", "*"),
+        response("video/mp4", "293601281"),
+      ]) {
+        request.mockResolvedValueOnce(invalid);
+        await expect(run()).rejects.toThrow("Spotlight");
+      }
+    } finally {
+      request.mockRestore();
     }
   });
 
@@ -1299,7 +1469,7 @@ describe("live publishing case selection", () => {
         platformPostId: hash,
         platformPostUrl: "https://farcaster.xyz/~/conversations/" + hash,
       };
-      assertCastReceipt(ready, target);
+      assertSinglePublicationReceipt(ready, target);
       for (const invalid of [
         { ...target, platformPostUrl: null },
         { ...target, platformPostId: "other" },
@@ -1310,7 +1480,7 @@ describe("live publishing case selection", () => {
           { remoteId: "bad" },
         ].map((change) => ({ ...target, receipt: { ...receipt, ...change } })),
       ]) {
-        expect(() => assertCastReceipt(ready, invalid)).toThrow(
+        expect(() => assertSinglePublicationReceipt(ready, invalid)).toThrow(
           "Farcaster receipt"
         );
       }
@@ -2214,7 +2384,7 @@ liveDescribe("explicit production-account publishing matrix", () => {
           }
           uploads.push(entry);
         }
-        const stories = yield* Effect.tryPromise(() =>
+        const verifiedMedia = yield* Effect.tryPromise(() =>
           preflightMedia({ cases: uploads })
         );
         const work = yield* sql.withTransaction(
@@ -2309,7 +2479,7 @@ liveDescribe("explicit production-account publishing matrix", () => {
               const targetId = makeId(PostTargetId);
               const jobId = makeId(JobId);
               const groupId = makeId(PostGroupId);
-              const story = stories.get(entry.name);
+              const verified = verifiedMedia.get(entry.name);
               const segments = [];
               for (const segment of entry.content.content) {
                 const mediaReferences = [];
@@ -2322,7 +2492,7 @@ liveDescribe("explicit production-account publishing matrix", () => {
                     VALUES (${mediaId}, ${connection.workspaceId},
                       ${media.bucketKey ?? `live/${runId}/${entry.name}/${mediaId}`},
                       ${url}, ${media.mediaType.toLowerCase()},
-                      ${story?.mimeType ?? mimeType(url, media.mediaType)}, ${story?.sizeBytes ?? 0},
+                      ${verified?.mimeType ?? mimeType(url, media.mediaType)}, ${verified?.sizeBytes ?? 0},
                       ${media.durationSeconds ?? null}, ${media.altText ?? null},
                       ${JSON.stringify(media.thumbnailBucketUrl ? [media.thumbnailBucketUrl] : [])}::jsonb,
                       'ready')`;
@@ -2452,8 +2622,8 @@ liveDescribe("explicit production-account publishing matrix", () => {
           if (entry.platform === "BLUESKY") {
             assertBlueskyReceipt(entry, target);
           }
-          if (entry.platform === "FARCASTER") {
-            assertCastReceipt(entry, target);
+          if (entry.platform === "FARCASTER" || entry.platform === "SNAPCHAT") {
+            assertSinglePublicationReceipt(entry, target);
           }
           if (entry.platform === "PINTEREST") {
             assertPinReceipt(entry, target);

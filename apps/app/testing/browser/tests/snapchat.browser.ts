@@ -15,6 +15,11 @@ test("Spotlight locale changes stay on the draft", async ({ page }) => {
   await expect(page.getByRole("textbox", { name: "Caption" })).toHaveValue(
     "New draft caption"
   );
+  const caption = page.getByRole("textbox", { name: "Caption" });
+  const description = "🌱".repeat(160);
+  await caption.fill(description);
+  await expect(caption).toHaveValue(description);
+  await expect(page.getByText("160 / 160", { exact: true })).toBeVisible();
   const options = page.getByRole("button", {
     name: "swaraj options",
     exact: true,
@@ -27,7 +32,24 @@ test("Spotlight locale changes stay on the draft", async ({ page }) => {
   await options.click();
   const locale = page.getByLabel("Spotlight locale");
   await expect(locale).toHaveValue("fr_CA");
+  await locale.fill("fr-ca");
+  await expect(locale).toHaveAttribute("aria-invalid", "true");
+  await expect(locale).toBeFocused();
+  const touch = await page.evaluate(
+    () => matchMedia("(max-width: 767px), (pointer: coarse)").matches
+  );
+  await expect(locale).toHaveCSS("min-height", touch ? "44px" : "32px");
+  await expect
+    .poll(async () => (await locale.boundingBox())?.height)
+    .toBeGreaterThanOrEqual(touch ? 44 : 32);
+  await expect(
+    page.getByRole("alert").filter({ hasText: "fr_CA" })
+  ).toBeVisible();
+  await page.screenshot({
+    path: test.info().outputPath("spotlight-locale.png"),
+  });
   await locale.fill("es_MX");
+  await expect(locale).toHaveAttribute("aria-invalid", "false");
   await page
     .getByRole("dialog", { name: "swaraj Settings", exact: true })
     .getByRole("button", { name: "Close", exact: true })

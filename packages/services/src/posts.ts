@@ -48,7 +48,12 @@ import {
 } from "@delulu/core/publishing/linkedin";
 import { pinterestContentIssue } from "@delulu/core/publishing/pin-content";
 import { PinterestTargetValues } from "@delulu/core/publishing/pinterest";
-import { spotlightLimits } from "@delulu/core/publishing/snapchat";
+import {
+  spotlightDurationValid,
+  spotlightFileValid,
+  spotlightLength,
+  spotlightLimits,
+} from "@delulu/core/publishing/snapchat";
 import {
   threadsPreviewIssue,
   threadsSequenceIssue,
@@ -481,47 +486,26 @@ export class PostService extends Context.Service<
                 WHERE workspace_id = ${workspaceId} AND id IN ${sql.in(connectionIds)}`,
               })(undefined).pipe(Effect.orDie);
         const connectionsById = new Map(rows.map((row) => [row.id, row]));
-        const spotlightGroups = new Set(
-          value.targets
-            .filter(
-              (target) =>
-                target.settings.platform === "SNAPCHAT" &&
-                value.intent !== "draft"
-            )
-            .map((target) => target.groupId)
-        );
-        const spotlightIds = value.groups.flatMap((group) =>
-          spotlightGroups.has(group.id)
-            ? group.segments.flatMap((segment) =>
-                segment.media.map((media) => media.id)
-              )
-            : []
-        );
-        const spotlightVideos = new Set(
-          spotlightIds.length === 0
-            ? []
-            : (yield* sql<{
-                id: string;
-              }>`SELECT id FROM media WHERE workspace_id=${workspaceId} AND id IN ${sql.in(spotlightIds)}
-            AND status='ready' AND deleted_at IS NULL AND media_type='video' AND mime_type='video/mp4'
-            AND size_bytes BETWEEN 1 AND ${spotlightLimits.maxFileSize} AND (duration_seconds IS NULL OR duration_seconds BETWEEN ${spotlightLimits.minDuration} AND ${spotlightLimits.maxDuration})`.pipe(
-                Effect.orDie
-              )).map((row) => row.id)
-        );
         const segmentsByGroup = new Map(
           value.groups.map((group) => [group.id, group.segments])
         );
         const isSubmitting = (scheduledAt: string | null) =>
           value.intent !== "draft" &&
           (value.intent !== undefined || scheduledAt !== null);
+        const checkSpotlight =
+          value.intent !== "draft" || value.submitForReview;
         const mediaToCheck = new Set<string>();
         const submittedGroups = new Set<string>();
         for (const target of value.targets) {
-          if (!(isSubmitting(target.scheduledAt) || value.submitForReview)) {
+          if (isSubmitting(target.scheduledAt) || value.submitForReview) {
+            submittedGroups.add(target.groupId);
+          } else if (
+            !(target.settings.platform === "SNAPCHAT" && checkSpotlight)
+          ) {
             continue;
           }
-          submittedGroups.add(target.groupId);
           if (
+            target.settings.platform === "SNAPCHAT" ||
             target.settings.platform === "FARCASTER" ||
             target.settings.platform === "BLUESKY" ||
             target.settings.platform === "GOOGLE_BUSINESS" ||
@@ -765,16 +749,18 @@ export class PostService extends Context.Service<
               });
             }
           }
-          if (
-            target.settings.platform === "SNAPCHAT" &&
-            value.intent !== "draft"
-          ) {
+          if (target.settings.platform === "SNAPCHAT" && checkSpotlight) {
             const first = segments[0];
+            const reference = first?.media[0];
+            const video = reference && mediaById.get(reference.id);
             if (
               segments.length !== 1 ||
               first?.media.length !== 1 ||
-              !spotlightVideos.has(first.media[0]!.id) ||
-              Array.from(first.text).length > spotlightLimits.maxDescription
+              video?.mediaType !== "video" ||
+              !spotlightFileValid(video.mimeType, Number(video.sizeBytes)) ||
+              (video.durationSeconds !== null &&
+                !spotlightDurationValid(Number(video.durationSeconds))) ||
+              spotlightLength(first.text) > spotlightLimits.maxDescription
             ) {
               issues.push({
                 path: `targets[${index}].settings`,
