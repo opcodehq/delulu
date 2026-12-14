@@ -12,7 +12,7 @@ license = {file = "LICENSE"}
 dependencies = []
 
 [tool.setuptools]
-packages = ["delulu_sdk"]
+packages = ["delulu_sdk", "delulu_sdk.examples"]
 
 [tool.setuptools.package-data]
 delulu_sdk = ["py.typed"]

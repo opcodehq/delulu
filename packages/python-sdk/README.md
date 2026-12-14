@@ -149,6 +149,25 @@ request. Store a unique receipt for each pair of workspace ID and event
 `id` before acknowledging delivery. Acknowledge an already recorded event
 without processing it again.
 
+### Record each completion once
+
+The installed Python receiver example uses a local SQLite file. From the repository root, run `python3 packages/python-sdk/verify.py` to exercise it with a temporary installation and synthetic signed events. To use it in a single-host test project, use an absolute path in a private, persistent directory.
+
+```python
+from pathlib import Path
+from delulu_sdk.examples.receive_completion import receive
+
+def handle(raw_body, headers, configured_workspace, signing_secret):
+    receive(Path("/var/lib/my-app/completions.sqlite"),
+            body=raw_body, headers=headers,
+            workspace_id=configured_workspace, secret=signing_secret)
+    return 204
+```
+
+A new event and an identical replay both return successfully. The log stores identifiers, type, occurrence time and a digest. A different payload reusing the same workspace and event ID raises `ValueError`. Reject invalid requests and investigate conflicting events. Return a retryable failure if the database is unavailable. Never acknowledge a failed commit.
+
+The transaction covers only the local log. For multiple hosts use a shared database with the same unique key. If the event triggers external work, enqueue it in that transaction and use the event key for downstream idempotency. Keep receipts through the entire replay period.
+
 ## Development
 
 The local scenario uses separate author, reviewer and reader keys, replays a worker job and checks synthetic provider metrics.
