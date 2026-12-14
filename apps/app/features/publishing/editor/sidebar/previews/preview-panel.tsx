@@ -54,6 +54,7 @@ export function PreviewPanel({ compact = false }: { compact?: boolean }) {
       )}
       <div className={cn(compact && "[zoom:0.78]")}>
         <PlatformPreview
+          socialId={active.socialId}
           socialType={active.socialType as SupportedSocialPlatform}
         />
       </div>

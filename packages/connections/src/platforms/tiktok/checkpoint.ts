@@ -56,6 +56,21 @@ export function tikTokCheckpoint(
   return saved;
 }
 
+export const tikTokHandoffInstructions =
+  "TikTok delivered the content to the creator's inbox instead of publishing it. Finish or discard it in the TikTok app.";
+
+export function tikTokHandoff(
+  state: Record<string, unknown> | undefined,
+  target: TikTokTargetInput
+) {
+  if (
+    state &&
+    tikTokCheckpoint(state, target)?.tiktokStatus === "SEND_TO_USER_INBOX"
+  ) {
+    return tikTokHandoffInstructions;
+  }
+}
+
 const usernamePattern = /^[a-zA-Z0-9._]+$/;
 
 export function tikTokPublication(

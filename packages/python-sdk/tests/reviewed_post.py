@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 sys.path.insert(0, os.environ["SDK"])
-from delulu_sdk import ApiError, Client, ProtocolError, delivery_report, get_delivery_target, list_workspace_accounts, upload_media
+from delulu_sdk import ApiError, Client, ProtocolError, delivery_report, get_delivery_target, iter_workspace_posts, list_workspace_accounts, upload_media
 
 origin = os.environ["ORIGIN"]
 assert urlsplit(origin).hostname == "127.0.0.1"
@@ -110,6 +110,8 @@ def approve(submission):
 
 
 def target(submission):
+    listed = iter_workspace_posts(client, workspace_id=workspace, status="published", page_size=1)
+    assert [row["id"] for row in listed] == [submission["postId"]]
     result = get_delivery_target(client, workspace_id=workspace, post_id=submission["postId"],
                                  revision_id=submission["revisionId"], target_id=submission["targetId"])
     with denied(403):

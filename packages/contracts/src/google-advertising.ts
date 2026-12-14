@@ -153,6 +153,8 @@ export const GoogleAdsReport = Schema.Struct({
       ),
       clicks: count,
       impressions: count,
+      conversions: Schema.NullOr(Schema.Finite),
+      conversionsValue: Schema.NullOr(Schema.Finite),
     })
   ).check(Schema.isMaxLength(10_000)),
 });

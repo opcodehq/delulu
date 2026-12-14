@@ -105,16 +105,14 @@ function PreviewMedia({
 export function ComposerSocialPreview({
   platform,
   postData,
+  socialId,
 }: {
+  socialId?: string;
   platform: SupportedSocialPlatform;
   postData?: PreviewPostData;
 }) {
-  const { content, mediaUrl, hasVideo, hasImage, provider } = usePreviewData(
-    platform,
-    postData
-  );
-
-  if (!content) {
+  const { segments, provider } = usePreviewData(platform, postData, socialId);
+  if (!segments.length) {
     return null;
   }
 
@@ -122,19 +120,23 @@ export function ComposerSocialPreview({
     <SocialPhonePreview
       account={{
         displayName: provider?.fullName,
-        username: provider?.username ?? undefined,
-        profileImage: provider?.profileImage ?? undefined,
+        username: provider?.username,
+        profileImage: provider?.profileImage,
       }}
       platform={platform}
-      posts={[
-        {
-          text: content.text,
+      posts={segments.map(({ text, media }): PhonePreviewPost => {
+        const first = media[0];
+        return {
+          text,
           media:
-            (hasVideo || hasImage) && mediaUrl
-              ? { url: mediaUrl, mediaType: hasVideo ? "video" : "image" }
+            first?.url && first.mediaType !== "DOCUMENT"
+              ? {
+                  url: first.url,
+                  mediaType: first.mediaType === "VIDEO" ? "video" : "image",
+                }
               : undefined,
-        },
-      ]}
+        };
+      })}
     />
   );
 }

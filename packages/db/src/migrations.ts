@@ -86,12 +86,22 @@ export function compareMigrationHistory(
     }
   }
   // PgMigrator skips every ID at or below the journal head.
+  let loadedHead = 0;
   for (const [id, name] of names) {
+    loadedHead = Math.max(loadedHead, id);
     if (id > head) {
       pending.push({ migration_id: id, name });
     } else if (!recorded.has(id)) {
       conflicts.push(
         `Missing migration ${id} "${name}" below journal head ${head}`
+      );
+    }
+  }
+  // Only a strictly newer suffix is safe for an older binary to ignore.
+  for (const row of unknown) {
+    if (row.migration_id <= loadedHead) {
+      conflicts.push(
+        `Unknown migration ${row.migration_id} "${row.name}" within loaded history through ${loadedHead}`
       );
     }
   }
@@ -127,8 +137,6 @@ export const runMigrations = (options: {
                 })
             )
           );
-          // Older binaries can read a newer journal. Only reject a conflict
-          // with a step that this binary knows about.
           const { conflicts } = compareMigrationHistory(names, rows);
           if (conflicts.length) {
             return yield* new Migrator.MigrationError({

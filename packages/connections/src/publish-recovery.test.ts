@@ -665,7 +665,58 @@ it("refuses to attribute a confirmed post to another destination or revision tar
         1,
         selected
       );
+    const execution = {
+      postId: binding.postId,
+      platformId:
+        platform === "GOOGLE_BUSINESS"
+          ? binding.profileId
+          : binding.connectionId,
+      platformPostId: receipt.remoteId,
+      platformPostUrl: "https://example.test/unverified",
+      postedAt: new Date(),
+    };
+    const recoverWithResult = (
+      patch: Record<string, unknown>,
+      result = execution
+    ) =>
+      confirmedPublication(
+        platform,
+        settings,
+        {
+          ...state,
+          ...patch,
+          executionOutcome: { status: "PUBLISHED", result },
+        },
+        1,
+        selected,
+        result
+      );
     expect(recover({})?.platformPostId).toBe(receipt.remoteId);
+    expect(recoverWithResult({})).toEqual(recover({}));
+    if (platform === "FARCASTER") {
+      const recoverCast = (platformPostId: string) => {
+        const result = { ...execution, platformPostId };
+        return confirmedPublication(
+          platform,
+          settings,
+          { executionOutcome: { status: "PUBLISHED", result } },
+          1,
+          selected,
+          result
+        );
+      };
+      expect(recoverCast(receipt.remoteId)).toEqual(recover({}));
+      expect(recoverCast("0x123")).toBeUndefined();
+    }
+    for (const change of [
+      { postId: "other" },
+      { platformId: "other" },
+      { platformPostId: "other" },
+    ]) {
+      expect(
+        recoverWithResult({}, { ...execution, ...change })
+      ).toBeUndefined();
+    }
     expect(
       confirmedPublication(platform, settings, state, 2, selected)
     ).toBeUndefined();
@@ -679,6 +730,7 @@ it("refuses to attribute a confirmed post to another destination or revision tar
       { remoteId: "" },
     ]) {
       expect(recover(change)).toBeUndefined();
+      expect(recoverWithResult(change)).toBeUndefined();
     }
     if (platform === "GOOGLE_BUSINESS") {
       expect(
@@ -1195,4 +1247,87 @@ it("requires the YouTube worker result to match the video, channel and job befor
     platformPostId: "original",
     platformPostUrl: "https://www.youtube.com/watch?v=original",
   });
+});
+
+it.each([
+  "TWITTER",
+  "THREADS",
+])("requires all legacy %s receipts even with a saved worker success", (platform) => {
+  const result = {
+    platformId: target.connectionId,
+    postId: target.postId,
+    postedAt: new Date(),
+    platformPostId: "101",
+    platformPostUrl: "",
+  };
+  const recover = (progress: Record<string, unknown>, article = false) =>
+    confirmedPublication(
+      platform,
+      article ? articleSettings : { platform, values: {} },
+      { ...progress, executionOutcome: { status: "PUBLISHED", result } },
+      article ? 1 : 2,
+      target,
+      result
+    );
+  expect(recover({ publishedSegmentIds: ["101", "102"] })?.platformPostId).toBe(
+    "101"
+  );
+  for (const ids of [["101"], ["101", "101"], ["102", "101"]]) {
+    expect(recover({ publishedSegmentIds: ids })).toBeUndefined();
+  }
+  if (platform === "TWITTER") {
+    expect(recover({ articleId: "333" }, true)).toBeUndefined();
+    expect(
+      recover({ articleId: "333", articlePostId: "222" }, true)
+    ).toBeUndefined();
+    expect(
+      recover({ articleId: "333", articlePostId: "101" }, true)?.platformPostId
+    ).toBe("101");
+  }
+});
+
+it("recovers a saved LinkedIn video success only after a matching create intent", () => {
+  const platform = "LINKEDIN";
+  const values = { visibility: "PUBLIC", disableResharing: true };
+  const result = {
+    platformId: target.connectionId,
+    postId: target.postId,
+    postedAt: new Date(),
+    platformPostId: "urn:li:share:101",
+    platformPostUrl: "https://www.linkedin.com/feed/update/urn:li:share:101",
+  };
+  const intent = {
+    stage: "linkedin_creating",
+    postId: target.postId,
+    profileId: target.profileId,
+    connectionId: target.connectionId,
+    ...values,
+    organization: false,
+    videoKey: "video",
+    coverKey: null,
+    video: "urn:li:video:123",
+  };
+  const recover = (progress: Record<string, unknown>, saved = result) =>
+    confirmedPublication(
+      platform,
+      { platform, values },
+      { ...progress, executionOutcome: { status: "PUBLISHED", result: saved } },
+      1,
+      target,
+      saved
+    );
+  expect(recover(intent)?.platformPostId).toBe(result.platformPostId);
+  expect(recover({})?.platformPostId).toBe(result.platformPostId);
+  expect(recover({}, { ...result, platformId: "other" })).toBeUndefined();
+  expect(recover({}, { ...result, platformPostId: "invalid" })).toBeUndefined();
+  for (const patch of [
+    { stage: "linkedin_processing" },
+    { profileId: "other" },
+    { organization: true },
+    { disableResharing: false },
+    { visibility: "CONNECTIONS" },
+    { video: "broken" },
+  ]) {
+    expect(recover({ ...intent, ...patch })).toBeUndefined();
+  }
 });

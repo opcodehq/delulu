@@ -20,11 +20,29 @@ Use project secrets only on trusted servers. Browser callers need appropriately 
 
 The public contract covers operations implemented by the server including publishing, media, connections, analytics, articles, CMS destinations, automations, sharing and agency branding/customer resources. Internal agent runtime, administrative and billing controls are explicitly excluded. Provider callbacks, inbound webhooks and OAuth protocol endpoints remain separate protocols. An SDK operation does not imply provider approval or deployment configuration.
 
-The token callback runs on every authenticated request. Only declared path, query and header fields are accepted; operation headers cannot replace Authorization. Cancellation uses `signal`. The client never automatically retries or follows redirects. After a failed or interrupted write, inspect its outcome before submitting again.
+The token callback runs on every authenticated request. Public brand and guest review operations skip the callback and omit the bearer token. Only declared path, query and header fields are accepted; operation headers cannot replace Authorization. Cancellation uses `signal`. The client never automatically retries or follows redirects. After a failed or interrupted write, inspect its outcome before submitting again.
 
 Actual streamed responses are bounded to 8 MiB by default (`maxResponseBytes` is configurable). `DeluluProtocolError` identifies invalid JSON, invalid UTF-8, unexpected success statuses, interrupted streams and oversized bodies; `mayHaveSucceeded` marks an unconfirmed write. `DeluluApiError` carries status, server error code, request ID and retry hints. Treat server error messages as untrusted data and avoid logging private inputs.
 
 This package is prepared for distribution and has not been published. Evaluate locally with `npm pack --ignore-scripts` and install the resulting archive. Generation is build-only: `pnpm --filter @delulu/sdk generate`. Every API group needs an explicit public/private classification; new or stale groups fail generation. Run `test`, `typecheck` and `test:package` before release.
+
+## Iterate through workspace posts
+
+Use `posts:read`. Pages are ordered by creation time, newest first, then by ascending post ID for ties. A page holds 20 posts by default. Choose 1 through 100 and optionally filter by comma-separated statuses.
+
+```js
+import { iterateWorkspacePosts } from "@delulu/sdk";
+
+for await (const post of iterateWorkspacePosts(client, {
+  workspaceId: process.env.DELULU_WORKSPACE_ID,
+  status: "failed,partially_failed",
+  pageSize: 50,
+})) {
+  console.log(post.id, post.status);
+}
+```
+
+Breaking out of the loop stops further reads. The iterator keeps one batch and the IDs seen so far. If totals change, IDs repeat, or a page fails validation, earlier posts may already have been processed. Restart the listing and deduplicate by ID. Each request reads its own page and count together. Concurrent changes that preserve the total can still go undetected.
 
 ## Choose a publishing account
 
@@ -88,6 +106,39 @@ console.log(result.target.status, result.metrics?.impressions ?? "unavailable");
 ```
 
 Both helpers reject a different workspace, post, selected revision or target. Reporting runs only for a published target with a provider ID. Missing or ambiguous matches leave `metrics` null and preserve the receipt on `target`. Check `reporting?.stale` and `reporting?.cachedAt` before displaying cached values. Analytics access can fail after successful publication. Use `getDeliveryTarget` to check the outcome before considering another write.
+
+## Verify completion webhooks
+
+Use the endpoint signing secret and expected workspace ID from server
+configuration. Keep both independent of the request. Limit the incoming
+body to 64 KiB before buffering it. Preserve the original bytes and the
+`svix-id`, `svix-timestamp` and `svix-signature` headers.
+Post completions are enabled by default. Enable analytics only for an
+endpoint enrolled for both event types.
+
+Use a Fetch `Request` on a server with Web Crypto. Invalid requests reject the promise.
+
+```js
+import { verifyCompletionWebhook } from "@delulu/sdk"
+
+export async function receive(request, workspaceId, endpointSecret) {
+  return verifyCompletionWebhook({
+    body: new Uint8Array(await request.arrayBuffer()),
+    headers: request.headers,
+    workspaceId,
+    secret: endpointSecret,
+    analytics: true,
+  })
+}
+```
+
+The helper checks the [Svix signature](https://docs.svix.com/receiving/verifying-payloads/how-manual),
+allows five minutes of clock skew on the delivery timestamp, and validates
+the workspace, version and event data. An older event can be delivered again
+with a fresh signature. Reject verification failures without logging the
+request. Store a unique receipt for each pair of workspace ID and event
+`id` before acknowledging delivery. Acknowledge an already recorded event
+without processing it again.
 
 ## Instagram authorization
 

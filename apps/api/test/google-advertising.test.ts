@@ -180,7 +180,19 @@ it("selects a managed customer, recovers the receipt and reports only under the 
     clients,
     ...verify,
     ...verify,
-    { results: [{ customer, metrics: { costMicros: "0", clicks: "42" } }] },
+    {
+      results: [
+        {
+          customer,
+          metrics: {
+            costMicros: "0",
+            clicks: "42",
+            conversions: 0.75,
+            conversionsValue: 0,
+          },
+        },
+      ],
+    },
     ...verify,
     {
       results: [
@@ -276,7 +288,15 @@ it("selects a managed customer, recovers the receipt and reports only under the 
   expect((await call("report", report, "stranger")).status).toBe(403);
   expect(await ok("report", report)).toMatchObject({
     account: route,
-    rows: [{ clicks: "42", impressions: null, spend: "0.000000" }],
+    rows: [
+      {
+        clicks: "42",
+        impressions: null,
+        spend: "0.000000",
+        conversions: 0.75,
+        conversionsValue: 0,
+      },
+    ],
   });
   expect(await ok("assets", selection)).toMatchObject({
     assets: [{ id: "33", type: "IMAGE" }],

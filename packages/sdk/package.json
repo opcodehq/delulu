@@ -6,6 +6,7 @@
 	"type": "module",
 	"files": [
 		"account-pages.js",
+		"completion.js",
 		"examples/delivery-report.mjs",
 		"index.js",
 		"index.d.ts",

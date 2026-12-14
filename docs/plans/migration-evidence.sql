@@ -3,6 +3,8 @@
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL lock_timeout = '2s';
 SET LOCAL statement_timeout = '10s';
+-- Fail if a policy would hide any part of the journal from this role.
+SET LOCAL row_security = off;
 
 SELECT n.nspname AS journal_schema, j.migration_id, j.name
 FROM effect_sql_migrations AS j
@@ -30,10 +32,19 @@ FROM pg_catalog.pg_constraint AS k
 JOIN pg_catalog.pg_class AS c ON c.oid = k.conrelid
 JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
 WHERE n.nspname = ANY(current_schemas(false))
-  AND (c.relname, k.conname) IN (
-    ('channel_connections', 'channel_connections_provider_check'),
-    ('message_deliveries', 'message_deliveries_recipient_check')
-  )
+  AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
 ORDER BY n.nspname, c.relname, k.conname;
+
+-- Partial unique indexes enforce channel delivery invariants independently
+-- of table constraints. Include predicates and incomplete index builds.
+SELECT n.nspname AS schema_name, c.relname AS table_name, idx.relname AS index_name,
+       i.indisvalid, i.indisready, pg_catalog.pg_get_indexdef(i.indexrelid) AS definition
+FROM pg_catalog.pg_index AS i
+JOIN pg_catalog.pg_class AS c ON c.oid = i.indrelid
+JOIN pg_catalog.pg_class AS idx ON idx.oid = i.indexrelid
+JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+WHERE n.nspname = ANY(current_schemas(false))
+  AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+ORDER BY n.nspname, c.relname, idx.relname;
 
 ROLLBACK;

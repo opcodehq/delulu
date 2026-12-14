@@ -1,5 +1,6 @@
 /** Publishing entry for Durable Object execution. */
 export * from "./index";
+export { tikTokHandoff } from "./platforms/tiktok/checkpoint";
 export {
   canResumePublish,
   confirmedPublication,

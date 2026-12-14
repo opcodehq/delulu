@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { fixtureOrigin } from "../fixture-origin";
+import { downloadAdReport } from "./download-ad-report";
 import { guardFixtureRequests } from "./fixture-guards";
 
 guardFixtureRequests();
@@ -454,13 +455,21 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
           : [
               {
                 id: "22",
-                name: "Launch",
+                name: "=Launch",
                 campaignId: "22",
                 adSetId: null,
                 spend: "123456789012345678.90",
                 clicks: null,
                 impressions: "0",
                 attributionSetting: "7d_click",
+                actions: [
+                  {
+                    type: "purchase",
+                    count: "1.25",
+                    value: "9007199254740993.55",
+                  },
+                  { type: "lead", count: "0", value: null },
+                ],
               },
             ],
         nextCursor: payload.cursor ? null : "opaque",
@@ -489,15 +498,35 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
   await run.click();
   await expect(report.getByRole("alert")).toBeVisible();
   await expect(report.getByText("USD 123456789012345678.90")).toHaveCount(0);
+  await expect(report.getByRole("button", { name: "Export " })).toHaveCount(0);
   await run.click();
   await expect(report.getByText("USD 123456789012345678.90")).toBeVisible();
+  const csv = await downloadAdReport(report);
+  expect(csv).toContain(
+    "meta,act_42,,,USD,Asia/Kolkata,campaign,2026-02-01,2026-02-28,"
+  );
+  expect(csv).toContain("123456789012345678.90,0,,7d_click");
+  expect(csv).toContain("9007199254740993.55");
+  expect(csv).toContain("'=Launch");
+  expect(csv).not.toContain("opaque");
   await expect(report.getByText("0", { exact: true })).toBeVisible();
   await expect(report.getByText("Unavailable", { exact: true })).toBeVisible();
   await expect(report.getByText("7d_click")).toBeVisible();
+  await report.getByText("Actions by type").click();
+  await expect(report.getByText("purchase", { exact: true })).toBeVisible();
+  await expect(report.getByText("Count 1.25", { exact: true })).toBeVisible();
+  await expect(
+    report.getByText("Value USD 9007199254740993.55", { exact: true })
+  ).toBeVisible();
+  await expect(report.getByText("Count 0", { exact: true })).toBeVisible();
+  await expect(
+    report.getByText("Value unavailable", { exact: true })
+  ).toBeVisible();
   await report.getByRole("button", { name: "Next results" }).click();
   await expect(
     report.getByText("Meta returned no rows for these dates.")
   ).toBeVisible();
+  await expect(report.getByRole("button", { name: "Export " })).toHaveCount(0);
   expect(requests).toEqual([query, query, { ...query, cursor: "opaque" }]);
   await report.getByRole("combobox", { name: "Report level" }).click();
   await page.getByRole("option", { name: "Creative library" }).click();

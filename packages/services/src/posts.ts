@@ -21,7 +21,10 @@ import {
   type WorkspaceId,
   type WorkspaceRole,
 } from "@delulu/core";
-import { blueskyCardIssue } from "@delulu/core/publishing/bluesky";
+import {
+  blueskyCardIssue,
+  blueskySequenceIssue,
+} from "@delulu/core/publishing/bluesky";
 import {
   type FacebookStoryMedia,
   facebookFeedMediaIssue,
@@ -32,7 +35,7 @@ import {
 } from "@delulu/core/publishing/facebook";
 import {
   GoogleBusinessTargetValues,
-  validateGoogleBusinessContent,
+  googleBusinessSubmissionIssues,
 } from "@delulu/core/publishing/google-business";
 import { instagramContentIssue } from "@delulu/core/publishing/instagram";
 import {
@@ -41,6 +44,7 @@ import {
   linkedInContentIssue,
   linkedInImageLimitIssue,
 } from "@delulu/core/publishing/linkedin";
+import { pinterestContentIssue } from "@delulu/core/publishing/pin-content";
 import { PinterestTargetValues } from "@delulu/core/publishing/pinterest";
 import { spotlightLimits } from "@delulu/core/publishing/snapchat";
 import {
@@ -363,31 +367,7 @@ export class PostService extends Context.Service<
         });
       };
 
-      const findPosts = SqlSchema.findAll({
-        Request: Schema.Struct({
-          workspaceId: Schema.String,
-          limit: Schema.Number,
-          offset: Schema.Number,
-          status: Schema.optional(Schema.String),
-        }),
-        Result: PostRow,
-        execute: ({ workspaceId, limit, offset, status }) => {
-          const statuses = parseStatuses(status);
-          return statuses
-            ? sql`SELECT id, workspace_id, status, content, source, external_submission_id, created_at, updated_at,
-                  draft_version, draft_revision_id, selected_revision_id,
-                  (SELECT r.content FROM post_revisions r WHERE r.id = posts.selected_revision_id) AS selected_content,
-                  (SELECT r.target_plan FROM post_revisions r WHERE r.id = posts.draft_revision_id) AS draft_targets
-                  FROM posts WHERE workspace_id = ${workspaceId} AND deleted_at IS NULL AND status IN ${sql.in(statuses)}
-                  ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`
-            : sql`SELECT id, workspace_id, status, content, source, external_submission_id, created_at, updated_at,
-                  draft_version, draft_revision_id, selected_revision_id,
-                  (SELECT r.content FROM post_revisions r WHERE r.id = posts.selected_revision_id) AS selected_content,
-                  (SELECT r.target_plan FROM post_revisions r WHERE r.id = posts.draft_revision_id) AS draft_targets
-                  FROM posts WHERE workspace_id = ${workspaceId} AND deleted_at IS NULL
-                  ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`;
-        },
-      });
+      const decodePosts = Schema.decodeUnknownSync(Schema.Array(PostRow));
       const findPost = SqlSchema.findOneOption({
         Request: Schema.Struct({
           workspaceId: Schema.String,
@@ -435,25 +415,33 @@ export class PostService extends Context.Service<
         readonly offset: number;
         readonly status?: string;
       }) {
-        const posts = yield* findPosts(input).pipe(Effect.orDie);
-        const targets = yield* findTargets(posts.map((post) => post.id)).pipe(
+        const { workspaceId, limit, offset } = input;
+        const statuses = parseStatuses(input.status);
+        const active = sql`workspace_id = ${workspaceId} AND deleted_at IS NULL`;
+        const where = statuses
+          ? sql`${active} AND status IN ${sql.in(statuses)}`
+          : active;
+        // Use a single snapshot even when the requested page is empty.
+        const rows = yield* sql<Record<string, unknown>>`
+          SELECT page.*, totals.total FROM
+          (SELECT count(*)::text AS total FROM posts WHERE ${where}) totals
+          LEFT JOIN (
+            SELECT id, workspace_id, status, content, source, external_submission_id, created_at, updated_at,
+              draft_version, draft_revision_id, selected_revision_id,
+              (SELECT r.content FROM post_revisions r WHERE r.id = posts.selected_revision_id) AS selected_content,
+              (SELECT r.target_plan FROM post_revisions r WHERE r.id = posts.draft_revision_id) AS draft_targets
+            FROM posts WHERE ${where}
+            ORDER BY created_at DESC, id COLLATE "C" LIMIT ${limit} OFFSET ${offset}
+          ) page ON true ORDER BY page.created_at DESC, page.id COLLATE "C"`.pipe(
           Effect.orDie
         );
-        const statuses = parseStatuses(input.status);
-        const totals = yield* (
-          statuses
-            ? sql<{
-                count: string;
-              }>`SELECT count(*)::text AS count FROM posts
-                WHERE workspace_id = ${input.workspaceId} AND deleted_at IS NULL AND status IN ${sql.in(statuses)}`
-            : sql<{
-                count: string;
-              }>`SELECT count(*)::text AS count FROM posts
-                WHERE workspace_id = ${input.workspaceId} AND deleted_at IS NULL`
-        ).pipe(Effect.orDie);
+        const posts = rows[0]?.id == null ? [] : decodePosts(rows);
+        const targets = posts.length
+          ? yield* findTargets(posts.map((post) => post.id)).pipe(Effect.orDie)
+          : [];
         return {
           data: hydrate(posts, targets),
-          total: Number(totals[0]?.count ?? 0),
+          total: Number(rows[0]?.total ?? 0),
           limit: input.limit,
           offset: input.offset,
         };
@@ -527,7 +515,10 @@ export class PostService extends Context.Service<
           }
           submittedGroups.add(target.groupId);
           if (
+            target.settings.platform === "BLUESKY" ||
+            target.settings.platform === "GOOGLE_BUSINESS" ||
             target.settings.platform === "FACEBOOK" ||
+            target.settings.platform === "PINTEREST" ||
             target.settings.platform === "THREADS"
           ) {
             for (const segment of segmentsByGroup.get(target.groupId) ?? []) {
@@ -658,7 +649,20 @@ export class PostService extends Context.Service<
               message: "Provider settings do not match the connection platform",
             });
           }
-          if (submitting && target.settings.platform === "BLUESKY") {
+          if (
+            (submitting || value.submitForReview) &&
+            target.settings.platform === "BLUESKY"
+          ) {
+            const issue = blueskySequenceIssue(
+              segments,
+              (ref) => mediaById.get(ref.id)?.mediaType
+            );
+            if (issue) {
+              issues.push({
+                path: `targets[${index}].groupId`,
+                message: issue,
+              });
+            }
             const message = blueskyCardIssue(
               target.settings.values.card,
               Boolean(segments[0]?.media.length)
@@ -669,16 +673,12 @@ export class PostService extends Context.Service<
                 message,
               });
             }
-          }
-          if (
-            submitting &&
-            target.settings.platform === "BLUESKY" &&
-            target.settings.values.replyDisabled
-          ) {
-            issues.push({
-              path: `targets[${index}].settings.values.replyDisabled`,
-              message: "Bluesky reply restrictions are unavailable",
-            });
+            if (target.settings.values.replyDisabled) {
+              issues.push({
+                path: `targets[${index}].settings.values.replyDisabled`,
+                message: "Bluesky reply restrictions are unavailable",
+              });
+            }
           }
           if (
             (submitting || value.submitForReview) &&
@@ -772,14 +772,26 @@ export class PostService extends Context.Service<
               message:
                 "Select a Pinterest board before scheduling or publishing",
             });
+          } else if (
+            target.settings.platform === "PINTEREST" &&
+            (submitting || value.submitForReview)
+          ) {
+            const message = pinterestContentIssue(
+              segments,
+              (ref) => mediaById.get(ref.id)?.mediaType
+            );
+            if (message) {
+              issues.push({ path: `targets[${index}].groupId`, message });
+            }
           }
           if (
             target.settings.platform === "GOOGLE_BUSINESS" &&
-            value.intent !== "draft"
+            (submitting || value.submitForReview)
           ) {
-            for (const message of validateGoogleBusinessContent(
+            for (const message of googleBusinessSubmissionIssues(
               target.settings.values,
-              segments
+              segments,
+              (ref) => mediaById.get(ref.id)?.mediaType
             )) {
               issues.push({ path: `targets[${index}].settings`, message });
             }
@@ -909,25 +921,6 @@ export class PostService extends Context.Service<
                   return duplicates[0].id;
                 }
               }
-              // Approval enqueues undated targets immediately. A draft or an
-              // incomplete schedule must never acquire that delivery intent.
-              if (input.value.submitForReview) {
-                const { intent, targets } = input.value;
-                if (
-                  intent === "draft" ||
-                  targets.some((target) =>
-                    intent === "publish_now"
-                      ? target.scheduledAt !== null
-                      : target.scheduledAt === null
-                  )
-                ) {
-                  return yield* new ConflictError({
-                    resource: "review",
-                    message:
-                      "Choose publish_now without a schedule or supply a schedule for every target before requesting approval.",
-                  });
-                }
-              }
               if (!input.postId) {
                 yield* quota.charge({
                   workspaceId: input.workspaceId,
@@ -962,17 +955,58 @@ export class PostService extends Context.Service<
                   resource: "post",
                 });
               }
+              const reviews = yield* sql<{
+                id: string;
+              }>`SELECT id FROM post_reviews WHERE post_id = ${postId}`;
+              const { intent, targets } = input.value;
+              const savingDraft =
+                intent === "draft" ||
+                (intent === undefined &&
+                  targets.every((target) => target.scheduledAt === null));
               const select =
                 !input.postId ||
                 input.value.replaceSelectedRevision === true ||
-                previous.status === "draft" ||
-                previous.status === "changes_requested";
+                ((!savingDraft || reviews.length === 0) &&
+                  (previous.status === "draft" ||
+                    previous.status === "changes_requested"));
               if (!select && input.value.submitForReview) {
                 return yield* new ConflictError({
                   resource: "review",
                   message:
                     "Replace the selected publication explicitly before submitting the newer draft for approval.",
                 });
+              }
+              // A draft save never resubmits a withdrawn or rejected revision.
+              // Explicit replacement of a reviewed plan still needs fresh approval.
+              const requiresReview =
+                select &&
+                (input.value.submitForReview === true ||
+                  (input.actor.role === "editor" && !savingDraft) ||
+                  reviews.length > 0);
+              // Approval enqueues undated targets immediately. A draft or an
+              // incomplete schedule must never acquire that delivery intent.
+              if (requiresReview) {
+                if (
+                  (intent === "draft" && input.value.submitForReview) ||
+                  targets.some((target) =>
+                    intent === "publish_now"
+                      ? target.scheduledAt !== null
+                      : target.scheduledAt === null
+                  )
+                ) {
+                  return yield* new ConflictError({
+                    resource: "review",
+                    message:
+                      "Choose publish_now without a schedule or supply a schedule for every target before requesting approval.",
+                  });
+                }
+                if (savingDraft) {
+                  yield* validate(input.workspaceId, {
+                    ...input.value,
+                    intent: "schedule",
+                    submitForReview: true,
+                  });
+                }
               }
               const oldTargets = select
                 ? yield* assertReplaceablePlan(postId).pipe(
@@ -993,14 +1027,6 @@ export class PostService extends Context.Service<
               }
               yield* sql`UPDATE post_targets SET superseded_at = now()
             WHERE post_id = ${postId} AND superseded_at IS NULL`;
-              const reviews = yield* sql<{
-                id: string;
-              }>`SELECT id FROM post_reviews WHERE post_id = ${postId}`;
-              // A previously required review remains required when its selected plan changes.
-              const requiresReview =
-                input.value.submitForReview === true ||
-                input.actor.role === "editor" ||
-                reviews.length > 0;
               const publishImmediately =
                 input.value.intent === "publish_now" && !requiresReview;
               const status = requiresReview

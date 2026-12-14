@@ -55,11 +55,14 @@ export function brandConnectionReturns(
     );
     return { host, snapshot, brand: binding.brand };
   }, Effect.mapError(invalid));
-  const validate = Effect.fnUntraced(function* (state: {
-    workspaceId: string;
-    principal: string;
-    brandSnapshot?: string;
-  }) {
+  const validate = Effect.fnUntraced(function* (
+    state: {
+      workspaceId: string;
+      principal: string;
+      brandSnapshot?: string;
+    },
+    page: "connection" | "connection-help" = "connection"
+  ) {
     if (!(state.brandSnapshot && state.principal.startsWith("u:"))) {
       return yield* invalid();
     }
@@ -69,7 +72,7 @@ export function brandConnectionReturns(
     }
     return {
       brand: route.brand,
-      brandReturn: "https://" + route.host + "/connection/" + route.snapshot,
+      brandReturn: "https://" + route.host + "/" + page + "/" + route.snapshot,
     };
   });
   const consume = Effect.fnUntraced(function* (state: string) {

@@ -1,5 +1,10 @@
 "use client";
 
+import {
+  BLUESKY_CHARACTER_LIMIT,
+  graphemeCount,
+} from "@delulu/core/publishing/bluesky";
+import { PINTEREST_TITLE_LIMIT } from "@delulu/core/publishing/pin-content";
 import { type SocialType, SocialTypes } from "@delulu/core/publishing/post";
 import { Button } from "@delulu/design-system/components/ui/button";
 import { Input } from "@delulu/design-system/components/ui/input";
@@ -119,6 +124,13 @@ export function ContentModule({
     : usesMultiPostLayout
       ? PLATFORM_CHARACTER_LIMITS[socialType]
       : undefined;
+  const captionLength =
+    characterLimit === BLUESKY_CHARACTER_LIMIT &&
+    (isGlobal
+      ? platformsInDefault.includes(SocialTypes.BLUESKY)
+      : socialType === SocialTypes.BLUESKY)
+      ? graphemeCount
+      : codeUnitLength;
   const content = isGlobal
     ? post.content
     : post.alternativeContent.find(
@@ -387,6 +399,28 @@ export function ContentModule({
   const hasLinkedIn = isGlobal
     ? platformsInDefault.includes(SocialTypes.LINKEDIN)
     : socialType === SocialTypes.LINKEDIN;
+  const hasPinterest = isGlobal
+    ? platformsInDefault.includes(SocialTypes.PINTEREST)
+    : socialType === SocialTypes.PINTEREST;
+  const pinTitle =
+    hasPinterest && content[0] ? (
+      <div className="space-y-2">
+        <Label htmlFor={`pin-title-${socialId}`}>
+          {platformsInDefault.includes(SocialTypes.YOUTUBE)
+            ? "Pinterest and YouTube title"
+            : "Pin title"}
+        </Label>
+        <Input
+          className="[--control-height:2.75rem]"
+          id={`pin-title-${socialId}`}
+          maxLength={PINTEREST_TITLE_LIMIT}
+          onChange={(event) =>
+            updateSegment(content[0].order, { title: event.target.value })
+          }
+          value={content[0].title ?? ""}
+        />
+      </div>
+    ) : null;
   const hasTwitter = twitter.providerIds.length > 0;
   const canAddPoll = !(showQuote || content[0]?.media.length);
   const quoteButton =
@@ -513,6 +547,7 @@ export function ContentModule({
 
     const videoLayout = (
       <VideoContentLayout
+        captionLength={captionLength}
         characterLimit={characterLimit}
         onRemoveVideo={() => handleRemoveVideo(0)}
         onTextChange={(text) => updateSegment(0, { text })}
@@ -521,6 +556,7 @@ export function ContentModule({
           showYouTubeTitle ? (title) => updateSegment(0, { title }) : undefined
         }
         orderId={0}
+        pinTitle={pinTitle}
         platformsInDefault={platformsInDefault}
         showYouTubeTitle={showYouTubeTitle}
         socialId={socialId}
@@ -583,6 +619,9 @@ export function ContentModule({
             key={item.order}
           >
             <div className="px-1 pt-2 sm:px-2">
+              {index === 0 && pinTitle && (
+                <div className="mb-4">{pinTitle}</div>
+              )}
               {hasLinkedIn &&
                 index === 0 &&
                 item.media[0]?.mediaType === "DOCUMENT" && (
@@ -647,18 +686,10 @@ export function ContentModule({
                 />
 
                 {characterLimit && (
-                  <output
-                    aria-label="Characters used"
-                    className={cn(
-                      "absolute right-0 bottom-3 font-medium text-xs tabular-nums",
-                      characterLimit - item.text.length < 0
-                        ? "text-destructive"
-                        : "text-muted-foreground"
-                    )}
-                  >
-                    {item.text.length.toLocaleString()} /{" "}
-                    {characterLimit.toLocaleString()}
-                  </output>
+                  <CaptionCount
+                    count={captionLength(item.text)}
+                    limit={characterLimit}
+                  />
                 )}
               </div>
             </div>
@@ -714,5 +745,21 @@ export function ContentModule({
         ))}
       </div>
     </div>
+  );
+}
+
+const codeUnitLength = (text: string) => text.length;
+
+function CaptionCount({ count, limit }: { count: number; limit: number }) {
+  return (
+    <output
+      aria-label="Characters used"
+      className={cn(
+        "absolute right-0 bottom-3 font-medium text-xs tabular-nums",
+        count > limit ? "text-destructive" : "text-muted-foreground"
+      )}
+    >
+      {count.toLocaleString()} / {limit.toLocaleString()}
+    </output>
   );
 }

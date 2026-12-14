@@ -21,6 +21,10 @@ const processing = z.strictObject({
   video: videoUrn,
 });
 
+export const linkedInCreate = processing.extend({
+  stage: z.literal("linkedin_creating"),
+});
+
 export function linkedInUpload(
   state: Record<string, unknown> | undefined,
   target?: ThreadTarget

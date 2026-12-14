@@ -27,6 +27,7 @@ try {
 	)[0];
 	for (const name of [
 		"account-pages.js",
+		"completion.js",
 		"examples/delivery-report.mjs",
 		"index.js",
 		"index.d.ts",
@@ -88,15 +89,18 @@ assert.equal(calls,1);
 `,
 	);
 	run(process.execPath, [path.join(outside, "smoke.mjs")], outside);
-	const uploadTest = await readFile(
-		path.join(root, "test/upload.test.mjs"),
-		"utf8",
+	await copyFile(
+		path.join(root, "test/completion-fixtures.json"),
+		path.join(outside, "completion-fixtures.json"),
 	);
-	await writeFile(
-		path.join(outside, "upload.test.mjs"),
-		uploadTest.replace('"../index.js"', '"@delulu/sdk"'),
-	);
-	run(process.execPath, ["--test", "upload.test.mjs"], outside);
+	for (const name of ["upload.test.mjs", "completion.test.mjs"]) {
+		const suite = await readFile(path.join(root, "test", name), "utf8");
+		await writeFile(
+			path.join(outside, name),
+			suite.replace('"../index.js"', '"@delulu/sdk"'),
+		);
+		run(process.execPath, ["--test", name], outside);
+	}
 	const types = (
 		await readFile(path.join(root, "test/types.mts"), "utf8")
 	).replace('"../index.js"', '"@delulu/sdk"');

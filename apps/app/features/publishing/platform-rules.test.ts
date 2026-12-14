@@ -1,3 +1,4 @@
+import { BLUESKY_MAX_IMAGES } from "@delulu/core/publishing/bluesky";
 import { SocialTypes } from "@delulu/core/publishing/post";
 import { describe, expect, it } from "vitest";
 import {
@@ -6,6 +7,18 @@ import {
   shouldDefaultUseVideoLayout,
   shouldUseMultiPostLayout,
 } from "@/features/publishing/platform-rules";
+
+it("caps Bluesky image selection at the same limit as the publisher", () => {
+  const images = Array.from({ length: BLUESKY_MAX_IMAGES }, () => ({
+    mediaType: "IMAGE" as const,
+  }));
+  expect(getDynamicMediaLimits(SocialTypes.BLUESKY, images)).toMatchObject({
+    maxImages: BLUESKY_MAX_IMAGES,
+    remainingImages: 0,
+    canAddImages: false,
+    canAddVideos: false,
+  });
+});
 
 describe("TikTok composer media modes", () => {
   it("allows a photo carousel without requiring a video", () => {

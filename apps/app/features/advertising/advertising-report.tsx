@@ -1,5 +1,6 @@
 "use client";
 import {
+  advertisingCsv,
   type GoogleAdInventory,
   type GoogleAdMetrics,
   type GoogleCampaignInventory,
@@ -22,6 +23,7 @@ import {
   SelectValue,
 } from "@delulu/design-system/components/ui/select";
 import { useState } from "react";
+import { downloadCsv } from "@/shared/download-csv";
 import { GoogleInventory } from "./google-inventory";
 import type { AdConnection, SavedAccount } from "./linked-accounts";
 
@@ -262,6 +264,7 @@ export function AdvertisingReport({
   }
   function matchesRange(data: GoogleAdMetrics | MetaAdReport) {
     return (
+      Number.isFinite(new Date(data.fetchedAt).getTime()) &&
       data.level === level &&
       data.since === range.since &&
       data.until === range.until
@@ -452,6 +455,42 @@ export function AdvertisingReport({
             {labels[page.level]} · {currency} · Retrieved{" "}
             {new Date(page.fetchedAt).toLocaleString()}
           </p>
+          {page.rows.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                className="min-h-11"
+                onClick={() => {
+                  const provider = "account" in page ? "google-ads" : "meta";
+                  downloadCsv(
+                    [
+                      provider,
+                      account.id,
+                      page.level,
+                      page.since,
+                      page.until,
+                    ].join("-") + ".csv",
+                    advertisingCsv(page)
+                  );
+                }}
+                variant="outline"
+              >
+                Export {page.rows.length}{" "}
+                {page.rows.length === 1 ? "row" : "rows"} (CSV)
+              </Button>
+              <p className="text-muted-foreground text-sm">
+                {page.nextCursor
+                  ? "Exports this batch only. More results are available."
+                  : "Exports this batch only."}
+              </p>
+            </div>
+          )}
+          {"account" in page && page.rows.length > 0 && (
+            <p className="text-muted-foreground text-sm">
+              Google Ads includes actions selected for conversion reporting.
+              Credit can be fractional and values can change as conversions
+              arrive.
+            </p>
+          )}
           {!page.rows.length && (
             <p>{connection.provider} returned no rows for these dates.</p>
           )}
@@ -512,7 +551,65 @@ export function AdvertisingReport({
                     <dt>Clicks</dt>
                     <dd>{row.clicks ?? "Unavailable"}</dd>
                   </div>
+                  {"conversions" in row && (
+                    <>
+                      <div>
+                        <dt>Conversions</dt>
+                        <dd className="break-all tabular-nums">
+                          {row.conversions ?? "Unavailable"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>Conversion value</dt>
+                        <dd className="break-all tabular-nums">
+                          {row.conversionsValue === null
+                            ? "Unavailable"
+                            : currency + " " + row.conversionsValue}
+                        </dd>
+                      </div>
+                    </>
+                  )}
                 </dl>
+                {"actions" in row && (
+                  <details>
+                    <summary className="min-h-11 cursor-pointer py-3 font-medium text-sm">
+                      Actions by type
+                    </summary>
+                    {row.actions?.length ? (
+                      <>
+                        <p className="text-muted-foreground text-sm">
+                          Action types can overlap. Compare each separately.
+                        </p>
+                        <ul className="divide-y text-sm">
+                          {row.actions.map((action) => (
+                            <li
+                              className="space-y-1 break-all py-2 tabular-nums"
+                              key={action.type}
+                            >
+                              <p className="font-medium">{action.type}</p>
+                              <p>
+                                {action.count === null
+                                  ? "Count unavailable"
+                                  : "Count " + action.count}
+                              </p>
+                              <p>
+                                {action.value === null
+                                  ? "Value unavailable"
+                                  : "Value " + currency + " " + action.value}
+                              </p>
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    ) : (
+                      <p className="text-muted-foreground text-sm">
+                        {row.actions
+                          ? "No actions reported."
+                          : "Action data unavailable."}
+                      </p>
+                    )}
+                  </details>
+                )}
               </article>
             );
           })}

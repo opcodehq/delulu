@@ -20,12 +20,11 @@ workspace ID. Supply a workspace key or delegated token with `posts:read` as
 
 ```python
 import os
-from delulu_sdk import Client
+from delulu_sdk import Client, iter_workspace_posts
 
 client = Client(os.environ["DELULU_API_URL"], token=lambda: os.environ["DELULU_TOKEN"])
 workspace = os.environ["DELULU_WORKSPACE_ID"]
-page = client.posts_list(workspace_id=workspace, limit="20")
-for post in page["data"]:
+for post in iter_workspace_posts(client, workspace_id=workspace, page_size=20):
     print(post["id"])
 ```
 

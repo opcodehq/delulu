@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { fixtureOrigin } from "../fixture-origin";
-import { guardFixtureRequests } from "./fixture-guards";
+import { guardFixtureRequests, records } from "./fixture-guards";
 
 const REVIEW_QUEUE = /Review queue/;
 
@@ -145,5 +145,55 @@ for (const { platform, lines } of [
     for (const line of lines) {
       await expect(dialog.getByText(line)).toBeVisible();
     }
+  });
+}
+
+for (const topic of ["STANDARD", "EVENT", "OFFER"] as const) {
+  test(`Business Profile approval shows the selected ${topic} fields only`, async ({
+    page,
+  }) => {
+    await page.addInitScript((businessReview) => {
+      window.fixtureConfig = {
+        team: {
+          role: businessReview === "EVENT" ? "owner" : "approver",
+          publicShareLinks: false,
+        },
+        revisionPost: "scheduled",
+        pendingReview: true,
+        businessReview,
+      };
+    }, topic);
+    await page.goto("/posts");
+    await page.getByRole("combobox").filter({ hasText: "Draft" }).click();
+    await page.getByRole("option", { name: REVIEW_QUEUE }).click();
+    await page.getByRole("button", { name: "Approve", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Approve post" });
+    const field = (text: string) => dialog.getByText(text, { exact: true });
+    await expect(field("Connection · connection_bakery")).toBeVisible();
+    await expect(field("Language · en-GB")).toBeVisible();
+    if (topic === "EVENT") {
+      await expect(field("Main Bakery · locations/123")).toBeVisible();
+    } else {
+      expect(
+        (await records(page)).some((r) => r.url.includes("/connections"))
+      ).toBe(false);
+    }
+    await expect(field("Open day")).toHaveCount(topic === "STANDARD" ? 0 : 1);
+    await expect(
+      field("Location time · 2027-05-01 10:00 – 2027-05-01 16:00")
+    ).toHaveCount(topic === "STANDARD" ? 0 : 1);
+    await expect(
+      field("Sign up · https://bakery.example.test/rsvp")
+    ).toHaveCount(topic === "OFFER" ? 0 : 1);
+    for (const text of [
+      "Coupon · BREAD",
+      "Redeem · https://bakery.example.test/redeem",
+      "One per customer",
+    ]) {
+      await expect(field(text)).toHaveCount(topic === "OFFER" ? 1 : 0);
+    }
+    await page.screenshot({
+      path: test.info().outputPath("business-review.png"),
+    });
   });
 }

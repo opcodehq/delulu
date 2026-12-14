@@ -322,7 +322,10 @@ export class ReviewService extends Context.Service<
                 )
               )
               .pipe(Effect.catchTag("SqlError", Effect.die));
-            return existing;
+            return (yield* getForPost(
+              input.workspaceId,
+              input.postId
+            )) as ReviewOutput;
           }
           if (!rolePermissions[input.role].approve) {
             return yield* new ConflictError({

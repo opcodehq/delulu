@@ -12,6 +12,7 @@ import {
   googleAdsCampaigns,
   googleAdsDeliverySettings,
   googleAdsReport,
+  googleReportStatement,
   reportQuery,
 } from "./google-ads-reports";
 import {
@@ -207,12 +208,10 @@ export const readLinkedGoogleAds = Effect.fnUntraced(function* (
     return yield* googleAdsFailure("invalid");
   }
   const row = yield* loadAccount(input, selection);
-  const params =
-    typeof report === "string"
-      ? [report]
-      : [report.level, report.since, report.until];
+  const statement =
+    typeof report === "string" ? report : googleReportStatement(report);
   const key = yield* digest(
-    JSON.stringify([grantBinding(row), input.auth.userId, ...params])
+    JSON.stringify([grantBinding(row), input.auth.userId, statement])
   );
   const pageToken = yield* readCursor(key, cursor);
   const credentials = yield* credentialsFor(input, row);

@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   AnalyticsCache,
   makeMemoryAnalyticsCacheLayer,
@@ -10,6 +10,46 @@ describe("AnalyticsCache", () => {
   it("keys operational responses by workspace stats version", () => {
     expect(operationalStatsCacheKey("workspace_one", 7)).toBe(
       "analytics:operational:workspace_one:v7"
+    );
+  });
+
+  it("expires fallback values at their own deadlines and respects replacement", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+    try {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const cache = yield* AnalyticsCache;
+          yield* cache.put("stats", "old", 30);
+          yield* cache.put("report", "first", 60);
+          now.mockReturnValue(30_999);
+          expect(yield* cache.get("stats")).toBe("old");
+          yield* cache.put("report", "corrected", 60);
+          now.mockReturnValue(31_000);
+          expect(yield* cache.get("stats")).toBeNull();
+          now.mockReturnValue(61_000);
+          expect(yield* cache.get("report")).toBe("corrected");
+          now.mockReturnValue(90_999);
+          expect(yield* cache.get("report")).toBeNull();
+        }).pipe(Effect.provide(makeMemoryAnalyticsCacheLayer()))
+      );
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("evicts old versions before dropping a recently corrected report", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const cache = yield* AnalyticsCache;
+        for (let i = 0; i < 256; i++) {
+          yield* cache.put(String(i), "sample", 60);
+        }
+        yield* cache.put("0", "corrected", 60);
+        yield* cache.put("new", "latest", 60);
+        expect(yield* cache.get("0")).toBe("corrected");
+        expect(yield* cache.get("1")).toBeNull();
+        expect(yield* cache.get("new")).toBe("latest");
+      }).pipe(Effect.provide(makeMemoryAnalyticsCacheLayer()))
     );
   });
 

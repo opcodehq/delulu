@@ -2,10 +2,12 @@ import {
 	createClient,
 	deliveryReport,
 	getDeliveryTarget,
+	iterateWorkspacePosts,
 	listWorkspaceAccounts,
 	type Operations,
 	operations,
 	uploadMedia,
+	verifyCompletionWebhook,
 } from "../index.js";
 
 const client = createClient({
@@ -47,22 +49,55 @@ export const uploaded: Promise<Operations["media.complete"]["output"][number]> =
 		storageOrigin: "https://storage.test",
 	});
 
-export const linkedInMention: Operations["posts.create"]["input"]["body"]["targets"][number]["settings"] = {
- platform:"LINKEDIN",values:{visibility:"PUBLIC",mentions:[{start:0,name:"Jane",urn:"urn:li:person:Jane123"}]},
-};
+export const linkedInMention: Operations["posts.create"]["input"]["body"]["targets"][number]["settings"] =
+	{
+		platform: "LINKEDIN",
+		values: {
+			visibility: "PUBLIC",
+			mentions: [{ start: 0, name: "Jane", urn: "urn:li:person:Jane123" }],
+		},
+	};
 
-export const linkedInReshare: Operations["posts.create"]["input"]["body"]["targets"][number]["settings"] = {
- platform:"LINKEDIN",values:{visibility:"LOGGED_IN",reshareOf:"urn:li:share:42"},
-};
+export const linkedInReshare: Operations["posts.create"]["input"]["body"]["targets"][number]["settings"] =
+	{
+		platform: "LINKEDIN",
+		values: { visibility: "LOGGED_IN", reshareOf: "urn:li:share:42" },
+	};
 
-export const linkedInPoll: Operations["posts.create"]["input"]["body"]["targets"][number]["settings"] = {
- platform:"LINKEDIN",values:{visibility:"PUBLIC",poll:{question:"Which day?",options:["Monday","Tuesday"],duration:"THREE_DAYS"}},
-};
+export const linkedInPoll: Operations["posts.create"]["input"]["body"]["targets"][number]["settings"] =
+	{
+		platform: "LINKEDIN",
+		values: {
+			visibility: "PUBLIC",
+			poll: {
+				question: "Which day?",
+				options: ["Monday", "Tuesday"],
+				duration: "THREE_DAYS",
+			},
+		},
+	};
 
-export const linkedInArticle: Operations["posts.create"]["input"]["body"]["targets"][number]["settings"] = {
- platform:"LINKEDIN",
- values:{visibility:"CONNECTIONS",card:{uri:"https://example.test/news",title:"Release",description:"Summary"}},
-};
+export const linkedInArticle: Operations["posts.create"]["input"]["body"]["targets"][number]["settings"] =
+	{
+		platform: "LINKEDIN",
+		values: {
+			visibility: "CONNECTIONS",
+			card: {
+				uri: "https://example.test/news",
+				title: "Release",
+				description: "Summary",
+			},
+		},
+	};
+
+export const postStream: AsyncIterable<
+	Operations["posts.list"]["output"]["data"][number]
+> = iterateWorkspacePosts(client, {
+	workspaceId: "ws",
+	pageSize: 10,
+	status: "failed",
+	signal: selection.signal,
+});
 
 export const posts: Promise<Operations["posts.list"]["output"]> =
 	client.request("posts.list", {
@@ -140,6 +175,17 @@ export const linkedPost: Insights["topPosts"][number]["receipt"] = {
 	postId: "post_1",
 	targetId: "target_1",
 };
+
+verifyCompletionWebhook({
+	body: new Uint8Array(),
+	headers: new Headers(),
+	secret: "fixture",
+	workspaceId: "ws",
+	analytics: true,
+}).then((event) => {
+	if (event.type === "post.completed") return event.data.revisionId;
+	return event.data.connectionId;
+});
 
 export async function nextArticles() {
 	const params = { workspaceId: "workspace" };

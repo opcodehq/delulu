@@ -883,13 +883,22 @@ describe("M2 PostService and JobService", () => {
         (i) =>
           i.key === `publish-target:${post.targets[0]?.id}` && i.job !== null
       ).length;
-      yield* posts.updateTarget({
-        workspaceId,
-        postId: post.id,
-        targetId: post.targets[0]?.id ?? "",
-        scheduledAt: null,
-        actor: { memberId: member.memberId, role: "editor" },
-      });
+      // Clearing the date must not turn approval into immediate publication.
+      const cleared = yield* posts
+        .updateTarget({
+          workspaceId,
+          postId: post.id,
+          targetId: post.targets[0]?.id ?? "",
+          scheduledAt: null,
+          actor: { memberId: member.memberId, role: "editor" },
+        })
+        .pipe(Effect.flip);
+      expect(cleared._tag).toBe("ConflictError");
+      const retained = yield* posts.get(workspaceId, post.id);
+      expect(retained.targets[0]?.scheduledAt).toBe(
+        post.targets[0]?.scheduledAt
+      );
+      expect(retained.selectedRevisionId).toBe(post.selectedRevisionId);
       const reviews = yield* sql<{
         status: string;
       }>`SELECT status FROM post_reviews WHERE post_id = ${post.id}`;

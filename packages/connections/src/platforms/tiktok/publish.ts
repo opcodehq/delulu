@@ -33,6 +33,7 @@ import {
   isTikTokPostId,
   isTikTokPublishId,
   tikTokCheckpoint,
+  tikTokHandoffInstructions,
   tikTokPublication,
   tikTokTarget,
 } from "./checkpoint";
@@ -614,10 +615,7 @@ const publishContent = (
  * TikTok inbox, so this is neither published nor safe to send again.
  */
 const sentToInbox = () =>
-  mediaProcessingError(
-    PROVIDER,
-    "TikTok delivered the content to the creator's inbox instead of publishing it. Finish or discard it in the TikTok app."
-  );
+  mediaProcessingError(PROVIDER, tikTokHandoffInstructions);
 
 export const tiktokPublisher: PlatformPublisher = {
   id: "TIKTOK",

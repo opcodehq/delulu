@@ -428,3 +428,29 @@ it("reports missing or divergent journals without creating or changing history",
     expect(newer.output).not.toContain("Missing migration");
     expect(newer.code).toBe(1);
   }));
+
+it("refuses to advance across an unknown earlier journal entry", async () =>
+  isolatedDatabase(async (url) => {
+    await withDatabase(
+      url,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const first = migration(1, "one", Effect.void);
+        yield* run([first, migration(2, "other_history", Effect.void)]);
+        const outcome = yield* run([
+          first,
+          migration(3, "three", sql`CREATE TABLE later_step(id integer)`),
+        ]).pipe(Effect.result);
+        expect(outcome).toMatchObject({
+          _tag: "Failure",
+          failure: { kind: "BadState" },
+        });
+        expect(yield* sql`SELECT to_regclass('later_step') AS later`).toEqual([
+          { later: null },
+        ]);
+        expect(
+          yield* sql`SELECT migration_id FROM lineage_journal ORDER BY migration_id`
+        ).toEqual([{ migration_id: 1 }, { migration_id: 2 }]);
+      })
+    );
+  }));

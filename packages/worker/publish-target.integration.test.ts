@@ -1123,6 +1123,20 @@ describe("Durable publish outcomes", () => {
       savedId: "12345",
       publicPostId: "12345",
     },
+    {
+      status: "PUBLISH_COMPLETE",
+      id: "legacy-saved-match",
+      resume: false,
+      complete: true,
+      savedId: "12345",
+      publicPostId: "12345",
+    },
+    {
+      status: "FAILED",
+      id: "legacy-rejected",
+      resume: false,
+      savedId: "12345",
+    },
     { status: "INITIATED", id: "bound-pending", resume: true, bound: {} },
     {
       status: "PUBLISH_COMPLETE",
@@ -1154,7 +1168,41 @@ describe("Durable publish outcomes", () => {
     { status: "INITIATED", id: "", resume: false },
     { status: "UNKNOWN", id: "publish_existing", resume: false },
     { status: "FAILED", id: "publish_existing", resume: false },
-    { status: "SEND_TO_USER_INBOX", id: "publish_existing", resume: false },
+    {
+      status: "SEND_TO_USER_INBOX",
+      id: "publish_existing",
+      resume: false,
+      handoff: true,
+    },
+    {
+      status: "SEND_TO_USER_INBOX",
+      id: "handoff",
+      resume: false,
+      bound: {},
+      handoff: true,
+    },
+    {
+      status: "SEND_TO_USER_INBOX",
+      id: "handoff-exhausted",
+      resume: false,
+      bound: {},
+      exhausted: true,
+      handoff: true,
+    },
+    {
+      status: "SEND_TO_USER_INBOX",
+      id: "another-creator",
+      resume: false,
+      bound: { profileId: "other" },
+      handoff: false,
+    },
+    {
+      status: "SEND_TO_USER_INBOX",
+      id: "conflict",
+      resume: false,
+      savedId: "12345",
+      handoff: false,
+    },
   ])("recovers an expired video lease only for a known operation ($status, $id)", async ({
     status,
     id,
@@ -1164,6 +1212,7 @@ describe("Durable publish outcomes", () => {
     publicPostId,
     awaitingPublicId,
     savedId,
+    handoff,
     bound,
   }) => {
     const seeded = await seed("recover video", true);
@@ -1211,13 +1260,16 @@ describe("Durable publish outcomes", () => {
     await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
+        if (handoff && bound) {
+          yield* sql`UPDATE media SET deleted_at=now() WHERE id=${seeded.mediaId}`;
+        }
         yield* sql`UPDATE connections SET platform = ${expectedPlatform}, username='creator',profile_id=${profileId} WHERE id = ${seeded.connectionId}`;
         yield* sql`DELETE FROM post_targets WHERE id = ${seeded.targetId}`;
         yield* sql`INSERT INTO post_targets
           (id, post_id, connection_id, group_id, settings, status, attempts, retry_safe, updated_at, provider_state)
           VALUES (${seeded.targetId}, ${seeded.postId}, ${seeded.connectionId}, ${seeded.groupId},
             ${JSON.stringify({ platform: expectedPlatform, values: { privacy } })}::jsonb,
-            'publishing', 1, false, now() - interval '1 hour', ${JSON.stringify(checkpoint)}::jsonb)`;
+            'publishing', 1, ${Boolean(handoff)}, now() - interval '1 hour', ${JSON.stringify(checkpoint)}::jsonb)`;
       }).pipe(Effect.provide(Pg))
     );
     let calls = 0;
@@ -1252,9 +1304,17 @@ describe("Durable publish outcomes", () => {
     const [target] = await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        return yield* sql`SELECT status, attempts, retry_safe, platform_post_id, platform_post_url FROM post_targets WHERE id = ${seeded.targetId}`;
+        return yield* sql`SELECT status, attempts, retry_safe, platform_post_id, platform_post_url, error FROM post_targets WHERE id = ${seeded.targetId}`;
       }).pipe(Effect.provide(Pg))
     );
+    if (handoff !== undefined) {
+      expect(target?.error).toEqual(
+        handoff
+          ? expect.stringContaining("Finish or discard it in the TikTok app")
+          : expect.not.stringContaining("creator's inbox")
+      );
+      expect(target?.platformPostId).toBeNull();
+    }
     expect(target).toMatchObject(
       complete
         ? {
@@ -1610,6 +1670,14 @@ describe("Durable publish outcomes", () => {
     };
   };
 
+  const readReceipt = (targetId: string) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql`SELECT status,attempts,retry_safe,platform_post_id,platform_post_url,provider_state FROM post_targets WHERE id=${targetId}`;
+      }).pipe(Effect.provide(Pg))
+    );
+
   it.each([
     blueskyCase("expired"),
     blueskyCase("exhausted"),
@@ -1693,12 +1761,7 @@ describe("Durable publish outcomes", () => {
     }
     await execute(seeded, runner, true);
     expect(runner).not.toHaveBeenCalled();
-    const [target] = await Effect.runPromise(
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        return yield* sql`SELECT status,attempts,retry_safe,platform_post_id,platform_post_url,provider_state FROM post_targets WHERE id=${seeded.targetId}`;
-      }).pipe(Effect.provide(Pg))
-    );
+    const [target] = await readReceipt(seeded.targetId);
     expect(target).toMatchObject({
       status,
       attempts: 1,
@@ -1717,6 +1780,73 @@ describe("Durable publish outcomes", () => {
         },
       });
     }
+  });
+
+  it.each([
+    { platform: "LINKEDIN", conflict: false },
+    { platform: "LINKEDIN", conflict: true },
+    { platform: "FARCASTER", conflict: false },
+    { platform: "FARCASTER", conflict: true },
+  ])("checks saved $platform results against the provider receipt before emitting completion (conflict $conflict)", async ({
+    platform,
+    conflict,
+  }) => {
+    const seeded = await seed("Saved publication");
+    const linkedIn = platform === "LINKEDIN";
+    const profileId = crypto.randomUUID();
+    const remoteId = linkedIn ? "urn:li:share:123" : "0x" + "a".repeat(40);
+    const values = linkedIn ? { visibility: "PUBLIC" } : { channelId: "dev" };
+    const state = {
+      postId: seeded.postId,
+      connectionId: seeded.connectionId,
+      profileId,
+      platform,
+      remoteId,
+      ...values,
+      ...(linkedIn ? { organization: false } : {}),
+      executionOutcome: {
+        status: "PUBLISHED",
+        result: {
+          postId: seeded.postId,
+          platformId: seeded.connectionId,
+          platformPostId: conflict ? "wrong" : remoteId,
+          platformPostUrl: "",
+          postedAt: new Date(),
+        },
+      },
+    };
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE connections SET platform=${platform},profile_id=${profileId} WHERE id=${seeded.connectionId}`;
+        yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
+        yield* sql`INSERT INTO post_targets(id,post_id,connection_id,group_id,settings,status,attempts,retry_safe,updated_at,provider_state)
+        VALUES (${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.groupId},${JSON.stringify({ platform, values })}::jsonb,'publishing',1,false,now()-interval '1 hour',${JSON.stringify(state)}::jsonb)`;
+      }).pipe(Effect.provide(Pg))
+    );
+    const runner = vi
+      .fn<typeof runPublish>()
+      .mockRejectedValue(new Error("Unexpected redelivery"));
+    const before = followups.length;
+    await execute(seeded, runner, true);
+    await execute(seeded, runner, true);
+    expect(runner).not.toHaveBeenCalled();
+    const status = conflict ? "failed" : "published";
+    expect((await readReceipt(seeded.targetId))[0]).toMatchObject({
+      status,
+      attempts: 1,
+      platformPostId: conflict ? null : remoteId,
+      retrySafe: false,
+    });
+    expect(followups.slice(before)).toMatchObject([
+      {
+        payload: {
+          _tag: "DeliverPostCompletion",
+          status,
+          postId: seeded.postId,
+        },
+      },
+    ]);
   });
 
   it("preserves partial receipts and blocks redelivery of an uncertain create", async () => {

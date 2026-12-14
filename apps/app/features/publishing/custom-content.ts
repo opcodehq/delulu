@@ -1,8 +1,20 @@
 import type {
   AlternativeContentType,
   ContentType,
+  FullPostType,
   SocialProviderType,
 } from "@delulu/core/publishing/post";
+
+export function contentForAccount(
+  post: Pick<FullPostType, "content" | "alternativeContent">,
+  socialId: string
+) {
+  return (
+    post.alternativeContent.find(
+      (item) => item.socialProvider.socialId === socialId
+    )?.content ?? post.content
+  );
+}
 
 /**
  * A channel's own copy of the shared content. Copies every segment and its

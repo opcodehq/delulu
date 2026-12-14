@@ -8,9 +8,15 @@ import { escapeHtml } from "@delulu/core/domain/content-renderer";
 export function welcomePage(
   brand: BrandPresentation,
   signIn: string,
-  returning = false
+  screen: "welcome" | "connection" | "connection-help"
 ) {
   const name = escapeHtml(brand.displayName);
+  const message = {
+    welcome: "Sign in to access your workspaces and plan your content.",
+    connection: "Open your workspace to review your connected accounts.",
+    "connection-help":
+      "If authorization was interrupted, open Connected Accounts in your workspace. Check whether the account is listed before starting a new connection.",
+  }[screen];
   const links = [
     ["Support", brand.supportUrl],
     ["Privacy", brand.privacyUrl],
@@ -43,8 +49,8 @@ nav:empty{display:none}
 </style></head><body><main>
 ${image ? `<picture>${dark ? `<source media="(prefers-color-scheme:dark)" srcset="${escapeHtml(new URL(dark).href.replaceAll(",", "%2C"))}">` : ""}<img alt="" referrerpolicy="no-referrer" src="${escapeHtml(image)}"></picture>` : `<span aria-hidden="true" class="mark">${escapeHtml(Array.from(brand.displayName)[0] ?? "")}</span>`}
 <h1>Welcome to ${name}</h1>
-<p>${returning ? "Open your workspace to review your connected accounts." : "Sign in to access your workspaces and plan your content."}</p>
-<a class="login" href="${escapeHtml(signIn)}">${returning ? "Open workspace" : "Sign in"}</a>
+<p>${message}</p>
+<a class="login" href="${escapeHtml(signIn)}">${screen === "welcome" ? "Sign in" : "Open workspace"}</a>
 <nav>${links.map(([label, url]) => (url ? `<a href="${escapeHtml(url)}" rel="noreferrer">${label}</a>` : "")).join("")}</nav>
 </main></body></html>`;
 }

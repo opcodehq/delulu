@@ -40,6 +40,7 @@ import {
   facebookExecutionReceipt,
   googlePostLink,
   recoverPublication,
+  recoverSocialExecution,
 } from "./post-receipt";
 import { type ThreadTarget, threadCheckpoint } from "./thread-checkpoint";
 import type { PostResult, PublishableSocialType } from "./types";
@@ -163,6 +164,9 @@ export function confirmedPublication(
   },
   execution?: PostResult
 ) {
+  if (state && "platform" in state && state.platform !== platform) {
+    return;
+  }
   const metaState =
     state &&
     (state.platform === "FACEBOOK" ||
@@ -248,13 +252,38 @@ export function confirmedPublication(
     ) {
       return;
     }
+  } else if (
+    execution &&
+    (platform === "LINKEDIN" ||
+      platform === "FARCASTER" ||
+      state?.stage === "linkedin_creating" ||
+      state?.stage === "linkedin_processing")
+  ) {
+    if (
+      (platform !== "LINKEDIN" && platform !== "FARCASTER") ||
+      !target ||
+      execution.postId !== target.postId ||
+      execution.platformId !== target.connectionId
+    ) {
+      return;
+    }
   } else if (execution) {
+    // Older TikTok checkpoints predate account binding but still record
+    // terminal handoffs and rejections that cannot confirm a publication.
+    const tikTokState =
+      state &&
+      ("tiktokTarget" in state ||
+        "tiktokStatus" in state ||
+        "tiktokPublishId" in state);
     if (
       !(
         state &&
-        ("articleTarget" in state ||
+        ("publishedSegmentIds" in state ||
+          "articleId" in state ||
+          "articlePostId" in state ||
+          "articleTarget" in state ||
           "publishingArticle" in state ||
-          "tiktokTarget" in state ||
+          tikTokState ||
           "threadTarget" in state ||
           "creatingSegment" in state)
       )
@@ -262,7 +291,7 @@ export function confirmedPublication(
       return execution;
     }
     if (
-      ("tiktokTarget" in state
+      (tikTokState
         ? platform !== "TIKTOK"
         : platform !== "TWITTER" && platform !== "THREADS") ||
       execution.postId !== target?.postId ||
@@ -294,12 +323,34 @@ export function confirmedPublication(
     const confirm = platform === "SNAPCHAT" ? confirmedSpotlight : confirmedPin;
     return confirm(receipt, settings.values, target, execution?.platformPostId);
   }
-  if (platform === "GOOGLE_BUSINESS") {
+  if (
+    platform === "GOOGLE_BUSINESS" ||
+    platform === "LINKEDIN" ||
+    platform === "FARCASTER"
+  ) {
     const { executionOutcome, ...receipt } = state;
     if (segmentCount !== 1 || (executionOutcome && !execution)) {
       return;
     }
-    if (execution && "googleBusinessPost" in receipt) {
+    if (
+      execution &&
+      target &&
+      platform !== "GOOGLE_BUSINESS" &&
+      !("platform" in receipt)
+    ) {
+      return recoverSocialExecution(
+        platform,
+        receipt,
+        settings.values,
+        target,
+        execution
+      );
+    }
+    if (
+      execution &&
+      platform === "GOOGLE_BUSINESS" &&
+      "googleBusinessPost" in receipt
+    ) {
       // A successful poll can leave the prior checkpoint if saving the
       // final receipt failed but the worker committed its fenced outcome.
       const pending = pendingPost(receipt, {
@@ -373,11 +424,7 @@ export function confirmedPublication(
       ? execution
       : undefined;
   }
-  if (
-    platform === "FACEBOOK" ||
-    platform === "LINKEDIN" ||
-    platform === "FARCASTER"
-  ) {
+  if (platform === "FACEBOOK") {
     return segmentCount === 1
       ? recoverPublication(platform, state, settings.values, target)
       : undefined;

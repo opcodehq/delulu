@@ -26,6 +26,21 @@ const EDGE_STATS_TTL_SECONDS = 30;
 const INSIGHTS_FRESH_SECONDS = 60 * 60;
 const INSIGHTS_STALE_RETENTION_SECONDS = 24 * 60 * 60;
 
+// Validate the serialized sample time independently of the storage TTL.
+function withinInsightAge(
+  timestamp: string,
+  now: DateTime.Utc,
+  seconds: number
+) {
+  const sampled = Date.parse(timestamp);
+  const age = DateTime.toEpochMillis(now) - sampled;
+  return (
+    age >= 0 &&
+    age < seconds * 1000 &&
+    new Date(sampled).toISOString() === timestamp
+  );
+}
+
 const CachedStats = Schema.Struct({ value: WorkspaceOperationalStats });
 const rankMedia = (items: readonly InsightMedia[]) =>
   [...items]
@@ -394,15 +409,10 @@ export class AnalyticsService extends Context.Service<
           ? decodeJson(CachedInsightPeriod, cachedRaw)
           : null;
         const now = yield* DateTime.now;
-        const cachedAt = cached
-          ? Option.getOrNull(DateTime.make(cached.cachedAt))
-          : null;
-        const fresh =
-          cached !== null &&
-          cachedAt !== null &&
-          DateTime.toEpochMillis(now) - DateTime.toEpochMillis(cachedAt) <
-            INSIGHTS_FRESH_SECONDS * 1000;
-        if (fresh) {
+        if (
+          cached &&
+          withinInsightAge(cached.cachedAt, now, INSIGHTS_FRESH_SECONDS)
+        ) {
           return { ...cached, stale: false, write: undefined };
         }
 
@@ -427,7 +437,15 @@ export class AnalyticsService extends Context.Service<
               .pipe(Effect.ignore),
           };
         }
-        if (cached && fetched.failure.retryable) {
+        if (
+          cached &&
+          fetched.failure.retryable &&
+          withinInsightAge(
+            cached.cachedAt,
+            yield* DateTime.now,
+            INSIGHTS_STALE_RETENTION_SECONDS
+          )
+        ) {
           return { ...cached, stale: true, write: undefined };
         }
         return yield* fetched.failure;
@@ -460,14 +478,9 @@ export class AnalyticsService extends Context.Service<
             ? decodeJson(CachedRecentMedia, cachedRaw)
             : null;
           const now = yield* DateTime.now;
-          const cachedAt = cached
-            ? Option.getOrNull(DateTime.make(cached.cachedAt))
-            : null;
           if (
-            cached !== null &&
-            cachedAt !== null &&
-            DateTime.toEpochMillis(now) - DateTime.toEpochMillis(cachedAt) <
-              INSIGHTS_FRESH_SECONDS * 1000
+            cached &&
+            withinInsightAge(cached.cachedAt, now, INSIGHTS_FRESH_SECONDS)
           ) {
             return { ...cached, stale: false, write: undefined };
           }
@@ -491,7 +504,15 @@ export class AnalyticsService extends Context.Service<
                 .pipe(Effect.ignore),
             };
           }
-          if (cached && fetched.failure.retryable) {
+          if (
+            cached &&
+            fetched.failure.retryable &&
+            withinInsightAge(
+              cached.cachedAt,
+              yield* DateTime.now,
+              INSIGHTS_STALE_RETENTION_SECONDS
+            )
+          ) {
             return { ...cached, stale: true, write: undefined };
           }
           return yield* fetched.failure;

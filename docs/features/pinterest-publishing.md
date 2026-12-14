@@ -4,6 +4,8 @@ In the composer, open the Pinterest account settings and choose **Browse boards*
 
 Add one image or video and an optional destination link. The link is the website readers visit from your Pin. The approval dialog shows the board ID, section and link for the selected revision. A later draft edit leaves the selected revision intact until you explicitly replace it.
 
+Drafts can be incomplete. For review or scheduling, attach one ready workspace image or video to a single segment and select a board. The app accepts titles up to 100 characters and descriptions up to 500 characters.
+
 ## CLI
 
 Replace the sample connection, board, section and media IDs with your own. The post command saves a draft.

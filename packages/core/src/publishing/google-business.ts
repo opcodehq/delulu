@@ -17,6 +17,7 @@ export const GOOGLE_BUSINESS_CTA_TYPES = [
   "CALL",
 ] as const;
 
+export const GOOGLE_BUSINESS_MAX_IMAGES = 1;
 export const GOOGLE_BUSINESS_SUMMARY_LIMIT = 1500;
 export const GOOGLE_BUSINESS_TITLE_LIMIT = 58;
 export const GOOGLE_BUSINESS_COUPON_LIMIT = 58;
@@ -172,6 +173,40 @@ export function validateGoogleBusinessContent(
     }
   }
   return errors;
+}
+
+export function googleBusinessSegmentIssues(
+  text: string,
+  mediaTypes: readonly (string | undefined)[]
+) {
+  const errors: string[] = [];
+  if (text.length > GOOGLE_BUSINESS_SUMMARY_LIMIT) {
+    errors.push(
+      `Google Business Profile posts are limited to ${GOOGLE_BUSINESS_SUMMARY_LIMIT} characters`
+    );
+  }
+  if (mediaTypes.some((type) => type?.toLowerCase() !== "image")) {
+    errors.push("Google Business Profile posts support photos only");
+  }
+  if (mediaTypes.length > GOOGLE_BUSINESS_MAX_IMAGES) {
+    errors.push("Google Business Profile posts support one photo");
+  }
+  return errors;
+}
+
+export function googleBusinessSubmissionIssues<T>(
+  settings: GoogleBusinessSettings,
+  segments: readonly { readonly text: string; readonly media: readonly T[] }[],
+  typeOf: (item: T) => string | undefined
+) {
+  const issues = validateGoogleBusinessContent(settings, segments);
+  const first = segments[0];
+  if (first) {
+    issues.push(
+      ...googleBusinessSegmentIssues(first.text, first.media.map(typeOf))
+    );
+  }
+  return issues;
 }
 
 /** Composer defaults: a plain update without a button. */

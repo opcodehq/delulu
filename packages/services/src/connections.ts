@@ -64,6 +64,16 @@ import { resolveBillingAccount } from "./workspace-billing";
 
 type ConnectionOutput = typeof ConnectionView.Type;
 const BASE64_PADDING = /=+$/;
+const brandedRedirect = (location: string) =>
+  new Response(null, {
+    status: 303,
+    headers: {
+      location,
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+    },
+  });
+
 const connectionPrincipal = (auth: AuthContext): string =>
   auth.apiKeyId ? `k:${auth.apiKeyId}` : `u:${auth.userId}`;
 
@@ -1184,6 +1194,17 @@ export class ConnectionsService extends Context.Service<
           const verified = yield* verifyFor(signedState, input.platform);
           if (verified.brandSnapshot) {
             yield* returns.consume(signedState);
+            // Never exchange a code if the provider also reported an error.
+            if (input.error !== null || input.errorReason !== null) {
+              const destination = yield* returns.validate(
+                verified,
+                "connection-help"
+              );
+              return {
+                verified,
+                response: brandedRedirect(destination.brandReturn),
+              };
+            }
             yield* returns.validate(verified);
           }
 
@@ -1292,14 +1313,7 @@ export class ConnectionsService extends Context.Service<
               const destination = yield* returns.validate(verified);
               return {
                 verified,
-                response: new Response(null, {
-                  status: 303,
-                  headers: {
-                    location: destination.brandReturn,
-                    "cache-control": "no-store",
-                    "referrer-policy": "no-referrer",
-                  },
-                }),
+                response: brandedRedirect(destination.brandReturn),
               };
             }
           }

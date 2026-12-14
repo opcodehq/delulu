@@ -283,8 +283,12 @@ export const MetaReportRequest = Schema.Struct({
   ...reportRange,
   cursor: Schema.optional(cursor),
 }).check(Schema.makeFilter((value) => value.since <= value.until));
-export const MetaSpend = Schema.String.check(
+export const MetaDecimal = Schema.String.check(
   Schema.isPattern(/^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/)
+);
+export const MetaSpend = MetaDecimal;
+export const MetaActionType = Schema.NonEmptyString.check(
+  Schema.isMaxLength(512)
 );
 export const MetaReportPage = Schema.Struct({
   ...reportRange,
@@ -302,6 +306,15 @@ export const MetaReportPage = Schema.Struct({
       impressions: Schema.NullOr(AdvertisingCount),
       clicks: Schema.NullOr(AdvertisingCount),
       attributionSetting: Schema.NullOr(Schema.String),
+      actions: Schema.NullOr(
+        Schema.Array(
+          Schema.Struct({
+            type: MetaActionType,
+            count: Schema.NullOr(MetaDecimal),
+            value: Schema.NullOr(MetaDecimal),
+          })
+        )
+      ),
     })
   ).check(Schema.isMaxLength(25)),
   nextCursor: Schema.NullOr(cursor),

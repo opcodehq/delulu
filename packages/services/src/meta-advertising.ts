@@ -1,6 +1,8 @@
 import {
   MetaAccountId,
+  MetaActionType,
   type MetaCampaignDraft,
+  MetaDecimal,
   type MetaMode,
   type MetaReportRequest,
   MetaSpend,
@@ -149,6 +151,17 @@ const adPage = Schema.Struct({
   ).check(Schema.isMaxLength(25)),
   paging,
 });
+const actionStats = Schema.Array(
+  Schema.Struct({
+    action_type: MetaActionType,
+    value: MetaDecimal,
+  })
+).check(
+  Schema.makeFilter(
+    (items) =>
+      new Set(items.map((item) => item.action_type)).size === items.length
+  )
+);
 const insights = Schema.Struct({
   data: Schema.Array(
     Schema.Struct({
@@ -166,6 +179,8 @@ const insights = Schema.Struct({
       impressions: Schema.optional(Schema.NullOr(AdvertisingCount)),
       clicks: Schema.optional(Schema.NullOr(AdvertisingCount)),
       attribution_setting: Schema.optional(Schema.NullOr(Schema.String)),
+      actions: Schema.optional(Schema.NullOr(actionStats)),
+      action_values: Schema.optional(Schema.NullOr(actionStats)),
     })
   ).check(Schema.isMaxLength(25)),
   paging,
@@ -491,6 +506,8 @@ export const metaAccounts = Effect.fnUntraced(function* (
         "impressions",
         "clicks",
         "attribution_setting",
+        "actions",
+        "action_values",
         ...hierarchyFields[query.level],
       ];
       return yield* read(

@@ -18,29 +18,13 @@ import {
 } from "@delulu/design-system/components/ui/select";
 import { Textarea } from "@delulu/design-system/components/ui/textarea";
 import type { ReactNode } from "react";
+import {
+  businessButtons,
+  businessTopics,
+} from "@/features/publishing/google-business-options";
 import { useStore } from "@/features/publishing/store";
 
-const POST_TYPES: {
-  value: GoogleBusinessSettings["topicType"];
-  label: string;
-}[] = [
-  { value: "STANDARD", label: "Update" },
-  { value: "EVENT", label: "Event" },
-  { value: "OFFER", label: "Offer" },
-];
-
 const NO_BUTTON = "NONE";
-const BUTTONS: {
-  value: NonNullable<GoogleBusinessSettings["callToActionType"]>;
-  label: string;
-}[] = [
-  { value: "LEARN_MORE", label: "Learn more" },
-  { value: "BOOK", label: "Book" },
-  { value: "ORDER", label: "Order online" },
-  { value: "SHOP", label: "Buy" },
-  { value: "SIGN_UP", label: "Sign up" },
-  { value: "CALL", label: "Call now" },
-];
 
 type TextKey = Exclude<
   keyof GoogleBusinessSettings,
@@ -131,7 +115,7 @@ export function GoogleBusinessSettingsDisplay({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {POST_TYPES.map((option) => (
+            {businessTopics.map((option) => (
               <SelectItem key={option.value} value={option.value}>
                 {option.label}
               </SelectItem>
@@ -209,7 +193,7 @@ export function GoogleBusinessSettingsDisplay({
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value={NO_BUTTON}>No button</SelectItem>
-                {BUTTONS.map((option) => (
+                {businessButtons.map((option) => (
                   <SelectItem key={option.value} value={option.value}>
                     {option.label}
                   </SelectItem>
