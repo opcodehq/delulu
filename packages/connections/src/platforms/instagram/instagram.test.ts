@@ -443,7 +443,10 @@ describe("instagramPublisher.publish (Effect DI)", () => {
     }
   });
 
-  const story = (kind: "IMAGE" | "VIDEO", shareToFeed = false) =>
+  const publishSingle = (
+    kind: "IMAGE" | "VIDEO",
+    { shareToFeed = false, trialReels = false } = {}
+  ) =>
     instagramPublisher
       .publish({
         socialProviderId: "connection_ig",
@@ -454,9 +457,9 @@ describe("instagramPublisher.publish (Effect DI)", () => {
             type: "INSTAGRAM",
             socialProviderId: "connection_ig",
             settings: {
-              shareToStory: true,
+              shareToStory: !trialReels,
               shareToFeed,
-              trialReels: false,
+              trialReels,
               graduationStrategy: "MANUAL",
             },
           },
@@ -483,7 +486,7 @@ describe("instagramPublisher.publish (Effect DI)", () => {
     vi.spyOn(axios, "get").mockResolvedValue({
       data: { status_code: "FINISHED", account_type: "BUSINESS" },
     });
-    const result = await Effect.runPromise(story(kind));
+    const result = await Effect.runPromise(publishSingle(kind));
     const params = new URL(post.mock.calls[0][0]).searchParams;
     expect(params.get("media_type")).toBe("STORIES");
     expect(params.has(kind === "IMAGE" ? "image_url" : "video_url")).toBe(true);
@@ -498,16 +501,30 @@ describe("instagramPublisher.publish (Effect DI)", () => {
     vi.spyOn(axios, "get").mockResolvedValue({
       data: { account_type: "MEDIA_CREATOR" },
     });
-    const error = await Effect.runPromise(story("VIDEO").pipe(Effect.flip));
+    const error = await Effect.runPromise(
+      publishSingle("VIDEO").pipe(Effect.flip)
+    );
     expect(error.retryable).toBe(false);
     expect(post).not.toHaveBeenCalled();
+  });
+  it("never posts an image to the feed as a Trial Reel", async () => {
+    const post = vi
+      .spyOn(axios, "post")
+      .mockRejectedValue(new Error("unexpected"));
+    const error = await Effect.runPromise(
+      publishSingle("IMAGE", { shareToFeed: true, trialReels: true }).pipe(
+        Effect.flip
+      )
+    );
+    expect(post).not.toHaveBeenCalled();
+    expect(error.retryable).toBe(false);
   });
   it("rejects simultaneous feed and Story destinations before uploading", async () => {
     const post = vi
       .spyOn(axios, "post")
       .mockRejectedValue(new Error("unexpected"));
     const error = await Effect.runPromise(
-      story("IMAGE", true).pipe(Effect.flip)
+      publishSingle("IMAGE", { shareToFeed: true }).pipe(Effect.flip)
     );
     expect(post).not.toHaveBeenCalled();
     expect(error.retryable).toBe(false);

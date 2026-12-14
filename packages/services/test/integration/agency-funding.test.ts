@@ -718,6 +718,27 @@ describe("agency purchase and verified account funding", () => {
     );
   });
 
+  it("returns only the published identity of the selected financial account", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const { funding, sql, auth, first, second } = yield* fixture;
+        yield* sql`UPDATE brands SET published=true,display_name='North Press',support_url='https://north.example/help',revision=revision+1 WHERE agency_id=${first.id}`;
+        yield* sql`UPDATE brands SET published=true,display_name='South Press',revision=revision+1 WHERE agency_id=${second.id}`;
+        yield* sql`DELETE FROM agency_members WHERE agency_id=${first.id}`;
+        expect((yield* funding.get(auth, first.id)).brand).toMatchObject({
+          displayName: "North Press",
+          supportUrl: "https://north.example/help",
+        });
+        expect((yield* funding.get(auth, second.id)).brand).toMatchObject({
+          displayName: "South Press",
+          supportUrl: null,
+        });
+        yield* sql`UPDATE brands SET published=false,revision=revision+1 WHERE agency_id=${first.id}`;
+        expect((yield* funding.get(auth, first.id)).brand).toBeNull();
+      }).pipe(Effect.provide(App))
+    );
+  });
+
   it("keeps brand/customer management separate from live agency financial authority", async () => {
     const result = await Effect.runPromise(
       Effect.gen(function* () {

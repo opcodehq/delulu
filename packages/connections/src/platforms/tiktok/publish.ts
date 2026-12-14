@@ -18,7 +18,7 @@ import {
   publishRejected,
   tokenExpired,
 } from "../../errors";
-import { checkPublishAccess } from "../../publish-progress";
+import { requirePublishAccess } from "../../publish-progress";
 import {
   ConnectionStore,
   type SocialProviderTokens,
@@ -522,10 +522,7 @@ const publishContent = (
     if (storedPublishId) {
       publishId = storedPublishId;
     } else {
-      yield* Effect.tryPromise({
-        try: () => checkPublishAccess(ctx, PROVIDER, target.profileId),
-        catch: (error) => fromUnknownHttp(PROVIDER, error),
-      });
+      yield* requirePublishAccess(ctx, PROVIDER, target.profileId);
       publishId = videoMedia?.url
         ? yield* initPublish(
             freshAccessToken,

@@ -215,3 +215,84 @@ it("allows an optional LinkedIn card image but blocks video and extra images", (
     [{ id: "li:card" }]
   );
 });
+
+it("never treats a Trial Reel as an ordinary image or carousel", () => {
+  const ig = provider("ig", SocialTypes.INSTAGRAM);
+  const check = (...types: ("IMAGE" | "VIDEO")[]) =>
+    getPublishIssues(
+      [ig],
+      post([
+        segment(
+          "Caption",
+          types.map((mediaType) => ({ mediaType }))
+        ),
+      ]),
+      {
+        ig: {
+          type: "INSTAGRAM",
+          socialProviderId: "ig",
+          settings: {
+            shareToStory: false,
+            shareToFeed: true,
+            trialReels: true,
+            graduationStrategy: "MANUAL",
+          },
+        },
+      }
+    );
+  expect(check("VIDEO")).toEqual([]);
+  for (const issues of [check(), check("IMAGE"), check("VIDEO", "VIDEO")]) {
+    expect(issues).toMatchObject([
+      { message: expect.stringContaining("Trial Reel") },
+    ]);
+  }
+});
+
+it("checks the Facebook Page's own photo or Reel selection", () => {
+  const page = provider("fb", SocialTypes.FACEBOOK);
+  const photo = { mediaType: "IMAGE" } as const;
+  const video = { mediaType: "VIDEO" } as const;
+  const photos = Array.from({ length: 10 }, () => photo);
+  const check = (...media: FullPostType["content"][number]["media"]) =>
+    getPublishIssues(
+      [page],
+      post(
+        [segment("Default")],
+        [{ socialProvider: page, content: [segment("Page", media)] }]
+      )
+    );
+  expect(check()).toEqual([]);
+  expect(check(...photos)).toEqual([]);
+  expect(check(video)).toEqual([]);
+  expect(check(video, photo)).toMatchObject([
+    { message: expect.stringContaining("mixing") },
+  ]);
+  expect(check(video, video)).toMatchObject([
+    { message: expect.stringContaining("one video") },
+  ]);
+  expect(check(...photos, photo)).toMatchObject([
+    { message: expect.stringContaining("10 images") },
+  ]);
+  expect(check({ mediaType: "DOCUMENT" })).toMatchObject([
+    { message: expect.stringContaining("image or video") },
+  ]);
+});
+
+it("checks the media limit per Threads post and identifies an incomplete reply", () => {
+  const providerAccount = provider("th", SocialTypes.THREADS);
+  const carousel = Array.from({ length: 20 }, (_, i) => ({
+    mediaType: i % 2 ? ("IMAGE" as const) : ("VIDEO" as const),
+  }));
+  const check = (reply: ReturnType<typeof segment>) =>
+    getPublishIssues([providerAccount], post([segment("", carousel), reply]));
+  expect(check(segment("", carousel))).toEqual([]);
+  for (const reply of [
+    segment(""),
+    segment("", [...carousel, carousel[0]!]),
+    segment("file", [{ mediaType: "DOCUMENT" }]),
+  ]) {
+    expect(check(reply)).toMatchObject([
+      { message: expect.stringContaining("Post 2") },
+    ]);
+  }
+});

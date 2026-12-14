@@ -313,9 +313,6 @@ const publishContent = (
         if (!validation.valid) {
           return invalidMedia(PROVIDER, validation.errors.join(". "));
         }
-        if (!(segment.text.trim() || segment.media.length)) {
-          return invalidMedia(PROVIDER, "A Threads post needs text or media");
-        }
         if (
           segment.media.some(
             ({ url }) => !(url?.trim() && isDestinationLink(url))

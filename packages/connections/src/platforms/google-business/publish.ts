@@ -21,6 +21,7 @@ import {
   tokenExpired,
 } from "../../errors";
 import { recordPublication } from "../../post-receipt";
+import { requirePublishAccess } from "../../publish-progress";
 import { ConnectionStore } from "../../services/connection-store";
 import { ensureFreshCredentials } from "../../services/token-service";
 import type {
@@ -349,6 +350,9 @@ export const googleBusinessPublisher: PlatformPublisher = {
         ctx.socialProviderId,
         profile
       );
+      if (!pending) {
+        yield* requirePublishAccess(ctx, PROVIDER, location);
+      }
       const created = yield* submitOrPollPost(
         ctx,
         parent,

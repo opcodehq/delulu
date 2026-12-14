@@ -277,7 +277,12 @@ function BrandEditor({
         privacyUrl: links.privacyUrl || null,
         termsUrl: links.termsUrl || null,
       });
-      await registry.invalidateResources({ queryKey: ["agencies", "list"] });
+      await Promise.all([
+        registry.invalidateResources({ queryKey: ["agencies", "list"] }),
+        registry.invalidateResources({
+          queryKey: ["agencies", agency.id, "funding"],
+        }),
+      ]);
       await Promise.all(
         workspaces
           .filter((workspace) => workspace.agencyId === agency.id)

@@ -784,6 +784,8 @@ test("reviewing a paused Meta budget recovers a lost decision without repeating 
     })
   );
   const budget = origin + "campaigns/budget/";
+  let approvalTime = "2026-12-13T04:32:00Z";
+  await page.clock.setFixedTime(new Date(approvalTime));
   let reads = 0;
   let writes = 0;
   let approvalId = "";
@@ -794,8 +796,8 @@ test("reviewing a paused Meta budget recovers a lost decision without repeating 
       ? {
           ...terms,
           approvalId,
-          approvedAt: new Date().toISOString(),
-          expiresAt: new Date(Date.now() + 900_000).toISOString(),
+          approvedAt: approvalTime,
+          expiresAt: new Date(Date.parse(approvalTime) + 900_000).toISOString(),
           approvedBy: "owner",
           revokedAt: null,
           revokedBy: null,
@@ -812,6 +814,7 @@ test("reviewing a paused Meta budget recovers a lost decision without repeating 
   });
   await page.route(budget + "approve", (route) => {
     const payload = route.request().postDataJSON();
+    expect(payload.approvalId).not.toBe(approvalId);
     approvalId = payload.approvalId;
     expect(payload).toEqual({
       ...terms,
@@ -819,6 +822,20 @@ test("reviewing a paused Meta budget recovers a lost decision without repeating 
       action: "APPROVE_BUDGET",
     });
     writes++;
+    if (writes === 2) {
+      return route.fulfill({
+        json: {
+          ...terms,
+          approvalId,
+          approvedAt: approvalTime,
+          expiresAt: new Date(Date.parse(approvalTime) + 900_000).toISOString(),
+          approvedBy: "owner",
+          revokedAt: null,
+          revokedBy: null,
+          status: "approved",
+        },
+      });
+    }
     return route.fulfill({ status: 503, json: {} });
   });
   await page.route(budget + "revoke", (route) => {
@@ -831,8 +848,8 @@ test("reviewing a paused Meta budget recovers a lost decision without repeating 
       json: {
         ...terms,
         approvalId,
-        approvedAt: new Date().toISOString(),
-        expiresAt: new Date(Date.now() + 900_000).toISOString(),
+        approvedAt: approvalTime,
+        expiresAt: new Date(Date.parse(approvalTime) + 900_000).toISOString(),
         approvedBy: "owner",
         revokedAt: new Date().toISOString(),
         revokedBy: "owner",
@@ -883,6 +900,26 @@ test("reviewing a paused Meta budget recovers a lost decision without repeating 
   await open.click();
   await expect(page.getByText("Approved until")).toBeVisible();
   await expect(approve).toHaveCount(0);
+  approvalTime = "2026-12-13T04:47:00Z";
+  await page.clock.setFixedTime(new Date(approvalTime));
+  await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
+  await expect(page.getByText("Approval expired.")).toBeVisible();
+  await approve.focus();
+  await expect(approve).toBeFocused();
+  if (process.env.DELULU_BUDGET_SCREENSHOT) {
+    await page.screenshot({
+      path:
+        process.env.DELULU_BUDGET_SCREENSHOT +
+        "-expired-" +
+        testInfo.project.name +
+        ".png",
+      fullPage: true,
+    });
+  }
+  await expect(button("Revoke approval")).toHaveCount(0);
+  await expect(approve).toBeVisible();
+  expect(writes).toBe(1);
+  await approve.click();
   await button("Revoke approval").click();
   await expect(page.getByText("Approval revoked.")).toBeVisible();
   await expect(approve).toBeVisible();
@@ -932,5 +969,5 @@ test("reviewing a paused Meta budget recovers a lost decision without repeating 
   await expect(button("Older approvals")).toHaveCount(0);
   await button("Hide history").click();
   await expect(page.getByText("minor units · expired")).toHaveCount(0);
-  expect(writes).toBe(1);
+  expect(writes).toBe(2);
 });

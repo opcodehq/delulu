@@ -786,6 +786,72 @@ New Bluesky checkpoints include the post, connection, author DID and segment cou
 
 A competing-worker regression reproduced a deadlock between the workspace stats trigger and the worker’s billing lock. Lease acquisition now skips locked posts and targets and requests a fresh read after one second. It does not increment the target attempt counter while waiting. The local worker suite covers both lock conflicts, concurrent recovery, changed identity and conflicting outcomes. Evidence is in `.context/bs-deadlock-red.log` and `.context/bs-ownership-*`. No deployed database or live Bluesky account was used.
 
+### Thread recovery after media removal · 2026-12-14
+
+Threads previously accepted a scheduled reply with 21 attachments. The composer and submission service now check every segment for text, empty replies, ready workspace media and the 20-item limit. The publisher shares those limits. Incomplete drafts remain editable.
+
+Threads, X and Bluesky previously failed to resume when an accepted root lost its media. The worker now resolves attachments for pending segments only when receipts identify the same post, account, connection and segment count. Missing media on a pending reply still stops delivery. A partial checkpoint without ownership evidence cannot reclaim an expired lease.
+
+With simulated providers, 1,315 backend and 258 app unit tests passed, along with 569 disposable PostgreSQL tests, 36 browser checks and links across 45 documentation pages. The live account test stayed skipped. See `.context/thread-sub-*.log` and `.context/prefix-red-*.log`.
+
+### Facebook Page formats and verification · 2026-12-14
+
+The scheduler previously accepted a photo mixed with a Reel, and the composer missed an incompatible document. Submission now checks the ready media in the workspace against the same album and video rules as the composer and publisher. Drafts remain editable. Seven [Page verification cases](launch-provider-acceptance.md#social-status-notes-audited-2026-12-10) require explicit selection. They check the Page ID before publication and the saved receipt after delivery. Reusing a Page run with changed input fails closed.
+
+Local checks passed 1,314 backend and 257 app unit tests, 564 disposable database tests and 58 desktop and dark mobile browser cases. The production-account test stayed skipped. The manifest and simulated worker tests cover separate parts of the verification flow. See `.context/fb-media-*.log` and `.context/fb-case-*.log`. Actual Page permissions, delivery and rendering remain unverified.
+
+### Instagram Trial Reel media changes · 2026-12-14
+
+An image scheduled with Trial Reel enabled previously reached the regular feed container request. The composer, submission service and publisher now require exactly one video. Drafts can retain the setting after a media change, and the switch lets the author turn it off. The service checks ready media in the target workspace. The opt-in verification runner also rejects a Story or Trial Reel configured as an ordinary Reel.
+
+Local checks passed 1,309 backend and 256 app unit tests, 563 disposable PostgreSQL tests and 32 desktop and dark mobile browser cases. The production-account test remained skipped. See `.context/ig-trial-*.log` and `.context/ig-case-*.log`. Provider eligibility and visibility remain unverified.
+
+### Migration lint from package scripts · 2026-12-14
+
+The package script previously asked Git for a repository-relative path from inside the database package. It missed all four new migrations on the channel stack. Lint now reads the diff relative to the SQL directory and checks untracked additions too. A temporary Git fixture reproduced missed edits and destructive additions, and now also checks deletion.
+
+Lint passed for 44 migrations here and 48 at `3afee6c9`. Database typechecking, the Workers boundary, 16 database unit tests and 16 disposable PostgreSQL tests passed. See `.context/migration-path-*.log`. The deployed journal still needs reconciliation before the channel migrations can ship.
+
+### Webhook access during provider lookups · 2026-12-14
+
+Revoking a key during a simulated Svix lookup previously allowed replay to return 200. The API now verifies credentials and workspace access again before releasing event or attempt logs or submitting a resend. All three revoked-key cases return 401 and no additional resend occurs. A revocation after submission cannot cancel a provider request.
+
+Five backend typechecks, boundary and lint checks, 1,306 unit tests and 563 disposable PostgreSQL tests passed with one existing worker skip. See `.context/hook-replay-red.log`, `.context/hook-replay-fixed.log` and `.context/hook-replay-verified-*`. Live delivery remains unverified.
+
+### Branded agency billing returns · 2026-12-14
+
+Agency checkout still returns to the central billing page. Its private funding response reads the published brand, usage, payment state and current billing membership in one query. The plan panel checks both account and agency IDs before showing the identity, support and legal links or financial controls. Saving a brand invalidates the agency’s funding data. Switching agencies clears the processing message. The payment provider continues to own checkout and the server verifies payment independently of the return URL.
+
+The original service assertion and six browser cases failed. With disposable PostgreSQL and local fixtures, 563 database tests and 1,612 unit tests passed with one worker skip. The agency billing, settings and branding suites passed 47 desktop and dark mobile cases with one existing mobile skip. See `.context/billing-return-final-*`, `.context/billing-brand-*` and `.context/funding-brand-*.png`. No live payment or custom-domain checkout was attempted.
+
+### Advertising approval deadlines · private verification
+
+Meta and Google review panels and audit entries update at the approval deadline and on tab restoration. Google also checks the deadline on activation. A contradictory revocation response clears the decision and asks for a fresh review. The display uses the device clock, so clock skew can affect when controls disappear. The server independently checks permission and expiry.
+
+Four browser cases failed before the fix. App typechecking, 255 unit tests and all 38 desktop and dark mobile checks passed after the change. See `.context/ads-deadline-*.log` and `.context/approval-deadline-expired-*.png`. Tests use the local fixture and exercise the 15-minute boundary without live accounts or spend.
+
+### Advertising approvals on disconnect · private verification
+
+Disconnecting a Google Ads or Meta account now withdraws its unexpired, unused approvals in the same transaction. Replacing a Meta grant withdraws approvals for the accounts that move. The audit records the acting user and time. Stale disconnects leave replacement grants untouched. This operation does not pause ads already running at the provider.
+
+Three API cases originally left pending approvals active. With simulated providers and disposable PostgreSQL, reconnecting two of three Meta accounts withdrew those two approvals and preserved the third. The Google test checked used and expired records. Evidence in `.context/ads-withdraw-*` includes five backend typechecks, 1,306 unit passes with one skip and 562 database passes. No provider calls, campaign changes or spend occurred outside fixtures.
+
+### Analytics account identity during renewal · 2026-12-14
+
+The report originally succeeded after a different profile replaced the selected one during token renewal. The service now checks the original profile, LinkedIn target type and Google Business manager after renewal. Disposable PostgreSQL tests verify all three changes stop metric retrieval, cache writes and completion events. Rotating only the token still produces a fresh report. See `.context/report-grant-red.log` and `.context/reports-verified-*` for the failing case and the passing backend suites. Provider totals still require authorized comparison.
+
+### CMS access between provider requests · 2026-12-14
+
+WordPress, Shopify, Webflow and Wix recheck publishing permissions, billing access, the running claim and the exact destination before creating or updating content. Wix rechecks after saving a draft ID. A disconnect at that point preserves the draft for an explicit retry without sending a publish request. A lost lease leaves the outcome uncertain.
+
+The failing Wix fixture previously sent an extra draft after a reconnect during token exchange. The updated PostgreSQL test covers both boundaries and duplicate worker delivery. Eight client tests cover denied creates and updates. Local evidence in `.context/cms-verified-*` includes five backend typechecks, 1,306 unit passes with one skip and 561 database passes using disposable PostgreSQL. No live CMS requests were made.
+
+### Social publishing after destination changes · 2026-12-14
+
+Six worker regressions reproduced a public write after a Pinterest board section or video lookup, LinkedIn video processing, Farcaster signer verification or a Google Business manager change. All six now stop before dispatch. The worker checks the LinkedIn target type and Google Business manager alongside the profile. Bluesky checks each record before saving its create intent. Token refresh refuses to switch accounts under the lock.
+
+Local verification on the #283 branch used mocked providers and disposable PostgreSQL. All 146 worker integration cases passed within 561 database tests. Five backend packages passed typechecks and 1,298 unit tests with one skip. Biome and the connections boundary passed. A disconnect after dispatch cannot retract a request already sent.
+
 ### Video uploads and creator authorization · 2026-12-14
 
 The worker reads the same active connection, profile, workspace, selected revision and attempt used for submission checkpoints before TikTok initialization, YouTube session creation, each video chunk and thumbnail upload. These reads do not rewrite progress or renew a lease. TikTok checks the selected creator again under the token refresh lock. A request already made cannot be recalled.

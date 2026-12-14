@@ -3,8 +3,11 @@ import {
   blueskyCardIssue,
   blueskyLanguageIssue,
 } from "@delulu/core/publishing/bluesky";
-import { facebookStoryIssue } from "@delulu/core/publishing/facebook";
-import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
+import {
+  facebookFeedMediaIssue,
+  facebookStoryIssue,
+} from "@delulu/core/publishing/facebook";
+import { instagramContentIssue } from "@delulu/core/publishing/instagram";
 import { linkedInContentIssue } from "@delulu/core/publishing/linkedin";
 import type {
   FullPostType,
@@ -14,6 +17,7 @@ import type {
 } from "@delulu/core/publishing/post";
 import {
   threadsPreviewIssue,
+  threadsSequenceIssue,
   threadsTopicIssue,
 } from "@delulu/core/publishing/threads";
 import {
@@ -33,6 +37,9 @@ type Segment = FullPostType["content"][number];
 function mediaIssue(socialType: SocialType, segments: Segment[]) {
   const rules = PLATFORM_MEDIA_RULES[socialType];
   const media = segments.flatMap((segment) => segment.media);
+  if (socialType === "FACEBOOK") {
+    return facebookFeedMediaIssue(media.map((item) => item.mediaType)) ?? null;
+  }
   const hasVideo = media.some((item) => item.mediaType === "VIDEO");
   const hasImage = media.some((item) => item.mediaType === "IMAGE");
   if (rules.requiresVideo && !hasVideo) {
@@ -128,11 +135,18 @@ export function getPublishIssues(
       }
     }
     if (socialType === "INSTAGRAM" && target?.type === "INSTAGRAM") {
-      const issue = instagramStoryIssue(target.settings, segments);
+      const issue = instagramContentIssue(target.settings, segments);
       if (issue) {
-        push("story", issue);
+        push(target.settings.shareToStory ? "story" : "trialReels", issue);
         continue;
       }
+    }
+    if (socialType === "THREADS" && segments.length) {
+      const message = threadsSequenceIssue(segments, (item) => item.mediaType);
+      if (message) {
+        push("segment", message);
+      }
+      continue;
     }
     const media = mediaIssue(socialType, segments);
     if (media) {

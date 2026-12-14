@@ -1,5 +1,9 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { validateMigrations } from "./migration-lint";
+import { inspectMigrations, validateMigrations } from "./migration-lint";
 
 describe("migration lint", () => {
   it("accepts a sequential additive migration set", () => {
@@ -71,4 +75,46 @@ describe("migration lint", () => {
 
     expect(errors).toHaveLength(1);
   });
+});
+
+it("finds edits and staged and untracked unsafe additions from the package directory", () => {
+  const root = mkdtempSync(join(tmpdir(), "delulu-migration-lint-"));
+  try {
+    const directory = join(root, "packages/db/migrations");
+    mkdirSync(directory, { recursive: true });
+    const git = (...args: string[]) =>
+      execFileSync("git", args, {
+        cwd: root,
+        encoding: "utf8",
+        env: {
+          PATH: process.env.PATH,
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_GLOBAL: "/dev/null",
+        },
+      }).trim();
+    git("init", "--quiet");
+    const write = (name: string, sql: string) =>
+      writeFileSync(join(directory, name), sql);
+    write("0001_initial.sql", "CREATE TABLE users();");
+    git("add", "packages/db/migrations");
+    git("update-ref", "refs/remotes/origin/main", git("write-tree"));
+    expect(inspectMigrations(directory).errors).toEqual([]);
+    write("0001_initial.sql", "CREATE TABLE users(id int);");
+    write("0002_cleanup.sql", "DROP TABLE users;");
+    git("add", "packages/db/migrations");
+    write("0003_cleanup.sql", "TRUNCATE customers;");
+    expect(inspectMigrations(directory).errors).toEqual([
+      expect.stringContaining(
+        "0001_initial.sql: merged migrations are immutable"
+      ),
+      expect.stringContaining("0002_cleanup.sql: destructive migrations"),
+      expect.stringContaining("0003_cleanup.sql: destructive migrations"),
+    ]);
+    rmSync(join(directory, "0001_initial.sql"));
+    expect(inspectMigrations(directory).errors).toContain(
+      "0001_initial.sql: merged migrations are immutable"
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

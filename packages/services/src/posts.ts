@@ -24,6 +24,7 @@ import {
 import { blueskyCardIssue } from "@delulu/core/publishing/bluesky";
 import {
   type FacebookStoryMedia,
+  facebookFeedMediaIssue,
   facebookLinkIssue,
   facebookPageAudienceIssue,
   facebookStoryIssue,
@@ -33,7 +34,7 @@ import {
   GoogleBusinessTargetValues,
   validateGoogleBusinessContent,
 } from "@delulu/core/publishing/google-business";
-import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
+import { instagramContentIssue } from "@delulu/core/publishing/instagram";
 import {
   isLinkedInPage,
   linkedInAudienceIssue,
@@ -42,7 +43,10 @@ import {
 } from "@delulu/core/publishing/linkedin";
 import { PinterestTargetValues } from "@delulu/core/publishing/pinterest";
 import { spotlightLimits } from "@delulu/core/publishing/snapchat";
-import { threadsPreviewIssue } from "@delulu/core/publishing/threads";
+import {
+  threadsPreviewIssue,
+  threadsSequenceIssue,
+} from "@delulu/core/publishing/threads";
 import { validateTwitterContent } from "@delulu/core/publishing/twitter";
 import {
   hasVideoCover,
@@ -523,8 +527,17 @@ export class PostService extends Context.Service<
           }
           submittedGroups.add(target.groupId);
           if (
-            (target.settings.platform === "FACEBOOK" &&
-              target.settings.values.shareToStory) ||
+            target.settings.platform === "FACEBOOK" ||
+            target.settings.platform === "THREADS"
+          ) {
+            for (const segment of segmentsByGroup.get(target.groupId) ?? []) {
+              for (const ref of segment.media) {
+                mediaToCheck.add(ref.id);
+              }
+            }
+          } else if (
+            (target.settings.platform === "INSTAGRAM" &&
+              target.settings.values.trialReels) ||
             (target.settings.platform === "LINKEDIN" &&
               target.settings.values.card)
           ) {
@@ -576,7 +589,20 @@ export class PostService extends Context.Service<
         value.targets.forEach((target, index) => {
           const segments = segmentsByGroup.get(target.groupId) ?? [];
           const submitting = isSubmitting(target.scheduledAt);
-          if (submitting && target.settings.platform === "THREADS") {
+          if (
+            (submitting || value.submitForReview) &&
+            target.settings.platform === "THREADS"
+          ) {
+            const issue = threadsSequenceIssue(
+              segments,
+              (ref) => mediaById.get(ref.id)?.mediaType
+            );
+            if (issue) {
+              issues.push({
+                path: `targets[${index}].groupId`,
+                message: issue,
+              });
+            }
             const message = threadsPreviewIssue(
               target.settings.values.previewLink,
               Boolean(segments[0]?.media.length)
@@ -696,6 +722,15 @@ export class PostService extends Context.Service<
                   path: `targets[${index}].settings.values.${field}`,
                   message: issue,
                 });
+              } else if (!values.shareToStory) {
+                const message = facebookFeedMediaIssue(
+                  (segments[0]?.media ?? []).map(
+                    (ref) => mediaById.get(ref.id)?.mediaType
+                  )
+                );
+                if (message) {
+                  issues.push({ path: `targets[${index}].groupId`, message });
+                }
               }
             }
             const message = facebookPageAudienceIssue(
@@ -751,11 +786,15 @@ export class PostService extends Context.Service<
           }
           if (
             target.settings.platform === "INSTAGRAM" &&
-            value.intent !== "draft"
+            (submitting ||
+              value.submitForReview ||
+              (value.intent !== "draft" && target.settings.values.shareToStory))
           ) {
-            const message = instagramStoryIssue(
+            const first = segments[0]?.media[0];
+            const message = instagramContentIssue(
               target.settings.values,
-              segments
+              segments,
+              first ? (mediaById.get(first.id)?.mediaType ?? null) : null
             );
             if (message) {
               issues.push({ path: `targets[${index}].settings`, message });

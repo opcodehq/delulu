@@ -1,6 +1,12 @@
 import { readFile } from "node:fs/promises";
-import { getConnection, verifyPrivateYouTubeVideo } from "@delulu/connections";
 import {
+  facebookPermalink,
+  getConnection,
+  verifyPrivateYouTubeVideo,
+} from "@delulu/connections";
+import { runPublish } from "@delulu/connections/worker";
+import {
+  contentFingerprint,
   JobId,
   MediaId,
   makeId,
@@ -11,7 +17,12 @@ import {
   PostTargetId,
   TokenCipher,
 } from "@delulu/core";
-import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
+import {
+  facebookLinkIssue,
+  facebookStoryIssue,
+  facebookStoryMediaIssue,
+} from "@delulu/core/publishing/facebook";
+import { instagramContentIssue } from "@delulu/core/publishing/instagram";
 import { linkedInContentIssue } from "@delulu/core/publishing/linkedin";
 import {
   SocialPublishInputSchema,
@@ -29,7 +40,7 @@ import {
 import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Layer, Redacted } from "effect";
 import { SqlClient } from "effect/sql";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { publishTarget } from "./publish-target";
 import { resolveMediaUrls } from "./resolve-media-urls";
@@ -53,8 +64,16 @@ const DEFAULT_CASES = [
 ] as const;
 const AVAILABLE_CASES = [
   ...DEFAULT_CASES,
+  "facebook-text",
+  "facebook-link",
+  "facebook-photo",
+  "facebook-album",
+  "facebook-reel",
+  "facebook-photo-story",
+  "facebook-video-story",
   "youtube-private",
   "instagram-story",
+  "instagram-trial-reel",
   "instagram-mixed-carousel",
   "linkedin-text",
   "linkedin-mentions",
@@ -69,6 +88,7 @@ const RUN_ID = /^[a-zA-Z0-9_-]{6,80}$/;
 const HTTPS_URL = /^https:\/\//;
 
 const PublishablePlatform = z.enum([
+  "FACEBOOK",
   "INSTAGRAM",
   "TWITTER",
   "LINKEDIN",
@@ -79,6 +99,10 @@ const LiveCase = z.object({
   name: z.enum(AVAILABLE_CASES),
   platform: PublishablePlatform,
   connectionId: z.string().min(1),
+  pageId: z
+    .string()
+    .regex(/^[1-9][0-9]*$/)
+    .optional(),
   content: SocialPublishInputSchema,
 });
 const LiveManifest = z.object({ cases: z.array(LiveCase) });
@@ -154,12 +178,93 @@ const assertLinkedInFormat = (entry: LiveCase, forPublication: boolean) => {
   }
 };
 
+// Page selection can change after manifest validation and before the worker
+// loads the account. Keep the worker's lease and authorization guard as well.
+function pageProgress(
+  pageId: string,
+  persist: NonNullable<Parameters<typeof runPublish>[1]["persistProviderState"]>
+): typeof persist {
+  return async (state, guard) => {
+    if (guard && guard.beforePublishTo !== pageId) {
+      throw new Error("Facebook Page changed during verification");
+    }
+    await persist(state, guard);
+  };
+}
+
+function facebookKind(entry: LiveCase) {
+  if (entry.name.endsWith("-story")) {
+    return "story";
+  }
+  return entry.name === "facebook-reel" ? "reel" : "feed";
+}
+
+function assertPageFormat(entry: LiveCase, forPublication: boolean) {
+  const provider = entry.content.providerSettings;
+  if (
+    !entry.pageId ||
+    provider?.type !== "FACEBOOK" ||
+    provider.settings.privacy !== "PUBLIC" ||
+    provider.socialProviderId !== entry.connectionId
+  ) {
+    throw new Error("Select the public Facebook Page and matching connection");
+  }
+  const { settings } = provider;
+  const segments = entry.content.content;
+  if (
+    segments.length !== 1 ||
+    Boolean(settings.shareToStory) !== (facebookKind(entry) === "story") ||
+    Boolean(settings.destinationLink) !== (entry.name === "facebook-link") ||
+    facebookStoryIssue(settings, segments) ||
+    facebookLinkIssue(settings.destinationLink, segments)
+  ) {
+    throw new Error("Facebook settings do not match the selected format");
+  }
+  const sources = [
+    settings.destinationLink,
+    ...segments[0]!.media.map((item) => item.url),
+  ];
+  if (
+    forPublication &&
+    (entry.pageId === "1" ||
+      entry.connectionId === "connection_facebook" ||
+      sources.some(
+        (value) =>
+          value &&
+          URL.canParse(value) &&
+          (new URL(value).hostname === "example.test" ||
+            new URL(value).hostname.endsWith(".example.test"))
+      ))
+  ) {
+    throw new Error(
+      "Replace the example Page, connection, link and media before publishing"
+    );
+  }
+}
+
 const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
   const types = mediaTypes(entry);
   const segments = entry.content.content.length;
   const expectedPlatform = entry.name.split("-")[0]?.toUpperCase();
   if (entry.platform !== expectedPlatform) {
     throw new Error(`${entry.name} must use ${expectedPlatform}`);
+  }
+  if (entry.platform === "FACEBOOK") {
+    assertPageFormat(entry, forPublication);
+  }
+  if (entry.platform === "INSTAGRAM") {
+    const provider = entry.content.providerSettings;
+    const settings =
+      provider?.type === "INSTAGRAM" ? provider.settings : undefined;
+    if (
+      (provider && !settings) ||
+      Boolean(settings?.shareToStory) !== (entry.name === "instagram-story") ||
+      Boolean(settings?.trialReels) !==
+        (entry.name === "instagram-trial-reel") ||
+      instagramContentIssue(settings, entry.content.content)
+    ) {
+      throw new Error("Instagram settings do not match the selected format");
+    }
   }
   if (entry.platform === "LINKEDIN") {
     assertLinkedInFormat(entry, forPublication);
@@ -171,6 +276,19 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
 
   const valid = (() => {
     switch (entry.name) {
+      case "facebook-text":
+      case "facebook-link":
+        return (
+          types.length === 0 && Boolean(entry.content.content[0]?.text.trim())
+        );
+      case "facebook-photo":
+      case "facebook-photo-story":
+        return exact("IMAGE", 1);
+      case "facebook-album":
+        return multiple("IMAGE");
+      case "facebook-reel":
+      case "facebook-video-story":
+        return exact("VIDEO", 1);
       case "youtube-private": {
         const provider = entry.content.providerSettings;
         const segment = entry.content.content[0];
@@ -200,13 +318,15 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
           )
         );
       }
-      case "instagram-story": {
-        const settings = entry.content.providerSettings;
+      case "instagram-story":
+        return exact("VIDEO", 1) || exact("IMAGE", 1);
+      case "instagram-trial-reel": {
+        const provider = entry.content.providerSettings;
         return (
-          settings?.type === "INSTAGRAM" &&
-          settings.settings.shareToStory &&
-          !instagramStoryIssue(settings.settings, entry.content.content) &&
-          (exact("VIDEO", 1) || exact("IMAGE", 1))
+          provider?.type === "INSTAGRAM" &&
+          provider.settings.graduationStrategy === "MANUAL" &&
+          !provider.settings.shareToFeed &&
+          exact("VIDEO", 1)
         );
       }
       case "instagram-mixed-carousel":
@@ -291,6 +411,24 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
   }
 };
 
+const firstByteRange = /^bytes 0-0\/(\d+)$/;
+function mediaMetadata(response: Response) {
+  const raw =
+    response.status === 206
+      ? firstByteRange.exec(response.headers.get("content-range") ?? "")?.[1]
+      : response.headers.get("content-length");
+  const bytes = Number(raw);
+  return {
+    sizeBytes: Number.isSafeInteger(bytes) && bytes > 0 ? bytes : 0,
+    mimeType:
+      response.headers
+        .get("content-type")
+        ?.split(";")[0]
+        ?.trim()
+        .toLowerCase() ?? "",
+  };
+}
+
 const preflightMedia = async (manifest: z.infer<typeof LiveManifest>) => {
   const prepared = structuredClone(manifest);
   await Promise.all(
@@ -307,6 +445,7 @@ const preflightMedia = async (manifest: z.infer<typeof LiveManifest>) => {
       }
     }
   }
+  const metadata = new Map<string, ReturnType<typeof mediaMetadata>>();
   await Promise.all(
     [...media].map(async ([url, type]) => {
       const response = await fetch(url, {
@@ -318,7 +457,9 @@ const preflightMedia = async (manifest: z.infer<typeof LiveManifest>) => {
       if (!response.ok) {
         throw new Error(`Live media preflight failed (${response.status})`);
       }
-      const contentType = response.headers.get("content-type") ?? "";
+      const info = mediaMetadata(response);
+      metadata.set(url, info);
+      const contentType = info.mimeType;
       const validType =
         (type === "IMAGE" && contentType.startsWith("image/")) ||
         (type === "VIDEO" && contentType.startsWith("video/")) ||
@@ -332,6 +473,30 @@ const preflightMedia = async (manifest: z.infer<typeof LiveManifest>) => {
       }
     })
   );
+  const stories = new Map<string, ReturnType<typeof mediaMetadata>>();
+  for (const entry of prepared.cases) {
+    if (entry.platform !== "FACEBOOK" || facebookKind(entry) !== "story") {
+      continue;
+    }
+    const item = entry.content.content[0]?.media[0];
+    const info = item?.url ? metadata.get(item.url) : undefined;
+    if (!(item && info)) {
+      throw new Error("Missing Story media");
+    }
+    const issue = facebookStoryMediaIssue({
+      ...info,
+      mediaType: item.mediaType.toLowerCase(),
+      width: null,
+      height: null,
+      durationSeconds: item.durationSeconds ?? null,
+      altText: item.altText ?? null,
+    });
+    if (issue) {
+      throw new Error(issue);
+    }
+    stories.set(entry.name, info);
+  }
+  return stories;
 };
 
 const mimeType = (url: string, type: "IMAGE" | "VIDEO" | "DOCUMENT") => {
@@ -351,6 +516,7 @@ const loadManifest = async (path: string | URL) =>
   LiveManifest.parse(JSON.parse(await readFile(path, "utf8")));
 
 const requiresPublicUrl = (entry: LiveCase) =>
+  (entry.platform !== "FACEBOOK" || facebookKind(entry) === "reel") &&
   !(
     entry.platform === "TIKTOK" &&
     entry.content.providerSettings?.type === "TIKTOK" &&
@@ -382,6 +548,116 @@ describe("live publishing case selection", () => {
     }
   });
 
+  it("preflights photo Story metadata before seeding any live job", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === "facebook-photo-story")!;
+    const request = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (url, init) => {
+        expect(url).toBe(entry.content.content[0]!.media[0]!.url);
+        expect(new Headers(init?.headers).get("range")).toBe("bytes=0-0");
+        return new Response(null, {
+          status: 206,
+          headers: {
+            "content-range": "bytes 0-0/10000000",
+            "content-type": "image/jpeg",
+          },
+        });
+      });
+    try {
+      const run = () => preflightMedia({ cases: [entry] });
+      expect((await run()).get(entry.name)).toEqual({
+        mimeType: "image/jpeg",
+        sizeBytes: 10_000_000,
+      });
+      request.mockResolvedValueOnce(
+        new Response(null, {
+          status: 206,
+          headers: {
+            "content-range": "bytes 0-0/10000001",
+            "content-type": "image/jpeg",
+          },
+        })
+      );
+      await expect(run()).rejects.toThrow("10 MB");
+    } finally {
+      request.mockRestore();
+    }
+  });
+
+  it("uses the complete Story size instead of the one-byte response length", () => {
+    const read = (status: number, headers: Record<string, string>) =>
+      mediaMetadata(
+        new Response(null, {
+          status,
+          headers: { "content-type": "image/png; charset=UTF-8", ...headers },
+        })
+      );
+    expect(read(200, { "content-length": "345" })).toEqual({
+      sizeBytes: 345,
+      mimeType: "image/png",
+    });
+    expect(
+      read(206, { "content-length": "1", "content-range": "bytes 0-0/12345" })
+    ).toEqual({ sizeBytes: 12_345, mimeType: "image/png" });
+    expect(read(206, { "content-length": "1" }).sizeBytes).toBe(0);
+    expect(read(206, { "content-range": "bytes 0-0/*" }).sizeBytes).toBe(0);
+  });
+
+  it("pins public writes to the selected Page while retaining accepted receipts", async () => {
+    const saved: string[] = [];
+    const persist = pageProgress("123", async (_, guard) => {
+      saved.push(guard?.beforePublishTo ?? "receipt");
+    });
+    await expect(persist({}, { beforePublishTo: "456" })).rejects.toThrow(
+      "Page changed"
+    );
+    await persist({}, { beforePublishTo: "123" });
+    await persist({ remoteId: "789" });
+    expect(saved).toEqual(["123", "receipt"]);
+  });
+
+  it("keeps Page cases opt-in and checks Page identity, privacy, format and destination", async () => {
+    Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
+    expect(
+      selectedCaseNames().some((name) => name.startsWith("facebook-"))
+    ).toBe(false);
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const pages = cases.filter((item) => item.platform === "FACEBOOK");
+    expect(pages).toHaveLength(7);
+    for (const entry of pages) {
+      process.env.DELULU_LIVE_CASES = entry.name;
+      expect(selectedCaseNames()).toEqual([entry.name]);
+      const provider = entry.content.providerSettings;
+      if (provider?.type !== "FACEBOOK") {
+        throw new Error("Missing Page settings");
+      }
+      const check = () => assertCaseShape(entry, true);
+      expect(check).toThrow("Replace");
+      entry.pageId = "246";
+      entry.connectionId = "connection_selected";
+      provider.socialProviderId = entry.connectionId;
+      if (entry.name !== "facebook-text") {
+        expect(check).toThrow("Replace");
+      }
+      for (const media of entry.content.content[0]!.media) {
+        media.url = media.url?.replace("media.example.test", "owned.test");
+      }
+      if (provider.settings.destinationLink) {
+        provider.settings.destinationLink = "https://owned.test/page";
+      }
+      expect(check).not.toThrow();
+      provider.settings.privacy = "ONLY_ME";
+      expect(check).toThrow();
+      provider.settings.privacy = "PUBLIC";
+      provider.settings.shareToStory = !provider.settings.shareToStory;
+      expect(check).toThrow();
+    }
+  });
   it("requires a private YouTube video with a title and optional secure thumbnail", async () => {
     Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
     expect(selectedCaseNames()).not.toContain("youtube-private");
@@ -423,6 +699,46 @@ describe("live publishing case selection", () => {
     expect(selectedCaseNames()).toEqual(DEFAULT_CASES);
   });
 
+  it("prevents ordinary Reel verification from publishing a Story or Trial Reel", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const reel = cases.find((item) => item.name === "instagram-reel")!;
+    const story = cases.find((item) => item.name === "instagram-story")!;
+    const provider = story.content.providerSettings;
+    if (provider?.type !== "INSTAGRAM") {
+      throw new Error("Missing Story");
+    }
+    reel.content.providerSettings = provider;
+    expect(() => assertCaseShape(reel)).toThrow("Instagram settings");
+    provider.settings.shareToStory = false;
+    provider.settings.trialReels = true;
+    expect(() => assertCaseShape(reel)).toThrow("Instagram settings");
+  });
+  it("requires explicit selection of a manual Trial Reel without feed sharing", async () => {
+    Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
+    expect(selectedCaseNames()).not.toContain("instagram-trial-reel");
+    process.env.DELULU_LIVE_CASES = "instagram-trial-reel";
+    expect(selectedCaseNames()).toEqual(["instagram-trial-reel"]);
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const trial = cases.find((item) => item.name === "instagram-trial-reel")!;
+    const provider = trial.content.providerSettings;
+    if (provider?.type !== "INSTAGRAM") {
+      throw new Error("Missing Trial Reel");
+    }
+    const check = () => assertCaseShape(trial);
+    expect(check).not.toThrow();
+    provider.settings.trialReels = false;
+    expect(check).toThrow();
+    provider.settings.trialReels = true;
+    provider.settings.shareToFeed = true;
+    expect(check).toThrow();
+    provider.settings.shareToFeed = false;
+    provider.settings.graduationStrategy = "SS_PERFORMANCE";
+    expect(check).toThrow();
+  });
   it("selects Stories without adding a feed post", () => {
     process.env.DELULU_LIVE_CASES = "instagram-story";
     expect(selectedCaseNames()).toEqual(["instagram-story"]);
@@ -604,24 +920,30 @@ liveDescribe("explicit production-account publishing matrix", () => {
           platform: string;
           workspaceId: string;
           memberId: string;
+          profileId: string;
         }>`
-          SELECT c.id, c.platform, c.workspace_id AS "workspaceId",
+          SELECT c.id, c.platform, c.profile_id AS "profileId", c.workspace_id AS "workspaceId",
                  wm.id AS "memberId"
-          FROM connections c
+          FROM active_connections c
           JOIN workspaces w ON w.id = c.workspace_id
           JOIN users u ON u.id = w.billing_owner_user_id
-          JOIN workspace_members wm
+          JOIN live_workspace_members wm
             ON wm.workspace_id = w.id AND wm.user_id = u.id AND wm.role = 'owner'
           WHERE c.id IN ${sql.in(connectionIds)}
             AND u.external_id = ${clerkUserId}
-            AND w.is_personal = true`;
+            AND w.is_personal = true AND w.deleted_at IS NULL`;
         const allowed = new Map(connections.map((row) => [row.id, row]));
 
         // Finish authorization and format preflight before creating any records.
         const uploads: LiveCase[] = [];
         for (const entry of cases) {
           const connection = allowed.get(entry.connectionId);
-          if (!connection || connection.platform !== entry.platform) {
+          if (
+            !connection ||
+            connection.platform !== entry.platform ||
+            (entry.platform === "FACEBOOK" &&
+              connection.profileId !== entry.pageId)
+          ) {
             throw new Error(
               `${entry.name} must reference an explicit matching connection in the user's personal workspace`
             );
@@ -650,7 +972,9 @@ liveDescribe("explicit production-account publishing matrix", () => {
           }
           uploads.push(entry);
         }
-        yield* Effect.tryPromise(() => preflightMedia({ cases: uploads }));
+        const stories = yield* Effect.tryPromise(() =>
+          preflightMedia({ cases: uploads })
+        );
         const work = yield* sql.withTransaction(
           Effect.gen(function* () {
             const seeded: Array<{
@@ -666,7 +990,13 @@ liveDescribe("explicit production-account publishing matrix", () => {
                 throw new Error("Authorized connection disappeared");
               }
               const externalId = `live:${runId}:${entry.name}`;
+              const fingerprint =
+                entry.platform === "FACEBOOK"
+                  ? yield* Effect.promise(() => contentFingerprint(entry))
+                  : null;
               const existing = yield* sql<{
+                fingerprint: string | null;
+                superseded: boolean;
                 jobId: string;
                 targetId: string;
                 targetStatus: string;
@@ -675,7 +1005,7 @@ liveDescribe("explicit production-account publishing matrix", () => {
                 platformPostId: string | null;
                 platformPostUrl: string | null;
               }>`
-                SELECT t.id AS "jobId", t.id AS "targetId", p.workspace_id AS "workspaceId",
+                SELECT p.creation_fingerprint AS fingerprint, (p.deleted_at IS NOT NULL OR t.superseded_at IS NOT NULL) AS superseded, t.id AS "jobId", t.id AS "targetId", p.workspace_id AS "workspaceId",
                        t.status AS "targetStatus", t.settings #>> '{values,privacy}' AS privacy,
                        t.platform_post_id AS "platformPostId",
                        t.platform_post_url AS "platformPostUrl"
@@ -685,6 +1015,16 @@ liveDescribe("explicit production-account publishing matrix", () => {
                   AND p.workspace_id = ${connection.workspaceId}
                   AND t.connection_id = ${entry.connectionId}`;
               if (existing[0]) {
+                if (
+                  entry.platform === "FACEBOOK" &&
+                  (existing.length !== 1 ||
+                    existing[0].superseded ||
+                    existing[0].fingerprint !== fingerprint)
+                ) {
+                  throw new Error(
+                    "Facebook run no longer matches the selected Page and content"
+                  );
+                }
                 if (
                   entry.platform === "YOUTUBE" &&
                   existing[0].privacy !== "PRIVATE"
@@ -703,7 +1043,10 @@ liveDescribe("explicit production-account publishing matrix", () => {
                       `${entry.name} has an incomplete persisted result in run ${runId}`
                     );
                   }
-                  if (entry.platform === "YOUTUBE") {
+                  if (
+                    entry.platform === "YOUTUBE" ||
+                    entry.platform === "FACEBOOK"
+                  ) {
                     seeded.push({
                       name: entry.name,
                       ...existing[0],
@@ -725,6 +1068,7 @@ liveDescribe("explicit production-account publishing matrix", () => {
               const targetId = makeId(PostTargetId);
               const jobId = makeId(JobId);
               const groupId = makeId(PostGroupId);
+              const story = stories.get(entry.name);
               const segments = [];
               for (const segment of entry.content.content) {
                 const mediaReferences = [];
@@ -737,7 +1081,7 @@ liveDescribe("explicit production-account publishing matrix", () => {
                     VALUES (${mediaId}, ${connection.workspaceId},
                       ${media.bucketKey ?? `live/${runId}/${entry.name}/${mediaId}`},
                       ${url}, ${media.mediaType.toLowerCase()},
-                      ${mimeType(url, media.mediaType)}, 0,
+                      ${story?.mimeType ?? mimeType(url, media.mediaType)}, ${story?.sizeBytes ?? 0},
                       ${media.durationSeconds ?? null}, ${media.altText ?? null},
                       ${JSON.stringify(media.thumbnailBucketUrl ? [media.thumbnailBucketUrl] : [])}::jsonb,
                       'ready')`;
@@ -770,10 +1114,10 @@ liveDescribe("explicit production-account publishing matrix", () => {
               };
               yield* sql`INSERT INTO posts
                 (id, workspace_id, status, content, created_by_member_id, source,
-                 external_submission_id)
+                 external_submission_id, creation_fingerprint)
                 VALUES (${postId}, ${connection.workspaceId}, 'scheduled',
                   ${JSON.stringify(content)}::jsonb, ${connection.memberId}, 'api',
-                  ${externalId})`;
+                  ${externalId},${fingerprint})`;
               yield* sql`INSERT INTO post_targets
                 (id, post_id, connection_id, group_id, settings, status)
                 VALUES (${targetId}, ${postId}, ${entry.connectionId}, ${groupId},
@@ -790,6 +1134,10 @@ liveDescribe("explicit production-account publishing matrix", () => {
         );
 
         for (const item of work) {
+          const entry = cases.find((value) => value.name === item.name);
+          if (!entry) {
+            throw new Error(`Missing manifest case ${item.name}`);
+          }
           if (!item.alreadyPublished) {
             yield* Effect.tryPromise(() =>
               publishTarget(
@@ -803,16 +1151,43 @@ liveDescribe("explicit production-account publishing matrix", () => {
                   runAt: Date.now(),
                   maxAttempts: 1,
                 },
-                PublishLayer
+                PublishLayer,
+                async (platform, ctx, store) => {
+                  if (
+                    platform !== entry.platform ||
+                    ctx.socialProviderId !== entry.connectionId
+                  ) {
+                    throw new Error("Verification target changed");
+                  }
+                  if (platform !== "FACEBOOK") {
+                    return runPublish(platform, ctx, store);
+                  }
+                  if (!(entry.pageId && ctx.persistProviderState)) {
+                    throw new Error("Missing Page or verification checkpoint");
+                  }
+                  return runPublish(
+                    platform,
+                    {
+                      ...ctx,
+                      persistProviderState: pageProgress(
+                        entry.pageId,
+                        ctx.persistProviderState
+                      ),
+                    },
+                    store
+                  );
+                }
               )
             );
           }
           const result = yield* sql<{
             status: string;
+            receipt: unknown;
+            postId: string;
             platformPostId: string | null;
             platformPostUrl: string | null;
             error: string | null;
-          }>`SELECT status, platform_post_id AS "platformPostId",
+          }>`SELECT status,post_id AS "postId",provider_state AS receipt, platform_post_id AS "platformPostId",
                    platform_post_url AS "platformPostUrl", error
               FROM post_targets WHERE id = ${item.targetId}`;
           const target = result[0];
@@ -822,9 +1197,23 @@ liveDescribe("explicit production-account publishing matrix", () => {
             );
           }
           expect(target.platformPostId, item.name).toBeTruthy();
-          const entry = cases.find((value) => value.name === item.name);
-          if (!entry) {
-            throw new Error(`Missing manifest case ${item.name}`);
+          if (entry.platform === "FACEBOOK") {
+            expect(target.receipt).toMatchObject({
+              platform: "FACEBOOK",
+              postId: target.postId,
+              kind: facebookKind(entry),
+              profileId: entry.pageId,
+              connectionId: entry.connectionId,
+              remoteId: target.platformPostId,
+            });
+            if (target.platformPostUrl) {
+              expect(
+                facebookPermalink(
+                  target.platformPostUrl,
+                  facebookKind(entry) === "story" ? "story" : "post"
+                )
+              ).toBe(target.platformPostUrl);
+            }
           }
           if (entry.platform === "YOUTUBE") {
             const profile = yield* makePostgresConnectionStore.pipe(

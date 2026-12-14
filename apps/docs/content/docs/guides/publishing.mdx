@@ -285,6 +285,18 @@ that support threads. Threads reply controls apply to every segment on Threads.
 The topic and custom preview apply to the first segment only. A preview
 requires a text-only first segment. Later segments can include media.
 
+For Threads, each segment can have up to 500 characters and 20 images or
+videos in any combination. A reply needs text or at least one attachment.
+Before review or scheduling, Delulu checks each segment independently.
+For example, an error mentioning `Post 2` refers to the first reply.
+
+If delivery stops between posts on Threads, X or Bluesky, keep the original
+submission. When the saved receipts match the account and post, the worker
+can resume from the next reply even if an earlier attachment has expired.
+Keep all media for pending replies available. If the provider may have
+accepted a post without returning a receipt, check the account before
+attempting another submission.
+
 Supply `--thread-file -` to read JSON from stdin. The file requires at least
 two segments. Each needs a `text` field, which can be empty when media is
 present. Use workspace IDs for attachments. The file cannot trigger local

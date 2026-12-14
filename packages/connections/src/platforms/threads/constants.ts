@@ -5,5 +5,3 @@
 export const GRAPH_VERSION = "v1.0";
 
 export const PROVIDER = "Threads";
-export const CAPTION_LIMIT = 500;
-export const MAX_CAROUSEL_IMAGES = 20;

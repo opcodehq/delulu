@@ -76,7 +76,12 @@ and workspace. Investigate exhausted pre-acceptance handoffs separately.
 An admin or owner with `webhooks:write` can submit `{"attemptId":"atmpt_..."}`
 to `POST .../events/{eventId}/replay`. The API checks the original failed
 attempt, current endpoint URL, subscription and source before requesting a
-resend with a stable key per attempt. Avoid editing the endpoint during replay.
+resend with a stable key per attempt. After the provider lookups, the API
+rechecks the bearer credential and workspace access before returning logs or
+requesting a resend. This check does not charge a second API request. Revoking
+access cannot recall a resend already submitted to the provider.
+
+Avoid editing the endpoint during replay.
 The endpoint check and provider resend are separate requests. A later success
 does not invalidate an older failure. Check the receiver and the full log first,
 and keep receiver deduplication independent of provider key retention.

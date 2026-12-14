@@ -709,6 +709,9 @@ test("separates approval from activation, recovers an uncertain activation and p
   let mismatch = true;
   let approvalId = "";
   let activations = 0;
+  let staleRevoke = true;
+  let approvalTime = "2096-03-30T00:00:00Z";
+  await page.clock.setFixedTime(new Date(approvalTime));
   const paused = { ...terms, phase: "paused", confirmedAt };
   await page.route(api + "linked", (request) =>
     request.fulfill({
@@ -811,6 +814,8 @@ test("separates approval from activation, recovers an uncertain activation and p
       json: {
         ...decision,
         approvalId,
+        approvedAt: approvalTime,
+        expiresAt: new Date(Date.parse(approvalTime) + 900_000).toISOString(),
         status: "approved",
         revokedAt: null,
         revokedBy: null,
@@ -827,7 +832,7 @@ test("separates approval from activation, recovers an uncertain activation and p
       json: {
         ...decision,
         approvalId,
-        status: "revoked",
+        status: staleRevoke ? "approved" : "revoked",
         revokedBy: "owner",
         revokedAt: confirmedAt,
       },
@@ -899,7 +904,26 @@ test("separates approval from activation, recovers an uncertain activation and p
   await expect(button("Activate campaign")).toHaveCount(0);
   await button("Approve total spend").click();
   await button("Revoke approval").click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Couldn’t verify this decision"
+  );
+  await expect(button("Activate campaign")).toHaveCount(0);
+  staleRevoke = false;
+  await button("Review spend").click();
+  await button("Approve total spend").click();
+  await button("Revoke approval").click();
   await expect(page.getByText("Previous approval revoked.")).toBeVisible();
+  await button("Approve total spend").click();
+  await expect(button("Activate campaign")).toBeVisible();
+  approvalTime = decision.expiresAt;
+  await page.clock.setFixedTime(new Date(approvalTime));
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange"))
+  );
+  await expect(page.getByText("Previous approval expired.")).toBeVisible();
+  await expect(button("Activate campaign")).toHaveCount(0);
+  await expect(button("Revoke approval")).toHaveCount(0);
+  expect(activations).toBe(0);
   await button("Approve total spend").click();
   await expect(button("Activate campaign")).toBeVisible();
   expect(activations).toBe(0);

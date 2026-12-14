@@ -44,6 +44,37 @@ import {
 import { type ThreadTarget, threadCheckpoint } from "./thread-checkpoint";
 import type { PostResult, PublishableSocialType } from "./types";
 
+/** Only a partial sequence bound to this account and post may skip media
+ * preparation on recovery. Unbound legacy receipts cannot reclaim a lease. */
+export function resumableSegmentCount(
+  platform: PublishableSocialType,
+  state: Record<string, unknown> | undefined,
+  target: ThreadTarget & { format?: unknown }
+): number {
+  if (!state) {
+    return 0;
+  }
+  if (platform === "BLUESKY") {
+    const saved = blueskyCheckpoint(state, target);
+    return saved?.blueskyTarget &&
+      saved.blueskyReceipts.length < saved.blueskyTarget.segmentCount
+      ? saved.blueskyReceipts.length
+      : 0;
+  }
+  if (
+    (platform !== "THREADS" && platform !== "TWITTER") ||
+    (target.format !== undefined &&
+      !(platform === "TWITTER" && target.format === "post"))
+  ) {
+    return 0;
+  }
+  const saved = threadCheckpoint(platform, state, target);
+  return saved?.threadTarget &&
+    saved.publishedSegmentIds.length < saved.threadTarget.segmentCount
+    ? saved.publishedSegmentIds.length
+    : 0;
+}
+
 export function canResumePublish(
   platform: PublishableSocialType,
   state: Record<string, unknown> | undefined,
@@ -64,33 +95,18 @@ export function canResumePublish(
       !saved.articlePostId
     );
   }
-  if (platform === "THREADS" || platform === "TWITTER") {
-    if (
-      !target ||
-      (target.format !== undefined &&
-        !(platform === "TWITTER" && target.format === "post"))
-    ) {
-      return false;
-    }
-    const saved = threadCheckpoint(platform, state, target);
-    return Boolean(
-      saved?.threadTarget &&
-        saved.publishedSegmentIds.length < saved.threadTarget.segmentCount
-    );
+  if (
+    platform === "THREADS" ||
+    platform === "TWITTER" ||
+    platform === "BLUESKY"
+  ) {
+    return !!target && resumableSegmentCount(platform, state, target) > 0;
   }
   if (platform === "FACEBOOK") {
     return Boolean(reelCheckpoint(state) || storyCheckpoint(state));
   }
   if (platform === "GOOGLE_BUSINESS") {
     return Boolean(target && pendingPost(state, target));
-  }
-  if (platform === "BLUESKY") {
-    // Legacy prefixes lack the ownership evidence required for an automatic retry.
-    const saved = target && blueskyCheckpoint(state, target);
-    return Boolean(
-      saved?.blueskyTarget &&
-        saved.blueskyReceipts.length < saved.blueskyTarget.segmentCount
-    );
   }
   if (platform === "INSTAGRAM") {
     return Boolean(instagramCheckpoint(state));

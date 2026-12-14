@@ -582,10 +582,11 @@ export class ArticleService extends Context.Service<
         workspaceId: string,
         id: string
       ) {
-        const rows =
-          yield* sql<ConnectionRow>`SELECT * FROM cms_connections WHERE id = ${id} AND workspace_id = ${workspaceId} AND disconnected_at IS NULL`.pipe(
-            Effect.orDie
-          );
+        const rows = yield* sql<
+          ConnectionRow & { grantEpoch: string }
+        >`SELECT *, extract(epoch FROM connected_at)::text AS grant_epoch FROM cms_connections WHERE id = ${id} AND workspace_id = ${workspaceId} AND disconnected_at IS NULL`.pipe(
+          Effect.orDie
+        );
         if (!rows[0]) {
           return yield* new NotFoundError({
             resource: "cms_connection",
@@ -2001,7 +2002,7 @@ export class ArticleService extends Context.Service<
           if (typeof claim === "number") {
             return claim;
           }
-          const prepared = yield* Effect.gen(function* () {
+          const requirePublisher = Effect.gen(function* () {
             yield* requireCmsEnabled();
             yield* authorize(
               {
@@ -2013,6 +2014,10 @@ export class ArticleService extends Context.Service<
               "posts:write",
               true
             );
+            yield* quota.requireActive(workspaceId);
+          });
+          const prepared = yield* Effect.gen(function* () {
+            yield* requirePublisher;
             const destination = yield* connection(
               workspaceId,
               claim.connectionId
@@ -2041,6 +2046,7 @@ export class ArticleService extends Context.Service<
             return {
               provider,
               label: providerLabels[destination.provider],
+              destination,
               connection: yield* destinationConnection(destination),
               content: yield* prepareContent(
                 workspaceId,
@@ -2059,8 +2065,43 @@ export class ArticleService extends Context.Service<
             provider,
             label,
             connection: target,
+            destination,
             content,
           } = prepared.success;
+          const beforeWrite = Effect.gen(function* () {
+            const eligible = yield* requirePublisher.pipe(Effect.result);
+            // Refreshing a Shopify token preserves connected_at. A new grant does not.
+            const [current] = yield* sql<{ active: boolean }>`
+              SELECT EXISTS (
+                SELECT 1 FROM cms_connections c
+                WHERE c.id=p.connection_id AND c.workspace_id=p.workspace_id
+                  AND c.disconnected_at IS NULL AND c.provider=${destination.provider}
+                  AND extract(epoch FROM c.connected_at)=${destination.grantEpoch}::numeric
+                  AND c.site_id IS NOT DISTINCT FROM ${destination.siteId}::text
+                  AND c.site_url=${destination.siteUrl} AND c.can_publish=${destination.canPublish}
+                  AND c.settings=${JSON.stringify(destination.settings)}::jsonb
+              ) AS active
+              FROM article_publications p
+              WHERE p.id=${publicationId} AND p.workspace_id=${workspaceId}
+                AND p.connection_id=${claim.connectionId} AND p.revision_id=${claim.revisionId}
+                AND p.status='running' AND p.updated_at + ${publicationLease} > clock_timestamp()`.pipe(
+              Effect.orDie
+            );
+            if (!current) {
+              return yield* new CmsRequestError({
+                outcome: "unknown",
+                message:
+                  "The publication claim ended. Check the site before taking further action.",
+              });
+            }
+            if (eligible._tag === "Failure" || !current.active) {
+              return yield* new CmsRequestError({
+                outcome: "rejected",
+                message:
+                  "Publishing access or the CMS destination changed. Check the destination before retrying.",
+              });
+            }
+          });
           const result = yield* provider
             .publish({
               connection: target,
@@ -2069,6 +2110,7 @@ export class ArticleService extends Context.Service<
               remoteLiveId: claim.remoteLiveId ?? null,
               options: claim.options,
               content,
+              beforeWrite,
               checkpoint: (remoteId) =>
                 Effect.gen(function* () {
                   // Keep a late draft ID for reconciliation, but never allow a

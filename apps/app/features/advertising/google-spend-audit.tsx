@@ -9,6 +9,7 @@ import {
 import { Button } from "@delulu/design-system/components/ui/button";
 import { useState } from "react";
 import { ApprovalRecord } from "./approval-record";
+import { validApproval } from "./approval-status";
 import { formatBudget, sameCampaign } from "./google-budget";
 
 type Campaign = Extract<SearchState, { campaignId: string }>;
@@ -46,7 +47,9 @@ export function GoogleSpendAudit({
         result.kind !== kind ||
         !sameCampaign(state, result) ||
         (result.kind === "approvals" &&
-          result.entries.some((row) => !sameCampaign(state, row))) ||
+          result.entries.some(
+            (row) => !(sameCampaign(state, row) && validApproval(row))
+          )) ||
         (after && result.nextCursor === after)
       ) {
         throw new Error("Unexpected audit page");
@@ -103,11 +106,12 @@ export function GoogleSpendAudit({
             {page.kind === "approvals"
               ? page.entries.map((row) => (
                   <li key={row.approvalId}>
-                    <p>
-                      {row.currency} {formatBudget(row.totalBudgetMicros)} ·{" "}
-                      {row.status}
-                    </p>
-                    <ApprovalRecord row={row} />
+                    <ApprovalRecord
+                      amount={
+                        row.currency + " " + formatBudget(row.totalBudgetMicros)
+                      }
+                      row={row}
+                    />
                   </li>
                 ))
               : page.entries.map((row) => (

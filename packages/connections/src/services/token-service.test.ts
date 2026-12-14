@@ -8,6 +8,47 @@ describe("ensureFreshToken", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    "LINKEDIN",
+    "PINTEREST",
+  ] as const)("rejects a changed %s destination under the refresh lock", async (socialType) => {
+    const original = {
+      _id: "connection-1",
+      socialType,
+      profileId: "original",
+      accessToken: "old",
+      refreshToken: "refresh",
+      expiresIn: Date.now() - 1,
+      ...(socialType === "LINKEDIN"
+        ? { linkedinTargetType: "organization" as const }
+        : {}),
+    };
+    const changed = {
+      ...original,
+      accessToken: "new",
+      expiresIn: Date.now() + 86_400_000,
+      ...(socialType === "LINKEDIN"
+        ? { linkedinTargetType: "member" as const }
+        : { profileId: "another" }),
+    };
+    let locked = false;
+    const Store = Layer.succeed(ConnectionStore, {
+      getSocialProviderWithDecryptedTokens: () =>
+        Effect.succeed(locked ? changed : original),
+      updateSocialProvider: () => Effect.die("Unexpected credential update"),
+      withTokenRefreshLock: (_id, effect) => {
+        locked = true;
+        return effect;
+      },
+    });
+    await expect(
+      Effect.runPromise(
+        ensureFreshToken(original._id).pipe(Effect.provide(Store))
+      )
+    ).rejects.toMatchObject({ code: "PROFILE_NOT_FOUND" });
+    expect(locked).toBe(true);
+  });
+
   it("refreshes under the store lock and persists rotated credentials", async () => {
     const updates: SocialProviderUpdate[] = [];
     let lockCalls = 0;

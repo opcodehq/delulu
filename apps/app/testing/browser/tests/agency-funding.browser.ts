@@ -368,3 +368,101 @@ test("does not substitute another account when a billing link is unavailable", a
     (url) => url.searchParams.get("agency") === "agency_north"
   );
 });
+
+const northBrand = {
+  id: "brand_north",
+  publicSlug: "brand-" + "a".repeat(24),
+  displayName: "North Press",
+  accentColor: "#214e83",
+  logoUrl: null,
+  darkLogoUrl: null,
+  supportUrl: "https://north.example/help",
+  termsUrl: null,
+  privacyUrl: "https://north.example/privacy",
+  revision: 3,
+};
+test("shows the published billing identity on return and clears it when the agency changes", async ({
+  page,
+}, testInfo) => {
+  await configure(page, {
+    financialAccounts: [
+      {
+        agencyId: "agency_north",
+        accountId: "billing_account_north",
+        name: "North studio",
+      },
+      {
+        agencyId: "agency_south",
+        accountId: "billing_account_south",
+        name: "South studio",
+      },
+    ],
+    agencyFunding: {
+      agency_north: snapshot({ brand: northBrand, checkoutPending: true }),
+      agency_south: snapshot({
+        agencyId: "agency_south",
+        accountId: "billing_account_south",
+        brand: null,
+      }),
+    },
+  });
+  await page.goto("/agency/billing?agency=agency_north&status=processing");
+  const brand = page.getByRole("img", { name: "North Press" });
+  await expect(brand).toBeVisible();
+  await expect(
+    page.getByText("Waiting for verified payment confirmation", {
+      exact: false,
+    })
+  ).toBeVisible();
+  const help = page
+    .getByRole("navigation", { name: "Brand information" })
+    .getByRole("link", { name: "Support" });
+  await expect(help).toHaveAttribute("href", northBrand.supportUrl);
+  await expect(help).toHaveAttribute("rel", "noreferrer");
+  await help.focus();
+  await expect(help).toBeFocused();
+  expect((await help.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth
+    )
+  ).toBe(true);
+  if (process.env.DELULU_FUNDING_SCREENSHOT) {
+    await page.screenshot({
+      path:
+        process.env.DELULU_FUNDING_SCREENSHOT +
+        "-" +
+        testInfo.project.name +
+        ".png",
+      fullPage: true,
+    });
+  }
+  await page.getByLabel("Agency", { exact: true }).selectOption("agency_south");
+  await expect(
+    page.getByRole("button", { name: "Activate agency plan", exact: true })
+  ).toBeVisible();
+  await expect(brand).toHaveCount(0);
+  await expect(help).toHaveCount(0);
+  await expect(
+    page.getByText("Waiting for verified payment confirmation", {
+      exact: false,
+    })
+  ).toHaveCount(0);
+});
+for (const field of ["accountId", "agencyId"] as const) {
+  test("hides a billing return with a different " + field, async ({ page }) => {
+    await configure(page, {
+      agencyFunding: {
+        agency_north: snapshot({ brand: northBrand, [field]: "other" }),
+      },
+    });
+    await page.goto("/agency/billing?agency=agency_north&status=processing");
+    await expect(page.getByRole("alert")).toContainText(
+      "Could not load the agency plan"
+    );
+    await expect(page.getByText("North Press")).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Activate agency plan", exact: true })
+    ).toHaveCount(0);
+  });
+}

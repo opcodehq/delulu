@@ -7,6 +7,11 @@ import {
 } from "@delulu/client";
 import { Button } from "@delulu/design-system/components/ui/button";
 import { useState } from "react";
+import {
+  approvalStatus,
+  useApprovalStatus,
+  validApproval,
+} from "./approval-status";
 import { GoogleAdSummary } from "./google-ad-fields";
 import { formatBudget, sameCampaign } from "./google-budget";
 import type { SavedAccount } from "./linked-accounts";
@@ -16,6 +21,7 @@ type Terms = NonNullable<SpendReview["latest"]>;
 function matchesTerms(review: SpendReview, approval: Terms) {
   return (
     sameCampaign(review, approval) &&
+    validApproval(approval) &&
     approval.currency === review.draft.currency &&
     approval.totalBudgetMicros === review.draft.totalBudgetMicros
   );
@@ -39,6 +45,7 @@ export function GoogleSearchControls({
   change: (run: () => Promise<SearchState>) => Promise<void>;
 }) {
   const [review, setReview] = useState<SpendReview>();
+  const status = useApprovalStatus(review?.latest);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const params = { workspaceId };
@@ -152,7 +159,11 @@ export function GoogleSearchControls({
                   payload: { ...key, approvalId, action: "REVOKE_SPEND" },
                 })
               );
-        if (latest.approvalId !== approvalId || !matchesTerms(review, latest)) {
+        if (
+          latest.approvalId !== approvalId ||
+          !matchesTerms(review, latest) ||
+          (action === "revoke" && latest.status === "approved")
+        ) {
           throw new Error("Decision mismatch");
         }
         setReview({ ...review, latest });
@@ -204,7 +215,7 @@ export function GoogleSearchControls({
           </p>
           <GoogleAdSummary draft={review.draft} />
           {review.draft.adGroup ? (
-            approval?.status === "approved" ? (
+            approval && status === "approved" ? (
               <>
                 <p>
                   Approved until {new Date(approval.expiresAt).toLocaleString()}
@@ -214,8 +225,15 @@ export function GoogleSearchControls({
                   <Button
                     className="min-h-11"
                     disabled={disabled}
-                    onClick={() =>
-                      change(() =>
+                    onClick={() => {
+                      if (approvalStatus(approval) !== "approved") {
+                        setReview(undefined);
+                        setError(
+                          "Approval expired. Review spend again before continuing."
+                        );
+                        return;
+                      }
+                      return change(() =>
                         runEffect(
                           client.activateGoogleSearch({
                             params,
@@ -228,8 +246,8 @@ export function GoogleSearchControls({
                             },
                           })
                         )
-                      )
-                    }
+                      );
+                    }}
                   >
                     Activate campaign
                   </Button>
@@ -245,7 +263,7 @@ export function GoogleSearchControls({
               </>
             ) : (
               <>
-                {approval && <p>Previous approval {approval.status}.</p>}
+                {approval && <p>Previous approval {status}.</p>}
                 <p>
                   Approval lasts 15 minutes. The campaign stays paused until you
                   activate it.

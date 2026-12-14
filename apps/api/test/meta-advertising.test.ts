@@ -504,10 +504,15 @@ async function managementAttempt() {
     attempt,
   };
 }
-async function managedAccount() {
+async function managedAccount(ids = [account.account_id]) {
   const fixture = await managementAttempt();
   const { queue, issued, both, writable, attempt, target } = fixture;
-  queue(issued, both, writable, both);
+  const managed = ids.map((id) => ({
+    ...writable,
+    id: "act_" + id,
+    account_id: id,
+  }));
+  queue(issued, both, ...managed, both);
   const callback = await call("callback", {
     ...attempt,
     state: target.searchParams.get("state"),
@@ -515,7 +520,7 @@ async function managedAccount() {
   });
   const complete = await call("complete", {
     ...attempt,
-    accountIds: [account.id],
+    accountIds: managed.map((item) => item.id),
     completionId: crypto.randomUUID(),
   });
   if (callback.status !== 200 || complete.status !== 200) {
@@ -536,7 +541,7 @@ async function managedAccount() {
     categories: ["EMPLOYMENT"],
     categoryCountries: ["US", "CA"],
   };
-  return { ...fixture, draft, previous, preview };
+  return { ...fixture, draft, previous, preview, managed };
 }
 
 it("requires explicit management consent and rechecks account tasks and scope at completion", async () => {
@@ -1034,7 +1039,9 @@ it("binds temporary budget decisions to a freshly checked paused campaign withou
     expect((await call(approve, request)).status).toBe(409);
   }
   queue(both, writable, readback);
-  const approved = await (await call(approve, request)).json();
+  const approved = (await (await call(approve, request)).json()) as {
+    approvedBy: string;
+  };
   expect(approved).toMatchObject({
     ...terms,
     status: "approved",
@@ -1048,7 +1055,10 @@ it("binds temporary budget decisions to a freshly checked paused campaign withou
       .status
   ).toBe(409);
   expect((await call(revoke, undo, "stranger")).status).toBe(403);
-  const revoked = await (await call(revoke, undo)).json();
+  const revoked = (await (await call(revoke, undo)).json()) as {
+    revokedBy: string;
+    revokedAt: string;
+  };
   expect(revoked).toMatchObject({
     ...terms,
     status: "revoked",
@@ -1139,4 +1149,113 @@ it("binds temporary budget decisions to a freshly checked paused campaign withou
   expect((await call("disconnect", { accountId, grantId })).status).toBe(200);
   expect((await call(audit, key)).status).toBe(403);
   expect((await call(review, key)).status).toBe(403);
+  const history = await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql`SELECT approval_id,revoked_by,revoked_at FROM meta_ad_budget_approvals
+      WHERE workspace_id=${workspaceId} AND revision=${revision} ORDER BY sequence_id DESC`;
+    }).pipe(Effect.provide(pg))
+  );
+  expect(history).toEqual([
+    {
+      approvalId: (winner as { approvalId: string }).approvalId,
+      revokedBy: approved.approvedBy,
+      revokedAt: expect.any(Date),
+    },
+    { approvalId: next.approvalId, revokedBy: null, revokedAt: null },
+    {
+      approvalId: terms.approvalId,
+      revokedBy: revoked.revokedBy,
+      revokedAt: new Date(revoked.revokedAt),
+    },
+  ]);
+});
+
+it("withdraws only budgets for the Meta accounts replaced in a shared grant", async () => {
+  const {
+    send,
+    queue,
+    both,
+    managed,
+    draft: original,
+    preview,
+  } = await managedAccount(["42", "43", "44"]);
+  const approve = async (writable: (typeof managed)[number]) => {
+    const draft = { ...original, accountId: writable.id };
+    const readback = {
+      ...pausedReadback(draft),
+      id: "890" + writable.account_id,
+      account_id: writable.account_id,
+    };
+    const { accountId, grantId, currency, lifetimeBudgetMinor } = draft;
+    queue(
+      both,
+      writable,
+      { success: true },
+      both,
+      writable,
+      { id: readback.id },
+      both,
+      writable,
+      readback,
+      both,
+      writable,
+      readback
+    );
+    const { revision } = (await (await call(preview, draft)).json()) as {
+      revision: string;
+    };
+    const key = { revision, accountId, grantId };
+    expect(
+      (
+        await call("campaigns/create-paused", {
+          ...key,
+          action: "CREATE_PAUSED",
+          draft,
+        })
+      ).status
+    ).toBe(200);
+    const approvalId = crypto.randomUUID();
+    const approval = await call("campaigns/budget/approve", {
+      ...key,
+      campaignId: readback.id,
+      currency,
+      lifetimeBudgetMinor,
+      approvalId,
+      action: "APPROVE_BUDGET",
+    });
+    expect(approval.status).toBe(200);
+    const { approvedBy } = (await approval.json()) as { approvedBy: string };
+    const status = () =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          return (yield* sql`SELECT revoked_by,revoked_at FROM meta_ad_budget_approvals WHERE workspace_id=${workspaceId} AND approval_id=${approvalId}`)[0];
+        }).pipe(Effect.provide(pg))
+      );
+    expect(
+      await (
+        await call("disconnect", { accountId, grantId: crypto.randomUUID() })
+      ).json()
+    ).toEqual({ disconnected: false });
+    expect(await status()).toEqual({ revokedBy: null, revokedAt: null });
+    return { status, approvedBy };
+  };
+  const decisions = [];
+  for (const writable of managed) {
+    decisions.push(await approve(writable));
+  }
+  send.mockRestore();
+  const replacement = await managedAccount(["42", "43"]);
+  expect(replacement.draft.grantId).not.toBe(original.grantId);
+  for (const decision of decisions.slice(0, 2)) {
+    expect(await decision.status()).toEqual({
+      revokedBy: decision.approvedBy,
+      revokedAt: expect.any(Date),
+    });
+  }
+  expect(await decisions[2]!.status()).toEqual({
+    revokedBy: null,
+    revokedAt: null,
+  });
 });
