@@ -1533,13 +1533,33 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
       const unavailable = await get(attempts, reader);
       expect(unavailable.status).toBe(503);
       expect(await unavailable.text()).not.toContain("sensitive");
+      const original = calls.getMockImplementation()!;
+      const revokeDuringLookup = () =>
+        calls.mockImplementationOnce(async (input, init) => {
+          const response = await original(input, init);
+          await Effect.runPromise(
+            Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient;
+              yield* sql`UPDATE api_keys SET revoked_at=now() WHERE workspace_id=${workspaceId}`;
+            }).pipe(Effect.provide(TestPg))
+          );
+          return response;
+        });
+      revokeDuringLookup();
+      expect((await send()).status).toBe(401);
+      expect(keys).toHaveLength(2);
+      for (const path of [root + "?cursor=next%2Bcursor", attempts]) {
+        const fresh = await issue(["webhooks:read"]);
+        revokeDuringLookup();
+        expect((await get(path, fresh)).status).toBe(401);
+      }
       await Effect.runPromise(
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           yield* sql`UPDATE connections SET disconnected_at=now() WHERE id=${connectionId}`;
         }).pipe(Effect.provide(TestPg))
       );
-      expect((await send()).status).toBe(404);
+      expect((await send(session)).status).toBe(404);
       expect(keys).toHaveLength(2);
     } finally {
       calls.mockRestore();

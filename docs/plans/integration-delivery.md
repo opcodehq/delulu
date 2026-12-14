@@ -786,6 +786,12 @@ New Bluesky checkpoints include the post, connection, author DID and segment cou
 
 A competing-worker regression reproduced a deadlock between the workspace stats trigger and the worker’s billing lock. Lease acquisition now skips locked posts and targets and requests a fresh read after one second. It does not increment the target attempt counter while waiting. The local worker suite covers both lock conflicts, concurrent recovery, changed identity and conflicting outcomes. Evidence is in `.context/bs-deadlock-red.log` and `.context/bs-ownership-*`. No deployed database or live Bluesky account was used.
 
+### Webhook access during provider lookups · 2026-12-14
+
+Revoking a key during a simulated Svix lookup previously allowed replay to return 200. The API now verifies credentials and workspace access again before releasing event or attempt logs or submitting a resend. All three revoked-key cases return 401 and no additional resend occurs. A revocation after submission cannot cancel a provider request.
+
+Five backend typechecks, boundary and lint checks, 1,306 unit tests and 563 disposable PostgreSQL tests passed with one existing worker skip. See `.context/hook-replay-red.log`, `.context/hook-replay-fixed.log` and `.context/hook-replay-verified-*`. Live delivery remains unverified.
+
 ### Branded agency billing returns · 2026-12-14
 
 Agency checkout still returns to the central billing page. Its private funding response reads the published brand, usage, payment state and current billing membership in one query. The plan panel checks both account and agency IDs before showing the identity, support and legal links or financial controls. Saving a brand invalidates the agency’s funding data. Switching agencies clears the processing message. The payment provider continues to own checkout and the server verifies payment independently of the return URL.
