@@ -36,6 +36,11 @@ import { BlueskyPostLink } from "../bluesky-post-link";
 import { LinkCardPreview } from "../link-card";
 import { LinkedInMentions } from "../linkedin-mentions";
 import { LinkedInSource } from "../linkedin-reshare";
+import { normalizePlatform, platformLabel } from "../social-platform";
+
+type TimingDecision =
+  | { missedSlot: "publish_now" }
+  | { missedSlot: "reschedule"; scheduledAt: string };
 
 interface ReviewActionsProps {
   postId: string;
@@ -110,7 +115,10 @@ export function ReviewActions({
     },
   });
 
-  const handleReview = async (status: "APPROVED" | "REJECTED") => {
+  const handleReview = async (
+    status: "APPROVED" | "REJECTED",
+    timing?: TimingDecision
+  ) => {
     if (status === "REJECTED" && !comment.trim()) {
       toast.error("Please provide a reason for declining");
       return;
@@ -120,16 +128,20 @@ export function ReviewActions({
       if (!workspaceId) {
         throw new Error("Select a workspace before reviewing");
       }
+      const revision = viewedRevisionId
+        ? { expectedRevisionId: viewedRevisionId }
+        : {};
       await reviewPostMutation.mutateAsync(
         status === "APPROVED"
           ? {
               action: "approve",
-              expectedRevisionId: viewedRevisionId,
-              comment: comment.trim() || undefined,
+              ...timing,
+              ...revision,
+              ...(comment.trim() ? { comment: comment.trim() } : {}),
             }
           : {
               action: "reject",
-              expectedRevisionId: viewedRevisionId,
+              ...revision,
               reason: comment.trim(),
             }
       );
@@ -149,28 +161,34 @@ export function ReviewActions({
     }
   };
 
-  if (compact) {
-    return (
-      <div className="flex items-center gap-1.5">
+  return (
+    <>
+      <div
+        className={
+          compact ? "flex items-center gap-1.5" : "flex items-center gap-2"
+        }
+      >
         <Button
-          className="gap-1 px-2.5 text-xs"
+          className="gap-1.5 max-sm:min-h-11"
           disabled={isProcessing || !workspaceId || !revisionReady}
           onClick={() => openReview("approve")}
           size="sm"
         >
-          <Icon icon={Tick01Icon} size={12} />
+          <Icon icon={Tick01Icon} size={14} />
           Approve
         </Button>
         <Button
-          className="gap-1 px-2.5 text-xs"
+          className="gap-1.5 max-sm:min-h-11"
           disabled={isProcessing || !workspaceId || !revisionReady}
           onClick={() => openReview("reject")}
           size="sm"
           variant="outline"
         >
-          <Icon icon={CancelCircleIcon} size={12} />
+          <Icon icon={CancelCircleIcon} size={14} />
           Decline
         </Button>
+      </div>
+      {showDialog && (
         <ReviewDialog
           comment={comment}
           groups={
@@ -182,56 +200,17 @@ export function ReviewActions({
             setComment("");
           }}
           onCommentChange={setComment}
-          onConfirm={() =>
-            handleReview(showDialog === "approve" ? "APPROVED" : "REJECTED")
+          onConfirm={(timing) =>
+            handleReview(
+              showDialog === "approve" ? "APPROVED" : "REJECTED",
+              timing
+            )
           }
           selectionChanged={selectionChanged}
           targets={selectedPost.data?.targets}
           type={showDialog}
         />
-      </div>
-    );
-  }
-
-  return (
-    <>
-      <div className="flex items-center gap-2">
-        <Button
-          className="gap-1.5"
-          disabled={isProcessing || !revisionReady}
-          onClick={() => openReview("approve")}
-          size="sm"
-        >
-          <Icon icon={Tick01Icon} size={14} />
-          Approve
-        </Button>
-        <Button
-          className="gap-1.5"
-          disabled={isProcessing || !revisionReady}
-          onClick={() => openReview("reject")}
-          size="sm"
-          variant="outline"
-        >
-          <Icon icon={CancelCircleIcon} size={14} />
-          Decline
-        </Button>
-      </div>
-      <ReviewDialog
-        comment={comment}
-        groups={selectedPost.data?.selectedGroups ?? selectedPost.data?.groups}
-        isProcessing={isProcessing || previewUnavailable}
-        onClose={() => {
-          setShowDialog(null);
-          setComment("");
-        }}
-        onCommentChange={setComment}
-        onConfirm={() =>
-          handleReview(showDialog === "approve" ? "APPROVED" : "REJECTED")
-        }
-        selectionChanged={selectionChanged}
-        targets={selectedPost.data?.targets}
-        type={showDialog}
-      />
+      )}
     </>
   );
 }
@@ -408,25 +387,56 @@ function ReviewDialog({
   targets,
   selectionChanged,
 }: {
-  type: "approve" | "reject" | null;
+  type: "approve" | "reject";
   groups: PostView["groups"] | undefined;
   targets: PostView["targets"] | undefined;
   selectionChanged: boolean;
   comment: string;
   isProcessing: boolean;
   onClose: () => void;
-  onConfirm: () => void;
+  onConfirm: (timing?: TimingDecision) => void;
   onCommentChange: (v: string) => void;
 }) {
-  if (!type) {
-    return null;
-  }
-
   const isReject = type === "reject";
+  const [now, setNow] = React.useState(Date.now);
+  const [choice, setChoice] = React.useState<TimingDecision["missedSlot"]>();
+  const [time, setTime] = React.useState("");
+  const times =
+    targets?.flatMap((t) =>
+      t.scheduledAt ? [Date.parse(t.scheduledAt)] : []
+    ) ?? [];
+  const missed = !(isReject || selectionChanged) && times.some((t) => t <= now);
+  const replacement =
+    choice === "reschedule" ? Date.parse(time + "Z") : Number.NaN;
+  const next = Math.min(...[...times, replacement].filter((t) => t > now));
+  React.useEffect(() => {
+    if (isReject || !Number.isFinite(next)) {
+      return;
+    }
+    const timer = window.setTimeout(
+      () => {
+        setNow(Date.now());
+        if (next !== replacement) {
+          setChoice(undefined);
+        }
+      },
+      Math.min(2_147_483_647, Math.max(0, next - Date.now()))
+    );
+    return () => window.clearTimeout(timer);
+  }, [next, isReject, now, replacement]);
+  const timing: TimingDecision | undefined =
+    choice === "publish_now"
+      ? { missedSlot: choice }
+      : choice === "reschedule" && replacement > now
+        ? {
+            missedSlot: choice,
+            scheduledAt: new Date(replacement).toISOString(),
+          }
+        : undefined;
 
   return (
     <Dialog onOpenChange={(open) => !open && onClose()} open>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
             {isReject ? "Decline post" : "Approve post"}
@@ -435,33 +445,50 @@ function ReviewDialog({
         <div className="max-h-60 space-y-2 overflow-y-auto rounded-md border p-3">
           <p className="font-medium text-sm">Selected publication</p>
           {!selectionChanged &&
-            targets?.map(({ id, settings, groupId, connectionId }) => (
-              <React.Fragment key={id}>
-                {settings.platform === "LINKEDIN" && (
-                  <p className="text-sm">
-                    LinkedIn audience ·{" "}
-                    {linkedInAudienceLabels[settings.values.visibility]}
-                    {settings.values.disableResharing
-                      ? " · Resharing disabled"
-                      : ""}
-                  </p>
-                )}
-                {settings.platform === "LINKEDIN" &&
-                  settings.values.mentions && (
-                    <LinkedInMentions
-                      mentions={settings.values.mentions}
-                      text={
-                        groups?.find((group) => group.id === groupId)
-                          ?.segments[0]?.text ?? ""
-                      }
-                    />
+            targets?.map(
+              ({ id, settings, groupId, connectionId, scheduledAt }) => (
+                <React.Fragment key={id}>
+                  {settings.platform !== "GOOGLE_BUSINESS" && (
+                    <p className="break-all font-medium text-sm">
+                      {platformLabel(normalizePlatform(settings.platform))} ·{" "}
+                      {connectionId}
+                    </p>
                   )}
-                <ReviewDestination
-                  connectionId={connectionId}
-                  settings={settings}
-                />
-              </React.Fragment>
-            ))}
+                  <p className="text-sm">
+                    {scheduledAt ? (
+                      <time dateTime={scheduledAt}>
+                        {new Date(scheduledAt).toUTCString()}
+                      </time>
+                    ) : (
+                      "Publishes immediately on approval"
+                    )}
+                  </p>
+                  {settings.platform === "LINKEDIN" && (
+                    <p className="text-sm">
+                      LinkedIn audience ·{" "}
+                      {linkedInAudienceLabels[settings.values.visibility]}
+                      {settings.values.disableResharing
+                        ? " · Resharing disabled"
+                        : ""}
+                    </p>
+                  )}
+                  {settings.platform === "LINKEDIN" &&
+                    settings.values.mentions && (
+                      <LinkedInMentions
+                        mentions={settings.values.mentions}
+                        text={
+                          groups?.find((group) => group.id === groupId)
+                            ?.segments[0]?.text ?? ""
+                        }
+                      />
+                    )}
+                  <ReviewDestination
+                    connectionId={connectionId}
+                    settings={settings}
+                  />
+                </React.Fragment>
+              )
+            )}
           {selectionChanged ? (
             <p className="text-destructive text-sm">
               The selected revision changed. Close this dialog and review it
@@ -491,6 +518,46 @@ function ReviewDialog({
             </p>
           )}
         </div>
+        {missed && (
+          <fieldset className="min-w-0 text-sm" disabled={isProcessing}>
+            <legend className="font-medium">Missed scheduled time</legend>
+            <p className="text-muted-foreground">
+              Choose what happens to overdue posts. Future times stay unchanged.
+            </p>
+            <div className="flex flex-wrap gap-x-5">
+              {(["publish_now", "reschedule"] as const).map((option) => (
+                <label
+                  className="flex min-h-11 items-center gap-2"
+                  key={option}
+                >
+                  <input
+                    checked={choice === option}
+                    name="missed-slot"
+                    onChange={() => setChoice(option)}
+                    type="radio"
+                  />
+                  {option === "publish_now" ? "Publish now" : "Reschedule"}
+                </label>
+              ))}
+            </div>
+            {choice === "reschedule" && (
+              <label className="block">
+                New time (UTC)
+                <input
+                  className="mt-1 block min-h-11 w-full min-w-0 rounded-md border bg-background px-3"
+                  onChange={(event) => setTime(event.target.value)}
+                  type="datetime-local"
+                  value={time}
+                />
+              </label>
+            )}
+            {choice === "reschedule" && time && !timing && (
+              <p className="text-destructive" role="alert">
+                Choose a future time.
+              </p>
+            )}
+          </fieldset>
+        )}
         <div className="space-y-2">
           <label
             className="text-muted-foreground text-sm"
@@ -514,12 +581,17 @@ function ReviewDialog({
           />
         </div>
         <DialogFooter>
-          <Button onClick={onClose} variant="ghost">
+          <Button className="max-sm:min-h-11" onClick={onClose} variant="ghost">
             Cancel
           </Button>
           <Button
-            disabled={isProcessing || (isReject && !comment.trim())}
-            onClick={onConfirm}
+            className="max-sm:min-h-11"
+            disabled={
+              isProcessing ||
+              (isReject && !comment.trim()) ||
+              (missed && !timing)
+            }
+            onClick={() => onConfirm(missed ? timing : undefined)}
             variant={isReject ? "destructive" : "default"}
           >
             {isReject ? "Decline" : "Approve"}

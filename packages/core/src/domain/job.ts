@@ -71,6 +71,8 @@ export const JobPayload = Schema.Union([
   Schema.Struct({
     _tag: Schema.Literal("PublishTarget"),
     targetId: PostTargetId,
+    // Optional until alarms created before revision pinning have drained.
+    revisionId: Schema.optional(PostRevisionId),
   }),
   Schema.Struct({
     _tag: Schema.Literal("DeleteMediaObject"),

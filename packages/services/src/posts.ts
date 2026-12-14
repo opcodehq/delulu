@@ -15,6 +15,7 @@ import {
   makeId,
   PlatformSettings,
   PostId,
+  type PostRevisionId,
   PostTargetId,
   rolePermissions,
   validateContentGraph,
@@ -294,6 +295,11 @@ export class PostService extends Context.Service<
       PostOutput["targets"][number],
       NotFoundError | ConflictError
     >;
+    readonly validateSelected: (
+      workspaceId: WorkspaceId,
+      postId: string,
+      intent: "schedule" | "publish_now"
+    ) => Effect.Effect<void, ConflictError | NotFoundError>;
     readonly updateTarget: (input: {
       readonly workspaceId: WorkspaceId;
       readonly postId: string;
@@ -1029,6 +1035,7 @@ export class PostService extends Context.Service<
                     payload: {
                       _tag: "PublishTarget",
                       targetId: persisted[0].id,
+                      revisionId,
                     },
                     runAt: publishImmediately
                       ? new Date()
@@ -1123,11 +1130,11 @@ export class PostService extends Context.Service<
                   });
                 }
                 const rows = yield* sql<{
-                  id: string;
+                  revisionId: PostRevisionId;
                 }>`UPDATE post_targets SET status = 'pending', error = NULL
             WHERE id = ${input.targetId} AND post_id = ${input.postId} AND status = 'failed'
               AND superseded_at IS NULL AND ((attempts = 0 AND provider_state = '{}'::jsonb AND platform_post_id IS NULL AND posted_at IS NULL) OR retry_safe)
-            RETURNING id`;
+            RETURNING revision_id`;
                 if (!rows[0]) {
                   return yield* new ConflictError({
                     message:
@@ -1140,6 +1147,7 @@ export class PostService extends Context.Service<
                   payload: {
                     _tag: "PublishTarget",
                     targetId: input.targetId as typeof PostTargetId.Type,
+                    revisionId: rows[0].revisionId,
                   },
                   runAt: new Date(),
                   idempotencyKey: `publish-target:${input.targetId}`,
@@ -1232,6 +1240,47 @@ export class PostService extends Context.Service<
           )!;
         }
       );
+      // The caller locks the post and checks the selected revision first.
+      // Saved drafts can contain incomplete settings and unavailable media.
+      const validateSelected = Effect.fn("PostService.validateSelected")(
+        function* (
+          workspaceId: WorkspaceId,
+          postId: string,
+          intent: "schedule" | "publish_now"
+        ) {
+          const post = yield* get(workspaceId, postId);
+          if (
+            intent === "schedule" &&
+            post.targets.some((target) => target.scheduledAt === null)
+          ) {
+            return yield* new ConflictError({
+              resource: "review",
+              message:
+                "Schedule every target or explicitly request immediate publication with the post write.",
+            });
+          }
+          yield* validate(workspaceId, {
+            groups: post.selectedGroups ?? post.groups,
+            intent,
+            targets: post.targets.map(
+              ({ connectionId, groupId, settings, scheduledAt }) => ({
+                connectionId,
+                groupId,
+                settings,
+                scheduledAt: intent === "schedule" ? scheduledAt : null,
+              })
+            ),
+          }).pipe(
+            Effect.mapError(
+              (error) =>
+                new ConflictError({
+                  resource: "post",
+                  message: error.issues[0]?.message ?? error.message,
+                })
+            )
+          );
+        }
+      );
       const publishNow = Effect.fn("PostService.publishNow")(function* (input: {
         workspaceId: WorkspaceId;
         postId: string;
@@ -1249,7 +1298,7 @@ export class PostService extends Context.Service<
               const posts = yield* sql<{
                 status: PostOutput["status"];
                 draftRevisionId: string | null;
-                selectedRevisionId: string | null;
+                selectedRevisionId: PostRevisionId | null;
               }>`SELECT status, draft_revision_id, selected_revision_id FROM posts
                 WHERE id = ${input.postId} AND workspace_id = ${input.workspaceId}
                   AND deleted_at IS NULL FOR UPDATE`;
@@ -1291,6 +1340,11 @@ export class PostService extends Context.Service<
                   resource: "post",
                 });
               }
+              yield* validateSelected(
+                input.workspaceId,
+                input.postId,
+                "publish_now"
+              );
               yield* sql`UPDATE posts SET status = 'publishing'
                 WHERE id = ${input.postId}`;
               yield* sql`UPDATE post_targets SET scheduled_at = NULL,
@@ -1301,6 +1355,7 @@ export class PostService extends Context.Service<
                   payload: {
                     _tag: "PublishTarget",
                     targetId: target.id as typeof PostTargetId.Type,
+                    revisionId: posts[0].selectedRevisionId ?? undefined,
                   },
                   runAt: new Date(),
                   idempotencyKey: `publish-target:${target.id}`,
@@ -1322,6 +1377,7 @@ export class PostService extends Context.Service<
         update,
         remove,
         retryTarget,
+        validateSelected,
         updateTarget,
         publishNow,
       });

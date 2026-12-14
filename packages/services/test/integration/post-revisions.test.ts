@@ -15,11 +15,12 @@ import {
   Layer,
   Option,
   Redacted,
+  Schema,
 } from "effect";
 import { SqlClient } from "effect/sql";
 import { describe, expect, it } from "vitest";
 import { IdentityService } from "../../src/identity";
-import { type JobIntent, JobTransport } from "../../src/job-transport";
+import { JobIntent, JobTransport } from "../../src/job-transport";
 import { JobService } from "../../src/jobs";
 import { MembershipService } from "../../src/membership";
 import { PostService } from "../../src/posts";
@@ -44,17 +45,24 @@ const Jobs = JobService.layer.pipe(
       JobTransport,
       JobTransport.of({
         prepare: async (intent) => {
-          prepared.push(intent);
+          prepared.push(
+            Schema.decodeUnknownSync(JobIntent)(
+              JSON.parse(JSON.stringify(intent))
+            )
+          );
         },
       })
     )
   )
 );
+const Posts = PostService.layer.pipe(
+  Layer.provide([Jobs, communityProductQuota])
+);
 const App = Layer.mergeAll(
   IdentityService.layer,
   MembershipService.layer,
-  PostService.layer.pipe(Layer.provide([Jobs, communityProductQuota])),
-  ReviewService.layer.pipe(Layer.provide(Jobs))
+  Posts,
+  ReviewService.layer.pipe(Layer.provide([Jobs, Posts]))
 ).pipe(Layer.provideMerge(Pg));
 
 const fixture = Effect.gen(function* () {
@@ -584,6 +592,92 @@ VALUES (${id},${setup.workspaceId},'vase.jpg','https://example.test/vase.jpg','i
     );
   });
 
+  it("only submits a dated editor draft once and protects an approved schedule", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const reviews = yield* ReviewService;
+        const actor = { ...setup.actor, role: "editor" as const };
+        const draft = yield* posts.create({
+          ...setup,
+          actor,
+          value: changed(setup.value, "Ready for review"),
+        });
+        const input = {
+          workspaceId: setup.workspaceId,
+          postId: draft.id,
+          ...actor,
+        };
+        const submit = reviews.act({ ...input, action: { action: "submit" } });
+        expect((yield* submit).status).toBe("pending");
+        expect((yield* submit.pipe(Effect.flip))._tag).toBe("ConflictError");
+        yield* reviews.act({
+          ...input,
+          ...setup.actor,
+          action: { action: "approve" },
+        });
+        expect((yield* submit.pipe(Effect.flip))._tag).toBe("ConflictError");
+        expect((yield* posts.get(setup.workspaceId, draft.id)).status).toBe(
+          "scheduled"
+        );
+        expect(
+          (yield* reviews.getForPost(setup.workspaceId, draft.id))?.status
+        ).toBe("approved");
+      }).pipe(Effect.provide(App))
+    );
+  });
+  it("rejects a past replacement time without dispatching a missed slot", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const reviews = yield* ReviewService;
+        const posts = yield* PostService;
+        const past = new Date(Date.now() - 60_000).toISOString();
+        const post = yield* posts.create({
+          ...setup,
+          value: {
+            ...setup.value,
+            submitForReview: true,
+            targets: setup.value.targets.map((t) => ({
+              ...t,
+              scheduledAt: past,
+            })),
+          },
+        });
+        const reschedule = (scheduledAt: string) =>
+          reviews.act({
+            workspaceId: setup.workspaceId,
+            postId: post.id,
+            ...setup.actor,
+            action: {
+              action: "approve",
+              missedSlot: "reschedule",
+              scheduledAt,
+            },
+          });
+        expect((yield* reschedule(past).pipe(Effect.flip))._tag).toBe(
+          "ConflictError"
+        );
+        expect((yield* posts.get(setup.workspaceId, post.id)).status).toBe(
+          "pending_review"
+        );
+        const jobs = () =>
+          prepared.filter(
+            (i) =>
+              i.key === "publish-target:" + post.targets[0]?.id &&
+              i.job !== null
+          );
+        expect(jobs()).toHaveLength(0);
+        const future = new Date(Date.now() + 3_600_000).toISOString();
+        expect((yield* reschedule(future)).status).toBe("approved");
+        expect(
+          (yield* posts.get(setup.workspaceId, post.id)).targets[0]?.scheduledAt
+        ).toBe(future);
+        expect(jobs()).toHaveLength(1);
+      }).pipe(Effect.provide(App))
+    );
+  });
   it("keeps editor draft saves out of the queue until a publication is selected", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {
@@ -604,6 +698,18 @@ VALUES (${id},${setup.workspaceId},'vase.jpg','https://example.test/vase.jpg','i
         expect(
           yield* reviews.getForPost(setup.workspaceId, draft.id)
         ).toBeNull();
+        const undated = yield* reviews
+          .act({
+            workspaceId: setup.workspaceId,
+            postId: draft.id,
+            ...actor,
+            action: { action: "submit" },
+          })
+          .pipe(Effect.result);
+        expect(undated).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "ConflictError" },
+        });
         const edited = yield* posts.update({
           ...setup,
           actor,
@@ -693,6 +799,30 @@ VALUES (${id},${setup.workspaceId},'vase.jpg','https://example.test/vase.jpg','i
           platform: "GOOGLE_BUSINESS",
           values: { topicType: "EVENT", eventTitle: "Open day" },
         });
+        const reviews = yield* ReviewService;
+        const input = { workspaceId: setup.workspaceId, postId: draft.id };
+        const directReview = yield* reviews
+          .act({
+            ...input,
+            memberId: setup.actor.memberId,
+            role: "editor",
+            action: { action: "submit" },
+          })
+          .pipe(Effect.result);
+        expect(directReview).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "ConflictError" },
+        });
+        const immediate = yield* posts
+          .publishNow({ ...input, actor: setup.actor })
+          .pipe(Effect.result);
+        expect(immediate).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "ConflictError" },
+        });
+        expect((yield* posts.get(setup.workspaceId, draft.id)).status).toBe(
+          "draft"
+        );
         const review = yield* posts
           .create({
             ...setup,
@@ -921,6 +1051,18 @@ VALUES (${id},${setup.workspaceId},'vase.jpg','https://example.test/vase.jpg','i
           (intent) => intent.key === `publish-target:${updated.id}`
         );
         expect(latest?.job?.runAt).toBe(Date.parse(nextRunAt));
+        expect(reloaded.selectedRevisionId).not.toBe(first.selectedRevisionId);
+        expect(latest?.job?.payload).toEqual({
+          _tag: "PublishTarget",
+          targetId: updated.id,
+          revisionId: reloaded.selectedRevisionId,
+        });
+        yield* posts.publishNow({ ...setup, postId: first.id });
+        const immediate = prepared.findLast(
+          (intent) => intent.key === "publish-target:" + updated.id
+        );
+        expect(immediate?.job?.payload).toEqual(latest?.job?.payload);
+        expect(immediate?.job?.id).not.toBe(latest?.job?.id);
       }).pipe(Effect.provide(App))
     );
   });
@@ -1117,6 +1259,11 @@ VALUES (${id},${setup.workspaceId},'vase.jpg','https://example.test/vase.jpg','i
           targetId: expiredTarget.id,
         });
         expect(retried.status).toBe("pending");
+        expect(
+          prepared.findLast(
+            (intent) => intent.key === "publish-target:" + expiredTarget.id
+          )?.job?.payload
+        ).toMatchObject({ revisionId: expired.selectedRevisionId });
         yield* failTarget(expired.id, expiredTarget.id, true);
         const replaced = yield* posts.update({
           ...setup,
@@ -1215,6 +1362,9 @@ VALUES (${id},${setup.workspaceId},'vase.jpg','https://example.test/vase.jpg','i
           "Failure"
         );
         expect(deliveries()).toHaveLength(1);
+        expect(deliveries()[0]?.job?.payload).toMatchObject({
+          revisionId: first.selectedRevisionId,
+        });
         expect((yield* posts.create({ ...setup, value })).id).toBe(first.id);
         expect(deliveries()).toHaveLength(1);
       }).pipe(Effect.provide(App))

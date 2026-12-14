@@ -8,6 +8,8 @@ import {
   contentFingerprint,
   makeId,
   PostReviewId,
+  type PostRevisionId,
+  type PostTargetId,
   ReviewActivityId,
   rolePermissions,
   type WorkspaceId,
@@ -16,6 +18,7 @@ import {
 import { Context, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import { JobService } from "./jobs";
+import { PostService } from "./posts";
 
 type ReviewOutput = typeof ReviewView.Type;
 type ReviewActionInput = typeof ReviewAction.Type;
@@ -86,6 +89,7 @@ export class ReviewService extends Context.Service<
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const jobs = yield* JobService;
+      const publications = yield* PostService;
       const getForPost = Effect.fn("ReviewService.getForPost")(function* (
         workspaceId: WorkspaceId,
         postId: string
@@ -223,6 +227,16 @@ export class ReviewService extends Context.Service<
                 resource: "review",
               });
             }
+            if (
+              post.status !== "draft" &&
+              post.status !== "changes_requested"
+            ) {
+              return yield* new ConflictError({
+                message:
+                  "Only a draft or a requested revision can be submitted for review",
+                resource: "review",
+              });
+            }
             if (post.draftRevisionId !== post.selectedRevisionId) {
               return yield* new ConflictError({
                 message:
@@ -230,6 +244,11 @@ export class ReviewService extends Context.Service<
                 resource: "review",
               });
             }
+            yield* publications.validateSelected(
+              input.workspaceId,
+              input.postId,
+              "schedule"
+            );
             const fingerprint = yield* Effect.promise(() =>
               contentFingerprint(selectedSnapshot)
             );
@@ -413,9 +432,14 @@ export class ReviewService extends Context.Service<
                       : approve.scheduledAt
                         ? new Date(approve.scheduledAt)
                         : null;
-                  if (!at || Number.isNaN(at.getTime())) {
+                  if (
+                    !at ||
+                    Number.isNaN(at.getTime()) ||
+                    (approve.missedSlot === "reschedule" &&
+                      at.getTime() <= Date.now())
+                  ) {
                     return yield* new ConflictError({
-                      message: "A valid replacement schedule is required",
+                      message: "A future replacement schedule is required",
                       resource: "schedule",
                     });
                   }
@@ -442,15 +466,17 @@ export class ReviewService extends Context.Service<
                   approve.comment ?? null
                 );
                 const due = yield* sql<{
-                  id: string;
+                  id: PostTargetId;
+                  revisionId: PostRevisionId;
                   scheduledAt: Date | null;
-                }>`SELECT id, scheduled_at FROM post_targets WHERE post_id = ${input.postId} AND superseded_at IS NULL`;
+                }>`SELECT id, revision_id, scheduled_at FROM post_targets WHERE post_id = ${input.postId} AND superseded_at IS NULL`;
                 for (const target of due) {
                   yield* jobs.enqueue({
                     workspaceId: input.workspaceId,
                     payload: {
                       _tag: "PublishTarget",
-                      targetId: target.id as never,
+                      targetId: target.id,
+                      revisionId: target.revisionId,
                     },
                     runAt: target.scheduledAt ?? new Date(),
                     idempotencyKey: `publish-target:${target.id}`,

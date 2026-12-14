@@ -179,7 +179,13 @@ const revisionPost = (
                 },
               }
             : { platform: "TWITTER", values: { replyRestriction: "everyone" } },
-    scheduledAt: "2026-10-09T12:00:00.000Z",
+    scheduledAt: window.fixtureConfig?.pendingReview
+      ? window.fixtureConfig.reviewTiming === "immediate"
+        ? null
+        : window.fixtureConfig.reviewTiming === "missed"
+          ? "2020-01-01T12:00:00.000Z"
+          : "2099-01-01T12:00:00.000Z"
+      : "2026-10-09T12:00:00.000Z",
     status: status === "published" ? "published" : "pending",
     attempts: status === "published" ? 1 : 0,
     platformPostId: status === "published" ? "remote_post_1" : null,
@@ -459,6 +465,7 @@ export interface FixtureConfig
   revisionPost?: "scheduled" | "published";
   revisionWrites?: unknown[];
   pendingReview?: boolean;
+  reviewTiming?: "missed" | "immediate";
   reviewSelectionChanged?: boolean;
   reviewWrites?: unknown[];
   holdPostList?: boolean;

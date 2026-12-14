@@ -58,6 +58,9 @@ test("approval previews the selected publication and submits the viewed revision
   await expect(
     dialog.getByText("New draft caption", { exact: true })
   ).toHaveCount(0);
+  await expect(
+    dialog.locator("time[datetime='2099-01-01T12:00:00.000Z']")
+  ).toBeVisible();
   await expect(dialog.getByText("Selected link card")).toBeVisible();
   await expect(
     dialog.getByRole("link", { name: "https://example.test/story" })
@@ -88,6 +91,74 @@ test("approval previews the selected publication and submits the viewed revision
     ]
   );
 });
+
+for (const choice of ["publish_now", "reschedule", "immediate"] as const) {
+  test(`review timing for ${choice} preserves the selected revision`, async ({
+    page,
+  }) => {
+    await page.addInitScript(
+      (timing) => {
+        window.fixtureConfig = {
+          team: { role: "approver", publicShareLinks: false },
+          revisionPost: "scheduled",
+          pendingReview: true,
+          reviewTiming: timing,
+        };
+      },
+      choice === "immediate" ? ("immediate" as const) : ("missed" as const)
+    );
+    await page.goto("/posts");
+    await page.getByRole("combobox").filter({ hasText: "Draft" }).click();
+    await page.getByRole("option", { name: REVIEW_QUEUE }).click();
+    const open = page
+      .getByRole("button", { name: "Approve", exact: true })
+      .first();
+    await open.click();
+    const dialog = page.getByRole("dialog", { name: "Approve post" });
+    const confirm = dialog.getByRole("button", {
+      name: "Approve",
+      exact: true,
+    });
+    if (choice === "immediate") {
+      await expect(
+        dialog.getByText("Publishes immediately on approval")
+      ).toBeVisible();
+      await expect(dialog.getByRole("radio")).toHaveCount(0);
+    } else {
+      await expect(dialog.getByText("Missed scheduled time")).toBeVisible();
+      await expect(confirm).toBeDisabled();
+      await dialog.getByLabel("Publish now").check();
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await open.click();
+      await expect(confirm).toBeDisabled();
+      if (choice === "reschedule") {
+        await dialog.getByLabel("Reschedule").check();
+        const time = dialog.getByLabel("New time (UTC)");
+        await time.fill("2020-01-01T09:00");
+        await expect(confirm).toBeDisabled();
+        await time.fill("2099-05-07T11:45");
+        await page.screenshot({
+          path: test.info().outputPath("missed-slot.png"),
+        });
+      } else {
+        await dialog.getByLabel("Publish now").check();
+      }
+    }
+    await confirm.click();
+    await expect
+      .poll(() => page.evaluate(() => window.fixtureConfig?.reviewWrites))
+      .toEqual([
+        {
+          action: "approve",
+          expectedRevisionId: "post_revision_000000000002",
+          ...(choice === "immediate" ? {} : { missedSlot: choice }),
+          ...(choice === "reschedule"
+            ? { scheduledAt: "2099-05-07T11:45:00.000Z" }
+            : {}),
+        },
+      ]);
+  });
+}
 
 test("a replaced selection disables confirmation until it is reviewed again", async ({
   page,
