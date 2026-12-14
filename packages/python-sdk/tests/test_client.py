@@ -48,6 +48,20 @@ class LocalServer(unittest.TestCase):
 
 
 class ClientTests(LocalServer):
+    def test_wix_selection(self):
+        options = {
+            "provider": "wix", "status": "draft",
+            "categoryIds": ["713b0221-bbd2-4b1d-b881-8ef70d2afed0"],
+            "tagIds": ["ee1b1df3-14e3-4ae1-9e55-3f7cb93b5f1b"],
+        }
+        self.server.reply = (200, json.dumps({"options": options}).encode(), {})
+        receipt = self.client.articles_publish(workspace_id="ws", id="article", body={
+            "expectedVersion": 2, "operation": "create", "connectionId": "site",
+            "idempotencyKey": "wix-send", "options": options,
+        })
+        self.assertEqual(receipt["options"], options)
+        self.assertEqual(json.loads(self.server.calls[0][3])["options"], options)
+
     def test_article_cursor(self):
         self.server.reply = (200, b'{"data":[],"nextCursor":null}', {})
         page = self.client.articles_list(workspace_id="ws", cursor="articles:ws:123:abc")

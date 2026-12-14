@@ -167,7 +167,7 @@ export function registerArticleTools(server: McpServer, client: ClientSource) {
           options: z
             .record(z.string(), z.unknown())
             .describe(
-              "WordPress takes status draft, private or publish. For shopify, wix or webflow include provider and status draft or published."
+              "WordPress takes status draft, private or publish. For shopify, wix or webflow include provider and status draft or published. Wix accepts categoryIds and tagIds as arrays of existing site GUIDs."
             ),
           scheduledAt: z.string().datetime({ offset: true }).optional(),
         })

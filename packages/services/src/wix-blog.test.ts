@@ -819,3 +819,144 @@ describe("Wix blog client", () => {
     ).toBe(false);
   });
 });
+
+describe("Wix category and tag selection", () => {
+  const category = "713b0221-bbd2-4b1d-b881-8ef70d2afed0";
+  const tag = "ee1b1df3-14e3-4ae1-9e55-3f7cb93b5f1b";
+  const tag2 = "57c76e39-ef1f-4505-b97b-b47edbd22b34";
+  const terms = { categoryIds: [category], tagIds: [tag, tag2] };
+  const options = {
+    provider: "wix" as const,
+    status: "published" as const,
+    ...terms,
+  };
+  const categories = { categories: [{ id: category }] };
+  const tags = { tags: [{ id: tag2 }, { id: tag }] };
+  const selected = (status: string) => ({
+    draftPost: { ...draft(status).draftPost, ...terms, tagIds: [tag2, tag] },
+  });
+  it("checks the selected site in two bounded queries and confirms both lists after publishing", async () => {
+    const http = fakeCmsHttp(
+      token,
+      categories,
+      tags,
+      selected("UNPUBLISHED"),
+      { postId },
+      selected("PUBLISHED")
+    );
+    const receipt = await Effect.runPromise(
+      makeWixDestination(http.service, config).publish(input({ options }))
+    );
+    expect(receipt.statusMatches).toBe(true);
+    for (const [index, name, ids] of [
+      [1, "categories", terms.categoryIds],
+      [2, "tags", terms.tagIds],
+    ] as const) {
+      expect(http.requests[index]).toMatchObject({
+        method: "POST",
+        url: "https://www.wixapis.com/blog/v3/" + name + "/query",
+        headers: { authorization: token.access_token },
+        json: {
+          query: {
+            filter: { id: { $in: ids } },
+            paging: { limit: ids.length },
+          },
+        },
+      });
+    }
+    expect(http.requests[3]?.json).toMatchObject({
+      draftPost: terms,
+      publish: false,
+    });
+    expect(http.remaining()).toBe(0);
+  });
+  it("never writes if a selected category or tag is missing, duplicated or inaccessible", async () => {
+    for (const replies of [
+      [{ categories: [] }],
+      [categories, { tags: [{ id: tag }, { id: tag }] }],
+      [categories, rejectedReply()],
+      [categories, { tags: [{ id: tag }, { id: category }] }],
+    ]) {
+      const http = fakeCmsHttp(token, ...replies);
+      const result = await run(
+        makeWixDestination(http.service, config).publish(
+          input({ options, operation: "update", remoteId: draftId })
+        )
+      );
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { outcome: "rejected" },
+      });
+      expect(http.requests.some((r) => r.url.includes("draft-posts"))).toBe(
+        false
+      );
+    }
+  });
+  it("rechecks the claim between term lookups and before the update", async () => {
+    for (const stop of [1, 2, 3]) {
+      const http = fakeCmsHttp(token, categories, tags, selected("PUBLISHED"));
+      const result = await run(
+        makeWixDestination(http.service, config).publish(
+          input({
+            options,
+            operation: "update",
+            remoteId: draftId,
+            beforeWrite: Effect.suspend(() =>
+              http.requests.length === stop
+                ? Effect.fail(rejectedReply())
+                : Effect.void
+            ),
+          })
+        )
+      );
+      expect(result._tag).toBe("Failure");
+      expect(http.requests).toHaveLength(stop);
+    }
+  });
+  it("refuses to publish an existing draft or reconcile a revision after Wix drops a selection", async () => {
+    for (const change of [
+      { categoryIds: [] },
+      { tagIds: [tag] },
+      { tagIds: [tag, tag] },
+      { categoryIds: [tag] },
+    ]) {
+      const changed = {
+        draftPost: { ...selected("PUBLISHED").draftPost, ...change },
+      };
+      const http = fakeCmsHttp(
+        token,
+        categories,
+        tags,
+        { draftPost: { ...changed.draftPost, status: "UNPUBLISHED" } },
+        token,
+        changed
+      );
+      const adapter = makeWixDestination(http.service, config);
+      const result = await run(
+        adapter.publish(input({ options, remoteId: draftId }))
+      );
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { outcome: "unknown" },
+      });
+      expect(http.requests.some((r) => r.url.endsWith("/publish"))).toBe(false);
+      const verified = await Effect.runPromise(
+        adapter.verify({ connection, content, remoteId: draftId, options })
+      );
+      expect(verified.matches).toBe(false);
+    }
+  });
+  it("includes both lists in a single update and checks its receipt", async () => {
+    const http = fakeCmsHttp(token, categories, tags, selected("PUBLISHED"));
+    const result = await Effect.runPromise(
+      makeWixDestination(http.service, config).publish(
+        input({ options, operation: "update", remoteId: draftId })
+      )
+    );
+    expect(result.statusMatches).toBe(true);
+    expect(http.requests[3]).toMatchObject({
+      method: "PATCH",
+      json: { draftPost: terms, action: "UPDATE_PUBLISH" },
+    });
+  });
+});

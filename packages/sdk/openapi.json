@@ -3257,6 +3257,36 @@
                                     {
                                       "type": "object",
                                       "properties": {
+                                        "categoryIds": {
+                                          "anyOf": [
+                                            {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              },
+                                              "minItems": 1,
+                                              "maxItems": 10
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "tagIds": {
+                                          "anyOf": [
+                                            {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              },
+                                              "minItems": 1,
+                                              "maxItems": 30
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
                                         "provider": {
                                           "type": "string",
                                           "enum": [
@@ -4325,6 +4355,36 @@
                               {
                                 "type": "object",
                                 "properties": {
+                                  "categoryIds": {
+                                    "anyOf": [
+                                      {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "minItems": 1,
+                                        "maxItems": 10
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "tagIds": {
+                                    "anyOf": [
+                                      {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "minItems": 1,
+                                        "maxItems": 30
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
                                   "provider": {
                                     "type": "string",
                                     "enum": [
@@ -5894,6 +5954,36 @@
                               {
                                 "type": "object",
                                 "properties": {
+                                  "categoryIds": {
+                                    "anyOf": [
+                                      {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "minItems": 1,
+                                        "maxItems": 10
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "tagIds": {
+                                    "anyOf": [
+                                      {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "minItems": 1,
+                                        "maxItems": 30
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
                                   "provider": {
                                     "type": "string",
                                     "enum": [
@@ -6952,6 +7042,36 @@
                               {
                                 "type": "object",
                                 "properties": {
+                                  "categoryIds": {
+                                    "anyOf": [
+                                      {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "minItems": 1,
+                                        "maxItems": 10
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "tagIds": {
+                                    "anyOf": [
+                                      {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "minItems": 1,
+                                        "maxItems": 30
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
                                   "provider": {
                                     "type": "string",
                                     "enum": [
@@ -8015,6 +8135,36 @@
                         {
                           "type": "object",
                           "properties": {
+                            "categoryIds": {
+                              "anyOf": [
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 10
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "tagIds": {
+                              "anyOf": [
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 30
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
                             "provider": {
                               "type": "string",
                               "enum": [
@@ -8507,6 +8657,36 @@
                       {
                         "type": "object",
                         "properties": {
+                          "categoryIds": {
+                            "anyOf": [
+                              {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "minItems": 1,
+                                "maxItems": 10
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "tagIds": {
+                            "anyOf": [
+                              {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "minItems": 1,
+                                "maxItems": 30
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "provider": {
                             "type": "string",
                             "enum": [
@@ -8922,6 +9102,36 @@
                         {
                           "type": "object",
                           "properties": {
+                            "categoryIds": {
+                              "anyOf": [
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 10
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "tagIds": {
+                              "anyOf": [
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 30
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
                             "provider": {
                               "type": "string",
                               "enum": [
@@ -9464,6 +9674,36 @@
                         {
                           "type": "object",
                           "properties": {
+                            "categoryIds": {
+                              "anyOf": [
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 10
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "tagIds": {
+                              "anyOf": [
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 30
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
                             "provider": {
                               "type": "string",
                               "enum": [
@@ -10006,6 +10246,36 @@
                         {
                           "type": "object",
                           "properties": {
+                            "categoryIds": {
+                              "anyOf": [
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 10
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "tagIds": {
+                              "anyOf": [
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 30
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
                             "provider": {
                               "type": "string",
                               "enum": [

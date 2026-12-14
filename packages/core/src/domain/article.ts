@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { wixGuidPattern, wixTermFields, wixTermIssue } from "../publishing/wix";
 import { ArticleContent } from "./content";
 
 const Key = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100));
@@ -74,7 +75,17 @@ export const ShopifyOptions = Schema.Struct({
   ),
   featuredImage: Schema.optional(FeaturedImage),
 });
+const wixTerms = (limit: number) =>
+  Schema.optional(
+    Schema.Array(Schema.String.check(Schema.isPattern(wixGuidPattern))).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(limit),
+      Schema.makeFilter((ids) => wixTermIssue(ids, limit) ?? true)
+    )
+  );
 export const WixOptions = Schema.Struct({
+  categoryIds: wixTerms(wixTermFields[0].limit),
+  tagIds: wixTerms(wixTermFields[1].limit),
   provider: Schema.Literal("wix"),
   status: RemoteStatus,
   slug: Schema.optional(Slug),

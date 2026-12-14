@@ -7,6 +7,7 @@ import type {
   CmsConnectionView,
 } from "@delulu/core/domain/article";
 import type { ArticleContent } from "@delulu/core/domain/content";
+import { wixTermFields } from "@delulu/core/publishing/wix";
 import { Button } from "@delulu/design-system/components/ui/button";
 import {
   Card,
@@ -276,6 +277,21 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
                   {publication.options.status} ·{" "}
                   {new Date(publication.scheduledAt).toLocaleString()}
                 </p>
+                {wixTermFields.map(({ field, label }) => {
+                  const options = publication.options;
+                  if (
+                    !("provider" in options) ||
+                    options.provider !== "wix" ||
+                    !options[field]
+                  ) {
+                    return null;
+                  }
+                  return (
+                    <p className="break-words text-sm" key={field}>
+                      {label} · {options[field].join(", ")}
+                    </p>
+                  );
+                })}
                 {publication.remoteUrl && (
                   <a
                     className="inline-flex min-h-11 items-center underline"

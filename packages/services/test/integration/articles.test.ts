@@ -1771,6 +1771,13 @@ describe("Shopify, Wix and Webflow article destinations", () => {
 
   const wixCases = ["lost reply", "changed draft"] as const;
   it.each(wixCases)("recovers a Wix publish after a %s", async (scenario) => {
+    const categoryId = crypto.randomUUID();
+    const tagId = crypto.randomUUID();
+    const terms =
+      scenario === "changed draft"
+        ? { categoryIds: [categoryId], tagIds: [tagId] }
+        : {};
+    let dropTag = false;
     let beforeTokenResponse: Effect.Effect<void> = Effect.void;
     let beforeDraftResponse: Effect.Effect<void> = Effect.void;
     let lateDraft = crypto.randomUUID();
@@ -1805,10 +1812,23 @@ describe("Shopify, Wix and Webflow article destinations", () => {
           member: { id: wixMemberId, profile: { nickname: "Ada" } },
         });
       }
+      if (input.url.endsWith("/blog/v3/categories/query")) {
+        expect(input.json).toMatchObject({
+          query: { filter: { id: { $in: [categoryId] } } },
+        });
+        return ok({ categories: [{ id: categoryId }] });
+      }
+      if (input.url.endsWith("/blog/v3/tags/query")) {
+        expect(input.json).toMatchObject({
+          query: { filter: { id: { $in: [tagId] } } },
+        });
+        return ok({ tags: [{ id: tagId }] });
+      }
       if (
         input.url.endsWith("/blog/v3/draft-posts") &&
         input.method === "POST"
       ) {
+        expect(input.json).toMatchObject({ draftPost: terms });
         creates += 1;
         return beforeDraftResponse.pipe(
           Effect.andThen(
@@ -1845,6 +1865,8 @@ describe("Shopify, Wix and Webflow article destinations", () => {
         return ok({
           draftPost: {
             id: wixDraft,
+            ...terms,
+            ...(dropTag ? { tagIds: [] } : {}),
             title: "First selected title",
             hasUnpublishedChanges,
             status: publishAttempt < 2 ? "UNPUBLISHED" : "PUBLISHED",
@@ -1977,6 +1999,7 @@ describe("Shopify, Wix and Webflow article destinations", () => {
         });
         const options = {
           provider: "wix" as const,
+          ...terms,
           status: "published" as const,
         };
         expect(
@@ -2001,6 +2024,7 @@ describe("Shopify, Wix and Webflow article destinations", () => {
           .publications[0]!;
         expect(current).toMatchObject({
           status: "failed",
+          options,
           remoteId: wixDraft,
           remoteLiveId: null,
         });
@@ -2057,6 +2081,21 @@ describe("Shopify, Wix and Webflow article destinations", () => {
           expect(publishAttempt).toBe(2);
         }
         hasUnpublishedChanges = false;
+        if (scenario === "changed draft") {
+          dropTag = true;
+          expect(
+            (yield* articles
+              .reconcile(
+                f.auth,
+                f.workspaceId,
+                article.id,
+                publication.id,
+                wixDraft
+              )
+              .pipe(Effect.flip))._tag
+          ).toBe("ConflictError");
+          dropTag = false;
+        }
         const reconciled = yield* articles.reconcile(
           f.auth,
           f.workspaceId,
@@ -2066,6 +2105,7 @@ describe("Shopify, Wix and Webflow article destinations", () => {
         );
         expect(reconciled).toMatchObject({
           status: "succeeded",
+          options,
           remoteId: wixDraft,
           remoteLiveId: scenario === "lost reply" ? null : wixPost,
           remoteUrl: "https://example.wixsite.com/journal/post/x",

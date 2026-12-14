@@ -8,8 +8,10 @@ import type {
   CmsDestinationChoices,
   CmsProvider,
 } from "@delulu/core/domain/article";
+import { wixTermFields, wixTermIssue } from "@delulu/core/publishing/wix";
 import { Button } from "@delulu/design-system/components/ui/button";
 import { Input } from "@delulu/design-system/components/ui/input";
+import { Textarea } from "@delulu/design-system/components/ui/textarea";
 import { useEffect, useId, useRef, useState } from "react";
 import { useApiClient } from "@/shell/providers/api-client";
 import { useResourceRegistry } from "@/shell/state/resources";
@@ -662,6 +664,43 @@ export function PublicationOptionsFields({
             }
           />
         </label>
+      )}
+      {tagged?.provider === "wix" && (
+        <div className="space-y-3">
+          <p className="text-muted-foreground text-sm" id={prefix + "-terms"}>
+            Optional. Use IDs from this Wix blog, separated by commas.
+          </p>
+          {wixTermFields.map(({ field, label, limit }) => (
+            <label
+              className="block space-y-1"
+              htmlFor={prefix + field}
+              key={field}
+            >
+              <span className="text-sm">
+                {label}{" "}
+                <span className="text-muted-foreground">(up to {limit})</span>
+              </span>
+              <Textarea
+                aria-describedby={prefix + "-terms"}
+                aria-label={label}
+                className="max-h-48 font-mono"
+                defaultValue={tagged[field]?.join(", ")}
+                id={prefix + field}
+                onChange={(event) => {
+                  const raw = event.currentTarget.value.trim();
+                  const ids = raw
+                    ? raw.split(",").map((id) => id.trim().toLowerCase())
+                    : undefined;
+                  event.currentTarget.setCustomValidity(
+                    ids ? (wixTermIssue(ids, limit) ?? "") : ""
+                  );
+                  update({ [field]: ids });
+                }}
+                spellCheck={false}
+              />
+            </label>
+          ))}
+        </div>
       )}
       {tagged?.provider === "shopify" && (
         <>

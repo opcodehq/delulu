@@ -26,7 +26,12 @@ it("pages and writes CMS drafts and schedules a specific revision without implic
     expectedVersion: 2,
     connectionId: "cms",
     operation: "create",
-    options: { provider: "wix", status: "published" },
+    options: {
+      provider: "wix",
+      status: "published",
+      categoryIds: ["713b0221-bbd2-4b1d-b881-8ef70d2afed0"],
+      tagIds: ["ee1b1df3-14e3-4ae1-9e55-3f7cb93b5f1b"],
+    },
     idempotencyKey: "schedule-1",
     scheduledAt: date,
   };

@@ -211,6 +211,8 @@ ArticlesListResponseDataItemPublicationsItemOptionsOption0 = TypedDict("Articles
 })
 
 ArticlesListResponseDataItemPublicationsItemOptionsOption1 = TypedDict("ArticlesListResponseDataItemPublicationsItemOptionsOption1", {
+    'categoryIds': NotRequired[list[str] | None],
+    'tagIds': NotRequired[list[str] | None],
     'provider': Literal['wix'],
     'status': Literal['draft', 'published'],
     'slug': NotRequired[str | None],

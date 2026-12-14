@@ -158,6 +158,31 @@ it("checks CMS scopes on each invocation and binds recovery to the authorized ar
       ).isError
     ).toBe(true);
     expect(articles.publish).toHaveBeenCalledTimes(1);
+    const wix = {
+      ...payload,
+      idempotencyKey: "wix-send",
+      options: {
+        provider: "wix",
+        status: "published",
+        categoryIds: ["713b0221-bbd2-4b1d-b881-8ef70d2afed0"],
+        tagIds: ["ee1b1df3-14e3-4ae1-9e55-3f7cb93b5f1b"],
+      },
+    };
+    await success("publish_article", "posts:write", { id, ...wix });
+    expect(articles.publish).toHaveBeenLastCalledWith({
+      params: { workspaceId: "ws", id },
+      payload: wix,
+    });
+    expect(
+      (
+        await call("publish_article", {
+          id,
+          ...wix,
+          options: { ...wix.options, tagIds: ["invalid"] },
+        })
+      ).isError
+    ).toBe(true);
+    expect(articles.publish).toHaveBeenCalledTimes(2);
     const target = { id, publicationId: "pub" };
     for (const action of ["cancel", "retry"] as const) {
       await success(action + "_article_publication", "posts:write", target);

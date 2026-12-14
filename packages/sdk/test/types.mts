@@ -111,6 +111,13 @@ client.request("articles.create", {
 		idempotencyKey: "12345678-1234-4234-8234-123456789abc",
 	},
 });
+export const wixOptions: Operations["articles.publish"]["input"]["body"]["options"] =
+	{
+		provider: "wix",
+		status: "draft",
+		categoryIds: ["713b0221-bbd2-4b1d-b881-8ef70d2afed0"],
+		tagIds: ["ee1b1df3-14e3-4ae1-9e55-3f7cb93b5f1b"],
+	};
 export const wordpressOptions: Operations["articles.publish"]["input"]["body"]["options"] =
 	{
 		status: "publish",

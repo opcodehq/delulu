@@ -1,5 +1,6 @@
-import type { WixOptions } from "@delulu/core/domain/article";
+import { WixOptions } from "@delulu/core/domain/article";
 import { renderArticleRicos } from "@delulu/core/domain/content-renderer";
+import { wixGuidPattern, wixTermFields } from "@delulu/core/publishing/wix";
 import { Effect, Schema } from "effect";
 import {
   type ArticleDestination,
@@ -56,11 +57,16 @@ const PageUrl = Schema.Struct({
   base: Schema.optional(Schema.String),
   path: Schema.optional(Schema.String),
 });
-const guidPattern =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const PostId = Schema.String.check(Schema.isPattern(guidPattern));
+const WixId = Schema.String.check(Schema.isPattern(wixGuidPattern));
+const Terms = Schema.Array(Schema.Struct({ id: WixId }));
+const TermResponse = Schema.Struct({
+  categories: Schema.optional(Terms),
+  tags: Schema.optional(Terms),
+});
 const DraftPost = Schema.Struct({
-  id: PostId,
+  id: WixId,
+  categoryIds: Schema.optional(Schema.Array(Schema.String)),
+  tagIds: Schema.optional(Schema.Array(Schema.String)),
   title: Schema.optional(Schema.String),
   status: Schema.optional(Schema.String),
   hasUnpublishedChanges: Schema.optional(Schema.Boolean),
@@ -79,7 +85,7 @@ const DraftPost = Schema.Struct({
   ),
 });
 const DraftResponse = Schema.Struct({ draftPost: DraftPost });
-const PublishResponse = Schema.Struct({ postId: PostId });
+const PublishResponse = Schema.Struct({ postId: WixId });
 
 const schemePattern = /^https?:\/\//;
 const paddingPattern = /=+$/;
@@ -211,7 +217,7 @@ export const wixMember = (
   token: string,
   memberId: string
 ) =>
-  guidPattern.test(memberId)
+  wixGuidPattern.test(memberId)
     ? http
         .request({
           url: `${api}/members/v1/members/${encodeURIComponent(memberId)}`,
@@ -274,6 +280,12 @@ const draftFields = (
   title: content.title,
   excerpt: content.summary ?? "",
   memberId: settings.memberId,
+  ...(options.categoryIds
+    ? { categoryIds: options.categoryIds.map((id) => id.toLowerCase()) }
+    : {}),
+  ...(options.tagIds
+    ? { tagIds: options.tagIds.map((id) => id.toLowerCase()) }
+    : {}),
   richContent: renderArticleRicos(content.document, content.resolveAsset),
   ...(options.slug === undefined ? {} : { seoSlug: options.slug }),
   ...(content.featuredImage === null
@@ -317,9 +329,13 @@ function matchesRicos(expected: unknown, actual: unknown): boolean {
 }
 
 const asWixOptions = (options: unknown) =>
-  (options as { provider?: string }).provider === "wix"
-    ? Effect.succeed(options as typeof WixOptions.Type)
-    : Effect.fail(rejected("These options are not for a Wix site"));
+  Schema.decodeUnknownEffect(WixOptions)(options, {
+    onExcessProperty: "error",
+  }).pipe(
+    Effect.mapError(() =>
+      rejected("Check the Wix publication options and selected IDs")
+    )
+  );
 const settingsOf = (connection: DestinationConnection) =>
   Schema.decodeUnknownEffect(WixSettings)(connection.settings).pipe(
     Effect.mapError(() =>
@@ -333,6 +349,76 @@ const decodeDraft = (value: unknown) =>
     Effect.map((response) => response.draftPost)
   );
 
+function sameIds(
+  expected: readonly string[],
+  actual: readonly string[] | undefined
+) {
+  if (!actual || actual.length !== expected.length) {
+    return false;
+  }
+  const ids = new Set(actual.map((id) => id.toLowerCase()));
+  return ids.size === expected.length && expected.every((id) => ids.has(id));
+}
+
+// Wix can silently omit unknown categories. Check membership before any blog
+// mutation and compare the saved selections again on every receipt.
+const checkTerms = Effect.fnUntraced(function* (
+  http: CmsHttp["Service"],
+  token: string,
+  fields: ReturnType<typeof draftFields>,
+  beforeWrite: DestinationPublishInput["beforeWrite"]
+) {
+  for (const { field, name } of wixTermFields) {
+    const ids = fields[field];
+    if (!ids) {
+      continue;
+    }
+    yield* beforeWrite;
+    const response = yield* http
+      .request({
+        method: "POST",
+        url: `${api}/blog/v3/${name}/query`,
+        headers: { authorization: token },
+        json: {
+          query: {
+            filter: { id: { $in: ids } },
+            paging: { limit: ids.length },
+          },
+        },
+      })
+      .pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(TermResponse)),
+        Effect.mapError(() =>
+          rejected(
+            `Unable to check Wix ${name}. Check the site's Read Blog permission and retry.`
+          )
+        )
+      );
+    if (
+      !sameIds(
+        ids,
+        response[name]?.map((row) => row.id)
+      )
+    ) {
+      return yield* rejected(
+        `Choose existing ${name} from the connected Wix site`
+      );
+    }
+  }
+});
+
+function needsDraftRead(
+  remote: typeof DraftPost.Type,
+  fields: ReturnType<typeof draftFields>
+) {
+  return (
+    remote.richContent === undefined ||
+    wixTermFields.some(
+      ({ field }) => fields[field] !== undefined && remote[field] === undefined
+    )
+  );
+}
+
 function matchesDraft(
   remote: typeof DraftPost.Type,
   expected: ReturnType<typeof draftFields>
@@ -340,6 +426,10 @@ function matchesDraft(
   return (
     remote.title === expected.title &&
     remote.memberId === expected.memberId &&
+    wixTermFields.every(
+      ({ field }) =>
+        expected[field] === undefined || sameIds(expected[field], remote[field])
+    ) &&
     remote.excerpt === expected.excerpt &&
     (expected.seoSlug === undefined || remote.seoSlug === expected.seoSlug) &&
     (expected.heroImage
@@ -374,7 +464,7 @@ export const makeWixDestination = (
   remoteIdHint: "Wix draft post ID",
   normalizeRemoteId: (value) => {
     const trimmed = value.trim().toLowerCase();
-    return guidPattern.test(trimmed) ? trimmed : null;
+    return wixGuidPattern.test(trimmed) ? trimmed : null;
   },
   validate: (content) => {
     if (content.title.length > 200) {
@@ -406,6 +496,7 @@ export const makeWixDestination = (
       input.connection.credential
     );
     const headers = { authorization: token };
+    yield* checkTerms(http, token, fields, input.beforeWrite);
     const inspectDraft = (id: string) =>
       readDraft(http, token, id).pipe(Effect.mapError(unconfirmed));
     if (input.operation === "update") {
@@ -426,7 +517,7 @@ export const makeWixDestination = (
       let current = draft;
       if (
         draft.id === input.remoteId &&
-        (draft.richContent === undefined ||
+        (needsDraftRead(draft, fields) ||
           (options.status === "published" &&
             draft.hasUnpublishedChanges === undefined))
       ) {
@@ -469,7 +560,7 @@ export const makeWixDestination = (
       saved = draft;
     }
     // A checkpoint identifies a mutable draft. A retry must inspect it again.
-    if (saved?.richContent === undefined) {
+    if (!saved || needsDraftRead(saved, fields)) {
       yield* options.status === "draft"
         ? input.beforeWrite.pipe(Effect.mapError(unconfirmed))
         : input.beforeWrite;

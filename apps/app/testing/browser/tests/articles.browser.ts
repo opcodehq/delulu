@@ -662,3 +662,87 @@ test("keeps reconciliation input local to each uncertain article publication", a
     page.getByRole("button", { name: "Verify existing post" }).last()
   ).toBeDisabled();
 });
+
+test("checks Wix category and tag IDs before sending the selected revision", async ({
+  page,
+}) => {
+  await page.addInitScript((timestamp) => {
+    window.fixtureConfig?.cmsConnections?.push({
+      id: "cms_wix",
+      workspaceId: "workspace_a",
+      provider: "wix",
+      name: "Wix Journal",
+      siteUrl: "https://journal.example.com",
+      canPublish: true,
+      destination: "Ada",
+      ready: true,
+      connectedAt: timestamp,
+    });
+  }, now);
+  await page.goto("/articles");
+  await page.getByRole("button", { name: "New article", exact: true }).click();
+  await page.getByLabel("Article title", { exact: true }).fill("Studio notes");
+  await page
+    .getByLabel("Text 1", { exact: true })
+    .fill("This month's exhibition");
+  await page.getByRole("button", { name: "Save article", exact: true }).click();
+  await expect(
+    page.getByText("Draft revision 1", { exact: true })
+  ).toBeVisible();
+  const destination = page.getByLabel("Destination site", { exact: true });
+  await destination.selectOption("cms_wix");
+  const categories = page.getByLabel("Wix category IDs", { exact: true });
+  const tags = page.getByLabel("Wix tag IDs", { exact: true });
+  const send = page.getByRole("button", {
+    name: "Send selected revision",
+    exact: true,
+  });
+  const category = "713b0221-bbd2-4b1d-b881-8ef70d2afed0";
+  const tag = "ee1b1df3-14e3-4ae1-9e55-3f7cb93b5f1b";
+  await expect(categories).toBeVisible();
+  await categories.fill(category);
+  await destination.selectOption("cms_north");
+  await expect(categories).toHaveCount(0);
+  await destination.selectOption("cms_wix");
+  await expect(categories).toHaveValue("");
+  await categories.fill(category + ", " + category.toUpperCase());
+  await send.click();
+  await expect(categories).toBeFocused();
+  await categories.fill(category);
+  await categories.press("Tab");
+  await expect(tags).toBeFocused();
+  await tags.fill("not-a-guid");
+  await send.click();
+  await expect(tags).toBeFocused();
+  await tags.fill(tag.toUpperCase());
+  expect(await tags.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true
+  );
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth
+    )
+  ).toBe(true);
+  await page.screenshot({ path: test.info().outputPath("wix-terms.png") });
+  await send.click();
+  await expect(
+    page.getByText("Revision 1 · create · queued", { exact: true })
+  ).toBeVisible();
+  await expect(
+    page.getByText("Wix category IDs · " + category, { exact: true })
+  ).toBeVisible();
+  await expect(
+    page.getByText("Wix tag IDs · " + tag, { exact: true })
+  ).toBeVisible();
+  const writes = await page.evaluate(() => window.fixtureConfig?.articleWrites);
+  expect(writes).toHaveLength(2);
+  expect(writes?.at(-1)?.body).toMatchObject({
+    connectionId: "cms_wix",
+    options: {
+      provider: "wix",
+      status: "draft",
+      categoryIds: [category],
+      tagIds: [tag],
+    },
+  });
+});
