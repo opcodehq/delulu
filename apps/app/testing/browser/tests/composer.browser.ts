@@ -215,7 +215,7 @@ test("preview follows the selected account and its ordered thread", async ({
   expect(await connectionReads()).toBe(before);
 });
 
-async function uploadPhoto(page: Page) {
+async function choosePhoto(page: Page) {
   const png = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jp1sAAAAASUVORK5CYII=",
     "base64"
@@ -224,6 +224,11 @@ async function uploadPhoto(page: Page) {
     .locator('input[type="file"]')
     .first()
     .setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: png });
+  return png;
+}
+
+async function uploadPhoto(page: Page) {
+  const png = await choosePhoto(page);
   await expect
     .poll(() =>
       page.evaluate(() =>
@@ -260,6 +265,74 @@ test("Instagram flags an oversized caption and accepts a corrected photo post", 
   await expect(
     (await postSettings(page)).getByText("Ready to publish")
   ).toBeVisible();
+});
+
+test("local drafts follow the selected workspace across reloads", async ({
+  page,
+}) => {
+  const content = page.getByRole("textbox", {
+    name: "Post content",
+    exact: true,
+  });
+  const switchTo = async (workspace: string) => {
+    await page.evaluate(
+      (id) => localStorage.setItem("delulu.workspaceId", id),
+      workspace
+    );
+    await page.reload();
+  };
+  await page.goto("/post?accounts");
+  await content.fill("Workspace A unreleased announcement");
+  await page.reload();
+  await expect(content).toHaveValue("Workspace A unreleased announcement");
+  await switchTo("workspace_b");
+  await expect(content).toHaveValue("");
+  await content.fill("Workspace B independent announcement");
+  await switchTo("workspace_a");
+  await expect(content).toHaveValue("Workspace A unreleased announcement");
+  await switchTo("workspace_b");
+  await expect(content).toHaveValue("Workspace B independent announcement");
+});
+
+test("overlapping uploads keep save and publish locked until the last batch settles", async ({
+  page,
+}) => {
+  await page.goto("/post?accounts");
+  await chip(page, "Swaraj Bachu").click();
+  const save = chip(page, "Save draft");
+  const publish = chip(page, "Publish post");
+  await expect(publish).toBeEnabled();
+  const release = await page.evaluateHandle(() => {
+    const fetch = window.fetch;
+    let resolve!: () => void;
+    const promise = new Promise<void>((resume) => {
+      resolve = resume;
+    });
+    window.fetch = async (url, init) => {
+      if (
+        url === "https://fixture.local/objects/opaque-upload" &&
+        init?.method === "PUT"
+      ) {
+        window.fetch = fetch;
+        await promise;
+        return new Response(null, { status: 503 });
+      }
+      return fetch(url, init);
+    };
+    return resolve;
+  });
+  await choosePhoto(page);
+  await expect(save).toBeDisabled();
+  await choosePhoto(page);
+  const persisted = page.locator('img[alt="Preview"][src^="data:image/png"]');
+  await expect(persisted).toHaveCount(1);
+  await expect(save).toBeDisabled();
+  await expect(publish).toBeDisabled();
+  await release.evaluate((resume) => resume());
+  await expect(save).toBeEnabled();
+  await expect(publish).toBeEnabled();
+  await expect(persisted).toHaveCount(1);
+  await expect(chip(page, "Remove media")).toHaveCount(1);
 });
 
 test("media uploads declare their exact size and forward the single-write capability", async ({

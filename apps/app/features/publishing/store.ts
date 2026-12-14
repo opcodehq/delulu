@@ -72,7 +72,9 @@ interface PostActions {
   setSelectedSocialProviders: (providers: SocialProviderType[]) => void;
   setProviderSettings: (providerId: string, setting: ProviderSetting) => void;
   getProviderSettings: (providerId: string) => ProviderSetting | undefined;
-  setIsMediaUploading: (isUploading: boolean) => void;
+  withMediaUpload: (
+    run: (isCurrent: () => boolean) => Promise<void>
+  ) => Promise<void>;
   setAutomationConfig: (
     providerId: string,
     config: InlineAutomationConfig | null
@@ -116,6 +118,8 @@ interface PostActions {
 }
 
 const initialState: PostState = {
+  draftVersion: undefined,
+  selectedPublicationStatus: undefined,
   publicationStarted: false,
   date: undefined,
   time: "00:00",
@@ -145,7 +149,10 @@ const initialState: PostState = {
   automationConfigs: {},
 };
 
-const STORAGE_KEY = "post-storage";
+// The old shared "post-storage" entry has no reliable owner. Leave it untouched.
+export const draftStorageKey = (userId: string, workspaceId: string) =>
+  `post-storage:${JSON.stringify([userId, workspaceId])}`;
+let activeDraftKey: string | null = null;
 type PersistedPostState = Omit<PostState, "isMediaUploading">;
 const { isMediaUploading: initialUploadState, ...initialDraftState } =
   initialState;
@@ -189,11 +196,11 @@ const restoreDate = (value: unknown): Date | undefined => {
 };
 
 const persistState = (state: PostState): void => {
-  if (typeof localStorage === "undefined") {
+  if (!activeDraftKey || typeof localStorage === "undefined") {
     return;
   }
   const { isMediaUploading: _, ...draft } = state;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, draft }));
+  localStorage.setItem(activeDraftKey, JSON.stringify({ version: 1, draft }));
 };
 
 const getState = (): PostState => ({
@@ -217,6 +224,15 @@ const setState = (
   persistState(next);
 };
 
+// Each draft owns its pending batches. Old completions must neither write to
+// the replacement draft nor release its toolbar while it is uploading.
+let draftUploads = { pending: 0 };
+
+function replaceDraft(draft: Partial<PostState>) {
+  draftUploads = { pending: 0 };
+  setState({ ...draft, isMediaUploading: false });
+}
+
 const actions: PostActions = {
   setShouldReset: (shouldReset) => setState({ shouldReset }),
   setDateAlongWithTime: (date) => setState({ date }),
@@ -232,7 +248,20 @@ const actions: PostActions = {
       providerSettings: { ...state.providerSettings, [providerId]: setting },
     })),
   getProviderSettings: (providerId) => getState().providerSettings[providerId],
-  setIsMediaUploading: (isMediaUploading) => setState({ isMediaUploading }),
+  withMediaUpload: async (run) => {
+    const uploads = draftUploads;
+    const isCurrent = () => uploads === draftUploads;
+    uploads.pending++;
+    appRegistry.set(mediaUploadingAtom, true);
+    try {
+      await run(isCurrent);
+    } finally {
+      uploads.pending--;
+      if (isCurrent() && uploads.pending === 0) {
+        appRegistry.set(mediaUploadingAtom, false);
+      }
+    }
+  },
   setAutomationConfig: (providerId, config) =>
     setState((state) => {
       if (config === null) {
@@ -313,7 +342,7 @@ const actions: PostActions = {
         },
       ];
     });
-    setState({
+    replaceDraft({
       draftVersion: postData.draftVersion,
       selectedPublicationStatus: postData.status,
       publicationStarted: postData.targets.some(
@@ -356,7 +385,7 @@ const actions: PostActions = {
       ),
     }));
   },
-  reset: () => setState(initialState),
+  reset: () => replaceDraft(initialState),
 };
 
 export interface PostEditorCommands {
@@ -365,7 +394,7 @@ export interface PostEditorCommands {
 
 export const postEditorCommands: PostEditorCommands = {
   applyDraftHandoff: (draft) =>
-    setState({
+    replaceDraft({
       ...initialState,
       post: {
         ...initialState.post,
@@ -381,7 +410,7 @@ interface StoreHook {
   <T = StoreValue>(selector?: (state: StoreValue) => T): T;
   getState: () => StoreValue;
   setState: typeof setState;
-  persist: { rehydrate: () => Promise<void> };
+  persist: { rehydrate: (key: string) => void };
 }
 
 export const useStore: StoreHook = (<T>(
@@ -395,35 +424,37 @@ export const useStore: StoreHook = (<T>(
 useStore.getState = () => ({ ...getState(), ...actions });
 useStore.setState = setState;
 useStore.persist = {
-  rehydrate: async () => {
+  rehydrate: (key) => {
+    activeDraftKey = key;
     if (typeof localStorage === "undefined") {
       return;
     }
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) {
+      replaceDraft(initialState);
       return;
     }
     const decoded = Schema.decodeUnknownExit(persistedEnvelope)(raw);
     if (!Exit.isSuccess(decoded)) {
-      setState(initialState);
+      replaceDraft(initialState);
       return;
     }
     const candidate =
       "draft" in decoded.value ? decoded.value.draft : decoded.value.state;
     if (!isPersistedDraft(candidate)) {
-      setState(initialState);
+      replaceDraft(initialState);
       return;
     }
     const restored = candidate;
     const date = restoreDate(restored.date);
     const scheduledTime = restoreDate(restored.post?.scheduledTime);
-    setState({
+    replaceDraft({
+      ...initialState,
       ...restored,
       date,
       post: restored.post
         ? { ...restored.post, scheduledTime }
         : initialState.post,
-      isMediaUploading: false,
     });
   },
 };
@@ -483,8 +514,3 @@ export const postActions = {
       post: { ...state.post, ...updates },
     })),
 };
-
-// Hydration helper
-// if (typeof window !== 'undefined') {
-// useStore.persist.rehydrate();
-// }

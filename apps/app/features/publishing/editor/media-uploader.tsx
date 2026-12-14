@@ -207,10 +207,10 @@ export function MediaUploader({
   tileLabel: tileLabelOverride,
   extraActions,
 }: MediaUploaderProps) {
-  const { post, setPost, setIsMediaUploading } = useStore((state) => ({
+  const { post, setPost, withMediaUpload } = useStore((state) => ({
     post: state.post,
     setPost: state.setPost,
-    setIsMediaUploading: state.setIsMediaUploading,
+    withMediaUpload: state.withMediaUpload,
   }));
 
   const { uploadAndSaveMedia } = useMediaStorage();
@@ -389,8 +389,8 @@ export function MediaUploader({
   const limits = getDynamicMediaLimits(socialType, mediaFiles);
   const { acceptedMimeTypes, instruction, platformHint } = limits;
 
-  const handleFileProcessing = useCallback(
-    async (pickedFiles: File[]) => {
+  const processFiles = useCallback(
+    async (pickedFiles: File[], isCurrent: () => boolean) => {
       let newMediaFiles: MediaFile[] = [];
       let incomingFiles = pickedFiles;
       if (variant === "cover") {
@@ -466,6 +466,10 @@ export function MediaUploader({
         validatedFiles.push(file);
       }
 
+      if (!isCurrent() || validatedFiles.length === 0) {
+        return;
+      }
+
       // Create initial media files with uploading state
       newMediaFiles = validatedFiles.map((file) => {
         const extension = file.name.split(".").pop() || "";
@@ -497,11 +501,6 @@ export function MediaUploader({
         mediaCount: updatedMediaFiles.length,
       });
 
-      // Set upload state to true when starting uploads
-      if (newMediaFiles.length > 0) {
-        setIsMediaUploading(true);
-      }
-
       // Upload files immediately
       try {
         const uploadPromises = newMediaFiles.map(async (mediaFile) => {
@@ -511,6 +510,9 @@ export function MediaUploader({
 
           try {
             const uploadResult = await uploadAndSaveMedia(mediaFile.file);
+            if (!isCurrent()) {
+              return null;
+            }
 
             logVideoUploadLayout("upload success", {
               socialId,
@@ -558,7 +560,10 @@ export function MediaUploader({
               file: undefined,
             };
           } catch (error) {
-            // Upload failed - error will be handled by removal from list
+            if (!isCurrent()) {
+              return null;
+            }
+            toast.error("Media upload failed. Select the file again to retry.");
             logVideoUploadLayout("upload failed, removing local media", {
               socialId,
               socialType,
@@ -588,9 +593,6 @@ export function MediaUploader({
         }
       } catch (_error) {
         // Upload process failed - individual errors already handled
-      } finally {
-        // Clear upload state when all uploads are done
-        setIsMediaUploading(false);
       }
     },
     [
@@ -602,9 +604,14 @@ export function MediaUploader({
       isGlobal,
       uploadAndSaveMedia,
       appendPersistedMediaToStore,
-      setIsMediaUploading,
       analytics,
     ]
+  );
+
+  const handleFileProcessing = useCallback(
+    (files: File[]) =>
+      withMediaUpload((isCurrent) => processFiles(files, isCurrent)),
+    [processFiles, withMediaUpload]
   );
 
   const handleDrop = useCallback(
