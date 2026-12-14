@@ -111,7 +111,7 @@ function setup({
   const run = (
     progress: Pick<
       PublishContext,
-      "providerState" | "persistProviderState"
+      "providerState" | "persistProviderState" | "isPublishActive"
     > = {}
   ) =>
     Effect.runPromise(
@@ -145,6 +145,19 @@ function setup({
     );
   return { post, put, run, calls, owner };
 }
+
+it.each([
+  0, 1, 2, 3,
+])("stops LinkedIn video delivery after %i authorized writes", async (limit) => {
+  const { run, calls } = setup({ organization: true });
+  await expect(
+    run({
+      isPublishActive: async (id) =>
+        id === "urn:li:organization:123" && calls.length < limit,
+    })
+  ).rejects.toMatchObject({ code: "PROFILE_NOT_FOUND" });
+  expect(calls).toHaveLength(limit);
+});
 
 it.each([
   false,
@@ -231,7 +244,8 @@ it("stops when the source changes between LinkedIn parts", async () => {
   await expect(
     uploadVideoParts(
       { video, uploadToken: "token", uploadInstructions: [first, second] },
-      { url: source, size: 5, etag: '"first"' }
+      { url: source, size: 5, etag: '"first"' },
+      vi.fn()
     )
   ).rejects.toThrow("Media changed");
   expect(fetcher).toHaveBeenCalledTimes(3);
@@ -263,7 +277,8 @@ it("keeps the provider part IDs in order and clips the last range to the actual 
   );
   const result = await uploadVideoParts(
     { video, uploadToken: "token", uploadInstructions: [first, second] },
-    { url: source, size: 5 }
+    { url: source, size: 5 },
+    vi.fn()
   );
   expect(result).toEqual({
     video,
@@ -297,7 +312,8 @@ it.each([
   await expect(
     uploadVideoParts(
       { video, uploadToken: "", uploadInstructions: instructions },
-      { url: source, size: 5 }
+      { url: source, size: 5 },
+      vi.fn()
     )
   ).rejects.toThrow();
   expect(read).not.toHaveBeenCalled();

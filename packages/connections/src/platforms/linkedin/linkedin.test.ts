@@ -610,7 +610,12 @@ describe("LinkedIn current API contract", () => {
     ).toBe("Bearer fresh-access");
   });
 
-  it("waits for a document to become available before creating the post", async () => {
+  it.each([
+    "active",
+    "revoked",
+    "revoked image",
+  ])("checks access before streaming images and documents (%s)", async (access) => {
+    const image = access === "revoked image";
     const Store = Layer.succeed(ConnectionStore, {
       getSocialProviderWithDecryptedTokens: () =>
         Effect.succeed({
@@ -640,7 +645,9 @@ describe("LinkedIn current API contract", () => {
         data: {
           value: {
             uploadUrl: "https://www.linkedin.com/dms-uploads/document",
-            document: "urn:li:document:doc_1",
+            ...(image
+              ? { image: "urn:li:image:cover" }
+              : { document: "urn:li:document:doc_1" }),
           },
         },
       })
@@ -650,9 +657,11 @@ describe("LinkedIn current API contract", () => {
         data: {},
       });
 
-    await Effect.runPromise(
+    const publishing = Effect.runPromise(
       linkedinPublisher
         .publish({
+          isPublishActive: async () =>
+            access === "active" || post.mock.calls.length === 0,
           socialProviderId: "connection_linkedin",
           content: {
             postId: "post_document",
@@ -666,8 +675,10 @@ describe("LinkedIn current API contract", () => {
                 tags: [],
                 media: [
                   {
-                    mediaType: "DOCUMENT",
-                    url: "https://media.example.test/deck.pptx",
+                    mediaType: image ? "IMAGE" : "DOCUMENT",
+                    url: image
+                      ? "https://media.example.test/cover.jpg"
+                      : "https://media.example.test/deck.pptx",
                     altText: "Quarterly deck",
                   },
                 ],
@@ -678,6 +689,18 @@ describe("LinkedIn current API contract", () => {
         .pipe(Effect.provide(Store))
     );
 
+    if (access !== "active") {
+      await expect(publishing).rejects.toMatchObject({
+        code: "PROFILE_NOT_FOUND",
+      });
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(get).not.toHaveBeenCalled();
+      expect(
+        vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "PUT")
+      ).toBe(false);
+      return;
+    }
+    await publishing;
     expect(get.mock.calls[0]?.[0]).toBe(
       "https://api.linkedin.com/rest/documents/urn%3Ali%3Adocument%3Adoc_1"
     );

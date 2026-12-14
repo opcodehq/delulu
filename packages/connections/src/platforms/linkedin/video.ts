@@ -56,6 +56,7 @@ async function put(
 export async function uploadVideoParts(
   raw: unknown,
   source: MediaSource,
+  beforeWrite: () => Promise<void>,
   coverUrl?: string
 ) {
   const parsed = registration.safeParse(raw);
@@ -110,6 +111,7 @@ export async function uploadVideoParts(
       part.firstByte,
       Math.min(part.lastByte, source.size - 1)
     );
+    await beforeWrite();
     const id = await put(part.uploadUrl, bytes);
     if (!id?.trim()) {
       throw mediaProcessingError(PROVIDER, "Missing uploaded part ID");
@@ -123,6 +125,7 @@ export async function uploadVideoParts(
       cover.size - 1,
       MAX_COVER_BYTES
     );
+    await beforeWrite();
     await put(thumbnailUploadUrl, bytes, true);
   }
   return { video, uploadToken, uploadedPartIds };

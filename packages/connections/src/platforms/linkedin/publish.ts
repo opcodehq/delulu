@@ -14,6 +14,7 @@ import {
   fromUnknownCreate,
   fromUnknownHttp,
   invalidMedia,
+  isConnectionError,
   mediaProcessingError,
   mediaProcessingTimeout,
   profileNotFound,
@@ -21,6 +22,7 @@ import {
 } from "../../errors";
 import { linkedInPostId, recordPublication } from "../../post-receipt";
 import {
+  checkPublishAccess,
   requirePublishAccess,
   savePublishProgress,
 } from "../../publish-progress";
@@ -86,14 +88,51 @@ const binaryHeaders = (accessToken: string) => ({
   "Content-Type": "application/octet-stream",
 });
 
+interface UploadTarget {
+  accessToken: string;
+  owner: string;
+  beforeWrite: () => Promise<void>;
+}
+
+function writeUpload(
+  target: UploadTarget,
+  path:
+    | "images?action=initializeUpload"
+    | "documents?action=initializeUpload"
+    | "videos?action=initializeUpload"
+    | "videos?action=finalizeUpload",
+  body: object
+) {
+  return Effect.tryPromise({
+    try: async () => {
+      await target.beforeWrite();
+      return axios.post(
+        "https://api.linkedin.com/rest/" + path,
+        body,
+        restOptions(target.accessToken)
+      );
+    },
+    catch: (error) => fromUnknownHttp(PROVIDER, error),
+  });
+}
+
 const streamMedia = async (
   sourceUrl: string,
   uploadUrl: string,
-  accessToken: string
+  { accessToken, beforeWrite }: UploadTarget
 ) => {
-  const source = await fetch(sourceUrl);
+  const source = await fetch(sourceUrl, {
+    signal: AbortSignal.timeout(60_000),
+  });
   if (!(source.ok && source.body)) {
+    await source.body?.cancel();
     throw new Error("Media download failed");
+  }
+  try {
+    await beforeWrite();
+  } catch (error) {
+    await source.body.cancel();
+    throw error;
   }
   const response = await fetch(uploadUrl, {
     method: "PUT",
@@ -109,10 +148,10 @@ const streamMedia = async (
     body: source.body,
     duplex: "half",
   } as RequestInit);
+  await response.body?.cancel();
   if (!response.ok) {
     throw new Error(`Media upload returned ${response.status}`);
   }
-  await response.body?.cancel();
 };
 
 const ownerUrn = (profileId: string, isOrg: boolean) =>
@@ -158,25 +197,19 @@ const getProfile = (
 
 const uploadImageToLinkedIn = (
   imageUrl: string,
-  profileId: string,
-  accessToken: string,
-  isOrg = false
+  target: UploadTarget
 ): Effect.Effect<string, ConnectionError> =>
   Effect.gen(function* () {
     // Step 2: Register upload with LinkedIn.
-    const registerRes = yield* Effect.tryPromise({
-      try: () =>
-        axios.post(
-          "https://api.linkedin.com/rest/images?action=initializeUpload",
-          {
-            initializeUploadRequest: {
-              owner: ownerUrn(profileId, isOrg),
-            },
-          },
-          restOptions(accessToken)
-        ),
-      catch: (e) => fromUnknownHttp(PROVIDER, e),
-    });
+    const registerRes = yield* writeUpload(
+      target,
+      "images?action=initializeUpload",
+      {
+        initializeUploadRequest: {
+          owner: target.owner,
+        },
+      }
+    );
     const registration = imageRegistration.safeParse(registerRes.data?.value);
     if (!registration.success) {
       return yield* mediaProcessingError(
@@ -188,8 +221,11 @@ const uploadImageToLinkedIn = (
 
     // Step 3: Upload the image binary to LinkedIn.
     yield* Effect.tryPromise({
-      try: () => streamMedia(imageUrl, uploadUrl, accessToken),
-      catch: () => mediaProcessingError(PROVIDER, "Image upload failed"),
+      try: () => streamMedia(imageUrl, uploadUrl, target),
+      catch: (error) =>
+        isConnectionError(error)
+          ? error
+          : mediaProcessingError(PROVIDER, "Image upload failed"),
     });
 
     return assetUrn;
@@ -199,9 +235,7 @@ const uploadImageToLinkedIn = (
 
 const uploadDocumentToLinkedIn = (
   documentUrl: string,
-  profileId: string,
-  accessToken: string,
-  isOrg = false
+  target: UploadTarget
 ): Effect.Effect<string, ConnectionError> =>
   Effect.gen(function* () {
     const document = yield* Effect.tryPromise({
@@ -214,19 +248,15 @@ const uploadDocumentToLinkedIn = (
       );
     }
 
-    const registerRes = yield* Effect.tryPromise({
-      try: () =>
-        axios.post(
-          "https://api.linkedin.com/rest/documents?action=initializeUpload",
-          {
-            initializeUploadRequest: {
-              owner: ownerUrn(profileId, isOrg),
-            },
-          },
-          restOptions(accessToken)
-        ),
-      catch: (e) => fromUnknownHttp(PROVIDER, e),
-    });
+    const registerRes = yield* writeUpload(
+      target,
+      "documents?action=initializeUpload",
+      {
+        initializeUploadRequest: {
+          owner: target.owner,
+        },
+      }
+    );
     const registration = documentRegistration.safeParse(
       registerRes.data?.value
     );
@@ -239,8 +269,11 @@ const uploadDocumentToLinkedIn = (
     const { uploadUrl, document: documentUrn } = registration.data;
 
     yield* Effect.tryPromise({
-      try: () => streamMedia(documentUrl, uploadUrl, accessToken),
-      catch: () => mediaProcessingError(PROVIDER, "Document upload failed"),
+      try: () => streamMedia(documentUrl, uploadUrl, target),
+      catch: (error) =>
+        isConnectionError(error)
+          ? error
+          : mediaProcessingError(PROVIDER, "Document upload failed"),
     });
 
     return documentUrn;
@@ -318,9 +351,7 @@ const validateVideoForLinkedIn = (
 const uploadVideoToLinkedIn = (
   videoUrl: string,
   thumbnailUrl: string | undefined,
-  profileId: string,
-  accessToken: string,
-  isOrg = false
+  target: UploadTarget
 ): Effect.Effect<string, ConnectionError> =>
   Effect.gen(function* () {
     const source = yield* Effect.tryPromise({
@@ -328,40 +359,34 @@ const uploadVideoToLinkedIn = (
       catch: (e) => fromUnknownHttp(PROVIDER, e),
     });
     yield* validateVideoForLinkedIn(source.size);
-    const owner = ownerUrn(profileId, isOrg);
 
     // Step 2: Register upload with LinkedIn.
-    const registerRes = yield* Effect.tryPromise({
-      try: () =>
-        axios.post(
-          "https://api.linkedin.com/rest/videos?action=initializeUpload",
-          {
-            initializeUploadRequest: {
-              owner,
-              fileSizeBytes: source.size,
-              uploadCaptions: false,
-              uploadThumbnail: !!thumbnailUrl,
-            },
-          },
-          restOptions(accessToken)
-        ),
-      catch: (error) => fromUnknownHttp(PROVIDER, error),
-    });
+    const registerRes = yield* writeUpload(
+      target,
+      "videos?action=initializeUpload",
+      {
+        initializeUploadRequest: {
+          owner: target.owner,
+          fileSizeBytes: source.size,
+          uploadCaptions: false,
+          uploadThumbnail: !!thumbnailUrl,
+        },
+      }
+    );
 
     const finalizeUploadRequest = yield* Effect.tryPromise({
       try: () =>
-        uploadVideoParts(registerRes.data?.value, source, thumbnailUrl),
+        uploadVideoParts(
+          registerRes.data?.value,
+          source,
+          target.beforeWrite,
+          thumbnailUrl
+        ),
       catch: (error) => fromUnknownHttp(PROVIDER, error),
     });
     // Step 4: Finalize the upload.
-    yield* Effect.tryPromise({
-      try: () =>
-        axios.post(
-          "https://api.linkedin.com/rest/videos?action=finalizeUpload",
-          { finalizeUploadRequest },
-          restOptions(accessToken)
-        ),
-      catch: (error: unknown) => fromUnknownHttp(PROVIDER, error),
+    yield* writeUpload(target, "videos?action=finalizeUpload", {
+      finalizeUploadRequest,
     });
 
     return finalizeUploadRequest.video;
@@ -667,6 +692,11 @@ const publishContent = (
       );
     }
     const isOrg = isLinkedInPage(profile.profileId, profile.targetType);
+    const upload = {
+      owner: ownerUrn(profile.profileId, isOrg),
+      accessToken: profile.accessToken,
+      beforeWrite: () => checkPublishAccess(ctx, PROVIDER, profile.profileId),
+    };
     const audienceIssue = linkedInAudienceIssue(visibility, isOrg);
     if (audienceIssue) {
       return yield* publishRejected(PROVIDER, audienceIssue);
@@ -737,9 +767,7 @@ const publishContent = (
         (yield* uploadVideoToLinkedIn(
           video.url as string,
           video.thumbnailBucketKey ? video.thumbnailBucketUrl : undefined,
-          profile.profileId,
-          profile.accessToken,
-          isOrg
+          upload
         ));
       const persist = ctx.persistProviderState;
       const state =
@@ -783,9 +811,7 @@ const publishContent = (
       const doc = documentMedia[0];
       const assetUrn = yield* uploadDocumentToLinkedIn(
         doc.url as string,
-        profile.profileId,
-        profile.accessToken,
-        isOrg
+        upload
       );
       yield* waitForDocumentProcessing(assetUrn, profile.accessToken);
       mediaAssets = [
@@ -800,12 +826,7 @@ const publishContent = (
       // Support multiple images.
       const assetUrns = yield* Effect.all(
         imageMedia.map((img) =>
-          uploadImageToLinkedIn(
-            img.url as string,
-            profile.profileId,
-            profile.accessToken,
-            isOrg
-          )
+          uploadImageToLinkedIn(img.url as string, upload)
         )
       );
       mediaAssets = assetUrns.map((assetUrn, index) => ({
