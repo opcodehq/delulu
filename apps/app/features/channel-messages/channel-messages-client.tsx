@@ -307,6 +307,22 @@ function WorkspaceChannelMessages({ workspaceId }: { workspaceId: string }) {
                 <p className="text-muted-foreground text-sm">
                   {new Date(delivery.scheduledAt).toLocaleString()}
                 </p>
+                {delivery.status === "succeeded" &&
+                  delivery.remoteMessageIds.length > 0 && (
+                    <div className="text-sm">
+                      <p className="text-muted-foreground">Provider IDs</p>
+                      <ol
+                        aria-label="Provider IDs"
+                        className="list-inside list-disc"
+                      >
+                        {delivery.remoteMessageIds.map((id) => (
+                          <li key={id}>
+                            <code className="select-all break-all">{id}</code>
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  )}
                 {delivery.remoteUrl && (
                   <a
                     className="inline-flex min-h-11 items-center underline"
