@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  contentForAccount,
   customContentFor,
   foldThread,
 } from "@/features/publishing/custom-content";
@@ -15,6 +16,14 @@ const thread = [
   { order: 1, name: "Post", text: "", media: [], tags: [] },
   { order: 2, name: "Post", text: "Third", media: [media], tags: [] },
 ];
+
+it("uses only the selected account's draft, even for two accounts on one platform", () => {
+  const custom = customContentFor(provider, thread);
+  custom.content[0].title = "Private edit";
+  const post = { content: thread, alternativeContent: [custom] };
+  expect(contentForAccount(post, provider.socialId)).toBe(custom.content);
+  expect(contentForAccount(post, "x_b")).toBe(thread);
+});
 
 describe("customContentFor", () => {
   it("copies every segment without sharing media or tags", () => {

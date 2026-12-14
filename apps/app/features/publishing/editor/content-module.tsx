@@ -1,5 +1,6 @@
 "use client";
 
+import { PINTEREST_TITLE_LIMIT } from "@delulu/core/publishing/pin-content";
 import { type SocialType, SocialTypes } from "@delulu/core/publishing/post";
 import { Button } from "@delulu/design-system/components/ui/button";
 import { Input } from "@delulu/design-system/components/ui/input";
@@ -387,6 +388,28 @@ export function ContentModule({
   const hasLinkedIn = isGlobal
     ? platformsInDefault.includes(SocialTypes.LINKEDIN)
     : socialType === SocialTypes.LINKEDIN;
+  const hasPinterest = isGlobal
+    ? platformsInDefault.includes(SocialTypes.PINTEREST)
+    : socialType === SocialTypes.PINTEREST;
+  const pinTitle =
+    hasPinterest && content[0] ? (
+      <div className="space-y-2">
+        <Label htmlFor={`pin-title-${socialId}`}>
+          {platformsInDefault.includes(SocialTypes.YOUTUBE)
+            ? "Pinterest and YouTube title"
+            : "Pin title"}
+        </Label>
+        <Input
+          className="[--control-height:2.75rem]"
+          id={`pin-title-${socialId}`}
+          maxLength={PINTEREST_TITLE_LIMIT}
+          onChange={(event) =>
+            updateSegment(content[0].order, { title: event.target.value })
+          }
+          value={content[0].title ?? ""}
+        />
+      </div>
+    ) : null;
   const hasTwitter = twitter.providerIds.length > 0;
   const canAddPoll = !(showQuote || content[0]?.media.length);
   const quoteButton =
@@ -521,6 +544,7 @@ export function ContentModule({
           showYouTubeTitle ? (title) => updateSegment(0, { title }) : undefined
         }
         orderId={0}
+        pinTitle={pinTitle}
         platformsInDefault={platformsInDefault}
         showYouTubeTitle={showYouTubeTitle}
         socialId={socialId}
@@ -583,6 +607,9 @@ export function ContentModule({
             key={item.order}
           >
             <div className="px-1 pt-2 sm:px-2">
+              {index === 0 && pinTitle && (
+                <div className="mb-4">{pinTitle}</div>
+              )}
               {hasLinkedIn &&
                 index === 0 &&
                 item.media[0]?.mediaType === "DOCUMENT" && (

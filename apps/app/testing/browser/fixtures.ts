@@ -197,7 +197,14 @@ const revisionPost = (
                     { id: "media_deck12345678", altText: "Report cover" },
                   ],
                 }
-              : { media: [] }),
+              : platform === "PINTEREST"
+                ? {
+                    title: "Blue vase",
+                    media: window.fixtureConfig?.pinterestVideo
+                      ? [{ id: "media_pin123456789" }]
+                      : [],
+                  }
+                : { media: [] }),
           },
         ],
       },
@@ -420,6 +427,7 @@ export interface FixtureConfig
     ArticleFixtureConfig,
     MediaUploadFixtureConfig,
     CancellationFixtureConfig {
+  pinterestVideo?: boolean;
   threadsPost?: boolean;
   blueskyPost?: boolean;
   facebookPage?: boolean;
@@ -651,16 +659,31 @@ export function installFixtures() {
         unhandled.push(`${method} ${url.pathname}`);
       }
     } else if (
-      config.linkedinPost &&
       method === "GET" &&
-      url.pathname === "/v1/workspaces/workspace_a/media/media_deck12345678"
+      ((config.linkedinPost &&
+        url.pathname ===
+          "/v1/workspaces/workspace_a/media/media_deck12345678") ||
+        (config.pinterestVideo &&
+          url.pathname ===
+            "/v1/workspaces/workspace_a/media/media_pin123456789"))
     ) {
+      const video = url.pathname.endsWith("/media_pin123456789");
       body = {
-        id: "media_deck12345678",
-        bucketKey: "sealed/report.pdf",
-        url: "/report.pdf",
-        mediaType: "document",
-        mimeType: "application/pdf",
+        ...(video
+          ? {
+              id: "media_pin123456789",
+              bucketKey: "sealed/market.mp4",
+              url: "/market.mp4",
+              mediaType: "video",
+              mimeType: "video/mp4",
+            }
+          : {
+              id: "media_deck12345678",
+              bucketKey: "sealed/report.pdf",
+              url: "/report.pdf",
+              mediaType: "document",
+              mimeType: "application/pdf",
+            }),
         sizeBytes: "2048",
         width: null,
         height: null,

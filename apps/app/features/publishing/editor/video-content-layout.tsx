@@ -32,6 +32,7 @@ interface VideoContentLayoutProps {
   socialType: SocialType;
   videoMedia?: VideoMedia; // Optional for TikTok/YouTube when no video uploaded yet
   text: string;
+  pinTitle?: React.ReactNode;
   title?: string;
   onTextChange: (text: string) => void;
   onTitleChange?: (title: string) => void;
@@ -105,6 +106,7 @@ export function VideoContentLayout({
   socialType,
   videoMedia,
   text,
+  pinTitle,
   title = "",
   onTextChange,
   onTitleChange,
@@ -288,7 +290,8 @@ export function VideoContentLayout({
         </div>
 
         <div className="min-w-0 space-y-5">
-          {showTitle && (
+          {pinTitle}
+          {!pinTitle && showTitle && (
             <div className="space-y-2">
               <div className="flex items-center gap-2">
                 <Label className="text-sm" htmlFor={`video-title-${socialId}`}>

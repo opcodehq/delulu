@@ -9,6 +9,7 @@ import {
 } from "@delulu/core/publishing/facebook";
 import { instagramContentIssue } from "@delulu/core/publishing/instagram";
 import { linkedInContentIssue } from "@delulu/core/publishing/linkedin";
+import { pinterestContentIssue } from "@delulu/core/publishing/pin-content";
 import type {
   FullPostType,
   ProviderSetting,
@@ -20,6 +21,7 @@ import {
   threadsSequenceIssue,
   threadsTopicIssue,
 } from "@delulu/core/publishing/threads";
+import { contentForAccount } from "@/features/publishing/custom-content";
 import {
   PLATFORM_CHARACTER_LIMITS,
   PLATFORM_MEDIA_RULES,
@@ -70,10 +72,7 @@ export function getPublishIssues(
 
   const issues: PublishIssue[] = [];
   for (const provider of selected) {
-    const segments =
-      post.alternativeContent.find(
-        (item) => item.socialProvider.socialId === provider.socialId
-      )?.content ?? post.content;
+    const segments = contentForAccount(post, provider.socialId);
     const { socialType, socialId, name } = provider;
     const push = (kind: string, message: string) =>
       issues.push({
@@ -88,6 +87,16 @@ export function getPublishIssues(
     }
 
     const target = settings[socialId];
+    if (socialType === "PINTEREST") {
+      if (target?.type !== "PINTEREST" || !target.settings.boardId) {
+        push("board", "Choose a Pinterest board in channel options");
+      }
+      const issue = pinterestContentIssue(segments, (item) => item.mediaType);
+      if (issue) {
+        push("pin", issue);
+      }
+      continue;
+    }
     if (socialType === "TIKTOK" && target?.type !== "TIKTOK") {
       push("privacy", "Choose TikTok privacy in channel options");
     }

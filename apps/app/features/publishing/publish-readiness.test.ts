@@ -58,6 +58,34 @@ describe("getPublishIssues", () => {
     expect(getPublishIssues(x, post([segment("Shipped")]))).toEqual([]);
   });
 
+  it("checks Pin titles, media and board against the selected version", () => {
+    const pin = provider("pin", SocialTypes.PINTEREST);
+    const image = { mediaType: "IMAGE", bucketKey: "vase.jpg" } as const;
+    const shared = segment("Vase", [image]);
+    const check = (item: typeof shared, boardId = "222") =>
+      getPublishIssues(
+        [pin],
+        post([shared], [{ socialProvider: pin, content: [item] }]),
+        {
+          pin: {
+            socialProviderId: "pin",
+            type: "PINTEREST",
+            settings: { boardId },
+          },
+        }
+      );
+    expect(check({ ...shared, title: "a".repeat(101) })).toMatchObject([
+      { message: expect.stringContaining("100") },
+    ]);
+    expect(check(segment("Vase", [image, image]))).toMatchObject([
+      { message: expect.stringContaining("exactly one") },
+    ]);
+    expect(check(shared, "")).toMatchObject([
+      { message: expect.stringContaining("board") },
+    ]);
+    expect(check({ ...shared, title: "a".repeat(100) })).toEqual([]);
+  });
+
   it("checks customized content instead of the shared draft", () => {
     const issues = getPublishIssues(
       [provider("x", SocialTypes.TWITTER, "swaraj")],

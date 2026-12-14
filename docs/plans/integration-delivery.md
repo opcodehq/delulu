@@ -300,6 +300,10 @@ A scheduled review accepted a Pin without media. The post service now checks the
 
 Local tests passed 281 service, 160 worker and 121 API integrations against disposable PostgreSQL, four type checks, the Workers boundary and 23 offline verification cases. The production case remained disabled. See `.context/pin-validation-*`. Live collaborator permissions and final presentation still need separately authorized checks.
 
+The composer now edits Pin titles on standard and video layouts. A shared Pinterest and YouTube video uses one title. The generic preview and the readiness checks use the selected account's version. Saving the draft keeps the scheduled revision intact. Missing boards, invalid media and overlong imported titles appear before submission.
+
+Local checks in `.context/pin-validation-preview-*` passed 279 app tests, 16 desktop and mobile browser cases, app typechecking and the worker import check. Screenshots in `.context/pin-preview-*.png` show the edited title. These checks use fixtures.
+
 ### Pinterest board and section discovery
 
 The [Pinterest publishing guide](../features/pinterest-publishing.md) covers the editor, CLI, HTTP, SDKs and MCP. Destination pages require an active Pinterest account and workspace account-read access. Board changes reset the section. Approval shows the selected revision’s destination. Delivery rejects mismatched and ad-only board lookups before upload. A conflicting creation receipt requires reconciliation. Verify live boards, sections and permissions separately.
