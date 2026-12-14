@@ -164,6 +164,7 @@ const LiveCase = z.object({
   pageId: profileId,
   threadsProfileId: profileId,
   twitterProfileId: profileId,
+  tiktokOpenId: z.string().regex(/^\S+$/).optional(),
   pinterestUsername: z.string().regex(/^\S+$/).optional(),
   content: SocialPublishInputSchema,
 });
@@ -270,10 +271,21 @@ function verificationProfile(entry: LiveCase) {
   if (entry.platform === "TWITTER") {
     return entry.twitterProfileId;
   }
+  if (entry.platform === "TIKTOK") {
+    return entry.tiktokOpenId;
+  }
 }
 
 // Profile selection can change after manifest validation and before the worker
 // loads the account. Keep the worker's lease and authorization guard as well.
+function profileAccess(
+  selectedProfileId: string,
+  active: Parameters<typeof runPublish>[1]["isPublishActive"]
+) {
+  return async (profileId: string) =>
+    profileId === selectedProfileId && !!active && (await active(profileId));
+}
+
 function profileProgress(
   selectedProfileId: string,
   persist: NonNullable<Parameters<typeof runPublish>[1]["persistProviderState"]>
@@ -673,6 +685,43 @@ function verificationReceipt(receipt: unknown) {
     .parse(state.executionOutcome);
   return { state, execution };
 }
+function assertTikTokReceipt(
+  entry: LiveCase,
+  target: {
+    receipt: unknown;
+    postId: string;
+    platformPostId: string | null;
+    platformPostUrl: string | null;
+  }
+) {
+  assertPrivateTikTok(entry, entry.content.providerSettings);
+  const { state, execution } = verificationReceipt(target.receipt);
+  const saved = confirmedPublication(
+    "TIKTOK",
+    { platform: "TIKTOK", values: entry.content.providerSettings?.settings },
+    state,
+    1,
+    {
+      postId: target.postId,
+      connectionId: entry.connectionId,
+      profileId: entry.tiktokOpenId,
+      username: null,
+    },
+    execution?.result
+  );
+  if (
+    !state.tiktokTarget ||
+    state.tiktokPublicPostId !== undefined ||
+    state.tiktokStatus !== "PUBLISH_COMPLETE" ||
+    !saved ||
+    saved.platformPostId !== target.platformPostId ||
+    target.platformPostUrl ||
+    execution?.result.platformPostUrl
+  ) {
+    throw new Error("Missing or mismatched private TikTok receipt");
+  }
+}
+
 function assertPinReceipt(
   entry: LiveCase,
   target: {
@@ -854,6 +903,23 @@ function assertSequenceReceipt(
         ? "Missing or mismatched Threads segment receipts"
         : "Missing or mismatched X publication receipt"
     );
+  }
+}
+
+function assertPrivateTikTok(
+  entry: LiveCase,
+  provider: SocialPublishInputType["providerSettings"]
+) {
+  if (
+    !entry.tiktokOpenId ||
+    provider?.type !== "TIKTOK" ||
+    entry.content.socialProviderId !== entry.connectionId ||
+    provider.socialProviderId !== entry.connectionId
+  ) {
+    throw new Error("Select a TikTok creator and matching connection");
+  }
+  if (provider.settings.privacy !== "SELF_ONLY") {
+    throw new Error("TikTok verification requires SELF_ONLY");
   }
 }
 
@@ -1066,11 +1132,18 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
       }
     }
   }
-  if (
-    entry.platform === "TIKTOK" &&
-    entry.content.providerSettings?.type !== "TIKTOK"
-  ) {
-    throw new Error(`${entry.name} requires TikTok provider settings`);
+  if (entry.platform === "TIKTOK") {
+    assertPrivateTikTok(entry, entry.content.providerSettings);
+    if (
+      forPublication &&
+      (entry.tiktokOpenId === "example-creator" ||
+        entry.connectionId === "connection_tiktok" ||
+        entry.content.content.some((segment) =>
+          segment.media.some((item) => isExampleUrl(item.url))
+        ))
+    ) {
+      throw new Error("Replace example TikTok creator, connection and media");
+    }
   }
   for (const segment of entry.content.content) {
     for (const media of segment.media) {
@@ -2170,6 +2243,122 @@ describe("live publishing case selection", () => {
       expect(check).toThrow();
     }
   });
+  it("checks the selected creator as well as the current worker lease before writing", async () => {
+    const checked: string[] = [];
+    const active = profileAccess("selected", async (id) => {
+      checked.push(id);
+      return checked.length === 1;
+    });
+    expect(await active("other")).toBe(false);
+    expect(await active("selected")).toBe(true);
+    expect(await active("selected")).toBe(false);
+    expect(await profileAccess("selected", undefined)("selected")).toBe(false);
+    expect(checked).toEqual(["selected", "selected"]);
+  });
+
+  it.each([
+    "tiktok-video",
+    "tiktok-photo-carousel",
+  ] as const)("pins %s to a private creator and its completed receipt", async (name) => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === name)!;
+    const provider = entry.content.providerSettings;
+    if (provider?.type !== "TIKTOK") {
+      throw new Error("Missing TikTok fixture");
+    }
+    const original = provider.settings.privacy;
+    provider.settings.privacy = "PUBLIC_TO_EVERYONE";
+    expect(() => assertCaseShape(entry)).toThrow("SELF_ONLY");
+    provider.settings.privacy = original;
+    expect(() => assertCaseShape(entry, true)).toThrow("Replace example");
+    entry.connectionId = "connection_selected";
+    entry.tiktokOpenId = "selected_creator";
+    expect(() => assertCaseShape(entry)).toThrow("connection");
+    provider.socialProviderId = entry.connectionId;
+    entry.content.socialProviderId = entry.connectionId;
+    for (const media of entry.content.content[0]!.media) {
+      media.url = "https://owned.test/" + media.mediaType.toLowerCase();
+    }
+    expect(() => assertCaseShape(entry, true)).not.toThrow();
+    expect(verificationProfile(entry)).toBe("selected_creator");
+    expect(() =>
+      assertCaseShape({ ...entry, tiktokOpenId: undefined })
+    ).toThrow("creator");
+    const bound = {
+      postId: "post",
+      connectionId: entry.connectionId,
+      profileId: entry.tiktokOpenId,
+      privacy: "SELF_ONLY",
+    };
+    const receipt = {
+      tiktokTarget: bound,
+      tiktokPublishId: "operation",
+      tiktokStatus: "PUBLISH_COMPLETE",
+    };
+    const target = {
+      postId: "post",
+      platformPostId: "operation",
+      platformPostUrl: "",
+      receipt,
+    };
+    expect(() => assertTikTokReceipt(entry, target)).not.toThrow();
+    const result = {
+      postId: target.postId,
+      platformId: entry.connectionId,
+      platformPostId: target.platformPostId,
+      platformPostUrl: "",
+      postedAt: "2026-01-01T00:00:00Z",
+    };
+    expect(() =>
+      assertTikTokReceipt(entry, {
+        ...target,
+        receipt: {
+          ...receipt,
+          executionOutcome: { status: "PUBLISHED", result },
+        },
+      })
+    ).not.toThrow();
+    expect(() =>
+      assertPrivateTikTok(entry, {
+        ...provider,
+        settings: { ...provider.settings, privacy: "PUBLIC_TO_EVERYONE" },
+      })
+    ).toThrow("SELF_ONLY");
+    for (const change of [
+      {
+        executionOutcome: {
+          status: "PUBLISHED",
+          result: { ...result, platformId: "other" },
+        },
+      },
+      {
+        executionOutcome: {
+          status: "PUBLISHED",
+          result: { ...result, platformPostId: "other" },
+        },
+      },
+      { tiktokPublicPostId: "42" },
+      { tiktokTarget: undefined },
+      { tiktokTarget: { ...bound, postId: "other" } },
+      { tiktokTarget: { ...bound, connectionId: "other" } },
+      { tiktokTarget: { ...bound, profileId: "other" } },
+      { tiktokTarget: { ...bound, privacy: "PUBLIC_TO_EVERYONE" } },
+      { tiktokStatus: "SEND_TO_USER_INBOX" },
+      { tiktokStatus: "INITIATED" },
+      { tiktokStatus: "FAILED" },
+      { tiktokPublishId: "other" },
+    ]) {
+      expect(() =>
+        assertTikTokReceipt(entry, {
+          ...target,
+          receipt: { ...receipt, ...change },
+        })
+      ).toThrow("TikTok receipt");
+    }
+  });
+
   it("requires a private YouTube video with a title and optional secure thumbnail", async () => {
     Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
     expect(selectedCaseNames()).not.toContain("youtube-private");
@@ -2465,7 +2654,9 @@ liveDescribe("explicit production-account publishing matrix", () => {
             );
           }
 
-          if (entry.platform === "YOUTUBE") {
+          if (entry.platform === "YOUTUBE" || entry.platform === "TIKTOK") {
+            const expectedPrivacy =
+              entry.platform === "TIKTOK" ? "SELF_ONLY" : "PRIVATE";
             const prior = yield* sql<{
               connection: string;
               privacy: string;
@@ -2477,10 +2668,10 @@ liveDescribe("explicit production-account publishing matrix", () => {
               if (
                 prior.length !== 1 ||
                 prior[0]?.connection !== entry.connectionId ||
-                prior[0].privacy !== "PRIVATE"
+                prior[0].privacy !== expectedPrivacy
               ) {
                 throw new Error(
-                  "Run does not identify the selected private YouTube target"
+                  "Run does not identify the selected private video or photo target"
                 );
               }
               continue;
@@ -2674,6 +2865,9 @@ liveDescribe("explicit production-account publishing matrix", () => {
                   ) {
                     throw new Error("Verification target changed");
                   }
+                  if (entry.platform === "TIKTOK") {
+                    assertPrivateTikTok(entry, ctx.content.providerSettings);
+                  }
                   const selectedProfile = verificationProfile(entry);
                   if (!selectedProfile) {
                     return runPublish(platform, ctx, store);
@@ -2685,6 +2879,10 @@ liveDescribe("explicit production-account publishing matrix", () => {
                     platform,
                     {
                       ...ctx,
+                      isPublishActive: profileAccess(
+                        selectedProfile,
+                        ctx.isPublishActive
+                      ),
                       persistProviderState: profileProgress(
                         selectedProfile,
                         ctx.persistProviderState
@@ -2734,6 +2932,9 @@ liveDescribe("explicit production-account publishing matrix", () => {
           }
           if (entry.platform === "THREADS" || entry.platform === "TWITTER") {
             assertSequenceReceipt(entry, target);
+          }
+          if (entry.platform === "TIKTOK") {
+            assertTikTokReceipt(entry, target);
           }
           if (entry.platform === "FACEBOOK") {
             expect(target.receipt).toMatchObject({

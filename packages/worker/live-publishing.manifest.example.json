@@ -1677,10 +1677,11 @@
     {
       "name": "tiktok-video",
       "platform": "TIKTOK",
+      "tiktokOpenId": "example-creator",
       "connectionId": "connection_tiktok",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_tiktok",
         "content": [
           {
             "order": 0,
@@ -1697,7 +1698,7 @@
           }
         ],
         "providerSettings": {
-          "socialProviderId": "replaced-by-live-run",
+          "socialProviderId": "connection_tiktok",
           "type": "TIKTOK",
           "settings": {
             "privacy": "SELF_ONLY",
@@ -1712,10 +1713,11 @@
     {
       "name": "tiktok-photo-carousel",
       "platform": "TIKTOK",
+      "tiktokOpenId": "example-creator",
       "connectionId": "connection_tiktok",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_tiktok",
         "content": [
           {
             "order": 0,
@@ -1735,7 +1737,7 @@
           }
         ],
         "providerSettings": {
-          "socialProviderId": "replaced-by-live-run",
+          "socialProviderId": "connection_tiktok",
           "type": "TIKTOK",
           "settings": {
             "privacy": "SELF_ONLY",
