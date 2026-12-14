@@ -575,7 +575,7 @@ function ArticleEditor({
   const { client } = useApiClient();
   const prefix = useId();
   const registry = useResourceRegistry();
-  const { canPublish } = usePermissions();
+  const { canPublish, canManageSocials } = usePermissions();
   const [content, setContent] = useState<typeof ArticleContent.Type>(
     article?.content ?? {
       title: "",
@@ -764,13 +764,22 @@ function ArticleEditor({
               </label>
               <PublicationOptionsFields
                 images={images}
-                key={destination}
+                key={JSON.stringify([
+                  workspaceId,
+                  destination,
+                  canManageSocials,
+                ])}
                 onChange={(next) => {
                   setOptions(next);
                   publicationKey.current = crypto.randomUUID();
                 }}
                 provider={destinationProvider}
                 value={options}
+                wixSite={
+                  canManageSocials
+                    ? { workspaceId, id: destination }
+                    : undefined
+                }
               />
               <label className="block space-y-1" htmlFor={`${prefix}-schedule`}>
                 <span className="text-sm">Schedule (optional)</span>

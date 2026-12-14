@@ -66,17 +66,23 @@ export function registerArticleTools(server: McpServer, client: ClientSource) {
     "list_cms_destination_choices",
     {
       description:
-        "List Shopify blogs, Wix members or Webflow collections. Pass a Webflow collectionId to inspect fields. Requires accounts:write.",
+        "List Shopify blogs, Wix members or Webflow collections. Pass a Webflow collectionId to inspect fields. For Wix set wixTerms to categories or tags and pass the returned nextOffset as offset for another page. Requires accounts:write.",
       inputSchema: z.strictObject({
         workspaceId,
         connectionId,
         collectionId: z.string().min(1).optional(),
+        wixTerms: z.enum(["categories", "tags"]).optional(),
+        offset: z.number().int().nonnegative().optional(),
       }),
     },
     async (params, extra) => {
       const api = await setup(extra, params.workspaceId);
       return result(
-        await api.destinationChoices(params.connectionId, params.collectionId)
+        await api.destinationChoices(
+          params.connectionId,
+          params.collectionId,
+          params
+        )
       );
     }
   );

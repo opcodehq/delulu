@@ -38,9 +38,17 @@ export function registerArticleCommands(
       "--collection-id <id>",
       "Include field mappings for this Webflow collection"
     )
+    .option("--wix-terms <kind>", "List Wix categories or tags")
+    .option(
+      "--offset <offset>",
+      "Continue Wix discovery from the returned nextOffset"
+    )
     .action((id: string, opts) =>
       execute("CMS destination choices", (api) =>
-        api.destinationChoices(id, opts.collectionId)
+        api.destinationChoices(id, opts.collectionId, {
+          wixTerms: opts.wixTerms,
+          offset: opts.offset,
+        })
       )
     );
   group

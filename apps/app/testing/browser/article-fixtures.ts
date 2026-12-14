@@ -44,8 +44,9 @@ export function createArticleFixtures(config: ArticleFixtureConfig) {
     path: string,
     method: string,
     body: unknown,
-    cursor: string | null
+    query: URLSearchParams
   ): { status: number; body: unknown } | null => {
+    const cursor = query.get("cursor");
     const match = articlePath.exec(path);
     if (!match) {
       return null;
@@ -135,7 +136,10 @@ export function createArticleFixtures(config: ArticleFixtureConfig) {
           connection.id === connectionId
       );
       if (existing && action === "destination-choices" && method === "GET") {
-        const choices = config.cmsChoices?.[existing.id];
+        const key = query.has("wixTerms")
+          ? `${existing.id}?${query}`
+          : existing.id;
+        const choices = config.cmsChoices?.[key];
         return choices ? { status: 200, body: choices } : null;
       }
       if (existing && action === "destination" && method === "PUT") {

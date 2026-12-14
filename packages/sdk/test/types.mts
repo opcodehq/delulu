@@ -111,6 +111,10 @@ client.request("articles.create", {
 		idempotencyKey: "12345678-1234-4234-8234-123456789abc",
 	},
 });
+client.request("cmsConnections.destinationChoices", {
+	params: { workspaceId: "workspace", id: "wix" },
+	query: { wixTerms: "categories", offset: "50" },
+});
 export const wixOptions: Operations["articles.publish"]["input"]["body"]["options"] =
 	{
 		provider: "wix",

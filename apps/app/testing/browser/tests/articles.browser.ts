@@ -667,6 +667,41 @@ test("checks Wix category and tag IDs before sending the selected revision", asy
   page,
 }) => {
   await page.addInitScript((timestamp) => {
+    window.fixtureConfig ??= {};
+    window.fixtureConfig.cmsChoices = {
+      "cms_wix?wixTerms=categories&offset=0": {
+        provider: "wix",
+        members: [],
+        terms: {
+          kind: "categories",
+          offset: 0,
+          nextOffset: 1,
+          items: [
+            {
+              id: "cf8df942-bebe-49aa-b106-a41b9d5a2ec7",
+              name: "Architecture",
+            },
+          ],
+        },
+      },
+      "cms_wix?wixTerms=categories&offset=1": {
+        provider: "wix",
+        members: [],
+        terms: {
+          kind: "categories",
+          offset: 1,
+          nextOffset: null,
+          items: [
+            { id: "713b0221-bbd2-4b1d-b881-8ef70d2afed0", name: "Exhibitions" },
+          ],
+        },
+      },
+      "cms_wix?wixTerms=tags&offset=0": {
+        provider: "wix",
+        members: [],
+        terms: { kind: "tags", offset: 0, nextOffset: null, items: [] },
+      },
+    };
     window.fixtureConfig?.cmsConnections?.push({
       id: "cms_wix",
       workspaceId: "workspace_a",
@@ -708,9 +743,28 @@ test("checks Wix category and tag IDs before sending the selected revision", asy
   await categories.fill(category + ", " + category.toUpperCase());
   await send.click();
   await expect(categories).toBeFocused();
-  await categories.fill(category);
+  await categories.fill("");
   await categories.press("Tab");
-  await expect(tags).toBeFocused();
+  const browse = page.getByRole("button", {
+    name: "Browse categories",
+    exact: true,
+  });
+  await expect(browse).toBeFocused();
+  await browse.press("Enter");
+  await expect(page.getByLabel("Architecture", { exact: true })).toBeVisible();
+  await page
+    .getByRole("button", { name: "More categories", exact: true })
+    .click();
+  const choice = page.getByLabel("Exhibitions", { exact: true });
+  await choice.check();
+  await expect(categories).toHaveValue(category);
+  await choice.uncheck();
+  await expect(categories).toHaveValue("");
+  await choice.check();
+  await page.getByRole("button", { name: "Browse tags", exact: true }).click();
+  await expect(
+    page.getByText("No tags on this site.", { exact: true })
+  ).toBeVisible();
   await tags.fill("not-a-guid");
   await send.click();
   await expect(tags).toBeFocused();

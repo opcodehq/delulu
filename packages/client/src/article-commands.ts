@@ -2,6 +2,7 @@ import {
   ArticleCreate,
   ArticlePublicationCommand,
   ArticleSave,
+  CmsChoicesQuery,
   CmsDestinationInput,
 } from "@delulu/core/domain/article";
 import type { ApiClient } from "./client.js";
@@ -21,16 +22,41 @@ export function articleCommands(
   });
   return {
     sites: () => run(client.cmsConnections.list({ params: workspace })),
-    destinationChoices: (connectionId: string, collectionId?: string) =>
-      run(
+    destinationChoices: (
+      connectionId: string,
+      collectionId?: string,
+      options?: { wixTerms?: string; offset?: number | string }
+    ) => {
+      const query = decode(
+        CmsChoicesQuery,
+        {
+          ...(collectionId === undefined
+            ? {}
+            : { collectionId: identifier(collectionId) }),
+          ...(options?.wixTerms === undefined
+            ? {}
+            : { wixTerms: options.wixTerms }),
+          ...(options?.offset === undefined
+            ? {}
+            : { offset: String(options.offset) }),
+        },
+        "CMS choices"
+      );
+      if (
+        (query.collectionId && query.wixTerms) ||
+        (query.offset !== undefined && !query.wixTerms)
+      ) {
+        throw new Error(
+          "Use --offset with Wix categories or tags and omit the Webflow collection"
+        );
+      }
+      return run(
         client.cmsConnections.destinationChoices({
           params: { ...workspace, id: identifier(connectionId) },
-          query:
-            collectionId === undefined
-              ? {}
-              : { collectionId: identifier(collectionId) },
+          query,
         })
-      ),
+      );
+    },
     configureDestination: (connectionId: string, input: unknown) =>
       run(
         client.cmsConnections.configureDestination({

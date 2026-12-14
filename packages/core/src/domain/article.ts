@@ -214,6 +214,26 @@ export const CmsDestinationInput = Schema.Union([
 ]);
 export type CmsDestinationInput = typeof CmsDestinationInput.Type;
 const Choice = Schema.Struct({ id: Schema.String, name: Schema.String });
+const WixTermKind = Schema.Literals(["categories", "tags"]);
+export const CmsChoicesQuery = Schema.Struct({
+  collectionId: Schema.optional(Schema.String),
+  wixTerms: Schema.optional(WixTermKind),
+  offset: Schema.optional(
+    Schema.NumberFromString.check(
+      Schema.isInt(),
+      Schema.isGreaterThanOrEqualTo(0),
+      Schema.isLessThanOrEqualTo(2_147_483_647)
+    )
+  ),
+});
+export type CmsChoicesQuery = typeof CmsChoicesQuery.Type;
+export const WixTermPage = Schema.Struct({
+  kind: WixTermKind,
+  items: Schema.Array(Choice),
+  offset: Schema.Int,
+  nextOffset: Schema.NullOr(Schema.Int),
+});
+export type WixTermPage = typeof WixTermPage.Type;
 export const CmsDestinationChoices = Schema.Union([
   Schema.Struct({
     provider: Schema.Literal("shopify"),
@@ -222,6 +242,7 @@ export const CmsDestinationChoices = Schema.Union([
   Schema.Struct({
     provider: Schema.Literal("wix"),
     members: Schema.Array(Choice),
+    terms: Schema.optional(WixTermPage),
   }),
   Schema.Struct({
     provider: Schema.Literal("webflow"),

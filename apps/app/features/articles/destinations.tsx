@@ -7,6 +7,7 @@ import type {
   CmsConnectionView,
   CmsDestinationChoices,
   CmsProvider,
+  WixTermPage,
 } from "@delulu/core/domain/article";
 import { wixTermFields, wixTermIssue } from "@delulu/core/publishing/wix";
 import { Button } from "@delulu/design-system/components/ui/button";
@@ -518,13 +519,148 @@ export const defaultOptions = (
     : { provider: family, status: "draft" };
 };
 
-/** Provider-specific publication settings for the selected destination. */
+interface WixSite {
+  workspaceId: string;
+  id: string;
+}
+
+function WixTermPicker({
+  spec,
+  site,
+  ids,
+  onChange,
+  prefix,
+}: {
+  spec: (typeof wixTermFields)[number];
+  site?: WixSite;
+  ids: readonly string[];
+  onChange: (ids: string[] | undefined) => void;
+  prefix: string;
+}) {
+  const { client } = useApiClient();
+  const { field, label, name, limit } = spec;
+  const input = useRef<HTMLTextAreaElement>(null);
+  const [page, setPage] = useState<WixTermPage>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const invalid = ids.length > 0 && !!wixTermIssue(ids, limit);
+  const change = (raw: string) => {
+    const values = raw.trim()
+      ? raw.split(",").map((id) => id.trim().toLowerCase())
+      : undefined;
+    if (input.current) {
+      input.current.value = raw;
+      input.current.setCustomValidity(
+        values ? (wixTermIssue(values, limit) ?? "") : ""
+      );
+    }
+    onChange(values);
+  };
+  async function browse() {
+    if (!site || busy || page?.nextOffset === null) {
+      return;
+    }
+    const offset = page?.nextOffset ?? 0;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await runEffect(
+        client.cmsConnections.destinationChoices({
+          params: site,
+          query: { wixTerms: name, offset },
+        })
+      );
+      const next = result.provider === "wix" ? result.terms : undefined;
+      if (
+        !next ||
+        next.kind !== name ||
+        next.offset !== offset ||
+        (next.nextOffset !== null && next.nextOffset <= offset)
+      ) {
+        throw new Error("Unexpected Wix response.");
+      }
+      const items = new Map(
+        [...(page?.items ?? []), ...next.items].map((item) => [item.id, item])
+      );
+      setPage({ ...next, items: Array.from(items.values()) });
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="space-y-1">
+      <label className="text-sm" htmlFor={prefix + field}>
+        {label} <span className="text-muted-foreground">(up to {limit})</span>
+      </label>
+      <Textarea
+        aria-describedby={prefix + "-terms"}
+        aria-label={label}
+        className="max-h-48 font-mono"
+        defaultValue={ids.join(", ")}
+        id={prefix + field}
+        onChange={(event) => change(event.currentTarget.value)}
+        ref={input}
+        spellCheck={false}
+      />
+      {site && (
+        <>
+          {page && (
+            <div className="max-h-48 overflow-y-auto text-sm">
+              {page.items.length === 0 && <p>No {name} on this site.</p>}
+              {page.items.map((item) => {
+                const checked = ids.includes(item.id);
+                return (
+                  <label
+                    className="wrap-anywhere flex min-h-11 items-center gap-2"
+                    key={item.id}
+                  >
+                    <input
+                      checked={checked}
+                      disabled={invalid || (!checked && ids.length >= limit)}
+                      onChange={() =>
+                        change(
+                          (checked
+                            ? ids.filter((id) => id !== item.id)
+                            : [...ids, item.id]
+                          ).join(", ")
+                        )
+                      }
+                      type="checkbox"
+                    />
+                    {item.name}
+                  </label>
+                );
+              })}
+            </div>
+          )}
+          {page?.nextOffset !== null && (
+            <Button
+              className="min-h-11"
+              disabled={busy}
+              onClick={browse}
+              type="button"
+              variant="outline"
+            >
+              {busy ? "Loading" : page ? "More" : "Browse"} {name}
+            </Button>
+          )}
+          {error && <p role="alert">{error}</p>}
+        </>
+      )}
+    </div>
+  );
+}
+
 export function PublicationOptionsFields({
+  wixSite,
   provider,
   value,
   onChange,
   images,
 }: {
+  wixSite?: WixSite;
   provider: CmsProvider | undefined;
   value: ArticlePublicationOptions;
   onChange: (value: ArticlePublicationOptions) => void;
@@ -670,35 +806,15 @@ export function PublicationOptionsFields({
           <p className="text-muted-foreground text-sm" id={prefix + "-terms"}>
             Optional. Use IDs from this Wix blog, separated by commas.
           </p>
-          {wixTermFields.map(({ field, label, limit }) => (
-            <label
-              className="block space-y-1"
-              htmlFor={prefix + field}
-              key={field}
-            >
-              <span className="text-sm">
-                {label}{" "}
-                <span className="text-muted-foreground">(up to {limit})</span>
-              </span>
-              <Textarea
-                aria-describedby={prefix + "-terms"}
-                aria-label={label}
-                className="max-h-48 font-mono"
-                defaultValue={tagged[field]?.join(", ")}
-                id={prefix + field}
-                onChange={(event) => {
-                  const raw = event.currentTarget.value.trim();
-                  const ids = raw
-                    ? raw.split(",").map((id) => id.trim().toLowerCase())
-                    : undefined;
-                  event.currentTarget.setCustomValidity(
-                    ids ? (wixTermIssue(ids, limit) ?? "") : ""
-                  );
-                  update({ [field]: ids });
-                }}
-                spellCheck={false}
-              />
-            </label>
+          {wixTermFields.map((spec) => (
+            <WixTermPicker
+              ids={tagged[spec.field] ?? []}
+              key={spec.field}
+              onChange={(ids) => update({ [spec.field]: ids })}
+              prefix={prefix}
+              site={wixSite}
+              spec={spec}
+            />
           ))}
         </div>
       )}

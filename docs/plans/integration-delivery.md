@@ -658,6 +658,10 @@ A duplicate [article job](../../packages/services/src/articles.ts) now waits for
 
 The original worker invalidated a fresh claim and the simulated Wix publisher sent a live request after expiry. Three additional fixtures reproduced a live request after a missing, unexpected or already published draft status. The fixes passed 291 service unit tests, 261 service integration tests and 109 HTTP API integration tests. The PostgreSQL fixtures cover late receipts before and after expiry processing, a concurrent completed review and repeat deliveries. Evidence is in `.context/cms-lease-*.log`. No deployed database or live provider was contacted.
 
+### Wix category and tag selection · 2026-12-14
+
+PV16 now includes paginated [category and tag discovery](../features/cms-destinations.md) through the editor, CLI, MCP and SDKs. [Wix draft creation](https://dev.wix.com/docs/api-reference/business-solutions/blog/draft-posts/create-draft-post) can ignore missing categories. The adapter checks site membership before writing and compares the selected IDs with provider receipts during confirmation and recovery. Local fixtures cover changed grants, missing terms and paging. Installation permissions and real draft and live receipts still need verification on an authorized site.
+
 ### Wix publication confirmation · 2026-12-14
 
 [Wix draft updates](https://dev.wix.com/docs/api-reference/business-solutions/blog/draft-posts/update-draft-post) can change a draft while an older version remains public. For a public delivery, the [Wix adapter](../../packages/services/src/wix-blog.ts) checks the selected content, draft ID, published status and an explicit false value for [hasUnpublishedChanges](https://dev.wix.com/docs/api-reference/business-solutions/blog/draft-posts/get-draft-post). After a publish receipt it checks access and reads the draft once. If confirmation fails, the worker retains both returned IDs for review and withholds the URL. A lost reply leaves the live ID unknown. A draft-only update on an existing published post can be reconciled when the selected edits are explicitly pending.

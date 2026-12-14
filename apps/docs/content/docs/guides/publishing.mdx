@@ -391,6 +391,40 @@ delulu retry post_abc123 --target target_xyz
 
 Retries only failed targets. It does not recreate the post or repeat successful targets.
 
+## Choose Wix Blog categories and tags
+
+In the article editor, select the Wix site and use **Browse categories** or
+**Browse tags**. Browsing requires permission to manage connections
+(`accounts:write`). You can also paste comma-separated IDs from the same site.
+
+```sh
+delulu --json article choices "$CONNECTION_ID" --wix-terms categories
+delulu --json article choices "$CONNECTION_ID" --wix-terms tags
+```
+
+Use IDs from `terms.items`. If `terms.nextOffset` is a number, repeat the
+same command with `--offset` and that number. For an existing article, a
+draft request body for `articles.publish` looks like this.
+
+```json
+{
+  "connectionId": "cms_wix",
+  "expectedVersion": 2,
+  "operation": "create",
+  "idempotencyKey": "wix-draft-123",
+  "options": {
+    "provider": "wix",
+    "status": "draft",
+    "categoryIds": ["713b0221-bbd2-4b1d-b881-8ef70d2afed0"],
+    "tagIds": ["ee1b1df3-14e3-4ae1-9e55-3f7cb93b5f1b"]
+  }
+}
+```
+
+Replace the IDs and version, and choose a fresh key for each new operation.
+Use up to 10 distinct categories and 30 distinct tags. Omit unused lists.
+If a selection has been deleted, refresh the choices before sending again.
+
 ## Verification
 
 ```bash

@@ -66,6 +66,15 @@ it("checks CMS scopes on each invocation and binds recovery to the authorized ar
       params,
       query: { collectionId: "collection" },
     });
+    await success("list_cms_destination_choices", "accounts:write", {
+      ...cms,
+      wixTerms: "tags",
+      offset: 50,
+    });
+    expect(destinationChoices).toHaveBeenLastCalledWith({
+      params,
+      query: { wixTerms: "tags", offset: 50 },
+    });
     const configure = "configure_cms_destination";
     for (const destination of [
       {

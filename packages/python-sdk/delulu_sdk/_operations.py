@@ -360,9 +360,17 @@ CmsConnectionsDestinationChoicesResponseOption0 = TypedDict("CmsConnectionsDesti
     'blogs': list[CmsConnectionsCompleteAuthorizationResponseSitesItem],
 })
 
+CmsConnectionsDestinationChoicesResponseOption1TermsOption0 = TypedDict("CmsConnectionsDestinationChoicesResponseOption1TermsOption0", {
+    'kind': Literal['categories', 'tags'],
+    'items': list[CmsConnectionsCompleteAuthorizationResponseSitesItem],
+    'offset': int,
+    'nextOffset': int | None,
+})
+
 CmsConnectionsDestinationChoicesResponseOption1 = TypedDict("CmsConnectionsDestinationChoicesResponseOption1", {
     'provider': Literal['wix'],
     'members': list[CmsConnectionsCompleteAuthorizationResponseSitesItem],
+    'terms': NotRequired[CmsConnectionsDestinationChoicesResponseOption1TermsOption0 | None],
 })
 
 CmsConnectionsDestinationChoicesResponseOption2FieldsItem = TypedDict("CmsConnectionsDestinationChoicesResponseOption2FieldsItem", {
@@ -1498,10 +1506,10 @@ class Client(Transport):
         return self._request('POST', '/v1/workspaces/{workspaceId}/cms-connections/complete/{provider}', authenticated=True,
                              params={'workspaceId': workspace_id, 'provider': provider}, query={}, body=body)
 
-    def cms_connections_destination_choices(self, *, workspace_id: str, id: str, collection_id: str | None = None) -> CmsConnectionsDestinationChoicesResponseOption0 | CmsConnectionsDestinationChoicesResponseOption1 | CmsConnectionsDestinationChoicesResponseOption2:
+    def cms_connections_destination_choices(self, *, workspace_id: str, id: str, collection_id: str | None = None, wix_terms: Literal['categories', 'tags'] | None = None, offset: str | None = None) -> CmsConnectionsDestinationChoicesResponseOption0 | CmsConnectionsDestinationChoicesResponseOption1 | CmsConnectionsDestinationChoicesResponseOption2:
         """cmsConnections.destinationChoices"""
         return self._request('GET', '/v1/workspaces/{workspaceId}/cms-connections/{id}/destination-choices', authenticated=True,
-                             params={'workspaceId': workspace_id, 'id': id}, query={'collectionId': collection_id})
+                             params={'workspaceId': workspace_id, 'id': id}, query={'collectionId': collection_id, 'wixTerms': wix_terms, 'offset': offset})
 
     def cms_connections_configure_destination(self, *, workspace_id: str, id: str, body: CmsConnectionsConfigureDestinationBodyOption0 | CmsConnectionsConfigureDestinationBodyOption1 | CmsConnectionsConfigureDestinationBodyOption2) -> CmsConnectionsListResponseDataItem:
         """cmsConnections.configureDestination"""

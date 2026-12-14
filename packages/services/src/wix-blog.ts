@@ -1,4 +1,4 @@
-import { WixOptions } from "@delulu/core/domain/article";
+import { WixOptions, type WixTermPage } from "@delulu/core/domain/article";
 import { renderArticleRicos } from "@delulu/core/domain/content-renderer";
 import { wixGuidPattern, wixTermFields } from "@delulu/core/publishing/wix";
 import { Effect, Schema } from "effect";
@@ -58,8 +58,17 @@ const PageUrl = Schema.Struct({
   path: Schema.optional(Schema.String),
 });
 const WixId = Schema.String.check(Schema.isPattern(wixGuidPattern));
-const Terms = Schema.Array(Schema.Struct({ id: WixId }));
+const Terms = Schema.Array(
+  Schema.Struct({ id: WixId, label: Schema.optional(Schema.String) })
+);
 const TermResponse = Schema.Struct({
+  pagingMetadata: Schema.optional(
+    Schema.Struct({
+      offset: Schema.optional(Schema.Int),
+      count: Schema.optional(Schema.Int),
+      total: Schema.optional(Schema.Int),
+    })
+  ),
   categories: Schema.optional(Terms),
   tags: Schema.optional(Terms),
 });
@@ -360,6 +369,76 @@ function sameIds(
   return ids.size === expected.length && expected.every((id) => ids.has(id));
 }
 
+function queryTerms(
+  http: CmsHttp["Service"],
+  token: string,
+  kind: WixTermPage["kind"],
+  query: Record<string, unknown>
+) {
+  return http
+    .request({
+      method: "POST",
+      url: `${api}/blog/v3/${kind}/query`,
+      headers: { authorization: token },
+      json: { query },
+    })
+    .pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(TermResponse)),
+      Effect.mapError(() =>
+        rejected(
+          `Unable to check Wix ${kind}. Check the site's Read Blog permission and retry.`
+        )
+      )
+    );
+}
+
+export const wixTermPage = Effect.fnUntraced(function* (
+  http: CmsHttp["Service"],
+  token: string,
+  kind: WixTermPage["kind"],
+  offset: number
+) {
+  const limit = 50;
+  const response = yield* queryTerms(http, token, kind, {
+    paging: { offset, limit },
+    sort: [
+      { fieldName: "label", order: "ASC" },
+      { fieldName: "id", order: "ASC" },
+    ],
+  });
+  const rows = response[kind];
+  const meta = response.pagingMetadata;
+  if (
+    !rows ||
+    rows.length > limit ||
+    (meta?.offset !== undefined && meta.offset !== offset) ||
+    (meta?.count !== undefined && meta.count !== rows.length)
+  ) {
+    return yield* rejected("Wix returned an inconsistent result page");
+  }
+  const items: { id: string; name: string }[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const id = row.id.toLowerCase();
+    const name = row.label?.trim();
+    if (!name || seen.has(id)) {
+      return yield* rejected("Wix returned an invalid category or tag");
+    }
+    seen.add(id);
+    items.push({ id, name });
+  }
+  const end = offset + items.length;
+  const more =
+    meta?.total === undefined ? items.length === limit : end < meta.total;
+  if (
+    (more && !items.length) ||
+    (items.length && meta?.total !== undefined && meta.total < end)
+  ) {
+    return yield* rejected("Wix returned inconsistent category or tag counts");
+  }
+  return { kind, items, offset, nextOffset: more ? end : null };
+});
+
 // Wix can silently omit unknown categories. Check membership before any blog
 // mutation and compare the saved selections again on every receipt.
 const checkTerms = Effect.fnUntraced(function* (
@@ -374,26 +453,10 @@ const checkTerms = Effect.fnUntraced(function* (
       continue;
     }
     yield* beforeWrite;
-    const response = yield* http
-      .request({
-        method: "POST",
-        url: `${api}/blog/v3/${name}/query`,
-        headers: { authorization: token },
-        json: {
-          query: {
-            filter: { id: { $in: ids } },
-            paging: { limit: ids.length },
-          },
-        },
-      })
-      .pipe(
-        Effect.flatMap(Schema.decodeUnknownEffect(TermResponse)),
-        Effect.mapError(() =>
-          rejected(
-            `Unable to check Wix ${name}. Check the site's Read Blog permission and retry.`
-          )
-        )
-      );
+    const response = yield* queryTerms(http, token, name, {
+      filter: { id: { $in: ids } },
+      paging: { limit: ids.length },
+    });
     if (
       !sameIds(
         ids,

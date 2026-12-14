@@ -1813,6 +1813,21 @@ describe("Shopify, Wix and Webflow article destinations", () => {
         });
       }
       if (input.url.endsWith("/blog/v3/categories/query")) {
+        if (!("filter" in (input.json as { query: object }).query)) {
+          expect(input.json).toEqual({
+            query: {
+              paging: { offset: 50, limit: 50 },
+              sort: [
+                { fieldName: "label", order: "ASC" },
+                { fieldName: "id", order: "ASC" },
+              ],
+            },
+          });
+          return ok({
+            categories: [{ id: categoryId, label: "Art" }],
+            pagingMetadata: { offset: 50, total: 52, count: 1 },
+          });
+        }
         expect(input.json).toMatchObject({
           query: { filter: { id: { $in: [categoryId] } } },
         });
@@ -1976,6 +1991,28 @@ describe("Shopify, Wix and Webflow article destinations", () => {
           provider: "wix",
           members: [{ id: wixMemberId, name: "Ada" }],
         });
+        const lookup = () =>
+          articles.destinationChoices(f.auth, f.workspaceId, connection!.id, {
+            wixTerms: "categories",
+            offset: 50,
+          });
+        expect(yield* lookup()).toEqual({
+          provider: "wix",
+          members: [],
+          terms: {
+            kind: "categories",
+            items: [{ id: categoryId, name: "Art" }],
+            offset: 50,
+            nextOffset: 51,
+          },
+        });
+        expect(
+          (yield* articles
+            .destinationChoices(f.auth, f.workspaceId, connection!.id, {
+              offset: 50,
+            })
+            .pipe(Effect.flip))._tag
+        ).toBe("ValidationError");
         yield* articles.configureDestination(
           f.auth,
           f.workspaceId,
@@ -2154,6 +2191,7 @@ describe("Shopify, Wix and Webflow article destinations", () => {
             Effect.asVoid,
             Effect.orDie
           );
+        expect((yield* lookup().pipe(Effect.flip))._tag).toBe("ConflictError");
         const switched = yield* createArticle(f.auth, f.workspaceId);
         const first = yield* articles.publish(
           f.auth,

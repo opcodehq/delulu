@@ -8,6 +8,7 @@ import {
   CmsAuthorizationProvider,
   CmsAuthorizationResult,
   CmsAuthorizationStart,
+  CmsChoicesQuery,
   CmsConnectionView,
   CmsDestinationChoices,
   CmsDestinationInput,
@@ -152,7 +153,7 @@ export const CmsConnectionsGroup = HttpApiGroup.make("cmsConnections")
     }),
     HttpApiEndpoint.get("destinationChoices", "/:id/destination-choices", {
       params: resource,
-      query: { collectionId: Schema.optional(Schema.String) },
+      query: CmsChoicesQuery.fields,
       success: CmsDestinationChoices,
       error: errors,
     }),

@@ -383,7 +383,9 @@ const catalog = {
       "id"
     ],
     "queryParams": [
-      "collectionId"
+      "collectionId",
+      "wixTerms",
+      "offset"
     ],
     "headerParams": [],
     "authenticated": true,

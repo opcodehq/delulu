@@ -21,6 +21,7 @@ import {
   CmsAuthorizationCallback,
   type CmsAuthorizationProvider,
   CmsAuthorizationStart,
+  type CmsChoicesQuery,
   type CmsConnectionView,
   type CmsDestinationChoices,
   CmsDestinationInput,
@@ -75,6 +76,7 @@ import {
   wixInstance,
   wixMember,
   wixMembers,
+  wixTermPage,
 } from "./wix-blog";
 import { makeWordPressDestination } from "./wordpress-articles";
 import {
@@ -403,7 +405,7 @@ export class ArticleService extends Context.Service<
       auth: AuthContext,
       workspaceId: string,
       id: string,
-      query: { collectionId?: string | undefined }
+      query: CmsChoicesQuery
     ) => Effect.Effect<CmsDestinationChoices, ArticleQuotaError>;
     readonly configureDestination: (
       auth: AuthContext,
@@ -1755,12 +1757,22 @@ export class ArticleService extends Context.Service<
           auth: AuthContext,
           workspaceId: string,
           id: string,
-          query: { collectionId?: string | undefined }
+          query: CmsChoicesQuery
         ) {
           yield* authorize(auth, workspaceId, "accounts:write");
           yield* requireCmsEnabled();
           const row = yield* connection(workspaceId, id);
           const failed = () => unavailable(row.provider);
+          if (
+            (query.wixTerms !== undefined &&
+              (row.provider !== "wix" || query.collectionId !== undefined)) ||
+            (query.offset !== undefined && !query.wixTerms)
+          ) {
+            return yield* invalid(
+              "Use Wix categories or tags with a Wix site and no Webflow collection",
+              "wixTerms"
+            );
+          }
           switch (row.provider) {
             case "shopify": {
               const credential = parseShopifyCredential(
@@ -1784,6 +1796,30 @@ export class ArticleService extends Context.Service<
                 apps.wix,
                 yield* credentialFor(row)
               ).pipe(Effect.mapError(failed));
+              if (query.wixTerms) {
+                const ensureCurrent = Effect.gen(function* () {
+                  yield* authorize(auth, workspaceId, "accounts:write");
+                  const current = yield* connection(workspaceId, id);
+                  if (
+                    current.grantEpoch !== row.grantEpoch ||
+                    current.siteId !== row.siteId ||
+                    current.provider !== "wix"
+                  ) {
+                    return yield* conflict(
+                      "The Wix connection changed. Reload its options."
+                    );
+                  }
+                });
+                yield* ensureCurrent;
+                const terms = yield* wixTermPage(
+                  cmsHttp,
+                  token,
+                  query.wixTerms,
+                  query.offset ?? 0
+                ).pipe(Effect.mapError(failed));
+                yield* ensureCurrent;
+                return { provider: "wix" as const, members: [], terms };
+              }
               return {
                 provider: "wix" as const,
                 members: yield* wixMembers(cmsHttp, token).pipe(

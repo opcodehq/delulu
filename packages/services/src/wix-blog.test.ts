@@ -12,6 +12,7 @@ import {
   makeWixDestination,
   verifyWixSignedInstance,
   wixInstallUrl,
+  wixTermPage,
 } from "./wix-blog";
 
 const config = {
@@ -957,6 +958,39 @@ describe("Wix category and tag selection", () => {
     expect(http.requests[3]).toMatchObject({
       method: "PATCH",
       json: { draftPost: terms, action: "UPDATE_PUBLISH" },
+    });
+  });
+});
+
+describe("Wix tag discovery", () => {
+  const tag = { id: postId, label: " Design " };
+  const page = (reply: unknown) =>
+    wixTermPage(fakeCmsHttp(reply).service, "token", "tags", 0);
+  it.each([
+    { tags: [{ id: postId }] },
+    { tags: [tag, tag] },
+    { tags: [tag], pagingMetadata: { count: 2 } },
+    { tags: [tag], pagingMetadata: { offset: 1 } },
+    { tags: [tag], pagingMetadata: { total: 0 } },
+    { tags: [], pagingMetadata: { total: 1 } },
+  ])("rejects inconsistent tags or paging metadata %#", async (reply) => {
+    expect((await run(page(reply)))._tag).toBe("Failure");
+  });
+  it("stops on empty and short pages and continues a full page without totals", async () => {
+    expect(await Effect.runPromise(page({ tags: [] }))).toMatchObject({
+      items: [],
+      nextOffset: null,
+    });
+    expect(await Effect.runPromise(page({ tags: [tag] }))).toMatchObject({
+      items: [{ id: postId, name: "Design" }],
+      nextOffset: null,
+    });
+    const tags = Array.from({ length: 50 }, (_, i) => ({
+      ...tag,
+      id: postId.slice(0, -2) + String(i).padStart(2, "0"),
+    }));
+    expect(await Effect.runPromise(page({ tags }))).toMatchObject({
+      nextOffset: 50,
     });
   });
 });

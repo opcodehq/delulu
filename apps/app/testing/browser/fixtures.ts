@@ -713,7 +713,7 @@ export function installFixtures() {
       url.pathname,
       method,
       jsonBody(init?.body),
-      url.searchParams.get("cursor")
+      url.searchParams
     );
     const agencyFunding = agencyFundingFixture(
       config,

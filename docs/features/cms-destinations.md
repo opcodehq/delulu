@@ -13,6 +13,18 @@ delulu --json article choices "$CONNECTION_ID" --collection-id "$COLLECTION_ID"
 
 The second command is for Webflow. Choose a collection on the connected site, then map its field slugs. Use a rich text body, an optional plain or rich text summary and an optional image. Each field must be distinct. The API rejects collections with unmapped required fields.
 
+## Choose Wix categories and tags
+
+Without filters, Wix lists authors. For a page of blog categories or tags, use
+`list_cms_destination_choices` with `wixTerms` set to `categories` or `tags`.
+The CLI accepts the same values with `--wix-terms`. Read IDs and names from
+`terms.items`. Pass a non-null `terms.nextOffset` as `offset` on the next call
+(`--offset` in the CLI). Keep the same connection and kind for every page.
+The generated TypeScript SDK takes the offset as a query string value.
+
+Save the member on the connection. Choose categories and tags per article
+publication with `options.categoryIds` and `options.tagIds`. Omit unused lists.
+
 ## Save a selection
 
 With permission to change the connection, supply one JSON object to `delulu --json article configure "$CONNECTION_ID" --file destination.json`. Use `--file -` for stdin.

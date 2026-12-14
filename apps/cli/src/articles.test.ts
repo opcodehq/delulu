@@ -172,3 +172,47 @@ it("discovers Webflow fields and configures only the selected CMS site", async (
       )
   );
 }, 20_000);
+
+it("lists one Wix tag page and rejects cross-provider choices before HTTP", async () => {
+  const requests: string[] = [];
+  const page = {
+    provider: "wix",
+    members: [],
+    terms: {
+      kind: "tags",
+      offset: 50,
+      nextOffset: null,
+      items: [{ id: "ee1b1df3-14e3-4ae1-9e55-3f7cb93b5f1b", name: "Studio" }],
+    },
+  };
+  await withCliApi(
+    async (req, res) => {
+      requests.push(req.url!);
+      if (
+        req.method !== "GET" ||
+        req.url !==
+          "/v1/workspaces/ws/cms-connections/site/destination-choices?wixTerms=tags&offset=50"
+      ) {
+        res.writeHead(404).end();
+        return;
+      }
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify(page));
+    },
+    async (run) => {
+      const args = [
+        "article",
+        "choices",
+        "site",
+        "--wix-terms",
+        "tags",
+        "--offset",
+        "50",
+      ];
+      expect(JSON.parse((await run(...args)).stdout).data).toEqual(page);
+      await expect(run(...args, "--collection-id", "wrong")).rejects.toThrow();
+      await expect(run(...args.slice(0, -1), "-1")).rejects.toThrow();
+      expect(requests).toHaveLength(1);
+    }
+  );
+}, 20_000);
