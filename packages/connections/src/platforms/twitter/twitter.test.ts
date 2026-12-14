@@ -651,6 +651,70 @@ describe("X quotes and Articles", () => {
     articleTitle: "My article",
   };
 
+  it.each([
+    0, 1, 2,
+  ])("stops X video uploads after %i authorized writes", async (limit) => {
+    mockMedia("video");
+    const input = content({ replyRestriction: "everyone" });
+    input.content[0].media.push({
+      mediaType: "VIDEO",
+      url: "https://media.test/clip.mp4",
+    });
+    xdk.initializeUpload.mockResolvedValue({ data: { id: "asset" } });
+    xdk.appendUpload.mockResolvedValue({ data: {} });
+    xdk.finalizeUpload.mockResolvedValue({ data: {} });
+    const writes = () =>
+      xdk.initializeUpload.mock.calls.length +
+      xdk.appendUpload.mock.calls.length +
+      xdk.finalizeUpload.mock.calls.length;
+    const persist = vi.fn();
+    await expect(
+      publish({
+        content: input,
+        socialProviderId: "connection_x",
+        isPublishActive: async (id) => id === "x_user_1" && writes() < limit,
+        persistProviderState: persist,
+      })
+    ).rejects.toMatchObject({ code: "PROFILE_NOT_FOUND" });
+    expect(writes()).toBe(limit);
+    expect(xdk.create).not.toHaveBeenCalled();
+    expect(persist).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "image",
+    "description",
+    "draft",
+  ])("stops before writing an X %s after disconnect", async (step) => {
+    mockMedia("image");
+    const input = content(
+      step === "draft" ? article : { replyRestriction: "everyone" }
+    );
+    input.content[0].media.push({
+      mediaType: "IMAGE",
+      url: "https://media.test/cover.jpg",
+      altText: step === "description" ? "A cover" : undefined,
+    });
+    xdk.upload.mockResolvedValue({ data: { id: "cover" } });
+    const persist = vi.fn();
+    await expect(
+      publish({
+        content: input,
+        socialProviderId: "connection_x",
+        isPublishActive: async (id) =>
+          id === "x_user_1" &&
+          step !== "image" &&
+          !xdk.upload.mock.calls.length,
+        persistProviderState: persist,
+      })
+    ).rejects.toMatchObject({ code: "PROFILE_NOT_FOUND" });
+    expect(xdk.upload).toHaveBeenCalledTimes(step === "image" ? 0 : 1);
+    expect(xdk.createMetadata).not.toHaveBeenCalled();
+    expect(xdk.articleCreateDraft).not.toHaveBeenCalled();
+    expect(xdk.create).not.toHaveBeenCalled();
+    expect(persist).not.toHaveBeenCalled();
+  });
+
   const poll = { options: ["Forest", "Sea"], durationMinutes: 30 };
   it.each([
     "verified",

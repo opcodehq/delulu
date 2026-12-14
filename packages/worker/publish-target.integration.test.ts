@@ -3518,6 +3518,60 @@ VALUES(${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.group
   }
 });
 
+it("stops an X image upload after disconnect during the source read", async () => {
+  const seeded = await seed("Cover", "story-photo");
+  const token = await Effect.runPromise(
+    makeTokenCipher("integration-key").encrypt("test-x-token")
+  );
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE post_targets SET settings='{"platform":"TWITTER","values":{"replyRestriction":"verified"}}'::jsonb WHERE id=${seeded.targetId}`;
+      yield* sql`UPDATE connections SET username='writer',access_token=${token.ciphertext},cipher_version='v1' WHERE id=${seeded.connectionId}`;
+    }).pipe(Effect.provide(Pg))
+  );
+  const requests: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      const range = request.headers.get("range");
+      requests.push(request.method + " " + request.url + " " + range);
+      if (
+        request.method !== "GET" ||
+        request.url !== "https://example.test/cover.jpg"
+      ) {
+        throw new Error("Unexpected X request");
+      }
+      if (range === "bytes=0-4") {
+        await disconnectDuringUpload(seeded.connectionId);
+      }
+      return new Response(range === "bytes=0-0" ? "i" : "image", {
+        status: 206,
+        headers: {
+          "content-type": "image/jpeg",
+          "content-range":
+            range === "bytes=0-0" ? "bytes 0-0/5" : "bytes 0-4/5",
+        },
+      });
+    }
+  );
+  try {
+    await execute(seeded, runPublish);
+    await execute(seeded, runPublish);
+    expect(requests).toEqual([
+      "GET https://example.test/cover.jpg bytes=0-0",
+      "GET https://example.test/cover.jpg bytes=0-4",
+    ]);
+    expect(await deliveryState(seeded.targetId)).toMatchObject({
+      status: "failed",
+      platformPostId: null,
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it.each([
   "new poll",
   "saved poll",
