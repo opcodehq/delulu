@@ -392,7 +392,10 @@ export const makeWixDestination = (
     const options = yield* asWixOptions(input.options);
     const settings = yield* settingsOf(input.connection);
     const fields = draftFields(input.content, options, settings);
-    if (JSON.stringify(fields).length > maxDraftBytes) {
+    if (
+      new TextEncoder().encode(JSON.stringify(fields)).byteLength >
+      maxDraftBytes
+    ) {
       return yield* rejected(
         "This article exceeds the Wix draft post size limit"
       );

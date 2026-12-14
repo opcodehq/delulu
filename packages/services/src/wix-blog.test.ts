@@ -625,6 +625,46 @@ describe("Wix blog client", () => {
     expect(http.requests[3]?.json).toMatchObject({ action: "UPDATE" });
   });
 
+  it("checks the encoded Wix draft size before requesting a token", async () => {
+    for (const character of ["語", "a"]) {
+      const http = fakeCmsHttp(rejectedReply());
+      const result = await run(
+        makeWixDestination(http.service, config).publish(
+          input({
+            content: {
+              ...content,
+              document: {
+                version: 1,
+                blocks: [
+                  {
+                    type: "paragraph",
+                    children: [
+                      { type: "text", text: character.repeat(140_000) },
+                    ],
+                  },
+                ],
+              },
+            },
+          })
+        )
+      );
+      if (character === "語") {
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            outcome: "rejected",
+            message: "This article exceeds the Wix draft post size limit",
+          },
+        });
+        expect(http.requests).toHaveLength(0);
+      } else {
+        expect(http.requests.map((r) => r.url)).toEqual([
+          "https://www.wixapis.com/oauth2/token",
+        ]);
+      }
+    }
+  });
+
   it("enforces Wix limits and refuses inline code instead of dropping it", () => {
     const destination = makeWixDestination(fakeCmsHttp().service, config);
     const options = { provider: "wix" as const, status: "draft" as const };
