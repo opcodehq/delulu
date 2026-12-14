@@ -360,6 +360,21 @@ Use private `POST /v1/workspaces/:workspaceId/advertising/google/conversion-acti
 
 Local evidence under `.context/ads-daily-*` covers direct and managed access, grant removal, cursor separation, exact spend, sparse dates, invalid ranges and metadata. Compare against authorized provider accounts before enabling either feature. In the Google report, select **Conversion actions** and choose **Load conversion actions**. Missing settings appear as unavailable.
 
+### Google conversion events · private verification
+
+These routes are exercised through the private Google Ads handler and the [unnumbered proposal](../../packages/db/proposals/google-advertising.sql). They are excluded from the public API. The ordinary dashboard still requests Ads access only. No real events, submissions for app review or live account authorizations have been performed here.
+
+Use the [Data Manager API](https://developers.google.com/google-ads/api/docs/conversions/upload-offline) for new Google Ads offline conversion integrations. The private client can request measurement access with `googleAdsConsent(client, context, storage).start(redirectUri, { measurement: true })`. The authorization attempt and encrypted grant preserve this choice. Both the Ads and Data Manager scopes must be present. An old grant lacks measurement permission. Refresh can omit unchanged scopes but cannot broaden or drop them.
+
+All four operations use POST under `/v1/workspaces/:workspaceId/advertising/google/conversions/` with an owner or administrator session. The client application must obtain consent before collecting or sending a click identifier. The service checks the caller's declaration and cannot independently establish that consent was collected.
+
+1. **Validate** with `validate` using the selected `customerId`, `grantId`, and `actionId`, a fresh lowercase UUIDv4 `eventId`, `occurredAt` in Unix milliseconds, `gclid`, a nonnegative numeric `value`, the account's `currency`, `adUserData` set to `granted` and `adPersonalization` set to `granted` or `denied`. Only web events for an enabled UPLOAD_CLICKS action owned by this customer are supported. The saved manager route is used when present. [Validation](https://developers.google.com/data-manager/api/reference/rest/v1/events/ingest) sends the event to Google with `validateOnly` enabled. It needs the same live data authorization as delivery.
+2. **Submit** with `submit` using the same event, operator and grant within ten minutes. Add `action` set to `SUBMIT_CONVERSION`. The server claims the event before delivery. A changed value, identifier or consent conflicts with its fingerprint. A definitive rejection requires fresh validation before retry. A lost acknowledgement or a pending send older than sixty seconds stays uncertain and must be investigated without resending. Do not generate a replacement ID to bypass deduplication.
+3. **Check delivery** with `status` using just the four IDs. An accepted request still needs [provider processing](https://developers.google.com/data-manager/api/reference/rest/v1/requestStatus/retrieve). The server checks the destination before recording the outcome. Processing success does not guarantee attribution. Errors are grouped into consent, click identifier, duplicate, age and other failures. Provider messages stay private.
+4. **Read history** with `history` using customer, grant and action IDs. The default and maximum page size is 25. Pass `limit` for a smaller page and `cursor` for the next one. Entries are ordered by initial validation, newest first. The local record stores the event UUID, fingerprint, account and operator references, timing, attempt count, request ID and status. It excludes the raw event and click ID. Disconnect cuts off access and preserves duplicate protection. Workspace removal cascades to these records.
+
+Local tests use simulated Google responses and disposable PostgreSQL. See [HTTP coverage](../../apps/api/test/google-advertising.test.ts), [client consent](../../packages/client/src/google-ads.test.ts) and [scope rotation](../../packages/services/src/google-ads-oauth.test.ts). Before release, reconcile the migration journals, approve the retention period, verify the project and consent screen, then compare an authorized test event with the destination and diagnostics in Google. Cross-account action ownership, customer identity matching beyond GCLID and adjustments remain open.
+
 ### Advertising conversion reporting · 2026-12-14
 
 In a saved advertising account, choose **View report**, select a level and dates, then **Run report**. Continue using the same customer, grant and date range for subsequent pages. Start a new report if an older cursor is rejected after rollout.
@@ -369,7 +384,7 @@ In a saved advertising account, choose **View report**, select a level and dates
 
 At `95014f54` the new tests exposed missing Google metrics and unchecked Meta action records. After the change, local verification passed 1,319 backend unit tests with one skip, 570 disposable database tests, 51 client tests, 258 app tests and 38 desktop and mobile advertising cases. Fixtures cover reordered action types, missing and empty lists, duplicate rejection, fractional credit, exact decimal values, zero, invalid data and account boundaries.
 
-The private reports read provider metrics. Sending conversion events requires separate consent and delivery work. For live acceptance, compare the same dates, time zone, currency and attribution settings in each provider console. Recheck the period after late conversions arrive. Record the comparison privately before claiming accuracy.
+The private reports read provider metrics. Google event submission requires the separate consent flow above. Meta event delivery remains open. For live acceptance, compare the same dates, time zone, currency and attribution settings in each provider console. Recheck the period after late conversions arrive. Record the comparison privately before claiming accuracy.
 
 ### Private advertising CSV exports
 

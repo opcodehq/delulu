@@ -242,14 +242,19 @@ export const googleConversionActions = Effect.fn("GoogleAds.conversionActions")(
   function* (
     credentials: GoogleAdsCredentials,
     route: GoogleAdsRoute,
-    after?: string
+    after?: string,
+    actionId?: string
   ) {
+    if (actionId !== undefined && !Schema.is(googleAdsId)(actionId)) {
+      return yield* googleAdsFailure("invalid");
+    }
+    const filter = actionId ? " WHERE conversion_action.id = " + actionId : "";
     const query = `SELECT conversion_action.resource_name, conversion_action.id,
  conversion_action.owner_customer, conversion_action.name, conversion_action.type,
  conversion_action.category, conversion_action.status, conversion_action.primary_for_goal,
  conversion_action.counting_type, conversion_action.attribution_model_settings.attribution_model,
  conversion_action.click_through_lookback_window_days, conversion_action.view_through_lookback_window_days
- FROM conversion_action ORDER BY conversion_action.id`;
+ FROM conversion_action${filter} ORDER BY conversion_action.id`;
     const { account, page } = yield* readGoogleAdsPage(
       credentials,
       route,

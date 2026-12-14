@@ -20,7 +20,8 @@ import {
 } from "./google-ads-store";
 
 export const startGoogleAds = Effect.fnUntraced(function* (
-  input: AdvertisingSession
+  input: AdvertisingSession,
+  measurement = false
 ) {
   const sql = yield* SqlClient.SqlClient;
   yield* authorize(input);
@@ -30,7 +31,7 @@ export const startGoogleAds = Effect.fnUntraced(function* (
     return yield* googleAdsFailure("denied");
   }
   const app = yield* readApp(row);
-  const consent = yield* googleAdsConsent(app);
+  const consent = yield* googleAdsConsent(app, measurement);
   const attemptId = crypto.randomUUID();
   const proof = randomTokenBase64Url();
   const proofHash = yield* digest(proof);
@@ -43,6 +44,7 @@ export const startGoogleAds = Effect.fnUntraced(function* (
   });
   const encrypted = yield* seal({
     binding,
+    measurement,
     verifier: Redacted.value(consent.verifier),
   });
   return yield* sql.withTransaction(
@@ -130,6 +132,7 @@ export const acceptGoogleAdsCode = Effect.fnUntraced(function* (
       const binding = attemptBinding(row);
       const pending = Schema.Struct({
         binding: Schema.Literal(binding),
+        measurement: Schema.optional(Schema.Boolean),
         verifier: Schema.NonEmptyString,
       });
       if (!Schema.is(pending)(data)) {
@@ -144,6 +147,7 @@ export const acceptGoogleAdsCode = Effect.fnUntraced(function* (
         claimed: true as const,
         app,
         row: { ...row, encryptedPayload: null },
+        measurement: data.measurement === true,
         verifier: Redacted.make(data.verifier),
         binding,
       };
@@ -154,6 +158,7 @@ export const acceptGoogleAdsCode = Effect.fnUntraced(function* (
   }
   const result = yield* issueGoogleAdsToken(claim.app, {
     code,
+    measurement: claim.measurement,
     verifier: claim.verifier,
   }).pipe(Effect.result);
   if (result._tag === "Failure") {

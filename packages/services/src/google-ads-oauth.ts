@@ -1,4 +1,5 @@
 import { GOOGLE_AUTHORIZE_URL, GOOGLE_TOKEN_URL } from "@delulu/connections";
+import { googleAdsScopes } from "@delulu/contracts/google-advertising";
 import { Clock, Effect, Redacted, Schema } from "effect";
 import { advertisingJson } from "./advertising-http";
 import { randomTokenBase64Url } from "./crypto";
@@ -16,7 +17,6 @@ export interface GoogleAdsRefresh {
   readonly refreshExpiresAt: number | null;
 }
 
-const scope = "https://www.googleapis.com/auth/adwords";
 const token = Schema.String.check(Schema.isPattern(/^[!-~]{1,4096}$/));
 const seconds = Schema.Int.check(
   Schema.isBetween({ minimum: 1, maximum: 2_147_483_647 })
@@ -46,7 +46,8 @@ export function validGoogleAdsApp(app: GoogleAdsApp) {
 }
 
 export const googleAdsConsent = Effect.fn("GoogleAds.consent")(function* (
-  app: GoogleAdsApp
+  app: GoogleAdsApp,
+  measurement = false
 ) {
   if (!validGoogleAdsApp(app)) {
     return yield* googleAdsFailure("invalid");
@@ -59,7 +60,7 @@ export const googleAdsConsent = Effect.fn("GoogleAds.consent")(function* (
     client_id: app.clientId,
     redirect_uri: app.redirectUri,
     response_type: "code",
-    scope,
+    scope: googleAdsScopes(measurement).join(" "),
     state,
     code_challenge: challenge,
     code_challenge_method: "S256",
@@ -80,7 +81,7 @@ type Grant =
 
 export const issueGoogleAdsToken = Effect.fn("GoogleAds.issue")(function* (
   app: GoogleAdsApp,
-  grant: Grant
+  grant: Grant & { measurement?: boolean }
 ) {
   if (!validGoogleAdsApp(app)) {
     return yield* googleAdsFailure("invalid");
@@ -117,9 +118,14 @@ export const issueGoogleAdsToken = Effect.fn("GoogleAds.issue")(function* (
     "denied"
   ).pipe(Effect.mapError(googleAdsFailure));
   // A refresh may omit the unchanged scope and refresh token.
+  const measurement = grant.measurement === true;
+  const requested = googleAdsScopes(measurement);
+  const returned = response.scope?.split(" ");
   if (
-    response.scope !== scope &&
-    ("code" in grant || response.scope !== undefined)
+    returned
+      ? returned.length !== requested.length ||
+        !requested.every((item) => returned.includes(item))
+      : "code" in grant
   ) {
     return yield* googleAdsFailure("denied");
   }
@@ -147,6 +153,7 @@ export const issueGoogleAdsToken = Effect.fn("GoogleAds.issue")(function* (
     return yield* googleAdsFailure("denied");
   }
   return {
+    measurement,
     accessToken: Redacted.make(response.access_token),
     accessExpiresAt,
     refreshToken,

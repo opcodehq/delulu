@@ -17,6 +17,7 @@ import {
   type GoogleSearchHistory,
   type GoogleSearchPreview,
   type GoogleSpendReview,
+  googleAdsScopes,
   normalizeGoogleAdGroup,
 } from "@delulu/contracts/google-advertising";
 import { Effect, Schema } from "effect";
@@ -52,13 +53,13 @@ export function createGoogleAdsClient({ baseUrl, getToken }: ApiClientConfig) {
   ).googleAds;
 }
 
-function validateLink(url: string, redirectUri: string) {
+function validateLink(url: string, redirectUri: string, measurement: boolean) {
   const target = new URL(url);
   const query = target.searchParams;
   const expected = {
     redirect_uri: redirectUri,
     response_type: "code",
-    scope: "https://www.googleapis.com/auth/adwords",
+    scope: googleAdsScopes(measurement).join(" "),
     access_type: "offline",
     prompt: "consent",
     include_granted_scopes: "false",
@@ -127,14 +128,18 @@ export function googleAdsConsent(
     );
   }
   return {
-    async start(redirectUri: string) {
+    async start(redirectUri: string, options?: { measurement: true }) {
       if (tab.load()) {
         throw new Error("Cancel the current attempt first.");
       }
+      const measurement = options?.measurement === true;
       const { attemptId, proof, url } = await runEffect(
-        client.start({ params, payload: {} })
+        client.start({
+          params,
+          payload: measurement ? { measurement: true } : {},
+        })
       );
-      const state = validateLink(url, redirectUri);
+      const state = validateLink(url, redirectUri, measurement);
       if (tab.load()) {
         throw new Error("The connection changed.");
       }

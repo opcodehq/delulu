@@ -160,3 +160,42 @@ it("stops expired refreshes and never retries a refused code", async () => {
   );
   expect(fetch).toHaveBeenCalledTimes(1);
 });
+
+it("only enables measurement when both requested scopes survive exchange and refresh", async () => {
+  const data = "https://www.googleapis.com/auth/datamanager";
+  const link = await run(googleAdsConsent(app, true));
+  expect(new URL(link.authorizationUrl).searchParams.get("scope")).toBe(
+    scope + " " + data
+  );
+  const send = vi.spyOn(globalThis, "fetch");
+  for (const returned of [
+    scope,
+    data,
+    scope + " " + data + " email",
+    scope + " " + scope,
+  ]) {
+    send.mockResolvedValueOnce(Response.json({ ...issued, scope: returned }));
+    expect(
+      (
+        await run(
+          Effect.flip(issueGoogleAdsToken(app, { ...grant, measurement: true }))
+        )
+      ).reason
+    ).toBe("denied");
+  }
+  send
+    .mockResolvedValueOnce(
+      Response.json({ ...issued, scope: data + " " + scope })
+    )
+    .mockResolvedValueOnce(Response.json(credentials))
+    .mockResolvedValueOnce(Response.json(issued));
+  const saved = await run(
+    issueGoogleAdsToken(app, { ...grant, measurement: true })
+  );
+  expect(saved.measurement).toBe(true);
+  const refreshed = await run(issueGoogleAdsToken(app, saved));
+  expect(refreshed.measurement).toBe(true);
+  expect(
+    (await run(Effect.flip(issueGoogleAdsToken(app, refreshed)))).reason
+  ).toBe("denied");
+});

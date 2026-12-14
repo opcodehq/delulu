@@ -134,10 +134,14 @@ export const loadAccount = Effect.fnUntraced(function* (
 
 export const credentialsFor = Effect.fnUntraced(function* (
   input: AdvertisingSession,
-  row: SavedAccount
+  row: SavedAccount,
+  purpose: "ads" | "measurement" = "ads"
 ) {
   const binding = grantBinding(row);
   const tokens = yield* readTokens(row.encryptedToken, binding);
+  if (purpose === "measurement" && !tokens.measurement) {
+    return yield* googleAdsFailure("denied");
+  }
   const app = yield* readApp(row);
   const now = yield* Clock.currentTimeMillis;
   if (tokens.refreshExpiresAt !== null && tokens.refreshExpiresAt <= now) {

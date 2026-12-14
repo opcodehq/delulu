@@ -10,6 +10,12 @@ export {
   startGoogleAds,
 } from "./google-ads-consent";
 export {
+  googleConversionHistory,
+  googleConversionStatus,
+  submitGoogleConversion,
+  validateGoogleConversion,
+} from "./google-ads-conversions";
+export {
   createPausedSearch,
   previewGoogleSearch,
   reconcileSearch,

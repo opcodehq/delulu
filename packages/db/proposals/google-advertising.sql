@@ -128,3 +128,28 @@ CREATE TABLE google_ad_campaign_changes (
   CHECK ((desired_status='ENABLED') = (approval_id IS NOT NULL)),
   CHECK ((confirmed_at IS NULL) = (confirmed_by IS NULL))
 );
+
+-- Preserve the deduplication key across reconnects, without retaining click IDs
+-- or the conversion payload. A retry must never turn into an adjustment.
+CREATE TABLE google_ad_conversions (
+  sequence_id bigint GENERATED ALWAYS AS IDENTITY,
+  attempts integer NOT NULL DEFAULT 0 CHECK (attempts>=0),
+  workspace_id text NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  customer_id text NOT NULL,
+  action_id text NOT NULL,
+  event_id uuid NOT NULL,
+  grant_id uuid NOT NULL,
+  operator_id text NOT NULL,
+  fingerprint text NOT NULL CHECK (fingerprint ~ '^[a-f0-9]{64}$'),
+  phase text NOT NULL CHECK (phase IN ('validated','sending','rejected','uncertain','accepted','processing','succeeded','failed','partial')),
+  validated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  submitted_at timestamptz,
+  request_id text,
+  errors jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(errors)='array'),
+  warnings boolean NOT NULL DEFAULT false,
+  PRIMARY KEY (workspace_id,customer_id,action_id,event_id),
+  CHECK ((phase IN ('accepted','processing','succeeded','failed','partial')) = (request_id IS NOT NULL)),
+  CHECK ((phase='validated') = (submitted_at IS NULL))
+);
+CREATE INDEX google_ad_conversion_history ON google_ad_conversions
+  (workspace_id,customer_id,grant_id,action_id,sequence_id DESC);

@@ -175,6 +175,7 @@ export const grantBinding = (
   ]);
 
 const tokenData = Schema.Struct({
+  measurement: Schema.optional(Schema.Boolean),
   binding: Schema.String,
   accessToken: Schema.NonEmptyString,
   accessExpiresAt: Schema.Int,
@@ -190,6 +191,7 @@ export const readTokens = Effect.fnUntraced(function* (
     return yield* googleAdsFailure("invalid");
   }
   return {
+    measurement: value.measurement === true,
     accessToken: Redacted.make(value.accessToken),
     refreshToken: Redacted.make(value.refreshToken),
     accessExpiresAt: value.accessExpiresAt,
@@ -199,6 +201,7 @@ export const readTokens = Effect.fnUntraced(function* (
 export function sealTokens(
   binding: string,
   tokens: {
+    measurement: boolean;
     accessToken: Redacted.Redacted<string>;
     refreshToken: Redacted.Redacted<string>;
     accessExpiresAt: number;
@@ -207,6 +210,7 @@ export function sealTokens(
 ) {
   return seal({
     binding,
+    measurement: tokens.measurement,
     accessToken: Redacted.value(tokens.accessToken),
     refreshToken: Redacted.value(tokens.refreshToken),
     accessExpiresAt: tokens.accessExpiresAt,

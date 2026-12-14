@@ -10,6 +10,8 @@ import {
   createPausedSearch,
   disconnectGoogleAds,
   googleAdsStatus,
+  googleConversionHistory,
+  googleConversionStatus,
   inspectGoogleAdsRoot,
   listGoogleAdsClients,
   listGoogleAdsRoots,
@@ -24,6 +26,8 @@ import {
   searchHistory,
   searchStatus,
   startGoogleAds,
+  submitGoogleConversion,
+  validateGoogleConversion,
 } from "@delulu/services/private-google-advertising";
 import { Effect, Layer } from "effect";
 import { HttpApiBuilder } from "effect/http-api";
@@ -146,10 +150,11 @@ export const GoogleConsentHandlers = HttpApiBuilder.group(
       )
       .handle(
         "start",
-        Effect.fnUntraced(function* ({ params }) {
-          return yield* startGoogleAds(yield* session(params)).pipe(
-            Effect.mapError(failure)
-          );
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* startGoogleAds(
+            yield* session(params),
+            payload.measurement
+          ).pipe(Effect.mapError(failure));
         })
       )
       .handle(
@@ -275,6 +280,42 @@ export const GoogleConsentHandlers = HttpApiBuilder.group(
             return yield* unexpectedPage();
           }
           return page;
+        })
+      )
+      .handle(
+        "validateGoogleConversion",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* validateGoogleConversion(
+            yield* session(params),
+            payload
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "submitGoogleConversion",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* submitGoogleConversion(
+            yield* session(params),
+            payload
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "googleConversionHistory",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* googleConversionHistory(
+            yield* session(params),
+            payload
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "googleConversionStatus",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* googleConversionStatus(
+            yield* session(params),
+            payload
+          ).pipe(Effect.mapError(failure));
         })
       )
       .handle(

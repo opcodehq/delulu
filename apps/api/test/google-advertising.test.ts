@@ -1371,3 +1371,376 @@ it.each([
     (await call(base + "spend/audit", { ...key, kind: "changes" })).status
   ).toBe(403);
 });
+
+const conversionAction = {
+  resourceName: "customers/22/conversionActions/54",
+  id: "54",
+  ownerCustomer: "customers/22",
+  category: "PURCHASE",
+  type: "UPLOAD_CLICKS",
+  status: "ENABLED",
+};
+const actionPage = { results: [{ conversionAction }] };
+const validateEvent = "conversions/validate";
+const submitEvent = "conversions/submit";
+const eventStatus = "conversions/status";
+async function measurementAccount(measurement = true, direct = false) {
+  const started = await ok("start", measurement ? { measurement: true } : {});
+  const url = new URL(String(started.url));
+  const dataScope = "https://www.googleapis.com/auth/datamanager";
+  const scope = measurement ? tokens.scope + " " + dataScope : tokens.scope;
+  if (url.searchParams.get("scope") !== scope) {
+    throw new Error("Unexpected consent scope");
+  }
+  const attempt = { attemptId: started.attemptId, proof: started.proof };
+  const route = direct
+    ? [{ resourceNames: ["customers/22"] }, { results: [{ customer }] }]
+    : verify;
+  const send = replies(
+    { ...tokens, scope, expires_in: direct ? 25 : 3600 },
+    ...route
+  );
+  await ok("callback", {
+    ...attempt,
+    state: url.searchParams.get("state"),
+    code: "private-code",
+  });
+  const saved = await ok("complete", {
+    ...attempt,
+    customerId: "22",
+    loginCustomerId: direct ? null : "11",
+  });
+  const { grantId } = saved.receipt as { grantId: string };
+  const key = {
+    customerId: "22",
+    grantId,
+    actionId: "54",
+    eventId: crypto.randomUUID(),
+  };
+  const event = {
+    ...key,
+    occurredAt: Date.now() - 60_000,
+    currency: "USD",
+    value: 0,
+    gclid: "private-click",
+    adUserData: "granted",
+    adPersonalization: "denied",
+  };
+  send.mockClear();
+  function queue(...pages: unknown[]) {
+    for (const page of pages) {
+      send.mockResolvedValueOnce(Response.json(page));
+    }
+  }
+  return { key, event, send, queue, route };
+}
+
+it("requires explicit measurement access and affirmative conversion consent", async () => {
+  const { event, send } = await measurementAccount(false);
+  expect((await call(validateEvent, event)).status).toBe(403);
+  expect(send).not.toHaveBeenCalled();
+});
+it("validates a specific conversion and recovers delivery by event ID without repeating a write", async () => {
+  const { key, event, send, queue } = await measurementAccount();
+  for (const change of [
+    { adUserData: "denied" },
+    { adUserData: undefined },
+    { adPersonalization: undefined },
+    { value: -1 },
+    { gclid: "" },
+    { email: "private-extra" },
+  ]) {
+    const result = await call(validateEvent, { ...event, ...change });
+    expect(result.status).toBe(400);
+    expect(await result.text()).not.toContain("private-");
+  }
+  expect((await call(validateEvent, event, "stranger")).status).toBe(403);
+  expect(
+    (await call(validateEvent, { ...event, currency: "EUR" })).status
+  ).toBe(422);
+  expect(
+    (await call(validateEvent, { ...event, occurredAt: Date.now() + 60_000 }))
+      .status
+  ).toBe(422);
+  expect(send).not.toHaveBeenCalled();
+  queue(...verify, actionPage, {});
+  const validation = await ok(validateEvent, event);
+  expect(validation).toMatchObject({
+    phase: "validated",
+    eventId: key.eventId,
+  });
+  const [url, init] = send.mock.calls.at(-1)!;
+  expect(String(url)).toBe(
+    "https://datamanager.googleapis.com/v1/events:ingest"
+  );
+  expect(init?.headers).not.toHaveProperty("developer-token");
+  const body = JSON.parse(String(init?.body));
+  expect(body).toMatchObject({
+    validateOnly: true,
+    destinations: [
+      {
+        operatingAccount: { accountId: "22" },
+        loginAccount: { accountId: "11" },
+        productDestinationId: "54",
+      },
+    ],
+    events: [
+      {
+        transactionId: key.eventId,
+        conversionValue: 0,
+        currency: "USD",
+        adIdentifiers: { gclid: event.gclid },
+        consent: {
+          adUserData: "CONSENT_GRANTED",
+          adPersonalization: "CONSENT_DENIED",
+        },
+      },
+    ],
+  });
+  const submission = { ...event, action: "SUBMIT_CONVERSION" };
+  expect((await call(submitEvent, event)).status).toBe(400);
+  expect((await call(submitEvent, { ...submission, value: 10 })).status).toBe(
+    409
+  );
+  expect(send).toHaveBeenCalledTimes(6);
+  queue(...verify, actionPage, { requestId: "receipt-1" });
+  expect(await ok(submitEvent, submission)).toMatchObject({
+    phase: "accepted",
+    eventId: key.eventId,
+  });
+  expect(JSON.parse(String(send.mock.calls.at(-1)?.[1]?.body))).toEqual({
+    ...body,
+    validateOnly: false,
+  });
+  expect(await ok(submitEvent, submission)).toMatchObject({
+    phase: "accepted",
+  });
+  expect(send).toHaveBeenCalledTimes(12);
+  queue({
+    requestStatusPerDestination: [
+      {
+        destination: body.destinations[0],
+        requestStatus: "SUCCESS",
+        warningInfo: {},
+      },
+    ],
+  });
+  expect(await ok(eventStatus, key)).toMatchObject({
+    phase: "succeeded",
+    warnings: true,
+  });
+  expect(
+    new URL(String(send.mock.calls.at(-1)?.[0])).searchParams.get("requestId")
+  ).toBe("receipt-1");
+  expect(await ok(eventStatus, key)).toMatchObject({ phase: "succeeded" });
+  expect(send).toHaveBeenCalledTimes(13);
+  await ok("disconnect", { customerId: key.customerId, grantId: key.grantId });
+  expect((await call(eventStatus, key)).status).toBe(403);
+});
+it("refuses foreign conversion actions and holds a lost acknowledgement for reconciliation", async () => {
+  const { key, event, send, queue } = await measurementAccount();
+  for (const patch of [
+    { ownerCustomer: "customers/11" },
+    { type: "WEBPAGE" },
+    { status: "REMOVED" },
+  ]) {
+    queue(...verify, {
+      results: [{ conversionAction: { ...conversionAction, ...patch } }],
+    });
+    expect((await call(validateEvent, event)).status).toBe(403);
+  }
+  queue(...verify, actionPage, {}, ...verify, actionPage);
+  await ok(validateEvent, event);
+  send.mockRejectedValueOnce(new Error("lost response"));
+  const submission = { ...event, action: "SUBMIT_CONVERSION" };
+  expect(await ok(submitEvent, submission)).toMatchObject({
+    phase: "uncertain",
+  });
+  const count = send.mock.calls.length;
+  expect(await ok(eventStatus, key)).toMatchObject({ phase: "uncertain" });
+  expect(await ok(submitEvent, submission)).toMatchObject({
+    phase: "uncertain",
+  });
+  expect(send).toHaveBeenCalledTimes(count);
+});
+
+it("rejects error envelopes, validates again after a definitive rejection and never races two submissions", async () => {
+  const { event, key, queue, send } = await measurementAccount();
+  const submission = { ...event, action: "SUBMIT_CONVERSION" };
+  queue(...verify, actionPage, { error: { message: "private-validation" } });
+  expect((await call(validateEvent, event)).status).toBe(422);
+  expect((await call(submitEvent, submission)).status).toBe(409);
+  queue(...verify, actionPage, {}, ...verify, actionPage);
+  await ok(validateEvent, event);
+  send.mockResolvedValueOnce(
+    Response.json({ error: "private-rejection" }, { status: 400 })
+  );
+  expect(await ok(submitEvent, submission)).toMatchObject({
+    phase: "rejected",
+  });
+  expect((await call(submitEvent, submission)).status).toBe(409);
+  queue(...verify, actionPage, {}, ...verify, actionPage);
+  await ok(validateEvent, event);
+  const sent = signal();
+  const release = signal();
+  send.mockImplementationOnce(async () => {
+    sent.resolve();
+    await release.promise;
+    return Response.json({ requestId: "receipt-2" });
+  });
+  const first = ok(submitEvent, submission);
+  await sent.promise;
+  const count = send.mock.calls.length;
+  try {
+    expect(await ok(submitEvent, submission)).toMatchObject({
+      phase: "sending",
+    });
+    expect(send).toHaveBeenCalledTimes(count);
+  } finally {
+    release.resolve();
+  }
+  expect(await first).toMatchObject({ phase: "accepted" });
+  const destination = JSON.parse(String(send.mock.calls.at(-1)?.[1]?.body))
+    .destinations[0];
+  const status = { destination, requestStatus: "PROCESSING" };
+  queue(
+    {
+      requestStatusPerDestination: [
+        {
+          ...status,
+          destination: { ...destination, productDestinationId: "99" },
+        },
+      ],
+    },
+    { requestStatusPerDestination: [status] },
+    {
+      requestStatusPerDestination: [
+        {
+          ...status,
+          requestStatus: "FAILED",
+          errorInfo: {
+            errorCounts: [
+              {
+                reason: "PROCESSING_ERROR_REASON_INVALID_GCLID",
+                recordCount: "1",
+              },
+              { reason: "private-provider-message" },
+            ],
+          },
+        },
+      ],
+    }
+  );
+  expect((await call(eventStatus, key)).status).toBe(422);
+  expect(await ok(eventStatus, key)).toMatchObject({ phase: "processing" });
+  for (let i = 0; i < 2; i++) {
+    expect(await ok(eventStatus, key)).toMatchObject({
+      phase: "failed",
+      attempts: 2,
+      errors: ["invalid_click", "other"],
+    });
+  }
+  expect(send).toHaveBeenCalledTimes(count + 3);
+});
+
+it("expires a validation and stops when the grant disappears during action lookup", async () => {
+  const { key, event, send, queue } = await measurementAccount();
+  queue(...verify, actionPage, {});
+  await ok(validateEvent, event);
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE google_ad_conversions SET validated_at=clock_timestamp()-interval '11 minutes' WHERE workspace_id=${workspaceId} AND event_id=${key.eventId}`;
+    }).pipe(Effect.provide(pg))
+  );
+  expect(await ok(eventStatus, key)).toMatchObject({ phase: "expired" });
+  expect(
+    (await call(submitEvent, { ...event, action: "SUBMIT_CONVERSION" })).status
+  ).toBe(409);
+  queue(...verify, actionPage, {}, ...verify);
+  await ok(validateEvent, event);
+  send.mockImplementationOnce(async () => {
+    await ok("disconnect", {
+      customerId: key.customerId,
+      grantId: key.grantId,
+    });
+    return Response.json(actionPage);
+  });
+  expect(
+    (await call(submitEvent, { ...event, action: "SUBMIT_CONVERSION" })).status
+  ).toBe(403);
+  expect(
+    send.mock.calls.filter(([url]) => String(url).endsWith("events:ingest"))
+  ).toHaveLength(2);
+});
+
+it("pages conversion history without click identifiers or access to other actions", async () => {
+  const { event, key, queue, send } = await measurementAccount();
+  const operation = "conversions/history";
+  const query = {
+    customerId: key.customerId,
+    grantId: key.grantId,
+    actionId: key.actionId,
+    limit: 1,
+  };
+  expect(await ok(operation, query)).toEqual({ events: [], nextCursor: null });
+  expect((await call(operation, { ...query, limit: 26 })).status).toBe(400);
+  const second = { ...event, eventId: crypto.randomUUID() };
+  queue(...verify, actionPage, {}, ...verify, actionPage, {});
+  await ok(validateEvent, event);
+  await ok(validateEvent, second);
+  const count = send.mock.calls.length;
+  const first = await ok(operation, query);
+  expect(first).toMatchObject({
+    events: [{ eventId: second.eventId, phase: "validated", attempts: 0 }],
+    nextCursor: expect.any(String),
+  });
+  const next = { ...query, cursor: first.nextCursor };
+  expect((await call(operation, { ...next, actionId: "55" })).status).toBe(422);
+  expect((await call(operation, next, "stranger")).status).toBe(403);
+  expect(await ok(operation, next)).toMatchObject({
+    events: [{ eventId: key.eventId }],
+    nextCursor: null,
+  });
+  expect(send).toHaveBeenCalledTimes(count);
+});
+
+it("keeps direct measurement permission through refresh and records no click ID in the delivery ledger", async () => {
+  const { event, key, queue, send, route } = await measurementAccount(
+    true,
+    true
+  );
+  queue(
+    { ...tokens, scope: undefined, access_token: "private-rotated" },
+    ...route,
+    actionPage,
+    {},
+    ...route,
+    actionPage,
+    { requestId: "direct-receipt" }
+  );
+  await ok(validateEvent, event);
+  const submission = { ...event, action: "SUBMIT_CONVERSION" };
+  expect(await ok(submitEvent, submission)).toMatchObject({
+    phase: "accepted",
+    attempts: 1,
+  });
+  const [, init] = send.mock.calls.at(-1)!;
+  expect(init?.headers).toHaveProperty(
+    "authorization",
+    "Bearer private-rotated"
+  );
+  const body = JSON.parse(String(init?.body));
+  expect(body.destinations[0]).toMatchObject({
+    loginAccount: { accountId: "22" },
+    operatingAccount: { accountId: "22" },
+  });
+  const stored = await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql`SELECT to_jsonb(c) AS record FROM google_ad_conversions c WHERE workspace_id=${workspaceId} AND event_id=${key.eventId}`;
+    }).pipe(Effect.provide(pg))
+  );
+  expect(stored).toHaveLength(1);
+  expect(JSON.stringify(stored)).not.toContain("private-");
+});

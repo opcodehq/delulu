@@ -16,11 +16,74 @@ import {
 } from "./advertising";
 import { Authentication } from "./middleware";
 
+export function googleAdsScopes(measurement = false) {
+  const ads = "https://www.googleapis.com/auth/adwords";
+  return measurement
+    ? [ads, "https://www.googleapis.com/auth/datamanager"]
+    : [ads];
+}
+
 export const GoogleAdsRoute = Schema.Struct({
   customerId: id,
   loginCustomerId: Schema.NullOr(id),
 });
 const selection = { customerId: id, grantId: uuid };
+export const GoogleConversionKey = Schema.Struct({
+  ...selection,
+  actionId: id,
+  eventId: uuid.check(
+    Schema.makeFilter((value) => value === value.toLowerCase())
+  ),
+});
+export const GoogleConversionEvent = Schema.Struct({
+  ...GoogleConversionKey.fields,
+  occurredAt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  gclid: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,512}$/)),
+  currency: Schema.String.check(Schema.isPattern(/^[A-Z]{3}$/)),
+  value: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+  adUserData: Schema.Literal("granted"),
+  adPersonalization: Schema.Literals(["granted", "denied"]),
+});
+export const SubmitGoogleConversion = Schema.Struct({
+  ...GoogleConversionEvent.fields,
+  action: Schema.Literal("SUBMIT_CONVERSION"),
+});
+export const GoogleConversionHistory = Schema.Struct({
+  ...selection,
+  actionId: id,
+  cursor: Schema.optional(cursor),
+  limit: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 25 }))
+  ),
+});
+export const GoogleConversionStatus = Schema.Struct({
+  attempts: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  ...GoogleConversionKey.fields,
+  phase: Schema.Literals([
+    "validated",
+    "expired",
+    "sending",
+    "rejected",
+    "uncertain",
+    "accepted",
+    "processing",
+    "succeeded",
+    "failed",
+    "partial",
+  ]),
+  errors: Schema.Array(
+    Schema.Literals([
+      "invalid_click",
+      "duplicate",
+      "consent",
+      "too_old",
+      "other",
+    ])
+  ),
+  warnings: Schema.Boolean,
+  validatedAt: Schema.NonEmptyString,
+  submittedAt: Schema.NullOr(Schema.NonEmptyString),
+});
 export const GoogleAdsReceipt = Schema.Struct({
   ...GoogleAdsRoute.fields,
   grantId: uuid,
@@ -508,7 +571,9 @@ const group = HttpApiGroup.make("googleAds")
     }),
     HttpApiEndpoint.post("start", "/start", {
       ...common,
-      payload: Schema.Struct({}),
+      payload: Schema.Struct({
+        measurement: Schema.optional(Schema.Literal(true)),
+      }),
       success: AdvertisingStart,
     }),
     HttpApiEndpoint.post("callback", "/callback", {
@@ -570,6 +635,31 @@ const group = HttpApiGroup.make("googleAds")
       ...common,
       payload: Schema.Struct(request),
       success: GoogleAdsCampaigns,
+    }),
+    HttpApiEndpoint.post("validateGoogleConversion", "/conversions/validate", {
+      ...common,
+      payload: GoogleConversionEvent,
+      success: GoogleConversionStatus,
+    }),
+    HttpApiEndpoint.post("submitGoogleConversion", "/conversions/submit", {
+      ...common,
+      payload: SubmitGoogleConversion,
+      success: GoogleConversionStatus,
+    }),
+    HttpApiEndpoint.post("googleConversionHistory", "/conversions/history", {
+      ...common,
+      payload: GoogleConversionHistory,
+      success: Schema.Struct({
+        events: Schema.Array(GoogleConversionStatus).check(
+          Schema.isMaxLength(25)
+        ),
+        nextCursor: Schema.NullOr(cursor),
+      }),
+    }),
+    HttpApiEndpoint.post("googleConversionStatus", "/conversions/status", {
+      ...common,
+      payload: GoogleConversionKey,
+      success: GoogleConversionStatus,
     }),
     HttpApiEndpoint.post("conversionActions", "/conversion-actions", {
       ...common,
