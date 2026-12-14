@@ -31,6 +31,10 @@ import {
   threadsTopicIssue,
 } from "@delulu/core/publishing/threads";
 import { tikTokSubmissionIssue } from "@delulu/core/publishing/tiktok";
+import {
+  twitterMediaErrors,
+  validateTwitterContent,
+} from "@delulu/core/publishing/twitter";
 import { youtubeContentIssue } from "@delulu/core/publishing/youtube";
 import { contentForAccount } from "@/features/publishing/custom-content";
 import {
@@ -49,6 +53,15 @@ type Segment = FullPostType["content"][number];
 
 function mediaIssue(socialType: SocialType, segments: Segment[]) {
   const rules = PLATFORM_MEDIA_RULES[socialType];
+  if (socialType === "TWITTER") {
+    for (const [index, segment] of segments.entries()) {
+      const [issue] = twitterMediaErrors(segment.media);
+      if (issue) {
+        return `Post ${index + 1}: ${issue}`;
+      }
+    }
+    return null;
+  }
   const media = segments.flatMap((segment) => segment.media);
   if (socialType === "FACEBOOK") {
     return facebookFeedMediaIssue(media.map((item) => item.mediaType)) ?? null;
@@ -139,6 +152,17 @@ export function getPublishIssues(
       );
       if (message) {
         push("content", message);
+      }
+      continue;
+    }
+    if (
+      socialType === "TWITTER" &&
+      target?.type === "TWITTER" &&
+      target.settings.format === "article"
+    ) {
+      const [issue] = validateTwitterContent(target.settings, segments);
+      if (issue) {
+        push("article", issue);
       }
       continue;
     }

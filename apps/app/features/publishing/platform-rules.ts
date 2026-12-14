@@ -17,6 +17,7 @@ import type {
   SocialType,
 } from "@delulu/core/publishing/post";
 import { SocialTypes } from "@delulu/core/publishing/post";
+import { TWITTER_MAX_IMAGES } from "@delulu/core/publishing/twitter";
 
 // Document MIME types supported by LinkedIn
 export const LINKEDIN_DOCUMENT_MIME_TYPES = [
@@ -74,7 +75,7 @@ export const PLATFORM_CHARACTER_LIMITS: Record<SocialType, number | undefined> =
 // ============================================================================
 
 export const PLATFORM_IMAGE_LIMITS: Record<SocialType, number> = {
-  [SocialTypes.TWITTER]: 4,
+  [SocialTypes.TWITTER]: TWITTER_MAX_IMAGES,
   [SocialTypes.LINKEDIN]: LINKEDIN_MAX_IMAGES,
   [SocialTypes.FACEBOOK]: FACEBOOK_MAX_IMAGES,
   [SocialTypes.INSTAGRAM]: getAllMediaRules().INSTAGRAM?.maxImages ?? 20,

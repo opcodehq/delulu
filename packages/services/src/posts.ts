@@ -56,7 +56,10 @@ import {
   threadsSequenceIssue,
 } from "@delulu/core/publishing/threads";
 import { tikTokSubmissionIssue } from "@delulu/core/publishing/tiktok";
-import { validateTwitterContent } from "@delulu/core/publishing/twitter";
+import {
+  twitterMediaErrors,
+  validateTwitterContent,
+} from "@delulu/core/publishing/twitter";
 import {
   hasVideoCover,
   videoCoverIssue,
@@ -505,6 +508,7 @@ export class PostService extends Context.Service<
             target.settings.platform === "TIKTOK" ||
             target.settings.platform === "INSTAGRAM" ||
             target.settings.platform === "PINTEREST" ||
+            target.settings.platform === "TWITTER" ||
             target.settings.platform === "THREADS"
           ) {
             for (const segment of segmentsByGroup.get(target.groupId) ?? []) {
@@ -830,9 +834,32 @@ export class PostService extends Context.Service<
             target.settings.platform === "TWITTER" &&
             value.intent !== "draft"
           ) {
+            const content =
+              submitting || value.submitForReview
+                ? segments.map((segment, position) => {
+                    const media = segment.media.map((ref) => {
+                      const row = mediaById.get(ref.id);
+                      return {
+                        mediaType: row?.mediaType.toUpperCase() ?? "",
+                        mimeType: row?.mimeType,
+                        url: row?.url,
+                      };
+                    });
+                    const errors = media.some((item) => !item.mediaType)
+                      ? ["Every X attachment must be ready in this workspace"]
+                      : twitterMediaErrors(media);
+                    for (const message of errors) {
+                      issues.push({
+                        path: `targets[${index}].groupId`,
+                        message: `Post ${position + 1}: ${message}`,
+                      });
+                    }
+                    return { text: segment.text, media };
+                  })
+                : segments;
             for (const message of validateTwitterContent(
               target.settings.values,
-              segments
+              content
             )) {
               issues.push({ path: `targets[${index}].settings`, message });
             }

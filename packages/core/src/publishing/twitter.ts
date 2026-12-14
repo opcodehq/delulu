@@ -126,6 +126,49 @@ export function twitterReplyIssue(
   }
 }
 
+export const TWITTER_MAX_IMAGES = 4;
+const gifPath = /^[^?#]*\.gif(?:[?#]|$)/i;
+interface TwitterAttachment {
+  readonly mediaType: string;
+  readonly mimeType?: string;
+  readonly url?: string;
+  readonly bucketUrl?: string;
+  readonly bucketKey?: string;
+}
+
+export function twitterMediaErrors(media: readonly TwitterAttachment[]) {
+  const errors: string[] = [];
+  const videos = media.filter((m) => m.mediaType === "VIDEO");
+  const images = media.filter((m) => m.mediaType === "IMAGE");
+
+  if (media.some((item) => item.mediaType === "DOCUMENT")) {
+    errors.push("X posts cannot contain documents");
+  }
+  if (
+    media.length > 1 &&
+    media.some(
+      (item) =>
+        item.mimeType?.toLowerCase() === "image/gif" ||
+        [item.url, item.bucketUrl, item.bucketKey].some(
+          (path) => path && gifPath.test(path)
+        )
+    )
+  ) {
+    errors.push("An animated GIF must be the only attachment on an X post");
+  }
+  if (videos.length > 1) {
+    errors.push("X supports only one video per tweet");
+  }
+  if (videos.length > 0 && images.length > 0) {
+    errors.push("X does not support mixing videos and images");
+  }
+  if (images.length > TWITTER_MAX_IMAGES) {
+    errors.push(`X supports at most ${TWITTER_MAX_IMAGES} images per tweet`);
+  }
+
+  return errors;
+}
+
 /** Shared by composer, service validation and the provider boundary. */
 export function validateTwitterContent(
   settings: TwitterSettings,

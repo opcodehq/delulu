@@ -652,6 +652,14 @@ A worker can resume a thread after a confirmed segment when the saved platform, 
 
 Before the fix, the worker stopped after a confirmed root. The simulated Threads retry sent only the missing reply and recorded the original root. A concurrent PostgreSQL update also proved that a worker reading stale progress skips dispatch even when the attempt count stays unchanged. Local checks passed 466 provider tests, five worker unit tests with one existing skip, 95 publish-target integration tests and 109 API integration tests. Evidence is in `.context/thread-guard-*.log`. No live accounts were used.
 
+### X attachment checks and approval details · 2026-12-14
+
+PV03 previously accepted an X thread for review with a GIF and photo together in its second post. The submission service now checks the media type, MIME type and workspace for each attachment. The composer names the affected post and checks native Articles separately from short posts. Drafts remain editable.
+
+Approvers can inspect selected Instagram Story and Trial Reel settings, Facebook Page destinations, Threads reply controls and preview links, explicit attachment descriptions, and YouTube tags, title and disclosures. The YouTube editor saves one tag per line. Desktop and mobile fixtures use different draft and submitted content.
+
+Local evidence in `.context/x-submission-*` includes the original acceptance of the invalid thread, 303 service, 136 API and 174 worker integration cases on disposable PostgreSQL. Combined branch checks covered 56 approval and revision cases. Provider eligibility and live delivery remain unverified.
+
 ### Native X Article delivery · 2026-12-13
 
 Fixed a worker preflight that rejected long Articles under the tweet limit. Fresh and resumed long Articles reached the simulated publisher, while an equally long tweet and an Article missing its title failed validation. The [Article checkpoint](../../packages/connections/src/platforms/twitter/article-checkpoint.ts) distinguishes a saved draft from an attempted publication and verifies ownership during recovery. Contradictory responses, an in-flight marker or a conflicting saved result require reconciliation.

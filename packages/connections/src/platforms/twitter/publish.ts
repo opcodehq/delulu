@@ -5,6 +5,7 @@ import type {
 } from "@delulu/core/publishing/post";
 import {
   parseTwitterPostId,
+  twitterMediaErrors,
   validateTwitterContent,
 } from "@delulu/core/publishing/twitter";
 import { Client } from "@xdevplatform/xdk";
@@ -42,7 +43,6 @@ import type {
 } from "../../types";
 import { articleCheckpoint, articleOwner } from "./article-checkpoint";
 import { PROVIDER } from "./constants";
-import { twitterMediaErrors } from "./rules";
 
 const PARAGRAPH_BREAK = /\r?\n/;
 const POLL_MAX_ATTEMPTS = 30;

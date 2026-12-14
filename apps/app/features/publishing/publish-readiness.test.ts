@@ -474,3 +474,50 @@ it("checks YouTube metadata on the selected version and rejects extra attachment
     expect(check(item)).toMatchObject([{ id: "yt:content" }]);
   }
 });
+
+it("checks X attachments per post and names an invalid follow-up", () => {
+  const x = [provider("x", SocialTypes.TWITTER)];
+  const animation = { mediaType: "IMAGE", bucketKey: "animation.GIF" } as const;
+  const photo = { mediaType: "IMAGE", bucketKey: "photo.jpg" } as const;
+  const first = segment("Opening", [animation]);
+  expect(
+    getPublishIssues(x, post([first, segment("Details", [photo])]))
+  ).toEqual([]);
+  expect(
+    getPublishIssues(x, post([first, segment("Details", [photo, animation])]))
+  ).toMatchObject([
+    {
+      message:
+        "x: Post 2: An animated GIF must be the only attachment on an X post",
+    },
+  ]);
+});
+
+it("uses X Article requirements instead of a short post length limit", () => {
+  const issues = (
+    title: string,
+    media: FullPostType["content"][number]["media"] = []
+  ) =>
+    getPublishIssues(
+      [provider("x", SocialTypes.TWITTER)],
+      post([segment("a".repeat(500), media)]),
+      {
+        x: {
+          socialProviderId: "x",
+          type: "TWITTER",
+          settings: {
+            format: "article",
+            articleTitle: title,
+            replyRestriction: "everyone",
+          },
+        },
+      }
+    );
+  expect(issues("Title")).toEqual([]);
+  expect(issues("")).toMatchObject([
+    { message: "x: Add a title for your X Article" },
+  ]);
+  expect(issues("Title", [{ mediaType: "VIDEO" }])).toMatchObject([
+    { message: "x: X Articles support one optional cover image" },
+  ]);
+});

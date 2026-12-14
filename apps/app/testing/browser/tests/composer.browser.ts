@@ -21,6 +21,22 @@ async function postSettings(page: Page) {
   return page.getByRole("complementary", { name: "Post settings" });
 }
 
+test("a long X Article is ready once it has a title and body", async ({
+  page,
+}) => {
+  await page.goto("/post?accounts");
+  await chip(page, "swaraj").first().click();
+  await page.getByRole("radio", { name: "Article" }).click();
+  await page.getByLabel("Article title").fill("Field notes");
+  await page
+    .getByRole("textbox", { name: "Post content", exact: true })
+    .fill("A longer body. ".repeat(40));
+  const settings = await postSettings(page);
+  await expect(
+    settings.getByText("Ready to publish", { exact: true })
+  ).toBeVisible();
+});
+
 test("composer explains what each channel needs before publishing", async ({
   page,
 }) => {

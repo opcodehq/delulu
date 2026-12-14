@@ -1894,6 +1894,87 @@ it("preserves the Threads audience, topic and preview on a scheduled revision an
   );
 });
 
+it("checks every X attachment before review and scheduling, including Article covers", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const setup = yield* fixture;
+      const sql = yield* SqlClient.SqlClient;
+      const posts = yield* PostService;
+      const target = setup.value.targets[0]!;
+      const image = makeId(MediaId);
+      const gif = makeId(MediaId);
+      const video = makeId(MediaId);
+      const other = yield* fixture;
+      const foreign = makeId(MediaId);
+      yield* sql`UPDATE connections SET platform='TWITTER' WHERE id=${target.connectionId}`;
+      yield* sql`INSERT INTO media(id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,status)
+      VALUES (${image},${setup.workspaceId},${image},'https://example.test/image','image','image/jpeg',500,'ready'),
+      (${gif},${setup.workspaceId},${gif},'https://example.test/animation','image','image/gif',500,'ready'),
+      (${video},${setup.workspaceId},${video},'https://example.test/movie','video','video/mp4',500,'ready'),
+      (${foreign},${other.workspaceId},${foreign},'https://example.test/private','image','image/jpeg',500,'ready')`;
+      const write = (
+        ids: string[],
+        article = false
+      ): typeof PostWrite.Type => ({
+        ...setup.value,
+        targets: [
+          {
+            ...target,
+            settings: {
+              platform: "TWITTER",
+              values: {
+                replyRestriction: "everyone",
+                ...(article
+                  ? { format: "article" as const, articleTitle: "News" }
+                  : {}),
+              },
+            },
+          },
+        ],
+        groups: [
+          {
+            ...setup.value.groups[0]!,
+            segments: [
+              ...(article ? [] : [{ text: "Opening", media: [] }]),
+              { text: "Details", media: ids.map((id) => ({ id })) },
+            ],
+          },
+        ],
+      });
+      const before = prepared.length;
+      for (const [value, reason] of [
+        [write([gif, image]), "animated GIF"],
+        [write([image, video]), "mixing videos"],
+        [write([video], true), "cover image"],
+        [write([foreign]), "ready"],
+        [write([makeId(MediaId)]), "ready"],
+      ] as const) {
+        for (const submitForReview of [true, false]) {
+          const failure = yield* posts
+            .create({ ...setup, value: { ...value, submitForReview } })
+            .pipe(Effect.flip);
+          expect(failure).toMatchObject({
+            _tag: "ValidationError",
+            issues: expect.arrayContaining([
+              expect.objectContaining({
+                message: expect.stringContaining(reason),
+              }),
+            ]),
+          });
+        }
+      }
+      expect(prepared).toHaveLength(before);
+      const draft = yield* posts.create({
+        ...setup,
+        value: { ...write([image, video]), intent: "draft" },
+      });
+      expect(draft.status).toBe("draft");
+      const selected = yield* posts.create({ ...setup, value: write([image]) });
+      expect(selected.status).toBe("scheduled");
+    }).pipe(Effect.provide(App))
+  );
+});
+
 it("keeps the YouTube category and disclosures on the scheduled revision when the draft changes", async () => {
   await Effect.runPromise(
     Effect.gen(function* () {
