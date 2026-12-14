@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, type Route, test } from "@playwright/test";
 import { fixtureOrigin } from "../fixture-origin";
 import { downloadAdReport } from "./download-ad-report";
 import { guardFixtureRequests } from "./fixture-guards";
@@ -73,6 +73,7 @@ async function setup(
   );
   let saved = false;
   const overrides = [...mismatches];
+  let continuation = 0;
   let wrongKind = true;
   await page.route(api + "*", async (request) => {
     const req = request.request();
@@ -190,20 +191,35 @@ async function setup(
           level: "adGroup",
         });
         expect(body).not.toHaveProperty("loginCustomerId");
+        if (body.cursor) {
+          expect(body.cursor).toBe("batch-two");
+          continuation++;
+        }
         return request.fulfill({
           json: {
-            account: { ...account, ...overrides.shift() },
+            account: {
+              ...account,
+              ...overrides.shift(),
+              ...(body.cursor && continuation === 3
+                ? { loginCustomerId: "33" }
+                : {}),
+            },
             level: body.level,
             since: body.since,
             until: body.until,
             fetchedAt: Date.now(),
-            nextCursor: body.cursor ? "fresh-token" : "batch-two",
+            nextCursor: body.cursor
+              ? continuation <= 2
+                ? "fresh-token"
+                : null
+              : "batch-two",
             rows: [
               {
                 campaignId: "1",
                 campaignName: null,
-                adGroupId: "2",
-                adGroupName: "Autumn",
+                adGroupId: body.cursor && continuation > 2 ? "3" : "2",
+                adGroupName:
+                  body.cursor && continuation > 2 ? "Spring" : "Autumn",
                 adId: null,
                 adName: null,
                 adType: null,
@@ -377,6 +393,35 @@ test("recovers lost callback and completion responses, verifies the manager rout
   await expect(panel.getByText("Autumn · 2")).toHaveCount(0);
   await button("Run report").click();
   await expect(panel.getByText("Autumn · 2")).toBeVisible();
+  const full = "Download full report (CSV)";
+  const downloads: string[] = [];
+  page.on("download", (file) => downloads.push(file.suggestedFilename()));
+  await button(full).click();
+  await expect(panel.getByRole("alert")).toContainText("repeated");
+  await button(full).click();
+  await expect(panel.getByRole("alert")).toContainText("Couldn’t download");
+  expect(downloads).toEqual([]);
+  let hold!: (value: Route) => void;
+  const pending = new Promise<Route>((resolve) => {
+    hold = resolve;
+  });
+  await page.route(api + "report", hold, { times: 1 });
+  await button(full).click();
+  const paused = await pending;
+  await button("Cancel download").click();
+  await paused.abort();
+  await expect(panel.getByText("Download canceled.")).toBeVisible();
+  expect(downloads).toEqual([]);
+  const complete = await downloadAdReport(panel, full);
+  expect(complete.trimEnd().split("\r\n")).toHaveLength(3);
+  expect(complete).toContain(",1,,2,Autumn,");
+  expect(complete).toContain(",1,,3,Spring,");
+  expect(complete).not.toContain("batch-two");
+  expect(complete).not.toContain(grantId);
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  await expect(
+    panel.getByText("Spend so far · USD 0.000000 · 1 row")
+  ).toBeVisible();
   await page.getByRole("combobox", { name: "Report level" }).click();
   await page.getByRole("option", { name: "Creative library" }).click();
   await button("Load creatives").click();

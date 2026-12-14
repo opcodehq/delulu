@@ -1,9 +1,13 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Locator, test } from "@playwright/test";
 
-export async function downloadAdReport(report: Locator) {
+export async function downloadAdReport(
+  report: Locator,
+  name = "Export 1 row (CSV)"
+) {
   const exportButton = report.getByRole("button", {
-    name: "Export 1 row (CSV)",
+    name,
+    exact: true,
   });
   await exportButton.focus();
   await expect(exportButton).toBeFocused();

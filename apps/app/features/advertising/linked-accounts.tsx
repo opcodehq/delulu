@@ -183,6 +183,7 @@ export function LinkedAccounts({
                         connection.provider,
                         item.grantId,
                         item.loginCustomerId,
+                        item.testAccount,
                         item.currency,
                         item.timeZone,
                       ])}
