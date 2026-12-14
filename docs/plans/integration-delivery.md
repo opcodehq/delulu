@@ -815,6 +815,12 @@ New Bluesky checkpoints include the post, connection, author DID and segment cou
 
 A competing-worker regression reproduced a deadlock between the workspace stats trigger and the worker’s billing lock. Lease acquisition now skips locked posts and targets and requests a fresh read after one second. It does not increment the target attempt counter while waiting. The local worker suite covers both lock conflicts, concurrent recovery, changed identity and conflicting outcomes. Evidence is in `.context/bs-deadlock-red.log` and `.context/bs-ownership-*`. No deployed database or live Bluesky account was used.
 
+### Worker and provider receipt consistency · 2026-12-14
+
+Recovery now checks legacy X and Threads segment IDs and X Article publication IDs even when a worker saved a success. LinkedIn and Farcaster results must match the selected post, connection and any existing provider receipt. A missing final receipt can still recover from a matching worker result with a valid remote ID. A saved LinkedIn video create also needs matching owner and audience settings. A platform mismatch blocks recovery.
+
+Four unit regressions initially failed. Disposable PostgreSQL checks cover repeated delivery of matched and contradictory LinkedIn and Farcaster jobs, including the remote ID and a single completion event without another provider call. See `.context/publication-consistency-*` for offline evidence. These tests do not validate live provider permissions.
+
 ### Thread recovery after media removal · 2026-12-14
 
 Threads previously accepted a scheduled reply with 21 attachments. The composer and submission service now check every segment for text, empty replies, ready workspace media and the 20-item limit. The publisher shares those limits. Incomplete drafts remain editable.

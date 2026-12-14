@@ -21,6 +21,7 @@ import {
 } from "./platforms/facebook/checkpoint";
 import { castHash, castPermalink } from "./platforms/farcaster/cast";
 import { LocalPostName } from "./platforms/google-business/checkpoint";
+import { linkedInCreate } from "./platforms/linkedin/checkpoint";
 import type { PostResult, PublishContext } from "./types";
 
 export const linkedInPostId = z.string().regex(linkedInPostUrn);
@@ -174,6 +175,66 @@ export function facebookExecutionReceipt(
   };
 }
 
+function matchesLinkedInAudience(
+  saved: Pick<
+    Extract<Receipt, { platform: "LINKEDIN" }>,
+    "profileId" | "organization" | "visibility" | "disableResharing"
+  >,
+  values: object,
+  targetType: unknown
+) {
+  const page = isLinkedInPage(
+    saved.profileId,
+    typeof targetType === "string" ? targetType : undefined
+  );
+  return (
+    saved.organization === page &&
+    "visibility" in values &&
+    saved.visibility === values.visibility &&
+    (saved.disableResharing ?? false) ===
+      ("disableResharing" in values ? values.disableResharing : false) &&
+    !linkedInAudienceIssue(saved.visibility, page)
+  );
+}
+
+// A failed final receipt write can leave the fenced worker result alone,
+// or alongside the intent saved immediately before a LinkedIn video create.
+export function recoverSocialExecution(
+  platform: "LINKEDIN" | "FARCASTER",
+  progress: Record<string, unknown>,
+  values: object,
+  target: { profileId: unknown; linkedinTargetType?: unknown },
+  result: PostResult
+) {
+  const platformPostId = result.platformPostId;
+  const empty = Object.keys(progress).length === 0;
+  if (platform === "FARCASTER") {
+    if (empty && castHash.safeParse(platformPostId).success) {
+      return { platformPostId, platformPostUrl: castPermalink(platformPostId) };
+    }
+    return;
+  }
+  if (!linkedInPostId.safeParse(platformPostId).success) {
+    return;
+  }
+  if (!empty) {
+    const intent = linkedInCreate.safeParse(progress).data;
+    if (
+      !intent ||
+      intent.postId !== result.postId ||
+      intent.connectionId !== result.platformId ||
+      intent.profileId !== target.profileId ||
+      !matchesLinkedInAudience(intent, values, target.linkedinTargetType) ||
+      "card" in values ||
+      "poll" in values ||
+      "reshareOf" in values
+    ) {
+      return;
+    }
+  }
+  return { platformPostId, platformPostUrl: linkedInPostUrl(platformPostId) };
+}
+
 export function recoverPublication(
   platform: string,
   state: Record<string, unknown>,
@@ -254,19 +315,8 @@ export function recoverPublication(
       ) {
         return;
       }
-      const page = isLinkedInPage(
-        receipt.profileId,
-        typeof target.linkedinTargetType === "string"
-          ? target.linkedinTargetType
-          : undefined
-      );
       if (
-        receipt.organization !== page ||
-        !("visibility" in values) ||
-        receipt.visibility !== values.visibility ||
-        (receipt.disableResharing ?? false) !==
-          ("disableResharing" in values ? values.disableResharing : false) ||
-        linkedInAudienceIssue(receipt.visibility, page)
+        !matchesLinkedInAudience(receipt, values, target.linkedinTargetType)
       ) {
         return;
       }
