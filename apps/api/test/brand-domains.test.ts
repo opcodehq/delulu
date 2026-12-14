@@ -117,6 +117,7 @@ it("protects domain enrollment and uses only operator-configured checks", async 
   expect(response.headers.get("cache-control")).toBe("no-store");
   const claim = (await response.json()) as { id: string; proof: string };
   expect(claim).toMatchObject({
+    agencyId,
     hostname,
     txtName: "_delulu." + hostname,
     cnameTarget: operator.target,
@@ -169,6 +170,7 @@ it("protects domain enrollment and uses only operator-configured checks", async 
   expect(text).not.toContain("private-cloudflare-token");
   expect(text).not.toContain(hostnameId);
   expect(JSON.parse(text)).toMatchObject({
+    agencyId,
     ownership: true,
     routing: true,
     hostnameActive: true,
@@ -265,12 +267,15 @@ it("protects domain enrollment and uses only operator-configured checks", async 
   ).toBe(403);
   expect(await resolve()).toMatchObject({ claimId: id.id });
   const revoke = () => call("revoke", { ...id, action: "REVOKE_DOMAIN" });
-  expect(await (await revoke()).json()).toEqual(await (await revoke()).json());
+  const revoked = await (await revoke()).json();
+  expect(revoked).toMatchObject({ agencyId, ...id });
+  expect(revoked).toEqual(await (await revoke()).json());
   expect(await resolve()).toBeNull();
   expect((await visit("/")).status).toBe(404);
   expect((await visit(current!)).status).toBe(404);
   expect((await call("refresh", id)).status).toBe(404);
   expect(await (await call("status", id)).json()).toMatchObject({
+    agencyId,
     revokedAt: expect.any(String),
     verifiedUntil: null,
   });

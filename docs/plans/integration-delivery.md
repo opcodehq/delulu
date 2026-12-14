@@ -619,6 +619,8 @@ On disposable PostgreSQL, the 0044 checkout reported 44 recorded and zero pendin
 
 ### Agency domain ownership and routing eligibility · private verification
 
+On 2026-12-14 the private domain API added the authorized agency to individual claims. A mixed list, another agency’s claim for the same hostname and a changed proof during refresh all trigger list recovery before any further changes. Local evidence in `.context/pin-validation-claim-*.log` includes the failing fixture, six passing browser cases, 405 disposable database tests and 541 unit tests. DNS and Cloudflare were simulated.
+
 The [domain workflow](../features/brand-domains.md) uses a separate DNS challenge for each claim. The private owner API can claim, inspect, refresh and revoke. The resolver checks the exact operator mapping, a current verification and a published brand. The proposed table remains outside the migration journal and the HTTP handlers remain outside production routing.
 
 Simulated DNS and Cloudflare checks and isolated PostgreSQL tests covered malformed hosts, conflicting records, separate TLS and routing states, foreign sessions, concurrent claims, ownership changes, stale responses, expiry, revocation and transfer. Local verification passed 507 unit tests and 394 integration tests across database, services and HTTP API, plus type checks, lint and the Workers import boundary. Evidence is in `.context/brand-domain-*.log`. No external domain was provisioned or queried.

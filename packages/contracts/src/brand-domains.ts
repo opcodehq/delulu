@@ -10,6 +10,7 @@ import { Authentication } from "./middleware";
 
 const uuid = Schema.String.check(Schema.isUUID(4));
 const claim = Schema.Struct({
+  agencyId: Schema.NonEmptyString,
   id: uuid,
   hostname: Schema.NonEmptyString,
   proof: uuid,
