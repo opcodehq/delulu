@@ -6,6 +6,7 @@ import {
 import { TokenCipher } from "@delulu/core";
 import {
   type AnalyticsProviderError,
+  accountHistoryStart,
   InsightMedia,
   type InsightPeriod,
 } from "@delulu/core/domain/analytics";
@@ -81,9 +82,7 @@ export const instagramPeriod = Effect.fn("Instagram.period")(function* (
   request: { since: string; until: string }
 ) {
   const today = yield* DateTime.now;
-  const oldest = DateTime.formatIsoDateUtc(
-    DateTime.subtract(today, { days: 90 })
-  );
+  const oldest = accountHistoryStart(today);
   const availableSince = request.since < oldest ? oldest : request.since;
   const windows = yield* Effect.forEach(
     reportingWindows(availableSince, request.until),

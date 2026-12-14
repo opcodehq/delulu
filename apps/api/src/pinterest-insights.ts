@@ -1,9 +1,11 @@
-import { InsightMedia } from "@delulu/core/domain/analytics";
+import {
+  accountHistoryStart,
+  InsightMedia,
+} from "@delulu/core/domain/analytics";
 import { DateTime, Effect, Schema } from "effect";
 import {
   dailyInsights,
   date,
-  dayMs,
   lastDay,
   type ReportDates,
 } from "./daily-insights";
@@ -89,7 +91,7 @@ export const pinterestPeriod = Effect.fn("Pinterest.period")(function* (
   range: ReportDates
 ) {
   const now = yield* DateTime.now;
-  const earliest = date(DateTime.toEpochMillis(now) - 90 * dayMs);
+  const earliest = accountHistoryStart(now);
   if (range.since < earliest) {
     return dailyInsights(range, new Map(), true);
   }

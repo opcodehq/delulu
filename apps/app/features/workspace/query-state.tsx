@@ -11,6 +11,8 @@ export const taggedMessage = (error: Error): string => {
       return "You do not have permission to view this workspace resource.";
     case "NotFoundError":
       return "This workspace resource is no longer available.";
+    case "AnalyticsSelectionError":
+      return "The report does not match this workspace, account or period. Reload it to continue.";
     case "AnalyticsProviderError":
       return "The platform provider is unavailable. Cached data may still be shown.";
     default:

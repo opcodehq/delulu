@@ -21,6 +21,12 @@ const post = {
 	selectedRevisionId: ids.revisionId,
 	targets: [target],
 };
+const reporting = {
+	workspaceId: "workspace",
+	connectionId: "account",
+	windowDays: 7,
+	platform: "THREADS",
+};
 const metric = {
 	id: "remote",
 	receipt: { postId: "post", targetId: "target" },
@@ -97,7 +103,7 @@ for (const [name, topPosts] of Object.entries({
 					});
 					return {
 						topPosts,
-						reporting: { platform: "THREADS" },
+						reporting,
 						stale: true,
 						cachedAt: "2026-12-10T12:00:00Z",
 					};
@@ -110,3 +116,19 @@ for (const [name, topPosts] of Object.entries({
 		},
 	);
 }
+
+test("rejects a matching receipt in the wrong account or period", async () => {
+	for (const patch of [
+		{ workspaceId: "other" },
+		{ connectionId: "other" },
+		{ windowDays: 30 },
+	]) {
+		const client = {
+			request: async (op) =>
+				op === "posts.get"
+					? post
+					: { reporting: { ...reporting, ...patch }, topPosts: [metric] },
+		};
+		await assert.rejects(deliveryReport(client, ids), /report/i);
+	}
+});

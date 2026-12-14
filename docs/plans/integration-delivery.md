@@ -72,6 +72,8 @@ The [PV09 verification cases](launch-provider-acceptance.md) are opt-in. Offline
 
 ## 2. Analytics
 
+On 2026-12-14 the dashboard, CSV, CLI and both SDK report helpers rejected mismatched workspaces, accounts and reporting windows in local tests. Instagram and Pinterest expose the 90-day account history cutoff. Deleting a ranked LinkedIn post during a provider read now prevents cache writes and completion events. Local verification passed 1,203 unit tests, 568 database integration tests, 36 browser checks and installed JS and Python client checks. See `.context/pin-validation-analytics-final-*.log`. Provider comparisons still require authorized accounts.
+
 Start with Instagram and the same published receipt used in 1A. Recover or implement YouTube, Threads, Pinterest, Facebook, LinkedIn, X, TikTok and Google Business next. Assess every remaining destination for available account, post and channel metrics. Keep operational delivery counts separate from provider metrics.
 
 Expose metric definitions, units, time zones, periods, freshness, pagination, backfill limits and missing-data reasons in API and dashboard. Test real zero vs unavailable, duplicate pages, rate limits, token expiry and late corrections. Compare an authorized sample with provider reporting before claiming live accuracy. Add exports and scoped completion events.

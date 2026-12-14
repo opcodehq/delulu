@@ -484,6 +484,7 @@ export interface FixtureConfig
   tiktokCreator?: "private" | "public";
   connections?: boolean;
   reportingAccounts?: boolean;
+  mismatchedReport?: "workspaceId" | "connectionId" | "windowDays";
   pagedAccounts?: boolean;
   /** Make workspace A a team workspace with this role and sharing policy. */
   team?: {
@@ -1205,7 +1206,24 @@ export function installFixtures() {
       method === "GET" &&
       reportPath.test(url.pathname)
     ) {
-      body = analyticsFixture(url.pathname.split("/").at(-2)!, now);
+      const report = analyticsFixture(
+        url.pathname.split("/").at(-2)!,
+        now,
+        Number(url.searchParams.get("windowDays") ?? 30)
+      );
+      const mismatch =
+        report.reporting.platform === "LINKEDIN"
+          ? config.mismatchedReport
+          : undefined;
+      body = mismatch
+        ? {
+            ...report,
+            reporting: {
+              ...report.reporting,
+              [mismatch]: mismatch === "windowDays" ? 7 : "another",
+            },
+          }
+        : report;
     } else if (url.pathname.endsWith("/analytics/operational")) {
       body = {
         workspaceId: url.pathname.split("/")[3],

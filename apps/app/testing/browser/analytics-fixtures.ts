@@ -104,7 +104,11 @@ const reports: Record<
   },
 };
 
-export function analyticsFixture(id: string, now: string): LiveInsights {
+export function analyticsFixture(
+  id: string,
+  now: string,
+  windowDays: number
+): LiveInsights {
   const { platform, timeZone, ranking, totals } = reports[id]!;
   const period = {
     since: "2026-10-02",
@@ -238,12 +242,19 @@ export function analyticsFixture(id: string, now: string): LiveInsights {
   };
   return {
     reporting: {
+      workspaceId: "workspace_a",
+      connectionId: id,
+      windowDays,
       platform,
       timeZone,
       interval: "day",
       unit: "count",
       endExclusive: true,
       maxWindowDays: 90,
+      historyStart:
+        platform === "PINTEREST" || platform === "INSTAGRAM"
+          ? "2026-07-05"
+          : null,
       freshSeconds: 3600,
       definitions:
         platform === "PINTEREST"

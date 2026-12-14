@@ -1011,12 +1011,16 @@ AnalyticsOperationalResponse = TypedDict("AnalyticsOperationalResponse", {
 })
 
 AnalyticsInsightsResponseReporting = TypedDict("AnalyticsInsightsResponseReporting", {
+    'workspaceId': str,
+    'connectionId': str,
+    'windowDays': int,
     'platform': str,
     'timeZone': str,
     'interval': Literal['day'],
     'unit': Literal['count'],
     'endExclusive': Literal[True],
     'maxWindowDays': float | Literal['Infinity', '-Infinity', 'NaN'],
+    'historyStart': str | None,
     'freshSeconds': float | Literal['Infinity', '-Infinity', 'NaN'],
     'definitions': dict[str, str],
     'ranking': str,

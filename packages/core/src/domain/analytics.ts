@@ -79,14 +79,25 @@ export const InsightMedia = Schema.Struct({
 });
 export type InsightMedia = typeof InsightMedia.Type;
 
+/** Earliest completed UTC day supported by the Instagram and Pinterest readers. */
+export const accountHistoryStart = (now: DateTime.DateTime) =>
+  DateTime.formatIsoDateUtc(DateTime.subtract(now, { days: 90 }));
+
 export const LiveInsights = Schema.Struct({
   reporting: Schema.Struct({
+    workspaceId: Schema.String,
+    connectionId: Schema.String,
+    windowDays: Schema.Int.check(
+      Schema.isGreaterThanOrEqualTo(1),
+      Schema.isLessThanOrEqualTo(90)
+    ),
     platform: Schema.String,
     timeZone: Schema.String,
     interval: Schema.Literal("day"),
     unit: Schema.Literal("count"),
     endExclusive: Schema.Literal(true),
     maxWindowDays: Schema.Number,
+    historyStart: Schema.NullOr(Schema.String),
     freshSeconds: Schema.Number,
     definitions: Schema.Record(Schema.String, Schema.String),
     ranking: Schema.String,

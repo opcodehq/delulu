@@ -14,6 +14,7 @@ import {
   linkedInPollDurations,
   makeComposerPostWrite,
   makePostEdit,
+  matchesInsightSelection,
   pinBlueskyPost,
   resolveWorkspaceAccounts,
   runEffect,
@@ -465,6 +466,14 @@ program
           query: { windowDays },
         })
       );
+      if (!matchesInsightSelection(report, id, connectionId, windowDays)) {
+        throw new CliError({
+          code: "report_mismatch",
+          exitCode: 1,
+          message:
+            "The report does not match the selected workspace, account or period.",
+        });
+      }
       if (command.csv !== undefined) {
         try {
           await writeFile(command.csv, insightsCsv(id, connectionId, report), {
@@ -492,6 +501,8 @@ program
           connection: connectionId,
           since: report.current.since,
           untilExclusive: report.current.until,
+          windowDays: report.reporting.windowDays,
+          historyStart: report.reporting.historyStart,
           timeZone: report.reporting.timeZone,
           ...(command.csv ? { csv: command.csv } : {}),
           stale: report.stale,

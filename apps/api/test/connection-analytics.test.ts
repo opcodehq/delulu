@@ -323,6 +323,8 @@ it("renews Pinterest, excludes paid impressions, scopes Pin rankings to the repo
       const long = yield* load(90);
       expect(long.current.totals.impressions).toBeNull();
       expect(long.previous.missing?.impressions).toBe("outside_history");
+      expect(long.reporting.historyStart).toBe(long.current.since);
+      expect(result.reporting.historyStart).toBe(long.reporting.historyStart);
       const paths = request.mock.calls.map(([url]) => new URL(url).pathname);
       expect(paths.filter((p) => p.endsWith("/analytics"))).toHaveLength(3);
       expect(paths.filter((p) => p.endsWith("/top_pins"))).toHaveLength(2);

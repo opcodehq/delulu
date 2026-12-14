@@ -19,7 +19,8 @@ class DeliveryTests(unittest.TestCase):
             "engagements": 0, "reach": None,
         }
         self.report = {
-            "reporting": {"platform": "THREADS"}, "cachedAt": "2026-01-02T00:00:00Z",
+            "reporting": {"platform": "THREADS", "workspaceId": "workspace",
+                          "connectionId": "connection", "windowDays": 7}, "cachedAt": "2026-01-02T00:00:00Z",
             "stale": True, "topPosts": [self.metrics],
         }
         self.client.analytics_insights.return_value = self.report
@@ -27,6 +28,14 @@ class DeliveryTests(unittest.TestCase):
     def load(self):
         return delivery_report(self.client, workspace_id="workspace", post_id="post",
                                revision_id="revision", target_id="target")
+
+    def test_report_must_match_the_requested_subject(self):
+        for patch in ({"workspaceId": "other"}, {"connectionId": "other"}, {"windowDays": 30}):
+            self.client.analytics_insights.return_value = {
+                **self.report, "reporting": {**self.report["reporting"], **patch},
+            }
+            with self.subTest(patch=patch), self.assertRaisesRegex(ValueError, "report"):
+                self.load()
 
     def test_target_read_needs_no_reporting(self):
         target = get_delivery_target(self.client, workspace_id="workspace", post_id="post",

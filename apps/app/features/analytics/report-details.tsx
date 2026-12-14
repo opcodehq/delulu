@@ -68,6 +68,9 @@ export function ReportDetails({ report }: { report: LiveInsights }) {
         <p className="text-muted-foreground">
           Daily counts use {reporting.timeZone}. Both periods exclude the end
           date. Each period can cover up to {reporting.maxWindowDays} days.
+          {reporting.historyStart && (
+            <> Account history starts on {reporting.historyStart}.</>
+          )}
         </p>
         {metrics.map((field) => (
           <fieldset

@@ -51,6 +51,11 @@ def delivery_report(
     report = client.analytics_insights(
         workspace_id=workspace_id, connection_id=target["connectionId"], window_days="7"
     )
+    selection = report["reporting"]
+    if (selection.get("workspaceId") != workspace_id
+            or selection.get("connectionId") != target["connectionId"]
+            or selection.get("windowDays") != 7):
+        raise ValueError("The report does not match this workspace, connection or period.")
     reporting: DeliveryReporting = {
         **report["reporting"], "cachedAt": report["cachedAt"], "stale": report["stale"],
     }

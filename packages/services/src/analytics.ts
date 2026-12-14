@@ -1,6 +1,7 @@
 import { NotFoundError } from "@delulu/contracts";
 import {
   AnalyticsProviderError,
+  accountHistoryStart,
   calculatePublishingStreak,
   compareInsightTotals,
   InsightMedia,
@@ -453,24 +454,9 @@ export class AnalyticsService extends Context.Service<
 
       const loadRecentMedia = Effect.fn("AnalyticsService.loadRecentMedia")(
         function* (request: InsightPeriodRequest & { platform: string }) {
-          // LinkedIn post analytics require explicit URNs. Never use another connection's receipts.
-          const deliveries =
-            request.platform === "LINKEDIN"
-              ? yield* sql<{
-                  id: string;
-                  publishedAt: string;
-                }>`SELECT t.platform_post_id AS id,
- to_char(min(t.posted_at) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS published_at
- FROM post_targets t JOIN posts p ON p.id=t.post_id
- WHERE p.workspace_id=${request.workspaceId} AND p.deleted_at IS NULL
- AND t.connection_id=${request.connectionId} AND t.superseded_at IS NULL
- AND t.status='published' AND t.platform_post_id ~ '^urn:li:(share|ugcPost):[0-9]{1,20}$'
- GROUP BY t.platform_post_id HAVING count(*)=1 AND min(t.posted_at) IS NOT NULL
- ORDER BY min(t.posted_at) DESC,t.platform_post_id LIMIT 5`.pipe(Effect.orDie)
-              : undefined;
           const key =
             recentMediaCacheKey(request) +
-            (yield* deliveryCacheSuffix(deliveries));
+            (yield* deliveryCacheSuffix(request.deliveries));
           const cachedRaw = yield* cache
             .get(key)
             .pipe(Effect.orElseSucceed(() => null));
@@ -485,7 +471,7 @@ export class AnalyticsService extends Context.Service<
             return { ...cached, stale: false, write: undefined };
           }
           const fetched = yield* provider
-            .fetchRecentMedia({ ...request, limit: 50, deliveries })
+            .fetchRecentMedia({ ...request, limit: 50 })
             .pipe(Effect.result);
           if (fetched._tag === "Success") {
             const next = {
@@ -600,39 +586,57 @@ export class AnalyticsService extends Context.Service<
             input.windowDays,
             report.timeZone === "America/Los_Angeles"
           );
-          // Bluesky and Farcaster metrics are keyed by workspace deliveries. The
-          // extra row marks the first incomplete day in a capped period.
-          const readDeliveries = () =>
-            sql<{ id: string; publishedAt: string }>`
-            WITH receipts AS (
-              SELECT t.platform_post_id AS id, min(t.posted_at) AS sent
+          // LinkedIn ranks the latest five deliveries across all dates. Bluesky
+          // and Farcaster use the 26th delivery to mark a truncated reporting day.
+          const linkedIn = platform === "LINKEDIN";
+          const byPeriod = platform === "BLUESKY" || platform === "FARCASTER";
+          const receiptsForConnection = sql`
+              SELECT t.platform_post_id AS id, min(t.posted_at) AS sent,
+                     min(t.post_id) AS post_id, min(t.id) AS target_id
               FROM post_targets t JOIN posts p ON p.id=t.post_id
               WHERE p.workspace_id=${input.workspaceId} AND p.deleted_at IS NULL
                 AND t.connection_id=${input.connectionId} AND t.superseded_at IS NULL
-                AND t.status='published' AND t.platform_post_id IS NOT NULL
+                AND t.status='published' AND t.platform_post_id IS NOT NULL`;
+          const ranked = linkedIn
+            ? sql`
+              SELECT * FROM receipts WHERE sent IS NOT NULL ORDER BY sent DESC,id LIMIT 5`
+            : sql`
+              SELECT * FROM (
+                SELECT *,row_number() OVER (PARTITION BY sent >= ${since}::timestamp AT TIME ZONE 'UTC' ORDER BY sent DESC,id) AS position
+                FROM receipts WHERE sent >= ${previousSince}::timestamp AT TIME ZONE 'UTC' AND sent < ${until}::timestamp AT TIME ZONE 'UTC'
+              ) periods WHERE position<=26`;
+          const readDeliveries = () =>
+            sql<{
+              id: string;
+              publishedAt: string;
+              postId: string;
+              targetId: string;
+            }>`
+            WITH receipts AS (
+              ${receiptsForConnection}
+              ${linkedIn ? sql`AND t.platform_post_id ~ '^urn:li:(share|ugcPost):[0-9]{1,20}$'` : sql``}
               GROUP BY t.platform_post_id HAVING count(*)=1
-            ), periods AS (
-              SELECT *,row_number() OVER (PARTITION BY sent >= ${since}::timestamp AT TIME ZONE 'UTC' ORDER BY sent DESC,id) AS position
-              FROM receipts WHERE sent >= ${previousSince}::timestamp AT TIME ZONE 'UTC' AND sent < ${until}::timestamp AT TIME ZONE 'UTC'
             )
-            SELECT id,to_char(sent AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS published_at
-            FROM periods WHERE position<=26 ORDER BY sent DESC,id`.pipe(
-              Effect.orDie
-            );
-          const deliveries =
-            platform === "BLUESKY" || platform === "FARCASTER"
-              ? yield* readDeliveries()
-              : undefined;
+            SELECT id,post_id,target_id,to_char(sent AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS published_at
+            FROM (${ranked}) selected ORDER BY sent DESC,id`.pipe(Effect.orDie);
+          const snapshot =
+            linkedIn || byPeriod ? yield* readDeliveries() : undefined;
+          // Only remote IDs and publication times belong in provider requests and cache keys.
+          const deliveries = snapshot?.map(({ id, publishedAt }) => ({
+            id,
+            publishedAt,
+          }));
+          const periodDeliveries = byPeriod ? deliveries : undefined;
           const current = yield* loadPeriod({
             ...input,
-            deliveries: deliveries?.filter((d) => d.publishedAt >= since),
+            deliveries: periodDeliveries?.filter((d) => d.publishedAt >= since),
             revision,
             since,
             until,
           });
           const previous = yield* loadPeriod({
             ...input,
-            deliveries: deliveries?.filter((d) => d.publishedAt < since),
+            deliveries: periodDeliveries?.filter((d) => d.publishedAt < since),
             revision,
             since: previousSince,
             until: since,
@@ -648,35 +652,24 @@ export class AnalyticsService extends Context.Service<
             : yield* loadRecentMedia({
                 platform: connection.platform,
                 ...input,
+                deliveries: linkedIn ? deliveries : undefined,
                 revision,
                 since,
                 until,
               });
-          // Keep local delivery identity out of the provider cache. A post may
-          // be deleted, superseded or delivered while the same metrics are warm.
+          // Recheck the whole selection, including new deliveries that displaced
+          // a ranked post, before preparing a completion or warming any cache.
           const mediaIds = recentMedia.value.map((item) => item.id);
-          const receipts = mediaIds.length
-            ? yield* sql<{
-                platformPostId: string;
-                postId: string;
-                targetId: string;
-              }>`SELECT t.platform_post_id, min(t.post_id) AS post_id, min(t.id) AS target_id
-            FROM post_targets t JOIN posts p ON p.id=t.post_id
-            WHERE p.workspace_id=${input.workspaceId} AND p.deleted_at IS NULL
-              AND t.connection_id=${input.connectionId} AND t.superseded_at IS NULL
-              AND t.status='published' AND t.platform_post_id IN ${sql.in(mediaIds)}
-            GROUP BY t.platform_post_id HAVING count(*)=1`.pipe(Effect.orDie)
-            : [];
-          const byMedia = new Map(
-            receipts.map(({ platformPostId, postId, targetId }) => [
-              platformPostId,
-              { postId, targetId },
-            ])
-          );
+          const receipts = snapshot
+            ? yield* readDeliveries()
+            : mediaIds.length
+              ? yield* sql<{ id: string; postId: string; targetId: string }>`
+              ${receiptsForConnection} AND t.platform_post_id IN ${sql.in(mediaIds)}
+              GROUP BY t.platform_post_id HAVING count(*)=1`.pipe(Effect.orDie)
+              : [];
           if (
-            deliveries &&
-            JSON.stringify(deliveries) !==
-              JSON.stringify(yield* readDeliveries())
+            snapshot &&
+            JSON.stringify(snapshot) !== JSON.stringify(receipts)
           ) {
             return yield* new AnalyticsProviderError({
               message:
@@ -684,6 +677,12 @@ export class AnalyticsService extends Context.Service<
               retryable: true,
             });
           }
+          const byMedia = new Map(
+            receipts.map(({ id, postId, targetId }) => [
+              id,
+              { postId, targetId },
+            ])
+          );
           if ((yield* currentRevision)[0]?.revision !== revision) {
             return yield* new NotFoundError({
               message: "Connection changed while loading insights",
@@ -724,12 +723,19 @@ export class AnalyticsService extends Context.Service<
           }
           return {
             reporting: {
+              workspaceId: input.workspaceId,
+              connectionId: input.connectionId,
+              windowDays: input.windowDays,
               platform: connection.platform,
               ...report,
               interval: "day" as const,
               unit: "count" as const,
               endExclusive: true as const,
               maxWindowDays: 90,
+              historyStart:
+                platform === "PINTEREST" || platform === "INSTAGRAM"
+                  ? accountHistoryStart(now)
+                  : null,
               freshSeconds: INSIGHTS_FRESH_SECONDS,
             },
             current: current.value,
@@ -739,11 +745,7 @@ export class AnalyticsService extends Context.Service<
               previous.value.totals
             ),
             topPosts: recentMedia.value
-              .filter(
-                (item) =>
-                  (platform !== "LINKEDIN" && !deliveries) ||
-                  byMedia.has(item.id)
-              )
+              .filter((item) => !snapshot || byMedia.has(item.id))
               .map((item) => ({
                 ...item,
                 receipt: byMedia.get(item.id) ?? null,
