@@ -1257,6 +1257,7 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
               new URL(video.thumbnailBucketUrl).protocol === "https:")) &&
           !youtubeContentIssue(
             entry.content.content,
+            (item) => item.mediaType,
             provider.settings.ageRestriction
           )
         );

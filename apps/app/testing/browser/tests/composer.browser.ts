@@ -456,6 +456,64 @@ test("Threads reply audience and first-post options validate, persist and clear"
   await expect(reply).toHaveValue("following");
 });
 
+test("a photo remains removable after switching the post to YouTube", async ({
+  page,
+}) => {
+  await page.goto("/post?accounts");
+  await chip(page, "Swaraj Bachu").click();
+  await uploadPhoto(page);
+  const remove = page.getByRole("button", {
+    name: "Remove media",
+    exact: true,
+  });
+  await expect(remove).toBeVisible();
+  await chip(page, "Swaraj Human").click();
+  await page.getByTitle("LinkedIn · @swarajbachu", { exact: true }).click();
+  await remove.click();
+  await expect(
+    page.getByRole("textbox", { name: "Title", exact: true })
+  ).toBeVisible();
+  await expect(page.locator('input[type="file"]').first()).toHaveAttribute(
+    "accept",
+    "video/mp4,video/quicktime,video/webm"
+  );
+});
+
+test("YouTube title and description count emoji once", async ({ page }) => {
+  await page.goto("/post?accounts");
+  await chip(page, "Swaraj Human").click();
+  const title = page.getByRole("textbox", { name: "Title", exact: true });
+  const description = page.getByRole("textbox", {
+    name: "Description",
+    exact: true,
+  });
+  await expect(page.locator('input[type="file"]').first()).toHaveAttribute(
+    "accept",
+    "video/mp4,video/quicktime,video/webm"
+  );
+  await expect(
+    page.getByText(
+      "Shorts can be square or vertical and up to 3 minutes long.",
+      { exact: true }
+    )
+  ).toBeVisible();
+  const fullTitle = "🚀".repeat(100);
+  await title.fill(fullTitle);
+  await expect(title).toHaveValue(fullTitle);
+  await title.press("End");
+  await title.press("x");
+  await expect(title).toHaveValue(fullTitle);
+  const caption = "x".repeat(4999) + "🚀";
+  await description.fill(caption);
+  await expect(description).toHaveValue(caption);
+  await description.press("End");
+  await description.press("x");
+  await expect(description).toHaveValue(caption);
+  await title.fill("Launch day");
+  await expect(title).toHaveValue("Launch day");
+  await page.screenshot({ path: test.info().outputPath("youtube-title.png") });
+});
+
 test("YouTube category discovery preserves an explicit choice until it is cleared", async ({
   page,
 }) => {

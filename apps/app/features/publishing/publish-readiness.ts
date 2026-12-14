@@ -31,6 +31,7 @@ import {
   threadsTopicIssue,
 } from "@delulu/core/publishing/threads";
 import { tikTokSubmissionIssue } from "@delulu/core/publishing/tiktok";
+import { youtubeContentIssue } from "@delulu/core/publishing/youtube";
 import { contentForAccount } from "@/features/publishing/custom-content";
 import {
   PLATFORM_CHARACTER_LIMITS,
@@ -123,6 +124,21 @@ export function getPublishIssues(
       const issue = pinterestContentIssue(segments, (item) => item.mediaType);
       if (issue) {
         push("pin", issue);
+      }
+      continue;
+    }
+    if (
+      socialType === "YOUTUBE" &&
+      segments.length === 1 &&
+      segments[0]?.media.length
+    ) {
+      const message = youtubeContentIssue(
+        segments,
+        (item) => item.mediaType,
+        target?.type === "YOUTUBE" ? target.settings.ageRestriction : undefined
+      );
+      if (message) {
+        push("content", message);
       }
       continue;
     }

@@ -2,6 +2,7 @@ import { BLUESKY_MAX_IMAGES } from "@delulu/core/publishing/bluesky";
 import { SocialTypes } from "@delulu/core/publishing/post";
 import { describe, expect, it } from "vitest";
 import {
+  canAddMediaType,
   getDynamicMediaLimits,
   PLATFORM_CHARACTER_LIMITS,
   shouldDefaultUseVideoLayout,
@@ -18,6 +19,31 @@ it("caps Bluesky image selection at the same limit as the publisher", () => {
     canAddImages: false,
     canAddVideos: false,
   });
+});
+
+it("keeps the YouTube thumbnail separate from its one video attachment", () => {
+  const limits = getDynamicMediaLimits(SocialTypes.YOUTUBE, []);
+  expect(limits).toMatchObject({
+    maxImages: 0,
+    canAddImages: false,
+    canAddVideos: true,
+    canMixTypes: false,
+    acceptedMimeTypes: ["video/mp4", "video/quicktime", "video/webm"],
+  });
+  expect(canAddMediaType(SocialTypes.YOUTUBE, "IMAGE", [])).toMatchObject({
+    canAdd: false,
+    reason: expect.stringContaining("thumbnail"),
+  });
+  for (const mediaType of ["VIDEO", "IMAGE", "DOCUMENT"] as const) {
+    expect(
+      getDynamicMediaLimits(SocialTypes.YOUTUBE, [{ mediaType }])
+    ).toMatchObject({
+      canAddImages: false,
+      canAddVideos: false,
+      remainingImages: 0,
+      remainingVideos: 0,
+    });
+  }
 });
 
 describe("TikTok composer media modes", () => {

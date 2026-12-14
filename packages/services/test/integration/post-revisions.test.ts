@@ -1932,6 +1932,48 @@ it("keeps the YouTube category and disclosures on the scheduled revision when th
         ],
         targets: [{ ...target, settings }],
       };
+      const image = makeId(MediaId);
+      yield* sql`INSERT INTO media(id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,status)
+        VALUES (${image},${setup.workspaceId},${image},'https://example.test/img.jpg','image','image/jpeg',500,'ready')`;
+      for (const ref of [image, makeId(MediaId)]) {
+        const invalid = {
+          ...value,
+          groups: [
+            {
+              ...value.groups[0]!,
+              segments: [{ text: "Description", media: [{ id: ref }] }],
+            },
+          ],
+        };
+        for (const intent of ["schedule", "publish_now"] as const) {
+          const rejected = yield* posts
+            .create({
+              ...setup,
+              value: {
+                ...invalid,
+                intent,
+                submitForReview: intent === "schedule",
+                targets: [
+                  {
+                    ...target,
+                    settings,
+                    scheduledAt:
+                      intent === "schedule" ? target.scheduledAt : null,
+                  },
+                ],
+              },
+            })
+            .pipe(Effect.flip);
+          expect(rejected).toMatchObject({
+            _tag: "ValidationError",
+            issues: expect.arrayContaining([
+              expect.objectContaining({
+                message: expect.stringContaining("one video"),
+              }),
+            ]),
+          });
+        }
+      }
       const selected = yield* posts.create({ ...setup, value });
       const cleared = { platform: "YOUTUBE", values } as const;
       yield* posts.update({

@@ -82,7 +82,7 @@ export const PLATFORM_IMAGE_LIMITS: Record<SocialType, number> = {
   [SocialTypes.GOOGLE_BUSINESS]:
     getAllMediaRules().GOOGLE_BUSINESS?.maxImages ?? 1,
   [SocialTypes.TIKTOK]: 35,
-  [SocialTypes.YOUTUBE]: 1, // Thumbnail only
+  [SocialTypes.YOUTUBE]: 0, // A thumbnail belongs to the video.
   [SocialTypes.THREADS]: getAllMediaRules().THREADS?.maxImages ?? 20,
   [SocialTypes.FARCASTER]: CAST_IMAGE_LIMIT,
   [SocialTypes.BLUESKY]: 4,
@@ -96,7 +96,7 @@ export const PLATFORM_IMAGE_LIMITS: Record<SocialType, number> = {
 
 const PLATFORM_DISPLAY_NAMES: Record<SocialType, string> = {
   [SocialTypes.TIKTOK]: "TikTok",
-  [SocialTypes.YOUTUBE]: "YouTube Shorts",
+  [SocialTypes.YOUTUBE]: "YouTube",
   [SocialTypes.INSTAGRAM]: "Instagram",
   [SocialTypes.THREADS]: "Threads",
   [SocialTypes.TWITTER]: "X (Twitter)",
@@ -630,6 +630,12 @@ const SINGLE_MEDIA_PLATFORMS: Partial<
     }
   >
 > = {
+  [SocialTypes.YOUTUBE]: {
+    mimeTypes: PLATFORM_VIDEO_RULES.YOUTUBE.allowedFormats,
+    add: "YouTube: Add one video. Choose its thumbnail after uploading.",
+    full: "YouTube: One video per post",
+    hint: "Video required",
+  },
   [SocialTypes.PINTEREST]: {
     mimeTypes: ["image/*", "video/*"],
     add: "Pinterest: Add one image or video per Pin",
@@ -658,14 +664,16 @@ export function getDynamicMediaLimits(
 
   const singleMedia = SINGLE_MEDIA_PLATFORMS[socialType];
   if (singleMedia) {
-    const supportsVideo = singleMedia.mimeTypes.includes("video/*");
+    const supportsVideo = singleMedia.mimeTypes.some((type) =>
+      type.startsWith("video/")
+    );
     const canAdd = state.totalCount === 0;
     return {
       maxImages: baseMaxImages,
       maxVideos: Number(supportsVideo),
       remainingImages: canAdd ? baseMaxImages : 0,
       remainingVideos: Number(canAdd && supportsVideo),
-      canAddImages: canAdd,
+      canAddImages: canAdd && baseMaxImages > 0,
       canAddVideos: canAdd && supportsVideo,
       canAddDocuments: false,
       canMixTypes: false,
@@ -730,64 +738,6 @@ export function getDynamicMediaLimits(
       ],
       instruction: `${platformName}: Upload up to 35 photos or 1 video`,
       platformHint: "Choose format",
-    };
-  }
-
-  // YouTube uses one video plus an optional thumbnail.
-  if (socialType === SocialTypes.YOUTUBE) {
-    if (state.videos > 0) {
-      return {
-        maxImages: 1,
-        maxVideos: 1,
-        remainingImages: Math.max(0, 1 - state.images),
-        remainingVideos: 0,
-        canAddImages: state.images < 1,
-        canAddVideos: false,
-        canAddDocuments: false,
-        canMixTypes: true,
-        acceptedMimeTypes: ["image/jpeg", "image/png", "image/webp"],
-        instruction:
-          state.images > 0
-            ? `${platformName}: Video and thumbnail complete`
-            : `${platformName}: Add 1 optional thumbnail image`,
-        platformHint: "Video uploaded",
-      };
-    }
-    if (state.images > 0) {
-      return {
-        maxImages: 1,
-        maxVideos: 1,
-        remainingImages: 0,
-        remainingVideos: Math.max(0, 1 - state.videos),
-        canAddImages: false,
-        canAddVideos: state.videos < 1,
-        canAddDocuments: false,
-        canMixTypes: true,
-        acceptedMimeTypes: ["video/mp4", "video/quicktime", "video/webm"],
-        instruction:
-          state.videos > 0
-            ? `${platformName}: Video and thumbnail complete`
-            : `${platformName}: Add 1 vertical video (9:16)`,
-        platformHint: "Thumbnail uploaded",
-      };
-    }
-    return {
-      maxImages: 1,
-      maxVideos: 1,
-      remainingImages: 1,
-      remainingVideos: 1,
-      canAddImages: true,
-      canAddVideos: true,
-      canAddDocuments: false,
-      canMixTypes: true,
-      acceptedMimeTypes: [
-        "image/*",
-        "video/mp4",
-        "video/quicktime",
-        "video/webm",
-      ],
-      instruction: `${platformName}: Upload 1 vertical video (9:16) and 1 optional thumbnail`,
-      platformHint: "Video required",
     };
   }
 
@@ -959,6 +909,12 @@ export function canAddMediaType(
   const platformName = getPlatformDisplayName(socialType);
 
   if (mediaTypeToAdd === "IMAGE") {
+    if (socialType === SocialTypes.YOUTUBE) {
+      return {
+        canAdd: false,
+        reason: "Add a YouTube video and choose its thumbnail separately.",
+      };
+    }
     if (!limits.canAddImages) {
       // Generate specific error message based on platform
       const state = getMediaState(currentMedia);

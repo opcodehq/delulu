@@ -394,6 +394,7 @@ export const youtubePublisher: PlatformPublisher = {
         }
         const issue = youtubeContentIssue(
           ctx.content.content,
+          (item) => item.mediaType,
           saved?.settings.ageRestriction
         );
         if (issue) {

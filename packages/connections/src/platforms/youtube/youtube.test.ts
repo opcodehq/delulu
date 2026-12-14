@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConnectionStore } from "../../services/connection-store";
 import type { PublishContext } from "../../types";
 import { youtubePublisher } from "./publish";
+import { youtubeRules } from "./rules";
 import { verifyPrivateYouTubeVideo } from "./verification";
 
 const channelResponse = () => Response.json({ items: [{ id: "channel" }] });
@@ -839,5 +840,33 @@ describe("private YouTube receipt verification", () => {
     const url = new URL(fetchVideo.mock.calls[0]?.[0]);
     expect(url.pathname).toBe("/youtube/v3/videos");
     expect(url.searchParams.get("id")).toBe("saved");
+  });
+});
+
+describe("YouTube delivery rules", () => {
+  const video = {
+    mediaType: "VIDEO" as const,
+    url: "https://example.test/clip.mp4",
+  };
+  it("uses the same Unicode description limit as saved revisions", () => {
+    const text = "🚀".repeat(5000);
+    expect(youtubeRules.validate({ text, media: [video] }).valid).toBe(true);
+    for (const invalid of [text + "x", "<draft>"]) {
+      expect(
+        youtubeRules.validate({ text: invalid, media: [video] }).valid
+      ).toBe(false);
+    }
+  });
+  it("rejects a partial selection and whitespace-only sources", () => {
+    for (const media of [
+      [
+        video,
+        { mediaType: "DOCUMENT" as const, url: "https://example.test/x.pdf" },
+      ],
+      [video, { mediaType: "IMAGE" as const }],
+      [{ ...video, url: " " }],
+    ]) {
+      expect(youtubeRules.validate({ text: "", media }).valid).toBe(false);
+    }
   });
 });

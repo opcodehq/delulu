@@ -450,3 +450,27 @@ it("checks the media limit per Threads post and identifies an incomplete reply",
     ]);
   }
 });
+
+it("checks YouTube metadata on the selected version and rejects extra attachments", () => {
+  const yt = provider("yt", SocialTypes.YOUTUBE);
+  const video = { mediaType: "VIDEO" as const, bucketKey: "clip.mp4" };
+  const valid = {
+    ...segment("🚀".repeat(5000), [video]),
+    title: "🚀".repeat(100),
+  };
+  const check = (item: typeof valid) =>
+    getPublishIssues(
+      [yt],
+      post([segment("Shared")], [{ socialProvider: yt, content: [item] }])
+    );
+  expect(check(valid)).toEqual([]);
+  for (const item of [
+    { ...valid, title: valid.title + "x" },
+    { ...valid, title: "<private>" },
+    { ...valid, text: valid.text + "x" },
+    { ...valid, tags: [" "] },
+    { ...valid, media: [video, video] },
+  ]) {
+    expect(check(item)).toMatchObject([{ id: "yt:content" }]);
+  }
+});

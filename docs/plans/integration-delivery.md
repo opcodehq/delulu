@@ -320,6 +320,12 @@ Photo batches recheck Page access. Reels and video Stories check access before s
 
 Local checks cover a 90-day range, overlapping samples, a daylight-saving transition, throttling, reaction totals, conflicting duplicate posts and delivery links. The worker keeps a confirmed receipt when the returned link is missing or unsupported. Compare the same dates against an authorized Page and verify direct links for each format before enabling live reporting.
 
+### YouTube submission checks · 2026-12-14
+
+PV06 now checks for one video before review, scheduling and delivery. A photo left over from another channel stays removable in the composer. Use the cover picker for a thumbnail. The composer and publisher count Unicode code points against the [YouTube title and description limits](https://developers.google.com/youtube/data/reference/rest/v3/videos#snippet.title).
+
+Local evidence in `.context/youtube-input-*` covers draft correction, review submission, publishing rules and offline validation. A real upload still requires separate approval.
+
 ### YouTube channel checks and categories · local verification
 
 The [CLI and MCP guide](../features/youtube-publishing.md) covers category discovery, private drafts, explicit clearing and scheduling. Both tools save against the latest draft version and retain channel settings, per-target timing and attachment metadata on edits. The compiled CLI fixture verifies replay and the hosted MCP check rejects missing scope and mismatched workspace before category lookup.

@@ -1,32 +1,48 @@
 const forbidden = /[<>]/;
 
-interface YouTubeSegment {
+export const YOUTUBE_TITLE_LIMIT = 100;
+export const YOUTUBE_DESCRIPTION_LIMIT = 5000;
+
+export function youtubeLength(text: string) {
+  let length = 0;
+  for (const _character of text) {
+    length++;
+  }
+  return length;
+}
+
+interface YouTubeSegment<Media> {
   readonly text: string;
   readonly title?: string;
   readonly tags?: readonly string[];
-  readonly media: readonly unknown[];
+  readonly media: readonly Media[];
 }
 
-export function youtubeContentIssue(
-  segments: readonly YouTubeSegment[],
+export function youtubeContentIssue<Media>(
+  segments: readonly YouTubeSegment<Media>[],
+  mediaType: (item: Media) => string | undefined,
   ageRestriction?: boolean
 ) {
   if (ageRestriction) {
     return "YouTube upload cannot apply an age restriction. Remove the target or publish directly on YouTube.";
   }
   const segment = segments[0];
-  if (segments.length !== 1 || segment?.media.length !== 1) {
+  if (
+    segments.length !== 1 ||
+    segment?.media.length !== 1 ||
+    mediaType(segment.media[0]!) !== "VIDEO"
+  ) {
     return "YouTube requires one segment with one video.";
   }
   const { text, title = "", tags = [] } = segment;
-  if (Array.from(title).length > 100 || forbidden.test(title)) {
+  if (youtubeLength(title) > YOUTUBE_TITLE_LIMIT || forbidden.test(title)) {
     return "YouTube titles allow up to 100 characters without angle brackets.";
   }
-  if (Array.from(text).length > 5000 || forbidden.test(text)) {
+  if (youtubeLength(text) > YOUTUBE_DESCRIPTION_LIMIT || forbidden.test(text)) {
     return "YouTube descriptions allow up to 5000 characters without angle brackets.";
   }
   const length = tags.reduce(
-    (size, tag) => size + Array.from(tag).length + (tag.includes(" ") ? 2 : 0),
+    (size, tag) => size + youtubeLength(tag) + (tag.includes(" ") ? 2 : 0),
     Math.max(0, tags.length - 1)
   );
   if (length > 500 || tags.some((tag) => !tag.trim())) {

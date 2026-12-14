@@ -513,8 +513,9 @@ export class PostService extends Context.Service<
               }
             }
           } else if (
-            target.settings.platform === "LINKEDIN" &&
-            target.settings.values.card
+            target.settings.platform === "YOUTUBE" ||
+            (target.settings.platform === "LINKEDIN" &&
+              target.settings.values.card)
           ) {
             const media = segmentsByGroup.get(target.groupId)?.[0]?.media[0];
             if (media) {
@@ -812,9 +813,13 @@ export class PostService extends Context.Service<
               issues.push({ path: `targets[${index}].settings`, message });
             }
           }
-          if (target.settings.platform === "YOUTUBE" && submitting) {
+          if (
+            target.settings.platform === "YOUTUBE" &&
+            (submitting || value.submitForReview)
+          ) {
             const message = youtubeContentIssue(
               segments,
+              mediaType,
               target.settings.values.ageRestriction
             );
             if (message) {

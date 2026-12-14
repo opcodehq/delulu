@@ -1,8 +1,5 @@
 export const PROVIDER = "YouTube";
 
-/** Description/caption limit surfaced to the editor (matches platform-rules). */
-export const MAX_LENGTH = 5000;
-
 /** Max upload size accepted before we reject fetching the video (2GB). */
 export const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024;
 

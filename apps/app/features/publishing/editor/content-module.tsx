@@ -493,6 +493,17 @@ export function ContentModule({
       ) {
         return false;
       }
+      // Keep an incompatible attachment visible so it can be removed after
+      // changing the selected channels or opening an older draft.
+      if (
+        firstMedia &&
+        !hasVideoInContent &&
+        (isGlobal
+          ? platformsInDefault.includes(SocialTypes.YOUTUBE)
+          : socialType === SocialTypes.YOUTUBE)
+      ) {
+        return false;
+      }
       if (hasReadyVideoInContent) {
         return true;
       }
@@ -580,7 +591,7 @@ export function ContentModule({
         }
         orderId={0}
         pinTitle={pinTitle}
-        platformsInDefault={platformsInDefault}
+        platformsInDefault={isGlobal ? platformsInDefault : undefined}
         showYouTubeTitle={showYouTubeTitle}
         socialId={socialId}
         socialType={effectiveSocialType}

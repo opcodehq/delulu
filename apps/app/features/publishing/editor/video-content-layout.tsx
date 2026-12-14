@@ -2,6 +2,11 @@
 
 import type { SocialType } from "@delulu/core/publishing/post";
 import { SocialTypes } from "@delulu/core/publishing/post";
+import {
+  YOUTUBE_DESCRIPTION_LIMIT,
+  YOUTUBE_TITLE_LIMIT,
+  youtubeLength,
+} from "@delulu/core/publishing/youtube";
 import { Badge } from "@delulu/design-system/components/ui/badge";
 import { Button } from "@delulu/design-system/components/ui/button";
 import { Input } from "@delulu/design-system/components/ui/input";
@@ -67,10 +72,10 @@ function getPlatformConfig(socialType: SocialType) {
       return {
         captionLabel: "Description",
         captionPlaceholder: "Describe your video...",
-        maxLength: 5000,
+        maxLength: YOUTUBE_DESCRIPTION_LIMIT,
         showTitle: true,
-        titleMaxLength: 100,
-        requirements: "Shorts: vertical 9:16 video, max 60 seconds",
+        requirements:
+          "Shorts can be square or vertical and up to 3 minutes long.",
         isVertical: true,
       };
     case SocialTypes.THREADS:
@@ -118,8 +123,15 @@ export function VideoContentLayout({
   showYouTubeTitle = false,
   platformsInDefault = [],
   characterLimit,
-  captionLength,
+  captionLength: defaultCaptionLength,
 }: VideoContentLayoutProps) {
+  const platforms =
+    platformsInDefault.length > 0 ? platformsInDefault : [socialType];
+  const captionLength = platforms.every(
+    (platform) => platform === SocialTypes.YOUTUBE
+  )
+    ? youtubeLength
+    : defaultCaptionLength;
   const config = getPlatformConfig(socialType);
   const maxLength = characterLimit ?? config.maxLength;
   const used = captionLength(text);
@@ -136,20 +148,21 @@ export function VideoContentLayout({
     [maxLength, onTextChange, captionLength, used]
   );
 
+  const titleLength = youtubeLength(title);
   const handleTitleChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const newTitle = e.target.value;
-      if (config.titleMaxLength && newTitle.length > config.titleMaxLength) {
+      if (
+        youtubeLength(newTitle) > Math.max(YOUTUBE_TITLE_LIMIT, titleLength)
+      ) {
         return;
       }
       onTitleChange?.(newTitle);
     },
-    [config.titleMaxLength, onTitleChange]
+    [titleLength, onTitleChange]
   );
 
-  const titleCharsRemaining = config.titleMaxLength
-    ? config.titleMaxLength - title.length
-    : 0;
+  const titleCharsRemaining = YOUTUBE_TITLE_LIMIT - titleLength;
 
   const videoUrl = useMediaUrl(videoMedia?.bucketKey, videoMedia?.url);
   const thumbnailUrl = useMediaUrl(
@@ -158,8 +171,6 @@ export function VideoContentLayout({
   );
 
   const videoAspectClass = config.isVertical ? "aspect-[9/16]" : "aspect-video";
-  const platforms =
-    platformsInDefault.length > 0 ? platformsInDefault : [socialType];
   const hasTikTok = platforms.includes(SocialTypes.TIKTOK);
   const coverMode = hasTikTok
     ? platforms.every((platform) => platform === SocialTypes.TIKTOK)
@@ -176,6 +187,7 @@ export function VideoContentLayout({
     return text ? [{ platform, text }] : [];
   });
   const showTitle = config.showTitle || showYouTubeTitle;
+  const uploadType = showTitle ? SocialTypes.YOUTUBE : socialType;
   const captionPlaceholder =
     platforms.length > 1 ? "Write a caption…" : config.captionPlaceholder;
 
@@ -249,11 +261,11 @@ export function VideoContentLayout({
                   Remove
                 </Button>
               </div>
-              {PLATFORM_MEDIA_RULES[socialType].allowsMultipleVideos && (
+              {PLATFORM_MEDIA_RULES[uploadType].allowsMultipleVideos && (
                 <MediaUploader
                   orderId={orderId}
                   socialId={socialId}
-                  socialType={socialType}
+                  socialType={uploadType}
                   variant="actions"
                 />
               )}
@@ -262,7 +274,7 @@ export function VideoContentLayout({
             <MediaUploader
               orderId={orderId}
               socialId={socialId}
-              socialType={socialType}
+              socialType={uploadType}
               tileLabel={
                 platforms.some(
                   (platform) => PLATFORM_MEDIA_RULES[platform].requiresVideo
@@ -315,18 +327,16 @@ export function VideoContentLayout({
                   placeholder="Defaults to the start of your caption"
                   value={title}
                 />
-                {config.titleMaxLength && (
-                  <span
-                    className={cn(
-                      "pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs tabular-nums",
-                      titleCharsRemaining < 0
-                        ? "text-destructive"
-                        : "text-muted-foreground"
-                    )}
-                  >
-                    {titleCharsRemaining}
-                  </span>
-                )}
+                <span
+                  className={cn(
+                    "pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs tabular-nums",
+                    titleCharsRemaining < 0
+                      ? "text-destructive"
+                      : "text-muted-foreground"
+                  )}
+                >
+                  {titleCharsRemaining}
+                </span>
               </div>
             </div>
           )}
