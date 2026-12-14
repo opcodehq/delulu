@@ -33,7 +33,9 @@ On first use:
 4. Return to the MCP client. It exchanges the authorization code with PKCE and starts the authenticated session.
 5. Call `get_setup_status` to confirm the selected workspace and next required action.
 
-If the browser ceremony is interrupted, reconnect the server and authorize again. The MCP client must store and refresh its own app-issued tokens; never paste a token into its configuration.
+If browser authorization is interrupted, reconnect the server and authorize again. Let the MCP client store and refresh its own tokens. Never paste a token into its configuration.
+
+Hosted MCP checks the OAuth grant on every request and issues no transport session ID. If a client sends a stale `Mcp-Session-Id`, the server returns HTTP 404 before running the tool. Clear the saved ID and send a fresh `initialize` request without that header. Keep sending the bearer token on every request.
 
 The server advertises protected-resource metadata at:
 

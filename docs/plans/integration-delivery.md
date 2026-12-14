@@ -36,6 +36,8 @@ Local verification covered ten lineage and upgrade cases. The evidence query dis
 - In [publish-target](../../packages/worker/publish-target.ts), let the publisher interpret its saved state for a crash or a reported failure. Keep leases and receipts in the worker. Test TikTok polling after restart without a second create, terminal failure, inbox handoff, malformed state, unknown outcomes and YouTube resume. Require reconciliation when safety is uncertain.
 - In the [MCP server](../../apps/mcp/src/index.ts), remove the single replaceable SSE transport. Keep stdio working. For shared hosting, bind each transport to an authenticated session and project, enforce scopes per call and clean up on disconnect. Test two concurrent clients, invalid session IDs, revoked access, reconnect and cancellation. Compare any recovered hosted implementation first.
 
+Hosted MCP now rejects a stale `Mcp-Session-Id` after OAuth verification and before tool dispatch. The endpoint uses a fresh transport for each request. The [MCP transport recovery procedure](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#session-management) lets clients initialize again without the header after HTTP 404. Local handler tests reproduced HTTP 200 on a stale request before the fix and now cover POST, GET, DELETE, unauthenticated requests and reconnect. Evidence in `.context/mcp-session-*` uses mock OAuth and downstream API responses. Local SSE continues to require its own stream ID.
+
 Exit when each PR is merged or superseded with evidence, both reliability fixes have regression coverage, and affected migrations have verified upgrade paths. Keep blocked work visible and continue independent checks.
 
 ## 1. Publishing
