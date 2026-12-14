@@ -7,6 +7,7 @@ import {
   confirmedPublication,
   resumableSegmentCount,
   runPublish,
+  tikTokHandoff,
 } from "@delulu/connections/worker";
 import {
   PostCompletion,
@@ -137,6 +138,25 @@ const updatePostStatus = Effect.fnUntraced(function* (
 interface DeliveryReceipt {
   status: "PUBLISHED";
   result: { platformPostId: string; platformPostUrl: string };
+}
+
+function savedHandoff(row: Record<string, unknown>, segmentCount: number) {
+  if (row.platform !== "TIKTOK" || segmentCount !== 1) {
+    return;
+  }
+  const settings = providerSettings(String(row.connectionId), row.settings);
+  if (settings?.type !== "TIKTOK") {
+    return;
+  }
+  return tikTokHandoff(
+    row.providerState as Record<string, unknown> | undefined,
+    {
+      postId: row.postId,
+      connectionId: row.connectionId,
+      profileId: row.profileId,
+      privacy: settings.settings?.privacy,
+    }
+  );
 }
 
 function savedPublication(
@@ -404,13 +424,14 @@ export const exhaustPublishTarget = Effect.fn("exhaustPublishTarget")(
         if (saved) {
           yield* finalizeOutcome(row, saved, mediaIds, Number(row.attempts));
         } else if (row.status === "pending" || row.status === "publishing") {
+          const handoff = savedHandoff(row, group?.segments.length ?? 0);
           yield* finalizeOutcome(
             row,
             {
               status: "FAILED",
               retryable: false,
-              retrySafe: row.retrySafe === true,
-              message,
+              retrySafe: !handoff && row.retrySafe === true,
+              message: handoff ?? message,
             },
             [],
             Number(row.attempts)
@@ -509,6 +530,11 @@ const processProgram = (
     }
     if (!group) {
       yield* failBeforePublish("Target content group not found");
+      return;
+    }
+    const handoff = savedHandoff(row, group.segments.length);
+    if (handoff) {
+      yield* failBeforePublish(handoff, { retrySafe: false });
       return;
     }
     if (group.segments.some((segment) => (segment.delayMinutes ?? 0) > 0)) {

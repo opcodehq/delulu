@@ -783,6 +783,8 @@ Local evidence under `.context/li-mention-*` covers 54 browser checks, 508 datab
 
 ### TikTok publishing controls · 2026-12-14
 
+A worker recovering a TikTok creator handoff after lease expiry or job exhaustion now preserves the instruction to finish or discard it in TikTok. The target remains failed with retries disabled and no published ID, even after media removal. If an older handoff or rejection conflicts with a saved success, the worker requires reconciliation. A matching completed receipt still recovers. Local evidence in `.context/tiktok-handoff-*` includes four reproduced failures, 156 passing worker integration tests on disposable PostgreSQL, 606 provider tests and 19 offline manifest checks. Real publishing stayed disabled.
+
 New TikTok targets require an explicit audience. Bulk uploads use one set of settings per creator across the selected videos. The CLI and MCP expose creator restrictions and preserve omitted settings on edit. Approval shows the selected audience, interaction choices and commercial and AI disclosures. Existing saved audiences remain unchanged.
 
 Local evidence in `.context/tiktok-*` includes the original public fallback, opt-in regressions, 60 desktop and mobile checks, 531 provider tests, 508 database tests, 51 client tests, 118 CLI tests, 27 MCP tests, 253 app tests and a link check across 45 generated pages. Live publishing stayed disabled. See [PV05](launch-provider-acceptance.md) for outstanding provider checks.

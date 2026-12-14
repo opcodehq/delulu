@@ -232,12 +232,19 @@ export function confirmedPublication(
       return;
     }
   } else if (execution) {
+    // Older TikTok checkpoints predate account binding but still record
+    // terminal handoffs and rejections that cannot confirm a publication.
+    const tikTokState =
+      state &&
+      ("tiktokTarget" in state ||
+        "tiktokStatus" in state ||
+        "tiktokPublishId" in state);
     if (
       !(
         state &&
         ("articleTarget" in state ||
           "publishingArticle" in state ||
-          "tiktokTarget" in state ||
+          tikTokState ||
           "threadTarget" in state ||
           "creatingSegment" in state)
       )
@@ -245,7 +252,7 @@ export function confirmedPublication(
       return execution;
     }
     if (
-      ("tiktokTarget" in state
+      (tikTokState
         ? platform !== "TIKTOK"
         : platform !== "TWITTER" && platform !== "THREADS") ||
       execution.postId !== target?.postId ||
