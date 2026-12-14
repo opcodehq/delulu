@@ -33,14 +33,14 @@ export function SnapchatSettingsDisplay({
         value={locale}
       />
       {invalid && (
-        <p className="text-destructive text-sm" id={id + "-error"} role="alert">
-          Use two lowercase letters, an underscore and two uppercase letters,
-          such as fr_CA.
+        <p className="font-medium text-sm" id={id + "-error"} role="alert">
+          Use a locale like fr_CA with an underscore and an uppercase country
+          code.
         </p>
       )}
       <p className="text-muted-foreground text-sm" id={id + "-help"}>
-        Enter the language and country, such as en_US or fr_CA. Spotlight posts
-        are public.
+        {!invalid && "Enter the language and country, such as en_US or fr_CA. "}
+        Spotlight posts are public.
       </p>
     </div>
   );

@@ -42,9 +42,12 @@ test("Spotlight locale changes stay on the draft", async ({ page }) => {
   await expect
     .poll(async () => (await locale.boundingBox())?.height)
     .toBeGreaterThanOrEqual(touch ? 44 : 32);
-  await expect(
-    page.getByRole("alert").filter({ hasText: "fr_CA" })
-  ).toBeVisible();
+  const alert = page.getByRole("alert").filter({ hasText: "fr_CA" });
+  await expect(alert).toBeVisible();
+  const foreground = await locale.evaluate(
+    (node) => getComputedStyle(node.parentElement!).color
+  );
+  await expect(alert).toHaveCSS("color", foreground);
   await page.screenshot({
     path: test.info().outputPath("spotlight-locale.png"),
   });
