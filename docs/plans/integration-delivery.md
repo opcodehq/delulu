@@ -767,6 +767,12 @@ The [CLI](../../apps/docs/content/docs/guides/publishing.mdx) accepts a JSON doc
 
 Threads targets support reply audience, topic and custom preview in the CLI and in MCP create, review and edit calls. Preview validation checks the first segment of the selected group. Local evidence in `.context/threads-*` includes 172 passing client, CLI and MCP tests, 492 disposable database tests, three type checks, the Workers boundary and links across 45 generated pages. The built stdio server exposed all three settings on all three tools. These checks used simulated provider responses. Live account eligibility and rendering remain unverified.
 
+### Review of delivery settings · 2026-12-14
+
+The reviewer can inspect the selected X reply or quote source, audience, poll and article title alongside a newer draft. Desktop and mobile browser fixtures cover the preview.
+
+On disposable PostgreSQL, changing a reply parent, time or content group or removing a destination previously allowed approval. Submission and approval now lock active targets and compare them with the selected revision. Tests cover conflicts before submission, pending reviews with no jobs queued and successful approval after restoring both destinations. No live publishing was involved.
+
 ### X reply publishing · 2026-12-14
 
 The [composer, CLI, MCP and public SDKs](../features/twitter-publishing.md) accept an explicit X reply target. A resumed thread continues under its last accepted segment. The optional `twitter-reply` verification case needs an eligible parent and separate authorization. No inbox or conversation reader is involved.
@@ -892,6 +898,12 @@ Local fixtures under `.context/pin-*` cover missing sections, permission loss, r
 New Bluesky checkpoints include the post, connection, author DID and segment count. Reclaiming an expired job requires a matching partial sequence with no in-flight create. The worker checks a saved execution result against the root receipt. Imports stop on malformed explicit references or language settings. Complete legacy sequences remain readable. Remove legacy handling after older jobs are reconciled.
 
 A competing-worker regression reproduced a deadlock between the workspace stats trigger and the worker’s billing lock. Lease acquisition now skips locked posts and targets and requests a fresh read after one second. It does not increment the target attempt counter while waiting. The local worker suite covers both lock conflicts, concurrent recovery, changed identity and conflicting outcomes. Evidence is in `.context/bs-deadlock-red.log` and `.context/bs-ownership-*`. No deployed database or live Bluesky account was used.
+
+### Selected destinations before dispatch · 2026-12-14
+
+On disposable PostgreSQL, changing the delivery account or X reply parent after selection reached the test publisher. The worker now checks the stored plan before dispatch and refuses a mismatched destination, content group or settings. It reads the current due time separately because an approver can move a missed slot.
+
+Before claiming a target, the worker rechecks the delivery inputs under lock. Tests cover concurrent schedule and settings changes, a rescheduled target that is due, and the existing database protection against replacement during upload. Legacy revisions without a stored plan retain the lease checks but cannot be compared with an original destination snapshot.
 
 ### Worker and provider receipt consistency · 2026-12-14
 

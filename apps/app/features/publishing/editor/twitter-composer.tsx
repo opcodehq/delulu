@@ -35,7 +35,7 @@ import {
   twitterGroupSettings,
   twitterGroupWrites,
 } from "@/features/publishing/twitter-group";
-
+import { twitterReplyLabels } from "../twitter-audiences";
 import { PollEditor } from "./poll-editor";
 
 type ReplyRestriction = TwitterSettings["replyRestriction"];
@@ -44,31 +44,31 @@ const REPLY_OPTIONS = [
   {
     value: "everyone",
     short: "Everyone",
-    label: "Everyone can reply",
+    label: twitterReplyLabels.everyone,
     icon: GlobalIcon,
   },
   {
     value: "following",
     short: "Following",
-    label: "Accounts you follow can reply",
+    label: twitterReplyLabels.following,
     icon: UserCheck01Icon,
   },
   {
     value: "mentioned",
     short: "Mentions only",
-    label: "Only accounts you mention can reply",
+    label: twitterReplyLabels.mentioned,
     icon: AtIcon,
   },
   {
     value: "verified",
     short: "Verified",
-    label: "Verified accounts can reply",
+    label: twitterReplyLabels.verified,
     icon: UserCheck01Icon,
   },
   {
     value: "subscribers",
     short: "Subscribers",
-    label: "Only subscribers can reply",
+    label: twitterReplyLabels.subscribers,
     icon: UserCheck01Icon,
   },
 ] as const satisfies readonly {

@@ -286,3 +286,139 @@ test("shows the Farcaster destination before approval", async ({ page }) => {
       .getByText("Farcaster channel · garden")
   ).toBeVisible();
 });
+
+for (const [kind, twitterReview] of [
+  [
+    "reply",
+    {
+      replyRestriction: "mentioned",
+      replyToTweetId:
+        "https://twitter.com/studio/status/1987654321098765432?s=20",
+    },
+  ],
+  [
+    "quote",
+    { replyRestriction: "verified", quoteTweetId: "1987654321098765432" },
+  ],
+  [
+    "poll",
+    {
+      replyRestriction: "subscribers",
+      poll: { options: ["Early morning", "After lunch"], durationMinutes: 90 },
+    },
+  ],
+  [
+    "article",
+    {
+      replyRestriction: "everyone",
+      format: "article",
+      articleTitle: "Selected workshop notes",
+    },
+  ],
+] as const) {
+  test(`approval shows the selected X ${kind} settings`, async ({
+    page,
+  }, info) => {
+    await page.addInitScript((selected) => {
+      window.fixtureConfig = {
+        team: { role: "approver", publicShareLinks: false },
+        revisionPost: "scheduled",
+        pendingReview: true,
+        twitterReview: selected,
+      };
+    }, twitterReview);
+    await page.goto("/posts?status=review");
+    await page.getByRole("button", { name: "Approve", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Approve post" });
+    await expect(dialog.getByText("Scheduled caption")).toBeVisible();
+    await expect(dialog.getByText("Everyone can reply")).toHaveCount(0);
+    if (kind === "reply" || kind === "quote") {
+      const title = kind === "reply" ? "Reply to" : "Quote";
+      const link = dialog.getByRole("link", {
+        name: title + " X post 1987654321098765432",
+      });
+      await expect(link).toHaveAttribute(
+        "href",
+        "https://x.com/i/status/1987654321098765432"
+      );
+      await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+      await link.focus();
+      await expect(link).toBeFocused();
+      expect((await link.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+      await expect(
+        dialog.getByText(
+          kind === "reply"
+            ? "Only accounts you mention can reply"
+            : "Verified accounts can reply"
+        )
+      ).toBeVisible();
+    } else if (kind === "poll") {
+      await expect(
+        dialog.getByText("Only subscribers can reply")
+      ).toBeVisible();
+      await expect(dialog.getByRole("listitem")).toHaveText([
+        "Early morning",
+        "After lunch",
+      ]);
+      await expect(
+        dialog.getByText("Poll duration · 90 minutes")
+      ).toBeVisible();
+    } else {
+      await expect(
+        dialog.getByText("X Article · Selected workshop notes")
+      ).toBeVisible();
+      await expect(dialog.getByRole("link")).toHaveCount(0);
+    }
+    await expect(dialog.getByText("New draft caption")).toHaveCount(0);
+    await page.screenshot({
+      path: `../../.context/x-approval-${kind}-${info.project.name}.png`,
+    });
+  });
+}
+
+for (const mode of ["multiple", "missing"] as const) {
+  test(`review maps destination captions with ${mode} groups`, async ({
+    page,
+  }, info) => {
+    await page.addInitScript((reviewGroups) => {
+      window.fixtureConfig = {
+        team: { role: "approver", publicShareLinks: false },
+        revisionPost: "scheduled",
+        pendingReview: true,
+        reviewGroups,
+      };
+    }, mode);
+    await page.goto("/posts?status=review");
+    await page.getByRole("button", { name: "Approve", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Approve post" });
+    const approve = dialog.getByRole("button", {
+      name: "Approve",
+      exact: true,
+    });
+    if (mode === "missing") {
+      await expect(
+        dialog.getByText("Selected content is missing")
+      ).toBeVisible();
+      await expect(approve).toBeDisabled();
+    } else {
+      const groups = dialog.getByRole("group", { name: "Publication content" });
+      await expect(groups).toHaveCount(2);
+      const x = groups.filter({ hasText: "connection_x" });
+      const linkedin = groups.filter({ hasText: "connection_linkedin" });
+      await expect(x.getByText("Scheduled caption")).toBeInViewport({
+        ratio: 1,
+      });
+      await expect(x.getByText("Company announcement")).toHaveCount(0);
+      await expect(linkedin.getByText("Company announcement")).toBeInViewport({
+        ratio: 1,
+      });
+      await expect(linkedin.getByText("Scheduled caption")).toHaveCount(0);
+      await expect(approve).toBeEnabled();
+    }
+    await expect(dialog.getByText("New draft caption")).toHaveCount(0);
+    await expect(dialog.getByText("Unused caption")).toHaveCount(0);
+    await page.screenshot({
+      path: `../../.context/dispatch-groups-${mode}-${info.project.name}.png`,
+    });
+  });
+}

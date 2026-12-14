@@ -117,6 +117,7 @@ const seed = (
       const workspaceId = makeId(WorkspaceId);
       const memberId = makeId(MemberId);
       const connectionId = makeId(ConnectionId);
+      const profileId = crypto.randomUUID();
       const postId = makeId(PostId);
       const targetId = makeId(PostTargetId);
       const jobId = makeId(JobId);
@@ -139,7 +140,7 @@ const seed = (
       } else {
         yield* sql`INSERT INTO subscriptions (id, billing_owner_user_id, plan, status) VALUES (${makeId(SubscriptionId)}, ${userId}, 'VIBE', 'active')`;
       }
-      yield* sql`INSERT INTO connections (id, workspace_id, platform, profile_id, access_token) VALUES (${connectionId}, ${workspaceId}, ${pinterest ? "PINTEREST" : "TWITTER"}, ${crypto.randomUUID()}, 'unused')`;
+      yield* sql`INSERT INTO connections (id, workspace_id, platform, profile_id, access_token) VALUES (${connectionId}, ${workspaceId}, ${pinterest ? "PINTEREST" : "TWITTER"}, ${profileId}, 'unused')`;
       if (withThumbnail) {
         yield* sql`INSERT INTO media (id, workspace_id, bucket_key, url, media_type, mime_type, size_bytes, status)
           VALUES (${mediaId}, ${workspaceId}, 'video.mp4', 'https://example.test/video.mp4', 'video', 'video/mp4', 100, 'ready'),
@@ -174,6 +175,7 @@ const seed = (
       VALUES (${targetId}, ${postId}, ${connectionId}, ${groupId}, ${JSON.stringify(pinterest ? { platform: "PINTEREST", values: { boardId: "222", boardSectionId: "333", destinationLink: "https://shop.example.test/vase" } } : { platform: "TWITTER", values: {} })}::jsonb, 'pending')`;
       return {
         accountId,
+        profileId,
         sql,
         connectionId,
         workspaceId,
@@ -1946,6 +1948,98 @@ describe("Durable publish outcomes", () => {
     expect(state[0].error).toContain("reconciliation");
   });
 
+  it.each([
+    "settings",
+    "group",
+    "account",
+    "rescheduled",
+  ] as const)("checks selected delivery before dispatch after a change to %s", async (change) => {
+    const seeded = await seed("Approved response");
+    const revisionId = makeId(PostRevisionId);
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const plan = [
+          {
+            connectionId: seeded.connectionId,
+            groupId: seeded.groupId,
+            settings: {
+              platform: "TWITTER",
+              values: { replyToTweetId: "123" },
+            },
+            scheduledAt: "2025-01-01T00:00:00Z",
+          },
+        ];
+        yield* sql`INSERT INTO post_revisions (id, post_id, revision_number, content, target_plan, created_by_member_id)
+            SELECT ${revisionId}, id, 2, content, ${JSON.stringify(plan)}::jsonb, created_by_member_id FROM posts WHERE id=${seeded.postId}`;
+        yield* sql`UPDATE posts SET selected_revision_id=${revisionId} WHERE id=${seeded.postId}`;
+        yield* sql`UPDATE post_targets SET revision_id=${revisionId}, settings=${JSON.stringify(plan[0]!.settings)}::jsonb,
+            scheduled_at=now()-interval '1 minute' WHERE id=${seeded.targetId}`;
+        if (change === "settings") {
+          yield* sql`UPDATE post_targets SET settings=jsonb_set(settings,'{values,replyToTweetId}','"456"') WHERE id=${seeded.targetId}`;
+        } else if (change === "group") {
+          yield* sql`UPDATE post_targets SET group_id=${makeId(PostGroupId)} WHERE id=${seeded.targetId}`;
+        } else if (change === "account") {
+          const other = makeId(ConnectionId);
+          yield* sql`INSERT INTO connections(id,workspace_id,platform,profile_id,access_token)
+              VALUES(${other},${seeded.workspaceId},'TWITTER',${crypto.randomUUID()},'unused')`;
+          yield* sql`UPDATE post_targets SET connection_id=${other} WHERE id=${seeded.targetId}`;
+        }
+      }).pipe(Effect.provide(Pg))
+    );
+    const runner = vi.fn<typeof runPublish>(async () => ({
+      status: "FAILED",
+      message: "provider called",
+      retryable: false,
+    }));
+    await execute(seeded, runner, false, revisionId);
+    if (change === "rescheduled") {
+      expect(runner).toHaveBeenCalledTimes(1);
+      return;
+    }
+    expect(runner).not.toHaveBeenCalled();
+    const target = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return (yield* sql`SELECT status,attempts,error,retry_safe FROM post_targets WHERE id=${seeded.targetId}`)[0];
+      }).pipe(Effect.provide(Pg))
+    );
+    expect(target).toMatchObject({
+      status: "failed",
+      attempts: 0,
+      retrySafe: false,
+      error: expect.stringContaining("selected revision"),
+    });
+  });
+
+  it("protects the selected delivery settings during upload", async () => {
+    const seeded = await seed("Uploading");
+    let checked = false;
+    await execute(seeded, async (_platform, context) => {
+      const failure = await Effect.runPromise(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          return yield* sql`UPDATE post_targets SET settings=jsonb_set(settings,'{values,replyToTweetId}','"456"') WHERE id=${seeded.targetId}`.pipe(
+            Effect.flip
+          );
+        }).pipe(Effect.provide(Pg))
+      );
+      expect(failure).toMatchObject({
+        reason: {
+          cause: { message: "Started publication targets cannot be replaced" },
+        },
+      });
+      expect(await context.isPublishActive?.(seeded.profileId)).toBe(true);
+      checked = true;
+      return {
+        status: "FAILED",
+        message: "Fixture finished",
+        retryable: false,
+      };
+    });
+    expect(checked).toBe(true);
+  });
+
   it("publishes the selected immutable snapshot when a newer draft exists", async () => {
     const seeded = await seed("Selected caption");
     await Effect.runPromise(
@@ -2032,13 +2126,20 @@ describe("Durable publish outcomes", () => {
     expect(runner).not.toHaveBeenCalled();
   });
 
-  it("rechecks provider progress under lock even when attempts have not changed", async () => {
+  it.each([
+    "provider progress",
+    "settings",
+    "schedule",
+  ])("rechecks %s under lock even when attempts have not changed", async (change) => {
     const seeded = await seed(["Root", "Reply"]);
     let running: Promise<number | null> | undefined;
     const runner = vi
       .fn<typeof runPublish>()
       .mockRejectedValue(new Error("Stale checkpoint"));
-    const progress = { publishedSegmentIds: ["101"], creatingSegment: true };
+    const progress =
+      change === "provider progress"
+        ? { publishedSegmentIds: ["101"], creatingSegment: true }
+        : {};
     await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -2046,7 +2147,10 @@ describe("Durable publish outcomes", () => {
           Effect.gen(function* () {
             const [backend] = yield* sql<{
               pid: number;
-            }>`UPDATE post_targets SET provider_state=${JSON.stringify(progress)}::jsonb WHERE id=${seeded.targetId} RETURNING pg_backend_pid() AS pid`;
+            }>`UPDATE post_targets SET provider_state=${JSON.stringify(progress)}::jsonb,
+                scheduled_at=CASE WHEN ${change === "schedule"} THEN now()+interval '1 hour' ELSE scheduled_at END,
+                settings=CASE WHEN ${change === "settings"} THEN jsonb_set(settings,'{values,replyToTweetId}','"123"') ELSE settings END
+                WHERE id=${seeded.targetId} RETURNING pg_backend_pid() AS pid`;
             // The uncommitted marker is invisible to preflight. Release the
             // target only once the worker is waiting to acquire it.
             running = execute(seeded, runner);

@@ -1,6 +1,7 @@
 import type { WorkspaceRole } from "@delulu/core";
 import type { AgencyView } from "@delulu/core/domain/agency";
 import type { BrandPresentation } from "@delulu/core/domain/brand";
+import type { TwitterSettings } from "@delulu/core/publishing/post";
 import {
   type AgencyCustomerFixtureConfig,
   agencyCustomerFixture,
@@ -239,6 +240,20 @@ const revisionPost = (
       },
     ],
     selectedGroups: [
+      ...(window.fixtureConfig?.reviewGroups === "multiple"
+        ? [
+            {
+              id: "post_group_234567890123",
+              isDefault: false,
+              segments: [{ text: "Company announcement", media: [] }],
+            },
+            {
+              id: "post_group_345678901234",
+              isDefault: false,
+              segments: [{ text: "Unused caption", media: [] }],
+            },
+          ]
+        : []),
       {
         id: groupId,
         isDefault: true,
@@ -278,7 +293,29 @@ const revisionPost = (
                 values: { channelId: "garden" },
               },
             }
-          : target,
+          : window.fixtureConfig?.twitterReview
+            ? {
+                ...target,
+                settings: {
+                  platform: "TWITTER",
+                  values: window.fixtureConfig.twitterReview,
+                },
+              }
+            : target,
+      ...(window.fixtureConfig?.reviewGroups
+        ? [
+            {
+              ...target,
+              id: "post_target_234567890123",
+              connectionId: "connection_linkedin",
+              groupId: "post_group_234567890123",
+              settings: {
+                platform: "LINKEDIN",
+                values: { visibility: "PUBLIC" },
+              },
+            },
+          ]
+        : []),
     ],
     draftTargets: [
       window.fixtureConfig?.trialReelDraft
@@ -476,6 +513,8 @@ export interface FixtureConfig
   linkedinCard?: boolean;
   linkedinAudience?: "CONNECTIONS" | "LOGGED_IN";
   linkedinMentions?: boolean;
+  twitterReview?: TwitterSettings;
+  reviewGroups?: "multiple" | "missing";
   linkedinPoll?: boolean;
   linkedinReshare?: string;
   trialReelDraft?: boolean;
