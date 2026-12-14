@@ -1301,6 +1301,7 @@ export class ArticleService extends Context.Service<
         );
         const remote = yield* provider
           .verify({
+            operation: publication.operation,
             connection: yield* destinationConnection(destination),
             remoteId,
             options: publication.options,

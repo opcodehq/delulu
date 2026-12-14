@@ -63,6 +63,7 @@ const DraftPost = Schema.Struct({
   id: PostId,
   title: Schema.optional(Schema.String),
   status: Schema.optional(Schema.String),
+  hasUnpublishedChanges: Schema.optional(Schema.Boolean),
   url: Schema.optional(PageUrl),
   richContent: Schema.optional(Schema.Unknown),
   excerpt: Schema.optional(Schema.String),
@@ -350,6 +351,11 @@ function matchesDraft(
   );
 }
 
+// PUBLISHED can describe an older live version while the draft has newer edits.
+function isPublishedVersion(draft: typeof DraftPost.Type) {
+  return draft.status === "PUBLISHED" && draft.hasUnpublishedChanges === false;
+}
+
 function readDraft(http: CmsHttp["Service"], token: string, id: string) {
   return http
     .request({
@@ -415,22 +421,27 @@ export const makeWixDestination = (
         })
         .pipe(Effect.flatMap(decodeDraft));
       let current = draft;
-      if (draft.id === input.remoteId && draft.richContent === undefined) {
+      if (
+        draft.id === input.remoteId &&
+        (draft.richContent === undefined ||
+          (options.status === "published" &&
+            draft.hasUnpublishedChanges === undefined))
+      ) {
         // The PATCH may have succeeded. An interrupted read cannot authorize another write.
         yield* input.beforeWrite.pipe(Effect.mapError(unconfirmed));
         current = yield* inspectDraft(draft.id);
       }
+      const statusMatches =
+        current.id === input.remoteId &&
+        matchesDraft(current, fields) &&
+        (options.status === "published"
+          ? isPublishedVersion(current)
+          : current.status === "PUBLISHED" || current.status === "UNPUBLISHED");
       return {
         remoteId: draft.id,
-        remoteUrl: draftUrl(current.url),
+        remoteUrl: statusMatches ? draftUrl(current.url) : null,
         remoteLiveId: input.remoteLiveId,
-        statusMatches:
-          current.id === input.remoteId &&
-          matchesDraft(current, fields) &&
-          (options.status === "published"
-            ? current.status === "PUBLISHED"
-            : current.status === "PUBLISHED" ||
-              current.status === "UNPUBLISHED"),
+        statusMatches,
       };
     }
     // A create is two writes: the draft, then publication. The draft identity is
@@ -498,11 +509,22 @@ export const makeWixDestination = (
             : error
         )
       );
+    // Publishing only returns a post ID. Retain it even if the check fails.
+    const confirmation = yield* input.beforeWrite.pipe(
+      Effect.flatMap(() => inspectDraft(draftId)),
+      Effect.result
+    );
+    const current =
+      confirmation._tag === "Success" ? confirmation.success : null;
+    const statusMatches =
+      current?.id === draftId &&
+      isPublishedVersion(current) &&
+      matchesDraft(current, fields);
     return {
       remoteId: draftId,
-      remoteUrl: draftUrl(saved.url),
+      remoteUrl: statusMatches ? draftUrl(current.url) : null,
       remoteLiveId: published.postId,
-      statusMatches: true,
+      statusMatches,
     };
   }),
   verify: Effect.fnUntraced(function* (input: DestinationVerifyInput) {
@@ -522,8 +544,11 @@ export const makeWixDestination = (
         remote.id === input.remoteId &&
         matchesDraft(remote, expected) &&
         (options.status === "published"
-          ? remote.status === "PUBLISHED"
-          : remote.status === "UNPUBLISHED"),
+          ? isPublishedVersion(remote)
+          : remote.status === "UNPUBLISHED" ||
+            (input.operation === "update" &&
+              remote.status === "PUBLISHED" &&
+              remote.hasUnpublishedChanges === true)),
       remoteUrl: options.status === "published" ? draftUrl(remote.url) : null,
       remoteLiveId: null,
     };

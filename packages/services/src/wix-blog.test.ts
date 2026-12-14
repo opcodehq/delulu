@@ -75,6 +75,7 @@ const draft = (status: string) => ({
       ],
     },
     status,
+    hasUnpublishedChanges: false,
     url: { base: "example.wixsite.com/blog", path: "/post/launch-notes" },
   },
 });
@@ -158,7 +159,12 @@ describe("Wix blog client", () => {
   });
 
   it("creates a draft, checkpoints its identity, then publishes and keeps both identities", async () => {
-    const http = fakeCmsHttp(token, draft("UNPUBLISHED"), { postId });
+    const http = fakeCmsHttp(
+      token,
+      draft("UNPUBLISHED"),
+      { postId },
+      draft("PUBLISHED")
+    );
     const checkpoints: string[] = [];
     const receipt = await Effect.runPromise(
       makeWixDestination(http.service, config).publish(
@@ -178,6 +184,10 @@ describe("Wix blog client", () => {
       [
         "POST",
         `https://www.wixapis.com/blog/v3/draft-posts/${draftId}/publish`,
+      ],
+      [
+        "GET",
+        `https://www.wixapis.com/blog/v3/draft-posts/${draftId}?fieldsets=RICH_CONTENT&fieldsets=URL`,
       ],
     ]);
     expect(http.requests[0]!.json).toEqual({
@@ -238,7 +248,12 @@ describe("Wix blog client", () => {
       statusMatches: true,
     });
     expect(drafted.requests).toHaveLength(2);
-    const resumed = fakeCmsHttp(token, draft("UNPUBLISHED"), { postId });
+    const resumed = fakeCmsHttp(
+      token,
+      draft("UNPUBLISHED"),
+      { postId },
+      draft("PUBLISHED")
+    );
     const receipt = await Effect.runPromise(
       makeWixDestination(resumed.service, config).publish(
         input({ remoteId: draftId })
@@ -248,6 +263,7 @@ describe("Wix blog client", () => {
       "https://www.wixapis.com/oauth2/token",
       `https://www.wixapis.com/blog/v3/draft-posts/${draftId}?fieldsets=RICH_CONTENT&fieldsets=URL`,
       `https://www.wixapis.com/blog/v3/draft-posts/${draftId}/publish`,
+      `https://www.wixapis.com/blog/v3/draft-posts/${draftId}?fieldsets=RICH_CONTENT&fieldsets=URL`,
     ]);
     expect(receipt.remoteLiveId).toBe(postId);
   });
@@ -361,6 +377,88 @@ describe("Wix blog client", () => {
       failure: { outcome: "unknown" },
     });
     expect(http.requests.map((r) => r.method)).toEqual(["POST", "GET"]);
+  });
+
+  it("keeps both Wix IDs without claiming success when publication cannot be confirmed", async () => {
+    const live = draft("PUBLISHED").draftPost;
+    for (const response of [
+      rejectedReply(),
+      { draftPost: { ...live, id: postId } },
+      { draftPost: { ...live, title: "Another edit" } },
+      { draftPost: { ...live, hasUnpublishedChanges: true } },
+      { draftPost: { ...live, hasUnpublishedChanges: undefined } },
+    ]) {
+      const http = fakeCmsHttp(
+        token,
+        draft("UNPUBLISHED"),
+        { postId },
+        response
+      );
+      const receipt = await Effect.runPromise(
+        makeWixDestination(http.service, config).publish(input())
+      );
+      expect(receipt).toEqual({
+        remoteId: draftId,
+        remoteLiveId: postId,
+        remoteUrl: null,
+        statusMatches: false,
+      });
+      expect(http.requests.map((r) => r.method)).toEqual([
+        "POST",
+        "POST",
+        "POST",
+        "GET",
+      ]);
+    }
+  });
+
+  it("preserves the publish receipt without reading after access is revoked", async () => {
+    const http = fakeCmsHttp(token, draft("UNPUBLISHED"), { postId });
+    const beforeWrite = Effect.suspend(() =>
+      http.requests.some((r) => r.url.endsWith("/publish"))
+        ? Effect.fail(rejectedReply())
+        : Effect.void
+    );
+    expect(
+      await Effect.runPromise(
+        makeWixDestination(http.service, config).publish(input({ beforeWrite }))
+      )
+    ).toEqual({
+      remoteId: draftId,
+      remoteLiveId: postId,
+      remoteUrl: null,
+      statusMatches: false,
+    });
+    expect(http.requests.map((r) => r.method)).toEqual([
+      "POST",
+      "POST",
+      "POST",
+    ]);
+  });
+
+  it("checks for unpublished changes even when PATCH echoes the requested content", async () => {
+    for (const hasUnpublishedChanges of [true, undefined]) {
+      const http = fakeCmsHttp(
+        token,
+        {
+          draftPost: { ...draft("PUBLISHED").draftPost, hasUnpublishedChanges },
+        },
+        draft("PUBLISHED")
+      );
+      const receipt = await Effect.runPromise(
+        makeWixDestination(http.service, config).publish(
+          input({
+            operation: "update",
+            remoteId: draftId,
+            remoteLiveId: postId,
+          })
+        )
+      );
+      expect(receipt.statusMatches).toBe(hasUnpublishedChanges === undefined);
+      expect(http.requests.map((r) => r.method)).toEqual(
+        hasUnpublishedChanges ? ["POST", "PATCH"] : ["POST", "PATCH", "GET"]
+      );
+    }
   });
 
   it("reads incomplete Wix update receipts without replaying the PATCH", async () => {
@@ -557,6 +655,30 @@ describe("Wix blog client", () => {
     ).toContain("inline code");
     expect(destination.normalizeRemoteId(draftId.toUpperCase())).toBe(draftId);
     expect(destination.normalizeRemoteId("42")).toBeNull();
+  });
+
+  it("only reconciles unpublished edits on an existing live post for draft updates", async () => {
+    for (const operation of ["create", "update"] as const) {
+      for (const hasUnpublishedChanges of [true, false, undefined]) {
+        const http = fakeCmsHttp(token, {
+          draftPost: { ...draft("PUBLISHED").draftPost, hasUnpublishedChanges },
+        });
+        const receipt = await Effect.runPromise(
+          makeWixDestination(http.service, config).verify({
+            connection,
+            remoteId: draftId,
+            content,
+            operation,
+            options: { provider: "wix", status: "draft", slug: "launch-notes" },
+          })
+        );
+        expect(receipt.matches).toBe(
+          operation === "update" && hasUnpublishedChanges === true
+        );
+        expect(receipt.remoteUrl).toBeNull();
+        expect(http.requests.map((r) => r.method)).toEqual(["POST", "GET"]);
+      }
+    }
   });
 
   it("verifies the draft post by title, rich text and status", async () => {

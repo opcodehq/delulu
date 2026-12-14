@@ -652,6 +652,12 @@ A duplicate [article job](../../packages/services/src/articles.ts) now waits for
 
 The original worker invalidated a fresh claim and the simulated Wix publisher sent a live request after expiry. Three additional fixtures reproduced a live request after a missing, unexpected or already published draft status. The fixes passed 291 service unit tests, 261 service integration tests and 109 HTTP API integration tests. The PostgreSQL fixtures cover late receipts before and after expiry processing, a concurrent completed review and repeat deliveries. Evidence is in `.context/cms-lease-*.log`. No deployed database or live provider was contacted.
 
+### Wix publication confirmation · 2026-12-14
+
+[Wix draft updates](https://dev.wix.com/docs/api-reference/business-solutions/blog/draft-posts/update-draft-post) can change a draft while an older version remains public. For a public delivery, the [Wix adapter](../../packages/services/src/wix-blog.ts) checks the selected content, draft ID, published status and an explicit false value for [hasUnpublishedChanges](https://dev.wix.com/docs/api-reference/business-solutions/blog/draft-posts/get-draft-post). After a publish receipt it checks access and reads the draft once. If confirmation fails, the worker retains both returned IDs for review and withholds the URL. A lost reply leaves the live ID unknown. A draft-only update on an existing published post can be reconciled when the selected edits are explicitly pending.
+
+The [adapter tests](../../packages/services/src/wix-blog.test.ts) cover missing evidence, mismatched content and identity, and access revoked after publication. [PostgreSQL tests](../../packages/services/test/integration/articles.test.ts) reproduce a false success after a lost reply and check that redelivery never resends an uncertain publication. Before enabling live delivery, verify that the Wix installation returns the explicit flag for synchronized posts and that changing only the editable draft sets it to true.
+
 ### CMS setup through the CLI and hosted MCP · 2026-12-13
 
 The [destination guide](../features/cms-destinations.md) covers Shopify blog and author selection, Wix members and Webflow field discovery and mapping. Both tools use the existing accounts:write API and shared input decoder. A setup change now takes the same account lock as article scheduling and retry after validating the provider response. Repeating the current settings is safe. Changing a destination while it has queued, running or uncertain publications returns a conflict.

@@ -1769,12 +1769,14 @@ describe("Shopify, Wix and Webflow article destinations", () => {
     );
   });
 
-  it("keeps Wix draft and live identities, never recreates a checkpointed draft and reconciles a lost publish", async () => {
+  const wixCases = ["lost reply", "changed draft"] as const;
+  it.each(wixCases)("recovers a Wix publish after a %s", async (scenario) => {
     let beforeTokenResponse: Effect.Effect<void> = Effect.void;
     let beforeDraftResponse: Effect.Effect<void> = Effect.void;
     let lateDraft = crypto.randomUUID();
     let creates = 0;
     let changedLink = true;
+    let hasUnpublishedChanges: boolean | undefined = false;
     let publishAttempt = 0;
     const h = harness(undefined, "self_hosted", false, (input) => {
       if (input.url.endsWith("/oauth2/token")) {
@@ -1835,7 +1837,7 @@ describe("Shopify, Wix and Webflow article destinations", () => {
                 outcome: "rejected",
               })
             )
-          : publishAttempt === 2
+          : publishAttempt === 2 && scenario === "lost reply"
             ? lost()
             : ok({ postId: wixPost });
       }
@@ -1844,6 +1846,7 @@ describe("Shopify, Wix and Webflow article destinations", () => {
           draftPost: {
             id: wixDraft,
             title: "First selected title",
+            hasUnpublishedChanges,
             status: publishAttempt < 2 ? "UNPUBLISHED" : "PUBLISHED",
             url: {
               base: "https://example.wixsite.com/journal",
@@ -2014,6 +2017,8 @@ describe("Shopify, Wix and Webflow article destinations", () => {
         expect(current).toMatchObject({
           status: "unknown",
           remoteId: wixDraft,
+          remoteLiveId: scenario === "lost reply" ? null : wixPost,
+          remoteUrl: null,
         });
         expect(creates).toBe(1);
         // Unknown outcomes are never resent; reconciliation reads the draft post.
@@ -2036,6 +2041,22 @@ describe("Shopify, Wix and Webflow article destinations", () => {
             .pipe(Effect.flip))._tag
         ).toBe("ConflictError");
         changedLink = false;
+        for (hasUnpublishedChanges of [true, undefined]) {
+          expect(
+            (yield* articles
+              .reconcile(
+                f.auth,
+                f.workspaceId,
+                article.id,
+                publication.id,
+                wixDraft
+              )
+              .pipe(Effect.flip))._tag
+          ).toBe("ConflictError");
+          yield* articles.executePublication(f.workspaceId, publication.id);
+          expect(publishAttempt).toBe(2);
+        }
+        hasUnpublishedChanges = false;
         const reconciled = yield* articles.reconcile(
           f.auth,
           f.workspaceId,
@@ -2046,6 +2067,7 @@ describe("Shopify, Wix and Webflow article destinations", () => {
         expect(reconciled).toMatchObject({
           status: "succeeded",
           remoteId: wixDraft,
+          remoteLiveId: scenario === "lost reply" ? null : wixPost,
           remoteUrl: "https://example.wixsite.com/journal/post/x",
         });
         expect(creates).toBe(1);

@@ -67,6 +67,8 @@ export interface DestinationReceipt {
 }
 
 export interface DestinationVerifyInput {
+  /** Only an update can target a draft attached to an existing live post. */
+  readonly operation?: DestinationPublishInput["operation"];
   readonly connection: DestinationConnection;
   readonly remoteId: string;
   readonly options: ArticlePublicationOptions;
