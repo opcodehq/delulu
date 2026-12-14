@@ -101,6 +101,40 @@
       }
     },
     {
+      "name": "instagram-trial-reel",
+      "platform": "INSTAGRAM",
+      "connectionId": "connection_instagram",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "replaced-by-live-run",
+        "content": [
+          {
+            "order": 0,
+            "name": "Trial Reel",
+            "text": "Trial Reel verification",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "VIDEO",
+                "url": "https://media.example.test/reel.mp4",
+                "durationSeconds": 10
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "INSTAGRAM",
+          "socialProviderId": "connection_instagram",
+          "settings": {
+            "shareToStory": false,
+            "shareToFeed": false,
+            "trialReels": true,
+            "graduationStrategy": "MANUAL"
+          }
+        }
+      }
+    },
+    {
       "name": "instagram-reel",
       "platform": "INSTAGRAM",
       "connectionId": "connection_instagram",

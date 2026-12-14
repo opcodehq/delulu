@@ -4,7 +4,7 @@ import {
   blueskyLanguageIssue,
 } from "@delulu/core/publishing/bluesky";
 import { facebookStoryIssue } from "@delulu/core/publishing/facebook";
-import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
+import { instagramContentIssue } from "@delulu/core/publishing/instagram";
 import { linkedInContentIssue } from "@delulu/core/publishing/linkedin";
 import type {
   FullPostType,
@@ -128,9 +128,9 @@ export function getPublishIssues(
       }
     }
     if (socialType === "INSTAGRAM" && target?.type === "INSTAGRAM") {
-      const issue = instagramStoryIssue(target.settings, segments);
+      const issue = instagramContentIssue(target.settings, segments);
       if (issue) {
-        push("story", issue);
+        push(target.settings.shareToStory ? "story" : "trialReels", issue);
         continue;
       }
     }

@@ -11,7 +11,7 @@ import {
   PostTargetId,
   TokenCipher,
 } from "@delulu/core";
-import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
+import { instagramContentIssue } from "@delulu/core/publishing/instagram";
 import { linkedInContentIssue } from "@delulu/core/publishing/linkedin";
 import {
   SocialPublishInputSchema,
@@ -55,6 +55,7 @@ const AVAILABLE_CASES = [
   ...DEFAULT_CASES,
   "youtube-private",
   "instagram-story",
+  "instagram-trial-reel",
   "instagram-mixed-carousel",
   "linkedin-text",
   "linkedin-mentions",
@@ -161,6 +162,20 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
   if (entry.platform !== expectedPlatform) {
     throw new Error(`${entry.name} must use ${expectedPlatform}`);
   }
+  if (entry.platform === "INSTAGRAM") {
+    const provider = entry.content.providerSettings;
+    const settings =
+      provider?.type === "INSTAGRAM" ? provider.settings : undefined;
+    if (
+      (provider && !settings) ||
+      Boolean(settings?.shareToStory) !== (entry.name === "instagram-story") ||
+      Boolean(settings?.trialReels) !==
+        (entry.name === "instagram-trial-reel") ||
+      instagramContentIssue(settings, entry.content.content)
+    ) {
+      throw new Error("Instagram settings do not match the selected format");
+    }
+  }
   if (entry.platform === "LINKEDIN") {
     assertLinkedInFormat(entry, forPublication);
   }
@@ -200,13 +215,15 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
           )
         );
       }
-      case "instagram-story": {
-        const settings = entry.content.providerSettings;
+      case "instagram-story":
+        return exact("VIDEO", 1) || exact("IMAGE", 1);
+      case "instagram-trial-reel": {
+        const provider = entry.content.providerSettings;
         return (
-          settings?.type === "INSTAGRAM" &&
-          settings.settings.shareToStory &&
-          !instagramStoryIssue(settings.settings, entry.content.content) &&
-          (exact("VIDEO", 1) || exact("IMAGE", 1))
+          provider?.type === "INSTAGRAM" &&
+          provider.settings.graduationStrategy === "MANUAL" &&
+          !provider.settings.shareToFeed &&
+          exact("VIDEO", 1)
         );
       }
       case "instagram-mixed-carousel":
@@ -423,6 +440,46 @@ describe("live publishing case selection", () => {
     expect(selectedCaseNames()).toEqual(DEFAULT_CASES);
   });
 
+  it("prevents ordinary Reel verification from publishing a Story or Trial Reel", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const reel = cases.find((item) => item.name === "instagram-reel")!;
+    const story = cases.find((item) => item.name === "instagram-story")!;
+    const provider = story.content.providerSettings;
+    if (provider?.type !== "INSTAGRAM") {
+      throw new Error("Missing Story");
+    }
+    reel.content.providerSettings = provider;
+    expect(() => assertCaseShape(reel)).toThrow("Instagram settings");
+    provider.settings.shareToStory = false;
+    provider.settings.trialReels = true;
+    expect(() => assertCaseShape(reel)).toThrow("Instagram settings");
+  });
+  it("requires explicit selection of a manual Trial Reel without feed sharing", async () => {
+    Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
+    expect(selectedCaseNames()).not.toContain("instagram-trial-reel");
+    process.env.DELULU_LIVE_CASES = "instagram-trial-reel";
+    expect(selectedCaseNames()).toEqual(["instagram-trial-reel"]);
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const trial = cases.find((item) => item.name === "instagram-trial-reel")!;
+    const provider = trial.content.providerSettings;
+    if (provider?.type !== "INSTAGRAM") {
+      throw new Error("Missing Trial Reel");
+    }
+    const check = () => assertCaseShape(trial);
+    expect(check).not.toThrow();
+    provider.settings.trialReels = false;
+    expect(check).toThrow();
+    provider.settings.trialReels = true;
+    provider.settings.shareToFeed = true;
+    expect(check).toThrow();
+    provider.settings.shareToFeed = false;
+    provider.settings.graduationStrategy = "SS_PERFORMANCE";
+    expect(check).toThrow();
+  });
   it("selects Stories without adding a feed post", () => {
     process.env.DELULU_LIVE_CASES = "instagram-story";
     expect(selectedCaseNames()).toEqual(["instagram-story"]);

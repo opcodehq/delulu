@@ -1,6 +1,7 @@
 import {
   Connection,
   ConnectionId,
+  MediaId,
   makeConnectionRepository,
   makeId,
   makeTokenCipher,
@@ -295,6 +296,69 @@ describe("M2 PostService and JobService", () => {
             }),
           ]),
         });
+        const image = makeId(MediaId);
+        const video = makeId(MediaId);
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO media(id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,status) VALUES
+        (${image},${workspaceId},${image},'https://example.test/a.jpg','image','image/jpeg',10,'ready'),
+        (${video},${workspaceId},${video},'https://example.test/a.mp4','video','video/mp4',10,'ready')`;
+        const submitTrial = (
+          ids: string[],
+          intent: "draft" | "schedule" | "publish_now"
+        ) => {
+          const trialGroupId = makeId(PostGroupId);
+          return posts.create({
+            workspaceId,
+            actor,
+            value: {
+              groups: [
+                {
+                  id: trialGroupId,
+                  isDefault: true,
+                  segments: [
+                    { text: "Trial", media: ids.map((id) => ({ id })) },
+                  ],
+                },
+              ],
+              intent,
+              targets: [
+                {
+                  ...value.targets[0]!,
+                  scheduledAt:
+                    intent === "schedule"
+                      ? value.targets[0]!.scheduledAt
+                      : null,
+                  groupId: trialGroupId,
+                  settings: {
+                    ...settings,
+                    values: {
+                      ...settings.values,
+                      shareToStory: false,
+                      trialReels: true,
+                    },
+                  },
+                },
+              ],
+            },
+          });
+        };
+        yield* submitTrial([image], "draft");
+        for (const ids of [[image], [video, image], [makeId(MediaId)]]) {
+          expect(
+            yield* submitTrial(ids, "schedule").pipe(Effect.flip)
+          ).toMatchObject({
+            _tag: "ValidationError",
+            issues: expect.arrayContaining([
+              expect.objectContaining({
+                message: expect.stringContaining("Trial Reel"),
+              }),
+            ]),
+          });
+        }
+        expect(
+          yield* submitTrial([image], "publish_now").pipe(Effect.flip)
+        ).toMatchObject({ _tag: "ValidationError" });
+        yield* submitTrial([video], "schedule");
         const thread = {
           groups: [
             {

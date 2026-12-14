@@ -215,3 +215,35 @@ it("allows an optional LinkedIn card image but blocks video and extra images", (
     [{ id: "li:card" }]
   );
 });
+
+it("never treats a Trial Reel as an ordinary image or carousel", () => {
+  const ig = provider("ig", SocialTypes.INSTAGRAM);
+  const check = (...types: ("IMAGE" | "VIDEO")[]) =>
+    getPublishIssues(
+      [ig],
+      post([
+        segment(
+          "Caption",
+          types.map((mediaType) => ({ mediaType }))
+        ),
+      ]),
+      {
+        ig: {
+          type: "INSTAGRAM",
+          socialProviderId: "ig",
+          settings: {
+            shareToStory: false,
+            shareToFeed: true,
+            trialReels: true,
+            graduationStrategy: "MANUAL",
+          },
+        },
+      }
+    );
+  expect(check("VIDEO")).toEqual([]);
+  for (const issues of [check(), check("IMAGE"), check("VIDEO", "VIDEO")]) {
+    expect(issues).toMatchObject([
+      { message: expect.stringContaining("Trial Reel") },
+    ]);
+  }
+});

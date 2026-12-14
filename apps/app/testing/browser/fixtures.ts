@@ -236,13 +236,30 @@ const revisionPost = (
         : target,
     ],
     draftTargets: [
-      {
-        connectionId: target.connectionId,
-        groupId,
-        settings:
-          platform === "BLUESKY" ? { platform, values: {} } : target.settings,
-        scheduledAt: target.scheduledAt,
-      },
+      window.fixtureConfig?.trialReelDraft
+        ? {
+            connectionId: "connection_insta0000001",
+            groupId,
+            scheduledAt: target.scheduledAt,
+            settings: {
+              platform: "INSTAGRAM",
+              values: {
+                shareToFeed: true,
+                shareToStory: false,
+                trialReels: true,
+                graduationStrategy: "MANUAL",
+              },
+            },
+          }
+        : {
+            connectionId: target.connectionId,
+            groupId,
+            settings:
+              platform === "BLUESKY"
+                ? { platform, values: {} }
+                : target.settings,
+            scheduledAt: target.scheduledAt,
+          },
     ],
   };
 };
@@ -413,6 +430,7 @@ export interface FixtureConfig
   linkedinMentions?: boolean;
   linkedinPoll?: boolean;
   linkedinReshare?: string;
+  trialReelDraft?: boolean;
   revisionPost?: "scheduled" | "published";
   revisionWrites?: unknown[];
   pendingReview?: boolean;

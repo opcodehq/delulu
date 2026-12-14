@@ -1,4 +1,4 @@
-import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
+import { instagramContentIssue } from "@delulu/core/publishing/instagram";
 import type { ProviderSetting } from "@delulu/core/publishing/post";
 import axios from "axios";
 import { Duration, Effect } from "effect";
@@ -329,7 +329,7 @@ const publishContent = (
       content.providerSettings?.type === "INSTAGRAM"
         ? content.providerSettings.settings
         : undefined;
-    const issue = instagramStoryIssue(settings, content.content);
+    const issue = instagramContentIssue(settings, content.content);
     if (issue) {
       return yield* Effect.fail(invalidMedia(PROVIDER, issue));
     }

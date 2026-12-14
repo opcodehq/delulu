@@ -33,7 +33,7 @@ import {
   GoogleBusinessTargetValues,
   validateGoogleBusinessContent,
 } from "@delulu/core/publishing/google-business";
-import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
+import { instagramContentIssue } from "@delulu/core/publishing/instagram";
 import {
   isLinkedInPage,
   linkedInAudienceIssue,
@@ -497,6 +497,8 @@ export class PostService extends Context.Service<
           if (
             (target.settings.platform === "FACEBOOK" &&
               target.settings.values.shareToStory) ||
+            (target.settings.platform === "INSTAGRAM" &&
+              target.settings.values.trialReels) ||
             (target.settings.platform === "LINKEDIN" &&
               target.settings.values.card)
           ) {
@@ -705,11 +707,15 @@ export class PostService extends Context.Service<
           }
           if (
             target.settings.platform === "INSTAGRAM" &&
-            value.intent !== "draft"
+            (submitting ||
+              value.submitForReview ||
+              (value.intent !== "draft" && target.settings.values.shareToStory))
           ) {
-            const message = instagramStoryIssue(
+            const first = segments[0]?.media[0];
+            const message = instagramContentIssue(
               target.settings.values,
-              segments
+              segments,
+              first ? (mediaById.get(first.id)?.mediaType ?? null) : null
             );
             if (message) {
               issues.push({ path: `targets[${index}].settings`, message });

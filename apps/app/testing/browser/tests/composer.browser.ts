@@ -442,3 +442,28 @@ test("Bluesky link cards validate, reopen and clear", async ({ page }) => {
   await expect(field).toHaveCount(0);
   await expect(page.getByRole("link", { name: url })).toHaveCount(0);
 });
+
+test("a saved Trial Reel without its video can be corrected explicitly", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = {
+      connections: true,
+      revisionPost: "scheduled",
+      trialReelDraft: true,
+    };
+  });
+  await page.goto("/post/post_fixture0001");
+  await expect(page.getByRole("textbox", { name: "Post content" })).toHaveValue(
+    "New draft caption"
+  );
+  const settings = await postSettings(page);
+  const options = settings.getByRole("button", { name: "Swaraj options" });
+  await options.click();
+  const trial = page.getByRole("switch", { name: "Trial Reel" });
+  await expect(trial).toBeChecked();
+  await expect(trial).toBeEnabled();
+  await trial.click();
+  await expect(trial).not.toBeChecked();
+  await expect(trial).toBeDisabled();
+});

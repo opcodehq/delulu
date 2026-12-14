@@ -786,6 +786,12 @@ New Bluesky checkpoints include the post, connection, author DID and segment cou
 
 A competing-worker regression reproduced a deadlock between the workspace stats trigger and the worker’s billing lock. Lease acquisition now skips locked posts and targets and requests a fresh read after one second. It does not increment the target attempt counter while waiting. The local worker suite covers both lock conflicts, concurrent recovery, changed identity and conflicting outcomes. Evidence is in `.context/bs-deadlock-red.log` and `.context/bs-ownership-*`. No deployed database or live Bluesky account was used.
 
+### Instagram Trial Reel media changes · 2026-12-14
+
+An image scheduled with Trial Reel enabled previously reached the regular feed container request. The composer, submission service and publisher now require exactly one video. Drafts can retain the setting after a media change, and the switch lets the author turn it off. The service checks ready media in the target workspace. The opt-in verification runner also rejects a Story or Trial Reel configured as an ordinary Reel.
+
+Local checks passed 1,309 backend and 256 app unit tests, 563 disposable PostgreSQL tests and 32 desktop and dark mobile browser cases. The production-account test remained skipped. See `.context/ig-trial-*.log` and `.context/ig-case-*.log`. Provider eligibility and visibility remain unverified.
+
 ### Migration lint from package scripts · 2026-12-14
 
 The package script previously asked Git for a repository-relative path from inside the database package. It missed all four new migrations on the channel stack. Lint now reads the diff relative to the SQL directory and checks untracked additions too. A temporary Git fixture reproduced missed edits and destructive additions, and now also checks deletion.
