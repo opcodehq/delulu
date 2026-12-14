@@ -215,8 +215,9 @@ const harness = (
               id: 101,
               link: "https://example.com/blog/story",
               status: "publish",
-              content: { rendered: "<p>Post</p>" },
-              title: { rendered: "Post" },
+              content: { raw: (input.body as { content: string }).content },
+              title: { raw: (input.body as { title: string }).title },
+              excerpt: { raw: (input.body as { excerpt: string }).excerpt },
               _links: {},
             });
       },
@@ -794,6 +795,80 @@ describe("article revision and CMS publishing", () => {
         (intent) => intent.job?.payload._tag === "PublishArticle"
       )
     ).toHaveLength(3);
+  });
+
+  it.each([
+    "changed",
+    "denied",
+    "other identity",
+    "matching",
+    "revoked",
+  ] as const)("preserves the WordPress ID without repeating a write after a %s verification read", async (scenario) => {
+    let afterWrite: Effect.Effect<void> = Effect.void;
+    const h = harness((request) => {
+      if (request.method === "POST") {
+        return afterWrite.pipe(
+          Effect.andThen(Effect.succeed({ id: 101, status: "publish" }))
+        );
+      }
+      if (scenario === "denied") {
+        return Effect.fail(
+          new WordPressRequestError({
+            message: "No read access",
+            outcome: "rejected",
+          })
+        );
+      }
+      return Effect.succeed({
+        id: scenario === "other identity" ? 202 : 101,
+        status: "publish",
+        link: "https://example.com/story",
+        title: { raw: "First selected title" },
+        content: {
+          raw:
+            scenario === "changed"
+              ? "<p>Different</p>"
+              : '<h2><strong>Heading</strong></h2>\n<p>A &lt;safe&gt; article<a href="https://example.com/story">Read more</a></p>',
+        },
+        excerpt: { raw: "An article summary" },
+      });
+    });
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const articles = yield* ArticleService;
+        const article = yield* createArticle(f.auth, f.workspaceId);
+        const publication = yield* articles.publish(
+          f.auth,
+          f.workspaceId,
+          article.id,
+          command(f.connection.id)
+        );
+        if (scenario === "revoked") {
+          afterWrite = articles
+            .disconnect(f.auth, f.workspaceId, f.connection.id)
+            .pipe(Effect.asVoid, Effect.orDie);
+        }
+        yield* articles.executePublication(f.workspaceId, publication.id);
+        yield* articles.executePublication(f.workspaceId, publication.id);
+        expect(
+          (yield* articles.get(f.auth, f.workspaceId, article.id))
+            .publications[0]
+        ).toMatchObject({
+          status: scenario === "matching" ? "succeeded" : "unknown",
+          remoteId: "101",
+        });
+        expect(
+          h.requests
+            .filter((r) => r.path.startsWith("posts"))
+            .map((r) => r.path)
+        ).toEqual(
+          scenario === "revoked"
+            ? ["posts"]
+            : ["posts", "posts/101?context=edit"]
+        );
+      })
+    );
   });
 
   it("retries only a confirmed failed operation using its original snapshot", async () => {
@@ -1693,7 +1768,7 @@ describe("Shopify, Wix and Webflow article destinations", () => {
           draftPost: {
             id: wixDraft,
             title: "First selected title",
-            status: "PUBLISHED",
+            status: publishAttempt < 2 ? "UNPUBLISHED" : "PUBLISHED",
             url: {
               base: "https://example.wixsite.com/journal",
               path: "/post/x",
@@ -1729,9 +1804,10 @@ describe("Shopify, Wix and Webflow article destinations", () => {
                             linkData: {
                               link: {
                                 target: "BLANK",
-                                url: changedLink
-                                  ? "https://wrong.example"
-                                  : "https://example.com/story",
+                                url:
+                                  changedLink && publishAttempt >= 2
+                                    ? "https://wrong.example"
+                                    : "https://example.com/story",
                               },
                             },
                           },

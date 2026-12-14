@@ -54,6 +54,26 @@ const draft = (status: string) => ({
   draftPost: {
     id: draftId,
     title: "Launch notes",
+    memberId,
+    excerpt: content.summary,
+    heroImage: content.featuredImage,
+    seoSlug: "launch-notes",
+    richContent: {
+      nodes: [
+        {
+          type: "PARAGRAPH",
+          nodes: [
+            {
+              type: "TEXT",
+              textData: {
+                text: "Body",
+                decorations: [{ type: "BOLD", fontWeightValue: 700 }],
+              },
+            },
+          ],
+        },
+      ],
+    },
     status,
     url: { base: "example.wixsite.com/blog", path: "/post/launch-notes" },
   },
@@ -218,7 +238,7 @@ describe("Wix blog client", () => {
       statusMatches: true,
     });
     expect(drafted.requests).toHaveLength(2);
-    const resumed = fakeCmsHttp(token, { postId });
+    const resumed = fakeCmsHttp(token, draft("UNPUBLISHED"), { postId });
     const receipt = await Effect.runPromise(
       makeWixDestination(resumed.service, config).publish(
         input({ remoteId: draftId })
@@ -226,6 +246,7 @@ describe("Wix blog client", () => {
     );
     expect(resumed.requests.map((request) => request.url)).toEqual([
       "https://www.wixapis.com/oauth2/token",
+      `https://www.wixapis.com/blog/v3/draft-posts/${draftId}?fieldsets=RICH_CONTENT&fieldsets=URL`,
       `https://www.wixapis.com/blog/v3/draft-posts/${draftId}/publish`,
     ]);
     expect(receipt.remoteLiveId).toBe(postId);
@@ -257,6 +278,140 @@ describe("Wix blog client", () => {
     expect(result).toMatchObject({
       _tag: "Failure",
       failure: { outcome: "unknown" },
+    });
+  });
+
+  it("checks the exact unpublished Wix revision before creating a live post or resuming", async () => {
+    for (const remoteId of [null, draftId]) {
+      for (const change of [
+        { title: "Edited" },
+        { excerpt: "Other" },
+        { status: "PUBLISHED" },
+        { memberId: instanceId },
+        { seoSlug: "other" },
+        { richContent: { nodes: [] } },
+        { heroImage: null },
+        ...(remoteId ? [{ id: postId }] : []),
+      ]) {
+        const http = fakeCmsHttp(
+          token,
+          { draftPost: { ...draft("UNPUBLISHED").draftPost, ...change } },
+          { postId }
+        );
+        const result = await run(
+          makeWixDestination(http.service, config).publish(input({ remoteId }))
+        );
+        expect(result, JSON.stringify(change)).toMatchObject({
+          _tag: "Failure",
+          failure: { outcome: "unknown" },
+        });
+        expect(http.requests.some((r) => r.url.endsWith("/publish"))).toBe(
+          false
+        );
+        expect(http.requests[1]?.method).toBe(remoteId ? "GET" : "POST");
+      }
+    }
+  });
+
+  it("rechecks Wix access between reading the saved draft and publishing", async () => {
+    const http = fakeCmsHttp(token, draft("UNPUBLISHED"), { postId });
+    const beforeWrite = Effect.suspend(() =>
+      http.requests.some((r) => r.method === "GET")
+        ? Effect.fail(rejectedReply())
+        : Effect.void
+    );
+    const result = await run(
+      makeWixDestination(http.service, config).publish(
+        input({ remoteId: draftId, beforeWrite })
+      )
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { outcome: "rejected" },
+    });
+    expect(http.requests.map((r) => r.method)).toEqual(["POST", "GET"]);
+  });
+
+  it("does not publish an extra cover added to a saved Wix draft", async () => {
+    const http = fakeCmsHttp(token, draft("UNPUBLISHED"), { postId });
+    const result = await run(
+      makeWixDestination(http.service, config).publish(
+        input({
+          remoteId: draftId,
+          content: { ...content, featuredImage: null },
+        })
+      )
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { outcome: "unknown" },
+    });
+    expect(http.requests.map((r) => r.method)).toEqual(["POST", "GET"]);
+  });
+
+  it("keeps a checkpoint uncertain when the Wix draft cannot be inspected", async () => {
+    const http = fakeCmsHttp(token, unknownReply());
+    const result = await run(
+      makeWixDestination(http.service, config).publish(
+        input({ remoteId: draftId })
+      )
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { outcome: "unknown" },
+    });
+    expect(http.requests.map((r) => r.method)).toEqual(["POST", "GET"]);
+  });
+
+  it("reads incomplete Wix update receipts without replaying the PATCH", async () => {
+    for (const response of [draft("PUBLISHED"), rejectedReply()]) {
+      const http = fakeCmsHttp(
+        token,
+        { draftPost: { id: draftId, status: "PUBLISHED" } },
+        response
+      );
+      const result = await run(
+        makeWixDestination(http.service, config).publish(
+          input({
+            operation: "update",
+            remoteId: draftId,
+            remoteLiveId: postId,
+          })
+        )
+      );
+      expect(http.requests.map((r) => r.method)).toEqual([
+        "POST",
+        "PATCH",
+        "GET",
+      ]);
+      expect(result).toMatchObject(
+        "draftPost" in response
+          ? {
+              _tag: "Success",
+              success: {
+                remoteId: draftId,
+                remoteLiveId: postId,
+                statusMatches: true,
+              },
+            }
+          : { _tag: "Failure", failure: { outcome: "unknown" } }
+      );
+    }
+  });
+
+  it("reports a Wix update with a different title as unconfirmed", async () => {
+    const http = fakeCmsHttp(token, {
+      draftPost: { ...draft("PUBLISHED").draftPost, title: "Other" },
+    });
+    const result = await Effect.runPromise(
+      makeWixDestination(http.service, config).publish(
+        input({ operation: "update", remoteId: draftId, remoteLiveId: postId })
+      )
+    );
+    expect(result).toMatchObject({
+      remoteId: draftId,
+      remoteLiveId: postId,
+      statusMatches: false,
     });
   });
 

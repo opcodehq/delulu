@@ -949,6 +949,12 @@ The failures reproduced at `d6665ed0`. Local tests cover replacement deadlines, 
 
 The report originally succeeded after a different profile replaced the selected one during token renewal. The service now checks the original profile, LinkedIn target type and Google Business manager after renewal. Disposable PostgreSQL tests verify all three changes stop metric retrieval, cache writes and completion events. Rotating only the token still produces a fresh report. See `.context/report-grant-red.log` and `.context/reports-verified-*` for the failing case and the passing backend suites. Provider totals still require authorized comparison.
 
+### Wix retries and WordPress content verification · 2026-12-14
+
+A saved Wix draft ID could be published after the draft changed. A retry now reads that draft again and checks its identity, unpublished state, selected author, content and cover before the final permission check. Wix edits and new drafts with incomplete body receipts use the same read as reconciliation. A provider edit between the read and the publish request can still race that check.
+
+WordPress write responses with raw fields are checked directly. When the body, title or excerpt is absent the worker rechecks access and requests the edit view for the returned ID. An inaccessible or mismatched post keeps its ID and an unknown outcome. Local evidence in `.context/cms-receipt-wp-*` uses HTTP fixtures and disposable PostgreSQL. Live provider confirmation remains open.
+
 ### Shopify and Webflow article receipts · 2026-12-14
 
 An article with a different body could be recorded as published. Creates and updates now compare the returned article with the selected fields and markup using the same checks as reconciliation. Shopify requests the summary, tags and image in the write response. A mismatch with a valid identity keeps that ID and an unknown outcome. Inspect the remote article before reconciling. The disposable PostgreSQL fixture covers duplicate delivery and recovery by ID. Provider-side HTML normalization and image URL rewriting still need reviewer-site verification.
