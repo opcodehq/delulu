@@ -78,7 +78,7 @@ beforeAll(() => {
   const Posts = PostService.layer.pipe(
     Layer.provide([Jobs, communityProductQuota])
   );
-  const Reviews = ReviewService.layer.pipe(Layer.provide(Jobs));
+  const Reviews = ReviewService.layer.pipe(Layer.provide([Jobs, Posts]));
   const StateConfig = Layer.succeed(
     ConnectionStateConfig,
     ConnectionStateConfig.of({ secret: "integration-state-secret" })

@@ -229,7 +229,12 @@ export const failJob = (
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     if (job.payload._tag === "PublishTarget") {
-      yield* exhaustPublishTarget(job.workspaceId, job.payload.targetId, error);
+      yield* exhaustPublishTarget(
+        job.workspaceId,
+        job.payload.targetId,
+        error,
+        job.payload.revisionId
+      );
     } else if (job.payload._tag === "PublishArticle") {
       yield* sql`UPDATE article_publications SET
         status = CASE WHEN status = 'running' THEN 'unknown' ELSE 'failed' END,

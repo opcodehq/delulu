@@ -37,13 +37,18 @@ const followups: unknown[] = [];
 const execute = (
   seeded: { jobId: string; targetId: PostTargetId; workspaceId: string },
   runner: typeof runPublish,
-  enableWebhooks = false
+  enableWebhooks = false,
+  revisionId?: PostRevisionId
 ) =>
   publishTarget(
     {
       id: seeded.jobId,
       workspaceId: seeded.workspaceId,
-      payload: { _tag: "PublishTarget", targetId: seeded.targetId },
+      payload: {
+        _tag: "PublishTarget",
+        targetId: seeded.targetId,
+        ...(revisionId ? { revisionId } : {}),
+      },
       runAt: Date.now(),
       maxAttempts: 5,
     },
@@ -466,6 +471,59 @@ describe("Durable publish outcomes", () => {
     }
   });
 
+  it.each([
+    "dispatch",
+    "exhaust",
+    "future",
+  ] as const)("protects the replacement schedule from stale %s", async (scenario) => {
+    const seeded = await seed("New selection");
+    const revisionId = makeId(PostRevisionId);
+    const runner = vi.fn<typeof runPublish>(async () => ({
+      status: "FAILED",
+      message: "should never run",
+      retryable: false,
+    }));
+    const future = new Date(Date.now() + 3_600_000);
+    if (scenario === "future") {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`UPDATE post_targets SET scheduled_at=${future} WHERE id=${seeded.targetId}`;
+        }).pipe(Effect.provide(Pg))
+      );
+      expect(await execute(seeded, runner)).toBe(future.getTime());
+      await Effect.runPromise(
+        exhaustPublishTarget(
+          seeded.workspaceId,
+          seeded.targetId,
+          "old alarm"
+        ).pipe(Effect.provide(workerLayer(seeded.workspaceId, false)))
+      );
+    } else if (scenario === "dispatch") {
+      await execute(seeded, runner, false, revisionId);
+    } else {
+      await Effect.runPromise(
+        exhaustPublishTarget(
+          seeded.workspaceId,
+          seeded.targetId,
+          "old alarm",
+          revisionId
+        ).pipe(Effect.provide(workerLayer(seeded.workspaceId, false)))
+      );
+    }
+    expect(runner).not.toHaveBeenCalled();
+    const target = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return (yield* sql`SELECT status,attempts,error FROM post_targets WHERE id=${seeded.targetId}`)[0];
+      }).pipe(Effect.provide(Pg))
+    );
+    expect(target).toMatchObject({
+      status: "pending",
+      attempts: 0,
+      error: null,
+    });
+  });
   it.each([
     "processing",
     "publishing",

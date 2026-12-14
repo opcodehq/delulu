@@ -338,12 +338,13 @@ const finalizeOutcome = (
 const loadSelectedTarget = Effect.fnUntraced(function* (
   workspaceId: string,
   targetId: string,
-  lock: boolean
+  lock: boolean,
+  expectedRevisionId?: string
 ) {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<Record<string, unknown>>`
       SELECT t.id, t.post_id, t.connection_id, t.group_id, t.settings, t.revision_id,
-             t.provider_state, t.status, t.attempts, t.retry_safe,
+             t.provider_state, t.status, t.attempts, t.retry_safe, t.scheduled_at,
              t.updated_at < now() - interval '15 minutes' AS lease_expired,
              r.content, p.workspace_id, c.platform, c.profile_id, c.username, p.status AS post_status,
              c.metadata->>'googleBusinessAccount' AS google_business_account,
@@ -359,6 +360,8 @@ const loadSelectedTarget = Effect.fnUntraced(function* (
     return;
   }
   if (
+    (expectedRevisionId !== undefined &&
+      expectedRevisionId !== row.revisionId) ||
     row.status === "published" ||
     row.postStatus === "draft" ||
     row.postStatus === "pending_review" ||
@@ -368,6 +371,16 @@ const loadSelectedTarget = Effect.fnUntraced(function* (
   }
   return row;
 });
+
+// A previous alarm may be running while a replacement commits under the
+// same target ID. Legacy alarms have no revision ID, so also honor the due time.
+function futureDispatch(row: Record<string, unknown>) {
+  if (row.status !== "pending" || !row.scheduledAt) {
+    return undefined;
+  }
+  const due = new Date(row.scheduledAt as Date | string).getTime();
+  return due > Date.now() ? due : undefined;
+}
 
 function segmentMediaIds(segment: {
   media: readonly { id: string; thumbnailMediaId?: string }[];
@@ -403,7 +416,12 @@ const targetMedia = (row: Record<string, unknown>) => {
 // Lock in the same order as publication. A receipt committed while the
 // scheduler waited for the target must win over the exhaustion error.
 export const exhaustPublishTarget = Effect.fn("exhaustPublishTarget")(
-  function* (workspaceId: string, targetId: string, message: string) {
+  function* (
+    workspaceId: string,
+    targetId: string,
+    message: string,
+    revisionId?: string
+  ) {
     const sql = yield* SqlClient.SqlClient;
     yield* sql.withTransaction(
       Effect.gen(function* () {
@@ -415,8 +433,17 @@ export const exhaustPublishTarget = Effect.fn("exhaustPublishTarget")(
         if (!parents[0]) {
           return;
         }
-        const row = yield* loadSelectedTarget(workspaceId, targetId, true);
-        if (!row || row.postId !== parents[0].id) {
+        const row = yield* loadSelectedTarget(
+          workspaceId,
+          targetId,
+          true,
+          revisionId
+        );
+        if (
+          !row ||
+          row.postId !== parents[0].id ||
+          futureDispatch(row) !== undefined
+        ) {
           return;
         }
         const { group, mediaIds } = targetMedia(row);
@@ -455,9 +482,18 @@ const processProgram = (
       throw new Error("Expected publish target");
     }
     const targetId = job.payload.targetId;
-    const row = yield* loadSelectedTarget(job.workspaceId, targetId, false);
+    const row = yield* loadSelectedTarget(
+      job.workspaceId,
+      targetId,
+      false,
+      job.payload.revisionId
+    );
     if (!row) {
       return;
+    }
+    const due = futureDispatch(row);
+    if (due !== undefined) {
+      return due;
     }
     const { group, mediaIds } = targetMedia(row);
     const providerState = row.providerState as
