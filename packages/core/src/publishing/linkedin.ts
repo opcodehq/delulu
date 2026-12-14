@@ -24,10 +24,52 @@ export function linkedInCardIssue(
 
 // LinkedIn MultiImage posts accept two through twenty images.
 export const LINKEDIN_MAX_IMAGES = 20;
-export const linkedInImageLimitIssue = (count: number) =>
-  count > LINKEDIN_MAX_IMAGES
-    ? `LinkedIn supports at most ${LINKEDIN_MAX_IMAGES} images`
-    : undefined;
+export const LINKEDIN_CHARACTER_LIMIT = 3000;
+
+export function linkedInUploadSizeIssue(type: string, bytes: number) {
+  if (type === "DOCUMENT" && bytes > 100 * 1024 * 1024) {
+    return "Document exceeds 100MB";
+  }
+  if (type === "VIDEO") {
+    if (bytes < 75 * 1024) {
+      return `Video file too small: ${bytes} bytes (minimum 75KB)`;
+    }
+    if (bytes > 500 * 1024 * 1024) {
+      return `Video file too large: ${(bytes / 1024 / 1024).toFixed(2)}MB (maximum 500MB)`;
+    }
+  }
+}
+
+export function linkedInCommentaryIssue(text: string) {
+  if (text.length > LINKEDIN_CHARACTER_LIMIT) {
+    return `Post exceeds LinkedIn's ${LINKEDIN_CHARACTER_LIMIT} character limit`;
+  }
+}
+
+export function linkedInMediaIssue(
+  media: readonly { mediaType?: string; sizeBytes?: number | string }[]
+) {
+  if (media.length > LINKEDIN_MAX_IMAGES) {
+    return `LinkedIn supports at most ${LINKEDIN_MAX_IMAGES} images`;
+  }
+  const type = media[0]?.mediaType?.toUpperCase();
+  for (const attachment of media) {
+    const kind = attachment.mediaType?.toUpperCase();
+    if (kind !== "VIDEO" && kind !== "IMAGE" && kind !== "DOCUMENT") {
+      return "Choose a ready LinkedIn attachment from this workspace";
+    }
+    if (kind !== type) {
+      return "LinkedIn does not support mixing images, videos, and documents";
+    }
+  }
+  if (type && type !== "IMAGE" && media.length > 1) {
+    return `LinkedIn supports only one ${type.toLowerCase()} per post`;
+  }
+  const size = media[0]?.sizeBytes;
+  if (type && size !== undefined) {
+    return linkedInUploadSizeIssue(type, Number(size));
+  }
+}
 
 /** Legacy connections may store a full organization URN without an account type. */
 export const isLinkedInPage = (

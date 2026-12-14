@@ -235,6 +235,9 @@ const revisionPost = (
                   title: "Quarterly results",
                   media: [
                     { id: "media_deck12345678", altText: "Report cover" },
+                    ...(window.fixtureConfig?.linkedinMixedMedia
+                      ? [{ id: "media_pin123456789" }]
+                      : []),
                   ],
                 }
               : platform === "PINTEREST"
@@ -519,6 +522,7 @@ export interface FixtureConfig
   facebookPage?: boolean;
   pinterestPost?: boolean;
   linkedinPost?: "member" | "organization";
+  linkedinMixedMedia?: boolean;
   linkedinCard?: boolean;
   linkedinAudience?: "CONNECTIONS" | "LOGGED_IN";
   linkedinMentions?: boolean;
@@ -761,7 +765,7 @@ export function installFixtures() {
       ((config.linkedinPost &&
         url.pathname ===
           "/v1/workspaces/workspace_a/media/media_deck12345678") ||
-        (config.pinterestVideo &&
+        ((config.pinterestVideo || config.linkedinMixedMedia) &&
           url.pathname ===
             "/v1/workspaces/workspace_a/media/media_pin123456789"))
     ) {

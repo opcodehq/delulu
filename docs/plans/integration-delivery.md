@@ -850,6 +850,12 @@ The original documentation generator listed 175 operations across 139 paths. The
 
 Local checks covered the full HTTP document’s paths and components, Scalar exclusions, application authentication, SDK policy mutation tests and the built docs site’s paths, components, tags and links. The 45-page site now documents 85 operations in 15 groups. All 39 JS SDK tests, 204 API unit tests, 16 Python wheel tests and 119 disposable database integration tests passed. See `.context/public-*` and `.context/openapi-*`. Production publication remains separate.
 
+### LinkedIn submission and saved attachments · 2026-12-14
+
+A document and a video could enter review together. The composer and service now check LinkedIn attachment combinations and commentary before review. The editor waits for the saved draft and its media before opening the picker. Desktop and mobile tests removed the video and saved the remaining document with its title and description intact.
+
+Local verification passed 614 disposable database tests and both focused browser cases. Ten-run navigation samples before and after the editor change had 91 requests each. Median posts navigation took 233 ms before and 234 ms after. The analytics median rose from 74 to 82 ms and measured 75 ms on repeat. See `.context/li-submit-benchmark.md` and `.context/li-submit-*.log`. Live LinkedIn publishing remains unverified.
+
 ### LinkedIn video covers · 2026-12-14
 
 Members and Pages can attach a workspace cover through the composer or CLI. For a shared TikTok and LinkedIn video, TikTok receives the frame time and LinkedIn receives the selected image. Delulu checks the image against its 8 MiB read limit before sending video parts. The publisher checks part ranges, preserves the provider’s part order and confirms the processed video ID and owner before creating a post.

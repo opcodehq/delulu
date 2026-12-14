@@ -1,7 +1,11 @@
 import { Schema } from "effect";
 import { expect, it } from "vitest";
 import { PlatformSettings } from "../domain/post-target";
-import { linkedInCardIssue, linkedInMentionIssue } from "./linkedin";
+import {
+  linkedInCardIssue,
+  linkedInMediaIssue,
+  linkedInMentionIssue,
+} from "./linkedin";
 import {
   linkedInCardSchema,
   linkedInPollSchema,
@@ -134,4 +138,25 @@ it.each([
       settings: values,
     }).success
   ).toBe(valid);
+});
+
+it("checks LinkedIn upload size boundaries and attachment combinations", () => {
+  const video = { mediaType: "video", sizeBytes: "76800" };
+  const document = { mediaType: "DOCUMENT", sizeBytes: 104_857_600 };
+  const image = { mediaType: "IMAGE" };
+  expect(linkedInMediaIssue([])).toBeUndefined();
+  expect(linkedInMediaIssue([video])).toBeUndefined();
+  expect(linkedInMediaIssue([document])).toBeUndefined();
+  expect(
+    linkedInMediaIssue(Array.from({ length: 20 }, () => image))
+  ).toBeUndefined();
+  expect(linkedInMediaIssue([video, video])).toContain("one video");
+  expect(linkedInMediaIssue([document, document])).toContain("one document");
+  expect(linkedInMediaIssue([image, video])).toContain("mixing");
+  expect(
+    linkedInMediaIssue([{ mediaType: "video", sizeBytes: 524_288_000 }])
+  ).toBeUndefined();
+  expect(
+    linkedInMediaIssue([{ mediaType: "video", sizeBytes: "524288001" }])
+  ).toContain("500MB");
 });

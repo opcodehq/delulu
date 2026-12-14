@@ -105,6 +105,71 @@ async function openOptions(page: Page) {
   await options.click();
 }
 
+test("LinkedIn flags a mixed document and video until the video is removed", async ({
+  page,
+}, info) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = {
+      revisionPost: "scheduled",
+      connections: true,
+      linkedinPost: "member",
+      linkedinMixedMedia: true,
+    };
+  });
+  await page.goto("/post/post_fixture0001");
+  const remove = page.getByRole("button", {
+    name: "Remove media",
+    exact: true,
+  });
+  await expect(remove).toHaveCount(2);
+  const open = page.getByRole("button", { name: "Open post settings" });
+  const mobile = await open.isVisible();
+  if (mobile) {
+    await open.click();
+  }
+  const settings = mobile
+    ? page.getByRole("dialog", { name: "Post settings", exact: true })
+    : page.getByRole("complementary", { name: "Post settings" });
+  await expect(
+    settings.getByText(
+      "Swaraj Bachu: LinkedIn does not support mixing images, videos, and documents",
+      { exact: true }
+    )
+  ).toBeVisible();
+  await page.screenshot({ path: info.outputPath("mixed-linkedin.png") });
+  if (mobile) {
+    await page.keyboard.press("Escape");
+  }
+  await remove.last().click();
+  await expect(remove).toHaveCount(1);
+  if (mobile) {
+    await open.click();
+  }
+  await expect(
+    settings.getByText("Ready to publish", { exact: true })
+  ).toBeVisible();
+  if (mobile) {
+    await page.keyboard.press("Escape");
+  }
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => window.fixtureConfig?.revisionWrites?.[0]))
+    .toMatchObject({
+      intent: "draft",
+      replaceSelectedRevision: false,
+      groups: [
+        {
+          segments: [
+            {
+              title: "Quarterly results",
+              media: [{ id: "media_deck12345678", altText: "Report cover" }],
+            },
+          ],
+        },
+      ],
+    });
+});
+
 test("LinkedIn article card reloads, validates, clears and saves with a restricted audience", async ({
   page,
 }) => {

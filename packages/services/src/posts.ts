@@ -46,8 +46,9 @@ import {
 import {
   isLinkedInPage,
   linkedInAudienceIssue,
+  linkedInCommentaryIssue,
   linkedInContentIssue,
-  linkedInImageLimitIssue,
+  linkedInMediaIssue,
 } from "@delulu/core/publishing/linkedin";
 import { pinterestContentIssue } from "@delulu/core/publishing/pin-content";
 import { PinterestTargetValues } from "@delulu/core/publishing/pinterest";
@@ -508,6 +509,7 @@ export class PostService extends Context.Service<
             target.settings.platform === "TIKTOK" ||
             target.settings.platform === "INSTAGRAM" ||
             target.settings.platform === "PINTEREST" ||
+            target.settings.platform === "LINKEDIN" ||
             target.settings.platform === "TWITTER" ||
             target.settings.platform === "THREADS"
           ) {
@@ -516,11 +518,7 @@ export class PostService extends Context.Service<
                 mediaToCheck.add(ref.id);
               }
             }
-          } else if (
-            target.settings.platform === "YOUTUBE" ||
-            (target.settings.platform === "LINKEDIN" &&
-              target.settings.values.card)
-          ) {
+          } else if (target.settings.platform === "YOUTUBE") {
             const media = segmentsByGroup.get(target.groupId)?.[0]?.media[0];
             if (media) {
               mediaToCheck.add(media.id);
@@ -598,16 +596,13 @@ export class PostService extends Context.Service<
           }
           if (
             (submitting || value.submitForReview) &&
-            target.settings.platform === "LINKEDIN" &&
-            (target.settings.values.card ||
-              target.settings.values.poll ||
-              target.settings.values.reshareOf !== undefined ||
-              target.settings.values.mentions !== undefined)
+            target.settings.platform === "LINKEDIN"
           ) {
             const attachments = (segments[0]?.media ?? []).map((ref) => {
               const row = mediaById.get(ref.id);
               return {
                 mediaType: row?.mediaType,
+                sizeBytes: row?.sizeBytes,
                 altText: ref.altText ?? row?.altText,
               };
             });
@@ -621,6 +616,13 @@ export class PostService extends Context.Service<
                 path: "targets[" + index + "].settings.values." + issue.field,
                 message: issue.message,
               });
+            } else {
+              const message =
+                linkedInMediaIssue(attachments) ??
+                linkedInCommentaryIssue(segments[0]?.text ?? "");
+              if (message) {
+                issues.push({ path: `targets[${index}].groupId`, message });
+              }
             }
           }
           const thread = threadIssue(target.settings.platform, segments.length);
@@ -689,15 +691,6 @@ export class PostService extends Context.Service<
             connection?.platform === "LINKEDIN" &&
             target.settings.platform === "LINKEDIN"
           ) {
-            const imageIssue = linkedInImageLimitIssue(
-              segments[0]?.media.length ?? 0
-            );
-            if (imageIssue) {
-              issues.push({
-                path: `targets[${index}].groupId`,
-                message: imageIssue,
-              });
-            }
             const message = linkedInAudienceIssue(
               target.settings.values.visibility,
               isLinkedInPage(connection.profileId, connection.accountType)

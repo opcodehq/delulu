@@ -289,6 +289,95 @@ describe("immutable social revisions", () => {
       }).pipe(Effect.provide(App))
     );
   });
+  it("checks all LinkedIn media before review, scheduling and immediate publication", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const other = yield* fixture;
+        const sql = yield* SqlClient.SqlClient;
+        const posts = yield* PostService;
+        const video = makeId(MediaId);
+        const doc = makeId(MediaId);
+        const foreign = makeId(MediaId);
+        yield* sql`INSERT INTO media(id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,status)
+        VALUES (${video},${setup.workspaceId},${video},'https://example.test/movie','video','video/mp4',76800,'ready'),
+        (${doc},${setup.workspaceId},${doc},'https://example.test/slides','document','application/pdf',104857600,'ready'),
+        (${foreign},${other.workspaceId},${foreign},'https://example.test/private','image','image/jpeg',500,'ready')`;
+        const content = (ids: string[], text = "News") => ({
+          ...setup.value,
+          groups: [
+            {
+              ...setup.value.groups[0]!,
+              segments: [{ text, media: ids.map((id) => ({ id })) }],
+            },
+          ],
+        });
+        const before = prepared.length;
+        const reject = Effect.fn("rejectInvalidLinkedInPost")(function* (
+          ids: string[],
+          message: string,
+          text?: string
+        ) {
+          for (const intent of ["schedule", "publish_now"] as const) {
+            const value = content(ids, text);
+            const failure = yield* posts
+              .create({
+                ...setup,
+                value: {
+                  ...value,
+                  intent,
+                  submitForReview: intent === "schedule",
+                  targets: value.targets.map((target) => ({
+                    ...target,
+                    scheduledAt:
+                      intent === "schedule" ? target.scheduledAt : null,
+                  })),
+                },
+              })
+              .pipe(Effect.flip);
+            expect(failure).toMatchObject({
+              _tag: "ValidationError",
+              issues: expect.arrayContaining([
+                expect.objectContaining({
+                  message: expect.stringContaining(message),
+                }),
+              ]),
+            });
+          }
+        });
+        yield* reject([doc, video], "mixing");
+        yield* reject([foreign], "ready");
+        yield* reject([makeId(MediaId)], "ready");
+        yield* reject([], "3000", "a".repeat(3001));
+        yield* sql`UPDATE media SET deleted_at=now() WHERE id=${doc}`;
+        yield* reject([doc], "ready");
+        yield* sql`UPDATE media SET deleted_at=NULL,status='pending' WHERE id=${doc}`;
+        yield* reject([doc], "ready");
+        yield* sql`UPDATE media SET status='ready',size_bytes=104857601 WHERE id=${doc}`;
+        yield* reject([doc], "100MB");
+        yield* sql`UPDATE media SET size_bytes=76799 WHERE id=${video}`;
+        yield* reject([video], "75KB");
+        expect(prepared).toHaveLength(before);
+        const draft = yield* posts.create({
+          ...setup,
+          value: { ...content([doc, video]), intent: "draft" },
+        });
+        expect(draft.status).toBe("draft");
+        yield* sql`UPDATE media SET size_bytes=104857600 WHERE id=${doc}`;
+        const selected = yield* posts.update({
+          ...setup,
+          postId: draft.id,
+          value: {
+            ...content([doc]),
+            expectedDraftVersion: draft.draftVersion,
+            replaceSelectedRevision: true,
+          },
+        });
+        expect(selected.status).toBe("scheduled");
+      }).pipe(Effect.provide(App))
+    );
+  });
+
   it("rejects a 21st LinkedIn attachment before queueing a delivery", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {
@@ -2085,7 +2174,7 @@ it("validates cover references against workspace media before scheduling and rel
       const image = makeId(MediaId);
       const foreign = makeId(MediaId);
       yield* sql`INSERT INTO media(id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,duration_seconds,status)
-    VALUES (${video},${setup.workspaceId},'cover-video.mp4','https://example.test/video.mp4','video','video/mp4',500,3,'ready'),
+    VALUES (${video},${setup.workspaceId},'cover-video.mp4','https://example.test/video.mp4','video','video/mp4',76800,3,'ready'),
     (${image},${setup.workspaceId},'cover-local.jpg','https://example.test/local.jpg','image','image/jpeg',50,NULL,'ready'),
     (${foreign},${other.workspaceId},'cover-other.jpg','https://example.test/other.jpg','image','image/jpeg',50,NULL,'ready')`;
       const submit = (reference: {

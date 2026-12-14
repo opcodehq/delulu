@@ -3,6 +3,7 @@ import {
   isLinkedInPage,
   linkedInAudienceIssue,
   linkedInContentIssue,
+  linkedInUploadSizeIssue,
 } from "@delulu/core/publishing/linkedin";
 import type { LinkedInSettings } from "@delulu/core/publishing/post";
 import { getValidMediaUrls } from "@delulu/core/publishing/post";
@@ -38,9 +39,6 @@ import { linkedInUpload } from "./checkpoint";
 import { linkedInCommentary } from "./commentary";
 import {
   linkedinHeaders,
-  MAX_DOCUMENT_BYTES,
-  MAX_VIDEO_BYTES,
-  MIN_VIDEO_BYTES,
   PROVIDER,
   VIDEO_POLL_INTERVAL_MS,
   VIDEO_POLL_MAX_ATTEMPTS,
@@ -242,10 +240,9 @@ const uploadDocumentToLinkedIn = (
       try: () => inspectMedia(documentUrl),
       catch: (e) => fromUnknownHttp(PROVIDER, e),
     });
-    if (document.size > MAX_DOCUMENT_BYTES) {
-      return yield* Effect.fail(
-        invalidMedia(PROVIDER, "Document exceeds 100MB")
-      );
+    const issue = linkedInUploadSizeIssue("DOCUMENT", document.size);
+    if (issue) {
+      return yield* invalidMedia(PROVIDER, issue);
     }
 
     const registerRes = yield* writeUpload(
@@ -323,31 +320,6 @@ const waitForDocumentProcessing = (
 
 // ── Video upload ──────────────────────────────────────────────────────────────
 
-const validateVideoForLinkedIn = (
-  fileSizeBytes: number
-): Effect.Effect<void, ConnectionError> => {
-  if (fileSizeBytes < MIN_VIDEO_BYTES) {
-    return Effect.fail(
-      invalidMedia(
-        PROVIDER,
-        `Video file too small: ${fileSizeBytes} bytes (minimum 75KB)`
-      )
-    );
-  }
-  if (fileSizeBytes > MAX_VIDEO_BYTES) {
-    return Effect.fail(
-      invalidMedia(
-        PROVIDER,
-        `Video file too large: ${(fileSizeBytes / 1024 / 1024).toFixed(2)}MB (maximum 500MB)`
-      )
-    );
-  }
-
-  // Note: We can't validate video length without decoding, but LinkedIn will
-  // reject invalid videos.
-  return Effect.void;
-};
-
 const uploadVideoToLinkedIn = (
   videoUrl: string,
   thumbnailUrl: string | undefined,
@@ -358,7 +330,10 @@ const uploadVideoToLinkedIn = (
       try: () => inspectMedia(videoUrl),
       catch: (e) => fromUnknownHttp(PROVIDER, e),
     });
-    yield* validateVideoForLinkedIn(source.size);
+    const issue = linkedInUploadSizeIssue("VIDEO", source.size);
+    if (issue) {
+      return yield* invalidMedia(PROVIDER, issue);
+    }
 
     // Step 2: Register upload with LinkedIn.
     const registerRes = yield* writeUpload(

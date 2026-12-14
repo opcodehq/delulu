@@ -17,7 +17,10 @@ import {
   instagramContentIssue,
   instagramPostIssues,
 } from "@delulu/core/publishing/instagram";
-import { linkedInContentIssue } from "@delulu/core/publishing/linkedin";
+import {
+  linkedInContentIssue,
+  linkedInMediaIssue,
+} from "@delulu/core/publishing/linkedin";
 import { pinterestContentIssue } from "@delulu/core/publishing/pin-content";
 import type {
   FullPostType,
@@ -195,14 +198,19 @@ export function getPublishIssues(
         push("preview", preview);
       }
     }
-    if (socialType === "LINKEDIN" && target?.type === "LINKEDIN") {
+    if (socialType === "LINKEDIN") {
       const issue = linkedInContentIssue(
-        target.settings,
+        target?.type === "LINKEDIN" ? target.settings : {},
         segments[0]?.media,
         segments[0]?.text ?? ""
       );
       if (issue) {
         push(issue.field, issue.message);
+      } else {
+        const message = linkedInMediaIssue(segments[0]?.media ?? []);
+        if (message) {
+          push("media", message);
+        }
       }
     }
     if (socialType === "BLUESKY" && target?.type === "BLUESKY") {
