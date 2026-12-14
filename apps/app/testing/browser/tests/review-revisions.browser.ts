@@ -333,7 +333,11 @@ for (const [kind, twitterReview] of [
       await expect(link).toHaveAttribute("rel", "noopener noreferrer");
       await link.focus();
       await expect(link).toBeFocused();
-      expect((await link.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+      // The dialog scales from 95% while opening. Measure the rendered
+      // target once it reaches its full size, including on a slow runner.
+      await expect
+        .poll(async () => (await link.boundingBox())?.height)
+        .toBeGreaterThanOrEqual(44);
       await expect(
         dialog.getByText(
           kind === "reply"
