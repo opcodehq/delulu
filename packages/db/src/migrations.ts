@@ -1,43 +1,42 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { resolve } from "node:path";
 import { PgMigrator } from "@effect/sql-pg";
 import { Effect } from "effect";
 import { Migrator, SqlClient } from "effect/sql";
+import { parseMigrationFile, readMigrationFiles } from "./migration-files";
 import { executeSqlScript } from "./sql-script";
 
 export const migrationsDirectory = resolve(
   import.meta.dirname,
   "../migrations"
 );
-const migrationNamePattern = /^(\d{4})_([a-z0-9_]+)\.sql$/;
-
-export const sqlMigrationLoader: Migrator.Loader = Effect.try({
-  try: () =>
-    readdirSync(migrationsDirectory)
-      .filter((file) => migrationNamePattern.test(file))
-      .sort()
-      .map((file) => {
-        const match = migrationNamePattern.exec(basename(file));
-        if (!match) {
-          throw new Error(`Invalid migration filename: ${file}`);
+export const loadSqlMigrations = (directory: string): Migrator.Loader =>
+  Effect.try({
+    try: () => {
+      const files = readMigrationFiles(directory);
+      if (files.length === 0) {
+        throw new Error("No SQL migrations found");
+      }
+      return files.map((file, index) => {
+        const parsed = parseMigrationFile(file.name, index);
+        if ("error" in parsed) {
+          throw new Error(parsed.error);
         }
-        const sqlText = readFileSync(
-          resolve(migrationsDirectory, file),
-          "utf8"
-        );
         return [
-          Number(match[1]),
-          match[2],
-          Effect.succeed(executeSqlScript(sqlText)),
+          parsed.id,
+          parsed.name,
+          Effect.succeed(executeSqlScript(file.sql)),
         ] as const;
+      });
+    },
+    catch: (cause) =>
+      new Migrator.MigrationError({
+        kind: "Failed",
+        cause,
+        message: "Unable to load SQL migrations",
       }),
-  catch: (cause) =>
-    new Migrator.MigrationError({
-      kind: "Failed",
-      cause,
-      message: "Unable to load SQL migrations",
-    }),
-});
+  });
+
+export const sqlMigrationLoader = loadSqlMigrations(migrationsDirectory);
 
 export const migrationNames = Effect.fnUntraced(function* (
   migrations: readonly Migrator.ResolvedMigration[]
@@ -126,6 +125,28 @@ export const runMigrations = (options: {
         // PgMigrator evaluates this loader after acquiring its journal lock.
         loader: Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
+          // Check visibility under the same lock and role as the journal read.
+          // A filtered SELECT can hide even the entire applied history.
+          const [journal] = yield* sql<{ readable: boolean }>`
+            SELECT c.relkind IN ('r', 'p') AND NOT pg_catalog.row_security_active(c.oid) AS readable
+            FROM pg_catalog.pg_class c
+            WHERE c.oid = pg_catalog.to_regclass(pg_catalog.quote_ident(${options.table}))`.withoutTransform.pipe(
+            Effect.mapError(
+              (cause) =>
+                new Migrator.MigrationError({
+                  kind: "Failed",
+                  cause,
+                  message: "Unable to verify migration journal visibility",
+                })
+            )
+          );
+          if (!journal?.readable) {
+            return yield* new Migrator.MigrationError({
+              kind: "BadState",
+              message:
+                "Migration requires a visible journal table without active row filtering",
+            });
+          }
           const rows = yield* sql<JournalRow>`
             SELECT migration_id, name FROM ${sql(options.table)}`.withoutTransform.pipe(
             Effect.mapError(

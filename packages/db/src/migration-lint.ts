@@ -1,9 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseMigrationFile, readMigrationFiles } from "./migration-files";
 
-const migrationNamePattern = /^\d{4}_[a-z0-9_]+\.sql$/;
 const downMigrationPattern = /\bdown\s+migration\b|--\s*down\b|^\s*down\s*:/im;
 const deploymentUnsafePatterns = [
   /\bdrop\s+(?:table|column|type|view|materialized\s+view|index|schema)\b/i,
@@ -30,16 +29,14 @@ export const validateMigrations = ({
   files,
   changedTrackedFiles = [],
 }: MigrationLintInput): string[] => {
-  const errors: string[] = [];
+  const errors: string[] = files.length ? [] : ["No SQL migrations found"];
   const sorted = [...files].sort((left, right) =>
     left.name.localeCompare(right.name)
   );
   sorted.forEach((file, index) => {
-    const expectedPrefix = String(index + 1).padStart(4, "0");
-    if (!migrationNamePattern.test(file.name)) {
-      errors.push(`${file.name}: expected NNNN_snake_case.sql`);
-    } else if (!file.name.startsWith(`${expectedPrefix}_`)) {
-      errors.push(`${file.name}: expected sequence ${expectedPrefix}`);
+    const parsed = parseMigrationFile(file.name, index);
+    if (parsed.error) {
+      errors.push(parsed.error);
     }
     if (downMigrationPattern.test(file.sql)) {
       errors.push(`${file.name}: down migrations are not allowed`);
@@ -70,12 +67,7 @@ export const validateMigrations = ({
 };
 
 export const inspectMigrations = (directory: string) => {
-  const files = readdirSync(directory)
-    .filter((name) => name.endsWith(".sql"))
-    .map((name) => ({
-      name,
-      sql: readFileSync(resolve(directory, name), "utf8"),
-    }));
+  const files = readMigrationFiles(directory);
   // Resolve both Git paths from the directory whose SQL we actually read.
   // Package scripts run below the repo root, and diff omits untracked files.
   const git = (...args: string[]) => {

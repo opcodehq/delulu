@@ -25,6 +25,12 @@ With authorized read access, run `pnpm pg:migrate:status` against the intended d
 
 Use the [read-only evidence query](migration-evidence.sql) in a fresh, authorized session with the migration runner’s search path. Keep each environment’s journal, column inventory, constraints and index definitions together privately. Compare the full ordered list with the original SQL files and check that the corresponding schema changes exist. A missing journal, limited visibility or an unrecognized name needs investigation. Never create a journal to fill a gap. The query distinguished disposable 0044 and channel 0048 databases, including the Slack constraint, brand support address and valid, ready unique indexes for channel sends and edits. Compare partial index predicates with the migration SQL. Discard the entire snapshot on error, including when a journal policy would filter rows. Neither copy establishes the history of a deployed database.
 
+**Filtered journals and incomplete SQL packages · 2026-12-14**
+
+A restricted role on disposable PostgreSQL saw step 1 while a policy hid step 2. The upgrade runner accepted step 3. It now checks the locked journal for active row filtering before comparing history. A filtered role must stop even if its visible rows match. Inspect migration privileges with the database owner before continuing.
+
+The packaged SQL loader and CI both reject an empty migration directory, missing intermediate steps, duplicate numbers and malformed SQL filenames. This protects a partial checkout but cannot establish which history was deployed or detect an omitted suffix without external evidence. The four channel migrations remain on hold.
+
 **Migration journal gaps and index evidence · 2026-12-14**
 
 On disposable PostgreSQL the runner applied step 3 over an unfamiliar step 2 when the loader supplied only steps 1 and 3. The locked comparison now rejects unknown IDs within the loaded range before later SQL runs. Older binaries can still return without changes when the only unknown entries follow their complete known history. The status command continues to flag every unknown ID.

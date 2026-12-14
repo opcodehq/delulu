@@ -454,3 +454,41 @@ it("refuses to advance across an unknown earlier journal entry", async () =>
       })
     );
   }));
+
+it("refuses to advance over a filtered journal even when visible steps match", async () =>
+  isolatedDatabase(async (url) => {
+    await withDatabase(
+      url,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const first = migration(1, "one", Effect.void);
+        yield* run([first, migration(2, "other_history", Effect.void)]);
+        yield* sql`ALTER TABLE lineage_journal ENABLE ROW LEVEL SECURITY`;
+        yield* sql`CREATE POLICY partial_history ON lineage_journal USING (migration_id <> 2)`;
+        const outcome = yield* sql.withTransaction(
+          Effect.gen(function* () {
+            yield* sql`GRANT ALL ON lineage_journal TO pg_monitor`;
+            yield* sql`GRANT CREATE ON SCHEMA public TO pg_monitor`;
+            yield* sql`SET LOCAL ROLE pg_monitor`;
+            expect(
+              yield* sql`SELECT migration_id FROM lineage_journal`
+            ).toEqual([{ migration_id: 1 }]);
+            return yield* run([
+              first,
+              migration(3, "three", sql`CREATE TABLE later_step(id integer)`),
+            ]).pipe(Effect.result);
+          })
+        );
+        expect(outcome).toMatchObject({
+          _tag: "Failure",
+          failure: { kind: "BadState" },
+        });
+        expect(yield* sql`SELECT to_regclass('later_step') AS later`).toEqual([
+          { later: null },
+        ]);
+        expect(
+          yield* sql`SELECT migration_id FROM lineage_journal ORDER BY migration_id`
+        ).toEqual([{ migration_id: 1 }, { migration_id: 2 }]);
+      })
+    );
+  }));
