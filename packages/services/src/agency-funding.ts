@@ -1,6 +1,6 @@
 import {
   ConflictError,
-  type ForbiddenError,
+  ForbiddenError,
   NotFoundError,
   ValidationError,
 } from "@delulu/contracts";
@@ -13,11 +13,16 @@ import { getPlanLimits } from "@delulu/payments/plans";
 import { Clock, Context, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { BillingProviderService } from "./billing-provider";
+import {
+  type BrandPresentationRow,
+  toBrandPresentation,
+} from "./brand-presentation";
 import { EntitlementPolicy } from "./entitlements";
 import { requireFirstPartySession } from "./first-party-session";
 import {
   accountSubscriptionActive,
   requireBillingAccountAuthority,
+  subscriptionActivePredicate,
 } from "./workspace-billing";
 
 type FundingError =
@@ -124,31 +129,33 @@ export class AgencyFundingService extends Context.Service<
         agencyId: string
       ) {
         const account = yield* accountFor(auth, agencyId);
-        const rows = yield* sql<{
-          plan: string;
-          status: string;
-          currentPeriodEnd: Date | null;
-          cancelAtPeriodEnd: boolean;
-          socialAccounts: string;
-          monthlyPosts: string;
-          mediaStorageBytes: string;
-          apiRequestsPerMonth: string;
-          dmsSent: string;
-          dmsSkipped: string;
-          transcriptionsUsed: string;
-        }>`SELECT plan, status, current_period_end, cancel_at_period_end, social_accounts::text, monthly_posts::text, media_storage_bytes::text,
-        api_requests_per_month::text, dms_sent::text, dms_skipped::text, transcriptions_used::text FROM subscriptions WHERE billing_account_id = ${account.accountId}`.pipe(
-          Effect.orDie
-        );
-        const counts = yield* sql<{
-          customers: string;
-          members: string;
-          checkoutPending: boolean;
-          reconciliationPending: boolean;
-          freshStartRequired: boolean;
-          operationPending: boolean;
-          purgeInProgress: boolean;
-        }>`SELECT
+        const [view] = yield* sql<
+          (BrandPresentationRow | { id: null }) & {
+            currentPeriodEnd: Date | null;
+            cancelAtPeriodEnd: boolean | null;
+            socialAccounts: string | null;
+            monthlyPosts: string | null;
+            mediaStorageBytes: string | null;
+            apiRequestsPerMonth: string | null;
+            dmsSent: string | null;
+            dmsSkipped: string | null;
+            transcriptionsUsed: string | null;
+            plan: string | null;
+            active: boolean;
+            customers: string;
+            members: string;
+            checkoutPending: boolean;
+            reconciliationPending: boolean;
+            freshStartRequired: boolean;
+            operationPending: boolean;
+            purgeInProgress: boolean;
+          }
+        >`SELECT
+        s.plan,s.current_period_end,s.cancel_at_period_end,s.social_accounts::text,s.monthly_posts::text,
+        s.media_storage_bytes::text,s.api_requests_per_month::text,s.dms_sent::text,s.dms_skipped::text,s.transcriptions_used::text,
+        COALESCE((${subscriptionActivePredicate(sql)}),false) AS active,
+        b.id,b.public_slug,b.display_name,b.accent_color,b.logo_url,b.dark_logo_url,
+        b.support_url,b.privacy_url,b.terms_url,b.revision,
         (SELECT count(*)::text FROM workspaces WHERE billing_account_id = ${account.accountId} AND deleted_at IS NULL) AS customers,
         (SELECT count(DISTINCT user_id)::text FROM (
           SELECT user_id FROM agency_customer_access WHERE agency_id = ${agencyId} AND revoked_at IS NULL
@@ -159,46 +166,52 @@ export class AgencyFundingService extends Context.Service<
         EXISTS (SELECT 1 FROM billing_payment_reconciliation WHERE billing_account_id = ${account.accountId} AND status = 'open') AS reconciliation_pending,
         EXISTS (SELECT 1 FROM cancellation_requests c JOIN subscriptions s ON s.billing_account_id = c.billing_account_id AND s.provider_subscription_id = c.provider_subscription_id WHERE c.billing_account_id = ${account.accountId} AND c.status = 'deleted') AS fresh_start_required,
         EXISTS (SELECT 1 FROM cancellation_requests WHERE billing_account_id = ${account.accountId} AND provider_operation IS NOT NULL) OR EXISTS (SELECT 1 FROM billing_checkout_intents WHERE billing_account_id = ${account.accountId} AND provider_operation_token IS NOT NULL) AS operation_pending,
-        EXISTS (SELECT 1 FROM cancellation_requests WHERE billing_account_id = ${account.accountId} AND status = 'deleting') AS purge_in_progress`.pipe(
+        EXISTS (SELECT 1 FROM cancellation_requests WHERE billing_account_id = ${account.accountId} AND status = 'deleting') AS purge_in_progress
+        FROM billing_accounts a
+        JOIN billing_account_members m ON m.billing_account_id=a.id AND m.user_id=${auth.userId} AND m.role IN ('owner','admin')
+        LEFT JOIN subscriptions s ON s.billing_account_id=a.id
+        LEFT JOIN brands b ON b.agency_id=a.agency_id AND b.published
+        WHERE a.id=${account.accountId} AND a.agency_id=${agencyId}`.pipe(
           Effect.orDie
         );
-        const active = yield* accountSubscriptionActive(account.accountId).pipe(
-          Effect.provideService(SqlClient.SqlClient, sql)
-        );
-        const subscription = rows[0];
-        const limits = getPlanLimits(subscription?.plan ?? "VIBE");
+        if (!view) {
+          return yield* new ForbiddenError({
+            message: "You do not have financial authority for this agency",
+          });
+        }
+        const limits = getPlanLimits(view.plan ?? "VIBE");
         return {
           accountId: account.accountId,
           agencyId,
-          status: active
+          brand: view.id ? toBrandPresentation(view) : null,
+          status: view.active
             ? ("active" as const)
-            : subscription
+            : view.plan
               ? ("suspended" as const)
               : ("unfunded" as const),
-          plan: subscription?.plan ?? null,
-          currentPeriodEnd:
-            subscription?.currentPeriodEnd?.toISOString() ?? null,
-          cancelAtPeriodEnd: subscription?.cancelAtPeriodEnd ?? false,
+          plan: view.plan,
+          currentPeriodEnd: view.currentPeriodEnd?.toISOString() ?? null,
+          cancelAtPeriodEnd: view.cancelAtPeriodEnd ?? false,
           usage: {
-            socialAccounts: Number(subscription?.socialAccounts ?? 0),
-            monthlyPosts: Number(subscription?.monthlyPosts ?? 0),
-            mediaStorageBytes: Number(subscription?.mediaStorageBytes ?? 0),
-            apiRequestsPerMonth: Number(subscription?.apiRequestsPerMonth ?? 0),
-            dmsSent: Number(subscription?.dmsSent ?? 0),
-            dmsSkipped: Number(subscription?.dmsSkipped ?? 0),
-            transcriptionsUsed: Number(subscription?.transcriptionsUsed ?? 0),
+            socialAccounts: Number(view.socialAccounts ?? 0),
+            monthlyPosts: Number(view.monthlyPosts ?? 0),
+            mediaStorageBytes: Number(view.mediaStorageBytes ?? 0),
+            apiRequestsPerMonth: Number(view.apiRequestsPerMonth ?? 0),
+            dmsSent: Number(view.dmsSent ?? 0),
+            dmsSkipped: Number(view.dmsSkipped ?? 0),
+            transcriptionsUsed: Number(view.transcriptionsUsed ?? 0),
           },
           capacity: {
             customers: limits.organizations,
             members: limits.teamMembers,
-            customersUsed: Number(counts[0]?.customers ?? 0),
-            membersUsed: Number(counts[0]?.members ?? 0),
+            customersUsed: Number(view.customers),
+            membersUsed: Number(view.members),
           },
-          checkoutPending: counts[0]?.checkoutPending ?? false,
-          reconciliationPending: counts[0]?.reconciliationPending ?? false,
-          freshStartRequired: counts[0]?.freshStartRequired ?? false,
-          operationPending: counts[0]?.operationPending ?? false,
-          purgeInProgress: counts[0]?.purgeInProgress ?? false,
+          checkoutPending: view.checkoutPending,
+          reconciliationPending: view.reconciliationPending,
+          freshStartRequired: view.freshStartRequired,
+          operationPending: view.operationPending,
+          purgeInProgress: view.purgeInProgress,
         };
       });
       const checkout = Effect.fn("AgencyFundingService.checkout")(function* (

@@ -786,6 +786,12 @@ New Bluesky checkpoints include the post, connection, author DID and segment cou
 
 A competing-worker regression reproduced a deadlock between the workspace stats trigger and the worker’s billing lock. Lease acquisition now skips locked posts and targets and requests a fresh read after one second. It does not increment the target attempt counter while waiting. The local worker suite covers both lock conflicts, concurrent recovery, changed identity and conflicting outcomes. Evidence is in `.context/bs-deadlock-red.log` and `.context/bs-ownership-*`. No deployed database or live Bluesky account was used.
 
+### Branded agency billing returns · 2026-12-14
+
+Agency checkout still returns to the central billing page. Its private funding response reads the published brand, usage, payment state and current billing membership in one query. The plan panel checks both account and agency IDs before showing the identity, support and legal links or financial controls. Saving a brand invalidates the agency’s funding data. Switching agencies clears the processing message. The payment provider continues to own checkout and the server verifies payment independently of the return URL.
+
+The original service assertion and six browser cases failed. With disposable PostgreSQL and local fixtures, 563 database tests and 1,612 unit tests passed with one worker skip. The agency billing, settings and branding suites passed 47 desktop and dark mobile cases with one existing mobile skip. See `.context/billing-return-final-*`, `.context/billing-brand-*` and `.context/funding-brand-*.png`. No live payment or custom-domain checkout was attempted.
+
 ### Advertising approval deadlines · private verification
 
 Meta and Google review panels and audit entries update at the approval deadline and on tab restoration. Google also checks the deadline on activation. A contradictory revocation response clears the decision and asks for a fresh review. The display uses the device clock, so clock skew can affect when controls disappear. The server independently checks permission and expiry.

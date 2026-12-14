@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { PooledUsage } from "./billing";
+import { BrandPresentation } from "./brand";
 
 export const AgencyCheckout = Schema.Struct({
   plan: Schema.Literal("VIBE"),
@@ -16,6 +17,7 @@ export const AgencyCheckout = Schema.Struct({
 });
 export const AgencyFundingView = Schema.Struct({
   accountId: Schema.String,
+  brand: Schema.optional(Schema.NullOr(BrandPresentation)),
   agencyId: Schema.String,
   status: Schema.Literals(["active", "unfunded", "suspended"]),
   plan: Schema.NullOr(Schema.String),
