@@ -396,6 +396,17 @@ The isolated API test harness exercises these POST operations under `/v1/workspa
 
 Before release, complete [platform review](provider-access.md#meta-conversions-api-platform-review), verify access with two separate customer accounts, and compare a permitted test receipt with Events Manager. Review [server event fields](https://developers.facebook.com/documentation/ads-commerce/conversions-api/parameters/server-event) and [customer information](https://developers.facebook.com/documentation/ads-commerce/conversions-api/parameters/customer-information-parameters) before increasing coverage.
 
+### Reviewing conversion delivery in the private dashboard
+
+Google Ads and Meta share a receipt view in the private connection preview. Open **Review saved accounts** and select a connected account.
+
+- For Google, open **View report**, select **Conversion actions** and choose **Load conversion actions**. The account's own click upload actions offer **View delivery history**. **Check delivery** can query Google for an accepted or processing event. Warnings and error categories appear alongside the outcome.
+- For Meta, use **Review connected pixel** on a management grant. **View delivery history** shows only the installed pixel revision and distinguishes test events from live ones. **Check delivery** reads the stored receipt. Use Events Manager to verify downstream processing.
+- **Older events** advances one page. **Refresh delivery history** returns to the newest receipts. An unconfirmed delivery may already have reached the provider. Check its event ID before taking further action. These controls never resubmit an event.
+- **Disconnect pixel** requires confirmation and targets the displayed revision. If confirmation is lost, review the connection again. A replacement pixel needs its own confirmation. Removing the pixel leaves ad campaigns running.
+
+The [browser cases](../../apps/app/testing/browser/tests/conversion-delivery.browser.ts) use synthetic accounts. Run `pnpm --filter app test:browser conversion-delivery.browser.ts` for both themes. The [Google](../../apps/api/test/google-advertising.test.ts) and [Meta](../../apps/api/test/meta-conversions.test.ts) HTTP tests exercise the private handlers separately with disposable PostgreSQL. Local evidence is in `.context/conversion-review-*` and `.context/fb-pages-delivery-api.log`. Public routing, approved provider access, actual delivery and attribution checks remain open.
+
 ### Advertising conversion reporting · 2026-12-14
 
 In a saved advertising account, choose **View report**, select a level and dates, then **Run report**. Continue using the same customer, grant and date range for subsequent pages. Start a new report if an older cursor is rejected after rollout.

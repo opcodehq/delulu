@@ -9,10 +9,12 @@ import {
   type MetaCampaignPreview,
   type MetaCampaignState,
   MetaConsentApi,
+  type MetaConversionStatus,
   type MetaCreativePage,
   type MetaLinkedPage,
   type MetaMode,
   type MetaPage,
+  type MetaPixelLink,
   MetaReceipt,
   type MetaReportPage,
   type MetaStatus,
@@ -31,6 +33,8 @@ import { runEffect } from "./effect.js";
 const dialog = /^\/v[0-9]+\.[0-9]+\/dialog\/oauth$/;
 export const decodeMetaCampaignDraft =
   Schema.decodeUnknownSync(MetaCampaignDraft);
+export type MetaPixelLinkRecord = typeof MetaPixelLink.Type;
+export type MetaConversionStatusRecord = typeof MetaConversionStatus.Type;
 export type MetaBudgetHistory = typeof MetaBudgetAudit.Type;
 export type BudgetReview = typeof MetaBudgetReview.Type;
 export type MetaHistory = typeof MetaCampaignHistory.Type;

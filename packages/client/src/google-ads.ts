@@ -12,6 +12,7 @@ import {
   type GoogleCampaignState,
   GoogleConsentApi,
   type GoogleConversionActions,
+  type GoogleConversionStatus,
   GoogleSearchAdGroup,
   type GoogleSearchDraft,
   type GoogleSearchHistory,
@@ -30,6 +31,7 @@ import {
 import { type ApiClientConfig, authenticationClient } from "./client.js";
 import { runEffect } from "./effect.js";
 
+export type GoogleConversionStatusRecord = typeof GoogleConversionStatus.Type;
 export type SpendAudit = typeof GoogleAuditPage.Type;
 export type SpendReview = typeof GoogleSpendReview.Type;
 export type SearchHistory = typeof GoogleSearchHistory.Type;

@@ -542,11 +542,14 @@ export function AdvertisingReport({
         </>
       )}
       {result && "ads" in result && <AdSettings inventory={result} />}
-      {googleSettings && (
+      {googleSettings && connection.provider === "Google Ads" && (
         <GoogleInventory
+          client={connection.client}
+          grantId={account.grantId}
           inventory={googleSettings}
           offset={offset}
           pageSize={pageSize}
+          workspaceId={workspaceId}
         />
       )}
       {settings && <DeliverySettings inventory={settings} />}

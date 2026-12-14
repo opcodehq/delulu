@@ -1,15 +1,19 @@
 import type {
+  createGoogleAdsClient,
   GoogleCampaignInventory,
   GoogleConversionInventory,
   GoogleDeliveryInventory,
 } from "@delulu/client";
+import { ConversionDelivery } from "./conversion-delivery";
 import { formatBudget } from "./google-budget";
 
 function Details({
   title,
   context,
   fields,
+  children,
 }: {
+  children?: React.ReactNode;
   title: string;
   context: string;
   fields: readonly (readonly (string | null)[])[];
@@ -28,15 +32,22 @@ function Details({
           </div>
         ))}
       </dl>
+      {children}
     </article>
   );
 }
 
 export function GoogleInventory({
   inventory,
+  client,
+  grantId,
+  workspaceId,
   offset,
   pageSize,
 }: {
+  client: ReturnType<typeof createGoogleAdsClient>;
+  grantId: string;
+  workspaceId: string;
   inventory:
     | GoogleConversionInventory
     | GoogleCampaignInventory
@@ -79,7 +90,23 @@ export function GoogleInventory({
             ]}
             key={action.id}
             title={(action.name || "Conversion action") + " · " + action.id}
-          />
+          >
+            {action.type === "UPLOAD_CLICKS" &&
+              action.ownerCustomerId === inventory.account.customerId && (
+                <ConversionDelivery
+                  destination={{
+                    provider: "Google Ads",
+                    client,
+                    selection: {
+                      customerId: inventory.account.customerId,
+                      grantId,
+                      actionId: action.id,
+                    },
+                  }}
+                  workspaceId={workspaceId}
+                />
+              )}
+          </Details>
         ))}
       </>
     );

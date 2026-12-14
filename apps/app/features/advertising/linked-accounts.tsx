@@ -11,6 +11,7 @@ import { useState } from "react";
 import { AdvertisingReport } from "./advertising-report";
 import { GoogleSearchForm } from "./google-search-form";
 import { MetaCampaignForm } from "./meta-campaign-form";
+import { MetaPixel } from "./meta-pixel";
 
 export type AdConnection =
   | { provider: "Meta"; client: ReturnType<typeof createMetaConsentClient> }
@@ -167,12 +168,22 @@ export function LinkedAccounts({
                     />
                   )}
                   {connection.provider === "Meta" && item.mode === "manage" && (
-                    <MetaCampaignForm
-                      account={item}
-                      client={connection.client}
-                      key={item.grantId}
-                      workspaceId={workspaceId}
-                    />
+                    <>
+                      {!busy && (
+                        <MetaPixel
+                          account={item}
+                          client={connection.client}
+                          key={JSON.stringify([workspaceId, item.grantId])}
+                          workspaceId={workspaceId}
+                        />
+                      )}
+                      <MetaCampaignForm
+                        account={item}
+                        client={connection.client}
+                        key={item.grantId}
+                        workspaceId={workspaceId}
+                      />
+                    </>
                   )}
                   {report === item.id && (
                     <AdvertisingReport
