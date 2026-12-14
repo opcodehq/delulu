@@ -4,7 +4,7 @@ import { dailyInsights, date, dayMs, type ReportDates } from "./daily-insights";
 import { fetchInsightsJson, providerError } from "./insights-http";
 
 const base = "https://api.x.com/2/";
-const identifier = /^[1-9]\d{0,19}$/;
+const identifier = /^[1-9]\d{0,18}$/;
 const invalid = () =>
   providerError("Invalid X reporting response or destination", false);
 const errors = Schema.optional(Schema.Array(Schema.Unknown));
@@ -23,10 +23,17 @@ const timeline = Schema.Struct({
       })
     )
   ),
-  meta: Schema.optional(Schema.Struct({ result_count: Schema.Int })),
+  meta: Schema.optional(
+    Schema.Struct({
+      result_count: Schema.Int,
+      next_token: Schema.optional(Schema.String),
+    })
+  ),
   errors,
 });
-const count = Schema.optional(Schema.NullOr(Schema.Int));
+const count = Schema.optional(
+  Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))
+);
 const analytics = Schema.Struct({
   data: Schema.Array(
     Schema.Struct({
@@ -64,6 +71,72 @@ const add = (a: Metrics, b?: Metrics): Metrics => ({
 });
 const utc = (day: string) => day + "T00:00:00Z";
 
+const sampleLimit = 100;
+const pageLimit = 5;
+type TimelinePost = NonNullable<typeof timeline.Type.data>[number];
+
+const timelinePosts = Effect.fn("X.timelinePosts")(function* (
+  profileId: string,
+  accessToken: string,
+  until: string
+) {
+  const posts = new Map<string, TimelinePost>();
+  const cursors = new Set<string>();
+  let cursor: string | undefined;
+  for (let page = 0; page < pageLimit; page++) {
+    const url = new URL(base + "users/" + profileId + "/tweets");
+    const size = Math.max(5, sampleLimit - posts.size);
+    url.search = new URLSearchParams({
+      max_results: String(size),
+      exclude: "retweets",
+      end_time: utc(until),
+      "post.fields": "author_id,created_at,text",
+      ...(cursor ? { pagination_token: cursor } : {}),
+    }).toString();
+    const result = yield* fetchInsightsJson(timeline, url, accessToken, "X");
+    const items = result.data ?? [];
+    if (
+      result.errors?.length ||
+      items.length > size ||
+      (!result.data && result.meta?.result_count !== 0) ||
+      (result.meta && result.meta.result_count !== items.length)
+    ) {
+      return yield* invalid();
+    }
+    const pageIds = new Set<string>();
+    for (const item of items) {
+      const previous = posts.get(item.id);
+      if (
+        !identifier.test(item.id) ||
+        pageIds.has(item.id) ||
+        item.author_id !== profileId ||
+        !(Date.parse(item.created_at) < Date.parse(until)) ||
+        (previous &&
+          (previous.text !== item.text ||
+            Date.parse(previous.created_at) !== Date.parse(item.created_at)))
+      ) {
+        return yield* invalid();
+      }
+      pageIds.add(item.id);
+      if (!previous && posts.size < sampleLimit) {
+        posts.set(item.id, item);
+      }
+    }
+    cursor = result.meta?.next_token;
+    if (posts.size === sampleLimit || cursor === undefined) {
+      return [...posts.values()];
+    }
+    if (!cursor.trim() || cursors.has(cursor)) {
+      return yield* invalid();
+    }
+    cursors.add(cursor);
+  }
+  return yield* providerError(
+    "X timeline could not be completed within the reporting request limit",
+    false
+  );
+});
+
 export const xPeriod = Effect.fn("X.period")(function* (
   account: { profileId: string; accessToken: string },
   range: ReportDates
@@ -81,38 +154,11 @@ export const xPeriod = Effect.fn("X.period")(function* (
   if (me.errors?.length || me.data.id !== profileId) {
     return yield* invalid();
   }
-  const url = new URL(base + "users/" + profileId + "/tweets");
-  url.search = new URLSearchParams({
-    max_results: "100",
-    exclude: "retweets",
-    end_time: utc(range.until),
-    "tweet.fields": "author_id,created_at,text",
-  }).toString();
-  const result = yield* fetchInsightsJson(timeline, url, accessToken, "X");
-  const posts = result.data ?? [];
-  if (
-    result.errors?.length ||
-    posts.length > 100 ||
-    (!result.data && result.meta?.result_count !== 0) ||
-    (result.meta && result.meta.result_count !== posts.length)
-  ) {
-    return yield* invalid();
-  }
+  const posts = yield* timelinePosts(profileId, accessToken, range.until);
   if (!posts.length) {
     return { period: dailyInsights(range, new Map()), media: [] };
   }
-  const ids = new Set<string>();
-  for (const post of posts) {
-    if (
-      !identifier.test(post.id) ||
-      ids.has(post.id) ||
-      post.author_id !== profileId ||
-      !(Date.parse(post.created_at) < Date.parse(range.until))
-    ) {
-      return yield* invalid();
-    }
-    ids.add(post.id);
-  }
+  const ids = new Set(posts.map((post) => post.id));
   const endpoint = new URL(base + "tweets/analytics");
   endpoint.search = new URLSearchParams({
     ids: [...ids].join(","),

@@ -667,6 +667,56 @@ describe("X quotes and Articles", () => {
     expect(xdk.create).not.toHaveBeenCalled();
     expect(xdk.upload).not.toHaveBeenCalled();
   });
+  it("replies to the selected X post once and resumes under the last accepted segment", async () => {
+    const parent = "1987654321098765432";
+    const settings = {
+      replyRestriction: "everyone" as const,
+      replyToTweetId: "https://x.com/wiz/status/" + parent + "?s=20",
+    };
+    const input = {
+      socialProviderId: "connection_x",
+      content: content(settings, ["Response", "Details"]),
+      persistProviderState: vi.fn().mockResolvedValue(undefined),
+    };
+    xdk.create
+      .mockResolvedValueOnce({ data: { id: "101" } })
+      .mockResolvedValueOnce({ data: { id: "102" } })
+      .mockResolvedValueOnce({ data: { id: "102" } });
+    const result = await publish(input);
+    expect(result.platformPostId).toBe("101");
+    expect(xdk.create).toHaveBeenNthCalledWith(1, {
+      text: "Response",
+      reply: { inReplyToTweetId: parent },
+    });
+    const follow = { text: "Details", reply: { inReplyToTweetId: "101" } };
+    expect(xdk.create).toHaveBeenNthCalledWith(2, follow);
+    await publish({
+      ...input,
+      providerState: { publishedSegmentIds: ["101"] },
+    });
+    expect(xdk.create).toHaveBeenNthCalledWith(3, follow);
+    expect(xdk.create).toHaveBeenCalledTimes(3);
+  });
+  it.each([
+    { replyToTweetId: "https://evil.test/wiz/status/123" },
+    { replyToTweetId: " " },
+    { replyToTweetId: "123", quoteTweetId: "456" },
+    {
+      replyToTweetId: "123",
+      format: "article" as const,
+      articleTitle: "Title",
+    },
+  ])("rejects a bad X reply before publishing %j", async (settings) => {
+    await expect(
+      publish({
+        socialProviderId: "connection_x",
+        content: content({ replyRestriction: "everyone", ...settings }),
+        persistProviderState: vi.fn().mockResolvedValue(undefined),
+      })
+    ).rejects.toThrow("reply");
+    expect(xdk.create).not.toHaveBeenCalled();
+    expect(xdk.articleCreateDraft).not.toHaveBeenCalled();
+  });
   it("quotes a URL only on the first segment and applies reply restrictions", async () => {
     xdk.create
       .mockResolvedValueOnce({ data: { id: "101" } })

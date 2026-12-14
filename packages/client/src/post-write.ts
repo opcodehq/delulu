@@ -24,6 +24,7 @@ import {
 import {
   parseTwitterPostId,
   twitterPollIssue,
+  twitterReplyIssue,
 } from "@delulu/core/publishing/twitter";
 import { Schema } from "effect";
 import type { ApiClient } from "./client.js";
@@ -48,6 +49,8 @@ export interface TwitterPostOptions {
   readonly replyRestriction?: TwitterTargetValues["replyRestriction"];
   /** X post URL or numeric ID to quote from the first post. */
   readonly quotePost?: string;
+  /** Parent of the first X post. Null clears a saved parent. */
+  readonly replyToPost?: string | null;
   /** Publishes a native X Article with this title instead of a post. */
   readonly articleTitle?: string;
 }
@@ -98,7 +101,12 @@ export const applyTwitterPostOptions = <
     const base: TwitterTargetValues =
       options.articleTitle === undefined
         ? current
-        : { ...current, quoteTweetId: "", replyRestriction: "everyone" };
+        : {
+            ...current,
+            replyToTweetId: undefined,
+            quoteTweetId: "",
+            replyRestriction: "everyone",
+          };
     const values: TwitterTargetValues = {
       ...base,
       ...(options.poll === undefined
@@ -107,11 +115,18 @@ export const applyTwitterPostOptions = <
       ...(options.replyRestriction === undefined
         ? {}
         : { replyRestriction: options.replyRestriction }),
+      ...(options.replyToPost === undefined
+        ? {}
+        : { replyToTweetId: options.replyToPost?.trim() }),
       ...(options.quotePost === undefined ? {} : { quoteTweetId: quote }),
       ...(options.articleTitle === undefined
         ? {}
         : { format: "article", articleTitle: options.articleTitle.trim() }),
     };
+    const replyIssue = twitterReplyIssue(values);
+    if (replyIssue) {
+      throw new Error(replyIssue);
+    }
     const pollIssue = twitterPollIssue(values, false);
     if (pollIssue) {
       throw new Error(pollIssue);

@@ -230,7 +230,10 @@ describe("Webflow CMS client", () => {
 
   it("publishes live and updates by identity on the staged or live endpoint", async () => {
     const http = fakeCmsHttp(
-      item(false, "2026-12-09T00:00:00Z"),
+      {
+        ...item(false, "2026-12-09T00:00:00Z"),
+        fieldData: { ...item(false).fieldData, slug: "custom" },
+      },
       { items: [item(false, "2026-12-09T00:00:00Z")] },
       { items: [item(true)] }
     );
@@ -251,7 +254,7 @@ describe("Webflow CMS client", () => {
     });
     expect(live).toEqual({
       remoteId: itemId,
-      remoteUrl: "https://www.example.com/posts/launch-notes-dia-1",
+      remoteUrl: "https://www.example.com/posts/custom",
       remoteLiveId: null,
       statusMatches: true,
     });
@@ -385,20 +388,35 @@ describe("Webflow CMS client", () => {
   });
 });
 
-it("rejects changed mapped Webflow fields and inline media during recovery", async () => {
+it("rejects changed mapped Webflow fields and inline media on writes and recovery", async () => {
   const original = item(true);
   for (const change of [
     { "post-body": '<p>Body<img src="https://wrong.example/x"></p>' },
+    { name: "Wrong title" },
     { "post-summary": "<p>Other</p>" },
     { slug: "different" },
     { "main-image": { url: "https://wrong.example/x", alt: "Cover" } },
   ]) {
-    const dest = makeWebflowDestination(
-      fakeCmsHttp({
-        ...original,
-        fieldData: { ...original.fieldData, ...change },
-      }).service
-    );
+    const remote = {
+      ...original,
+      fieldData: { ...original.fieldData, ...change },
+    };
+    for (const operation of ["create", "update"] as const) {
+      const http = fakeCmsHttp(
+        operation === "create" ? remote : { items: [remote] }
+      );
+      const receipt = await Effect.runPromise(
+        makeWebflowDestination(http.service).publish(
+          input({ operation, remoteId: operation === "create" ? null : itemId })
+        )
+      );
+      expect(receipt, JSON.stringify(change)).toMatchObject({
+        remoteId: itemId,
+        statusMatches: false,
+      });
+      expect(http.requests).toHaveLength(1);
+    }
+    const dest = makeWebflowDestination(fakeCmsHttp(remote).service);
     expect(
       (await Effect.runPromise(dest.verify({ ...input(), remoteId: itemId })))
         .matches,

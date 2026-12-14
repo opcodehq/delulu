@@ -212,6 +212,8 @@ export const validateTrialReelOptions = (input: {
 /** Parses the X flags of `delulu post` without network access. */
 export const parseTwitterOptions = (input: {
   readonly quote?: string;
+  readonly replyTo?: string;
+  readonly clearReplyTo?: boolean;
   readonly replies?: string;
   readonly article?: string;
   readonly pollOption?: readonly string[];
@@ -252,7 +254,15 @@ export const parseTwitterOptions = (input: {
       exitCode: 2,
     });
   }
+  if (input.clearReplyTo && input.replyTo !== undefined) {
+    throw new CliError({
+      code: "INVALID_X_OPTIONS",
+      message: "Choose --reply-to or --clear-reply-to",
+      exitCode: 2,
+    });
+  }
   const options: TwitterPostOptions = {
+    replyToPost: input.clearReplyTo ? null : input.replyTo,
     ...(input.clearPoll ? { poll: null } : poll ? { poll } : {}),
     replyRestriction,
     quotePost: input.quote,

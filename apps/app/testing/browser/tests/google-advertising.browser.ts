@@ -355,7 +355,10 @@ test("recovers lost callback and completion responses, verifies the manager rout
   }
   await button("Run report").click();
   await expect(panel.getByRole("alert")).toHaveCount(0);
-  await expect(page.getByText("USD 0.000000")).toBeVisible();
+  await expect(page.getByText("USD 0.000000", { exact: true })).toBeVisible();
+  await expect(
+    panel.getByText("Spend so far · USD 0.000000 · 1 row")
+  ).toBeVisible();
   const csv = await downloadAdReport(panel);
   expect(csv).toContain("google_ads,22,11,true,USD,UTC,adGroup,");
   expect(csv).toContain(",1,,2,Autumn,,,,0.000000,,0,0,1.25,0");

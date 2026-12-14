@@ -44,6 +44,10 @@ describe("X publishing settings", () => {
     },
     {
       replyRestriction: "everyone" as const,
+      replyToTweetId: "https://x.com/wiz/status/1987654321098765432",
+    },
+    {
+      replyRestriction: "everyone" as const,
       format: "article" as const,
       articleTitle: "Title",
     },
@@ -73,10 +77,13 @@ describe("X publishing settings", () => {
   });
 });
 
-it("rejects malformed quote IDs in both boundary schemas", () => {
+it.each([
+  "quoteTweetId",
+  "replyToTweetId",
+])("rejects malformed %s in both boundary schemas", (field) => {
   const settings = {
     replyRestriction: "everyone",
-    quoteTweetId: "https://evil.test/wiz/status/123",
+    [field]: "https://evil.test/wiz/status/123",
   };
   expect(twitterSettingsSchema.safeParse(settings).success).toBe(false);
   expect(() =>

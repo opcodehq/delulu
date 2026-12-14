@@ -62,7 +62,7 @@ export interface DestinationReceipt {
   readonly remoteId: string;
   readonly remoteUrl: string | null;
   readonly remoteLiveId: string | null;
-  /** Whether the provider reported the requested draft/published state. */
+  /** Whether the receipt confirms the selected content, options and publication state. */
   readonly statusMatches: boolean;
 }
 

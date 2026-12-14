@@ -500,7 +500,12 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
   await expect(report.getByText("USD 123456789012345678.90")).toHaveCount(0);
   await expect(report.getByRole("button", { name: "Export " })).toHaveCount(0);
   await run.click();
-  await expect(report.getByText("USD 123456789012345678.90")).toBeVisible();
+  await expect(
+    report.getByText("USD 123456789012345678.90", { exact: true })
+  ).toBeVisible();
+  await expect(
+    report.getByText("Spend so far · USD 123456789012345678.90 · 1 row")
+  ).toBeVisible();
   const csv = await downloadAdReport(report);
   expect(csv).toContain(
     "meta,act_42,,,USD,Asia/Kolkata,campaign,2026-02-01,2026-02-28,"
@@ -532,7 +537,7 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
   await expect(retry).toBeFocused();
   await retry.press("Enter");
   await expect(
-    report.getByText("Meta returned no rows for these dates.")
+    report.getByText("Total spend · USD 123456789012345678.90 · 1 row")
   ).toBeVisible();
   await expect(report.getByRole("button", { name: "Export " })).toHaveCount(0);
   expect(requests).toEqual([

@@ -93,6 +93,13 @@ export const twitterSettingsSchema = z.object({
   replyRestriction: z.enum(twitterReplyChoices),
   poll: twitterPollSchema.optional(),
   format: z.enum(["post", "article"]).optional(),
+  replyToTweetId: z
+    .string()
+    .refine(
+      (value) => Boolean(parseTwitterPostId(value)),
+      "Enter a valid X reply target"
+    )
+    .optional(),
   quoteTweetId: z
     .string()
     .refine(
@@ -103,6 +110,21 @@ export const twitterSettingsSchema = z.object({
   articleTitle: z.string().max(100).optional(),
 });
 export type TwitterSettings = z.infer<typeof twitterSettingsSchema>;
+
+export function twitterReplyIssue(
+  settings: Pick<TwitterSettings, "replyToTweetId" | "quoteTweetId" | "format">
+) {
+  const parent = settings.replyToTweetId;
+  if (parent === undefined) {
+    return;
+  }
+  if (typeof parent !== "string" || !parseTwitterPostId(parent)) {
+    return "Enter a valid X post ID or URL to reply to";
+  }
+  if (settings.format === "article" || settings.quoteTweetId?.trim()) {
+    return "An X reply cannot also be a quote or an Article";
+  }
+}
 
 /** Shared by composer, service validation and the provider boundary. */
 export function validateTwitterContent(
@@ -116,6 +138,10 @@ export function validateTwitterContent(
   }[]
 ): string[] {
   const errors: string[] = [];
+  const replyIssue = twitterReplyIssue(settings);
+  if (replyIssue) {
+    errors.push(replyIssue);
+  }
   const issue = twitterPollIssue(settings, Boolean(segments[0]?.media?.length));
   if (issue) {
     errors.push(issue);

@@ -13647,6 +13647,16 @@
                                                     }
                                                   ]
                                                 },
+                                                "replyToTweetId": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
                                                 "quoteTweetId": {
                                                   "anyOf": [
                                                     {
@@ -14792,6 +14802,16 @@
                                                     "post",
                                                     "article"
                                                   ]
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            },
+                                            "replyToTweetId": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "string"
                                                 },
                                                 {
                                                   "type": "null"
@@ -16239,6 +16259,16 @@
                                               }
                                             ]
                                           },
+                                          "replyToTweetId": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
                                           "quoteTweetId": {
                                             "anyOf": [
                                               {
@@ -17384,6 +17414,16 @@
                                               "post",
                                               "article"
                                             ]
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "replyToTweetId": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
                                           },
                                           {
                                             "type": "null"
@@ -18718,6 +18758,16 @@
                                         }
                                       ]
                                     },
+                                    "replyToTweetId": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
                                     "quoteTweetId": {
                                       "anyOf": [
                                         {
@@ -19992,6 +20042,16 @@
                                               }
                                             ]
                                           },
+                                          "replyToTweetId": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
                                           "quoteTweetId": {
                                             "anyOf": [
                                               {
@@ -21137,6 +21197,16 @@
                                               "post",
                                               "article"
                                             ]
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "replyToTweetId": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
                                           },
                                           {
                                             "type": "null"
@@ -22559,6 +22629,16 @@
                                                         }
                                                       ]
                                                     },
+                                                    "replyToTweetId": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "string"
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
+                                                    },
                                                     "quoteTweetId": {
                                                       "anyOf": [
                                                         {
@@ -23704,6 +23784,16 @@
                                                         "post",
                                                         "article"
                                                       ]
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "replyToTweetId": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string"
                                                     },
                                                     {
                                                       "type": "null"
@@ -25099,6 +25189,16 @@
                                           }
                                         ]
                                       },
+                                      "replyToTweetId": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
                                       "quoteTweetId": {
                                         "anyOf": [
                                           {
@@ -26374,6 +26474,16 @@
                                               }
                                             ]
                                           },
+                                          "replyToTweetId": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
                                           "quoteTweetId": {
                                             "anyOf": [
                                               {
@@ -27519,6 +27629,16 @@
                                               "post",
                                               "article"
                                             ]
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "replyToTweetId": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
                                           },
                                           {
                                             "type": "null"
@@ -28919,6 +29039,16 @@
                                               }
                                             ]
                                           },
+                                          "replyToTweetId": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
                                           "quoteTweetId": {
                                             "anyOf": [
                                               {
@@ -30064,6 +30194,16 @@
                                               "post",
                                               "article"
                                             ]
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "replyToTweetId": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
                                           },
                                           {
                                             "type": "null"
@@ -31398,6 +31538,16 @@
                                         }
                                       ]
                                     },
+                                    "replyToTweetId": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
                                     "quoteTweetId": {
                                       "anyOf": [
                                         {
@@ -32612,6 +32762,16 @@
                                       }
                                     ]
                                   },
+                                  "replyToTweetId": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
                                   "quoteTweetId": {
                                     "anyOf": [
                                       {
@@ -33796,6 +33956,16 @@
                                     }
                                   ]
                                 },
+                                "replyToTweetId": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
                                 "quoteTweetId": {
                                   "anyOf": [
                                     {
@@ -34926,6 +35096,16 @@
                                   }
                                 ]
                               },
+                              "replyToTweetId": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
                               "quoteTweetId": {
                                 "anyOf": [
                                   {
@@ -35962,6 +36142,16 @@
                                         "post",
                                         "article"
                                       ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "replyToTweetId": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
                                     },
                                     {
                                       "type": "null"

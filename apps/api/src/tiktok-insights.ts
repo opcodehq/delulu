@@ -83,8 +83,7 @@ export const tiktokPeriod = Effect.fn("TikTok.period")(function* (
   );
   const start = Date.parse(range.since);
   const end = Date.parse(range.until);
-  const seen = new Set<string>();
-  const media: InsightMedia[] = [];
+  const videos = new Map<string, typeof video.Type>();
   let cursor = end;
   let completeFrom = start;
   for (let index = 0; index < 5; index++) {
@@ -123,32 +122,16 @@ export const tiktokPeriod = Effect.fn("TikTok.period")(function* (
       ) {
         return yield* invalid();
       }
+      const prior = videos.get(item.id);
+      if (prior && prior.create_time !== item.create_time) {
+        return yield* invalid();
+      }
       if (time < start) {
         reachedStart = true;
         continue;
       }
-      if (seen.has(item.id)) {
-        continue;
-      }
-      seen.add(item.id);
-      const { like_count, comment_count, share_count } = item;
-      media.push(
-        InsightMedia.make({
-          id: item.id,
-          mediaType: "VIDEO",
-          caption: item.title || item.video_description || null,
-          publishedAt: new Date(time).toISOString(),
-          permalink: permalink(item),
-          impressions: item.view_count ?? null,
-          engagements:
-            like_count === undefined ||
-            comment_count === undefined ||
-            share_count === undefined
-              ? null
-              : like_count + comment_count + share_count,
-          reach: null,
-        })
-      );
+      // Pages may overlap while lifetime counters are being corrected.
+      videos.set(item.id, item);
     }
     if (!data.has_more || reachedStart) {
       break;
@@ -168,6 +151,27 @@ export const tiktokPeriod = Effect.fn("TikTok.period")(function* (
     if (index === 4) {
       completeFrom = Math.ceil(cursor / dayMs) * dayMs;
     }
+  }
+  const media: InsightMedia[] = [];
+  for (const item of videos.values()) {
+    const { like_count, comment_count, share_count } = item;
+    media.push(
+      InsightMedia.make({
+        id: item.id,
+        mediaType: "VIDEO",
+        caption: item.title || item.video_description || null,
+        publishedAt: new Date(item.create_time * 1000).toISOString(),
+        permalink: permalink(item),
+        impressions: item.view_count ?? null,
+        engagements:
+          like_count === undefined ||
+          comment_count === undefined ||
+          share_count === undefined
+            ? null
+            : like_count + comment_count + share_count,
+        reach: null,
+      })
+    );
   }
   const totals = new Map<
     string,

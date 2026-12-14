@@ -26,7 +26,11 @@ import { useRef, useState } from "react";
 import { downloadCsv } from "@/shared/download-csv";
 import { GoogleInventory } from "./google-inventory";
 import type { AdConnection, SavedAccount } from "./linked-accounts";
-import { createReportHistory, reportRowKey } from "./report-history";
+import {
+  createReportHistory,
+  reportRowKey,
+  type SpendSummary,
+} from "./report-history";
 
 const labels = {
   account: "Account",
@@ -246,6 +250,7 @@ export function AdvertisingReport({
       ? ["adGroup", "adGroups"]
       : ["adset", "adSets"];
   const [busy, setBusy] = useState(false);
+  const [summary, setSummary] = useState<SpendSummary>();
   const history = useRef<ReturnType<typeof createReportHistory> | null>(null);
   const [failure, setFailure] = useState<{
     repeated?: boolean;
@@ -266,6 +271,7 @@ export function AdvertisingReport({
     if (!continuing) {
       history.current = null;
     }
+    setSummary(undefined);
     setResult(undefined);
     setOffset(0);
     setFailure(undefined);
@@ -287,10 +293,12 @@ export function AdvertisingReport({
     function show(data: NonNullable<typeof result>) {
       if ("rows" in data) {
         history.current ??= createReportHistory();
-        if (!history.current(data)) {
+        const accepted = history.current(data);
+        if (!accepted) {
           setFailure({ repeated: true, cursor });
           return;
         }
+        setSummary(accepted);
       }
       setResult(data);
     }
@@ -487,6 +495,15 @@ export function AdvertisingReport({
             {labels[page.level]} · {currency} · Retrieved{" "}
             {new Date(page.fetchedAt).toLocaleString()}
           </p>
+          {summary && summary.count > 0 && (
+            <p className="break-words text-sm tabular-nums">
+              {page.nextCursor ? "Spend so far" : "Total spend"} ·{" "}
+              {summary.spend === null
+                ? "Unavailable (missing spend)"
+                : currency + " " + summary.spend}{" "}
+              · {summary.count} {summary.count === 1 ? "row" : "rows"}
+            </p>
+          )}
           {page.rows.length > 0 && (
             <div className="flex flex-wrap items-center gap-2">
               <Button
@@ -524,7 +541,11 @@ export function AdvertisingReport({
             </p>
           )}
           {!page.rows.length && (
-            <p>{connection.provider} returned no rows for these dates.</p>
+            <p>
+              {summary?.count || page.nextCursor
+                ? "No rows in this batch."
+                : connection.provider + " returned no rows for these dates."}
+            </p>
           )}
           {page.rows.slice(offset, offset + pageSize).map((row) => {
             const id =

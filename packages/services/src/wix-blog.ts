@@ -332,6 +332,34 @@ const decodeDraft = (value: unknown) =>
     Effect.map((response) => response.draftPost)
   );
 
+function matchesDraft(
+  remote: typeof DraftPost.Type,
+  expected: ReturnType<typeof draftFields>
+) {
+  return (
+    remote.title === expected.title &&
+    remote.memberId === expected.memberId &&
+    remote.excerpt === expected.excerpt &&
+    (expected.seoSlug === undefined || remote.seoSlug === expected.seoSlug) &&
+    (expected.heroImage
+      ? remote.heroImage?.url === expected.heroImage.url &&
+        (expected.heroImage.altText === undefined ||
+          remote.heroImage.altText === expected.heroImage.altText)
+      : !remote.heroImage) &&
+    matchesRicos(expected.richContent, remote.richContent)
+  );
+}
+
+function readDraft(http: CmsHttp["Service"], token: string, id: string) {
+  return http
+    .request({
+      url: `${api}/blog/v3/draft-posts/${encodeURIComponent(id)}?fieldsets=RICH_CONTENT&fieldsets=URL`,
+      method: "GET",
+      headers: { authorization: token },
+    })
+    .pipe(Effect.flatMap(decodeDraft));
+}
+
 export const makeWixDestination = (
   http: CmsHttp["Service"],
   config: WixAppConfig
@@ -369,6 +397,8 @@ export const makeWixDestination = (
       input.connection.credential
     );
     const headers = { authorization: token };
+    const inspectDraft = (id: string) =>
+      readDraft(http, token, id).pipe(Effect.mapError(unconfirmed));
     if (input.operation === "update") {
       yield* input.beforeWrite;
       const draft = yield* http
@@ -384,20 +414,29 @@ export const makeWixDestination = (
           },
         })
         .pipe(Effect.flatMap(decodeDraft));
+      let current = draft;
+      if (draft.id === input.remoteId && draft.richContent === undefined) {
+        // The PATCH may have succeeded. An interrupted read cannot authorize another write.
+        yield* input.beforeWrite.pipe(Effect.mapError(unconfirmed));
+        current = yield* inspectDraft(draft.id);
+      }
       return {
         remoteId: draft.id,
-        remoteUrl: draftUrl(draft.url),
+        remoteUrl: draftUrl(current.url),
         remoteLiveId: input.remoteLiveId,
         statusMatches:
-          options.status === "published"
-            ? draft.status === "PUBLISHED"
-            : draft.status === "PUBLISHED" || draft.status === "UNPUBLISHED",
+          current.id === input.remoteId &&
+          matchesDraft(current, fields) &&
+          (options.status === "published"
+            ? current.status === "PUBLISHED"
+            : current.status === "PUBLISHED" ||
+              current.status === "UNPUBLISHED"),
       };
     }
     // A create is two writes: the draft, then publication. The draft identity is
     // checkpointed first so a retry publishes the same draft instead of a copy.
     let draftId = input.remoteId;
-    let url: string | null = null;
+    let saved: typeof DraftPost.Type | undefined;
     if (draftId === null) {
       yield* input.beforeWrite;
       const draft = yield* http
@@ -409,20 +448,27 @@ export const makeWixDestination = (
         })
         .pipe(Effect.flatMap(decodeDraft));
       draftId = draft.id;
-      url = draftUrl(draft.url);
       yield* input.checkpoint(draftId);
-      if (options.status === "draft") {
-        return {
-          remoteId: draftId,
-          remoteUrl: null,
-          remoteLiveId: null,
-          statusMatches: draft.status === "UNPUBLISHED",
-        };
-      }
       if (draft.status !== "UNPUBLISHED") {
         return yield* unconfirmed();
       }
-    } else if (options.status === "draft") {
+      saved = draft;
+    }
+    // A checkpoint identifies a mutable draft. A retry must inspect it again.
+    if (saved?.richContent === undefined) {
+      yield* options.status === "draft"
+        ? input.beforeWrite.pipe(Effect.mapError(unconfirmed))
+        : input.beforeWrite;
+      saved = yield* inspectDraft(draftId);
+    }
+    if (
+      saved.id !== draftId ||
+      saved.status !== "UNPUBLISHED" ||
+      !matchesDraft(saved, fields)
+    ) {
+      return yield* unconfirmed();
+    }
+    if (options.status === "draft") {
       return {
         remoteId: draftId,
         remoteUrl: null,
@@ -454,7 +500,7 @@ export const makeWixDestination = (
       );
     return {
       remoteId: draftId,
-      remoteUrl: url,
+      remoteUrl: draftUrl(saved.url),
       remoteLiveId: published.postId,
       statusMatches: true,
     };
@@ -466,34 +512,15 @@ export const makeWixDestination = (
       config,
       input.connection.credential
     );
-    const draft = yield* http
-      .request({
-        url: `${api}/blog/v3/draft-posts/${encodeURIComponent(input.remoteId)}?fieldsets=RICH_CONTENT&fieldsets=URL`,
-        method: "GET",
-        headers: { authorization: token },
-      })
-      .pipe(
-        Effect.flatMap((value) =>
-          Schema.decodeUnknownEffect(DraftResponse)(value)
-        ),
-        Effect.mapError(() => rejected("Wix returned an invalid response"))
-      );
+    const remote = yield* readDraft(http, token, input.remoteId).pipe(
+      Effect.mapError(() => rejected("Wix returned an invalid response"))
+    );
     const settings = yield* settingsOf(input.connection);
     const expected = draftFields(input.content, options, settings);
-    const remote = draft.draftPost;
     return {
       matches:
         remote.id === input.remoteId &&
-        remote.title === expected.title &&
-        remote.memberId === expected.memberId &&
-        remote.excerpt === expected.excerpt &&
-        (expected.seoSlug === undefined ||
-          remote.seoSlug === expected.seoSlug) &&
-        (!expected.heroImage ||
-          (remote.heroImage?.url === expected.heroImage.url &&
-            (expected.heroImage.altText === undefined ||
-              remote.heroImage.altText === expected.heroImage.altText))) &&
-        matchesRicos(expected.richContent, remote.richContent) &&
+        matchesDraft(remote, expected) &&
         (options.status === "published"
           ? remote.status === "PUBLISHED"
           : remote.status === "UNPUBLISHED"),

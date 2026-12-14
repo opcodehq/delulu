@@ -215,8 +215,9 @@ const harness = (
               id: 101,
               link: "https://example.com/blog/story",
               status: "publish",
-              content: { rendered: "<p>Post</p>" },
-              title: { rendered: "Post" },
+              content: { raw: (input.body as { content: string }).content },
+              title: { raw: (input.body as { title: string }).title },
+              excerpt: { raw: (input.body as { excerpt: string }).excerpt },
               _links: {},
             });
       },
@@ -571,6 +572,82 @@ describe("article revision and CMS publishing", () => {
     );
   });
 
+  it.each([
+    "reconnect",
+    "demotion",
+  ] as const)("discards a matching read after %s during reconciliation", async (change) => {
+    let duringRead: Effect.Effect<void> = Effect.void;
+    const h = harness((request) =>
+      request.method === "POST"
+        ? Effect.fail(
+            new WordPressRequestError({
+              message: "Lost response",
+              outcome: "unknown",
+            })
+          )
+        : duringRead.pipe(
+            Effect.andThen(
+              Effect.succeed({
+                id: 101,
+                link: "https://example.com/story",
+                status: "publish",
+                title: { raw: "First selected title" },
+                excerpt: { raw: "An article summary" },
+                content: {
+                  raw: '<h2><strong>Heading</strong></h2>\n<p>A &lt;safe&gt; article<a href="https://example.com/story">Read more</a></p>',
+                },
+              })
+            )
+          )
+    );
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const service = yield* ArticleService;
+        const sql = yield* SqlClient.SqlClient;
+        const article = yield* createArticle(f.auth, f.workspaceId);
+        const publication = yield* service.publish(
+          f.auth,
+          f.workspaceId,
+          article.id,
+          command(f.connection.id)
+        );
+        yield* service.executePublication(f.workspaceId, publication.id);
+        duringRead = (
+          change === "reconnect"
+            ? sql`UPDATE cms_connections SET connected_at=connected_at+interval '1 microsecond' WHERE id=${f.connection.id}`
+            : sql`UPDATE workspace_members SET role='viewer' WHERE workspace_id=${f.workspaceId} AND user_id=${f.auth.userId}`
+        ).pipe(Effect.asVoid, Effect.orDie);
+        const reconcile = () =>
+          service.reconcile(
+            f.auth,
+            f.workspaceId,
+            article.id,
+            publication.id,
+            "101"
+          );
+        expect(yield* reconcile().pipe(Effect.result)).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag: change === "reconnect" ? "ConflictError" : "ForbiddenError",
+          },
+        });
+        expect(
+          (yield* sql`SELECT status,remote_id FROM article_publications WHERE id=${publication.id}`)[0]
+        ).toMatchObject({ status: "unknown", remoteId: null });
+        duringRead = Effect.void;
+        if (change === "demotion") {
+          yield* sql`UPDATE workspace_members SET role='admin' WHERE workspace_id=${f.workspaceId} AND user_id=${f.auth.userId}`;
+        }
+        expect(yield* reconcile()).toMatchObject({
+          status: "succeeded",
+          remoteId: "101",
+        });
+        expect(h.requests.filter((r) => r.method === "POST")).toHaveLength(1);
+      })
+    );
+  });
+
   it("does not report a second remote identity as reconciled when another review wins", async () => {
     const both = Promise.withResolvers<void>();
     let reads = 0;
@@ -794,6 +871,80 @@ describe("article revision and CMS publishing", () => {
         (intent) => intent.job?.payload._tag === "PublishArticle"
       )
     ).toHaveLength(3);
+  });
+
+  it.each([
+    "changed",
+    "denied",
+    "other identity",
+    "matching",
+    "revoked",
+  ] as const)("preserves the WordPress ID without repeating a write after a %s verification read", async (scenario) => {
+    let afterWrite: Effect.Effect<void> = Effect.void;
+    const h = harness((request) => {
+      if (request.method === "POST") {
+        return afterWrite.pipe(
+          Effect.andThen(Effect.succeed({ id: 101, status: "publish" }))
+        );
+      }
+      if (scenario === "denied") {
+        return Effect.fail(
+          new WordPressRequestError({
+            message: "No read access",
+            outcome: "rejected",
+          })
+        );
+      }
+      return Effect.succeed({
+        id: scenario === "other identity" ? 202 : 101,
+        status: "publish",
+        link: "https://example.com/story",
+        title: { raw: "First selected title" },
+        content: {
+          raw:
+            scenario === "changed"
+              ? "<p>Different</p>"
+              : '<h2><strong>Heading</strong></h2>\n<p>A &lt;safe&gt; article<a href="https://example.com/story">Read more</a></p>',
+        },
+        excerpt: { raw: "An article summary" },
+      });
+    });
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const articles = yield* ArticleService;
+        const article = yield* createArticle(f.auth, f.workspaceId);
+        const publication = yield* articles.publish(
+          f.auth,
+          f.workspaceId,
+          article.id,
+          command(f.connection.id)
+        );
+        if (scenario === "revoked") {
+          afterWrite = articles
+            .disconnect(f.auth, f.workspaceId, f.connection.id)
+            .pipe(Effect.asVoid, Effect.orDie);
+        }
+        yield* articles.executePublication(f.workspaceId, publication.id);
+        yield* articles.executePublication(f.workspaceId, publication.id);
+        expect(
+          (yield* articles.get(f.auth, f.workspaceId, article.id))
+            .publications[0]
+        ).toMatchObject({
+          status: scenario === "matching" ? "succeeded" : "unknown",
+          remoteId: "101",
+        });
+        expect(
+          h.requests
+            .filter((r) => r.path.startsWith("posts"))
+            .map((r) => r.path)
+        ).toEqual(
+          scenario === "revoked"
+            ? ["posts"]
+            : ["posts", "posts/101?context=edit"]
+        );
+      })
+    );
   });
 
   it("retries only a confirmed failed operation using its original snapshot", async () => {
@@ -1327,6 +1478,7 @@ const storedCredential = (connectionId: string) =>
 describe("Shopify, Wix and Webflow article destinations", () => {
   it("installs a Shopify store with a verified signed callback, requires blog setup and rotates an expiring token once", async () => {
     let refreshes = 0;
+    let creates = 0;
     const h = harness(undefined, "self_hosted", false, (input) => {
       if (input.url.endsWith("/admin/oauth/access_token")) {
         if (input.form?.grant_type === "refresh_token") {
@@ -1373,7 +1525,24 @@ describe("Shopify, Wix and Webflow article destinations", () => {
           },
         });
       }
+      if (query.includes("query DeluluArticle(")) {
+        return ok({
+          data: {
+            article: {
+              id: "gid://shopify/Article/42",
+              title: "First selected title",
+              body: '<h2><strong>Heading</strong></h2>\n<p>A &lt;safe&gt; article<a href="https://example.com/story">Read more</a></p>',
+              summary: "<p>An article summary</p>",
+              author: { name: "Editorial" },
+              isPublished: true,
+              handle: "first-selected-title",
+              blog: { id: "gid://shopify/Blog/7", handle: "news" },
+            },
+          },
+        });
+      }
       if (query.includes("articleCreate")) {
+        creates += 1;
         expect(input.headers?.["x-shopify-access-token"]).toBe("shpat-rotated");
         return ok({
           data: {
@@ -1382,6 +1551,8 @@ describe("Shopify, Wix and Webflow article destinations", () => {
                 id: "gid://shopify/Article/42",
                 title: "First selected title",
                 body: "<p>x</p>",
+                author: { name: "Editorial" },
+                summary: "<p>An article summary</p>",
                 isPublished: true,
                 handle: "first-selected-title",
                 blog: { id: "gid://shopify/Blog/7", handle: "news" },
@@ -1565,8 +1736,25 @@ describe("Shopify, Wix and Webflow article destinations", () => {
           "ConflictError"
         );
         yield* articles.executePublication(f.workspaceId, publication.id);
-        const done = (yield* articles.get(f.auth, f.workspaceId, article.id))
-          .publications[0]!;
+        const uncertain = (yield* articles.get(
+          f.auth,
+          f.workspaceId,
+          article.id
+        )).publications[0]!;
+        expect(uncertain).toMatchObject({
+          status: "unknown",
+          error: expect.stringContaining("content"),
+          remoteId: "gid://shopify/Article/42",
+        });
+        yield* articles.executePublication(f.workspaceId, publication.id);
+        expect(creates).toBe(1);
+        const done = yield* articles.reconcile(
+          f.auth,
+          f.workspaceId,
+          article.id,
+          publication.id,
+          "42"
+        );
         expect(done).toMatchObject({
           status: "succeeded",
           remoteId: "gid://shopify/Article/42",
@@ -1656,7 +1844,7 @@ describe("Shopify, Wix and Webflow article destinations", () => {
           draftPost: {
             id: wixDraft,
             title: "First selected title",
-            status: "PUBLISHED",
+            status: publishAttempt < 2 ? "UNPUBLISHED" : "PUBLISHED",
             url: {
               base: "https://example.wixsite.com/journal",
               path: "/post/x",
@@ -1692,9 +1880,10 @@ describe("Shopify, Wix and Webflow article destinations", () => {
                             linkData: {
                               link: {
                                 target: "BLANK",
-                                url: changedLink
-                                  ? "https://wrong.example"
-                                  : "https://example.com/story",
+                                url:
+                                  changedLink && publishAttempt >= 2
+                                    ? "https://wrong.example"
+                                    : "https://example.com/story",
                               },
                             },
                           },
@@ -2032,7 +2221,7 @@ describe("Shopify, Wix and Webflow article destinations", () => {
           id: "580e64008c9a982ac9b8b754",
           isDraft: true,
           lastPublished: null,
-          fieldData: {},
+          fieldData: (input.json as { fieldData: unknown }).fieldData,
         });
       }
       return Effect.die(

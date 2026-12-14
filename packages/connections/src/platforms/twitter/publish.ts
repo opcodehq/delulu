@@ -386,6 +386,11 @@ const postTweet = (
 ): Effect.Effect<string, ConnectionError> =>
   Effect.gen(function* () {
     const mediaIds = yield* uploadTweetMedia(tweet.media, client);
+    const parent =
+      replyToTweetId ??
+      (settings?.replyToTweetId
+        ? parseTwitterPostId(settings.replyToTweetId)
+        : undefined);
     const tweetData = {
       text: tweet.text,
       ...(!replyToTweetId && settings?.quoteTweetId?.trim()
@@ -407,9 +412,7 @@ const postTweet = (
                 : settings.replyRestriction,
           }
         : {}),
-      ...(replyToTweetId
-        ? { reply: { inReplyToTweetId: replyToTweetId } }
-        : {}),
+      ...(parent ? { reply: { inReplyToTweetId: parent } } : {}),
       ...(mediaIds.length > 0 && { media: { mediaIds } }),
     };
 

@@ -1142,6 +1142,10 @@ describe("X publishing settings persistence", () => {
           },
           {
             replyRestriction: "everyone" as const,
+            replyToTweetId: "1987654321098765432",
+          },
+          {
+            replyRestriction: "everyone" as const,
             format: "article" as const,
             articleTitle: "Article title",
           },

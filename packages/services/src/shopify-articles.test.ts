@@ -249,6 +249,7 @@ describe("Shopify article client", () => {
       variables: { article: Record<string, unknown> };
     };
     expect(body.query).toContain("articleCreate(article: $article)");
+    expect(body.query).toContain("summary tags image { url altText }");
     expect(body.variables.article).toEqual({
       blogId: "gid://shopify/Blog/7",
       title: "Launch notes",
@@ -444,6 +445,7 @@ it("requires the selected Shopify fields and markup even when visible text match
   const original = article(true);
   const input = { ...publishInput(), remoteId: original.id };
   for (const change of [
+    { title: "Wrong title" },
     { body: '<p><a href="https://wrong.example">Body</a></p>' },
     { body: "<p>Bo dy</p>" },
     { summary: null },
@@ -453,8 +455,28 @@ it("requires the selected Shopify fields and markup even when visible text match
     { image: { ...original.image, altText: "Other" } },
     { image: null },
   ]) {
+    const remote = { ...original, ...change };
+    for (const operation of ["create", "update"] as const) {
+      const key = operation === "create" ? "articleCreate" : "articleUpdate";
+      const http = fakeCmsHttp({
+        data: { [key]: { article: remote, userErrors: [] } },
+      });
+      const receipt = await Effect.runPromise(
+        makeShopifyDestination(http.service).publish(
+          publishInput({
+            operation,
+            remoteId: operation === "create" ? null : original.id,
+          })
+        )
+      );
+      expect(receipt, JSON.stringify(change)).toMatchObject({
+        remoteId: original.id,
+        statusMatches: false,
+      });
+      expect(http.requests).toHaveLength(1);
+    }
     const dest = makeShopifyDestination(
-      fakeCmsHttp({ data: { article: { ...original, ...change } } }).service
+      fakeCmsHttp({ data: { article: remote } }).service
     );
     expect(
       (await Effect.runPromise(dest.verify(input))).matches,

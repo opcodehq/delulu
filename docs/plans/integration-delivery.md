@@ -78,6 +78,10 @@ The [PV09 verification cases](launch-provider-acceptance.md) are opt-in. Offline
 
 ## 2. Analytics
 
+**X and TikTok report pagination · 2026-12-14.** The X reader follows [timeline continuation tokens](https://docs.x.com/x-api/users/get-posts) across short or empty pages. It collects at most 100 unique posts in five requests per period and sends one [analytics request](https://docs.x.com/x-api/posts/get-post-analytics) for a nonempty sample. Overlapping IDs must agree on author, timestamp and text. Repeated tokens, conflicting posts and an unfinished sample at the page limit fail the report. A permission error during pagination prevents stale fallback. The field selection uses `post.fields` from the [X OpenAPI document](https://api.x.com/2/openapi.json).
+
+TikTok counts each video once using the last observation on overlapping pages, including corrections to zero. A conflicting publication time fails the report. Local HTTP and PostgreSQL fixtures under `.context/x-pages-*` cover both readers. Neither feature flag was enabled for live accounts.
+
 On 2026-12-14 the dashboard, CSV, CLI and both SDK report helpers rejected mismatched workspaces, accounts and reporting windows in local tests. Instagram and Pinterest expose the 90-day account history cutoff. Deleting a ranked LinkedIn post during a provider read now prevents cache writes and completion events. Local verification passed 1,203 unit tests, 568 database integration tests, 36 browser checks and installed JS and Python client checks. See `.context/pin-validation-analytics-final-*.log`. Provider comparisons still require authorized accounts.
 
 Start with Instagram and the same published receipt used in 1A. Recover or implement YouTube, Threads, Pinterest, Facebook, LinkedIn, X, TikTok and Google Business next. Assess every remaining destination for available account, post and channel metrics. Keep operational delivery counts separate from provider metrics.
@@ -356,6 +360,10 @@ At `95014f54` the new tests exposed missing Google metrics and unchecked Meta ac
 The private reports read provider metrics. Sending conversion events requires separate consent and delivery work. For live acceptance, compare the same dates, time zone, currency and attribution settings in each provider console. Recheck the period after late conversions arrive. Record the comparison privately before claiming accuracy.
 
 ### Private advertising CSV exports
+
+**Spend so far** adds all accepted Google Ads or Meta rows across loaded batches for the selected report. **Total spend** appears when there is no next cursor. A missing spend amount anywhere makes the total unavailable. An empty final batch retains the previous subtotal. A report with no rows shows no total. The dashboard preserves decimal precision, including zeros, and counts each entity once even after retries. Compare the total with the spend column across all exported batches for that run. Provider changes during pagination may cause a fresh report to differ.
+
+On 2026-12-14, 289 app tests and 38 desktop and mobile advertising checks passed locally. Fixtures cover a 10,000-row response, a repeated cursor, retry, fractional amounts, zero spend and missing values. See `.context/ads-sum-*`. Live console comparisons remain open.
 
 During a report run, the dashboard discards a batch if a Google Ads or Meta entity repeats or the provider returns a previously seen cursor. Google ad identities include the group ID. **Retry next results** requests the same continuation without exporting the rejected batch. **Run report** starts a new history. Local tests on 2026-12-14 reproduced four failures across desktop and mobile before the fix. All 38 advertising browser checks and 284 app tests passed afterward. See `.context/pin-validation-ads-pages-*.log`.
 
@@ -759,6 +767,16 @@ The [CLI](../../apps/docs/content/docs/guides/publishing.mdx) accepts a JSON doc
 
 Threads targets support reply audience, topic and custom preview in the CLI and in MCP create, review and edit calls. Preview validation checks the first segment of the selected group. Local evidence in `.context/threads-*` includes 172 passing client, CLI and MCP tests, 492 disposable database tests, three type checks, the Workers boundary and links across 45 generated pages. The built stdio server exposed all three settings on all three tools. These checks used simulated provider responses. Live account eligibility and rendering remain unverified.
 
+### X reply publishing · 2026-12-14
+
+The [composer, CLI, MCP and public SDKs](../features/twitter-publishing.md) accept an explicit X reply target. A resumed thread continues under its last accepted segment. The optional `twitter-reply` verification case needs an eligible parent and separate authorization. No inbox or conversation reader is involved.
+
+Deploy the updated publishing worker before exposing the new field to callers. Earlier versions can ignore an unknown parent and create a standalone post. Verify the API, worker and editor agree on the saved parent before enabling clients. Local evidence in `.context/x-parent-*` includes desktop and mobile screenshots, contract round trips, simulated X requests, recovery and disposable PostgreSQL. Live access and placement remain open.
+
+### X release verification · 2026-12-14
+
+[PV03](launch-provider-acceptance.md) now includes optional GIF, poll, quote and native Article cases. Existing X manifests require explicit account selection. The verifier checks the profile before publication and validates the stored segment or Article receipt and root URL on replay. Offline fixtures reproduced the ordinary post limit blocking long Articles and a GIF passing as a still image. See `.context/x-manifest-*`. Provider eligibility and live delivery remain unverified.
+
 ### X polls and reply controls · 2026-12-14
 
 The composer, API, SDKs, CLI and MCP support polls and verified or subscriber reply restrictions. The first post carries the poll. Recovery resumes the thread without posting that poll again. Validation rejects incompatible first-post attachments, quotes and articles.
@@ -941,6 +959,12 @@ Disconnecting a Google Ads or Meta account now withdraws its unexpired, unused a
 
 Three API cases originally left pending approvals active. With simulated providers and disposable PostgreSQL, reconnecting two of three Meta accounts withdrew those two approvals and preserved the third. The Google test checked used and expired records. Evidence in `.context/ads-withdraw-*` includes five backend typechecks, 1,306 unit passes with one skip and 562 database passes. No provider calls, campaign changes or spend occurred outside fixtures.
 
+### Analytics cache isolation · 2026-12-14
+
+Disposable database tests deliberately swapped valid cache entries. Before the fix, a request returned counts from another workspace and a ranked post from another account. Operational reads now check workspace and stats version. Reports check the complete lookup key before using fresh or stale data. Daily points may be sparse but must use distinct, increasing calendar dates in the requested half-open interval. Invalid provider periods fail before cache writes or completion events.
+
+The v4 report keys cause a cold read on rollout. With the Instagram fixture each account needed two periods and one ranking. A warm read added zero provider calls. Replacing one period and one ranking caused exactly those two components to refresh. Browser fixtures cover UI regressions only. See local logs in `.context/report-cache-*`. No deployed data or live provider was used.
+
 ### Analytics freshness and provider corrections · 2026-12-14
 
 The API fallback previously returned expired entries. A retryable provider failure could also return a day-old report from a cache that retained it. Period metrics and recent media now accept samples less than one hour old as fresh. During a retryable failure they accept samples less than 24 hours old and mark the report stale. Future and malformed timestamps require a new fetch. The in-memory fallback observes per-entry expiry and keeps at most 256 keys, evicting the oldest write first.
@@ -950,6 +974,20 @@ The failures reproduced at `d6665ed0`. Local tests cover replacement deadlines, 
 ### Analytics account identity during renewal · 2026-12-14
 
 The report originally succeeded after a different profile replaced the selected one during token renewal. The service now checks the original profile, LinkedIn target type and Google Business manager after renewal. Disposable PostgreSQL tests verify all three changes stop metric retrieval, cache writes and completion events. Rotating only the token still produces a fresh report. See `.context/report-grant-red.log` and `.context/reports-verified-*` for the failing case and the passing backend suites. Provider totals still require authorized comparison.
+
+### CMS reconciliation after permission changes · 2026-12-14
+
+A remote read could confirm a delivery after the reviewer lost publishing permission or the connection was replaced. Reconciliation rechecks the reviewer after the read. The database update also compares the site, provider, settings, publishing permission and connection timestamp with the original grant. The same comparison protects provider writes. Two disposable database tests in `.context/cms-receipt-reconcile-*` cover a demotion and a one-microsecond grant change. A fresh authorized read can reconcile either case without a second provider write.
+
+### Wix retries and WordPress content verification · 2026-12-14
+
+A saved Wix draft ID could be published after the draft changed. A retry now reads that draft again and checks its identity, unpublished state, selected author, content and cover before the final permission check. Wix edits and new drafts with incomplete body receipts use the same read as reconciliation. A provider edit between the read and the publish request can still race that check.
+
+WordPress write responses with raw fields are checked directly. When the body, title or excerpt is absent the worker rechecks access and requests the edit view for the returned ID. An inaccessible or mismatched post keeps its ID and an unknown outcome. Local evidence in `.context/cms-receipt-wp-*` uses HTTP fixtures and disposable PostgreSQL. Live provider confirmation remains open.
+
+### Shopify and Webflow article receipts · 2026-12-14
+
+An article with a different body could be recorded as published. Creates and updates now compare the returned article with the selected fields and markup using the same checks as reconciliation. Shopify requests the summary, tags and image in the write response. A mismatch with a valid identity keeps that ID and an unknown outcome. Inspect the remote article before reconciling. The disposable PostgreSQL fixture covers duplicate delivery and recovery by ID. Provider-side HTML normalization and image URL rewriting still need reviewer-site verification.
 
 ### CMS access between provider requests · 2026-12-14
 

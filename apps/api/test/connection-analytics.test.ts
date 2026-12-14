@@ -585,6 +585,7 @@ it.each([
 it("keeps X reporting opt-in, caches rankings with each period and refuses stale data on revocation", async () => {
   const id = String(Date.now());
   const profile = id + "1";
+  let revokedOnContinuation = false;
   const request = vi.fn(async (url: URL, init: RequestInit) => {
     if (String(url) === "https://api.x.com/2/oauth2/token") {
       expect(String(init.body)).toContain("refresh_token=x-refresh");
@@ -604,6 +605,19 @@ it("keeps X reporting opt-in, caches rankings with each period and refuses stale
     }
     if (url.pathname === "/2/users/" + profile + "/tweets") {
       expect(url.searchParams.get("exclude")).toBe("retweets");
+      expect(url.searchParams.get("post.fields")).toBe(
+        "author_id,created_at,text"
+      );
+      const cursor = url.searchParams.get("pagination_token");
+      if (cursor === null) {
+        return Response.json({
+          meta: { result_count: 0, next_token: "second" },
+        });
+      }
+      expect(cursor).toBe("second");
+      if (revokedOnContinuation) {
+        return new Response(null, { status: 403 });
+      }
       return Response.json({
         data: [
           {
@@ -671,7 +685,16 @@ it("keeps X reporting opt-in, caches rankings with each period and refuses stale
           },
         ]);
         expect((yield* load()).topPosts).toEqual(report.topPosts);
-        expect(request).toHaveBeenCalledTimes(7);
+        expect(request).toHaveBeenCalledTimes(9);
+        expireReports();
+        revokedOnContinuation = true;
+        const staleCache = new Map(cache);
+        expect(yield* Effect.result(load())).toMatchObject({
+          failure: { retryable: false },
+        });
+        expect(request).toHaveBeenCalledTimes(12);
+        expect(cache).toEqual(staleCache);
+        revokedOnContinuation = false;
         expireReports();
         request.mockResolvedValueOnce(new Response(null, { status: 429 }));
         expect((yield* load()).stale).toBe(true);

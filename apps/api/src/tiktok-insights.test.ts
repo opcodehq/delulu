@@ -47,6 +47,35 @@ it("deduplicates overlapping video pages, strips tracking and stops at the lower
   expect(JSON.parse(request.mock.calls[2]?.[1].body).cursor).toBe(cursor);
   expect(request).toHaveBeenCalledTimes(3);
 });
+it("uses the most recent counters for a repeated TikTok video without adding it twice", async () => {
+  mock(
+    { videos: [video], cursor: video.create_time * 1000, has_more: true },
+    {
+      videos: [{ ...video, view_count: 0, comment_count: 0, share_count: 0 }],
+      has_more: false,
+    }
+  );
+  const { period, media } = await Effect.runPromise(
+    tiktokPeriod(account, range)
+  );
+  expect(media).toMatchObject([
+    { id: video.id, impressions: 0, engagements: 0 },
+  ]);
+  expect(period.totals).toMatchObject({ impressions: 0, engagements: 0 });
+});
+it.each([
+  1,
+  video.create_time - 1,
+])("rejects a TikTok video that moved to another publication time on a later page %s", async (create_time) => {
+  mock(
+    { videos: [video], cursor: video.create_time * 1000, has_more: true },
+    { videos: [{ ...video, create_time }], has_more: false }
+  );
+  expect(
+    await Effect.runPromise(Effect.result(tiktokPeriod(account, range)))
+  ).toMatchObject({ failure: { retryable: false } });
+});
+
 it("does not count a partially traversed publication day as complete", async () => {
   const request = mock(
     ...Array.from({ length: 5 }, (_, index) => ({

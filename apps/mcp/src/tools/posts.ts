@@ -234,6 +234,13 @@ const xOptions = z
       .describe(
         "Poll on the first X post. Use 2–4 choices of 1–25 characters without media, quotes or Articles. Null removes the saved poll."
       ),
+    replyToPost: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        "Reply to an X post ID or URL with the first segment. Self-serve accounts require a mention or quote by the author. Null clears the parent."
+      ),
     quotePost: z
       .string()
       .optional()

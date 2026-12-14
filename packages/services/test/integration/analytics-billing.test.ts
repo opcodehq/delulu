@@ -30,6 +30,14 @@ import { PostHogConfig, ProductAnalytics } from "../../src/product-analytics";
 import { PooledQuotaReservations } from "../../src/quota-reservations";
 import { provisionPaidSubscription } from "./paid-subscription";
 
+const storedAnalytics = (cache: Map<string, string>) =>
+  makeAnalyticsCacheLayer({
+    get: async (key) => cache.get(key) ?? null,
+    put: async (key, value) => {
+      cache.set(key, value);
+    },
+  });
+
 const Pg = PgClient.layer({
   types: makePostgresTypes(),
   url: Redacted.make(
@@ -485,12 +493,7 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
       })
     ),
     Layer.provide([
-      makeAnalyticsCacheLayer({
-        get: async (key) => cache.get(key) ?? null,
-        put: async (key, value) => {
-          cache.set(key, value);
-        },
-      }),
+      storedAnalytics(cache),
       Layer.effect(
         LiveInsightsProvider,
         Effect.gen(function* () {
@@ -777,6 +780,176 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
       expect(JSON.stringify([...cache.entries()])).not.toContain(linkedTarget);
       expect(yield* load()).toEqual(restored);
       expect(events).toHaveLength(6);
+    }).pipe(Effect.provide(layer))
+  );
+});
+
+it("keeps operational cached counts bound to the requested workspace and version", async () => {
+  const cache = new Map<string, string>();
+  const layer = Layer.merge(
+    IdentityService.layer,
+    AnalyticsService.layer.pipe(
+      Layer.provide([storedAnalytics(cache), Provider, Jobs])
+    )
+  ).pipe(Layer.provideMerge(Pg));
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const identity = yield* IdentityService;
+      const workspaceId = (yield* identity.resolve({
+        sub: crypto.randomUUID(),
+      })).personalWorkspace!.id;
+      const analytics = yield* AnalyticsService;
+      const expected = yield* analytics.operational(workspaceId);
+      const [key, raw] = [...cache].find(
+        ([, value]) => JSON.parse(value).value
+      )!;
+      for (const mismatch of [
+        { workspaceId: "another" },
+        { statsVersion: expected.statsVersion + 1 },
+      ]) {
+        cache.set(
+          key,
+          JSON.stringify({ value: { ...JSON.parse(raw).value, ...mismatch } })
+        );
+        expect(yield* analytics.operational(workspaceId)).toMatchObject({
+          workspaceId,
+          statsVersion: expected.statsVersion,
+        });
+      }
+    }).pipe(Effect.provide(layer))
+  );
+});
+
+it("rejects misplaced report components even as stale fallback and repairs only the affected entries", async () => {
+  const cache = new Map<string, string>();
+  let periods = 0;
+  let rankings = 0;
+  let throttled = false;
+  let drift: "range" | "timestamp" | "duplicate" | "outside" | undefined;
+  const provider = Layer.succeed(LiveInsightsProvider, {
+    xAnalyticsEnabled: false,
+    refreshGrant: () => Effect.die("Unexpected refresh"),
+    fetchPeriod: ({ since, until }) => {
+      periods++;
+      if (throttled) {
+        return Effect.fail(
+          new AnalyticsProviderError({ message: "limited", retryable: true })
+        );
+      }
+      const totals = {
+        impressions: periods,
+        engagements: 0,
+        reach: null,
+        profileViews: null,
+        followersGained: null,
+      };
+      const dates =
+        drift === "timestamp"
+          ? [since + "T00:00:00Z"]
+          : drift === "duplicate"
+            ? [since, since]
+            : drift === "outside"
+              ? [until]
+              : [since];
+      return Effect.succeed({
+        since: drift === "range" ? "2001-01-01" : since,
+        until,
+        points: dates.map((date) => ({ date, ...totals })),
+        totals,
+      });
+    },
+    fetchRecentMedia: ({ connectionId }) => {
+      rankings++;
+      return Effect.succeed([
+        {
+          id: connectionId,
+          caption: null,
+          mediaType: "IMAGE",
+          publishedAt: "2026-01-01T00:00:00Z",
+          permalink: null,
+          impressions: 1,
+          engagements: 1,
+          reach: null,
+        },
+      ]);
+    },
+  });
+  const layer = Layer.merge(
+    IdentityService.layer,
+    AnalyticsService.layer.pipe(
+      Layer.provide([storedAnalytics(cache), provider, Jobs])
+    )
+  ).pipe(Layer.provideMerge(Pg));
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const identity = yield* IdentityService;
+      const workspaceId = (yield* identity.resolve({
+        sub: crypto.randomUUID(),
+      })).personalWorkspace!.id;
+      const analytics = yield* AnalyticsService;
+      const sql = yield* SqlClient.SqlClient;
+      const first = crypto.randomUUID();
+      const other = crypto.randomUUID();
+      const load = (connectionId: string) =>
+        analytics.insights({ workspaceId, connectionId, windowDays: 7 });
+      for (const id of [first, other]) {
+        yield* sql`INSERT INTO connections(id,workspace_id,profile_id,platform,access_token) VALUES(${id},${workspaceId},${id},'INSTAGRAM','unused')`;
+        yield* load(id);
+      }
+      const report = yield* load(first);
+      expect([periods, rankings]).toEqual([4, 2]);
+      const entries = [...cache];
+      const keyFor = (id: string, media: boolean) =>
+        entries.find(
+          ([key, raw]) =>
+            key.includes(id) &&
+            (media
+              ? Array.isArray(JSON.parse(raw).value)
+              : JSON.parse(raw).value.since === report.current.since)
+        )![0];
+      const current = keyFor(first, false);
+      const ranking = keyFor(first, true);
+      const otherPeriod = cache.get(keyFor(other, false))!;
+      cache.set(current, otherPeriod);
+      cache.set(ranking, cache.get(keyFor(other, true))!);
+      const repaired = yield* load(first);
+      expect(repaired.topPosts[0]?.id).toBe(first);
+      expect(repaired.current.totals.impressions).toBe(5);
+      expect(repaired.previous).toEqual(report.previous);
+      expect([periods, rankings]).toEqual([5, 3]);
+      expect(yield* load(first)).toEqual(repaired);
+      expect([periods, rankings]).toEqual([5, 3]);
+      cache.set(
+        current,
+        JSON.stringify({
+          ...JSON.parse(otherPeriod),
+          cachedAt: new Date(Date.now() - 7_200_000).toISOString(),
+        })
+      );
+      throttled = true;
+      expect(yield* Effect.result(load(first))).toMatchObject({
+        failure: { message: "limited" },
+      });
+      throttled = false;
+      for (const invalid of [
+        "range",
+        "timestamp",
+        "duplicate",
+        "outside",
+      ] as const) {
+        drift = invalid;
+        const before = new Map(cache);
+        expect(yield* Effect.result(load(first))).toMatchObject({
+          failure: { retryable: false },
+        });
+        expect(cache).toEqual(before);
+      }
+      drift = undefined;
+      const wrong = JSON.parse(entries.find(([key]) => key === current)![1]);
+      wrong.value.until = "2000-01-01";
+      cache.set(current, JSON.stringify(wrong));
+      expect((yield* load(first)).current.until).toBe(report.current.until);
+      expect([periods, rankings]).toEqual([11, 3]);
     }).pipe(Effect.provide(layer))
   );
 });
