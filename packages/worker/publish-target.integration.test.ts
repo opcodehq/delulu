@@ -104,6 +104,7 @@ const seed = (
   withThumbnail:
     | boolean
     | "story-photo"
+    | "feed-photo"
     | "root-video"
     | { thumbnailTimestamp: number } = false,
   pinterest = false,
@@ -153,8 +154,15 @@ const seed = (
         text,
         ...(pinterest ? { title: "Pin title" } : {}),
         media:
-          withThumbnail === "story-photo"
-            ? [{ id: thumbnailMediaId }]
+          withThumbnail === "story-photo" || withThumbnail === "feed-photo"
+            ? [
+                {
+                  id: thumbnailMediaId,
+                  ...(withThumbnail === "feed-photo"
+                    ? { altText: "Two blue vases" }
+                    : {}),
+                },
+              ]
             : typeof withThumbnail === "object"
               ? [{ id: mediaId, ...withThumbnail }]
               : withThumbnail
@@ -2790,6 +2798,7 @@ describe("Google Business Profile through the publish pipeline", () => {
 });
 
 it.each([
+  ["photo", false],
   ["feed", false],
   ["story", false],
   ["reel", false],
@@ -2801,7 +2810,11 @@ it.each([
   const reel = kind === "reel";
   const seeded = await seed(
     isStory ? "" : "Post",
-    isStory || (disconnected && !reel) ? "story-photo" : reel
+    isStory
+      ? "story-photo"
+      : kind === "photo" || (disconnected && !reel)
+        ? "feed-photo"
+        : reel
   );
   const profileId = String(
     Number.parseInt(crypto.randomUUID().slice(0, 8), 16) + 1
@@ -2868,6 +2881,9 @@ it.each([
     });
     get.mockRejectedValueOnce(new Error("Link unavailable"));
   } else {
+    if (kind === "photo") {
+      post.mockResolvedValueOnce({ data: { id: "777" } });
+    }
     post.mockResolvedValueOnce({ data: { id: platformPostId } });
     get.mockRejectedValueOnce(new Error("Link unavailable"));
   }
@@ -2913,6 +2929,16 @@ it.each([
       completions: 1,
     });
     expect(JSON.stringify(result.target)).not.toContain("page-secret");
+    if (kind === "photo") {
+      expect(post.mock.calls[0]?.[1]).toMatchObject({
+        url: "https://example.test/cover.jpg",
+        alt_text_custom: "Two blue vases",
+        published: false,
+      });
+      expect(post.mock.calls[1]?.[1]).toMatchObject({
+        attached_media: [{ media_fbid: "777" }],
+      });
+    }
     expect(post).toHaveBeenCalledTimes(kind === "feed" ? 1 : 2);
     expect(get).toHaveBeenCalledOnce();
   } finally {

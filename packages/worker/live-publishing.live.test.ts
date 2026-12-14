@@ -361,6 +361,7 @@ function assertPageFormat(entry: LiveCase, forPublication: boolean) {
     !entry.pageId ||
     provider?.type !== "FACEBOOK" ||
     provider.settings.privacy !== "PUBLIC" ||
+    entry.content.socialProviderId !== entry.connectionId ||
     provider.socialProviderId !== entry.connectionId
   ) {
     throw new Error("Select the public Facebook Page and matching connection");
@@ -375,6 +376,12 @@ function assertPageFormat(entry: LiveCase, forPublication: boolean) {
     facebookLinkIssue(settings.destinationLink, segments)
   ) {
     throw new Error("Facebook settings do not match the selected format");
+  }
+  if (
+    (entry.name === "facebook-photo" || entry.name === "facebook-album") &&
+    segments[0]!.media.some((image) => !image.altText?.trim())
+  ) {
+    throw new Error("Provide alt text for each Facebook verification photo");
   }
   const sources = [
     settings.destinationLink,
@@ -2439,6 +2446,8 @@ describe("live publishing case selection", () => {
       entry.pageId = "246";
       entry.connectionId = "connection_selected";
       provider.socialProviderId = entry.connectionId;
+      expect(check).toThrow("matching connection");
+      entry.content.socialProviderId = entry.connectionId;
       if (entry.name !== "facebook-text") {
         expect(check).toThrow("Replace");
       }
@@ -2449,6 +2458,14 @@ describe("live publishing case selection", () => {
         provider.settings.destinationLink = "https://owned.test/page";
       }
       expect(check).not.toThrow();
+      if (entry.name === "facebook-photo" || entry.name === "facebook-album") {
+        const image = entry.content.content[0]!.media.at(-1)!;
+        const description = image.altText;
+        expect(description?.trim()).toBeTruthy();
+        image.altText = " ";
+        expect(check).toThrow("alt text");
+        image.altText = description;
+      }
       provider.settings.privacy = "ONLY_ME";
       expect(check).toThrow();
       provider.settings.privacy = "PUBLIC";

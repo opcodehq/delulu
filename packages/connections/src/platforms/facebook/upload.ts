@@ -7,6 +7,7 @@ import {
   invalidMedia,
   mediaProcessingError,
 } from "../../errors";
+import { facebookMediaId } from "./checkpoint";
 import { GRAPH_VERSION, PROVIDER } from "./constants";
 export const REQUEST_TIMEOUT = 30_000;
 export const graph = (path: string) =>
@@ -45,16 +46,25 @@ export const uploadPhoto = (
       axios
         .post<FacebookMediaUploadResponse>(
           graph(`${profile.profileId}/photos`),
-          { url: media.url, published: false, temporary: false },
+          {
+            url: media.url,
+            published: false,
+            temporary: false,
+            ...(media.altText?.trim()
+              ? { alt_text_custom: media.altText }
+              : {}),
+          },
           graphOptions(profile)
         )
         .then((r) => r.data?.id),
     catch: (e) => fromUnknownHttp(PROVIDER, e),
   }).pipe(
     Effect.flatMap((id) =>
-      typeof id === "string" && id.trim()
+      typeof id === "string" && facebookMediaId.test(id)
         ? Effect.succeed(id)
-        : Effect.fail(mediaProcessingError(PROVIDER, "Missing photo ID"))
+        : Effect.fail(
+            mediaProcessingError(PROVIDER, "Missing or invalid photo ID")
+          )
     )
   );
 };

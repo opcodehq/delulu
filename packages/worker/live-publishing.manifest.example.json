@@ -685,7 +685,7 @@
       "pageId": "1",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_facebook",
         "content": [
           {
             "order": 0,
@@ -712,7 +712,7 @@
       "pageId": "1",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_facebook",
         "content": [
           {
             "order": 0,
@@ -740,7 +740,7 @@
       "pageId": "1",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_facebook",
         "content": [
           {
             "order": 0,
@@ -750,7 +750,8 @@
             "media": [
               {
                 "mediaType": "IMAGE",
-                "url": "https://media.example.test/1.jpg"
+                "url": "https://media.example.test/1.jpg",
+                "altText": "A blue vase on a shelf"
               }
             ]
           }
@@ -772,7 +773,7 @@
       "pageId": "1",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_facebook",
         "content": [
           {
             "order": 0,
@@ -782,11 +783,13 @@
             "media": [
               {
                 "mediaType": "IMAGE",
-                "url": "https://media.example.test/1.jpg"
+                "url": "https://media.example.test/1.jpg",
+                "altText": "A blue vase on a shelf"
               },
               {
                 "mediaType": "IMAGE",
-                "url": "https://media.example.test/2.jpg"
+                "url": "https://media.example.test/2.jpg",
+                "altText": "A close-up of the glaze"
               }
             ]
           }
@@ -808,7 +811,7 @@
       "pageId": "1",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_facebook",
         "content": [
           {
             "order": 0,
@@ -841,7 +844,7 @@
       "pageId": "1",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_facebook",
         "content": [
           {
             "order": 0,
@@ -873,7 +876,7 @@
       "pageId": "1",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_facebook",
         "content": [
           {
             "order": 0,

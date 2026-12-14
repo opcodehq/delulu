@@ -80,12 +80,14 @@ const feed = (
   media: MediaType[] = [],
   providerState?: Record<string, unknown>,
   persistProviderState?: (state: Record<string, unknown>) => Promise<void>,
-  destinationLink?: string
+  destinationLink?: string,
+  isPublishActive?: (profileId: string) => Promise<boolean>
 ) =>
   facebookPublisher
     .publish({
       providerState,
       persistProviderState,
+      isPublishActive,
       socialProviderId: "facebook",
       content: {
         postId: "post",
@@ -130,6 +132,93 @@ it("requires reconciliation when a feed creation has no ID", async () => {
   expect(error.code).toBe("AMBIGUOUS_PUBLISH");
   expect(get).not.toHaveBeenCalled();
 });
+it("stops remaining Page photo uploads when access ends between batches", async () => {
+  const media: MediaType[] = Array.from({ length: 5 }, (_, i) => ({
+    mediaType: "IMAGE",
+    url: "https://media.test/" + i + ".jpg",
+  }));
+  let count = 0;
+  const post = vi
+    .spyOn(axios, "post")
+    .mockImplementation(async () => ({ data: { id: String(++count) } }));
+  const active = vi.fn(
+    async (profile: string) => profile === "page" && count === 0
+  );
+  const save = vi.fn(async () => undefined);
+  const error = await Effect.runPromise(
+    feed("PUBLIC", media, {}, save, undefined, active).pipe(Effect.flip)
+  );
+  expect(error.retryable).toBe(false);
+  expect(post).toHaveBeenCalledTimes(4);
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("pairs each Page photo with its description and preserves album order", async () => {
+  const media: MediaType[] = ["A red vase", "青い花瓶", "  "].map(
+    (altText, index) => ({
+      mediaType: "IMAGE",
+      altText,
+      url: "https://media.test/" + index + ".jpg",
+    })
+  );
+  const post = vi
+    .spyOn(axios, "post")
+    .mockResolvedValueOnce({ data: { id: "91" } })
+    .mockResolvedValueOnce({ data: { id: "92" } })
+    .mockResolvedValueOnce({ data: { id: "93" } })
+    .mockResolvedValueOnce({ data: { id: "page_456" } });
+  vi.spyOn(axios, "get").mockRejectedValue(new Error("no link"));
+  const result = await Effect.runPromise(feed("PUBLIC", media));
+  expect(result.platformPostId).toBe("page_456");
+  expect(post.mock.calls.slice(0, 3).map(([url, body]) => [url, body])).toEqual(
+    media.map((image, index) => [
+      expect.stringContaining("/page/photos"),
+      {
+        url: image.url,
+        published: false,
+        temporary: false,
+        ...(index < 2 ? { alt_text_custom: image.altText } : {}),
+      },
+    ])
+  );
+  expect(post.mock.calls[3]?.[1]).toEqual({
+    message: "Hello",
+    published: "1",
+    attached_media: [
+      { media_fbid: "91" },
+      { media_fbid: "92" },
+      { media_fbid: "93" },
+    ],
+  });
+});
+
+it.each([
+  "0",
+  "page_91",
+  "91",
+  " 92 ",
+])("stops before attaching an invalid or duplicate photo ID %s", async (id) => {
+  const post = vi
+    .spyOn(axios, "post")
+    .mockResolvedValueOnce({ data: { id: "91" } })
+    .mockResolvedValueOnce({ data: { id } })
+    .mockRejectedValue(new Error("unexpected feed write"));
+  const save = vi.fn(async () => undefined);
+  await Effect.runPromise(
+    feed(
+      "PUBLIC",
+      [
+        { mediaType: "IMAGE", url: "https://media.test/1.jpg" },
+        { mediaType: "IMAGE", url: "https://media.test/2.jpg" },
+      ],
+      {},
+      save
+    ).pipe(Effect.flip)
+  );
+  expect(post).toHaveBeenCalledTimes(2);
+  expect(save).not.toHaveBeenCalled();
+});
+
 it("rejects unresolved photos before sending a text-only post", async () => {
   const post = vi
     .spyOn(axios, "post")

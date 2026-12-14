@@ -17,7 +17,10 @@ import {
   profileNotFound,
 } from "../../errors";
 import { recordPublication } from "../../post-receipt";
-import { savePublishProgress } from "../../publish-progress";
+import {
+  requirePublishAccess,
+  savePublishProgress,
+} from "../../publish-progress";
 import { ConnectionStore } from "../../services/connection-store";
 import type {
   PlatformPublisher,
@@ -412,10 +415,25 @@ const publishContent = (
     }
 
     // Otherwise create a feed post for photos/text.
-    const mediaIds = yield* Effect.all(
-      validMedia.map((media) => uploadPhoto(media, profile)),
-      { concurrency: 4 }
-    );
+    const mediaIds = new Set<string>();
+    const batchSize = 4;
+    for (let offset = 0; offset < validMedia.length; offset += batchSize) {
+      yield* requirePublishAccess(ctx, PROVIDER, profile.profileId);
+      const uploaded = yield* Effect.forEach(
+        validMedia.slice(offset, offset + batchSize),
+        (media) => uploadPhoto(media, profile),
+        { concurrency: batchSize }
+      );
+      for (const id of uploaded) {
+        if (mediaIds.has(id)) {
+          return yield* mediaProcessingError(
+            PROVIDER,
+            "Duplicate Page photo ID"
+          );
+        }
+        mediaIds.add(id);
+      }
+    }
     yield* savePublishProgress(
       PROVIDER,
       ctx.persistProviderState,
@@ -430,7 +448,7 @@ const publishContent = (
     const postResponse = yield* createFeedPost(
       profile,
       firstContent.text,
-      mediaIds,
+      [...mediaIds],
       destinationLink
     );
     if (!pagePostId(profile.profileId, postResponse?.id)) {
