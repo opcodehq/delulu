@@ -93,18 +93,35 @@ const revisionPost = (
   platform?: "PINTEREST" | "LINKEDIN" | "BLUESKY"
 ) => {
   const groupId = "post_group_123456789012";
+  const business = window.fixtureConfig?.businessReview;
   const target = {
     id: "post_target_123456789012",
     revisionId: "post_revision_000000000002",
-    connectionId:
-      platform === "BLUESKY"
+    connectionId: business
+      ? "connection_bakery"
+      : platform === "BLUESKY"
         ? "connection_bluesky"
         : platform === "LINKEDIN"
           ? "connection_linkedin"
           : "connection_x",
     groupId,
-    settings:
-      platform === "BLUESKY"
+    settings: business
+      ? {
+          platform: "GOOGLE_BUSINESS",
+          values: {
+            topicType: business,
+            languageCode: "en-GB",
+            eventTitle: "Open day",
+            eventStart: "2027-05-01T10:00",
+            eventEnd: "2027-05-01T16:00",
+            callToActionType: "SIGN_UP",
+            callToActionUrl: "https://bakery.example.test/rsvp",
+            offerCouponCode: "BREAD",
+            offerRedeemUrl: "https://bakery.example.test/redeem",
+            offerTerms: "One per customer",
+          },
+        }
+      : platform === "BLUESKY"
         ? {
             platform,
             values: {
@@ -475,6 +492,7 @@ export interface FixtureConfig
   shareConflict?: boolean;
   reviewUrl?: string;
   reviewMemberToken?: string;
+  businessReview?: "EVENT" | "OFFER" | "STANDARD";
   googleBusinessTargets?: {
     id: string;
     title: string;
@@ -1279,6 +1297,16 @@ export function installFixtures() {
               ],
         nextCursor: null,
       };
+    } else if (config.businessReview && url.pathname.endsWith("/connections")) {
+      body = list([
+        {
+          ...fixtureConnections[0],
+          id: "connection_bakery",
+          platform: "GOOGLE_BUSINESS",
+          displayName: "Main Bakery",
+          profileId: "locations/123",
+        },
+      ]);
     } else if (config.pagedAccounts && url.pathname.endsWith("/connections")) {
       const offset = Number(url.searchParams.get("offset") ?? 0);
       if (

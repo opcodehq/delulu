@@ -35,7 +35,7 @@ import {
 } from "@delulu/core/publishing/facebook";
 import {
   GoogleBusinessTargetValues,
-  validateGoogleBusinessContent,
+  googleBusinessSubmissionIssues,
 } from "@delulu/core/publishing/google-business";
 import { instagramContentIssue } from "@delulu/core/publishing/instagram";
 import {
@@ -487,6 +487,8 @@ export class PostService extends Context.Service<
           }
           submittedGroups.add(target.groupId);
           if (
+            target.settings.platform === "BLUESKY" ||
+            target.settings.platform === "GOOGLE_BUSINESS" ||
             target.settings.platform === "FACEBOOK" ||
             target.settings.platform === "PINTEREST" ||
             target.settings.platform === "THREADS"
@@ -738,11 +740,12 @@ export class PostService extends Context.Service<
           }
           if (
             target.settings.platform === "GOOGLE_BUSINESS" &&
-            value.intent !== "draft"
+            (submitting || value.submitForReview)
           ) {
-            for (const message of validateGoogleBusinessContent(
+            for (const message of googleBusinessSubmissionIssues(
               target.settings.values,
-              segments
+              segments,
+              (ref) => mediaById.get(ref.id)?.mediaType
             )) {
               issues.push({ path: `targets[${index}].settings`, message });
             }
@@ -872,25 +875,6 @@ export class PostService extends Context.Service<
                   return duplicates[0].id;
                 }
               }
-              // Approval enqueues undated targets immediately. A draft or an
-              // incomplete schedule must never acquire that delivery intent.
-              if (input.value.submitForReview) {
-                const { intent, targets } = input.value;
-                if (
-                  intent === "draft" ||
-                  targets.some((target) =>
-                    intent === "publish_now"
-                      ? target.scheduledAt !== null
-                      : target.scheduledAt === null
-                  )
-                ) {
-                  return yield* new ConflictError({
-                    resource: "review",
-                    message:
-                      "Choose publish_now without a schedule or supply a schedule for every target before requesting approval.",
-                  });
-                }
-              }
               if (!input.postId) {
                 yield* quota.charge({
                   workspaceId: input.workspaceId,
@@ -925,17 +909,58 @@ export class PostService extends Context.Service<
                   resource: "post",
                 });
               }
+              const reviews = yield* sql<{
+                id: string;
+              }>`SELECT id FROM post_reviews WHERE post_id = ${postId}`;
+              const { intent, targets } = input.value;
+              const savingDraft =
+                intent === "draft" ||
+                (intent === undefined &&
+                  targets.every((target) => target.scheduledAt === null));
               const select =
                 !input.postId ||
                 input.value.replaceSelectedRevision === true ||
-                previous.status === "draft" ||
-                previous.status === "changes_requested";
+                ((!savingDraft || reviews.length === 0) &&
+                  (previous.status === "draft" ||
+                    previous.status === "changes_requested"));
               if (!select && input.value.submitForReview) {
                 return yield* new ConflictError({
                   resource: "review",
                   message:
                     "Replace the selected publication explicitly before submitting the newer draft for approval.",
                 });
+              }
+              // A draft save never resubmits a withdrawn or rejected revision.
+              // Explicit replacement of a reviewed plan still needs fresh approval.
+              const requiresReview =
+                select &&
+                (input.value.submitForReview === true ||
+                  (input.actor.role === "editor" && !savingDraft) ||
+                  reviews.length > 0);
+              // Approval enqueues undated targets immediately. A draft or an
+              // incomplete schedule must never acquire that delivery intent.
+              if (requiresReview) {
+                if (
+                  (intent === "draft" && input.value.submitForReview) ||
+                  targets.some((target) =>
+                    intent === "publish_now"
+                      ? target.scheduledAt !== null
+                      : target.scheduledAt === null
+                  )
+                ) {
+                  return yield* new ConflictError({
+                    resource: "review",
+                    message:
+                      "Choose publish_now without a schedule or supply a schedule for every target before requesting approval.",
+                  });
+                }
+                if (savingDraft) {
+                  yield* validate(input.workspaceId, {
+                    ...input.value,
+                    intent: "schedule",
+                    submitForReview: true,
+                  });
+                }
               }
               const oldTargets = select
                 ? yield* assertReplaceablePlan(postId).pipe(
@@ -956,14 +981,6 @@ export class PostService extends Context.Service<
               }
               yield* sql`UPDATE post_targets SET superseded_at = now()
             WHERE post_id = ${postId} AND superseded_at IS NULL`;
-              const reviews = yield* sql<{
-                id: string;
-              }>`SELECT id FROM post_reviews WHERE post_id = ${postId}`;
-              // A previously required review remains required when its selected plan changes.
-              const requiresReview =
-                input.value.submitForReview === true ||
-                input.actor.role === "editor" ||
-                reviews.length > 0;
               const publishImmediately =
                 input.value.intent === "publish_now" && !requiresReview;
               const status = requiresReview

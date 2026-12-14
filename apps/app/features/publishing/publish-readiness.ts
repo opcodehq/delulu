@@ -8,6 +8,10 @@ import {
   facebookFeedMediaIssue,
   facebookStoryIssue,
 } from "@delulu/core/publishing/facebook";
+import {
+  DEFAULT_GOOGLE_BUSINESS_SETTINGS,
+  googleBusinessSubmissionIssues,
+} from "@delulu/core/publishing/google-business";
 import { instagramContentIssue } from "@delulu/core/publishing/instagram";
 import { linkedInContentIssue } from "@delulu/core/publishing/linkedin";
 import { pinterestContentIssue } from "@delulu/core/publishing/pin-content";
@@ -88,6 +92,17 @@ export function getPublishIssues(
     }
 
     const target = settings[socialId];
+    if (socialType === "GOOGLE_BUSINESS") {
+      const issues = googleBusinessSubmissionIssues(
+        target?.type === "GOOGLE_BUSINESS"
+          ? target.settings
+          : DEFAULT_GOOGLE_BUSINESS_SETTINGS,
+        segments,
+        (item) => item.mediaType
+      );
+      issues.forEach((message, index) => push(`business-${index}`, message));
+      continue;
+    }
     if (socialType === "PINTEREST") {
       if (target?.type !== "PINTEREST" || !target.settings.boardId) {
         push("board", "Choose a Pinterest board in channel options");

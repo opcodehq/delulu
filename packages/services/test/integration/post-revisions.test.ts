@@ -6,6 +6,7 @@ import {
   PostGroupId,
   type WorkspaceId,
 } from "@delulu/core";
+import type { GoogleBusinessSettings } from "@delulu/core/publishing/google-business";
 import { makePostgresTypes } from "@delulu/db/postgres-types";
 import { PgClient } from "@effect/sql-pg";
 import {
@@ -583,6 +584,85 @@ VALUES (${id},${setup.workspaceId},'vase.jpg','https://example.test/vase.jpg','i
     );
   });
 
+  it("keeps editor draft saves out of the queue until a publication is selected", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const reviews = yield* ReviewService;
+        const actor = { ...setup.actor, role: "editor" as const };
+        const value = {
+          ...setup.value,
+          intent: "draft" as const,
+          targets: setup.value.targets.map((t) => ({
+            ...t,
+            scheduledAt: null,
+          })),
+        };
+        const draft = yield* posts.create({ ...setup, actor, value });
+        expect(draft.status).toBe("draft");
+        expect(
+          yield* reviews.getForPost(setup.workspaceId, draft.id)
+        ).toBeNull();
+        const edited = yield* posts.update({
+          ...setup,
+          actor,
+          postId: draft.id,
+          value: changed(value, "Still drafting"),
+        });
+        expect(edited.status).toBe("draft");
+        expect(
+          yield* reviews.getForPost(setup.workspaceId, draft.id)
+        ).toBeNull();
+        const scheduled = yield* posts.update({
+          ...setup,
+          actor,
+          postId: draft.id,
+          value: { ...setup.value, replaceSelectedRevision: true },
+        });
+        expect(scheduled.status).toBe("pending_review");
+        expect(
+          (yield* reviews.getForPost(setup.workspaceId, draft.id))?.revisionId
+        ).toBe(scheduled.selectedRevisionId);
+        expect(
+          prepared.some(
+            (intent) =>
+              intent.key === "publish-target:" + scheduled.targets[0]?.id &&
+              intent.job !== null
+          )
+        ).toBe(false);
+        const withdrawn = yield* reviews.act({
+          workspaceId: setup.workspaceId,
+          postId: draft.id,
+          ...actor,
+          action: { action: "withdraw" },
+        });
+        const saved = yield* posts.update({
+          ...setup,
+          actor,
+          postId: draft.id,
+          value: changed(value, "After withdrawal"),
+        });
+        expect(saved.status).toBe("draft");
+        expect(saved.selectedRevisionId).toBe(scheduled.selectedRevisionId);
+        expect(yield* reviews.getForPost(setup.workspaceId, draft.id)).toEqual(
+          withdrawn
+        );
+        const replacement = yield* posts
+          .update({
+            ...setup,
+            actor,
+            postId: draft.id,
+            value: { ...value, replaceSelectedRevision: true },
+          })
+          .pipe(Effect.exit);
+        expect(replacement._tag).toBe("Failure");
+        expect(yield* reviews.getForPost(setup.workspaceId, draft.id)).toEqual(
+          withdrawn
+        );
+      }).pipe(Effect.provide(App))
+    );
+  });
   it("keeps an incomplete Business Profile event as a draft but rejects scheduling it", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {
@@ -591,7 +671,7 @@ VALUES (${id},${setup.workspaceId},'vase.jpg','https://example.test/vase.jpg','i
         const posts = yield* PostService;
         const target = setup.value.targets[0]!;
         yield* sql`UPDATE connections SET platform = 'GOOGLE_BUSINESS' WHERE id = ${target.connectionId}`;
-        const withSettings = (values: Record<string, unknown>) => ({
+        const withSettings = (values: GoogleBusinessSettings) => ({
           ...setup.value,
           targets: [
             {
@@ -606,15 +686,30 @@ VALUES (${id},${setup.workspaceId},'vase.jpg','https://example.test/vase.jpg','i
         });
         const draft = yield* posts.create({
           ...setup,
-          value: { ...incomplete, intent: "draft" } as never,
+          value: { ...incomplete, intent: "draft" },
         });
         expect(draft.status).toBe("draft");
         expect(draft.targets[0]?.settings).toEqual({
           platform: "GOOGLE_BUSINESS",
           values: { topicType: "EVENT", eventTitle: "Open day" },
         });
+        const review = yield* posts
+          .create({
+            ...setup,
+            value: { ...incomplete, submitForReview: true },
+          })
+          .pipe(Effect.result);
+        expect(review).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag: "ValidationError",
+            issues: [
+              { message: "Add a start and end date and time for your event" },
+            ],
+          },
+        });
         const rejected = yield* posts
-          .create({ ...setup, value: incomplete as never })
+          .create({ ...setup, value: incomplete })
           .pipe(Effect.result);
         expect(rejected._tag).toBe("Failure");
         if (rejected._tag === "Failure") {
@@ -628,16 +723,55 @@ VALUES (${id},${setup.workspaceId},'vase.jpg','https://example.test/vase.jpg','i
             ],
           });
         }
+        const photo = makeId(MediaId);
+        const video = makeId(MediaId);
+        yield* sql`INSERT INTO media(id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,status)
+          VALUES (${photo},${setup.workspaceId},'bakery.jpg','https://example.test/bakery.jpg','image','image/jpeg',50,'ready'),
+          (${video},${setup.workspaceId},'bakery.mp4','https://example.test/bakery.mp4','video','video/mp4',500,'ready')`;
+        const group = (text: string, ids: (typeof photo)[]) => ({
+          ...setup.value.groups[0]!,
+          segments: [{ text, media: ids.map((id) => ({ id })) }],
+        });
+        for (const [candidate, expected] of [
+          [group("Open", [video]), "photos only"],
+          [group("Open", [photo, photo]), "one photo"],
+          [group("a".repeat(1501), []), "1500"],
+        ] as const) {
+          const invalid = yield* posts
+            .create({
+              ...setup,
+              value: {
+                ...withSettings({ topicType: "STANDARD" }),
+                submitForReview: true,
+                groups: [candidate],
+              },
+            })
+            .pipe(Effect.result);
+          expect(invalid).toMatchObject({
+            _tag: "Failure",
+            failure: {
+              _tag: "ValidationError",
+              issues: expect.arrayContaining([
+                expect.objectContaining({
+                  message: expect.stringContaining(expected),
+                }),
+              ]),
+            },
+          });
+        }
         const scheduled = yield* posts.create({
           ...setup,
-          value: withSettings({
-            topicType: "EVENT",
-            eventTitle: "Open day",
-            eventStart: "2027-05-01T10:00",
-            eventEnd: "2027-05-01T16:00",
-            callToActionType: "SIGN_UP",
-            callToActionUrl: "https://bakery.example.test/rsvp",
-          }) as never,
+          value: {
+            ...withSettings({
+              topicType: "EVENT",
+              eventTitle: "Open day",
+              eventStart: "2027-05-01T10:00",
+              eventEnd: "2027-05-01T16:00",
+              callToActionType: "SIGN_UP",
+              callToActionUrl: "https://bakery.example.test/rsvp",
+            }),
+            groups: [group("", [photo])],
+          },
         });
         expect(scheduled.targets[0]?.settings.platform).toBe("GOOGLE_BUSINESS");
       }).pipe(Effect.provide(App))
@@ -1354,17 +1488,27 @@ it("stores pinned Bluesky references and languages in the selected revision and 
       } as const;
       yield* sql`UPDATE connections SET platform='BLUESKY' WHERE id=${target.connectionId}`;
       const value = { ...setup.value, targets: [{ ...target, settings }] };
-      const thread = (text: string) => ({
+      const photo = makeId(MediaId);
+      yield* sql`INSERT INTO media(id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,status)
+        VALUES (${photo},${setup.workspaceId},'fern.jpg','https://example.test/fern.jpg','image','image/jpeg',50,'ready')`;
+      const thread = (text: string, media: { id: typeof photo }[] = []) => ({
         ...value,
         groups: [
           {
             ...value.groups[0]!,
             segments: [
               { text: "Root", media: [] },
-              { text, media: [] },
+              { text, media },
             ],
           },
         ],
+      });
+      const withPhoto = yield* posts
+        .create({ ...setup, value: thread("", [{ id: photo }]) })
+        .pipe(Effect.result);
+      expect(withPhoto).toMatchObject({
+        _tag: "Success",
+        success: { status: "scheduled" },
       });
       const tooLong = thread("🌱".repeat(301));
       for (const invalid of [

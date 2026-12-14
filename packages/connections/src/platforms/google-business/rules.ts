@@ -1,5 +1,7 @@
-import { GOOGLE_BUSINESS_SUMMARY_LIMIT } from "@delulu/core/publishing/google-business";
-import { getValidMediaUrls } from "@delulu/core/publishing/post";
+import {
+  GOOGLE_BUSINESS_SUMMARY_LIMIT,
+  googleBusinessSegmentIssues,
+} from "@delulu/core/publishing/google-business";
 import type {
   PlatformRules,
   ValidateInput,
@@ -22,19 +24,10 @@ export const googleBusinessRules: PlatformRules = {
     maxImages: MAX_IMAGES,
   },
   validate(input: ValidateInput): ValidationResult {
-    const errors: string[] = [];
-    if (input.text.length > GOOGLE_BUSINESS_SUMMARY_LIMIT) {
-      errors.push(
-        `Google Business Profile posts are limited to ${GOOGLE_BUSINESS_SUMMARY_LIMIT} characters`
-      );
-    }
-    const media = getValidMediaUrls(input.media);
-    if (media.some((item) => item.mediaType !== "IMAGE")) {
-      errors.push("Google Business Profile posts support photos only");
-    }
-    if (media.length > MAX_IMAGES) {
-      errors.push("Google Business Profile posts support one photo");
-    }
+    const errors = googleBusinessSegmentIssues(
+      input.text,
+      input.media.map((item) => item.mediaType)
+    );
     return { valid: errors.length === 0, errors };
   },
 };

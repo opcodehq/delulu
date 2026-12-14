@@ -1,6 +1,107 @@
 {
   "cases": [
     {
+      "name": "google_business-update",
+      "platform": "GOOGLE_BUSINESS",
+      "connectionId": "connection_google_business",
+      "googleBusinessAccount": "accounts/example",
+      "googleBusinessLocation": "locations/example",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_google_business",
+        "content": [
+          {
+            "order": 0,
+            "name": "Post",
+            "text": "Business update verification",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/bakery.jpg"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "GOOGLE_BUSINESS",
+          "socialProviderId": "connection_google_business",
+          "settings": {
+            "topicType": "STANDARD",
+            "languageCode": "en-GB",
+            "callToActionType": "CALL"
+          }
+        }
+      }
+    },
+    {
+      "name": "google_business-event",
+      "platform": "GOOGLE_BUSINESS",
+      "connectionId": "connection_google_business",
+      "googleBusinessAccount": "accounts/example",
+      "googleBusinessLocation": "locations/example",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_google_business",
+        "content": [
+          {
+            "order": 0,
+            "name": "Post",
+            "text": "Business event verification",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "GOOGLE_BUSINESS",
+          "socialProviderId": "connection_google_business",
+          "settings": {
+            "topicType": "EVENT",
+            "languageCode": "en-GB",
+            "eventTitle": "Open day",
+            "eventStart": "2027-05-01T10:00",
+            "eventEnd": "2027-05-01T16:00",
+            "callToActionType": "SIGN_UP",
+            "callToActionUrl": "https://example.test/rsvp"
+          }
+        }
+      }
+    },
+    {
+      "name": "google_business-offer",
+      "platform": "GOOGLE_BUSINESS",
+      "connectionId": "connection_google_business",
+      "googleBusinessAccount": "accounts/example",
+      "googleBusinessLocation": "locations/example",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_google_business",
+        "content": [
+          {
+            "order": 0,
+            "name": "Post",
+            "text": "Business offer verification",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "GOOGLE_BUSINESS",
+          "socialProviderId": "connection_google_business",
+          "settings": {
+            "topicType": "OFFER",
+            "languageCode": "en-GB",
+            "eventTitle": "Open day",
+            "eventStart": "2027-05-01T10:00",
+            "eventEnd": "2027-05-01T16:00",
+            "offerCouponCode": "EXAMPLE",
+            "offerTerms": "One per customer",
+            "offerRedeemUrl": "https://example.test/redeem"
+          }
+        }
+      }
+    },
+    {
       "name": "bluesky-text",
       "platform": "BLUESKY",
       "connectionId": "connection_bluesky",

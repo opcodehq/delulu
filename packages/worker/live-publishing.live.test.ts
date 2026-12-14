@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import {
+  ConnectionStore,
   facebookPermalink,
   getConnection,
   verifyPrivateYouTubeVideo,
@@ -23,6 +24,7 @@ import {
   facebookStoryIssue,
   facebookStoryMediaIssue,
 } from "@delulu/core/publishing/facebook";
+import { googleBusinessSubmissionIssues } from "@delulu/core/publishing/google-business";
 import { instagramContentIssue } from "@delulu/core/publishing/instagram";
 import { linkedInContentIssue } from "@delulu/core/publishing/linkedin";
 import { pinterestContentIssue } from "@delulu/core/publishing/pin-content";
@@ -71,6 +73,9 @@ const DEFAULT_CASES = [
 ] as const;
 const AVAILABLE_CASES = [
   ...DEFAULT_CASES,
+  "google_business-update",
+  "google_business-event",
+  "google_business-offer",
   "bluesky-text",
   "bluesky-images",
   "bluesky-video",
@@ -109,6 +114,7 @@ const RUN_ID = /^[a-zA-Z0-9_-]{6,80}$/;
 const HTTPS_URL = /^https:\/\//;
 
 const PublishablePlatform = z.enum([
+  "GOOGLE_BUSINESS",
   "BLUESKY",
   "FACEBOOK",
   "INSTAGRAM",
@@ -132,6 +138,14 @@ const LiveCase = z.object({
     .refine((did) =>
       blueskyPostUri.test(`at://${did}/app.bsky.feed.post/check`)
     )
+    .optional(),
+  googleBusinessAccount: z
+    .string()
+    .regex(/^accounts\/[A-Za-z0-9_-]+$/)
+    .optional(),
+  googleBusinessLocation: z
+    .string()
+    .regex(/^locations\/[A-Za-z0-9_-]+$/)
     .optional(),
   pageId: profileId,
   threadsProfileId: profileId,
@@ -220,6 +234,9 @@ function isExampleUrl(value: string | undefined) {
 }
 
 function verificationProfile(entry: LiveCase) {
+  if (entry.platform === "GOOGLE_BUSINESS") {
+    return entry.googleBusinessLocation;
+  }
   if (entry.platform === "BLUESKY") {
     return entry.blueskyDid;
   }
@@ -290,6 +307,87 @@ function assertPageFormat(entry: LiveCase, forPublication: boolean) {
       "Replace the example Page, connection, link and media before publishing"
     );
   }
+}
+
+function assertBusinessFormat(entry: LiveCase, forPublication: boolean) {
+  const provider = entry.content.providerSettings;
+  if (
+    !(entry.googleBusinessAccount && entry.googleBusinessLocation) ||
+    provider?.type !== "GOOGLE_BUSINESS" ||
+    provider.socialProviderId !== entry.connectionId ||
+    entry.content.socialProviderId !== entry.connectionId
+  ) {
+    throw new Error(
+      "Select a matching Business Profile account, location and connection"
+    );
+  }
+  const settings = provider.settings;
+  const topic =
+    entry.name === "google_business-update"
+      ? "STANDARD"
+      : entry.name === "google_business-event"
+        ? "EVENT"
+        : "OFFER";
+  if (settings.topicType !== topic || entry.content.content[0]?.order !== 0) {
+    throw new Error(
+      "Business Profile topic or order does not match the selected case"
+    );
+  }
+  const issues = googleBusinessSubmissionIssues(
+    settings,
+    entry.content.content,
+    (item) => item.mediaType
+  );
+  if (issues.length) {
+    throw new Error(issues.join(". "));
+  }
+  if (
+    forPublication &&
+    (entry.googleBusinessAccount === "accounts/example" ||
+      entry.googleBusinessLocation === "locations/example" ||
+      entry.connectionId === "connection_google_business" ||
+      isExampleUrl(settings.callToActionUrl) ||
+      isExampleUrl(settings.offerRedeemUrl) ||
+      settings.offerCouponCode === "EXAMPLE" ||
+      entry.content.content.some((segment) =>
+        segment.media.some((item) => isExampleUrl(item.url))
+      ))
+  ) {
+    throw new Error(
+      "Replace example Business Profile destination, terms, links and photo"
+    );
+  }
+}
+
+// Read the approved location and manager again when the publisher loads or
+// refreshes credentials. The worker still checks the active lease before create.
+function businessVerificationStore(
+  entry: LiveCase,
+  store: Layer.Layer<ConnectionStore>
+) {
+  return Layer.effect(
+    ConnectionStore,
+    Effect.map(ConnectionStore, (original) =>
+      ConnectionStore.of({
+        ...original,
+        getSocialProviderWithDecryptedTokens: (id) =>
+          original
+            .getSocialProviderWithDecryptedTokens(id)
+            .pipe(
+              Effect.map((profile) =>
+                profile &&
+                id === entry.connectionId &&
+                profile._id === id &&
+                profile.socialType === "GOOGLE_BUSINESS" &&
+                profile.profileId === entry.googleBusinessLocation &&
+                profile.googleBusinessAccount === entry.googleBusinessAccount
+                  ? profile
+                  : null
+              )
+            ),
+      })
+    )
+  ).pipe(Layer.provide(store));
 }
 
 function assertBlueskyFormat(entry: LiveCase, forPublication: boolean) {
@@ -433,7 +531,7 @@ function assertPinFormat(entry: LiveCase, forPublication: boolean) {
   }
 }
 
-async function runPinVideo(step: () => Promise<number | null>) {
+async function runProcessingSteps(step: () => Promise<number | null>) {
   const deadline = Date.now() + 6 * 60_000;
   for (let attempt = 0; attempt < 31; attempt++) {
     const next = await step();
@@ -451,7 +549,7 @@ async function runPinVideo(step: () => Promise<number | null>) {
     }
   }
   throw new Error(
-    "Pin video processing incomplete. Inspect the existing run before continuing."
+    "Provider processing incomplete. Inspect the existing run before continuing."
   );
 }
 
@@ -505,6 +603,43 @@ function assertPinReceipt(
     (execution && execution.result.platformPostUrl !== target.platformPostUrl)
   ) {
     throw new Error("Missing or mismatched Pinterest receipt");
+  }
+}
+
+function assertBusinessReceipt(
+  entry: LiveCase,
+  target: {
+    receipt: unknown;
+    postId: string;
+    platformPostId: string | null;
+    platformPostUrl: string | null;
+  }
+) {
+  const { state, execution } = verificationReceipt(target.receipt);
+  const saved = confirmedPublication(
+    "GOOGLE_BUSINESS",
+    {
+      platform: "GOOGLE_BUSINESS",
+      values: entry.content.providerSettings?.settings,
+    },
+    state,
+    entry.content.content.length,
+    {
+      postId: target.postId,
+      connectionId: entry.connectionId,
+      profileId: entry.googleBusinessLocation,
+      googleBusinessAccount: entry.googleBusinessAccount,
+      username: null,
+    },
+    execution?.result
+  );
+  if (
+    !saved ||
+    saved.platformPostId !== target.platformPostId ||
+    saved.platformPostUrl !== target.platformPostUrl ||
+    !(state.platform === "GOOGLE_BUSINESS" || state.googleBusinessTarget)
+  ) {
+    throw new Error("Missing or mismatched Business Profile receipt");
   }
 }
 
@@ -570,6 +705,9 @@ function assertThreadsReceipt(
 }
 
 const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
+  if (entry.platform === "GOOGLE_BUSINESS") {
+    assertBusinessFormat(entry, forPublication);
+  }
   const types = mediaTypes(entry);
   const segments = entry.content.content.length;
   if (entry.platform === "BLUESKY") {
@@ -612,6 +750,11 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
 
   const valid = (() => {
     switch (entry.name) {
+      case "google_business-update":
+        return exact("IMAGE", 1);
+      case "google_business-event":
+      case "google_business-offer":
+        return types.length === 0;
       case "bluesky-thread":
         return segments >= 2 && types.length === 0;
       case "bluesky-images":
@@ -1091,6 +1234,161 @@ describe("live publishing case selection", () => {
     expect(() => assertCaseShape(entry)).toThrow("segment order");
   });
 
+  it("keeps Business Profile verification opt-in and limits it to the selected location and topic", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
+    const examples = cases.filter(
+      (item) => item.platform === "GOOGLE_BUSINESS"
+    );
+    expect(examples).toHaveLength(3);
+    for (const entry of examples) {
+      expect(selectedCaseNames()).not.toContain(entry.name);
+      expect(() => assertCaseShape(entry, true)).toThrow(
+        "Replace example Business Profile"
+      );
+      expect(() =>
+        assertCaseShape({ ...entry, connectionId: "changed" })
+      ).toThrow("matching Business Profile");
+      expect(() =>
+        assertCaseShape({ ...entry, googleBusinessLocation: undefined })
+      ).toThrow("matching Business Profile");
+      expect(() =>
+        assertCaseShape({ ...entry, googleBusinessAccount: undefined })
+      ).toThrow("matching Business Profile");
+      expect(() =>
+        assertCaseShape({
+          ...entry,
+          name:
+            entry.name === "google_business-event"
+              ? "google_business-offer"
+              : "google_business-event",
+        })
+      ).toThrow("topic");
+      const ready = structuredClone(entry);
+      ready.googleBusinessLocation = "locations/123";
+      ready.googleBusinessAccount = "accounts/456";
+      ready.connectionId = "selected";
+      ready.content.socialProviderId = ready.connectionId;
+      const provider = ready.content.providerSettings;
+      if (provider?.type !== "GOOGLE_BUSINESS") {
+        throw new Error("Missing business settings");
+      }
+      provider.socialProviderId = ready.connectionId;
+      expect(() => assertCaseShape(ready, true)).toThrow(
+        "Replace example Business Profile"
+      );
+      const normalized = LiveCase.parse(
+        JSON.parse(
+          JSON.stringify(ready)
+            .replaceAll("example.test", "studio.invalid")
+            .replaceAll("EXAMPLE", "TESTCODE")
+        )
+      );
+      assertCaseShape(normalized, true);
+      expect(verificationProfile(normalized)).toBe("locations/123");
+      expect(await contentFingerprint(normalized)).not.toBe(
+        await contentFingerprint({
+          ...normalized,
+          googleBusinessAccount: "accounts/789",
+        })
+      );
+    }
+  });
+
+  it("stops Business Profile token reads after a manager or location change", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === "google_business-event")!;
+    const profile = {
+      _id: entry.connectionId,
+      socialType: "GOOGLE_BUSINESS" as const,
+      accessToken: "test",
+      profileId: entry.googleBusinessLocation,
+      googleBusinessAccount: entry.googleBusinessAccount,
+    };
+    const store = businessVerificationStore(
+      entry,
+      Layer.succeed(
+        ConnectionStore,
+        ConnectionStore.of({
+          getSocialProviderWithDecryptedTokens: () =>
+            Effect.succeed({ ...profile }),
+          updateSocialProvider: () => Effect.void,
+        })
+      )
+    );
+    const read = () =>
+      Effect.runPromise(
+        ConnectionStore.pipe(
+          Effect.flatMap((service) =>
+            service.getSocialProviderWithDecryptedTokens(entry.connectionId)
+          ),
+          Effect.provide(store)
+        )
+      );
+    expect(await read()).toEqual(profile);
+    profile.googleBusinessAccount = "accounts/other";
+    expect(await read()).toBeNull();
+    profile.googleBusinessAccount = entry.googleBusinessAccount;
+    profile.profileId = "locations/other";
+    expect(await read()).toBeNull();
+  });
+
+  it("requires a bound Google local post resource and the stored link", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === "google_business-event")!;
+    const owner = {
+      postId: "post",
+      connectionId: entry.connectionId,
+      topicType: "EVENT",
+    };
+    const receipt = {
+      ...owner,
+      profileId: entry.googleBusinessLocation,
+      platform: "GOOGLE_BUSINESS",
+      remoteId: "accounts/example/locations/example/localPosts/123",
+      searchUrl: "https://search.google.com/local/123",
+    };
+    const target = {
+      postId: "post",
+      platformPostId: receipt.remoteId,
+      platformPostUrl: receipt.searchUrl,
+      receipt,
+    };
+    assertBusinessReceipt(entry, target);
+    for (const changed of [
+      { ...entry, googleBusinessAccount: "accounts/456" },
+      { ...entry, googleBusinessLocation: "locations/123" },
+      { ...entry, connectionId: "other" },
+    ]) {
+      expect(() => assertBusinessReceipt(changed, target)).toThrow(
+        "Business Profile receipt"
+      );
+    }
+    for (const invalid of [
+      { ...target, postId: "other" },
+      { ...target, platformPostUrl: "https://example.test" },
+      { ...target, receipt: { ...receipt, topicType: "OFFER" } },
+      {
+        ...target,
+        receipt: {
+          googleBusinessPost: receipt.remoteId,
+          googleBusinessTarget: owner,
+          googleBusinessPolls: 1,
+        },
+      },
+    ]) {
+      expect(() => assertBusinessReceipt(entry, invalid)).toThrow(
+        "Business Profile receipt"
+      );
+    }
+  });
+
   it("keeps Pinterest image and video verification opt-in", async () => {
     Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
     const { cases } = await loadManifest(
@@ -1221,17 +1519,17 @@ describe("live publishing case selection", () => {
         .fn()
         .mockResolvedValueOnce(Date.now() + 10_000)
         .mockResolvedValueOnce(null);
-      const pending = runPinVideo(step);
+      const pending = runProcessingSteps(step);
       await vi.advanceTimersByTimeAsync(9999);
       expect(step).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(1);
       await pending;
       expect(step).toHaveBeenCalledTimes(2);
       const late = vi.fn().mockResolvedValue(Date.now() + 360_000);
-      await expect(runPinVideo(late)).rejects.toThrow("incomplete");
+      await expect(runProcessingSteps(late)).rejects.toThrow("incomplete");
       expect(late).toHaveBeenCalledTimes(1);
       const failed = vi.fn().mockRejectedValue(new Error("uncertain"));
-      await expect(runPinVideo(failed)).rejects.toThrow("uncertain");
+      await expect(runProcessingSteps(failed)).rejects.toThrow("uncertain");
       expect(failed).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
@@ -1652,8 +1950,9 @@ liveDescribe("explicit production-account publishing matrix", () => {
           workspaceId: string;
           memberId: string;
           profileId: string;
+          googleBusinessAccount: string | null;
         }>`
-          SELECT c.id, c.platform, c.profile_id AS "profileId", c.workspace_id AS "workspaceId",
+          SELECT c.metadata->>'googleBusinessAccount' AS "googleBusinessAccount",c.id, c.platform, c.profile_id AS "profileId", c.workspace_id AS "workspaceId",
                  wm.id AS "memberId"
           FROM active_connections c
           JOIN workspaces w ON w.id = c.workspace_id
@@ -1673,6 +1972,9 @@ liveDescribe("explicit production-account publishing matrix", () => {
           if (
             !connection ||
             connection.platform !== entry.platform ||
+            (entry.platform === "GOOGLE_BUSINESS" &&
+              connection.googleBusinessAccount !==
+                entry.googleBusinessAccount) ||
             (expectedProfile && connection.profileId !== expectedProfile)
           ) {
             throw new Error(
@@ -1905,12 +2207,17 @@ liveDescribe("explicit production-account publishing matrix", () => {
                         ctx.persistProviderState
                       ),
                     },
-                    store
+                    platform === "GOOGLE_BUSINESS"
+                      ? businessVerificationStore(entry, store)
+                      : store
                   );
                 }
               );
             yield* Effect.tryPromise(() =>
-              entry.name === "pinterest-video" ? runPinVideo(step) : step()
+              entry.name === "pinterest-video" ||
+              entry.platform === "GOOGLE_BUSINESS"
+                ? runProcessingSteps(step)
+                : step()
             );
           }
           const result = yield* sql<{
@@ -1930,6 +2237,9 @@ liveDescribe("explicit production-account publishing matrix", () => {
             );
           }
           expect(target.platformPostId, item.name).toBeTruthy();
+          if (entry.platform === "GOOGLE_BUSINESS") {
+            assertBusinessReceipt(entry, target);
+          }
           if (entry.platform === "BLUESKY") {
             assertBlueskyReceipt(entry, target);
           }

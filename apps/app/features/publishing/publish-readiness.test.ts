@@ -71,6 +71,33 @@ describe("getPublishIssues", () => {
     ]);
   });
 
+  it("checks Business Profile event details and media without requiring an optional summary", () => {
+    const bakery = provider("bakery", SocialTypes.GOOGLE_BUSINESS);
+    const check = (
+      eventEnd: string | undefined,
+      media: FullPostType["content"][number]["media"] = []
+    ) =>
+      getPublishIssues([bakery], post([segment("", media)]), {
+        bakery: {
+          socialProviderId: "bakery",
+          type: "GOOGLE_BUSINESS",
+          settings: {
+            topicType: "EVENT",
+            eventTitle: "Bread",
+            eventStart: "2027-05-01T10:00",
+            eventEnd,
+          },
+        },
+      });
+    expect(check(undefined)).toMatchObject([
+      { message: expect.stringContaining("start and end") },
+    ]);
+    expect(check("2027-05-01T16:00")).toEqual([]);
+    expect(check("2027-05-01T16:00", [{ mediaType: "VIDEO" }])).toMatchObject([
+      { message: expect.stringContaining("photos only") },
+    ]);
+  });
+
   it("checks Pin titles, media and board against the selected version", () => {
     const pin = provider("pin", SocialTypes.PINTEREST);
     const image = { mediaType: "IMAGE", bucketKey: "vase.jpg" } as const;

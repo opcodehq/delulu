@@ -1,6 +1,7 @@
 "use client";
 
 import { invalidateWorkspaceResource } from "@delulu/client";
+import type { GoogleBusinessSettings } from "@delulu/core/publishing/google-business";
 import {
   linkedInAudienceLabels,
   linkedInPollLabels,
@@ -17,6 +18,10 @@ import { Icon } from "@delulu/design-system/providers/icon";
 import { CancelCircleIcon, Tick01Icon } from "@delulu/icons";
 import React from "react";
 import { toast } from "sonner";
+import {
+  businessButtons,
+  businessTopics,
+} from "@/features/publishing/google-business-options";
 import { tikTokAudienceLabels } from "@/features/publishing/tiktok-audiences";
 import type { PostView } from "@/shared/workspace-views";
 import { useApiClient } from "@/shell/providers/api-client";
@@ -26,6 +31,7 @@ import {
   useResourceAtom,
   useResourceRegistry,
 } from "@/shell/state/resources";
+import { usePermissions } from "@/shell/use-permissions";
 import { BlueskyPostLink } from "../bluesky-post-link";
 import { LinkCardPreview } from "../link-card";
 import { LinkedInMentions } from "../linkedin-mentions";
@@ -230,11 +236,91 @@ export function ReviewActions({
   );
 }
 
-function ReviewDestination({
+function BusinessReview({
+  connectionId,
   settings,
 }: {
+  connectionId: string;
+  settings: GoogleBusinessSettings;
+}) {
+  const { canViewAccounts } = usePermissions();
+  const { workspaceId } = useWorkspaceSelection();
+  const { resources } = useApiClient();
+  const connections = useResourceAtom({
+    ...resources.connections.all(workspaceId ?? ""),
+    enabled: Boolean(workspaceId && canViewAccounts),
+    suspense: false,
+    throwOnError: false,
+    staleTime: 60_000,
+  });
+  const location =
+    canViewAccounts && workspaceId
+      ? connections.data?.data.find(
+          (item) =>
+            item.id === connectionId && item.platform === "GOOGLE_BUSINESS"
+        )
+      : undefined;
+  const topic = businessTopics.find(
+    (item) => item.value === settings.topicType
+  );
+  const button = businessButtons.find(
+    (item) => item.value === settings.callToActionType
+  );
+  return (
+    <div className="space-y-1 text-sm [overflow-wrap:anywhere]">
+      <p className="font-medium">Google Business Profile · {topic?.label}</p>
+      {location && (
+        <p>
+          {location.displayName ?? "Location"} · {location.profileId}
+        </p>
+      )}
+      <p>Connection · {connectionId}</p>
+      {settings.languageCode && <p>Language · {settings.languageCode}</p>}
+      {settings.topicType !== "STANDARD" && (
+        <>
+          <p className="font-medium">{settings.eventTitle}</p>
+          <p>
+            Location time · {settings.eventStart?.replace("T", " ")} –{" "}
+            {settings.eventEnd?.replace("T", " ")}
+          </p>
+        </>
+      )}
+      {settings.topicType === "OFFER" ? (
+        <>
+          {settings.offerCouponCode && (
+            <p>Coupon · {settings.offerCouponCode}</p>
+          )}
+          {settings.offerRedeemUrl && <p>Redeem · {settings.offerRedeemUrl}</p>}
+          {settings.offerTerms && (
+            <p className="whitespace-pre-wrap">{settings.offerTerms}</p>
+          )}
+        </>
+      ) : (
+        button && (
+          <p>
+            {button.label}
+            {button.value !== "CALL" &&
+              settings.callToActionUrl &&
+              ` · ${settings.callToActionUrl}`}
+          </p>
+        )
+      )}
+    </div>
+  );
+}
+
+function ReviewDestination({
+  settings,
+  connectionId,
+}: {
+  connectionId: string;
   settings: PostView["targets"][number]["settings"];
 }) {
+  if (settings.platform === "GOOGLE_BUSINESS") {
+    return (
+      <BusinessReview connectionId={connectionId} settings={settings.values} />
+    );
+  }
   if (settings.platform === "PINTEREST") {
     const { boardId, boardSectionId, destinationLink } = settings.values;
     return (
@@ -349,7 +435,7 @@ function ReviewDialog({
         <div className="max-h-60 space-y-2 overflow-y-auto rounded-md border p-3">
           <p className="font-medium text-sm">Selected publication</p>
           {!selectionChanged &&
-            targets?.map(({ id, settings, groupId }) => (
+            targets?.map(({ id, settings, groupId, connectionId }) => (
               <React.Fragment key={id}>
                 {settings.platform === "LINKEDIN" && (
                   <p className="text-sm">
@@ -370,7 +456,10 @@ function ReviewDialog({
                       }
                     />
                   )}
-                <ReviewDestination settings={settings} />
+                <ReviewDestination
+                  connectionId={connectionId}
+                  settings={settings}
+                />
               </React.Fragment>
             ))}
           {selectionChanged ? (
