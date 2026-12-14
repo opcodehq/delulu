@@ -76,6 +76,10 @@ The [PV09 verification cases](launch-provider-acceptance.md) are opt-in. Offline
 
 ## 2. Analytics
 
+**X and TikTok report pagination · 2026-12-14.** The X reader follows [timeline continuation tokens](https://docs.x.com/x-api/users/get-posts) across short or empty pages. It collects at most 100 unique posts in five requests per period and sends one [analytics request](https://docs.x.com/x-api/posts/get-post-analytics) for a nonempty sample. Overlapping IDs must agree on author, timestamp and text. Repeated tokens, conflicting posts and an unfinished sample at the page limit fail the report. A permission error during pagination prevents stale fallback. The field selection uses `post.fields` from the [X OpenAPI document](https://api.x.com/2/openapi.json).
+
+TikTok counts each video once using the last observation on overlapping pages, including corrections to zero. A conflicting publication time fails the report. Local HTTP and PostgreSQL fixtures under `.context/x-pages-*` cover both readers. Neither feature flag was enabled for live accounts.
+
 On 2026-12-14 the dashboard, CSV, CLI and both SDK report helpers rejected mismatched workspaces, accounts and reporting windows in local tests. Instagram and Pinterest expose the 90-day account history cutoff. Deleting a ranked LinkedIn post during a provider read now prevents cache writes and completion events. Local verification passed 1,203 unit tests, 568 database integration tests, 36 browser checks and installed JS and Python client checks. See `.context/pin-validation-analytics-final-*.log`. Provider comparisons still require authorized accounts.
 
 Start with Instagram and the same published receipt used in 1A. Recover or implement YouTube, Threads, Pinterest, Facebook, LinkedIn, X, TikTok and Google Business next. Assess every remaining destination for available account, post and channel metrics. Keep operational delivery counts separate from provider metrics.
