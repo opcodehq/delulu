@@ -1,6 +1,191 @@
 {
   "cases": [
     {
+      "name": "threads-text",
+      "platform": "THREADS",
+      "connectionId": "connection_threads",
+      "threadsProfileId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_threads",
+        "content": [
+          {
+            "order": 0,
+            "name": "Segment 1",
+            "text": "Threads text verification 1",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "THREADS",
+          "socialProviderId": "connection_threads",
+          "settings": {
+            "replyControl": "following",
+            "topicTag": "Launch",
+            "previewLink": "https://example.test/release"
+          }
+        }
+      }
+    },
+    {
+      "name": "threads-image",
+      "platform": "THREADS",
+      "connectionId": "connection_threads",
+      "threadsProfileId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_threads",
+        "content": [
+          {
+            "order": 0,
+            "name": "Segment 1",
+            "text": "Threads image verification 1",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/photo.jpg",
+                "altText": "Verification image"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "THREADS",
+          "socialProviderId": "connection_threads",
+          "settings": {
+            "replyControl": "following",
+            "topicTag": "Launch"
+          }
+        }
+      }
+    },
+    {
+      "name": "threads-video",
+      "platform": "THREADS",
+      "connectionId": "connection_threads",
+      "threadsProfileId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_threads",
+        "content": [
+          {
+            "order": 0,
+            "name": "Segment 1",
+            "text": "Threads video verification 1",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "VIDEO",
+                "url": "https://media.example.test/clip.mp4",
+                "altText": "Verification video"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "THREADS",
+          "socialProviderId": "connection_threads",
+          "settings": {
+            "replyControl": "following",
+            "topicTag": "Launch"
+          }
+        }
+      }
+    },
+    {
+      "name": "threads-mixed-carousel",
+      "platform": "THREADS",
+      "connectionId": "connection_threads",
+      "threadsProfileId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_threads",
+        "content": [
+          {
+            "order": 0,
+            "name": "Segment 1",
+            "text": "Threads mixed-carousel verification 1",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/photo.jpg",
+                "altText": "Verification image"
+              },
+              {
+                "mediaType": "VIDEO",
+                "url": "https://media.example.test/clip.mp4",
+                "altText": "Verification video"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "THREADS",
+          "socialProviderId": "connection_threads",
+          "settings": {
+            "replyControl": "following",
+            "topicTag": "Launch"
+          }
+        }
+      }
+    },
+    {
+      "name": "threads-sequence",
+      "platform": "THREADS",
+      "connectionId": "connection_threads",
+      "threadsProfileId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_threads",
+        "content": [
+          {
+            "order": 0,
+            "name": "Segment 1",
+            "text": "Threads sequence verification 1",
+            "tags": [],
+            "media": []
+          },
+          {
+            "order": 1,
+            "name": "Segment 2",
+            "text": "Threads sequence verification 2",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/photo.jpg",
+                "altText": "Verification image"
+              }
+            ]
+          },
+          {
+            "order": 2,
+            "name": "Segment 3",
+            "text": "Threads sequence verification 3",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "VIDEO",
+                "url": "https://media.example.test/clip.mp4",
+                "altText": "Verification video"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "THREADS",
+          "socialProviderId": "connection_threads",
+          "settings": {
+            "replyControl": "following",
+            "topicTag": "Launch"
+          }
+        }
+      }
+    },
+    {
       "name": "facebook-text",
       "platform": "FACEBOOK",
       "connectionId": "connection_facebook",

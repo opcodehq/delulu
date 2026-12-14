@@ -54,6 +54,8 @@ Use the [format and operation matrix](launch-provider-acceptance.md) as requirem
 
 For every row, prove connect, reconnect, select, validate, upload, save, reload, approve, schedule, cancel, execute and reconcile. Test partial success and revoked access. Track remote edit, delete, unpublish and native scheduling separately. Never create a replacement silently. Record an explicit restriction for every unavailable operation.
 
+**Threads verification · 2026-12-14.** Five optional publishing cases now cover PV07. The default selection remains unchanged. Local checks in `.context/threads-manifest-*` include 19 offline manifest tests and 150 publish-target integration tests on disposable PostgreSQL. The production test stayed disabled. Follow [PV07](launch-provider-acceptance.md) for separately authorized verification.
+
 ## 2. Analytics
 
 Start with Instagram and the same published receipt used in 1A. Recover or implement YouTube, Threads, Pinterest, Facebook, LinkedIn, X, TikTok and Google Business next. Assess every remaining destination for available account, post and channel metrics. Keep operational delivery counts separate from provider metrics.

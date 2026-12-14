@@ -4,7 +4,7 @@ import {
   getConnection,
   verifyPrivateYouTubeVideo,
 } from "@delulu/connections";
-import { runPublish } from "@delulu/connections/worker";
+import { confirmedPublication, runPublish } from "@delulu/connections/worker";
 import {
   contentFingerprint,
   JobId,
@@ -28,6 +28,10 @@ import {
   SocialPublishInputSchema,
   type SocialPublishInputType,
 } from "@delulu/core/publishing/post";
+import {
+  threadsPreviewIssue,
+  threadsSequenceIssue,
+} from "@delulu/core/publishing/threads";
 import { youtubeContentIssue } from "@delulu/core/publishing/youtube";
 import { makePostgresConnectionStore } from "@delulu/db";
 import { makePostgresTypes } from "@delulu/db/postgres-types";
@@ -64,6 +68,11 @@ const DEFAULT_CASES = [
 ] as const;
 const AVAILABLE_CASES = [
   ...DEFAULT_CASES,
+  "threads-text",
+  "threads-image",
+  "threads-video",
+  "threads-mixed-carousel",
+  "threads-sequence",
   "facebook-text",
   "facebook-link",
   "facebook-photo",
@@ -93,16 +102,19 @@ const PublishablePlatform = z.enum([
   "TWITTER",
   "LINKEDIN",
   "TIKTOK",
+  "THREADS",
   "YOUTUBE",
 ]);
+const profileId = z
+  .string()
+  .regex(/^[1-9][0-9]*$/)
+  .optional();
 const LiveCase = z.object({
   name: z.enum(AVAILABLE_CASES),
   platform: PublishablePlatform,
   connectionId: z.string().min(1),
-  pageId: z
-    .string()
-    .regex(/^[1-9][0-9]*$/)
-    .optional(),
+  pageId: profileId,
+  threadsProfileId: profileId,
   content: SocialPublishInputSchema,
 });
 const LiveManifest = z.object({ cases: z.array(LiveCase) });
@@ -178,15 +190,32 @@ const assertLinkedInFormat = (entry: LiveCase, forPublication: boolean) => {
   }
 };
 
-// Page selection can change after manifest validation and before the worker
+function isExampleUrl(value: string | undefined) {
+  if (!(value && URL.canParse(value))) {
+    return false;
+  }
+  const host = new URL(value).hostname;
+  return host === "example.test" || host.endsWith(".example.test");
+}
+
+function verificationProfile(entry: LiveCase) {
+  if (entry.platform === "FACEBOOK") {
+    return entry.pageId;
+  }
+  if (entry.platform === "THREADS") {
+    return entry.threadsProfileId;
+  }
+}
+
+// Profile selection can change after manifest validation and before the worker
 // loads the account. Keep the worker's lease and authorization guard as well.
-function pageProgress(
-  pageId: string,
+function profileProgress(
+  selectedProfileId: string,
   persist: NonNullable<Parameters<typeof runPublish>[1]["persistProviderState"]>
 ): typeof persist {
   return async (state, guard) => {
-    if (guard && guard.beforePublishTo !== pageId) {
-      throw new Error("Facebook Page changed during verification");
+    if (guard && guard.beforePublishTo !== selectedProfileId) {
+      throw new Error("Selected profile changed during verification");
     }
     await persist(state, guard);
   };
@@ -228,17 +257,88 @@ function assertPageFormat(entry: LiveCase, forPublication: boolean) {
     forPublication &&
     (entry.pageId === "1" ||
       entry.connectionId === "connection_facebook" ||
-      sources.some(
-        (value) =>
-          value &&
-          URL.canParse(value) &&
-          (new URL(value).hostname === "example.test" ||
-            new URL(value).hostname.endsWith(".example.test"))
-      ))
+      sources.some(isExampleUrl))
   ) {
     throw new Error(
       "Replace the example Page, connection, link and media before publishing"
     );
+  }
+}
+
+function assertThreadsFormat(entry: LiveCase, forPublication: boolean) {
+  const provider = entry.content.providerSettings;
+  const segments = entry.content.content;
+  if (
+    !entry.threadsProfileId ||
+    provider?.type !== "THREADS" ||
+    provider.socialProviderId !== entry.connectionId ||
+    entry.content.socialProviderId !== entry.connectionId
+  ) {
+    throw new Error("Select the Threads profile and matching connection");
+  }
+  const preview = provider.settings.previewLink;
+  const issue =
+    threadsPreviewIssue(preview, Boolean(segments[0]?.media.length)) ??
+    threadsSequenceIssue(segments, (item) => item.mediaType);
+  if (issue) {
+    throw new Error(issue);
+  }
+  if (segments.some((segment, index) => segment.order !== index)) {
+    throw new Error("Threads segments must be in zero-based order");
+  }
+  if (
+    forPublication &&
+    (entry.threadsProfileId === "1" ||
+      entry.connectionId === "connection_threads" ||
+      isExampleUrl(preview) ||
+      segments.some((segment) =>
+        segment.media.some((item) => isExampleUrl(item.url))
+      ))
+  ) {
+    throw new Error(
+      "Replace the example Threads profile, connection, preview and media before publishing"
+    );
+  }
+}
+
+function assertThreadsReceipt(
+  entry: LiveCase,
+  target: { receipt: unknown; postId: string; platformPostId: string | null }
+) {
+  const state = z.record(z.string(), z.unknown()).parse(target.receipt);
+  const execution = z
+    .object({
+      status: z.literal("PUBLISHED"),
+      result: z.object({
+        postId: z.string(),
+        platformId: z.string(),
+        platformPostId: z.string(),
+        platformPostUrl: z.string(),
+        postedAt: z.coerce.date(),
+      }),
+    })
+    .optional()
+    .parse(state.executionOutcome);
+  const segmentCount = entry.content.content.length;
+  const owner = {
+    postId: target.postId,
+    connectionId: entry.connectionId,
+    profileId: entry.threadsProfileId,
+    username: null,
+  };
+  const saved = confirmedPublication(
+    "THREADS",
+    { platform: "THREADS", values: entry.content.providerSettings?.settings },
+    state,
+    segmentCount,
+    owner,
+    execution?.result
+  );
+  if (
+    !(state.threadTarget && saved) ||
+    saved.platformPostId !== target.platformPostId
+  ) {
+    throw new Error("Missing or mismatched Threads segment receipts");
   }
 }
 
@@ -251,6 +351,9 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
   }
   if (entry.platform === "FACEBOOK") {
     assertPageFormat(entry, forPublication);
+  }
+  if (entry.platform === "THREADS") {
+    assertThreadsFormat(entry, forPublication);
   }
   if (entry.platform === "INSTAGRAM") {
     const provider = entry.content.providerSettings;
@@ -276,6 +379,18 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
 
   const valid = (() => {
     switch (entry.name) {
+      case "threads-text":
+        return segments === 1 && types.length === 0;
+      case "threads-image":
+        return segments === 1 && exact("IMAGE", 1);
+      case "threads-video":
+        return segments === 1 && exact("VIDEO", 1);
+      case "threads-mixed-carousel":
+        return (
+          segments === 1 && types.includes("IMAGE") && types.includes("VIDEO")
+        );
+      case "threads-sequence":
+        return segments >= 2;
       case "facebook-text":
       case "facebook-link":
         return (
@@ -516,6 +631,7 @@ const loadManifest = async (path: string | URL) =>
   LiveManifest.parse(JSON.parse(await readFile(path, "utf8")));
 
 const requiresPublicUrl = (entry: LiveCase) =>
+  entry.platform !== "THREADS" &&
   (entry.platform !== "FACEBOOK" || facebookKind(entry) === "reel") &&
   !(
     entry.platform === "TIKTOK" &&
@@ -606,13 +722,112 @@ describe("live publishing case selection", () => {
     expect(read(206, { "content-range": "bytes 0-0/*" }).sizeBytes).toBe(0);
   });
 
+  it("keeps all five Threads formats opt-in and bound to one profile", async () => {
+    Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
+    expect(
+      selectedCaseNames().some((name) => name.startsWith("threads-"))
+    ).toBe(false);
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const examples = cases.filter((entry) => entry.platform === "THREADS");
+    expect(examples).toHaveLength(5);
+    for (const entry of examples) {
+      expect(() => assertCaseShape(entry, true)).toThrow("Replace");
+      expect(() =>
+        assertCaseShape({ ...entry, threadsProfileId: undefined })
+      ).toThrow("Threads");
+      expect(() =>
+        assertCaseShape({ ...entry, connectionId: "other" })
+      ).toThrow("Threads");
+      const ready = structuredClone(entry);
+      ready.threadsProfileId = "456";
+      ready.connectionId = "account";
+      ready.content.socialProviderId = "account";
+      const provider = ready.content.providerSettings;
+      if (provider?.type !== "THREADS") {
+        throw new Error("Missing Threads settings");
+      }
+      provider.socialProviderId = "account";
+      expect(verificationProfile(ready)).toBe("456");
+      expect(() => assertCaseShape(ready, true)).toThrow("Replace");
+      if (provider.settings.previewLink) {
+        provider.settings.previewLink = "https://launch.invalid/news";
+      }
+      for (const segment of ready.content.content) {
+        for (const item of segment.media) {
+          item.url = item.url?.replace("example.test", "launch.invalid");
+        }
+      }
+      assertCaseShape(ready, true);
+      expect(await contentFingerprint(ready)).not.toEqual(
+        await contentFingerprint({ ...ready, threadsProfileId: "789" })
+      );
+    }
+  });
+
+  it("checks the full ordered Threads sequence and its saved root even without a permalink", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === "threads-sequence")!;
+    const owner = {
+      platform: "THREADS",
+      postId: "post",
+      connectionId: entry.connectionId,
+      profileId: entry.threadsProfileId,
+      segmentCount: 3,
+    };
+    const progress = {
+      threadTarget: owner,
+      publishedSegmentIds: ["123", "234", "345"],
+    };
+    const result = {
+      postId: "post",
+      platformId: entry.connectionId,
+      platformPostId: "123",
+      platformPostUrl: "",
+      postedAt: "2026-12-12T00:00:00Z",
+    };
+    const check = (receipt: unknown) =>
+      assertThreadsReceipt(entry, {
+        receipt,
+        postId: "post",
+        platformPostId: "123",
+      });
+    expect(requiresPublicUrl(entry)).toBe(false);
+    check(progress);
+    check({ ...progress, executionOutcome: { status: "PUBLISHED", result } });
+    for (const invalid of [
+      { ...progress, threadTarget: undefined },
+      { ...progress, threadTarget: { ...owner, profileId: "456" } },
+      { ...progress, publishedSegmentIds: ["123", "234"] },
+      { ...progress, publishedSegmentIds: ["234", "123", "345"] },
+      { ...progress, publishedSegmentIds: ["123", "234", "234"] },
+      {
+        ...progress,
+        executionOutcome: {
+          status: "PUBLISHED",
+          result: { ...result, platformPostId: "567" },
+        },
+      },
+    ]) {
+      expect(() => check(invalid)).toThrow("Threads segment receipts");
+    }
+    entry.content.content[2]!.order = 0;
+    expect(() => assertCaseShape(entry)).toThrow("zero-based order");
+    entry.content.content[2]!.order = 2;
+    entry.content.content[2]!.text = "a".repeat(501);
+    expect(() => assertCaseShape(entry)).toThrow("Post 3");
+  });
+
   it("pins public writes to the selected Page while retaining accepted receipts", async () => {
     const saved: string[] = [];
-    const persist = pageProgress("123", async (_, guard) => {
+    const persist = profileProgress("123", async (_, guard) => {
       saved.push(guard?.beforePublishTo ?? "receipt");
     });
     await expect(persist({}, { beforePublishTo: "456" })).rejects.toThrow(
-      "Page changed"
+      "profile changed"
     );
     await persist({}, { beforePublishTo: "123" });
     await persist({ remoteId: "789" });
@@ -938,11 +1153,11 @@ liveDescribe("explicit production-account publishing matrix", () => {
         const uploads: LiveCase[] = [];
         for (const entry of cases) {
           const connection = allowed.get(entry.connectionId);
+          const expectedProfile = verificationProfile(entry);
           if (
             !connection ||
             connection.platform !== entry.platform ||
-            (entry.platform === "FACEBOOK" &&
-              connection.profileId !== entry.pageId)
+            (expectedProfile && connection.profileId !== expectedProfile)
           ) {
             throw new Error(
               `${entry.name} must reference an explicit matching connection in the user's personal workspace`
@@ -990,10 +1205,9 @@ liveDescribe("explicit production-account publishing matrix", () => {
                 throw new Error("Authorized connection disappeared");
               }
               const externalId = `live:${runId}:${entry.name}`;
-              const fingerprint =
-                entry.platform === "FACEBOOK"
-                  ? yield* Effect.promise(() => contentFingerprint(entry))
-                  : null;
+              const fingerprint = verificationProfile(entry)
+                ? yield* Effect.promise(() => contentFingerprint(entry))
+                : null;
               const existing = yield* sql<{
                 fingerprint: string | null;
                 superseded: boolean;
@@ -1016,13 +1230,13 @@ liveDescribe("explicit production-account publishing matrix", () => {
                   AND t.connection_id = ${entry.connectionId}`;
               if (existing[0]) {
                 if (
-                  entry.platform === "FACEBOOK" &&
+                  verificationProfile(entry) &&
                   (existing.length !== 1 ||
                     existing[0].superseded ||
                     existing[0].fingerprint !== fingerprint)
                 ) {
                   throw new Error(
-                    "Facebook run no longer matches the selected Page and content"
+                    "Run no longer matches the selected profile and content"
                   );
                 }
                 if (
@@ -1045,7 +1259,7 @@ liveDescribe("explicit production-account publishing matrix", () => {
                   }
                   if (
                     entry.platform === "YOUTUBE" ||
-                    entry.platform === "FACEBOOK"
+                    verificationProfile(entry)
                   ) {
                     seeded.push({
                       name: entry.name,
@@ -1159,18 +1373,19 @@ liveDescribe("explicit production-account publishing matrix", () => {
                   ) {
                     throw new Error("Verification target changed");
                   }
-                  if (platform !== "FACEBOOK") {
+                  const selectedProfile = verificationProfile(entry);
+                  if (!selectedProfile) {
                     return runPublish(platform, ctx, store);
                   }
-                  if (!(entry.pageId && ctx.persistProviderState)) {
-                    throw new Error("Missing Page or verification checkpoint");
+                  if (!ctx.persistProviderState) {
+                    throw new Error("Missing verification checkpoint");
                   }
                   return runPublish(
                     platform,
                     {
                       ...ctx,
-                      persistProviderState: pageProgress(
-                        entry.pageId,
+                      persistProviderState: profileProgress(
+                        selectedProfile,
                         ctx.persistProviderState
                       ),
                     },
@@ -1197,6 +1412,9 @@ liveDescribe("explicit production-account publishing matrix", () => {
             );
           }
           expect(target.platformPostId, item.name).toBeTruthy();
+          if (entry.platform === "THREADS") {
+            assertThreadsReceipt(entry, target);
+          }
           if (entry.platform === "FACEBOOK") {
             expect(target.receipt).toMatchObject({
               platform: "FACEBOOK",
