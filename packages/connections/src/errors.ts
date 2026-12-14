@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { MediaSourceChanged } from "./remote-media";
 
 const fields = <Code extends string>(code: Code, retryable: boolean) => ({
   code: Schema.Literal(code),
@@ -180,6 +181,9 @@ export const fromUnknownHttp = (
   provider: string,
   error: unknown
 ): ConnectionError => {
+  if (error instanceof MediaSourceChanged) {
+    return invalidMedia(provider, error.message);
+  }
   if (isConnectionError(error)) {
     return error;
   }

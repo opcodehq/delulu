@@ -96,6 +96,10 @@ Keep the approved manifest unchanged for the same run ID. Inspect the saved targ
 
 The inspected [social enum](../../packages/core/src/publishing/post.ts) and [publisher registry](../../packages/connections/src/publish-registry.ts) cover nine selected social families plus Farcaster. Preserve existing behavior outside the launch commitment. Eight selected families require new publishing paths, and the existing nine require completion/acceptance rather than assumed readiness.
 
+## Upload source consistency
+
+Use immutable source files throughout verification. YouTube, LinkedIn and X check the total size on each partial response. When inspection yields a strong ETag, each read requires that version. New YouTube sessions retain it across restarts and can still confirm an already completed video after the source expires. Without a strong validator, a same-size replacement can go undetected. Retain the original source until the provider receipt is confirmed.
+
 ## Instagram restart checks
 
 For each Instagram case, replace `instagramProfileId` with the numeric profile ID and set `connectionId`, `content.socialProviderId` and any provider settings connection to the same authorized connection. The verification runner follows scheduled container checks for up to six minutes per case. If processing remains incomplete, inspect the existing job and receipt before proceeding. A passing result requires a matching post, connection, profile and media ID.

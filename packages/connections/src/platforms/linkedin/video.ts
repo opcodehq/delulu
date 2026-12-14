@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { apiError, invalidMedia, mediaProcessingError } from "../../errors";
-import { inspectMedia, readMediaRange } from "../../remote-media";
+import {
+  inspectMedia,
+  type MediaSource,
+  readMediaRange,
+} from "../../remote-media";
 import { videoUrn } from "./checkpoint";
 import { PROVIDER, VIDEO_CHUNK_BYTES } from "./constants";
 import { uploadUrl } from "./upload";
@@ -51,7 +55,7 @@ async function put(
 
 export async function uploadVideoParts(
   raw: unknown,
-  source: { url: string; size: number },
+  source: MediaSource,
   coverUrl?: string
 ) {
   const parsed = registration.safeParse(raw);
@@ -102,7 +106,7 @@ export async function uploadVideoParts(
   const uploadedPartIds: string[] = [];
   for (const part of uploadInstructions) {
     const bytes = await readMediaRange(
-      source.url,
+      source,
       part.firstByte,
       Math.min(part.lastByte, source.size - 1)
     );
@@ -114,7 +118,7 @@ export async function uploadVideoParts(
   }
   if (cover && thumbnailUploadUrl) {
     const bytes = await readMediaRange(
-      cover.url,
+      cover,
       0,
       cover.size - 1,
       MAX_COVER_BYTES

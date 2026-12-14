@@ -408,6 +408,17 @@ it.each([
     youtubeUploadSize,
   })),
   { youtubeUploadUrl: session, youtubeUploadSize: 5 },
+  {
+    youtubeUploadUrl: session,
+    youtubeUploadSize: 5,
+    youtubeBinding: binding,
+    youtubeUploadEtag: 'W/"weak"',
+  },
+  {
+    youtubeUploadUrl: session,
+    youtubeBinding: binding,
+    youtubeUploadEtag: '"original"',
+  },
   { youtubeVideoId: "saved", youtubeUploadSize: 5, youtubeBinding: binding },
   { youtubeThumbnailComplete: true },
   { youtubeThumbnailError: "lost cover" },
@@ -572,7 +583,7 @@ it.each([
     .mockResolvedValueOnce(
       new Response("v", {
         status: 206,
-        headers: { "content-range": "bytes 0-0/5" },
+        headers: { "content-range": "bytes 0-0/5", etag: '"original"' },
       })
     )
     .mockResolvedValueOnce(
@@ -597,6 +608,7 @@ it.each([
   expect(ctx.persistProviderState).toHaveBeenNthCalledWith(1, {
     youtubeUploadUrl: session,
     youtubeUploadSize: 5,
+    youtubeUploadEtag: '"original"',
     youtubeBinding: binding,
   });
   expect(ctx.persistProviderState).toHaveBeenNthCalledWith(2, {
@@ -623,7 +635,7 @@ describe("YouTube session recovery with a durable upload size", () => {
     return fetcher;
   };
   it("recovers the receipt when the source URL has expired", async () => {
-    const ctx = context(saved);
+    const ctx = context({ ...saved, youtubeUploadEtag: '"original"' });
     const fetcher = mockSession(videoResponse("recovered"));
     expect((await run(ctx)).platformPostId).toBe("recovered");
     expect(fetcher).toHaveBeenCalledTimes(3);
@@ -669,6 +681,49 @@ describe("YouTube session recovery with a durable upload size", () => {
       },
     ]);
     expect(fetcher).toHaveBeenCalledTimes(6);
+  });
+  it.each([
+    ["bytes 2-4/9", '"original"'],
+    ["bytes 2-4/5", '"replacement"'],
+    ["bytes 2-4/5", undefined],
+  ])("stops before uploading a changed chunk (%s, %s)", async (range, etag) => {
+    const fetcher = mockSession(
+      new Response(null, { status: 308, headers: { range: "bytes=0-1" } })
+    );
+    fetcher
+      .mockResolvedValueOnce(
+        new Response("v", {
+          status: 206,
+          headers: { "content-range": "bytes 0-0/5", etag: '"original"' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response("deo", {
+          status: 206,
+          headers: { "content-range": range!, ...(etag ? { etag } : {}) },
+        })
+      )
+      .mockResolvedValueOnce(videoResponse("wrong"));
+    await expect(run(context(saved))).rejects.toMatchObject({
+      code: "INVALID_MEDIA",
+      retryable: false,
+    });
+    expect(fetcher).toHaveBeenCalledTimes(5);
+  });
+  it("rejects a same-size replacement after an interrupted upload", async () => {
+    const fetcher = mockSession(
+      new Response(null, { status: 308, headers: { range: "bytes=0-1" } })
+    );
+    fetcher.mockResolvedValueOnce(
+      new Response("v", {
+        status: 206,
+        headers: { "content-range": "bytes 0-0/5", etag: '"replacement"' },
+      })
+    );
+    await expect(
+      run(context({ ...saved, youtubeUploadEtag: '"original"' }))
+    ).rejects.toMatchObject({ code: "INVALID_MEDIA" });
+    expect(fetcher).toHaveBeenCalledTimes(4);
   });
   it("does not append bytes from a changed video", async () => {
     const fetcher = mockSession(

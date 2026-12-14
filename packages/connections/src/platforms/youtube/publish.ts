@@ -190,6 +190,9 @@ async function uploadVideo(
     if (!validUploadSession(session)) {
       throw ambiguousPublish(PROVIDER);
     }
+    if (source.etag) {
+      state.youtubeUploadEtag = source.etag;
+    }
     state.youtubeUploadSize = size;
     state.youtubeUploadUrl = session;
     state.youtubeBinding = identity;
@@ -213,6 +216,9 @@ async function uploadVideo(
     offset = await nextOffset(response, size);
     while (offset < size) {
       source ??= await inspectMedia(videoUrl);
+      if (state.youtubeUploadEtag && state.youtubeUploadEtag !== source.etag) {
+        throw invalidMedia(PROVIDER, "Video changed during YouTube upload");
+      }
       if (source.size !== size) {
         throw invalidMedia(
           PROVIDER,
@@ -229,7 +235,7 @@ async function uploadVideo(
         });
       }
       const end = Math.min(offset + 8 * 1024 * 1024, size) - 1;
-      const bytes = await readMediaRange(videoUrl, offset, end);
+      const bytes = await readMediaRange(source, offset, end);
       await checkPublishAccess(ctx, PROVIDER, identity.channelId);
       response = await timedFetch(session, {
         method: "PUT",
@@ -270,6 +276,7 @@ async function uploadVideo(
     const {
       youtubeUploadUrl: _expired,
       youtubeUploadSize: _size,
+      youtubeUploadEtag: _etag,
       youtubeBinding: _binding,
       ...remainingState
     } = state;
@@ -304,7 +311,7 @@ async function uploadThumbnail(
 ) {
   const thumbnail = await inspectMedia(thumbnailUrl);
   const bytes = await readMediaRange(
-    thumbnailUrl,
+    thumbnail,
     0,
     thumbnail.size - 1,
     2 * 1024 * 1024
