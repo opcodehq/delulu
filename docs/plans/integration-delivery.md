@@ -308,6 +308,12 @@ Each delivery stages fresh media. The worker saves the Page ID, media kind and u
 
 Run `pnpm --filter @delulu/connections test platforms/facebook/facebook.test.ts`, the post revisions and worker integration suites, and `pnpm --filter app test:browser composer.browser.ts facebook.browser.ts`. The tests simulate Meta, including lost responses and delayed visibility. Live OAuth, permissions, formats and delivery require separate authorized verification.
 
+### Facebook Page media and CLI replay · 2026-12-14
+
+The [CLI](../../apps/docs/content/docs/guides/publishing.mdx#describe-facebook-page-photos) accepts a shared description or one per attachment on create and edit. The local journal stores a hash of the ordered descriptions alongside the original operation fingerprint. A changed description or a supplied description on an older unverified operation requires the caller to inspect the previous result before intentionally using `--new`. The [publisher](../../packages/connections/src/platforms/facebook/publish.ts) preserves album order and sends each description on its [Page photo](https://developers.facebook.com/docs/graph-api/reference/page/photos/) upload. Invalid or duplicate IDs stop delivery before feed creation.
+
+Photo batches recheck Page access. Reels and video Stories check access before starting a session and again before sending bytes. The source must return a complete response with an explicit positive length and no compression. [Worker tests](../../packages/worker/publish-target.integration.test.ts) simulate disconnection during the source read and during upload, and interruption after a successful photo post. Local evidence is in `.context/fb-photo-*.log` and `.context/fb-video-red.log`. Verify actual rendering and permission grants separately with the [opt-in Page cases](launch-provider-acceptance.md#social-status-notes-audited-2026-12-10).
+
 ### Facebook reporting and delivery links
 
 [Meta's Page metric definitions](https://developers.facebook.com/docs/graph-api/reference/insights/) include Stories and ads in content views. The report shows Page totals and ranks recent published posts separately. It cannot assign Page views to individual Stories. Page history uses consecutive windows of up to 30 Pacific days. A failed window fails the refresh so a partial period cannot replace the last complete snapshot.

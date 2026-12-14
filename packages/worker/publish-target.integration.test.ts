@@ -2798,14 +2798,16 @@ describe("Google Business Profile through the publish pipeline", () => {
 });
 
 it.each([
-  ["photo", false],
-  ["feed", false],
-  ["story", false],
-  ["reel", false],
-  ["feed", true],
-  ["story", true],
-  ["reel", true],
-] as const)("checks Facebook %s authorization and receipt recovery (disconnect=%s)", async (kind, disconnected) => {
+  ["photo", "never"],
+  ["feed", "never"],
+  ["story", "never"],
+  ["reel", "never"],
+  ["feed", "upload"],
+  ["story", "upload"],
+  ["reel", "upload"],
+  ["reel", "source"],
+] as const)("checks Facebook %s authorization and receipt recovery (disconnect=%s)", async (kind, disconnectAt) => {
+  const disconnected = disconnectAt !== "never";
   const isStory = kind === "story";
   const reel = kind === "reel";
   const seeded = await seed(
@@ -2858,11 +2860,14 @@ it.each([
       "fetch",
       vi
         .fn()
-        .mockResolvedValueOnce(
-          new Response("video", { headers: { "content-length": "5" } })
-        )
         .mockImplementationOnce(async () => {
-          if (disconnected) {
+          if (disconnectAt === "source") {
+            await disconnectDuringUpload(seeded.connectionId);
+          }
+          return new Response("video", { headers: { "content-length": "5" } });
+        })
+        .mockImplementationOnce(async () => {
+          if (disconnectAt === "upload") {
             await disconnectDuringUpload(seeded.connectionId);
           }
           return Response.json({ success: true });
@@ -2895,6 +2900,9 @@ it.each([
       expect(post.mock.calls[0]?.[0]).toContain(
         reel ? "/video_reels" : "/photos"
       );
+      if (reel) {
+        expect(fetch).toHaveBeenCalledTimes(disconnectAt === "source" ? 1 : 2);
+      }
       expect(get).not.toHaveBeenCalled();
       const [target] = await Effect.runPromise(
         Effect.gen(function* () {

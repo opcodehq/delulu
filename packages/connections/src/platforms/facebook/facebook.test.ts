@@ -26,8 +26,8 @@ const store = Layer.succeed(
 it("bounds reel transfer and releases its source when upload fails", async () => {
   vi.spyOn(axios, "post").mockResolvedValue({
     data: {
-      video_id: "video",
-      upload_url: "https://rupload.facebook.com/video-upload/v23.0/video",
+      video_id: "123",
+      upload_url: "https://rupload.facebook.com/video-upload/v23.0/123",
     },
   });
   const timeout = vi.spyOn(AbortSignal, "timeout");
@@ -427,12 +427,14 @@ const story = (
   media: MediaType,
   state: Record<string, unknown> = {},
   persist = vi.fn(async (_state: Record<string, unknown>) => undefined),
-  text = ""
+  text = "",
+  isPublishActive?: (profileId: string) => Promise<boolean>
 ) =>
   facebookPublisher
     .publish({
       socialProviderId: "facebook",
       providerState: state,
+      isPublishActive,
       persistProviderState: persist,
       content: {
         postId: "post",
@@ -455,6 +457,67 @@ const clip = {
   url: "https://cdn.test/movie.mp4",
   durationSeconds: 60,
 } as const;
+it.each([
+  "reel",
+  "story",
+])("stops %s video transfer after revocation or an incomplete source", async (kind) => {
+  for (const reason of [
+    "disconnected",
+    "partial",
+    "range",
+    "encoded",
+    "zero",
+    "oversized",
+  ]) {
+    const post = vi
+      .spyOn(axios, "post")
+      .mockReset()
+      .mockResolvedValueOnce({
+        data: {
+          video_id: "123",
+          upload_url: "https://rupload.facebook.com/video-upload/v23.0/123",
+        },
+      })
+      .mockRejectedValue(new Error("unexpected write"));
+    const cancel = vi.fn();
+    const source = new ReadableStream({ cancel });
+    const transfer = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(source, {
+          status: reason === "partial" ? 206 : 200,
+          headers: {
+            "content-length":
+              reason === "zero"
+                ? "0"
+                : reason === "oversized"
+                  ? "9007199254740992"
+                  : "5",
+            ...(reason === "range" ? { "content-range": "bytes 0-4/10" } : {}),
+            ...(reason === "encoded" ? { "content-encoding": "gzip" } : {}),
+          },
+        })
+      )
+      .mockRejectedValue(new Error("unexpected video transfer"));
+    vi.stubGlobal("fetch", transfer);
+    const active = vi.fn(
+      async (profileId: string) =>
+        profileId === "page" &&
+        !(reason === "disconnected" && transfer.mock.calls.length)
+    );
+    const save = vi.fn(async () => undefined);
+    const publish =
+      kind === "story"
+        ? story(clip, {}, save, "", active)
+        : feed("PUBLIC", [clip], {}, save, undefined, active);
+    await Effect.runPromise(publish.pipe(Effect.flip));
+    expect(transfer, reason).toHaveBeenCalledTimes(1);
+    expect(cancel, reason).toHaveBeenCalledOnce();
+    expect(post, reason).toHaveBeenCalledOnce();
+    expect(save, reason).not.toHaveBeenCalled();
+  }
+});
+
 const listedStory = {
   media_id: "123",
   media_type: "photo",

@@ -36,9 +36,8 @@ import {
   type FacebookProfile,
   graph,
   graphOptions,
-  initializeVideoUpload,
   uploadPhoto,
-  uploadVideoContent,
+  uploadVideo,
 } from "./upload";
 
 interface FacebookVideoStatus {
@@ -220,23 +219,12 @@ const processReelMedia = (
           invalidMedia(PROVIDER, "Video URL is required")
         );
       }
-      const { videoId, uploadUrl } = yield* initializeVideoUpload(
+      const videoId = yield* uploadVideo(
         profile,
-        "video_reels"
+        ctx,
+        "video_reels",
+        media.url
       );
-      if (
-        persist &&
-        !reelCheckpoint({
-          facebookReelId: videoId,
-          facebookPageId: profile.profileId,
-          facebookPolls: 0,
-        })
-      ) {
-        return yield* Effect.fail(
-          mediaProcessingError(PROVIDER, "Invalid Reel ID")
-        );
-      }
-      yield* uploadVideoContent(uploadUrl, media.url, profile.accessToken);
       // Once finish might have reached Graph, every restart must be read-only.
       yield* save(videoId, 0);
       yield* publishReel(profile, videoId, text).pipe(

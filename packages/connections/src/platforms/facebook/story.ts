@@ -6,11 +6,13 @@ import {
   fromUnknownCreate,
   fromUnknownHttp,
   invalidMedia,
-  mediaProcessingError,
   PublishContinuation,
 } from "../../errors";
 import { recordPublication } from "../../post-receipt";
-import { savePublishProgress } from "../../publish-progress";
+import {
+  requirePublishAccess,
+  savePublishProgress,
+} from "../../publish-progress";
 import type { PublishContext } from "../../types";
 import { facebookMediaId, pagePostId, storyCheckpoint } from "./checkpoint";
 import { POLL_INTERVAL_MS, POLL_MAX_ATTEMPTS, PROVIDER } from "./constants";
@@ -19,9 +21,8 @@ import {
   type FacebookProfile,
   graph,
   graphOptions,
-  initializeVideoUpload,
   uploadPhoto,
-  uploadVideoContent,
+  uploadVideo,
 } from "./upload";
 
 const postId = /^(?:[1-9][0-9]*_)?[1-9][0-9]*$/;
@@ -157,22 +158,12 @@ export const publishStory = Effect.fnUntraced(function* (
   if (!media.url) {
     return yield* invalidMedia(PROVIDER, "Story media is missing");
   }
-  let mediaId: string | undefined;
+  let mediaId: string;
   if (kind === "photo") {
-    mediaId = id(yield* uploadPhoto(media, profile));
+    yield* requirePublishAccess(ctx, PROVIDER, profile.profileId);
+    mediaId = yield* uploadPhoto(media, profile);
   } else {
-    const upload = yield* initializeVideoUpload(profile, "video_stories");
-    mediaId = id(upload.videoId);
-    if (mediaId) {
-      yield* uploadVideoContent(
-        upload.uploadUrl,
-        media.url,
-        profile.accessToken
-      );
-    }
-  }
-  if (!mediaId) {
-    return yield* mediaProcessingError(PROVIDER, "Missing Story media ID");
+    mediaId = yield* uploadVideo(profile, ctx, "video_stories", media.url);
   }
   // Persist before the only externally visible write. Resumption is read-only.
   yield* save(mediaId, 0);

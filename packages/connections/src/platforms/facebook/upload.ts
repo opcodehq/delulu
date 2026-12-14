@@ -7,6 +7,11 @@ import {
   invalidMedia,
   mediaProcessingError,
 } from "../../errors";
+import {
+  checkPublishAccess,
+  requirePublishAccess,
+} from "../../publish-progress";
+import type { PublishContext } from "../../types";
 import { facebookMediaId } from "./checkpoint";
 import { GRAPH_VERSION, PROVIDER } from "./constants";
 export const REQUEST_TIMEOUT = 30_000;
@@ -71,7 +76,7 @@ export const uploadPhoto = (
 
 // ── Reel (video) upload ──────────────────────────────────────────────────────
 
-export const initializeVideoUpload = (
+const initializeVideoUpload = (
   profile: FacebookProfile,
   endpoint: "video_reels" | "video_stories"
 ): Effect.Effect<FacebookVideoInitResponse, ConnectionError> =>
@@ -94,7 +99,7 @@ export const initializeVideoUpload = (
     if (
       !(
         typeof videoId === "string" &&
-        videoId &&
+        facebookMediaId.test(videoId) &&
         uploadUrl &&
         uri &&
         uri.origin === "https://rupload.facebook.com" &&
@@ -110,41 +115,65 @@ export const initializeVideoUpload = (
     return { videoId, uploadUrl };
   });
 
-export const uploadVideoContent = (
-  uploadUrl: string,
-  videoUrl: string,
-  accessToken: string
-): Effect.Effect<void, ConnectionError> =>
+const positiveLength = /^[1-9][0-9]*$/;
+export const uploadVideo = (
+  profile: FacebookProfile,
+  ctx: PublishContext,
+  endpoint: "video_reels" | "video_stories",
+  videoUrl: string
+): Effect.Effect<string, ConnectionError> =>
   Effect.gen(function* () {
+    yield* requirePublishAccess(ctx, PROVIDER, profile.profileId);
+    const { videoId, uploadUrl } = yield* initializeVideoUpload(
+      profile,
+      endpoint
+    );
     yield* Effect.tryPromise({
       try: async () => {
         const deadline = AbortSignal.timeout(5 * 60_000);
-        const source = await fetch(videoUrl, { signal: deadline });
+        const source = await fetch(videoUrl, {
+          signal: deadline,
+          headers: { "Accept-Encoding": "identity" },
+        });
         if (!(source.ok && source.body)) {
           await source.body?.cancel();
           throw new Error(`Video fetch returned ${source.status}`);
         }
-        const size = source.headers.get("content-length");
-        if (!size) {
-          await source.body.cancel();
-          throw new Error("Video size unavailable");
-        }
-        const response = await fetch(uploadUrl, {
-          method: "POST",
-          redirect: "error",
-          body: source.body,
-          signal: deadline,
-          duplex: "half",
-          headers: {
-            Authorization: `OAuth ${accessToken}`,
-            "content-type": "application/octet-stream",
-            file_size: size,
-            offset: "0",
-          },
-        } as RequestInit).catch(async (error) => {
-          await source.body?.cancel().catch(() => undefined);
+        let response: Response;
+        try {
+          const size = source.headers.get("content-length");
+          const encoding = source.headers.get("content-encoding");
+          if (
+            source.status !== 200 ||
+            source.headers.has("content-range") ||
+            (encoding !== null && encoding.toLowerCase() !== "identity") ||
+            !size ||
+            !positiveLength.test(size) ||
+            !Number.isSafeInteger(Number(size))
+          ) {
+            throw invalidMedia(
+              PROVIDER,
+              "Facebook requires a complete video with a known size"
+            );
+          }
+          await checkPublishAccess(ctx, PROVIDER, profile.profileId);
+          response = await fetch(uploadUrl, {
+            method: "POST",
+            redirect: "error",
+            body: source.body,
+            signal: deadline,
+            duplex: "half",
+            headers: {
+              Authorization: `OAuth ${profile.accessToken}`,
+              "content-type": "application/octet-stream",
+              file_size: size,
+              offset: "0",
+            },
+          } as RequestInit);
+        } catch (error) {
+          await source.body.cancel().catch(() => undefined);
           throw error;
-        });
+        }
         if (!response.ok) {
           await response.body?.cancel();
           throw new Error(`Video upload returned ${response.status}`);
@@ -156,4 +185,5 @@ export const uploadVideoContent = (
       },
       catch: (error) => fromUnknownHttp(PROVIDER, error),
     });
+    return videoId;
   });
