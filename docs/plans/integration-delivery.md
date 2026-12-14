@@ -358,7 +358,7 @@ Choose **Group by day** in a saved Google or Meta report. The private report req
 
 Use private `POST /v1/workspaces/:workspaceId/advertising/google/conversion-actions` with `customerId`, `grantId` and an optional cursor to inspect [action ownership, status, primary goal setting, attribution model and lookback windows](https://developers.google.com/google-ads/api/fields/v26/conversion_action). The API uses the saved login route. A system action can lack an owner. An action visible in a report may belong to a different account. Visibility does not establish upload permission.
 
-Local evidence under `.context/ads-daily-*` covers direct and managed access, grant removal, cursor separation, exact spend, sparse dates, invalid ranges and metadata. Compare against authorized provider accounts before enabling either feature. The private conversion action inventory is API-only.
+Local evidence under `.context/ads-daily-*` covers direct and managed access, grant removal, cursor separation, exact spend, sparse dates, invalid ranges and metadata. Compare against authorized provider accounts before enabling either feature. In the Google report, select **Conversion actions** and choose **Load conversion actions**. Missing settings appear as unavailable.
 
 ### Advertising conversion reporting · 2026-12-14
 

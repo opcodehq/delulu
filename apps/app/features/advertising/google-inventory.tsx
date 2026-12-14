@@ -1,5 +1,6 @@
 import type {
   GoogleCampaignInventory,
+  GoogleConversionInventory,
   GoogleDeliveryInventory,
 } from "@delulu/client";
 import { formatBudget } from "./google-budget";
@@ -36,7 +37,10 @@ export function GoogleInventory({
   offset,
   pageSize,
 }: {
-  inventory: GoogleCampaignInventory | GoogleDeliveryInventory;
+  inventory:
+    | GoogleConversionInventory
+    | GoogleCampaignInventory
+    | GoogleDeliveryInventory;
   offset: number;
   pageSize: number;
 }) {
@@ -45,6 +49,41 @@ export function GoogleInventory({
       ? "Unavailable"
       : inventory.account.currency + " " + formatBudget(micros);
   const end = offset + pageSize;
+  if ("conversionActions" in inventory) {
+    return (
+      <>
+        <p className="text-muted-foreground text-sm">
+          Retrieved {new Date(inventory.fetchedAt).toLocaleString()}
+        </p>
+        {!inventory.conversionActions.length && (
+          <p>Google Ads returned no conversion actions.</p>
+        )}
+        {inventory.conversionActions.slice(offset, end).map((action) => (
+          <Details
+            context={action.category + " · " + action.type}
+            fields={[
+              ["Status", action.status],
+              ["Owner", action.ownerCustomerId],
+              [
+                "Primary goal",
+                action.primaryForGoal === null
+                  ? null
+                  : action.primaryForGoal
+                    ? "Yes"
+                    : "No",
+              ],
+              ["Counting method", action.countingType],
+              ["Attribution model", action.attributionModel],
+              ["Click window (days)", action.clickThroughLookbackWindowDays],
+              ["View window (days)", action.viewThroughLookbackWindowDays],
+            ]}
+            key={action.id}
+            title={(action.name || "Conversion action") + " · " + action.id}
+          />
+        ))}
+      </>
+    );
+  }
   const empty =
     "campaigns" in inventory
       ? "campaigns"

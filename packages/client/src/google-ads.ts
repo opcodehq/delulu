@@ -11,6 +11,7 @@ import {
   type GoogleAuditPage,
   type GoogleCampaignState,
   GoogleConsentApi,
+  type GoogleConversionActions,
   GoogleSearchAdGroup,
   type GoogleSearchDraft,
   type GoogleSearchHistory,
@@ -39,6 +40,7 @@ export type GoogleAdStatus = typeof GoogleAdsStatus.Type;
 export type GoogleAdLinks = typeof GoogleAdsLinked.Type;
 export type GoogleAdMetrics = typeof GoogleAdsReport.Type;
 export type GoogleDeliveryInventory = typeof GoogleAdsDeliverySettings.Type;
+export type GoogleConversionInventory = typeof GoogleConversionActions.Type;
 export type GoogleCampaignInventory = typeof GoogleAdsCampaigns.Type;
 export type GoogleAdInventory = typeof GoogleAdsAssets.Type;
 export function createGoogleAdsClient({ baseUrl, getToken }: ApiClientConfig) {

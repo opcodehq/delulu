@@ -443,6 +443,7 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
     requests.push(payload);
     return route.fulfill({
       json: {
+        breakdown: payload.breakdown,
         accountId: account.id,
         currency: "USD",
         timeZone: saved.timeZone,
@@ -455,6 +456,7 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
           : [
               {
                 id: "22",
+                ...(payload.breakdown ? { date: query.since } : {}),
                 name: "=Launch",
                 campaignId: "22",
                 adSetId: null,
@@ -494,6 +496,9 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
   await expect(run).toBeDisabled();
   await report.getByLabel("Start date").fill("2026-02-01");
   await report.getByRole("combobox", { name: "Report level" }).click();
+  await expect(
+    page.getByRole("option", { name: "Conversion actions" })
+  ).toHaveCount(0);
   await page.getByRole("option", { name: "Campaign", exact: true }).click();
   await run.click();
   await expect(report.getByRole("alert")).toBeVisible();
@@ -550,6 +555,12 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
     query,
     { ...query, cursor: "opaque" },
   ]);
+  const daily = report.getByRole("checkbox", { name: "Group by day" });
+  await daily.check();
+  await run.click();
+  await expect(report.locator("article time")).toHaveText(query.since);
+  expect(requests.at(-1)).toEqual({ ...query, breakdown: "day" });
+  await daily.uncheck();
   await report.getByRole("combobox", { name: "Report level" }).click();
   await page.getByRole("option", { name: "Creative library" }).click();
   await expect(report.getByLabel("Start date")).toHaveCount(0);

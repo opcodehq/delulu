@@ -4,6 +4,7 @@ import {
   type GoogleAdInventory,
   type GoogleAdMetrics,
   type GoogleCampaignInventory,
+  type GoogleConversionInventory,
   type GoogleDeliveryInventory,
   type MetaAdInventory,
   type MetaAdReport,
@@ -34,6 +35,7 @@ import {
 } from "./report-history";
 
 const labels = {
+  conversionActions: "Conversion actions",
   account: "Account",
   campaign: "Campaign",
   campaigns: "Campaign settings",
@@ -61,6 +63,11 @@ function lastWeek(timeZone: string) {
 }
 
 const inventoryLabels = {
+  conversionActions: {
+    button: "Load conversion actions",
+    description:
+      "Check which account owns each conversion action and how Google attributes conversions.",
+  },
   adGroups: {
     button: "Load ad groups",
     description:
@@ -214,6 +221,7 @@ export function AdvertisingReport({
     | MetaCreativeLibrary
     | GoogleAdMetrics
     | GoogleCampaignInventory
+    | GoogleConversionInventory
     | GoogleDeliveryInventory
     | GoogleAdInventory
   >();
@@ -231,7 +239,9 @@ export function AdvertisingReport({
     ].join("-");
   const googleSettings =
     result &&
-    ("campaigns" in result || "items" in result) &&
+    ("campaigns" in result ||
+      "items" in result ||
+      "conversionActions" in result) &&
     "account" in result
       ? result
       : undefined;
@@ -252,15 +262,19 @@ export function AdvertisingReport({
   const total =
     page?.rows.length ??
     creatives?.length ??
-    (googleSettings
-      ? "campaigns" in googleSettings
-        ? googleSettings.campaigns.length
-        : googleSettings.items.length
-      : 0);
+    (
+      googleSettings &&
+      ("conversionActions" in googleSettings
+        ? googleSettings.conversionActions
+        : "campaigns" in googleSettings
+          ? googleSettings.campaigns
+          : googleSettings.items)
+    )?.length ??
+    0;
   const pageSize = 25;
   const excluded =
     connection.provider === "Meta"
-      ? ["adGroup", "adGroups"]
+      ? ["adGroup", "adGroups", "conversionActions"]
       : ["adset", "adSets"];
   const [busy, setBusy] = useState(false);
   const [summary, setSummary] = useState<SpendSummary>();
@@ -270,6 +284,7 @@ export function AdvertisingReport({
     cursor?: string;
   }>();
   const inventoryLabel =
+    level === "conversionActions" ||
     level === "campaigns" ||
     level === "adGroups" ||
     level === "ads" ||
@@ -305,12 +320,14 @@ export function AdvertisingReport({
   }
   async function read(cursor?: string, signal?: AbortSignal) {
     const params = { workspaceId };
+    const period = breakdown ? ({ ...range, breakdown } as const) : range;
     const selection = {
       grantId: account.grantId,
       ...(cursor ? { cursor } : {}),
     };
     if (
       connection.provider === "Meta" &&
+      level !== "conversionActions" &&
       level !== "adGroup" &&
       level !== "adGroups"
     ) {
@@ -328,7 +345,7 @@ export function AdvertisingReport({
                 : await runEffect(
                     connection.client.report({
                       params,
-                      payload: { ...payload, level, ...range, breakdown },
+                      payload: { ...payload, level, ...period },
                     }),
                     signal
                   );
@@ -356,17 +373,23 @@ export function AdvertisingReport({
                 payload: { ...payload, kind: level },
               })
             )
-          : level === "campaigns"
-            ? await runEffect(connection.client.campaigns({ params, payload }))
-            : level === "creatives"
-              ? await runEffect(connection.client.assets({ params, payload }))
-              : await runEffect(
-                  connection.client.report({
-                    params,
-                    payload: { ...payload, level, ...range, breakdown },
-                  }),
-                  signal
-                );
+          : level === "conversionActions"
+            ? await runEffect(
+                connection.client.conversionActions({ params, payload })
+              )
+            : level === "campaigns"
+              ? await runEffect(
+                  connection.client.campaigns({ params, payload })
+                )
+              : level === "creatives"
+                ? await runEffect(connection.client.assets({ params, payload }))
+                : await runEffect(
+                    connection.client.report({
+                      params,
+                      payload: { ...payload, level, ...period },
+                    }),
+                    signal
+                  );
       const current = data.account;
       if (
         current.customerId !== account.id ||

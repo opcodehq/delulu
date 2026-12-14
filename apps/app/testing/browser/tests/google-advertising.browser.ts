@@ -184,7 +184,34 @@ async function setup(
             nextCursor: null,
           },
         });
+      case "conversion-actions":
+        expect(body).toEqual({ customerId: "22", grantId });
+        return request.fulfill({
+          json: {
+            account,
+            fetchedAt: Date.now(),
+            nextCursor: null,
+            conversionActions: [
+              {
+                id: "54",
+                ownerCustomerId: "22",
+                name: "Order paid",
+                type: "UPLOAD_CLICKS",
+                category: "PURCHASE",
+                status: "ENABLED",
+                primaryForGoal: false,
+                countingType: null,
+                attributionModel: "GOOGLE_ADS_LAST_CLICK",
+                clickThroughLookbackWindowDays: "30",
+                viewThroughLookbackWindowDays: "0",
+              },
+            ],
+          },
+        });
       case "report":
+        if ("breakdown" in body) {
+          expect(body.breakdown).toBe("day");
+        }
         expect(body).toMatchObject({
           customerId: "22",
           grantId,
@@ -453,6 +480,21 @@ test("recovers lost callback and completion responses, verifies the manager rout
   ).toBeVisible();
   await daily.uncheck();
   await expect(panel.getByRole("article")).toHaveCount(0);
+  await panel.getByRole("combobox", { name: "Report level" }).click();
+  await page.getByRole("option", { name: "Conversion actions" }).click();
+  await expect(daily).toHaveCount(0);
+  await button("Load conversion actions").click();
+  const action = panel.getByRole("article");
+  await expect(action.getByText("Order paid · 54")).toBeVisible();
+  for (const value of [
+    "22",
+    "No",
+    "0",
+    "Unavailable",
+    "GOOGLE_ADS_LAST_CLICK",
+  ]) {
+    await expect(action.getByText(value, { exact: true })).toBeVisible();
+  }
   await page.getByRole("combobox", { name: "Report level" }).click();
   await page.getByRole("option", { name: "Creative library" }).click();
   await button("Load creatives").click();
