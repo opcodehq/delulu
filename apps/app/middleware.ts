@@ -12,11 +12,9 @@ const publicRoutes = createRouteMatcher([
   "/api/transcribe(.*)",
   "/extension-auth-success(.*)",
   "/maintenance(.*)",
-  "/mcp(.*)",
   "/auth.md",
   "/connect/telegram",
   "/connect/account",
-  "/.well-known(.*)",
   // Post previews shared by link; the API enforces each link's access mode.
   "/share/(.*)",
   "/b/(.*)",
@@ -47,8 +45,6 @@ const destinationSelectionRoute = createRouteMatcher([
 const maintenanceRoute = createRouteMatcher(["/maintenance(.*)"]);
 const maintenanceBypassRoutes = createRouteMatcher([
   "/api(.*)",
-  "/mcp(.*)",
-  "/.well-known(.*)",
   "/extension-auth-success(.*)",
 ]);
 
@@ -137,8 +133,9 @@ export default middleware;
 
 export const config = {
   matcher: [
-    // Skip Next.js internals and all static files, unless found in search params
-    "/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)",
+    // MCP enforces bearer auth in its handler. Keep browser session rewrites
+    // off that endpoint and the two public OAuth discovery routes.
+    "/((?!mcp/?$|\\.well-known/(?:oauth-authorization-server|oauth-protected-resource/mcp)/?$|_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)",
     // Always run for API routes
     "/(api|trpc)(.*)",
   ],
