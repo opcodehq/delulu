@@ -360,9 +360,15 @@ Use private `POST /v1/workspaces/:workspaceId/advertising/google/conversion-acti
 
 Local evidence under `.context/ads-daily-*` covers direct and managed access, grant removal, cursor separation, exact spend, sparse dates, invalid ranges and metadata. Compare against authorized provider accounts before enabling either feature. In the Google report, select **Conversion actions** and choose **Load conversion actions**. Missing settings appear as unavailable.
 
+### Advertising session recovery · 2026-12-14
+
+Meta previously displayed a successful connection for an unsolicited completion receipt. The browser now requires the saved selection and completion ID before clearing the proof. A delayed status cannot resume a replaced attempt. Both advertising clients discard late discovery pages after the tab changes attempts. Google also checks the inspected root and rejects mismatched manager IDs, duplicate customers and the manager's own ID on client pages.
+
+Use the Google and Meta advertising browser suites to exercise lost callbacks, denied access, refresh, selection recovery and an unexpected customer on either the first or next page. Local evidence is under `.context/ads-session-*`. These tests use simulated endpoints.
+
 ### Google conversion events · private verification
 
-These routes are exercised through the private Google Ads handler and the [unnumbered proposal](../../packages/db/proposals/google-advertising.sql). They are excluded from the public API. The ordinary dashboard still requests Ads access only. No real events, submissions for app review or live account authorizations have been performed here.
+These routes are exercised through the private Google Ads handler and the [unnumbered proposal](../../packages/db/proposals/google-advertising.sql). They are excluded from the public API. The private connection preview requests Ads access by default. Select **Request conversion measurement access** before continuing to add the Data Manager scope. A cancelled connection resets that choice. No real events, submissions for app review or live account authorizations have been performed here.
 
 Use the [Data Manager API](https://developers.google.com/google-ads/api/docs/conversions/upload-offline) for new Google Ads offline conversion integrations. The private client can request measurement access with `googleAdsConsent(client, context, storage).start(redirectUri, { measurement: true })`. The authorization attempt and encrypted grant preserve this choice. Both the Ads and Data Manager scopes must be present. An old grant lacks measurement permission. Refresh can omit unchanged scopes but cannot broaden or drop them.
 

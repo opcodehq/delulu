@@ -99,7 +99,6 @@ export function googleAdsConsent(
 ) {
   const tab = consentSession("google", context, storage, GoogleAdsRoute);
   const params = { workspaceId: context.workspaceId };
-  const proof = () => tab.proof(tab.requireAttempt());
   function resolve(
     item: ReturnType<typeof tab.requireAttempt>,
     status: GoogleAdStatus
@@ -163,16 +162,38 @@ export function googleAdsConsent(
           );
       return resolve(pending, status);
     },
-    roots: () => runEffect(client.roots({ params, payload: proof() })),
-    inspect: (rootId: string) =>
-      runEffect(client.inspect({ params, payload: { ...proof(), rootId } })),
-    clients: (rootId: string, cursor?: string) =>
-      runEffect(
-        client.clients({
-          params,
-          payload: { ...proof(), rootId, ...(cursor ? { cursor } : {}) },
-        })
-      ),
+    roots: () =>
+      tab.discover((payload) => runEffect(client.roots({ params, payload }))),
+    async inspect(rootId: string) {
+      const profile = await tab.discover((proof) =>
+        runEffect(client.inspect({ params, payload: { ...proof, rootId } }))
+      );
+      if (profile.customerId !== rootId || profile.loginCustomerId !== null) {
+        throw new Error("Unexpected customer");
+      }
+      return profile;
+    },
+    async clients(rootId: string, cursor?: string) {
+      const page = await tab.discover((proof) =>
+        runEffect(
+          client.clients({
+            params,
+            payload: { ...proof, rootId, ...(cursor ? { cursor } : {}) },
+          })
+        )
+      );
+      const seen = new Set([rootId]);
+      for (const account of page.accounts) {
+        if (
+          account.loginCustomerId !== rootId ||
+          seen.has(account.customerId)
+        ) {
+          throw new Error("Unexpected manager client");
+        }
+        seen.add(account.customerId);
+      }
+      return page;
+    },
     selection: () => tab.load()?.selection,
     async complete(route: typeof GoogleAdsRoute.Type) {
       const item = tab.requireAttempt();

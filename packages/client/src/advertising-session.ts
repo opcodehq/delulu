@@ -58,10 +58,22 @@ export function consentSession<S extends Schema.Decoder<unknown, never>>(
   }
   function current(item: Pending) {
     const stored = requireAttempt();
-    if (stored.attemptId !== item.attemptId) {
+    if (
+      stored.attemptId !== item.attemptId ||
+      stored.proof !== item.proof ||
+      stored.state !== item.state
+    ) {
       throw new Error("The connection changed.");
     }
     return stored;
+  }
+  async function discover<T>(
+    read: (payload: ReturnType<typeof proof>) => Promise<T>
+  ) {
+    const item = requireAttempt();
+    const result = await read(proof(item));
+    current(item);
+    return result;
   }
   function callback(query: URLSearchParams) {
     const item = requireAttempt();
@@ -91,6 +103,7 @@ export function consentSession<S extends Schema.Decoder<unknown, never>>(
     load,
     save,
     current,
+    discover,
     requireAttempt,
     proof,
     callback,

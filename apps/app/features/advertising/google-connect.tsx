@@ -52,6 +52,7 @@ function GoogleConnection({
   const [cursor, setCursor] = useState<string | null>(null);
   const [selected, setSelected] = useState<Route>();
   const [locked, setLocked] = useState(false);
+  const [measurement, setMeasurement] = useState(false);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState(false);
   const started = useRef(false);
@@ -86,6 +87,7 @@ function GoogleConnection({
       run(async (flow) => {
         const result = await flow.recover(query);
         setStatus(result);
+        setMeasurement(false);
         setRoot(undefined);
         setAccounts([]);
         setRoots([]);
@@ -115,9 +117,6 @@ function GoogleConnection({
       setCursor(null);
       setRoot(undefined);
       const profile = await flow.inspect(id);
-      if (profile.customerId !== id || profile.loginCustomerId !== null) {
-        throw new Error("Unexpected customer");
-      }
       if (profile.manager && profile.status === "ENABLED") {
         const page = await flow.clients(id);
         setAccounts(page.accounts);
@@ -150,8 +149,8 @@ function GoogleConnection({
           Connect Google Ads
         </h1>
         <p className="text-muted-foreground text-sm">
-          Google asks for permission to manage ads. This integration only reads
-          account details, spend and creative assets.
+          Google asks for permission to manage ads. Connecting an account does
+          not start a campaign or upload conversions.
         </p>
       </header>
       {status && <output className="block">{messages[status.phase]}</output>}
@@ -257,6 +256,32 @@ function GoogleConnection({
             : " with direct access"}
         </p>
       )}
+      {!active && (
+        <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border p-3">
+          <input
+            aria-describedby="google-measurement-description"
+            aria-labelledby="google-measurement-label"
+            checked={measurement}
+            className="mt-1 size-4 shrink-0"
+            disabled={busy}
+            onChange={(event) => setMeasurement(event.currentTarget.checked)}
+            type="checkbox"
+          />
+          <span>
+            <span className="block font-medium" id="google-measurement-label">
+              Request conversion measurement access
+            </span>
+            <span
+              className="block text-muted-foreground text-sm"
+              id="google-measurement-description"
+            >
+              Optional. Google Data Manager access lets you send conversion
+              events and check their delivery. You still need customer consent
+              for each event.
+            </span>
+          </span>
+        </label>
+      )}
       <div className="flex flex-wrap gap-2">
         {status?.phase === "selecting" && (
           <Button
@@ -300,7 +325,12 @@ function GoogleConnection({
             disabled={busy}
             onClick={() =>
               run(async (flow) =>
-                window.location.assign(await flow.start(redirectUri))
+                window.location.assign(
+                  await flow.start(
+                    redirectUri,
+                    measurement ? { measurement: true } : undefined
+                  )
+                )
               )
             }
           >

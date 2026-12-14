@@ -1033,3 +1033,37 @@ test("reviewing a paused Meta budget recovers a lost decision without repeating 
   await expect(page.getByText("minor units · expired")).toHaveCount(0);
   expect(writes).toBe(2);
 });
+
+test("rejects a completed receipt before any selection and keeps the attempt recoverable", async ({
+  page,
+}) => {
+  const { calls } = await setup(page);
+  await page.goto("/__meta");
+  await page.getByRole("button", { name: "Continue with Meta" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await page.route(
+    fixtureOrigin + apiPath + "status",
+    (route) =>
+      route.fulfill({
+        json: {
+          phase: "completed",
+          receipt: {
+            completionId: crypto.randomUUID(),
+            accountIds: ["act_42"],
+          },
+        },
+      }),
+    { times: 1 }
+  );
+  await page.reload();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByText("Account selection saved.")).toHaveCount(0);
+  expect(await page.evaluate(() => JSON.stringify(sessionStorage))).toContain(
+    proof
+  );
+  await page.getByRole("button", { name: "Check status" }).click();
+  await expect(
+    page.getByRole("button", { name: "Load more accounts" })
+  ).toBeVisible();
+  expect(calls).toEqual(["start", "callback", "status", "resume", "accounts"]);
+});

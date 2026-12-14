@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createGoogleAdsClient, googleAdsConsent } from "./google-ads.js";
+import { memoryStorage } from "./storage-fixture.js";
 
 const redirectUri = "https://app.example.test/google";
 const ads = "https://www.googleapis.com/auth/adwords";
@@ -16,17 +17,7 @@ it.each([
   scope,
   valid,
 }) => {
-  const values = new Map<string, string>();
-  const storage: Storage = {
-    get length() {
-      return values.size;
-    },
-    key: (index) => Array.from(values.keys())[index] ?? null,
-    getItem: (key) => values.get(key) ?? null,
-    setItem: (key, value) => values.set(key, value),
-    removeItem: (key) => values.delete(key),
-    clear: () => values.clear(),
-  };
+  const storage = memoryStorage();
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   url.search = new URLSearchParams({
     scope,
@@ -78,5 +69,5 @@ it.each([
     );
   }
   expect(posted).toEqual(requested ? { measurement: true } : {});
-  expect(values.size).toBe(valid ? 1 : 0);
+  expect(storage.length).toBe(valid ? 1 : 0);
 });

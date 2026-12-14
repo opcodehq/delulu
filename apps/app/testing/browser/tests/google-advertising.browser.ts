@@ -40,14 +40,22 @@ const mismatches = [
 
 async function setup(
   page: Page,
-  mode: "recover" | "direct" | "denied" | "badLink" | "wrongReceipt" = "recover"
+  mode:
+    | "recover"
+    | "direct"
+    | "denied"
+    | "badLink"
+    | "wrongReceipt" = "recover",
+  measurement = false
 ) {
   const calls: string[] = [];
   const target = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   target.search = new URLSearchParams({
     state,
     client_id: "test",
-    scope: "https://www.googleapis.com/auth/adwords",
+    scope:
+      "https://www.googleapis.com/auth/adwords" +
+      (measurement ? " https://www.googleapis.com/auth/datamanager" : ""),
     redirect_uri: callback,
     access_type: "offline",
     prompt: "consent",
@@ -97,6 +105,7 @@ async function setup(
     }
     switch (op) {
       case "start":
+        expect(body).toEqual(measurement ? { measurement: true } : {});
         return request.fulfill({
           json: {
             attemptId,
@@ -361,6 +370,19 @@ async function setup(
     }
   });
   await page.goto(callback);
+  if (measurement) {
+    const choice = page.getByRole("checkbox", {
+      name: "Request conversion measurement access",
+    });
+    await expect(choice).toBeEnabled();
+    const box = await choice.boundingBox();
+    expect(box?.width).toBeGreaterThanOrEqual(16);
+    expect(box?.height).toBeGreaterThanOrEqual(16);
+    await expect(choice).not.toBeChecked();
+    await choice.focus();
+    await page.keyboard.press("Space");
+    await expect(choice).toBeChecked();
+  }
   await page.getByRole("button", { name: "Continue with Google" }).click();
   return calls;
 }
@@ -1078,4 +1100,51 @@ test("separates approval from activation, recovers an uncertain activation and p
   await button("Pause campaign").click();
   await expect(page.getByText("Campaign 88 confirmed paused")).toBeVisible();
   expect(activations).toBe(1);
+});
+
+test("requests conversion measurement only by explicit choice and resets on denial", async ({
+  page,
+}) => {
+  const calls = await setup(page, "denied", true);
+  await expect(page.getByText("Connection cancelled.")).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", {
+      name: "Request conversion measurement access",
+    })
+  ).not.toBeChecked();
+  expect(calls).toEqual(["start", "cancel"]);
+});
+test("rejects client pages from another manager before showing a selection", async ({
+  page,
+}) => {
+  await setup(page, "direct");
+  const inspect = page.getByRole("button", { name: "Inspect 11" });
+  const mismatch = (request: Route) =>
+    request.fulfill({
+      json: {
+        accounts: [
+          {
+            ...account,
+            loginCustomerId: "33",
+            level: "1",
+            name: "Other agency",
+          },
+        ],
+        nextCursor: null,
+      },
+    });
+  await page.route(api + "clients", mismatch, { times: 1 });
+  await inspect.click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  const foreign = page.getByRole("radio", { name: "Other agency" });
+  await expect(foreign).toHaveCount(0);
+  await inspect.click();
+  const next = page.getByRole("button", { name: "Next clients" });
+  await expect(next).toBeEnabled();
+  await page.route(api + "clients", mismatch, { times: 1 });
+  await next.click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(foreign).toHaveCount(0);
+  await next.click();
+  await expect(page.getByRole("radio", { name: "North Studio" })).toBeEnabled();
 });

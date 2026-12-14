@@ -72,6 +72,7 @@ export function metaConsent(
     proof,
     callback,
     current: check,
+    discover,
     clear,
   } = consentSession("meta", context, storage, MetaReceipt);
   function resolve(
@@ -81,8 +82,8 @@ export function metaConsent(
     const current = check(item);
     if (
       status.phase === "completed" &&
-      current.selection &&
-      (status.receipt.completionId !== current.selection.completionId ||
+      (!current.selection ||
+        status.receipt.completionId !== current.selection.completionId ||
         JSON.stringify(status.receipt.accountIds) !==
           JSON.stringify(current.selection.accountIds))
     ) {
@@ -161,6 +162,7 @@ export function metaConsent(
       }
       const request = { params, payload: proof(item) };
       const status = await runEffect(client.status(request));
+      check(item);
       return resolve(
         item,
         status.phase === "received"
@@ -169,12 +171,13 @@ export function metaConsent(
       );
     },
     accounts(cursor?: string) {
-      const item = requireAttempt();
-      return runEffect(
-        client.accounts({
-          params,
-          payload: { ...proof(item), ...(cursor ? { cursor } : {}) },
-        })
+      return discover((payload) =>
+        runEffect(
+          client.accounts({
+            params,
+            payload: { ...payload, ...(cursor ? { cursor } : {}) },
+          })
+        )
       );
     },
     selection: () => load()?.selection,
