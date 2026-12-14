@@ -1,5 +1,6 @@
 import type { SpendReview } from "@delulu/client";
 import { useCallback, useSyncExternalStore } from "react";
+import { watchDeadline } from "@/shared/deadline";
 
 export type ApprovalState = Pick<
   NonNullable<SpendReview["latest"]>,
@@ -35,35 +36,13 @@ export function approvalStatus(row?: ApprovalState | null) {
   return row?.status;
 }
 
-// No polling. Background tabs can suspend timers, so check again on return.
 export function useApprovalStatus(row?: ApprovalState | null) {
   const deadline = row?.status === "approved" ? Date.parse(row.expiresAt) : 0;
   const subscribe = useCallback(
-    (notify: () => void) => {
-      if (!deadline || deadline <= Date.now()) {
-        return () => undefined;
-      }
-      let timer: number;
-      const schedule = () => {
-        window.clearTimeout(timer);
-        const remaining = deadline - Date.now();
-        if (remaining > 0) {
-          timer = window.setTimeout(update, Math.min(remaining, 2_147_483_647));
-        }
-      };
-      function update() {
-        schedule();
-        notify();
-      }
-      schedule();
-      document.addEventListener("visibilitychange", update);
-      window.addEventListener("pageshow", update);
-      return () => {
-        window.clearTimeout(timer);
-        document.removeEventListener("visibilitychange", update);
-        window.removeEventListener("pageshow", update);
-      };
-    },
+    (notify: () => void) =>
+      deadline && deadline > Date.now()
+        ? watchDeadline(deadline, notify)
+        : () => undefined,
     [deadline]
   );
   return useSyncExternalStore(

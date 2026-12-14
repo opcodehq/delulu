@@ -29,8 +29,11 @@ it("keeps the original review in this session, scoped to the brand revision and 
   expect(reviewStep([id, "redirect"])).toBeNull();
   expect(reviewStep(["../other", "sign-in"])).toBeNull();
   expect(pendingReview({ ...brand, revision: 2 }, id, true)).toBeNull();
-  expect(pendingReview(brand, id, false)).toBe("/share/" + token);
-  expect(pendingReview(brand, id, true)).toBe("/share/" + token);
+  expect(pendingReview(brand, id, false)).toEqual({
+    destination: null,
+    expiresAt: expect.any(Number),
+  });
+  expect(pendingReview(brand, id, true)?.destination).toBe("/share/" + token);
   expect(pendingReview(brand, id, true)).toBeNull();
 });
 it("rejects expired, future and substituted destinations", () => {

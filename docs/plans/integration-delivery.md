@@ -429,6 +429,14 @@ At `692c90af`, published welcome pages lead to `/b/{slug}/sign-in` and `/b/{slug
 
 Local verification passed 241 app tests, 284 browser cases with eight skips, app type checking, the connection boundary and a production Next build. With Next bound to `localhost` and a loopback API fixture, HTTP checks covered two brands, a nested factor step, no-store responses, disabled and unavailable registration, unknown routes and revocation. The browser fixtures replace Clerk. The example Clerk development handshake was observed without following it. Real sessions, custom domains, DNS, TLS and provider callbacks still require separate verification.
 
+### Branded review recovery and optional scripts · 2026-12-14
+
+An open sign-in or registration page now checks its 15-minute review return at expiry and on tab restoration. If the return is unavailable the page retains the current published brand and its support links. Only consumption returns the destination. The dashboard and advertising approval screens share the same timer cleanup behavior.
+
+Direct visits to `/share/` and `/b/` skip the optional analytics, feedback, affiliate and browser replay initializers. Keep review entry as a full document navigation. Unmounting a React component cannot unload a tracker already initialized by a previous page. Check infrastructure logs and live identity-provider behavior separately.
+
+Two browser cases and four layout assertions reproduced the gaps. Local verification passed 277 app tests, type checking, lint, the Workers boundary and a production build with local workerd connection warnings. The sharing, branding and advertising fixtures passed 73 browser cases with one existing skip. Chromium hydrated anonymous HTML from the compiled loopback server with external requests intercepted. The ordinary sign-in control requested optional scripts. The share page and two agency pages did not. A synthetic Clerk handshake could not complete on localhost. See `.context/brand-review-*`.
+
 ### Central-host review links · 2026-12-13
 
 At `cdaa1e03`, public and member previews use the published brand of the workspace that owns the link. A query parameter cannot select another agency. Successful responses disallow caching. The browser scopes saved guest names to the brand and post, ignores the previous global name and clears drafts when the link or session changes. The SDK contract accepts older servers that omit the brand.
