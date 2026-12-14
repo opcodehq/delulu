@@ -1458,9 +1458,11 @@
       "name": "linkedin-video",
       "platform": "LINKEDIN",
       "connectionId": "connection_linkedin",
+      "linkedinProfileId": "example-member",
+      "linkedinTargetType": "member",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_linkedin",
         "content": [
           {
             "order": 0,
@@ -1475,16 +1477,25 @@
               }
             ]
           }
-        ]
+        ],
+        "providerSettings": {
+          "type": "LINKEDIN",
+          "settings": {
+            "visibility": "PUBLIC"
+          },
+          "socialProviderId": "connection_linkedin"
+        }
       }
     },
     {
       "name": "linkedin-pdf",
       "platform": "LINKEDIN",
       "connectionId": "connection_linkedin",
+      "linkedinProfileId": "example-member",
+      "linkedinTargetType": "member",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_linkedin",
         "content": [
           {
             "order": 0,
@@ -1498,16 +1509,25 @@
               }
             ]
           }
-        ]
+        ],
+        "providerSettings": {
+          "type": "LINKEDIN",
+          "settings": {
+            "visibility": "PUBLIC"
+          },
+          "socialProviderId": "connection_linkedin"
+        }
       }
     },
     {
       "name": "linkedin-ppt",
       "platform": "LINKEDIN",
       "connectionId": "connection_linkedin",
+      "linkedinProfileId": "example-member",
+      "linkedinTargetType": "member",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_linkedin",
         "content": [
           {
             "order": 0,
@@ -1521,16 +1541,25 @@
               }
             ]
           }
-        ]
+        ],
+        "providerSettings": {
+          "type": "LINKEDIN",
+          "settings": {
+            "visibility": "PUBLIC"
+          },
+          "socialProviderId": "connection_linkedin"
+        }
       }
     },
     {
       "name": "linkedin-text",
       "platform": "LINKEDIN",
       "connectionId": "connection_linkedin",
+      "linkedinProfileId": "example-member",
+      "linkedinTargetType": "member",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_linkedin",
         "content": [
           {
             "order": 0,
@@ -1539,16 +1568,25 @@
             "tags": [],
             "media": []
           }
-        ]
+        ],
+        "providerSettings": {
+          "type": "LINKEDIN",
+          "settings": {
+            "visibility": "PUBLIC"
+          },
+          "socialProviderId": "connection_linkedin"
+        }
       }
     },
     {
       "name": "linkedin-mentions",
       "platform": "LINKEDIN",
       "connectionId": "connection_linkedin",
+      "linkedinProfileId": "example-member",
+      "linkedinTargetType": "member",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_linkedin",
         "content": [
           {
             "order": 0,
@@ -1560,7 +1598,7 @@
         ],
         "providerSettings": {
           "type": "LINKEDIN",
-          "socialProviderId": "replaced-by-live-run",
+          "socialProviderId": "connection_linkedin",
           "settings": {
             "visibility": "PUBLIC",
             "mentions": [
@@ -1578,9 +1616,11 @@
       "name": "linkedin-reshare",
       "platform": "LINKEDIN",
       "connectionId": "connection_linkedin",
+      "linkedinProfileId": "example-member",
+      "linkedinTargetType": "member",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_linkedin",
         "content": [
           {
             "order": 0,
@@ -1592,7 +1632,7 @@
         ],
         "providerSettings": {
           "type": "LINKEDIN",
-          "socialProviderId": "replaced-by-live-run",
+          "socialProviderId": "connection_linkedin",
           "settings": {
             "visibility": "PUBLIC",
             "reshareOf": "urn:li:share:1"
@@ -1604,9 +1644,11 @@
       "name": "linkedin-poll",
       "platform": "LINKEDIN",
       "connectionId": "connection_linkedin",
+      "linkedinProfileId": "example-member",
+      "linkedinTargetType": "member",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_linkedin",
         "content": [
           {
             "order": 0,
@@ -1618,7 +1660,7 @@
         ],
         "providerSettings": {
           "type": "LINKEDIN",
-          "socialProviderId": "replaced-by-live-run",
+          "socialProviderId": "connection_linkedin",
           "settings": {
             "visibility": "PUBLIC",
             "poll": {
@@ -1634,9 +1676,11 @@
       "name": "linkedin-article",
       "platform": "LINKEDIN",
       "connectionId": "connection_linkedin",
+      "linkedinProfileId": "example-member",
+      "linkedinTargetType": "member",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_linkedin",
         "content": [
           {
             "order": 0,
@@ -1648,7 +1692,7 @@
         ],
         "providerSettings": {
           "type": "LINKEDIN",
-          "socialProviderId": "replaced-by-live-run",
+          "socialProviderId": "connection_linkedin",
           "settings": {
             "visibility": "PUBLIC",
             "card": {
@@ -1663,9 +1707,11 @@
       "name": "linkedin-image",
       "platform": "LINKEDIN",
       "connectionId": "connection_linkedin",
+      "linkedinProfileId": "example-member",
+      "linkedinTargetType": "member",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_linkedin",
         "content": [
           {
             "order": 0,
@@ -1679,7 +1725,14 @@
               }
             ]
           }
-        ]
+        ],
+        "providerSettings": {
+          "type": "LINKEDIN",
+          "settings": {
+            "visibility": "PUBLIC"
+          },
+          "socialProviderId": "connection_linkedin"
+        }
       }
     },
     {

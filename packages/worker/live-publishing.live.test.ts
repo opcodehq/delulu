@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import {
   ConnectionStore,
   facebookPermalink,
@@ -26,7 +27,11 @@ import {
 } from "@delulu/core/publishing/facebook";
 import { googleBusinessSubmissionIssues } from "@delulu/core/publishing/google-business";
 import { instagramContentIssue } from "@delulu/core/publishing/instagram";
-import { linkedInContentIssue } from "@delulu/core/publishing/linkedin";
+import {
+  isLinkedInPage,
+  linkedInAudienceIssue,
+  linkedInContentIssue,
+} from "@delulu/core/publishing/linkedin";
 import { pinterestContentIssue } from "@delulu/core/publishing/pin-content";
 import {
   blueskyPostRef,
@@ -166,6 +171,11 @@ const LiveCase = z.object({
     .string()
     .regex(/^[A-Za-z0-9_-]+$/)
     .optional(),
+  linkedinProfileId: z
+    .string()
+    .regex(/^(?:urn:li:(?:person|organization):)?[A-Za-z0-9_-]+$/)
+    .optional(),
+  linkedinTargetType: z.enum(["member", "organization"]).optional(),
   instagramProfileId: profileId,
   threadsProfileId: profileId,
   twitterProfileId: profileId,
@@ -216,12 +226,28 @@ const mediaTypes = (entry: LiveCase) =>
 
 const assertLinkedInFormat = (entry: LiveCase, forPublication: boolean) => {
   const provider = entry.content.providerSettings;
-  if (provider && provider.type !== "LINKEDIN") {
-    throw new Error("Expected LinkedIn settings");
+  if (
+    !(entry.linkedinProfileId && entry.linkedinTargetType) ||
+    provider?.type !== "LINKEDIN" ||
+    entry.content.socialProviderId !== entry.connectionId ||
+    provider.socialProviderId !== entry.connectionId ||
+    (entry.linkedinTargetType === "member" &&
+      entry.linkedinProfileId.startsWith("urn:li:organization:")) ||
+    (entry.linkedinTargetType === "organization" &&
+      entry.linkedinProfileId.startsWith("urn:li:person:"))
+  ) {
+    throw new Error("Select a LinkedIn member or Page and matching connection");
   }
-  const settings = provider?.settings;
+  const settings = provider.settings;
+  const audience = linkedInAudienceIssue(
+    settings.visibility,
+    entry.linkedinTargetType === "organization"
+  );
+  if (audience) {
+    throw new Error(audience);
+  }
   const issue = linkedInContentIssue(
-    settings ?? {},
+    settings,
     entry.content.content[0]?.media,
     entry.content.content[0]?.text ?? ""
   );
@@ -229,20 +255,30 @@ const assertLinkedInFormat = (entry: LiveCase, forPublication: boolean) => {
     throw new Error(issue.message);
   }
   if (
-    Boolean(settings?.mentions) !== (entry.name === "linkedin-mentions") ||
-    Boolean(settings?.reshareOf) !== (entry.name === "linkedin-reshare") ||
-    Boolean(settings?.poll) !== (entry.name === "linkedin-poll") ||
-    Boolean(settings?.card) !== (entry.name === "linkedin-article")
+    Boolean(settings.mentions) !== (entry.name === "linkedin-mentions") ||
+    Boolean(settings.reshareOf) !== (entry.name === "linkedin-reshare") ||
+    Boolean(settings.poll) !== (entry.name === "linkedin-poll") ||
+    Boolean(settings.card) !== (entry.name === "linkedin-article")
   ) {
     throw new Error("LinkedIn settings do not match the selected format");
   }
   if (
     forPublication &&
-    (settings?.mentions?.some((item) => item.urn === "urn:li:organization:1") ||
-      settings?.reshareOf === "urn:li:share:1" ||
-      settings?.card?.uri === "https://example.test/release")
+    (entry.linkedinProfileId === "example-member" ||
+      entry.content.content.some((segment) =>
+        segment.media.some(
+          (item) =>
+            isExampleUrl(item.url) ||
+            isExampleUrl(item.thumbnailBucketUrl ?? undefined)
+        )
+      ) ||
+      settings.mentions?.some((item) => item.urn === "urn:li:organization:1") ||
+      settings.reshareOf === "urn:li:share:1" ||
+      settings.card?.uri === "https://example.test/release")
   ) {
-    throw new Error("Replace the example LinkedIn source before publishing");
+    throw new Error(
+      "Replace the example LinkedIn author, source and media before publishing"
+    );
   }
 };
 
@@ -272,6 +308,9 @@ function verificationProfile(entry: LiveCase) {
   }
   if (entry.platform === "INSTAGRAM") {
     return entry.instagramProfileId;
+  }
+  if (entry.platform === "LINKEDIN") {
+    return entry.linkedinProfileId;
   }
   if (entry.platform === "YOUTUBE") {
     return entry.youtubeChannelId;
@@ -405,7 +444,33 @@ function assertBusinessFormat(entry: LiveCase, forPublication: boolean) {
 
 // Read the approved location and manager again when the publisher loads or
 // refreshes credentials. The worker still checks the active lease before create.
-function businessVerificationStore(
+function matchesDestination(
+  entry: LiveCase,
+  profile: {
+    profileId?: string | null;
+    linkedinTargetType?: string | null;
+    googleBusinessAccount?: string | null;
+  }
+) {
+  const expected = verificationProfile(entry);
+  if (!expected || profile.profileId !== expected) {
+    return false;
+  }
+  if (entry.platform === "LINKEDIN") {
+    return (
+      entry.linkedinTargetType ===
+      (isLinkedInPage(expected, profile.linkedinTargetType)
+        ? "organization"
+        : "member")
+    );
+  }
+  return (
+    entry.platform !== "GOOGLE_BUSINESS" ||
+    profile.googleBusinessAccount === entry.googleBusinessAccount
+  );
+}
+
+function destinationVerificationStore(
   entry: LiveCase,
   store: Layer.Layer<ConnectionStore>
 ) {
@@ -422,9 +487,8 @@ function businessVerificationStore(
                 profile &&
                 id === entry.connectionId &&
                 profile._id === id &&
-                profile.socialType === "GOOGLE_BUSINESS" &&
-                profile.profileId === entry.googleBusinessLocation &&
-                profile.googleBusinessAccount === entry.googleBusinessAccount
+                profile.socialType === entry.platform &&
+                matchesDestination(entry, profile)
                   ? profile
                   : null
               )
@@ -732,11 +796,24 @@ function assertMediaReceipt(
       postId: target.postId,
       connectionId: entry.connectionId,
       profileId: verificationProfile(entry),
+      linkedinTargetType: entry.linkedinTargetType,
       username: null,
       terminal: true,
     },
     execution?.result
   );
+  if (entry.platform === "LINKEDIN") {
+    if (
+      state.platform !== "LINKEDIN" ||
+      !saved ||
+      saved.platformPostId !== target.platformPostId ||
+      saved.platformPostUrl !== target.platformPostUrl ||
+      (execution && execution.result.platformPostUrl !== saved.platformPostUrl)
+    ) {
+      throw new Error("Missing or mismatched LinkedIn receipt");
+    }
+    return;
+  }
   if (entry.platform === "YOUTUBE") {
     const thumbnail = entry.content.content[0]?.media[0]?.thumbnailBucketUrl;
     if (
@@ -980,6 +1057,22 @@ function assertSequenceReceipt(
         ? "Missing or mismatched Threads segment receipts"
         : "Missing or mismatched X publication receipt"
     );
+  }
+}
+
+function assertLinkedInDispatch(
+  entry: LiveCase,
+  provider: SocialPublishInputType["providerSettings"]
+) {
+  if (
+    provider?.type !== "LINKEDIN" ||
+    provider.socialProviderId !== entry.connectionId ||
+    !isDeepStrictEqual(
+      provider.settings,
+      entry.content.providerSettings?.settings
+    )
+  ) {
+    throw new Error("LinkedIn settings changed before dispatch");
   }
 }
 
@@ -1405,6 +1498,11 @@ describe("live publishing manifest contract", () => {
     );
     for (const entry of manifest.cases) {
       expect(() => assertCaseShape(entry)).not.toThrow();
+      expect(verificationProfile(entry), entry.name).toBeTruthy();
+      expect(
+        matchesDestination(entry, { profileId: "another-account" }),
+        entry.name
+      ).toBe(false);
     }
   });
 });
@@ -1803,7 +1901,7 @@ describe("live publishing case selection", () => {
       profileId: entry.googleBusinessLocation,
       googleBusinessAccount: entry.googleBusinessAccount,
     };
-    const store = businessVerificationStore(
+    const store = destinationVerificationStore(
       entry,
       Layer.succeed(
         ConnectionStore,
@@ -2691,6 +2789,104 @@ describe("live publishing case selection", () => {
     process.env.DELULU_LIVE_CASES = "instagram-story";
     expect(selectedCaseNames()).toEqual(["instagram-story"]);
   });
+  it("requires a LinkedIn author and connection for every format", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const formats = cases.filter((item) => item.platform === "LINKEDIN");
+    expect(formats).toHaveLength(9);
+    for (const entry of formats) {
+      expect(() => assertCaseShape(entry, true)).toThrow("Replace the example");
+      entry.linkedinProfileId = "person123";
+      if (entry.name !== "linkedin-text" && entry.name !== "linkedin-poll") {
+        expect(() => assertCaseShape(entry, true)).toThrow(
+          "Replace the example"
+        );
+      }
+      expect(verificationProfile(entry)).toBe("person123");
+      assertCaseShape(entry);
+      expect(() =>
+        assertCaseShape({ ...entry, linkedinTargetType: undefined })
+      ).toThrow("LinkedIn");
+      expect(() =>
+        assertCaseShape({ ...entry, connectionId: "other" })
+      ).toThrow("LinkedIn");
+    }
+  });
+
+  it("checks LinkedIn member and Page identity and the saved audience", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === "linkedin-text")!;
+    entry.linkedinProfileId = "456";
+    const member = { profileId: "456", linkedinTargetType: "member" };
+    const page = { ...member, linkedinTargetType: "organization" };
+    expect(matchesDestination(entry, member)).toBe(true);
+    expect(
+      matchesDestination({ ...entry, linkedinProfileId: undefined }, member)
+    ).toBe(false);
+    expect(matchesDestination(entry, page)).toBe(false);
+    const provider = entry.content.providerSettings;
+    if (provider?.type !== "LINKEDIN") {
+      throw new Error("Expected explicit LinkedIn audience");
+    }
+    provider.settings.visibility = "CONNECTIONS";
+    assertCaseShape(entry, true);
+    assertLinkedInDispatch(entry, provider);
+    expect(() =>
+      assertLinkedInDispatch(entry, {
+        ...provider,
+        settings: { ...provider.settings, visibility: "PUBLIC" },
+      })
+    ).toThrow("changed before dispatch");
+    const receipt = {
+      platform: "LINKEDIN",
+      postId: "post",
+      connectionId: entry.connectionId,
+      profileId: "456",
+      organization: false,
+      visibility: "CONNECTIONS",
+      remoteId: "urn:li:share:123",
+    };
+    const target = {
+      postId: "post",
+      platformPostId: receipt.remoteId,
+      platformPostUrl: "https://www.linkedin.com/feed/update/urn:li:share:123",
+      receipt,
+    };
+    assertMediaReceipt(entry, target);
+    for (const change of [
+      { organization: true },
+      { visibility: "PUBLIC" },
+      { profileId: "another" },
+      { remoteId: "urn:li:share:999" },
+    ]) {
+      expect(() =>
+        assertMediaReceipt(entry, {
+          ...target,
+          receipt: { ...receipt, ...change },
+        })
+      ).toThrow("LinkedIn receipt");
+    }
+    entry.linkedinTargetType = "organization";
+    expect(matchesDestination(entry, member)).toBe(false);
+    expect(matchesDestination(entry, page)).toBe(true);
+    expect(() => assertCaseShape(entry, true)).toThrow("Pages");
+    provider.settings.visibility = "PUBLIC";
+    assertCaseShape(entry, true);
+    assertMediaReceipt(entry, {
+      ...target,
+      receipt: { ...receipt, organization: true, visibility: "PUBLIC" },
+    });
+    entry.linkedinProfileId = "urn:li:organization:456";
+    expect(
+      matchesDestination(entry, { profileId: entry.linkedinProfileId })
+    ).toBe(true);
+    entry.linkedinTargetType = "member";
+    expect(() => assertCaseShape(entry, true)).toThrow("LinkedIn");
+  });
+
   it("keeps LinkedIn text opt-in and rejects blank or media submissions", async () => {
     Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
     expect(selectedCaseNames()).not.toContain("linkedin-text");
@@ -2722,6 +2918,7 @@ describe("live publishing case selection", () => {
       new URL("./live-publishing.manifest.example.json", import.meta.url)
     );
     const entry = cases.find((item) => item.name === name)!;
+    entry.linkedinProfileId = "person123";
     const text = cases.find((item) => item.name === "linkedin-text")!;
     expect(() => assertCaseShape({ ...entry, name: "linkedin-text" })).toThrow(
       "selected format"
@@ -2869,9 +3066,10 @@ liveDescribe("explicit production-account publishing matrix", () => {
           workspaceId: string;
           memberId: string;
           profileId: string;
+          linkedinTargetType: string | null;
           googleBusinessAccount: string | null;
         }>`
-          SELECT c.metadata->>'googleBusinessAccount' AS "googleBusinessAccount",c.id, c.platform, c.profile_id AS "profileId", c.workspace_id AS "workspaceId",
+          SELECT c.metadata->>'linkedinTargetType' AS "linkedinTargetType", c.metadata->>'googleBusinessAccount' AS "googleBusinessAccount",c.id, c.platform, c.profile_id AS "profileId", c.workspace_id AS "workspaceId",
                  wm.id AS "memberId"
           FROM active_connections c
           JOIN workspaces w ON w.id = c.workspace_id
@@ -2887,14 +3085,10 @@ liveDescribe("explicit production-account publishing matrix", () => {
         const uploads: LiveCase[] = [];
         for (const entry of cases) {
           const connection = allowed.get(entry.connectionId);
-          const expectedProfile = verificationProfile(entry);
           if (
             !connection ||
             connection.platform !== entry.platform ||
-            (entry.platform === "GOOGLE_BUSINESS" &&
-              connection.googleBusinessAccount !==
-                entry.googleBusinessAccount) ||
-            (expectedProfile && connection.profileId !== expectedProfile)
+            !matchesDestination(entry, connection)
           ) {
             throw new Error(
               `${entry.name} must reference an explicit matching connection in the user's personal workspace`
@@ -2944,9 +3138,9 @@ liveDescribe("explicit production-account publishing matrix", () => {
                 throw new Error("Authorized connection disappeared");
               }
               const externalId = `live:${runId}:${entry.name}`;
-              const fingerprint = verificationProfile(entry)
-                ? yield* Effect.promise(() => contentFingerprint(entry))
-                : null;
+              const fingerprint = yield* Effect.promise(() =>
+                contentFingerprint(entry)
+              );
               const existing = yield* sql<{
                 fingerprint: string | null;
                 superseded: boolean;
@@ -2969,10 +3163,9 @@ liveDescribe("explicit production-account publishing matrix", () => {
                   AND t.connection_id = ${entry.connectionId}`;
               if (existing[0]) {
                 if (
-                  verificationProfile(entry) &&
-                  (existing.length !== 1 ||
-                    existing[0].superseded ||
-                    existing[0].fingerprint !== fingerprint)
+                  existing.length !== 1 ||
+                  existing[0].superseded ||
+                  existing[0].fingerprint !== fingerprint
                 ) {
                   throw new Error(
                     "Run no longer matches the selected profile and content"
@@ -2996,13 +3189,11 @@ liveDescribe("explicit production-account publishing matrix", () => {
                       `${entry.name} has an incomplete persisted result in run ${runId}`
                     );
                   }
-                  if (verificationProfile(entry)) {
-                    seeded.push({
-                      name: entry.name,
-                      ...existing[0],
-                      alreadyPublished: true,
-                    });
-                  }
+                  seeded.push({
+                    name: entry.name,
+                    ...existing[0],
+                    alreadyPublished: true,
+                  });
                   continue;
                 }
                 if (existing[0].targetStatus === "failed") {
@@ -3109,6 +3300,9 @@ liveDescribe("explicit production-account publishing matrix", () => {
                   ) {
                     throw new Error("Verification target changed");
                   }
+                  if (entry.platform === "LINKEDIN") {
+                    assertLinkedInDispatch(entry, ctx.content.providerSettings);
+                  }
                   if (entry.platform === "YOUTUBE") {
                     assertPrivateYouTube(entry, ctx.content.providerSettings);
                   }
@@ -3116,11 +3310,10 @@ liveDescribe("explicit production-account publishing matrix", () => {
                     assertPrivateTikTok(entry, ctx.content.providerSettings);
                   }
                   const selectedProfile = verificationProfile(entry);
-                  if (!selectedProfile) {
-                    return runPublish(platform, ctx, store);
-                  }
-                  if (!ctx.persistProviderState) {
-                    throw new Error("Missing verification checkpoint");
+                  if (!(selectedProfile && ctx.persistProviderState)) {
+                    throw new Error(
+                      "Missing verification profile or checkpoint"
+                    );
                   }
                   return runPublish(
                     platform,
@@ -3135,8 +3328,8 @@ liveDescribe("explicit production-account publishing matrix", () => {
                         ctx.persistProviderState
                       ),
                     },
-                    platform === "GOOGLE_BUSINESS"
-                      ? businessVerificationStore(entry, store)
+                    platform === "GOOGLE_BUSINESS" || platform === "LINKEDIN"
+                      ? destinationVerificationStore(entry, store)
                       : store
                   );
                 }
@@ -3178,7 +3371,7 @@ liveDescribe("explicit production-account publishing matrix", () => {
           if (entry.platform === "TIKTOK") {
             assertTikTokReceipt(entry, target);
           }
-          if (entry.platform === "INSTAGRAM") {
+          if (entry.platform === "INSTAGRAM" || entry.platform === "LINKEDIN") {
             assertMediaReceipt(entry, target);
           }
           if (entry.platform === "FACEBOOK") {
