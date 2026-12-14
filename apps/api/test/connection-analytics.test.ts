@@ -58,6 +58,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 it("refreshes one expired YouTube grant under contention and isolates reports by range, owner and revision", async () => {
   const requests: string[] = [];
+  let conflicting = false;
   let views = 10;
   let httpStatus = 200;
   const channel = crypto.randomUUID();
@@ -72,17 +73,21 @@ it("refreshes one expired YouTube grant under contention and isolates reports by
       "Bearer rotated"
     );
     if (url.origin === "https://www.googleapis.com") {
+      const video = {
+        id: "reported",
+        snippet: {
+          channelId: channel,
+          title: "Report",
+          publishedAt: "2026-03-06T00:00:00Z",
+        },
+      };
       return Response.json({
-        items: [
-          {
-            id: "reported",
-            snippet: {
-              channelId: channel,
-              title: "Report",
-              publishedAt: "2026-03-06T00:00:00Z",
-            },
-          },
-        ],
+        items: conflicting
+          ? [
+              video,
+              { ...video, snippet: { ...video.snippet, title: "Changed" } },
+            ]
+          : [video],
       });
     }
     if (url.origin !== "https://youtubeanalytics.googleapis.com") {
@@ -145,6 +150,13 @@ it("refreshes one expired YouTube grant under contention and isolates reports by
       expect(requests).toHaveLength(reads + 4);
       expireReports();
       views = 15;
+      conflicting = true;
+      const beforeConflict = [...cache];
+      expect(yield* Effect.result(load())).toMatchObject({
+        failure: { retryable: false },
+      });
+      expect([...cache]).toEqual(beforeConflict);
+      conflicting = false;
       expect((yield* load()).current.totals.impressions).toBe(15);
       expireReports();
       httpStatus = 429;

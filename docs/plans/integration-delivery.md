@@ -82,6 +82,10 @@ The [PV09 verification cases](launch-provider-acceptance.md) are opt-in. Offline
 
 ## 2. Analytics
 
+**Facebook, Pinterest and YouTube reports · 2026-12-14.** Facebook Page rankings follow cursors for up to ten pages to find ten distinct posts. An empty first page can still lead to a linked publishing receipt. Pinterest comparisons keep daily values inside the retention window and withhold incomplete totals and percentage changes. YouTube preserves report order for engagement ties and rejects conflicting metadata for a ranked video before updating the cache. Facebook and YouTube bypass older ranking samples. Pinterest keys include the cutoff for partially retained windows.
+
+Mocked provider tests and disposable PostgreSQL cover pagination, cache reuse, denied reads and recovery after conflicting metadata. Local evidence is in `.context/fb-pages-*` and `.context/yt-ranking-*`. Live provider verification remains open.
+
 **X and TikTok report pagination · 2026-12-14.** The X reader follows [timeline continuation tokens](https://docs.x.com/x-api/users/get-posts) across short or empty pages. It collects at most 100 unique posts in five requests per period and sends one [analytics request](https://docs.x.com/x-api/posts/get-post-analytics) for a nonempty sample. Overlapping IDs must agree on author, timestamp and text. Repeated tokens, conflicting posts and an unfinished sample at the page limit fail the report. A permission error during pagination prevents stale fallback. The field selection uses `post.fields` from the [X OpenAPI document](https://api.x.com/2/openapi.json).
 
 TikTok counts each video once using the last observation on overlapping pages, including corrections to zero. A conflicting publication time fails the report. Local HTTP and PostgreSQL fixtures under `.context/x-pages-*` cover both readers. Neither feature flag was enabled for live accounts.

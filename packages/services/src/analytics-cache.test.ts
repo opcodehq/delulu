@@ -15,7 +15,7 @@ describe("AnalyticsCache", () => {
     );
   });
 
-  it("separates verified Meta rankings from incomplete cached samples", () => {
+  it("separates verified Meta and YouTube rankings from older cached samples", () => {
     const input = {
       workspaceId: "w",
       connectionId: "c",
@@ -28,6 +28,9 @@ describe("AnalyticsCache", () => {
       expect(recentMediaCacheKey({ ...input, platform })).not.toBe(old);
     }
     expect(recentMediaCacheKey({ ...input, platform: "LINKEDIN" })).toBe(old);
+    expect(recentMediaCacheKey({ ...input, platform: "YOUTUBE" })).not.toBe(
+      "analytics:insights:v4:w:c:1:recent-media:2026-01-01:2026-01-08"
+    );
   });
 
   it("isolates clipped reports from empty historical samples without invalidating complete periods", () => {

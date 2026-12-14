@@ -135,11 +135,12 @@ export const recentMediaCacheKey = (input: {
   readonly connectionId: string;
   readonly revision: string;
 }): string => {
-  // v4 Meta rankings can contain partial page walks.
+  // v4 allowed partial Meta pages and ambiguous YouTube metadata.
   const version =
     input.platform === "INSTAGRAM" ||
     input.platform === "THREADS" ||
-    input.platform === "FACEBOOK"
+    input.platform === "FACEBOOK" ||
+    input.platform === "YOUTUBE"
       ? "v5"
       : "v4";
   const period =

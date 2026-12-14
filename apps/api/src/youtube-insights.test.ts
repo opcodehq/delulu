@@ -129,3 +129,49 @@ it("joins unique report IDs only to videos from the connected channel", async ()
   ]);
   expect(fetcher.mock.calls[1][0].searchParams.get("id")).toBe("one,two,gone");
 });
+
+const snippet = {
+  channelId: connection.profileId,
+  title: "First",
+  publishedAt: "2026-03-01T00:00:00Z",
+};
+function rankedVideos(items: unknown[]) {
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(
+      report(
+        [
+          ["one", 1, 20, 2, 3],
+          ["two", 1, 10, 2, 3],
+        ],
+        "video"
+      )
+    )
+    .mockResolvedValueOnce(Response.json({ items }));
+  vi.stubGlobal("fetch", fetcher);
+  return youtubeVideos(connection, { ...range, limit: 50 });
+}
+it("preserves the report order for tied video interactions despite reordered metadata", async () => {
+  const first = { id: "one", snippet };
+  const rows = await Effect.runPromise(
+    rankedVideos([
+      { id: "two", snippet: { ...snippet, title: "Second" } },
+      first,
+      first,
+    ])
+  );
+  expect(rows.map(({ id }) => id)).toEqual(["one", "two"]);
+});
+it.each([
+  { title: "changed" },
+  { channelId: "other" },
+  { publishedAt: "2026-03-02T00:00:00Z" },
+])("refuses conflicting YouTube metadata for a single report ID %o", async (patch) => {
+  const rows = rankedVideos([
+    { id: "one", snippet },
+    { id: "one", snippet: { ...snippet, ...patch } },
+  ]);
+  expect(await Effect.runPromise(Effect.result(rows))).toMatchObject({
+    failure: { retryable: false },
+  });
+});

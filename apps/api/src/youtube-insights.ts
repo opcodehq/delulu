@@ -16,16 +16,15 @@ const reportSchema = Schema.Struct({
   columnHeaders: Schema.Array(Schema.Struct({ name: Schema.String })),
   rows: Schema.optional(Schema.Array(Schema.Array(Schema.Unknown))),
 });
+const videoSnippet = Schema.Struct({
+  channelId: Schema.String,
+  title: Schema.String,
+  publishedAt: Schema.String,
+});
+const sameSnippet = Schema.toEquivalence(videoSnippet);
 const videoSchema = Schema.Struct({
   items: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      snippet: Schema.Struct({
-        channelId: Schema.String,
-        title: Schema.String,
-        publishedAt: Schema.String,
-      }),
-    })
+    Schema.Struct({ id: Schema.String, snippet: videoSnippet })
   ),
 });
 const videoId = /^[A-Za-z0-9_-]+$/;
@@ -159,18 +158,29 @@ export const youtubeVideos = Effect.fn("YouTube.videos")(function* (
     channel.accessToken,
     "YouTube"
   );
-  const results = new Map<string, typeof InsightMedia.Type>();
+  const snippets = new Map<string, typeof videoSnippet.Type>();
   for (const { id, snippet } of videos.items) {
-    const metrics = records.get(id);
-    if (!metrics || snippet.channelId !== channel.profileId) {
+    if (!records.has(id)) {
+      continue;
+    }
+    const previous = snippets.get(id);
+    if (previous && !sameSnippet(previous, snippet)) {
+      return yield* invalid();
+    }
+    snippets.set(id, snippet);
+  }
+  // Analytics report order breaks engagement ties. Metadata may arrive in any order.
+  const results: (typeof InsightMedia.Type)[] = [];
+  for (const [id, metrics] of records) {
+    const snippet = snippets.get(id);
+    if (snippet?.channelId !== channel.profileId) {
       continue;
     }
     const time = Date.parse(snippet.publishedAt);
     if (!Number.isFinite(time)) {
       return yield* invalid();
     }
-    results.set(
-      id,
+    results.push(
       InsightMedia.make({
         id,
         caption: snippet.title,
@@ -183,5 +193,5 @@ export const youtubeVideos = Effect.fn("YouTube.videos")(function* (
       })
     );
   }
-  return [...results.values()];
+  return results;
 });
