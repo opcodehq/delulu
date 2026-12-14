@@ -6,6 +6,7 @@ import {
   linkedInAudienceLabels,
   linkedInPollLabels,
 } from "@delulu/core/publishing/linkedin";
+import { threadsReplyLabels } from "@delulu/core/publishing/threads";
 import { parseTwitterPostId } from "@delulu/core/publishing/twitter";
 import { youtubeVideoTitle } from "@delulu/core/publishing/youtube";
 import { Button } from "@delulu/design-system/components/ui/button";
@@ -337,6 +338,50 @@ function ReviewDestination({
       <BusinessReview connectionId={connectionId} settings={settings.values} />
     );
   }
+  if (settings.platform === "FACEBOOK") {
+    const { shareToStory, privacy, destinationLink } = settings.values;
+    return (
+      <div className="space-y-1 text-sm [overflow-wrap:anywhere]">
+        <p>
+          Facebook Page {shareToStory ? "Story" : "post"} ·{" "}
+          {privacy === "PUBLIC" ? "Public" : "Unsupported audience"}
+        </p>
+        {destinationLink && <p>Page link · {destinationLink}</p>}
+      </div>
+    );
+  }
+  if (settings.platform === "INSTAGRAM") {
+    const { shareToStory, shareToFeed, trialReels, graduationStrategy } =
+      settings.values;
+    if (shareToStory) {
+      return <p className="text-sm">Instagram Story</p>;
+    }
+    return (
+      <div className="space-y-1 text-sm">
+        {trialReels ? (
+          <p>
+            Trial Reel ·{" "}
+            {graduationStrategy === "MANUAL"
+              ? "Manual sharing"
+              : "Automatic sharing based on performance"}
+          </p>
+        ) : (
+          <p>Instagram feed post or Reel</p>
+        )}
+        <p>Share Reel to feed · {disclosure(shareToFeed)}</p>
+      </div>
+    );
+  }
+  if (settings.platform === "THREADS") {
+    const { replyControl, topicTag, previewLink } = settings.values;
+    return (
+      <div className="space-y-1 text-sm [overflow-wrap:anywhere]">
+        <p>Who can reply · {threadsReplyLabels[replyControl]}</p>
+        {topicTag && <p>First post topic · {topicTag}</p>}
+        {previewLink && <p>First post preview · {previewLink}</p>}
+      </div>
+    );
+  }
   if (settings.platform === "PINTEREST") {
     const { boardId, boardSectionId, destinationLink } = settings.values;
     return (
@@ -552,6 +597,17 @@ function ReviewGroup({
             <p className="text-muted-foreground">
               {segment.media.length} media attachment(s)
             </p>
+          )}
+          {segment.media.map(
+            (attachment, position) =>
+              attachment.altText && (
+                <p
+                  className="whitespace-pre-wrap [overflow-wrap:anywhere]"
+                  key={`${attachment.id}:${position}`}
+                >
+                  Attachment {position + 1} description · {attachment.altText}
+                </p>
+              )
           )}
         </div>
       ))}

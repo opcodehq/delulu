@@ -1,19 +1,39 @@
 import { expect, test } from "@playwright/test";
+import type { FixtureConfig } from "../fixtures";
 import { guardFixtureRequests } from "./fixture-guards";
 
 guardFixtureRequests();
 const reviewQueue = /Review queue/;
+const video: NonNullable<FixtureConfig["reviewPublication"]> = {
+  connectionId: "connection_youtube",
+  settings: {
+    platform: "YOUTUBE",
+    values: {
+      privacy: "UNLISTED",
+      madeForKids: false,
+      containsSyntheticMedia: true,
+      category: { id: "22", regionCode: "GB" },
+    },
+  },
+  segments: [
+    {
+      text: "Scheduled caption",
+      tags: ["selected video", "launch"],
+      media: [{ id: "media_video1234567" }],
+    },
+  ],
+};
 
 test("YouTube tags restore and save independently of the scheduled revision", async ({
   page,
 }) => {
-  await page.addInitScript(() => {
+  await page.addInitScript((reviewPublication) => {
     window.fixtureConfig = {
       revisionPost: "scheduled",
-      youtubePost: true,
+      reviewPublication,
       connections: true,
     };
-  });
+  }, video);
   await page.goto("/post/post_fixture0001");
   const tags = page.getByRole("textbox", { name: "YouTube tags", exact: true });
   await expect(tags).toHaveValue("new draft\nstudio");
@@ -45,14 +65,14 @@ test("YouTube tags restore and save independently of the scheduled revision", as
 test("YouTube review shows the selected audience, disclosures and tags", async ({
   page,
 }) => {
-  await page.addInitScript(() => {
+  await page.addInitScript((reviewPublication) => {
     window.fixtureConfig = {
       team: { role: "approver", publicShareLinks: false },
       revisionPost: "scheduled",
       pendingReview: true,
-      youtubePost: true,
+      reviewPublication,
     };
-  });
+  }, video);
   await page.goto("/posts");
   await page.getByRole("combobox").filter({ hasText: "Draft" }).click();
   await page.getByRole("option", { name: reviewQueue }).click();

@@ -2,6 +2,7 @@ import type { WorkspaceRole } from "@delulu/core";
 import type { AgencyView } from "@delulu/core/domain/agency";
 import type { BrandPresentation } from "@delulu/core/domain/brand";
 import type { TwitterSettings } from "@delulu/core/publishing/post";
+import type { PostView, TargetView } from "@/shared/workspace-views";
 import {
   type AgencyCustomerFixtureConfig,
   agencyCustomerFixture,
@@ -94,7 +95,7 @@ const revisionPost = (
   platform?: "PINTEREST" | "LINKEDIN" | "BLUESKY"
 ) => {
   const groupId = "post_group_123456789012";
-  const youtube = window.fixtureConfig?.youtubePost;
+  const publication = window.fixtureConfig?.reviewPublication;
   const cast = window.fixtureConfig?.farcasterPost;
   const business = window.fixtureConfig?.businessReview;
   const baseTarget = {
@@ -200,19 +201,11 @@ const revisionPost = (
     postedAt: status === "published" ? now : null,
     error: null,
   };
-  const target = youtube
+  const target = publication
     ? {
         ...baseTarget,
-        connectionId: "connection_youtube",
-        settings: {
-          platform: "YOUTUBE",
-          values: {
-            privacy: "UNLISTED",
-            madeForKids: false,
-            containsSyntheticMedia: true,
-            category: { id: "22", regionCode: "GB" },
-          },
-        },
+        settings: publication.settings,
+        connectionId: publication.connectionId,
       }
     : baseTarget;
   return {
@@ -231,7 +224,9 @@ const revisionPost = (
             text: window.fixtureConfig?.linkedinMentions
               ? "Jane and Jane at Acme"
               : "New draft caption",
-            ...(youtube && { tags: ["new draft", "studio"] }),
+            ...(publication?.settings.platform === "YOUTUBE" && {
+              tags: ["new draft", "studio"],
+            }),
             ...(platform === "LINKEDIN" &&
             !window.fixtureConfig?.linkedinCard &&
             !window.fixtureConfig?.linkedinPoll &&
@@ -272,14 +267,11 @@ const revisionPost = (
       {
         id: groupId,
         isDefault: true,
-        segments: [
+        segments: publication?.segments ?? [
           {
             text: window.fixtureConfig?.linkedinMentions
               ? "Jane at launch"
               : "Scheduled caption",
-            ...(youtube && {
-              tags: ["selected video", "launch"],
-            }),
             media: [],
           },
         ],
@@ -530,7 +522,9 @@ export interface FixtureConfig
   linkedinCard?: boolean;
   linkedinAudience?: "CONNECTIONS" | "LOGGED_IN";
   linkedinMentions?: boolean;
-  youtubePost?: boolean;
+  reviewPublication?: Pick<TargetView, "settings" | "connectionId"> & {
+    segments: PostView["groups"][number]["segments"];
+  };
   twitterReview?: TwitterSettings;
   reviewGroups?: "multiple" | "missing";
   linkedinPoll?: boolean;
