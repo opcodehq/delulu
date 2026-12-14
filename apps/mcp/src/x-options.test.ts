@@ -475,6 +475,52 @@ describe("MCP X options", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  it("pins a reply for review and lets the editor explicitly remove only the parent", async () => {
+    const parent = "1987654321098765432";
+    const saved = {
+      platform: "TWITTER",
+      values: { replyRestriction: "following", replyToTweetId: parent },
+    };
+    const { client, create, update } = fakeApi([
+      { connectionId: x.id, groupId: "default", settings: saved },
+    ]);
+    const tools = await connectTools(client);
+    try {
+      const review = await tools.callTool({
+        name: "submit_post_for_review",
+        arguments: {
+          workspaceId,
+          idempotencyKey: "reply-1",
+          intent: "publish_now",
+          socialProviderIds: [x.id],
+          content: [
+            { name: "Reply", order: 0, text: "More details", media: [] },
+          ],
+          x: { replyRestriction: "following", replyToPost: parent },
+        },
+      });
+      expect(review.isError).toBeFalsy();
+      expect(targetSettings(create.mock.calls[0]?.[0])[0]?.settings).toEqual(
+        saved
+      );
+      const clear = await tools.callTool({
+        name: "update_post",
+        arguments: {
+          workspaceId,
+          id: "post_aaaaaaaaaaaa",
+          x: { replyToPost: null },
+        },
+      });
+      expect(clear.isError).toBeFalsy();
+      expect(targetSettings(update.mock.calls[0]?.[0])[0]?.settings).toEqual({
+        platform: "TWITTER",
+        values: { replyRestriction: "following" },
+      });
+    } finally {
+      await tools.close();
+    }
+  });
+
   it("update_post keeps saved target settings and applies X changes", async () => {
     const saved = {
       platform: "TWITTER",

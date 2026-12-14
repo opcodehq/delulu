@@ -246,3 +246,35 @@ it(
     }),
   15_000
 );
+
+it(
+  "keys X reply retries by parent without turning other targets into replies",
+  () =>
+    withThreadApi(async ({ run, writes }) => {
+      const parent = "1987654321098765432";
+      const reply = [...args, "--reply-to", parent];
+      await run(...reply);
+      await run(...reply);
+      expect(writes).toHaveLength(1);
+      expect(writes[0]).toHaveProperty(
+        "targets.1.settings.values.replyToTweetId",
+        parent
+      );
+      expect(writes[0]).not.toHaveProperty(
+        "targets.0.settings.values.replyToTweetId"
+      );
+      await run(...args, "--reply-to", "456");
+      expect(writes[1]).toHaveProperty(
+        "targets.1.settings.values.replyToTweetId",
+        "456"
+      );
+      await expect(run(...reply, "--quote", "789")).rejects.toMatchObject({
+        code: 2,
+      });
+      await expect(
+        run(...args, "--reply-to", "https://elsewhere.test/wiz/status/1")
+      ).rejects.toMatchObject({ code: 2 });
+      expect(writes).toHaveLength(2);
+    }),
+  15_000
+);
