@@ -56,11 +56,13 @@ test("single post TikTok starts without a public audience", async ({
   if (mobile) {
     await open.click();
   }
-  await expect(
-    page
-      .getByRole(mobile ? "dialog" : "complementary", { name: "Post settings" })
-      .getByText("Studio Films: Choose TikTok privacy in channel options")
-  ).toBeVisible();
+  const settings = page.getByRole(mobile ? "dialog" : "complementary", {
+    name: "Post settings",
+  });
+  const missingPrivacy = settings.getByText(
+    "Studio Films: Choose TikTok privacy in channel options"
+  );
+  await expect(missingPrivacy).toBeVisible();
   await page.getByRole("button", { name: "Studio Films options" }).click();
   const privacy = page.getByRole("combobox", { name: "Privacy Level" });
   await expect(privacy).toHaveText("Select privacy level");
@@ -71,8 +73,9 @@ test("single post TikTok starts without a public audience", async ({
     page.getByRole("switch", { name: "Allow Comment" })
   ).not.toBeChecked();
   await page.keyboard.press("Escape");
+  await expect(missingPrivacy).toHaveCount(0);
   await expect(
-    page.getByText(
+    settings.getByText(
       "Studio Films: TikTok requires a video or at least one photo",
       { exact: true }
     )
