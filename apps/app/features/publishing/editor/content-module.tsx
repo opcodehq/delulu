@@ -144,7 +144,10 @@ export function ContentModule({
       )?.content || [];
 
   const updateSegment = useCallback(
-    (order: number, fields: { text: string } | { title: string }) => {
+    (
+      order: number,
+      fields: { text: string } | { title: string } | { tags: string[] }
+    ) => {
       if (isGlobal) {
         setPost((currentPost) => ({
           ...currentPost,
@@ -584,6 +587,7 @@ export function ContentModule({
         captionLength={captionLength}
         characterLimit={characterLimit}
         onRemoveVideo={() => handleRemoveVideo(0)}
+        onTagsChange={(tags) => updateSegment(0, { tags })}
         onTextChange={(text) => updateSegment(0, { text })}
         onThumbnailUpdate={(thumbnail) => handleThumbnailUpdate(0, thumbnail)}
         onTitleChange={
@@ -595,6 +599,7 @@ export function ContentModule({
         showYouTubeTitle={showYouTubeTitle}
         socialId={socialId}
         socialType={effectiveSocialType}
+        tags={content[0]?.tags}
         text={content[0]?.text || ""}
         title={content[0]?.title}
         videoMedia={

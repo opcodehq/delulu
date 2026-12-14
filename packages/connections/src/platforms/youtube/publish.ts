@@ -2,7 +2,10 @@ import {
   getValidMediaUrls,
   providerSettingSchema,
 } from "@delulu/core/publishing/post";
-import { youtubeContentIssue } from "@delulu/core/publishing/youtube";
+import {
+  youtubeContentIssue,
+  youtubeVideoTitle,
+} from "@delulu/core/publishing/youtube";
 import { Effect } from "effect";
 import {
   ambiguousPublish,
@@ -168,10 +171,7 @@ async function uploadVideo(
                 ? undefined
                 : { hasPaidProductPlacement: paid },
             snippet: {
-              title:
-                content.title?.trim() ||
-                Array.from(content.text.trim()).slice(0, 80).join("") ||
-                "Untitled video",
+              title: youtubeVideoTitle(content),
               description: content.text,
               tags: content.tags ?? [],
               categoryId: settings?.category?.id,

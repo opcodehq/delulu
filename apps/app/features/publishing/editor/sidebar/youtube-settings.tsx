@@ -13,13 +13,8 @@ import {
 import { Switch } from "@delulu/design-system/components/ui/switch";
 import { useStore } from "@/features/publishing/store";
 
+import { youtubeVisibility } from "@/features/publishing/youtube-visibility";
 import { YouTubeCategory } from "./youtube-category";
-
-const VISIBILITY: { value: YouTubeSettings["privacy"]; label: string }[] = [
-  { value: "PUBLIC", label: "Public" },
-  { value: "UNLISTED", label: "Unlisted" },
-  { value: "PRIVATE", label: "Private" },
-];
 
 export function YouTubeSettingsDisplay({ providerId }: { providerId: string }) {
   const setProviderSettings = useStore((state) => state.setProviderSettings);
@@ -51,9 +46,9 @@ export function YouTubeSettingsDisplay({ providerId }: { providerId: string }) {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {VISIBILITY.map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {option.label}
+            {Object.entries(youtubeVisibility).map(([value, label]) => (
+              <SelectItem key={value} value={value}>
+                {label}
               </SelectItem>
             ))}
           </SelectContent>

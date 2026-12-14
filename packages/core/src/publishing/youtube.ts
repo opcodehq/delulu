@@ -11,6 +11,29 @@ export function youtubeLength(text: string) {
   return length;
 }
 
+export function youtubeVideoTitle({
+  title,
+  text,
+}: {
+  title?: string;
+  text: string;
+}) {
+  return (
+    title?.trim() ||
+    Array.from(text.trim()).slice(0, 80).join("") ||
+    "Untitled video"
+  );
+}
+
+export const YOUTUBE_TAG_LIMIT = 500;
+
+export function youtubeTagLength(tags: readonly string[]) {
+  return tags.reduce(
+    (size, tag) => size + youtubeLength(tag) + (tag.includes(" ") ? 2 : 0),
+    Math.max(0, tags.length - 1)
+  );
+}
+
 interface YouTubeSegment<Media> {
   readonly text: string;
   readonly title?: string;
@@ -41,11 +64,10 @@ export function youtubeContentIssue<Media>(
   if (youtubeLength(text) > YOUTUBE_DESCRIPTION_LIMIT || forbidden.test(text)) {
     return "YouTube descriptions allow up to 5000 characters without angle brackets.";
   }
-  const length = tags.reduce(
-    (size, tag) => size + youtubeLength(tag) + (tag.includes(" ") ? 2 : 0),
-    Math.max(0, tags.length - 1)
-  );
-  if (length > 500 || tags.some((tag) => !tag.trim())) {
+  if (
+    youtubeTagLength(tags) > YOUTUBE_TAG_LIMIT ||
+    tags.some((tag) => !tag.trim())
+  ) {
     return "Use non-empty YouTube tags totaling at most 500 characters including separators and quotes.";
   }
 }

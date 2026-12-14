@@ -7,6 +7,7 @@ import {
   linkedInPollLabels,
 } from "@delulu/core/publishing/linkedin";
 import { parseTwitterPostId } from "@delulu/core/publishing/twitter";
+import { youtubeVideoTitle } from "@delulu/core/publishing/youtube";
 import { Button } from "@delulu/design-system/components/ui/button";
 import {
   Dialog,
@@ -39,6 +40,7 @@ import { LinkedInMentions } from "../linkedin-mentions";
 import { LinkedInSource } from "../linkedin-reshare";
 import { normalizePlatform, platformLabel } from "../social-platform";
 import { twitterReplyLabels } from "../twitter-audiences";
+import { youtubeVisibility } from "../youtube-visibility";
 
 type TimingDecision =
   | { missedSlot: "publish_now" }
@@ -319,6 +321,10 @@ function PollReview({
   );
 }
 
+function disclosure(value?: boolean) {
+  return value === undefined ? "Unspecified" : value ? "Yes" : "No";
+}
+
 function ReviewDestination({
   settings,
   connectionId,
@@ -348,6 +354,36 @@ function ReviewDestination({
     settings.values.reshareOf !== undefined
   ) {
     return <LinkedInSource urn={settings.values.reshareOf} />;
+  }
+  if (settings.platform === "YOUTUBE") {
+    const {
+      privacy,
+      madeForKids,
+      containsSyntheticMedia,
+      hasPaidProductPlacement,
+      category,
+      ageRestriction,
+    } = settings.values;
+    return (
+      <div className="space-y-1 text-sm">
+        <p>YouTube visibility · {youtubeVisibility[privacy]}</p>
+        <p>Made for kids · {disclosure(madeForKids)}</p>
+        <p>
+          Altered or synthetic content · {disclosure(containsSyntheticMedia)}
+        </p>
+        <p>Paid product placement · {disclosure(hasPaidProductPlacement)}</p>
+        {category && (
+          <p>
+            Category · {category.id} ({category.regionCode})
+          </p>
+        )}
+        {ageRestriction && (
+          <p className="text-destructive">
+            This upload cannot apply an age restriction.
+          </p>
+        )}
+      </div>
+    );
   }
   if (settings.platform === "TIKTOK") {
     const {
@@ -458,6 +494,9 @@ function ReviewGroup({
   group: PostView["groups"][number];
   targets: PostView["targets"];
 }) {
+  const hasYouTube = targets.some(
+    ({ settings }) => settings.platform === "YOUTUBE"
+  );
   return (
     <fieldset className="min-w-0 space-y-2 border-t pt-2">
       <legend className="sr-only">Publication content</legend>
@@ -496,8 +535,19 @@ function ReviewGroup({
       ))}
       {group.segments.map((segment, index) => (
         <div className="space-y-1 text-sm" key={`${group.id}:${index}`}>
-          {segment.title && <p className="font-medium">{segment.title}</p>}
+          {hasYouTube ? (
+            <p className="font-medium [overflow-wrap:anywhere]">
+              YouTube title · {youtubeVideoTitle(segment)}
+            </p>
+          ) : (
+            segment.title && <p className="font-medium">{segment.title}</p>
+          )}
           <p className="whitespace-pre-wrap">{segment.text || "No text"}</p>
+          {hasYouTube && segment.tags?.length ? (
+            <p className="[overflow-wrap:anywhere]">
+              YouTube tags · {segment.tags.join(" · ")}
+            </p>
+          ) : null}
           {segment.media.length > 0 && (
             <p className="text-muted-foreground">
               {segment.media.length} media attachment(s)

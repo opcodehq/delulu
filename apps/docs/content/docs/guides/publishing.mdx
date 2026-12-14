@@ -72,6 +72,17 @@ Paid partnerships cannot use `SELF_ONLY`. Set `isAigc` to label AI-generated con
 Delulu checks eligibility again before starting a new delivery. If an account restriction
 changes, get the creator's updated choice and review the changed revision before publishing.
 
+## Edit and review YouTube tags
+
+Enter one tag per line under **YouTube tags**. A comma inside a line stays in
+the tag. The counter includes separators and quotes around tags with spaces.
+Clear the field to remove all tags. In the API, set `tags` on the video segment
+to an array of strings, or use `[]` to clear it.
+
+Before approving a post, check the tags, visibility, audience, category and
+disclosures in the approval dialog. These belong to the submitted revision.
+Saving a newer draft leaves that revision unchanged.
+
 ## Declare paid product placement on YouTube
 
 Open the channel settings in the composer and choose **Yes**, **No** or

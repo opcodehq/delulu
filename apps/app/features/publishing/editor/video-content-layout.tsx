@@ -4,8 +4,10 @@ import type { SocialType } from "@delulu/core/publishing/post";
 import { SocialTypes } from "@delulu/core/publishing/post";
 import {
   YOUTUBE_DESCRIPTION_LIMIT,
+  YOUTUBE_TAG_LIMIT,
   YOUTUBE_TITLE_LIMIT,
   youtubeLength,
+  youtubeTagLength,
 } from "@delulu/core/publishing/youtube";
 import { Badge } from "@delulu/design-system/components/ui/badge";
 import { Button } from "@delulu/design-system/components/ui/button";
@@ -39,6 +41,8 @@ interface VideoContentLayoutProps {
   text: string;
   pinTitle?: React.ReactNode;
   title?: string;
+  tags?: readonly string[];
+  onTagsChange: (tags: string[]) => void;
   onTextChange: (text: string) => void;
   onTitleChange?: (title: string) => void;
   onThumbnailUpdate: (thumbnail: {
@@ -114,6 +118,8 @@ export function VideoContentLayout({
   text,
   pinTitle,
   title = "",
+  tags = [],
+  onTagsChange,
   onTextChange,
   onTitleChange,
   onThumbnailUpdate,
@@ -148,6 +154,7 @@ export function VideoContentLayout({
     [maxLength, onTextChange, captionLength, used]
   );
 
+  const tagLength = youtubeTagLength(tags);
   const titleLength = youtubeLength(title);
   const handleTitleChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -324,7 +331,7 @@ export function VideoContentLayout({
                   className="h-11 pr-14 text-base"
                   id={`video-title-${socialId}`}
                   onChange={handleTitleChange}
-                  placeholder="Defaults to the start of your caption"
+                  placeholder="Uses caption if blank"
                   value={title}
                 />
                 <span
@@ -367,6 +374,51 @@ export function VideoContentLayout({
               value={text}
             />
           </div>
+          {showTitle && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor={`youtube-tags-${socialId}`}>YouTube tags</Label>
+                <span
+                  className={cn(
+                    "text-xs tabular-nums",
+                    tagLength > YOUTUBE_TAG_LIMIT
+                      ? "text-destructive"
+                      : "text-muted-foreground"
+                  )}
+                >
+                  {tagLength} / {YOUTUBE_TAG_LIMIT}
+                </span>
+              </div>
+              <Textarea
+                aria-describedby={`youtube-tags-help-${socialId}`}
+                aria-invalid={tagLength > YOUTUBE_TAG_LIMIT}
+                id={`youtube-tags-${socialId}`}
+                onBlur={() => {
+                  const cleaned = tags.map((tag) => tag.trim()).filter(Boolean);
+                  if (
+                    cleaned.length !== tags.length ||
+                    cleaned.some((tag, i) => tag !== tags[i])
+                  ) {
+                    onTagsChange(cleaned);
+                  }
+                }}
+                onChange={(event) =>
+                  onTagsChange(
+                    event.target.value ? event.target.value.split("\n") : []
+                  )
+                }
+                rows={3}
+                value={tags.join("\n")}
+              />
+              <p
+                className="text-muted-foreground text-xs"
+                id={`youtube-tags-help-${socialId}`}
+              >
+                Enter one tag per line. Separators and quotes around tags with
+                spaces count toward the limit.
+              </p>
+            </div>
+          )}
         </div>
       </div>
 

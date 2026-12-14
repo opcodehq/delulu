@@ -94,9 +94,10 @@ const revisionPost = (
   platform?: "PINTEREST" | "LINKEDIN" | "BLUESKY"
 ) => {
   const groupId = "post_group_123456789012";
+  const youtube = window.fixtureConfig?.youtubePost;
   const cast = window.fixtureConfig?.farcasterPost;
   const business = window.fixtureConfig?.businessReview;
-  const target = {
+  const baseTarget = {
     id: "post_target_123456789012",
     revisionId: "post_revision_000000000002",
     connectionId: business
@@ -199,6 +200,21 @@ const revisionPost = (
     postedAt: status === "published" ? now : null,
     error: null,
   };
+  const target = youtube
+    ? {
+        ...baseTarget,
+        connectionId: "connection_youtube",
+        settings: {
+          platform: "YOUTUBE",
+          values: {
+            privacy: "UNLISTED",
+            madeForKids: false,
+            containsSyntheticMedia: true,
+            category: { id: "22", regionCode: "GB" },
+          },
+        },
+      }
+    : baseTarget;
   return {
     ...samplePost("workspace_a"),
     status,
@@ -215,6 +231,7 @@ const revisionPost = (
             text: window.fixtureConfig?.linkedinMentions
               ? "Jane and Jane at Acme"
               : "New draft caption",
+            ...(youtube && { tags: ["new draft", "studio"] }),
             ...(platform === "LINKEDIN" &&
             !window.fixtureConfig?.linkedinCard &&
             !window.fixtureConfig?.linkedinPoll &&
@@ -260,6 +277,9 @@ const revisionPost = (
             text: window.fixtureConfig?.linkedinMentions
               ? "Jane at launch"
               : "Scheduled caption",
+            ...(youtube && {
+              tags: ["selected video", "launch"],
+            }),
             media: [],
           },
         ],
@@ -510,6 +530,7 @@ export interface FixtureConfig
   linkedinCard?: boolean;
   linkedinAudience?: "CONNECTIONS" | "LOGGED_IN";
   linkedinMentions?: boolean;
+  youtubePost?: boolean;
   twitterReview?: TwitterSettings;
   reviewGroups?: "multiple" | "missing";
   linkedinPoll?: boolean;
