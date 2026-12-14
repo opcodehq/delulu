@@ -897,6 +897,12 @@ New Bluesky checkpoints include the post, connection, author DID and segment cou
 
 A competing-worker regression reproduced a deadlock between the workspace stats trigger and the worker’s billing lock. Lease acquisition now skips locked posts and targets and requests a fresh read after one second. It does not increment the target attempt counter while waiting. The local worker suite covers both lock conflicts, concurrent recovery, changed identity and conflicting outcomes. Evidence is in `.context/bs-deadlock-red.log` and `.context/bs-ownership-*`. No deployed database or live Bluesky account was used.
 
+### Selected destinations before dispatch · 2026-12-14
+
+On disposable PostgreSQL, changing the delivery account or X reply parent after selection reached the test publisher. The worker now checks the stored plan before dispatch and refuses a mismatched destination, content group or settings. It reads the current due time separately because an approver can move a missed slot.
+
+Before claiming a target, the worker rechecks the delivery inputs under lock. Tests cover concurrent schedule and settings changes, a rescheduled target that is due, and the existing database protection against replacement during upload. Legacy revisions without a stored plan retain the lease checks but cannot be compared with an original destination snapshot.
+
 ### Worker and provider receipt consistency · 2026-12-14
 
 **Combined verification.** Local tree `91ebb6d0` joined #283 at `6102a05f`, the full channel stack through #315 at `18f649f7` and #320 at `b2b7d30c`. A new disposable database applied migrations through 0048 and reported zero pending on rerun. All 39 typecheck tasks and 21 test tasks passed. Both installed SDKs verified 101 operations. Two API scheduler fixtures used placeholder LinkedIn successes missing a valid URN or connection. They now supply the publisher’s post and connection IDs and a valid share URN. A separate test verifies a different connection cannot produce a success webhook. With the corrected fixtures, 124 combined API integration cases passed alongside 17 database, 315 service, 169 worker and six importer integration tests. Evidence is in the local verification worktree `/tmp/delulu-stack-6102a05f/.context/`. No deployed journal was inspected.

@@ -346,6 +346,11 @@ const loadSelectedTarget = Effect.fnUntraced(function* (
       SELECT t.id, t.post_id, t.connection_id, t.group_id, t.settings, t.revision_id,
              t.provider_state, t.status, t.attempts, t.retry_safe, t.scheduled_at,
              t.updated_at < now() - interval '15 minutes' AS lease_expired,
+             (r.target_plan IS NULL OR EXISTS (
+               SELECT 1 FROM jsonb_array_elements(r.target_plan) AS plan
+               WHERE plan->>'connectionId' = t.connection_id AND plan->>'groupId' = t.group_id
+                 AND plan->'settings' = t.settings
+             )) AS matches_selection,
              r.content, p.workspace_id, c.platform, c.profile_id, c.username, p.status AS post_status,
              c.metadata->>'googleBusinessAccount' AS google_business_account,
              c.metadata->>'linkedinTargetType' AS linkedin_target_type
@@ -557,6 +562,16 @@ const processProgram = (
         })
       );
     };
+    // Approval may explicitly reschedule a missed slot. The destination,
+    // content group and provider settings must still match the selected plan.
+    // Older producers without a plan rely on the revision and lease checks.
+    if (!row.matchesSelection) {
+      yield* failBeforePublish(
+        "Delivery no longer matches the selected revision. Review the destination and settings before publishing.",
+        { retrySafe: false }
+      );
+      return;
+    }
     if (providerState?.executionOutcome) {
       yield* failBeforePublish(
         "Saved publication conflicts with the provider receipt. Verify the provider account before retrying.",
@@ -764,7 +779,11 @@ const processProgram = (
           leaseExpired: boolean;
           attempts: number;
           sameProgress: boolean;
+          sameDelivery: boolean;
         }>`SELECT status, updated_at < now() - interval '15 minutes' AS lease_expired, attempts,
+          (connection_id=${row.connectionId} AND group_id=${row.groupId}
+            AND settings=${JSON.stringify(row.settings)}::jsonb
+            AND date_trunc('milliseconds', scheduled_at) IS NOT DISTINCT FROM ${row.scheduledAt}::timestamptz) AS same_delivery,
           provider_state=${JSON.stringify(providerState ?? {})}::jsonb AS same_progress FROM post_targets
           WHERE id = ${targetId} AND superseded_at IS NULL AND revision_id = ${row.revisionId} FOR UPDATE SKIP LOCKED`;
         const target = targets[0];
@@ -776,6 +795,10 @@ const processProgram = (
           !(target.status === "publishing" && target.leaseExpired)
         ) {
           return target?.status === "publishing" ? false : null;
+        }
+        // Re-read a changed target before claiming it with stale inputs.
+        if (!target.sameDelivery) {
+          return "busy" as const;
         }
         // The prior attempt may have marked a dispatch since the initial
         // read. Never claim a lease using an older prefix.

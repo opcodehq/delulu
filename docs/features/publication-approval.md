@@ -32,4 +32,6 @@ If a scheduled time passes, approval without a decision returns a conflict. Revi
 
 Use `"missedSlot": "publish_now"` only when the reviewer explicitly authorizes immediate delivery of overdue targets. Future targets retain their original times. Resolve missed slots individually because bulk approval has no timing decision.
 
+Before dispatch, the worker compares the account, content group and settings with the selected delivery plan. If they differ, inspect the failure and submit a corrected revision. Automatic retries are disabled for this mismatch. The worker respects the current due time so an approved change to a missed slot can take effect.
+
 If approval conflicts, fetch the current selection and show it again. Never automatically approve a replacement. After approval, track the selected targets until they have a provider receipt or a failure. See the [installed SDK example](../../packages/sdk/test/reviewed-post.mjs) for a complete local workflow.
