@@ -775,6 +775,45 @@ export class ChannelMessageService extends Context.Service<
               invalid("Select each destination once", "destinationIds")
             );
 
+      interface ReplyTarget {
+        destinationId: string;
+        status: string;
+        remoteMessageIds: string[];
+        rootText: boolean;
+      }
+      const replyTargets = (
+        workspaceId: string,
+        messageId: string,
+        destinationIds: readonly string[]
+      ) =>
+        sql<ReplyTarget>`SELECT d.destination_id, d.status, d.remote_message_ids,
+          (r.content->>'replyToMessageId' IS NULL AND jsonb_array_length(r.content->'media') = 0) AS root_text
+          FROM channel_message_deliveries d
+          JOIN channel_message_revisions r ON r.message_id = d.message_id AND r.id = d.revision_id
+          WHERE d.workspace_id = ${workspaceId} AND d.message_id = ${messageId}
+            AND d.operation = 'send' AND d.status NOT IN ('failed','cancelled')
+            AND d.destination_id IN ${sql.in(destinationIds)}`.pipe(
+          Effect.orDie
+        );
+      const replyIssue = (
+        provider: ChannelProvider,
+        target: ReplyTarget | undefined
+      ) => {
+        if (!target) {
+          return "the replied-to message was not sent here";
+        }
+        if (
+          provider === "slack" &&
+          (target.status !== "succeeded" ||
+            !target.rootText ||
+            target.remoteMessageIds.length !== 1 ||
+            !slackTimestamp.test(target.remoteMessageIds[0]!))
+        ) {
+          return "Choose a confirmed top-level Slack text message as the thread parent";
+        }
+        return null;
+      };
+
       const destinationIssues = (
         rows: readonly EligibleDestination[],
         issues: (row: EligibleDestination) => readonly string[]
@@ -859,19 +898,21 @@ export class ChannelMessageService extends Context.Service<
                 );
               }
               if (prepared.replyToMessageId) {
-                const targets = yield* sql<{
-                  destinationId: string;
-                }>`SELECT destination_id FROM channel_message_deliveries WHERE workspace_id = ${workspaceId} AND message_id = ${prepared.replyToMessageId} AND operation = 'send' AND status NOT IN ('failed','cancelled') AND destination_id IN ${sql.in(value.destinationIds)}`.pipe(
-                  Effect.orDie
+                const targets = yield* replyTargets(
+                  workspaceId,
+                  prepared.replyToMessageId,
+                  value.destinationIds
                 );
-                const reachable = new Set(
-                  targets.map((row) => row.destinationId)
+                const byDestination = new Map(
+                  targets.map((row) => [row.destinationId, row])
                 );
-                yield* destinationIssues(destinations, (row) =>
-                  reachable.has(row.id)
-                    ? []
-                    : ["the replied-to message was not sent here"]
-                );
+                yield* destinationIssues(destinations, (row) => {
+                  const issue = replyIssue(
+                    row.provider,
+                    byDestination.get(row.id)
+                  );
+                  return issue ? [issue] : [];
+                });
               }
               const ids: string[] = [];
               for (const destinationId of value.destinationIds) {
@@ -1598,17 +1639,24 @@ export class ChannelMessageService extends Context.Service<
               return yield* invalid(issues.join("; "));
             }
             if (message.replyToMessageId) {
-              const replies = yield* sql<{
-                remoteMessageIds: string[];
-              }>`SELECT remote_message_ids FROM channel_message_deliveries WHERE workspace_id = ${workspaceId} AND message_id = ${message.replyToMessageId} AND destination_id = ${claim.destinationId} AND operation = 'send' AND status = 'succeeded'`.pipe(
-                Effect.orDie
+              const [target] = yield* replyTargets(
+                workspaceId,
+                message.replyToMessageId,
+                [claim.destinationId]
               );
-              if (!replies[0]) {
+              if (
+                target?.status !== "succeeded" ||
+                !target.remoteMessageIds[0]
+              ) {
                 return yield* invalid(
                   "The replied-to message has no confirmed send to this destination"
                 );
               }
-              replyToRemoteId = replies[0].remoteMessageIds[0]!;
+              const issue = replyIssue(destination.provider, target);
+              if (issue) {
+                return yield* invalid(issue);
+              }
+              replyToRemoteId = target.remoteMessageIds[0];
             }
           }
           const credentials = yield* cipher

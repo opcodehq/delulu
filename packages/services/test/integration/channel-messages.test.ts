@@ -1306,15 +1306,9 @@ it.each([
   }
 });
 
-it.each([
-  false,
-  true,
-])("checks Slack membership and connection during retry (disconnected=%s)", async (disconnect) => {
-  const started = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  let pause = false;
+const mockSlack = (membership: () => Promise<boolean>) => {
   const channel = "C1234567890";
-  let member = true;
+
   const ts = "1777777777.000007";
   const fetcher = vi.fn(async (url: string) => {
     if (url.endsWith("/auth.test")) {
@@ -1326,10 +1320,7 @@ it.each([
       });
     }
     if (url.includes("/conversations.info?")) {
-      if (pause) {
-        started.resolve();
-        await release.promise;
-      }
+      const member = await membership();
       return Response.json({
         ok: true,
         channel: {
@@ -1347,19 +1338,111 @@ it.each([
     throw new Error("Unexpected Slack request");
   });
   vi.stubGlobal("fetch", fetcher);
+  return { fetcher, channel, ts };
+};
+const slackFixture = Effect.fn("test.slackFixture")(function* (
+  channel: string
+) {
+  const { auth, service, workspaceId, message } = yield* fixture;
+  const connection = yield* service.connectSlack(auth, workspaceId, {
+    botToken: "xoxb-channel-test-credential",
+  });
+  const destination = yield* service.addDestination(
+    auth,
+    workspaceId,
+    connection.id,
+    { chatId: channel }
+  );
+  return { auth, service, workspaceId, message, connection, destination };
+});
+
+it("requires a confirmed top-level Slack text message for a reply", async () => {
+  const { channel, fetcher } = mockSlack(async () => true);
   try {
     await harness().run(
       Effect.gen(function* () {
-        const { auth, service, workspaceId, message } = yield* fixture;
-        const connection = yield* service.connectSlack(auth, workspaceId, {
-          botToken: "xoxb-channel-test-credential",
+        const { auth, service, workspaceId, message, destination } =
+          yield* slackFixture(channel);
+        const send = (id: string) =>
+          service.send(auth, workspaceId, id, {
+            ...sendCommand([destination.id]),
+            options: { disableLinkPreview: true },
+          });
+        const reply = (replyToMessageId: string) =>
+          service.create(auth, workspaceId, {
+            content: content("Reply", { replyToMessageId }),
+            idempotencyKey: crypto.randomUUID(),
+          });
+        const root = yield* send(message.id);
+        const child = yield* reply(message.id);
+        const queued = yield* send(child.id).pipe(Effect.flip);
+        expect(queued._tag).toBe("ValidationError");
+        yield* service.executeDelivery(workspaceId, root.data[0]!.id);
+        const sent = yield* send(child.id);
+        yield* service.executeDelivery(workspaceId, sent.data[0]!.id);
+        const sql = yield* SqlClient.SqlClient;
+        const mediaId = makeId(MediaId);
+        yield* sql`INSERT INTO media (id, workspace_id, bucket_key, url, media_type, mime_type, size_bytes, status) VALUES (${mediaId}, ${workspaceId}, ${mediaId}, 'https://cdn.example.com/image.jpg', 'image', 'image/jpeg', 1000, 'ready')`;
+        const file = yield* service.create(auth, workspaceId, {
+          content: content("File", { media: [{ id: mediaId }] }),
+          idempotencyKey: crypto.randomUUID(),
         });
-        const destination = yield* service.addDestination(
-          auth,
-          workspaceId,
-          connection.id,
-          { chatId: channel }
+        const fileSend = yield* send(file.id);
+        // A manually confirmed file share can carry a timestamp.
+        yield* sql`UPDATE channel_message_deliveries SET status='succeeded',remote_message_ids=ARRAY['1777777777.000008'] WHERE id=${fileSend.data[0]!.id}`;
+        const fileReply = yield* reply(file.id);
+        expect((yield* send(fileReply.id).pipe(Effect.flip))._tag).toBe(
+          "ValidationError"
         );
+        // A previous worker version allowed this reply into the queue.
+        const pending = crypto.randomUUID();
+        yield* sql`INSERT INTO channel_message_deliveries
+          (id,workspace_id,message_id,destination_id,revision_id,operation,options,idempotency_key,request_fingerprint,scheduled_at,created_by_user_id)
+          SELECT ${pending},workspace_id,id,${destination.id},draft_revision_id,'send','{}',${pending},'legacy',now(),created_by_user_id
+          FROM channel_messages WHERE id=${fileReply.id}`;
+        yield* service.executeDelivery(workspaceId, pending);
+        expect(
+          (yield* service.get(auth, workspaceId, fileReply.id)).deliveries[0]
+        ).toMatchObject({
+          status: "failed",
+          error: expect.stringContaining("top-level Slack"),
+        });
+        const nested = yield* reply(child.id);
+        expect((yield* send(nested.id).pipe(Effect.flip))._tag).toBe(
+          "ValidationError"
+        );
+        expect(
+          fetcher.mock.calls.filter(([url]) =>
+            url.endsWith("/chat.postMessage")
+          )
+        ).toHaveLength(2);
+      })
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  false,
+  true,
+])("checks Slack membership and connection during retry (disconnected=%s)", async (disconnect) => {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let pause = false;
+  let member = true;
+  const { channel, ts, fetcher } = mockSlack(async () => {
+    if (pause) {
+      started.resolve();
+      await release.promise;
+    }
+    return member;
+  });
+  try {
+    await harness().run(
+      Effect.gen(function* () {
+        const { auth, service, workspaceId, message, connection, destination } =
+          yield* slackFixture(channel);
         expect(destination).toMatchObject({
           provider: "slack",
           remoteChatId: channel,
