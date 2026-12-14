@@ -601,6 +601,12 @@ Before implementation, the API rejected Bluesky and the dashboard omitted the in
 
 The API originally rejected Farcaster. The new PostgreSQL test covers both periods, delivery deletion and revoked access. Local checks passed 198 API, 291 service, 474 connection, 244 app, 19 MCP and 99 CLI tests, 261 service and 111 API integration tests on disposable PostgreSQL, and 26 desktop and mobile analytics browser checks. Evidence is in `.context/cast-report-*.log`. Live account access, counts and costs still need verification.
 
+### CLI review decisions · 2026-12-14
+
+The [review guide](../features/publication-approval.md#review-from-the-cli) documents the new required revision argument for CLI approval and rejection, scoped login and explicit missed-slot options. The CLI and dashboard pair selected content with destinations by group ID and reject mismatched target revisions. Keep older CLI consumers on their existing version until their scripts pass the reviewed ID.
+
+On loopback HTTP with disposable PostgreSQL, a read-only key previewed the selected Threads delivery and could not approve it. A stale revision conflicted. The matching decision and its replay produced one job carrying the selected revision and scheduled time. The device grant tests inspect the requested scopes before authorization. They do not establish live consent.
+
 ### MCP review submissions · 2026-12-13
 
 The [MCP publishing tools](../../apps/docs/content/docs/mcp/tools.mdx) now include `submit_post_for_review` and `get_post_review`. Submission requires a delivery intent, targets and an idempotency key. Review status requires a separate read grant. Approval remains a separate decision.

@@ -19,6 +19,7 @@ export async function runConsumer(input: {
   submission?: string;
   media?: ReturnType<typeof sdkMedia>;
   truncateCompletion?: boolean;
+  cliHome?: string;
 }) {
   const { get, post, workspaceId, token, installed, media } = input;
   let origin: string;
@@ -80,6 +81,13 @@ export async function runConsumer(input: {
       cwd: installed,
       env: {
         PATH: process.env.PATH,
+        ...(input.cliHome
+          ? {
+              HOME: input.cliHome,
+              DELULU_API_URL: origin,
+              DELULU_TELEMETRY_DISABLED: "1",
+            }
+          : {}),
         SUBMISSION: input.submission,
         SDK: installed,
         ORIGIN: origin,

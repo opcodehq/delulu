@@ -415,3 +415,35 @@ for (const mode of ["multiple", "missing"] as const) {
     });
   });
 }
+
+for (const mismatch of ["workspace", "post", "unversioned"] as const) {
+  test(`blocks an unverified review (${mismatch})`, async ({ page }) => {
+    await page.addInitScript((reviewSelectionChanged) => {
+      window.fixtureConfig = {
+        team: { role: "approver", publicShareLinks: false },
+        revisionPost: "scheduled",
+        pendingReview: true,
+        reviewSelectionChanged,
+      };
+    }, mismatch);
+    await page.goto("/posts?status=review");
+    const approve = page.getByRole("button", { name: "Approve", exact: true });
+    if (mismatch === "unversioned") {
+      await expect(approve).toBeDisabled();
+      await expect(
+        page.getByRole("button", { name: "Decline", exact: true })
+      ).toBeDisabled();
+    } else {
+      await approve.click();
+      const dialog = page.getByRole("dialog", { name: "Approve post" });
+      await expect(dialog).toContainText("The selected revision changed.");
+      await expect(dialog.getByText("Scheduled caption")).toHaveCount(0);
+      await expect(
+        dialog.getByRole("button", { name: "Approve", exact: true })
+      ).toBeDisabled();
+    }
+    expect(
+      await page.evaluate(() => window.fixtureConfig?.reviewWrites ?? [])
+    ).toEqual([]);
+  });
+}

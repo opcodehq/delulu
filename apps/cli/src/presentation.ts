@@ -130,6 +130,7 @@ interface OverviewLike {
 }
 
 interface ReviewLike {
+  readonly revisionId?: string | null;
   readonly id: string;
   readonly postId: string;
   readonly status: string;
@@ -357,6 +358,7 @@ export const presentOverview = (
 export const presentReviews = (page: PageLike<ReviewLike>): CliResult => {
   const data = page.data.map((review) => ({
     post: review.postId,
+    revisionId: review.revisionId,
     state: review.status,
     submittedBy: review.submittedByMemberId,
     id: review.id,
@@ -367,7 +369,7 @@ export const presentReviews = (page: PageLike<ReviewLike>): CliResult => {
     summary: { returned: data.length, total: page.total ?? data.length },
     data,
     next: data.length
-      ? ["delulu review <post-id> --approve"]
+      ? ["delulu review <post-id> --preview"]
       : ["delulu posts"],
   };
 };

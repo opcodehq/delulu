@@ -86,6 +86,20 @@ and a local-only `ENCRYPTION_SECRET`. See `apps/api/ENVIRONMENTS.md` for API con
 If Docker/Postgres is unavailable, report that limitation; fixture tests are not
 a replacement for this layer.
 
+### CLI review against local HTTP handlers
+
+The API integration suite runs the review CLI with temporary credentials against
+a loopback server. Read-only credentials can inspect the selection. Stale or
+unauthorized decisions must leave the queue empty. A repeated valid approval
+must create exactly one scheduled job. To check the compiled entry point with
+the same disposable PostgreSQL setup, run from the repository root.
+
+```sh
+pnpm --filter @delulu/client build
+pnpm --filter delulu-cli build
+DELULU_TEST_CLI="$PWD/apps/cli/dist/index.js" pnpm --filter @delulu/http-api test:integration e2e.test.ts -t "pins CLI approval"
+```
+
 ### Media in both installed SDK scenarios
 
 Both `--api` runs exercise the local signing, quota, media, review, publishing

@@ -1,6 +1,6 @@
 "use client";
 
-import { invalidateWorkspaceResource } from "@delulu/client";
+import { invalidateWorkspaceResource, reviewSelection } from "@delulu/client";
 import type { GoogleBusinessSettings } from "@delulu/core/publishing/google-business";
 import {
   linkedInAudienceLabels,
@@ -77,15 +77,25 @@ export function ReviewActions({
     ...resources.posts.get(workspaceId ?? "", postId),
     enabled: Boolean(workspaceId && showDialog),
   });
-  const revisionReady = revisionId !== undefined || Boolean(review.data);
+  const pendingRevision =
+    revisionId === undefined
+      ? review.data?.postId === postId && review.data.status === "pending"
+        ? review.data.revisionId
+        : undefined
+      : revisionId;
   const openReview = (action: "approve" | "reject") => {
-    setViewedRevisionId(revisionId ?? review.data?.revisionId ?? undefined);
+    if (!pendingRevision) {
+      return;
+    }
+    setViewedRevisionId(pendingRevision);
     setShowDialog(action);
   };
   const selectionChanged = Boolean(
-    viewedRevisionId &&
-      selectedPost.data &&
-      selectedPost.data.selectedRevisionId !== viewedRevisionId
+    selectedPost.data &&
+      (selectedPost.data.id !== postId ||
+        selectedPost.data.workspaceId !== workspaceId ||
+        selectedPost.data.selectedRevisionId !== viewedRevisionId ||
+        pendingRevision !== viewedRevisionId)
   );
   const previewUnavailable =
     !selectedPost.data ||
@@ -130,20 +140,20 @@ export function ReviewActions({
       if (!workspaceId) {
         throw new Error("Select a workspace before reviewing");
       }
-      const revision = viewedRevisionId
-        ? { expectedRevisionId: viewedRevisionId }
-        : {};
+      if (!viewedRevisionId || previewUnavailable) {
+        throw new Error("Reload the selected revision before reviewing");
+      }
       await reviewPostMutation.mutateAsync(
         status === "APPROVED"
           ? {
               action: "approve",
               ...timing,
-              ...revision,
+              expectedRevisionId: viewedRevisionId,
               ...(comment.trim() ? { comment: comment.trim() } : {}),
             }
           : {
               action: "reject",
-              ...revision,
+              expectedRevisionId: viewedRevisionId,
               reason: comment.trim(),
             }
       );
@@ -172,7 +182,7 @@ export function ReviewActions({
       >
         <Button
           className="gap-1.5 max-sm:min-h-11"
-          disabled={isProcessing || !workspaceId || !revisionReady}
+          disabled={isProcessing || !workspaceId || !pendingRevision}
           onClick={() => openReview("approve")}
           size="sm"
         >
@@ -181,7 +191,7 @@ export function ReviewActions({
         </Button>
         <Button
           className="gap-1.5 max-sm:min-h-11"
-          disabled={isProcessing || !workspaceId || !revisionReady}
+          disabled={isProcessing || !workspaceId || !pendingRevision}
           onClick={() => openReview("reject")}
           size="sm"
           variant="outline"
@@ -193,12 +203,6 @@ export function ReviewActions({
       {showDialog && (
         <ReviewDialog
           comment={comment}
-          groups={
-            selectedPost.data?.selectedGroups ??
-            (selectedPost.data?.hasUnselectedChanges
-              ? []
-              : selectedPost.data?.groups)
-          }
           isProcessing={isProcessing || previewUnavailable}
           onClose={() => {
             setShowDialog(null);
@@ -211,8 +215,8 @@ export function ReviewActions({
               timing
             )
           }
+          post={selectedPost.data}
           selectionChanged={selectionChanged}
-          targets={selectedPost.data?.targets}
           type={showDialog}
         />
       )}
@@ -512,13 +516,11 @@ function ReviewDialog({
   onClose,
   onConfirm,
   onCommentChange,
-  groups,
-  targets,
+  post,
   selectionChanged,
 }: {
   type: "approve" | "reject";
-  groups: PostView["groups"] | undefined;
-  targets: PostView["targets"] | undefined;
+  post: PostView | undefined;
   selectionChanged: boolean;
   comment: string;
   isProcessing: boolean;
@@ -527,26 +529,13 @@ function ReviewDialog({
   onCommentChange: (v: string) => void;
 }) {
   const isReject = type === "reject";
-  const byGroup = new Map<string, PostView["targets"][number][]>();
-  for (const group of groups ?? []) {
-    if (group.segments.length) {
-      byGroup.set(group.id, []);
-    }
-  }
-  let incomplete = targets?.length === 0;
-  for (const target of targets ?? []) {
-    const destinations = byGroup.get(target.groupId);
-    if (destinations) {
-      destinations.push(target);
-    } else if (groups) {
-      incomplete = true;
-    }
-  }
+  const selection = post && reviewSelection(post);
+  const incomplete = selection === null;
   const [now, setNow] = React.useState(Date.now);
   const [choice, setChoice] = React.useState<TimingDecision["missedSlot"]>();
   const [time, setTime] = React.useState("");
   const times =
-    targets?.flatMap((t) =>
+    post?.targets.flatMap((t) =>
       t.scheduledAt ? [Date.parse(t.scheduledAt)] : []
     ) ?? [];
   const missed =
@@ -600,17 +589,10 @@ function ReviewDialog({
               Selected content is missing for one or more destinations. Reload
               the post before approving.
             </p>
-          ) : groups && targets ? (
-            groups.map((group) => {
-              const destinations = byGroup.get(group.id);
-              return destinations?.length ? (
-                <ReviewGroup
-                  group={group}
-                  key={group.id}
-                  targets={destinations}
-                />
-              ) : null;
-            })
+          ) : selection ? (
+            selection.map(({ group, targets }) => (
+              <ReviewGroup group={group} key={group.id} targets={targets} />
+            ))
           ) : (
             <p className="text-muted-foreground text-sm">
               Loading selected content…

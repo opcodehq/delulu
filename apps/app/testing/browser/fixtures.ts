@@ -519,7 +519,7 @@ export interface FixtureConfig
   revisionWrites?: unknown[];
   pendingReview?: boolean;
   reviewTiming?: "missed" | "immediate";
-  reviewSelectionChanged?: boolean;
+  reviewSelectionChanged?: boolean | "workspace" | "post" | "unversioned";
   reviewWrites?: unknown[];
   holdPostList?: boolean;
   agencies?: AgencyView[];
@@ -616,7 +616,10 @@ export function installFixtures() {
   let selectedReview = {
     id: "post_review_123456789012",
     postId: "post_fixture0001",
-    revisionId: "post_revision_000000000002",
+    revisionId:
+      config.reviewSelectionChanged === "unversioned"
+        ? null
+        : "post_revision_000000000002",
     status: "pending",
     contentFingerprint: "fixture-fingerprint",
     submittedByMemberId: "member_123456789012",
@@ -871,12 +874,17 @@ export function installFixtures() {
           body = selectedPost;
         }
       } else {
-        body = config.reviewSelectionChanged
-          ? {
-              ...selectedPost,
-              selectedRevisionId: "post_revision_000000000004",
-            }
-          : selectedPost;
+        body =
+          config.reviewSelectionChanged === "workspace"
+            ? { ...selectedPost, workspaceId: "workspace_b" }
+            : config.reviewSelectionChanged === "post"
+              ? { ...selectedPost, id: "post_other000001" }
+              : config.reviewSelectionChanged === true
+                ? {
+                    ...selectedPost,
+                    selectedRevisionId: "post_revision_000000000004",
+                  }
+                : selectedPost;
       }
     } else if (
       selectedPost &&

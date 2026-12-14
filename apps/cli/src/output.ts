@@ -73,6 +73,14 @@ const prettyValue = (value: unknown, indent = ""): string[] => {
     return value.flatMap((item) => {
       if (item !== null && typeof item === "object") {
         const entries = Object.entries(item as Record<string, unknown>);
+        if (
+          entries.some(
+            ([, entry]) => entry !== null && typeof entry === "object"
+          )
+        ) {
+          const [first, ...rest] = prettyValue(item, indent + "  ");
+          return [indent + "• " + first?.trimStart(), ...rest];
+        }
         return [
           `${indent}• ${entries.map(([key, entry]) => `${key}: ${String(entry ?? "—")}`).join("  ")}`,
         ];

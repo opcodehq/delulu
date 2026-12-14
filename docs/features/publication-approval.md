@@ -2,6 +2,25 @@
 
 Use the workspace's `reviews:read` and `reviews:write` scopes with a member who can perform the requested action. Scope alone does not grant approval rights.
 
+## Review from the CLI
+
+Use `delulu login --reviews-only read` to inspect the queue or `delulu login --reviews-only decide` to request decision access too. Both request `posts:read` and `reviews:read`. The decision login adds `reviews:write`. A successful login replaces the CLI's current credentials.
+
+```sh
+delulu reviews
+delulu review "$POST_ID" --preview --json
+```
+
+Read `data.deliveries` for the selected captions, media, settings, accounts and schedules. A null schedule means immediate delivery on approval. Save the inspected `data.revisionId` as `REVISION_ID`. Choose one action.
+
+```sh
+delulu review "$POST_ID" --approve --revision "$REVISION_ID"
+```
+
+To request changes instead, use `delulu review "$POST_ID" --reject "Check the destination" --revision "$REVISION_ID"`. If a slot was missed, add either `--missed-at 2099-05-07T11:45:00Z` with your chosen future time or `--missed-now` for immediate delivery of overdue targets. These options apply only to approval.
+
+**Migration for scripts.** Approval and rejection now require `--revision`. Older commands without the ID fail before writing. Keep the ID from the preview the reviewer saw. On a conflict, request a new decision. Never substitute the latest revision automatically. The default login permissions have not changed.
+
 ## Submit a revision
 
 Save work in progress with `intent` set to `draft`. To submit a complete publication, write the post with `submitForReview` set to `true` and choose one delivery mode.

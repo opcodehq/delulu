@@ -1,4 +1,6 @@
-import { readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { UnauthorizedError } from "@delulu/contracts";
 import {
   ConnectionId,
@@ -30,7 +32,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { publishTarget } from "../../../packages/worker/publish-target";
 import { buildWebHandler } from "../src/app";
 import { makeBaseLayer } from "../src/base-layer";
-import { installedPostClient } from "./installed-sdk";
+import { installedPostClient, runConsumer } from "./installed-sdk";
 import { verifyPythonAccess } from "./python-sdk";
 import { threadsInsightsFixture } from "./sdk-threads";
 import { deliveryFixture } from "./workspace-webhook-fixture";
@@ -194,10 +196,12 @@ const seedPublishingConnection = (
   Effect.runPromise(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      const connectionId = makeId(ConnectionId);
       yield* sql`INSERT INTO connections
         (id, workspace_id, platform, profile_id, access_token, cipher_version)
-        VALUES (${makeId(ConnectionId)}, ${workspaceId},
+        VALUES (${connectionId}, ${workspaceId},
           'THREADS', ${profile}, ${access}, 'v1')`;
+      return connectionId;
     }).pipe(Effect.provide(TestPg))
   );
 
@@ -1563,6 +1567,129 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
       expect(keys).toHaveLength(2);
     } finally {
       calls.mockRestore();
+    }
+  });
+
+  it("pins CLI approval to a reviewed post using scoped credentials", async () => {
+    const { workspaceId, session } = await paidWorkspace();
+    const connectionId = await seedPublishingConnection(workspaceId);
+    const groupId = makeId(PostGroupId);
+    const scheduledAt = new Date(Date.now() + 3_600_000).toISOString();
+    const root = "/v1/workspaces/" + workspaceId;
+    const created = await postJson(
+      root + "/posts",
+      {
+        intent: "schedule",
+        submitForReview: true,
+        groups: [
+          {
+            id: groupId,
+            isDefault: true,
+            segments: [{ text: "CLI review", media: [] }],
+          },
+        ],
+        targets: [
+          {
+            connectionId,
+            groupId,
+            scheduledAt,
+            settings: {
+              platform: "THREADS",
+              values: { replyControl: "everyone" },
+            },
+          },
+        ],
+      },
+      session
+    );
+    expect(created.status).toBe(200);
+    const { id, selectedRevisionId, targets } = (await created.json()) as {
+      id: string;
+      selectedRevisionId: string;
+      targets: { id: string }[];
+    };
+    const deliveries = () =>
+      preparedJobs.filter(
+        ({ key }) => key === "publish-target:" + targets[0]!.id
+      );
+    const home = await mkdtemp(join(tmpdir(), "review-cli-"));
+    try {
+      const config = join(home, ".config", "delulu");
+      await mkdir(config, { recursive: true });
+      const login = async (scopes: string[]) => {
+        const issued = await postJson(
+          root + "/api-keys",
+          { name: "Review CLI", role: "approver", scopes },
+          session
+        );
+        expect(issued.status).toBe(200);
+        const { token } = (await issued.json()) as { token: string };
+        await writeFile(
+          join(config, "credentials.json"),
+          JSON.stringify({ accessToken: token }),
+          { mode: 0o600 }
+        );
+        return (...args: string[]) =>
+          runConsumer({
+            get,
+            post: postJson,
+            workspaceId,
+            token,
+            cliHome: home,
+            installed: import.meta.dirname + "/..",
+            command: process.execPath,
+            args: [
+              ...(process.env.DELULU_TEST_CLI
+                ? [process.env.DELULU_TEST_CLI]
+                : ["--import", "tsx", "../cli/src/index.ts"]),
+              "--workspace",
+              workspaceId,
+              "--json",
+              "review",
+              id,
+              ...args,
+            ],
+          });
+      };
+      const read = await login(["posts:read", "reviews:read"]);
+      expect(JSON.parse(await read("--preview")).data).toMatchObject({
+        revisionId: selectedRevisionId,
+        postId: id,
+        deliveries: [
+          {
+            connectionId,
+            groupId,
+            scheduledAt,
+            segments: [{ text: "CLI review" }],
+          },
+        ],
+      });
+      await expect(
+        read("--approve", "--revision", selectedRevisionId)
+      ).rejects.toMatchObject({ code: 4 });
+      const decide = await login([
+        "posts:read",
+        "reviews:read",
+        "reviews:write",
+      ]);
+      await expect(
+        decide("--approve", "--revision", makeId(PostRevisionId))
+      ).rejects.toMatchObject({ code: 6 });
+      expect(deliveries()).toHaveLength(0);
+      const approve = () =>
+        decide("--approve", "--revision", selectedRevisionId);
+      expect(JSON.parse(await approve()).data).toMatchObject({
+        state: "approved",
+        revisionId: selectedRevisionId,
+      });
+      expect(JSON.parse(await approve()).summary.replayed).toBe(true);
+      expect(deliveries()).toHaveLength(1);
+      expect(deliveries()[0]?.job).toMatchObject({
+        runAt: Date.parse(scheduledAt),
+        payload: { revisionId: selectedRevisionId },
+      });
+    } finally {
+      await rm(home, { force: true, recursive: true });
     }
   });
 
