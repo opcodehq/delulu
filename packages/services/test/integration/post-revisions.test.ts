@@ -592,6 +592,39 @@ VALUES (${id},${setup.workspaceId},'vase.jpg','https://example.test/vase.jpg','i
     );
   });
 
+  it("rejects a changed delivery time before accepting a draft for review", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const posts = yield* PostService;
+        const reviews = yield* ReviewService;
+        const actor = { ...setup.actor, role: "editor" as const };
+        const draft = yield* posts.create({
+          ...setup,
+          actor,
+          value: changed(setup.value, "Ready for review"),
+        });
+        const input = {
+          workspaceId: setup.workspaceId,
+          postId: draft.id,
+          ...actor,
+        };
+        const submit = reviews.act({ ...input, action: { action: "submit" } });
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE post_targets SET scheduled_at=scheduled_at + interval '1 hour' WHERE post_id=${draft.id}`;
+        expect(yield* submit.pipe(Effect.flip)).toMatchObject({
+          _tag: "ConflictError",
+          resource: "review",
+        });
+        expect(
+          yield* reviews.getForPost(setup.workspaceId, draft.id)
+        ).toBeNull();
+        expect((yield* posts.get(setup.workspaceId, draft.id)).status).toBe(
+          "draft"
+        );
+      }).pipe(Effect.provide(App))
+    );
+  });
   it("only submits a dated editor draft once and protects an approved schedule", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {
@@ -624,6 +657,87 @@ VALUES (${id},${setup.workspaceId},'vase.jpg','https://example.test/vase.jpg','i
         expect(
           (yield* reviews.getForPost(setup.workspaceId, draft.id))?.status
         ).toBe("approved");
+      }).pipe(Effect.provide(App))
+    );
+  });
+  it.each([
+    "reply",
+    "schedule",
+    "group",
+    "missing",
+  ] as const)("refuses approval after the active %s target changes", async (change) => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const sql = yield* SqlClient.SqlClient;
+        const posts = yield* PostService;
+        const reviews = yield* ReviewService;
+        const original = setup.value.targets[0]!;
+        const second = makeId(ConnectionId);
+        yield* sql`INSERT INTO connections(id, workspace_id, platform, profile_id, access_token)
+          VALUES (${second}, ${setup.workspaceId}, 'LINKEDIN', ${crypto.randomUUID()}, 'unused')`;
+        yield* sql`UPDATE connections SET platform='TWITTER' WHERE id=${original.connectionId}`;
+        const scheduledAt = new Date(Date.now() + 3_600_000)
+          .toISOString()
+          .replace("Z", "+00:00");
+        const settings = {
+          platform: "TWITTER" as const,
+          values: {
+            replyRestriction: "everyone" as const,
+            replyToTweetId: "123",
+          },
+        };
+        const post = yield* posts.create({
+          ...setup,
+          value: {
+            ...setup.value,
+            submitForReview: true,
+            targets: [
+              { ...original, scheduledAt, settings },
+              { ...original, connectionId: second },
+            ],
+          },
+        });
+        const target = post.targets.find(
+          (t) => t.connectionId === original.connectionId
+        )!;
+        const approve = reviews.act({
+          workspaceId: setup.workspaceId,
+          postId: post.id,
+          ...setup.actor,
+          action: {
+            action: "approve",
+            expectedRevisionId: post.selectedRevisionId!,
+          },
+        });
+        if (change === "reply") {
+          yield* sql`UPDATE post_targets SET settings=jsonb_set(settings,'{values,replyToTweetId}','"456"') WHERE id=${target.id}`;
+        } else if (change === "schedule") {
+          yield* sql`UPDATE post_targets SET scheduled_at=NULL WHERE id=${target.id}`;
+        } else if (change === "group") {
+          yield* sql`UPDATE post_targets SET group_id=${makeId(PostGroupId)} WHERE id=${target.id}`;
+        } else {
+          yield* sql`UPDATE post_targets SET superseded_at=now() WHERE id=${target.id}`;
+        }
+        const result = yield* approve.pipe(Effect.result);
+        expect(result).toMatchObject({ failure: { _tag: "ConflictError" } });
+        expect(
+          (yield* reviews.getForPost(setup.workspaceId, post.id))?.status
+        ).toBe("pending");
+        expect((yield* posts.get(setup.workspaceId, post.id)).status).toBe(
+          "pending_review"
+        );
+        const jobs = () =>
+          prepared.filter(
+            (entry) =>
+              post.targets.some(
+                (t) => entry.key === "publish-target:" + t.id
+              ) && entry.job !== null
+          );
+        expect(jobs()).toHaveLength(0);
+        yield* sql`UPDATE post_targets SET group_id=${original.groupId},settings=${JSON.stringify(settings)}::jsonb,scheduled_at=${new Date(scheduledAt)},superseded_at=NULL WHERE id=${target.id}`;
+        expect((yield* approve).status).toBe("approved");
+        expect(jobs()).toHaveLength(2);
       }).pipe(Effect.provide(App))
     );
   });

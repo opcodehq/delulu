@@ -6,6 +6,7 @@ import {
   linkedInAudienceLabels,
   linkedInPollLabels,
 } from "@delulu/core/publishing/linkedin";
+import { parseTwitterPostId } from "@delulu/core/publishing/twitter";
 import { Button } from "@delulu/design-system/components/ui/button";
 import {
   Dialog,
@@ -37,6 +38,7 @@ import { LinkCardPreview } from "../link-card";
 import { LinkedInMentions } from "../linkedin-mentions";
 import { LinkedInSource } from "../linkedin-reshare";
 import { normalizePlatform, platformLabel } from "../social-platform";
+import { twitterReplyLabels } from "../twitter-audiences";
 
 type TimingDecision =
   | { missedSlot: "publish_now" }
@@ -288,6 +290,28 @@ function BusinessReview({
   );
 }
 
+function PollReview({
+  question,
+  options,
+  duration,
+}: {
+  question?: string;
+  options: readonly string[];
+  duration: string;
+}) {
+  return (
+    <div className="space-y-1 break-words text-sm">
+      {question && <p className="font-medium">{question}</p>}
+      <ol className="list-inside list-decimal">
+        {options.map((choice, index) => (
+          <li key={index + "-" + choice}>{choice}</li>
+        ))}
+      </ol>
+      <p>Poll duration · {duration}</p>
+    </div>
+  );
+}
+
 function ReviewDestination({
   settings,
   connectionId,
@@ -347,18 +371,54 @@ function ReviewDestination({
       </div>
     );
   }
+  if (settings.platform === "TWITTER") {
+    const {
+      format,
+      articleTitle,
+      replyToTweetId,
+      quoteTweetId,
+      replyRestriction,
+      poll,
+    } = settings.values;
+    if (format === "article") {
+      return (
+        <p className="font-medium text-sm [overflow-wrap:anywhere]">
+          X Article · {articleTitle}
+        </p>
+      );
+    }
+    const source = replyToTweetId ?? quoteTweetId;
+    const id = source && parseTwitterPostId(source);
+    return (
+      <div className="space-y-1 text-sm [overflow-wrap:anywhere]">
+        {id && (
+          <a
+            className="flex min-h-11 items-center underline"
+            href={`https://x.com/i/status/${id}`}
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            {replyToTweetId ? "Reply to" : "Quote"} X post {id}
+          </a>
+        )}
+        <p>{twitterReplyLabels[replyRestriction]}</p>
+        {poll && (
+          <PollReview
+            duration={poll.durationMinutes + " minutes"}
+            options={poll.options}
+          />
+        )}
+      </div>
+    );
+  }
   if (settings.platform === "LINKEDIN" && settings.values.poll) {
     const { question, options, duration } = settings.values.poll;
     return (
-      <div className="space-y-1 break-words text-sm">
-        <p className="font-medium">{question}</p>
-        <ol className="list-inside list-decimal">
-          {options.map((choice, index) => (
-            <li key={index + "-" + choice}>{choice}</li>
-          ))}
-        </ol>
-        <p>Poll duration · {linkedInPollLabels[duration]}</p>
-      </div>
+      <PollReview
+        duration={linkedInPollLabels[duration]}
+        options={options}
+        question={question}
+      />
     );
   }
   if (settings.platform === "LINKEDIN" && settings.values.card) {

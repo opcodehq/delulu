@@ -1,6 +1,7 @@
 import type { WorkspaceRole } from "@delulu/core";
 import type { AgencyView } from "@delulu/core/domain/agency";
 import type { BrandPresentation } from "@delulu/core/domain/brand";
+import type { TwitterSettings } from "@delulu/core/publishing/post";
 import {
   type AgencyCustomerFixtureConfig,
   agencyCustomerFixture,
@@ -276,7 +277,15 @@ const revisionPost = (
                 values: { channelId: "garden" },
               },
             }
-          : target,
+          : window.fixtureConfig?.twitterReview
+            ? {
+                ...target,
+                settings: {
+                  platform: "TWITTER",
+                  values: window.fixtureConfig.twitterReview,
+                },
+              }
+            : target,
     ],
     draftTargets: [
       window.fixtureConfig?.trialReelDraft
@@ -473,6 +482,7 @@ export interface FixtureConfig
   linkedinCard?: boolean;
   linkedinAudience?: "CONNECTIONS" | "LOGGED_IN";
   linkedinMentions?: boolean;
+  twitterReview?: TwitterSettings;
   linkedinPoll?: boolean;
   linkedinReshare?: string;
   trialReelDraft?: boolean;

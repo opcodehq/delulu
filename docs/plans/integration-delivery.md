@@ -765,6 +765,12 @@ The [CLI](../../apps/docs/content/docs/guides/publishing.mdx) accepts a JSON doc
 
 Threads targets support reply audience, topic and custom preview in the CLI and in MCP create, review and edit calls. Preview validation checks the first segment of the selected group. Local evidence in `.context/threads-*` includes 172 passing client, CLI and MCP tests, 492 disposable database tests, three type checks, the Workers boundary and links across 45 generated pages. The built stdio server exposed all three settings on all three tools. These checks used simulated provider responses. Live account eligibility and rendering remain unverified.
 
+### Review of delivery settings · 2026-12-14
+
+The reviewer can inspect the selected X reply or quote source, audience, poll and article title alongside a newer draft. Desktop and mobile browser fixtures cover the preview.
+
+On disposable PostgreSQL, changing a reply parent, time or content group or removing a destination previously allowed approval. Submission and approval now lock active targets and compare them with the selected revision. Tests cover conflicts before submission, pending reviews with no jobs queued and successful approval after restoring both destinations. No live publishing was involved.
+
 ### X reply publishing · 2026-12-14
 
 The [composer, CLI, MCP and public SDKs](../features/twitter-publishing.md) accept an explicit X reply target. A resumed thread continues under its last accepted segment. The optional `twitter-reply` verification case needs an eligible parent and separate authorization. No inbox or conversation reader is involved.

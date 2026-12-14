@@ -15,6 +15,10 @@ An editor author can also submit an existing selected draft with `{"action":"sub
 
 Read the review at `GET /v1/workspaces/{workspaceId}/reviews/posts/{postId}`. Match its `revisionId` to the post's `selectedRevisionId`. Display `selectedGroups` and `targets` together. A newer draft can exist alongside that selection. Send the inspected revision as `expectedRevisionId` when approving or rejecting.
 
+For X, check the original post linked from a reply or quote, the reply audience, and any poll or article details. These belong to the selected revision even when a newer draft exists.
+
+When submitting an existing draft or approving a review, the service checks the active destinations against the selected revision. A missing destination or changed account, content group, setting or scheduled time returns a conflict before delivery is queued. Reload the post and review. If the change was intentional, replace the selection and submit it for review again.
+
 If a scheduled time passes, approval without a decision returns a conflict. Review the times again. To move only overdue targets, send a future UTC timestamp to the same review endpoint.
 
 ```json
