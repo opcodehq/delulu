@@ -687,6 +687,10 @@ Local verification passed 1,211 unit tests, 384 PostgreSQL integration tests, 38
 
 ### Instagram comparisons and Meta media pagination · 2026-12-14
 
+Instagram rankings cover up to 50 unique recent posts and Threads rankings cover up to 10. The reader stops when it has the requested sample or the provider has no next page. An unfinished sample after ten pages or a missing or repeated continuation cursor fails before post metric requests. The reader strips queries and fragments from direct post links and omits unrelated URLs. Earlier cached rankings for these two providers expire separately.
+
+The analytics service checks daily and aggregate counts, ranked post identities and publication times before caching or emitting completion events. An invalid cached component is unavailable for stale fallback. The service fetches a replacement while retaining other valid components. Local evidence is in `.context/meta-ranking-*` and `.context/x-auth-rank-*`.
+
 Instagram comparisons that cross the 90-day history boundary now retain available daily reach and follower observations. Full-period totals stay unavailable with `outside_history`. The reader skips totals requests for clipped periods and makes no requests for expired periods. Instagram and Threads reject conflicting post timestamps or formats across pages before requesting post metrics. Meta metric responses reject negative, fractional and unsafe counts.
 
 Six regressions failed before the fix. The API and services passed 498 unit tests, 384 isolated PostgreSQL tests, both type checks, changed-file lint and the Workers boundary check. See `.context/meta-*` for local evidence. Provider comparison still requires an authorized account.

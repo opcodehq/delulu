@@ -822,6 +822,14 @@ it("keeps operational cached counts bound to the requested workspace and version
 
 it("rejects misplaced report components even as stale fallback and repairs only the affected entries", async () => {
   const cache = new Map<string, string>();
+  let invalidData:
+    | "total"
+    | "daily"
+    | "ranking"
+    | "duplicate"
+    | "timestamp"
+    | "embedded"
+    | undefined;
   let periods = 0;
   let rankings = 0;
   let throttled = false;
@@ -851,27 +859,58 @@ it("rejects misplaced report components even as stale fallback and repairs only 
             : drift === "outside"
               ? [until]
               : [since];
-      return Effect.succeed({
+      const period = {
         since: drift === "range" ? "2001-01-01" : since,
         until,
-        points: dates.map((date) => ({ date, ...totals })),
-        totals,
-      });
+        points: dates.map((date) => ({
+          date,
+          ...totals,
+          engagements: invalidData === "daily" ? -1 : 0,
+        })),
+        totals: {
+          ...totals,
+          impressions:
+            invalidData === "total"
+              ? Number.MAX_SAFE_INTEGER + 1
+              : totals.impressions,
+        },
+      };
+      return Effect.succeed(
+        invalidData === "embedded"
+          ? {
+              period,
+              media: [
+                {
+                  id: "broken",
+                  publishedAt: "2026-01-01T00:00:00Z",
+                  mediaType: "IMAGE",
+                  caption: null,
+                  permalink: null,
+                  reach: null,
+                  engagements: 0.5,
+                  impressions: 0,
+                },
+              ],
+            }
+          : period
+      );
     },
     fetchRecentMedia: ({ connectionId }) => {
       rankings++;
-      return Effect.succeed([
-        {
-          id: connectionId,
-          caption: null,
-          mediaType: "IMAGE",
-          publishedAt: "2026-01-01T00:00:00Z",
-          permalink: null,
-          impressions: 1,
-          engagements: 1,
-          reach: null,
-        },
-      ]);
+      const item = {
+        id: connectionId,
+        caption: null,
+        mediaType: "IMAGE",
+        publishedAt:
+          invalidData === "timestamp" ? "not-a-date" : "2026-01-01T00:00:00Z",
+        permalink: null,
+        impressions: 1,
+        engagements: invalidData === "ranking" ? 1.5 : 1,
+        reach: null,
+      };
+      return Effect.succeed(
+        invalidData === "duplicate" ? [item, item] : [item]
+      );
     },
   });
   const layer = Layer.merge(
@@ -950,6 +989,31 @@ it("rejects misplaced report components even as stale fallback and repairs only 
       cache.set(current, JSON.stringify(wrong));
       expect((yield* load(first)).current.until).toBe(report.current.until);
       expect([periods, rankings]).toEqual([11, 3]);
+      const damaged = JSON.parse(cache.get(current)!);
+      damaged.value.totals.impressions = -1;
+      cache.set(current, JSON.stringify(damaged));
+      const duplicate = JSON.parse(cache.get(ranking)!);
+      duplicate.value.push(duplicate.value[0]);
+      cache.set(ranking, JSON.stringify(duplicate));
+      const fixed = yield* load(first);
+      expect(fixed.current.totals.impressions).toBe(12);
+      expect(fixed.topPosts).toHaveLength(1);
+      expect([periods, rankings]).toEqual([12, 4]);
+      cache.clear();
+      for (const issue of [
+        "total",
+        "daily",
+        "ranking",
+        "timestamp",
+        "duplicate",
+        "embedded",
+      ] as const) {
+        invalidData = issue;
+        expect(yield* load(first).pipe(Effect.result), issue).toMatchObject({
+          failure: { retryable: false },
+        });
+        expect(cache.size).toBe(0);
+      }
     }).pipe(Effect.provide(layer))
   );
 });

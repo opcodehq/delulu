@@ -77,12 +77,49 @@ function isReportingDay(day: string) {
   );
 }
 
+const validCount = (value: number | null) =>
+  value === null || (Number.isSafeInteger(value) && value >= 0);
+
+function validCounts(values: InsightPeriod["totals"] | InsightMedia) {
+  return (
+    validCount(values.impressions) &&
+    validCount(values.reach) &&
+    validCount(values.engagements) &&
+    (!("profileViews" in values) ||
+      (validCount(values.profileViews) && validCount(values.followersGained)))
+  );
+}
+
+function validRanking(items: readonly InsightMedia[]) {
+  const ids = new Set<string>();
+  for (const item of items) {
+    if (
+      !item.id.trim() ||
+      ids.has(item.id) ||
+      !Number.isFinite(Date.parse(item.publishedAt)) ||
+      !validCounts(item)
+    ) {
+      return false;
+    }
+    ids.add(item.id);
+  }
+  return true;
+}
+
+const invalidRanking = () =>
+  new AnalyticsProviderError({
+    message: "The provider returned invalid post metrics.",
+    retryable: false,
+  });
+
 function matchesPeriod(period: InsightPeriod, request: InsightPeriodRequest) {
   return (
+    validCounts(period.totals) &&
     period.since === request.since &&
     period.until === request.until &&
     period.points.every(
       (point, index, points) =>
+        validCounts(point) &&
         isReportingDay(point.date) &&
         point.date >= request.since &&
         point.date < request.until &&
@@ -440,7 +477,9 @@ export class AnalyticsService extends Context.Service<
           ? decodeJson(CachedInsightPeriod, cachedRaw)
           : null;
         const cached =
-          entry?.key === key && matchesPeriod(entry.value, request)
+          entry?.key === key &&
+          matchesPeriod(entry.value, request) &&
+          (!entry.media || validRanking(entry.media))
             ? entry
             : null;
         const now = yield* DateTime.now;
@@ -455,6 +494,12 @@ export class AnalyticsService extends Context.Service<
           .fetchPeriod(request)
           .pipe(Effect.result);
         if (fetched._tag === "Success") {
+          if (
+            "period" in fetched.success &&
+            !validRanking(fetched.success.media)
+          ) {
+            return yield* invalidRanking();
+          }
           const next: typeof CachedInsightPeriod.Type = {
             key,
             ...("period" in fetched.success
@@ -467,7 +512,8 @@ export class AnalyticsService extends Context.Service<
           };
           if (!matchesPeriod(next.value, request)) {
             return yield* new AnalyticsProviderError({
-              message: "The provider returned a different reporting period.",
+              message:
+                "The provider returned an invalid reporting period or count.",
               retryable: false,
             });
           }
@@ -504,7 +550,8 @@ export class AnalyticsService extends Context.Service<
           const entry = cachedRaw
             ? decodeJson(CachedRecentMedia, cachedRaw)
             : null;
-          const cached = entry?.key === key ? entry : null;
+          const cached =
+            entry?.key === key && validRanking(entry.value) ? entry : null;
           const now = yield* DateTime.now;
           if (
             cached &&
@@ -516,6 +563,9 @@ export class AnalyticsService extends Context.Service<
             .fetchRecentMedia({ ...request, limit: 50 })
             .pipe(Effect.result);
           if (fetched._tag === "Success") {
+            if (!validRanking(fetched.success)) {
+              return yield* invalidRanking();
+            }
             const next = {
               key,
               value: rankMedia(fetched.success),
