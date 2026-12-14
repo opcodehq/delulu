@@ -112,8 +112,9 @@ Deploy the updated API before upgrading the report helper. It checks that `repor
 ## Verify completion webhooks
 
 Use the endpoint signing secret and expected workspace ID from server
-configuration. Keep both independent of the request. Limit the incoming
-body to 64 KiB before buffering it. Preserve the original bytes and the
+configuration. Keep both independent of the request. Pass the original request stream to enforce the 64 KiB limit as bytes arrive.
+If your framework already buffers requests, set its limit to 64 KiB and pass
+the raw bytes as a `Uint8Array`. Preserve the
 `svix-id`, `svix-timestamp` and `svix-signature` headers.
 Post completions are enabled by default. Enable analytics only for an
 endpoint enrolled for both event types.
@@ -124,8 +125,10 @@ Use a Fetch `Request` on a server with Web Crypto. Invalid requests reject the p
 import { verifyCompletionWebhook } from "@delulu/sdk"
 
 export async function receive(request, workspaceId, endpointSecret) {
+  if (!request.body) throw new Error("Missing request body")
   return verifyCompletionWebhook({
-    body: new Uint8Array(await request.arrayBuffer()),
+    body: request.body,
+    signal: request.signal,
     headers: request.headers,
     workspaceId,
     secret: endpointSecret,

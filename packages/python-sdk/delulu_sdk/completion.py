@@ -7,7 +7,7 @@ import hmac
 import json
 import re
 import time
-from typing import Literal, TypedDict
+from typing import BinaryIO, Literal, TypedDict
 
 
 class _Envelope(TypedDict):
@@ -100,14 +100,35 @@ def _authenticate(body, headers, secret):
     return any(hmac.compare_digest(expected, entry) for entry in signatures.encode("ascii").split(b" "))
 
 
-def verify_completion_webhook(*, body: bytes, headers: Mapping[str, str], secret: str,
+_MAX_BYTES = 65536
+
+
+def _snapshot(body: bytes | BinaryIO) -> bytes:
+    if type(body) is bytes:
+        if len(body) <= _MAX_BYTES:
+            return body
+        raise ValueError
+    buffer = bytearray()
+    while True:
+        # A short read need not be EOF. Probe one extra byte at the limit.
+        remaining = _MAX_BYTES - len(buffer)
+        chunk = body.read(remaining + 1)
+        if type(chunk) is not bytes or len(chunk) > remaining:
+            raise ValueError
+        if not chunk:
+            return bytes(buffer)
+        buffer.extend(chunk)
+
+
+def verify_completion_webhook(*, body: bytes | BinaryIO, headers: Mapping[str, str], secret: str,
                               workspace_id: str, analytics: bool = False) -> PostCompletion | AnalyticsCompletion:
     """Check raw request bytes, the delivery timestamp, workspace and event contract."""
     try:
-        if type(body) is bytes and len(body) <= 65536 and _authenticate(body, headers, secret):
-            event = json.loads(body.decode("utf-8"))
+        raw = _snapshot(body)
+        if _authenticate(raw, headers, secret):
+            event = json.loads(raw.decode("utf-8"))
             if _matches(event, workspace_id, analytics):
                 return event
-    except (ValueError, KeyError, TypeError, AttributeError, RecursionError, OverflowError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, OverflowError):
         pass
     raise ValueError("Invalid completion webhook")

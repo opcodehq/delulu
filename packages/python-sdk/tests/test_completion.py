@@ -1,3 +1,6 @@
+import base64
+import hmac
+import io
 import json
 from pathlib import Path
 from unittest import TestCase
@@ -49,3 +52,38 @@ class CompletionTests(TestCase):
             clock.return_value = fixture["stamp"] + offset
             with self.assertRaises(ValueError):
                 verify()
+
+    def test_bounded_streams(self, clock):
+        class ShortReads(io.BytesIO):
+            def read(self, size=-1):
+                if not 0 < size <= 65537:
+                    raise AssertionError("Expected a bounded read")
+                return super().read(min(13, size))
+
+        post = events["post"]
+        raw = post["body"].encode()
+        stream = ShortReads(raw)
+        self.assertEqual(verify(body=stream), json.loads(raw))
+        self.assertFalse(stream.closed)
+
+        headers = post["headers"]
+        prefix = f'{headers["svix-id"]}.{fixture["stamp"]}.'.encode()
+        key = base64.b64decode(fixture["secret"][6:])
+        padded = raw.ljust(65536)
+        mac = hmac.digest(key, prefix + padded, "sha256")
+        signed = headers | {"svix-signature": "v1," + base64.b64encode(mac).decode()}
+        self.assertEqual(verify(body=io.BytesIO(padded), headers=signed), json.loads(raw))
+
+        oversized = io.BytesIO(padded + b" " * 100)
+        with self.assertRaisesRegex(ValueError, "^Invalid completion webhook$"):
+            verify(body=oversized, headers=signed)
+        self.assertEqual(oversized.tell(), 65537)
+
+    def test_stream_failure_does_not_disclose_input(self, clock):
+        class FailedRead:
+            def read(self, size):
+                raise OSError("private request details")
+
+        for stream in (FailedRead(), io.StringIO("not bytes"), io.BytesIO()):
+            with self.assertRaisesRegex(ValueError, "^Invalid completion webhook$"):
+                verify(body=stream)

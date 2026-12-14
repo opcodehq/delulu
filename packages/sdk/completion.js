@@ -1,3 +1,6 @@
+import { consumeBytes } from "./transport.js";
+
+const maxBytes = 65536;
 const msgId = /^msg_[A-Za-z0-9_-]{1,180}$/;
 const eventId = /^evt_[A-Za-z0-9_-]{1,180}$/;
 const occurredAt =
@@ -15,6 +18,16 @@ function decode(value) {
 	return Uint8Array.from(raw, (c) => c.charCodeAt(0));
 }
 
+function validDay(value) {
+	return (
+		typeof value === "string" &&
+		day.test(value) &&
+		!value.startsWith("0000-") &&
+		Number.isFinite(Date.parse(value)) &&
+		new Date(value).toISOString().slice(0, 10) === value
+	);
+}
+
 function matches(event, workspaceId, analytics) {
 	if (
 		!identifier(workspaceId) ||
@@ -24,6 +37,8 @@ function matches(event, workspaceId, analytics) {
 		!eventId.test(event.id) ||
 		!identifier(event.occurredAt) ||
 		!occurredAt.test(event.occurredAt) ||
+		!validDay(event.occurredAt.slice(0, 10)) ||
+		event.occurredAt.slice(11, 13) > "23" ||
 		!Number.isFinite(Date.parse(event.occurredAt)) ||
 		!event.data
 	)
@@ -52,12 +67,7 @@ function matches(event, workspaceId, analytics) {
 		count(windowDays) &&
 		windowDays > 0 &&
 		windowDays <= 90 &&
-		[since, until].every(
-			(value) =>
-				typeof value === "string" &&
-				day.test(value) &&
-				new Date(value).toISOString().slice(0, 10) === value,
-		) &&
+		[since, until].every(validDay) &&
 		Date.parse(until) - Date.parse(since) === windowDays * 86400000
 	);
 }
@@ -100,23 +110,40 @@ async function authenticate(body, headers, secret) {
 	return false;
 }
 
+async function snapshot(body, signal) {
+	if (body instanceof Uint8Array) {
+		if (body.byteLength > maxBytes) throw new Error();
+		// A Node Buffer can be reused while Web Crypto runs.
+		return new Uint8Array(body);
+	}
+	const buffer = new Uint8Array(maxBytes);
+	let offset = 0;
+	await consumeBytes(body, { maxBytes, signal }, (chunk) => {
+		buffer.set(chunk, offset);
+		offset += chunk.byteLength;
+	});
+	return buffer.subarray(0, offset);
+}
+
 export async function verifyCompletionWebhook({
 	body,
 	headers,
 	secret,
 	workspaceId,
 	analytics = false,
+	signal = new AbortController().signal,
 }) {
 	try {
-		if (body instanceof Uint8Array && body.byteLength <= 65536) {
-			// A Node Buffer can be reused while Web Crypto runs. Verify and parse one snapshot.
-			const bytes = new Uint8Array(body);
-			if (await authenticate(bytes, headers, secret)) {
-				const event = JSON.parse(
-					new TextDecoder("utf-8", { fatal: true }).decode(bytes),
-				);
-				if (matches(event, workspaceId, analytics)) return event;
-			}
+		const bytes = await snapshot(body, signal);
+		if (
+			!signal.aborted &&
+			(await authenticate(bytes, headers, secret)) &&
+			!signal.aborted
+		) {
+			const event = JSON.parse(
+				new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+			);
+			if (matches(event, workspaceId, analytics)) return event;
 		}
 	} catch {
 		// Never include the secret, signature or signed payload in rejection details.

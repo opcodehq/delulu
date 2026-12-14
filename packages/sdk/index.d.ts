@@ -143,7 +143,8 @@ export interface AnalyticsCompletion extends CompletionEnvelope {
 }
 /** Authenticate the unmodified delivery. Deduplicate the returned event ID in durable storage. */
 export declare function verifyCompletionWebhook(input: {
-	readonly body: Uint8Array;
+	readonly body: Uint8Array | ReadableStream<Uint8Array>;
+	readonly signal?: AbortSignal;
 	readonly headers: Headers;
 	readonly secret: string;
 	readonly workspaceId: string;

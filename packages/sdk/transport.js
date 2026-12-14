@@ -19,7 +19,25 @@ export async function readResponseBody(response, { maxBytes, signal, abort }) {
 	if (!response.body) {
 		return "";
 	}
-	const reader = response.body.getReader();
+	const decoder = new TextDecoder("utf-8", { fatal: true });
+	const chunks = [];
+	function decode(value, stream) {
+		try {
+			const text = decoder.decode(value, { stream });
+			if (text) chunks.push(text);
+		} catch {
+			throw new ResponseBodyFailure("invalid_json");
+		}
+	}
+	await consumeBytes(response.body, { maxBytes, signal, abort }, (chunk) =>
+		decode(chunk, true),
+	);
+	decode(undefined, false);
+	return chunks.join("");
+}
+
+export async function consumeBytes(body, { maxBytes, signal, abort }, consume) {
+	const reader = body.getReader();
 	const onAbort = () => {
 		reader.cancel().catch(() => undefined);
 	};
@@ -28,8 +46,6 @@ export async function readResponseBody(response, { maxBytes, signal, abort }) {
 		if (signal.aborted) {
 			throw new ResponseBodyFailure("interrupted_response");
 		}
-		const decoder = new TextDecoder("utf-8", { fatal: true });
-		const chunks = [];
 		let bytes = 0;
 		while (true) {
 			const chunk = await reader.read();
@@ -39,25 +55,15 @@ export async function readResponseBody(response, { maxBytes, signal, abort }) {
 			if (chunk.done) {
 				break;
 			}
+			if (!(chunk.value instanceof Uint8Array))
+				throw new ResponseBodyFailure("interrupted_response");
 			bytes += chunk.value.byteLength;
 			if (bytes > maxBytes) {
-				abort();
+				abort?.();
 				throw new ResponseBodyFailure("response_too_large");
 			}
-			try {
-				const text = decoder.decode(chunk.value, { stream: true });
-				if (text) chunks.push(text);
-			} catch {
-				throw new ResponseBodyFailure("invalid_json");
-			}
+			consume(chunk.value);
 		}
-		try {
-			const tail = decoder.decode();
-			if (tail) chunks.push(tail);
-		} catch {
-			throw new ResponseBodyFailure("invalid_json");
-		}
-		return chunks.join("");
 	} catch (error) {
 		if (error instanceof ResponseBodyFailure) {
 			throw error;

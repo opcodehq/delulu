@@ -187,6 +187,17 @@ verifyCompletionWebhook({
 	return event.data.connectionId;
 });
 
+export function receiveCompletion(request: Request) {
+	if (!request.body) throw new Error("Missing request body");
+	return verifyCompletionWebhook({
+		body: request.body,
+		headers: request.headers,
+		secret: "fixture",
+		workspaceId: "ws",
+		signal: request.signal,
+	});
+}
+
 export async function nextArticles() {
 	const params = { workspaceId: "workspace" };
 	const { nextCursor } = await client.request("articles.list", { params });

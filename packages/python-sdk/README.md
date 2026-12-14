@@ -122,13 +122,14 @@ Deploy the updated API before upgrading the report helper. It checks that `repor
 ## Verify completion webhooks
 
 Use the endpoint signing secret and expected workspace ID from server
-configuration. Keep both independent of the request. Limit the incoming
-body to 64 KiB before buffering it. Preserve the original bytes and the
+configuration. Keep both independent of the request. Pass a binary stream limited to this request and configure a read timeout.
+The verifier reads at most 64 KiB plus one byte to detect overflow. The caller
+retains ownership of the stream. Preserve the
 `svix-id`, `svix-timestamp` and `svix-signature` headers.
 Post completions are enabled by default. Enable analytics only for an
 endpoint enrolled for both event types.
 
-Pass raw `bytes` and a mapping of header names to strings. Invalid requests raise `ValueError`.
+If your framework buffers the request, cap the body at 64 KiB and pass raw `bytes`. Supply headers as a mapping of strings. Invalid requests raise `ValueError`.
 
 ```python
 from delulu_sdk import verify_completion_webhook
