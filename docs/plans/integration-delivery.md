@@ -949,6 +949,10 @@ The failures reproduced at `d6665ed0`. Local tests cover replacement deadlines, 
 
 The report originally succeeded after a different profile replaced the selected one during token renewal. The service now checks the original profile, LinkedIn target type and Google Business manager after renewal. Disposable PostgreSQL tests verify all three changes stop metric retrieval, cache writes and completion events. Rotating only the token still produces a fresh report. See `.context/report-grant-red.log` and `.context/reports-verified-*` for the failing case and the passing backend suites. Provider totals still require authorized comparison.
 
+### Shopify and Webflow article receipts · 2026-12-14
+
+An article with a different body could be recorded as published. Creates and updates now compare the returned article with the selected fields and markup using the same checks as reconciliation. Shopify requests the summary, tags and image in the write response. A mismatch with a valid identity keeps that ID and an unknown outcome. Inspect the remote article before reconciling. The disposable PostgreSQL fixture covers duplicate delivery and recovery by ID. Provider-side HTML normalization and image URL rewriting still need reviewer-site verification.
+
 ### CMS access between provider requests · 2026-12-14
 
 WordPress, Shopify, Webflow and Wix recheck publishing permissions, billing access, the running claim and the exact destination before creating or updating content. Wix rechecks after saving a draft ID. A disconnect at that point preserves the draft for an explicit retry without sending a publish request. A lost lease leaves the outcome uncertain.

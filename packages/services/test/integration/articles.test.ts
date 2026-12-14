@@ -1327,6 +1327,7 @@ const storedCredential = (connectionId: string) =>
 describe("Shopify, Wix and Webflow article destinations", () => {
   it("installs a Shopify store with a verified signed callback, requires blog setup and rotates an expiring token once", async () => {
     let refreshes = 0;
+    let creates = 0;
     const h = harness(undefined, "self_hosted", false, (input) => {
       if (input.url.endsWith("/admin/oauth/access_token")) {
         if (input.form?.grant_type === "refresh_token") {
@@ -1373,7 +1374,24 @@ describe("Shopify, Wix and Webflow article destinations", () => {
           },
         });
       }
+      if (query.includes("query DeluluArticle(")) {
+        return ok({
+          data: {
+            article: {
+              id: "gid://shopify/Article/42",
+              title: "First selected title",
+              body: '<h2><strong>Heading</strong></h2>\n<p>A &lt;safe&gt; article<a href="https://example.com/story">Read more</a></p>',
+              summary: "<p>An article summary</p>",
+              author: { name: "Editorial" },
+              isPublished: true,
+              handle: "first-selected-title",
+              blog: { id: "gid://shopify/Blog/7", handle: "news" },
+            },
+          },
+        });
+      }
       if (query.includes("articleCreate")) {
+        creates += 1;
         expect(input.headers?.["x-shopify-access-token"]).toBe("shpat-rotated");
         return ok({
           data: {
@@ -1382,6 +1400,8 @@ describe("Shopify, Wix and Webflow article destinations", () => {
                 id: "gid://shopify/Article/42",
                 title: "First selected title",
                 body: "<p>x</p>",
+                author: { name: "Editorial" },
+                summary: "<p>An article summary</p>",
                 isPublished: true,
                 handle: "first-selected-title",
                 blog: { id: "gid://shopify/Blog/7", handle: "news" },
@@ -1565,8 +1585,25 @@ describe("Shopify, Wix and Webflow article destinations", () => {
           "ConflictError"
         );
         yield* articles.executePublication(f.workspaceId, publication.id);
-        const done = (yield* articles.get(f.auth, f.workspaceId, article.id))
-          .publications[0]!;
+        const uncertain = (yield* articles.get(
+          f.auth,
+          f.workspaceId,
+          article.id
+        )).publications[0]!;
+        expect(uncertain).toMatchObject({
+          status: "unknown",
+          error: expect.stringContaining("content"),
+          remoteId: "gid://shopify/Article/42",
+        });
+        yield* articles.executePublication(f.workspaceId, publication.id);
+        expect(creates).toBe(1);
+        const done = yield* articles.reconcile(
+          f.auth,
+          f.workspaceId,
+          article.id,
+          publication.id,
+          "42"
+        );
         expect(done).toMatchObject({
           status: "succeeded",
           remoteId: "gid://shopify/Article/42",
@@ -2032,7 +2069,7 @@ describe("Shopify, Wix and Webflow article destinations", () => {
           id: "580e64008c9a982ac9b8b754",
           isDraft: true,
           lastPublished: null,
-          fieldData: {},
+          fieldData: (input.json as { fieldData: unknown }).fieldData,
         });
       }
       return Effect.die(

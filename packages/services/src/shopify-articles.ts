@@ -64,7 +64,7 @@ const UserErrors = Schema.Array(
   Schema.Struct({ message: Schema.optional(Schema.String) })
 );
 const ArticleFields =
-  "id title body isPublished handle blog { id handle } author { name }";
+  "id title body isPublished handle blog { id handle } author { name } summary tags image { url altText }";
 const Article = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
@@ -72,9 +72,6 @@ const Article = Schema.Struct({
   isPublished: Schema.Boolean,
   handle: Schema.String,
   blog: Schema.Struct({ id: Schema.String, handle: Schema.String }),
-});
-const VerificationArticle = Schema.Struct({
-  ...Article.fields,
   author: Schema.optional(
     Schema.NullOr(Schema.Struct({ name: Schema.String }))
   ),
@@ -407,6 +404,31 @@ const articleInput = (
       }),
 });
 
+function matchesArticle(
+  item: typeof Article.Type,
+  wanted: ReturnType<typeof articleInput>
+) {
+  const tags = new Set(item.tags);
+  return (
+    item.title === wanted.title &&
+    matchesArticleHtml(wanted.body, item.body) &&
+    (wanted.summary === null
+      ? item.summary === null || item.summary === ""
+      : matchesArticleHtml(wanted.summary, item.summary)) &&
+    item.author?.name === wanted.author.name &&
+    (wanted.handle === undefined || wanted.handle === item.handle) &&
+    (wanted.tags === undefined ||
+      (item.tags !== undefined &&
+        tags.size === new Set(wanted.tags).size &&
+        wanted.tags.every((tag) => tags.has(tag)))) &&
+    (!wanted.image ||
+      (item.image?.url === wanted.image.url &&
+        (wanted.image.altText === undefined ||
+          item.image.altText === wanted.image.altText))) &&
+    item.isPublished === wanted.isPublished
+  );
+}
+
 const settingsOf = (connection: DestinationConnection) =>
   Schema.decodeUnknownEffect(ShopifySettings)(connection.settings).pipe(
     Effect.mapError(() =>
@@ -503,7 +525,7 @@ export const makeShopifyDestination = (
       remoteId: remote.id,
       remoteUrl: articleUrl(input.connection, remote),
       remoteLiveId: null,
-      statusMatches: remote.isPublished === (options.status === "published"),
+      statusMatches: matchesArticle(remote, article),
     };
   }),
   verify: Effect.fnUntraced(function* (input: DestinationVerifyInput) {
@@ -516,11 +538,11 @@ export const makeShopifyDestination = (
       shop,
       credential.accessToken,
       "query",
-      `query DeluluArticle($id: ID!) { article(id: $id) { ${ArticleFields} summary tags image { url altText } } }`,
+      `query DeluluArticle($id: ID!) { article(id: $id) { ${ArticleFields} } }`,
       { id: input.remoteId }
     );
     const remote = yield* Schema.decodeUnknownEffect(
-      Schema.Struct({ article: Schema.NullOr(VerificationArticle) })
+      Schema.Struct({ article: Schema.NullOr(Article) })
     )(data).pipe(
       Effect.mapError(() => rejected("Shopify returned an invalid response"))
     );
@@ -529,26 +551,8 @@ export const makeShopifyDestination = (
     }
     const wanted = articleInput(input.content, options, settings);
     const item = remote.article;
-    const tags = new Set(item.tags);
     return {
-      matches:
-        item.id === input.remoteId &&
-        item.title === wanted.title &&
-        matchesArticleHtml(wanted.body, item.body) &&
-        (wanted.summary === null
-          ? item.summary === null || item.summary === ""
-          : matchesArticleHtml(wanted.summary, item.summary)) &&
-        item.author?.name === wanted.author.name &&
-        (wanted.handle === undefined || wanted.handle === item.handle) &&
-        (wanted.tags === undefined ||
-          (item.tags !== undefined &&
-            tags.size === new Set(wanted.tags).size &&
-            wanted.tags.every((tag) => tags.has(tag)))) &&
-        (!wanted.image ||
-          (item.image?.url === wanted.image.url &&
-            (wanted.image.altText === undefined ||
-              item.image.altText === wanted.image.altText))) &&
-        item.isPublished === wanted.isPublished,
+      matches: item.id === input.remoteId && matchesArticle(item, wanted),
       remoteUrl: articleUrl(input.connection, remote.article),
       remoteLiveId: null,
     };

@@ -320,6 +320,36 @@ const fieldData = (
     : {}),
 });
 
+function matchesItem(
+  item: typeof Item.Type,
+  wanted: ReturnType<typeof fieldData>,
+  content: DestinationContent,
+  settings: WebflowSettings,
+  live: boolean
+) {
+  const remote = item.fieldData;
+  const summary = settings.summary;
+  const image = settings.image ? remote[settings.image] : undefined;
+  const cover = content.featuredImage;
+  return (
+    remote.name === wanted.name &&
+    remote.slug === wanted.slug &&
+    matchesArticleHtml(content.html, remote[settings.body]) &&
+    (!(summary && content.summary) ||
+      (summary.type === "RichText"
+        ? matchesArticleHtml(String(wanted[summary.slug]), remote[summary.slug])
+        : remote[summary.slug] === wanted[summary.slug])) &&
+    (!(settings.image && cover) ||
+      (typeof image === "object" &&
+        image !== null &&
+        "url" in image &&
+        image.url === cover.url &&
+        (cover.altText === undefined ||
+          ("alt" in image && image.alt === cover.altText)))) &&
+    matchesState(item, live)
+  );
+}
+
 const itemUrl = (
   connection: DestinationConnection,
   settings: WebflowSettings,
@@ -405,7 +435,7 @@ export const makeWebflowDestination = (
       remoteId: item.id,
       remoteUrl: itemUrl(input.connection, settings, item, live),
       remoteLiveId: null,
-      statusMatches: matchesState(item, live),
+      statusMatches: matchesItem(item, data, input.content, settings, live),
     };
   }),
   verify: Effect.fnUntraced(function* (input: DestinationVerifyInput) {
@@ -423,31 +453,10 @@ export const makeWebflowDestination = (
         Effect.mapError(invalidResponse)
       );
     const wanted = fieldData(input.content, options, settings);
-    const remote = item.fieldData;
-    const summary = settings.summary;
-    const image = settings.image ? remote[settings.image] : undefined;
-    const cover = input.content.featuredImage;
     return {
       matches:
         item.id === input.remoteId &&
-        remote.name === wanted.name &&
-        remote.slug === wanted.slug &&
-        matchesArticleHtml(input.content.html, remote[settings.body]) &&
-        (!(summary && input.content.summary) ||
-          (summary.type === "RichText"
-            ? matchesArticleHtml(
-                String(wanted[summary.slug]),
-                remote[summary.slug]
-              )
-            : remote[summary.slug] === wanted[summary.slug])) &&
-        (!(settings.image && cover) ||
-          (typeof image === "object" &&
-            image !== null &&
-            "url" in image &&
-            image.url === cover.url &&
-            (cover.altText === undefined ||
-              ("alt" in image && image.alt === cover.altText)))) &&
-        matchesState(item, live),
+        matchesItem(item, wanted, input.content, settings, live),
       remoteUrl: itemUrl(input.connection, settings, item, live),
       remoteLiveId: null,
     };
