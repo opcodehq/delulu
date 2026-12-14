@@ -1,0 +1,78 @@
+{
+	"secret": "whsec_ZGVsdWx1LXNkay1sb2NhbC10ZXN0LWtleS1vbmx5",
+	"stamp": 1780000000,
+	"events": {
+		"post": {
+			"body": "{\n  \"id\": \"evt_job_post\",\n  \"type\": \"post.completed\",\n  \"version\": 1,\n  \"workspaceId\": \"workspace_fixture\",\n  \"occurredAt\": \"2026-05-01T12:00:00.000Z\",\n  \"data\": {\n    \"postId\": \"post_fixture\",\n    \"revisionId\": \"post_revision_fixture\",\n    \"status\": \"partially_failed\",\n    \"published\": 1,\n    \"failed\": 2\n  }\n}\n",
+			"headers": {
+				"svix-id": "msg_post",
+				"svix-timestamp": "1780000000",
+				"svix-signature": "v1,r35nqpWh5RK3pf/H4e/vRvVm0fD47W6rAzX5MG6GbPQ="
+			}
+		},
+		"analytics": {
+			"body": "{\n  \"id\": \"evt_job_report\",\n  \"type\": \"analytics.completed\",\n  \"version\": 1,\n  \"workspaceId\": \"workspace_fixture\",\n  \"occurredAt\": \"2026-05-01T12:00:00.000Z\",\n  \"data\": {\n    \"connectionId\": \"connection_fixture\",\n    \"windowDays\": 7,\n    \"since\": \"2026-04-24\",\n    \"until\": \"2026-05-01\"\n  }\n}\n",
+			"headers": {
+				"svix-id": "msg_analytics",
+				"svix-timestamp": "1780000000",
+				"svix-signature": "v1,z4lOAinIu/8T3Zhp6g8Mr8kCSYscheoiTDIgzq9ZR4I="
+			}
+		},
+		"version": {
+			"body": "{\n  \"id\": \"evt_job_post\",\n  \"type\": \"post.completed\",\n  \"version\": 2,\n  \"workspaceId\": \"workspace_fixture\",\n  \"occurredAt\": \"2026-05-01T12:00:00.000Z\",\n  \"data\": {\n    \"postId\": \"post_fixture\",\n    \"revisionId\": \"post_revision_fixture\",\n    \"status\": \"partially_failed\",\n    \"published\": 1,\n    \"failed\": 2\n  }\n}\n",
+			"headers": {
+				"svix-id": "msg_version",
+				"svix-timestamp": "1780000000",
+				"svix-signature": "v1,3SJAACPgi7OPMZaEcIJZ5s9Vj9wx4JK60xBkPOcHq5w="
+			}
+		},
+		"badCount": {
+			"body": "{\n  \"id\": \"evt_job_post\",\n  \"type\": \"post.completed\",\n  \"version\": 1,\n  \"workspaceId\": \"workspace_fixture\",\n  \"occurredAt\": \"2026-05-01T12:00:00.000Z\",\n  \"data\": {\n    \"postId\": \"post_fixture\",\n    \"revisionId\": \"post_revision_fixture\",\n    \"status\": \"partially_failed\",\n    \"published\": 1,\n    \"failed\": -1\n  }\n}\n",
+			"headers": {
+				"svix-id": "msg_badCount",
+				"svix-timestamp": "1780000000",
+				"svix-signature": "v1,5oOScDWjmgniJBOf1PazoTutwqBc+22X0pT85nIEtJo="
+			}
+		},
+		"badWindow": {
+			"body": "{\n  \"id\": \"evt_job_report\",\n  \"type\": \"analytics.completed\",\n  \"version\": 1,\n  \"workspaceId\": \"workspace_fixture\",\n  \"occurredAt\": \"2026-05-01T12:00:00.000Z\",\n  \"data\": {\n    \"connectionId\": \"connection_fixture\",\n    \"windowDays\": 0,\n    \"since\": \"2026-04-24\",\n    \"until\": \"2026-05-01\"\n  }\n}\n",
+			"headers": {
+				"svix-id": "msg_badWindow",
+				"svix-timestamp": "1780000000",
+				"svix-signature": "v1,P0T7cWpYDlGFo7felsMgKywy4sGgiEywR7J4aLQLvJs="
+			}
+		},
+		"invalid": {
+			"body": "not-json",
+			"headers": {
+				"svix-id": "msg_invalid",
+				"svix-timestamp": "1780000000",
+				"svix-signature": "v1,8kIC2vKDwd0c4UG3bWHreKG+QVC0WLMAaK+VOtRw86c="
+			}
+		},
+		"id": {
+			"body": "{\n  \"id\": \"evt_\",\n  \"type\": \"post.completed\",\n  \"version\": 1,\n  \"workspaceId\": \"workspace_fixture\",\n  \"occurredAt\": \"2026-05-01T12:00:00.000Z\",\n  \"data\": {\n    \"postId\": \"post_fixture\",\n    \"revisionId\": \"post_revision_fixture\",\n    \"status\": \"partially_failed\",\n    \"published\": 1,\n    \"failed\": 2\n  }\n}\n",
+			"headers": {
+				"svix-id": "msg_id",
+				"svix-timestamp": "1780000000",
+				"svix-signature": "v1,DVI7uQAsT6ogBhTdA9PJJuyswINnJ/+hQo/IxVRBVX8="
+			}
+		},
+		"date": {
+			"body": "{\n  \"id\": \"evt_job_post\",\n  \"type\": \"post.completed\",\n  \"version\": 1,\n  \"workspaceId\": \"workspace_fixture\",\n  \"occurredAt\": \"2026-01-01\",\n  \"data\": {\n    \"postId\": \"post_fixture\",\n    \"revisionId\": \"post_revision_fixture\",\n    \"status\": \"partially_failed\",\n    \"published\": 1,\n    \"failed\": 2\n  }\n}\n",
+			"headers": {
+				"svix-id": "msg_date",
+				"svix-timestamp": "1780000000",
+				"svix-signature": "v1,7nMQpAuepBaPiQj56yaxXNtFtS29JVhEt7vCFZn7+Aw="
+			}
+		},
+		"status": {
+			"body": "{\n  \"id\": \"evt_job_post\",\n  \"type\": \"post.completed\",\n  \"version\": 1,\n  \"workspaceId\": \"workspace_fixture\",\n  \"occurredAt\": \"2026-05-01T12:00:00.000Z\",\n  \"data\": {\n    \"postId\": \"post_fixture\",\n    \"revisionId\": \"post_revision_fixture\",\n    \"status\": \"published\",\n    \"published\": 1,\n    \"failed\": 2\n  }\n}\n",
+			"headers": {
+				"svix-id": "msg_status",
+				"svix-timestamp": "1780000000",
+				"svix-signature": "v1,UOcbuPAHmhsDq1haXg/CF2bdmDeNjhFbfxXEh0qmQjE="
+			}
+		}
+	}
+}

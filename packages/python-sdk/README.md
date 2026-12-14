@@ -102,6 +102,35 @@ if result.metrics is not None:
 
 Both helpers raise `ValueError` for a different workspace, post, selected revision or target. The report requests seven-day insights only for a published target with a provider ID. It does not poll. A missing or ambiguous match in the provider ranking yields `metrics=None`. An individual count can be zero or unavailable. An insights request can fail after successful publication. Use `get_delivery_target` to check the receipt before considering another write.
 
+## Verify completion webhooks
+
+Use the endpoint signing secret and expected workspace ID from server
+configuration. Keep both independent of the request. Limit the incoming
+body to 64 KiB before buffering it. Preserve the original bytes and the
+`svix-id`, `svix-timestamp` and `svix-signature` headers.
+Post completions are enabled by default. Enable analytics only for an
+endpoint enrolled for both event types.
+
+Pass raw `bytes` and a mapping of header names to strings. Invalid requests raise `ValueError`.
+
+```python
+from delulu_sdk import verify_completion_webhook
+
+def receive(raw_body, headers, workspace_id, endpoint_secret):
+    return verify_completion_webhook(
+        body=raw_body, headers=headers, workspace_id=workspace_id,
+        secret=endpoint_secret, analytics=True,
+    )
+```
+
+The helper checks the [Svix signature](https://docs.svix.com/receiving/verifying-payloads/how-manual),
+allows five minutes of clock skew on the delivery timestamp, and validates
+the workspace, version and event data. An older event can be delivered again
+with a fresh signature. Reject verification failures without logging the
+request. Store a unique receipt for each pair of workspace ID and event
+`id` before acknowledging delivery. Acknowledge an already recorded event
+without processing it again.
+
 ## Development
 
 The local scenario uses separate author, reviewer and reader keys, replays a worker job and checks synthetic provider metrics.

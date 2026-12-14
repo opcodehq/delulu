@@ -31,6 +31,9 @@ with TemporaryDirectory(prefix="delulu-wheel-") as tmp:
     shutil.copyfile(ROOT.parent / "sdk" / contract.name, contract)
     python("-m", "pip", "wheel", "--no-index", "--no-build-isolation", "--no-deps",
            "--wheel-dir", str(work), str(source))
+    vectors = work / "sdk/test/completion-fixtures.json"
+    vectors.parent.mkdir()
+    shutil.copyfile(ROOT.parent / "sdk/test" / vectors.name, vectors)
     wheel, = work.glob("*.whl")
     python("-m", "pip", "install", "--no-index", "--no-deps", "--target", str(target), str(wheel))
     python("-c", """

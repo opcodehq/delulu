@@ -89,6 +89,39 @@ console.log(result.target.status, result.metrics?.impressions ?? "unavailable");
 
 Both helpers reject a different workspace, post, selected revision or target. Reporting runs only for a published target with a provider ID. Missing or ambiguous matches leave `metrics` null and preserve the receipt on `target`. Check `reporting?.stale` and `reporting?.cachedAt` before displaying cached values. Analytics access can fail after successful publication. Use `getDeliveryTarget` to check the outcome before considering another write.
 
+## Verify completion webhooks
+
+Use the endpoint signing secret and expected workspace ID from server
+configuration. Keep both independent of the request. Limit the incoming
+body to 64 KiB before buffering it. Preserve the original bytes and the
+`svix-id`, `svix-timestamp` and `svix-signature` headers.
+Post completions are enabled by default. Enable analytics only for an
+endpoint enrolled for both event types.
+
+Use a Fetch `Request` on a server with Web Crypto. Invalid requests reject the promise.
+
+```js
+import { verifyCompletionWebhook } from "@delulu/sdk"
+
+export async function receive(request, workspaceId, endpointSecret) {
+  return verifyCompletionWebhook({
+    body: new Uint8Array(await request.arrayBuffer()),
+    headers: request.headers,
+    workspaceId,
+    secret: endpointSecret,
+    analytics: true,
+  })
+}
+```
+
+The helper checks the [Svix signature](https://docs.svix.com/receiving/verifying-payloads/how-manual),
+allows five minutes of clock skew on the delivery timestamp, and validates
+the workspace, version and event data. An older event can be delivered again
+with a fresh signature. Reject verification failures without logging the
+request. Store a unique receipt for each pair of workspace ID and event
+`id` before acknowledging delivery. Acknowledge an already recorded event
+without processing it again.
+
 ## Instagram authorization
 
 Request publishing access with an empty body. Set `includeInsights` for analytics. Existing integrations that rely on comment and message automations must set `includeAutomations: true` on connect and reconnect. Both options are independent. The returned URL starts consent and does not prove that the account granted all permissions.

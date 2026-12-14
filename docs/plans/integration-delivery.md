@@ -431,6 +431,12 @@ At `7f076453`, the worker checks the saved YouTube video ID against the selected
 
 At `fc6c55bf`, the [Python delivery helper](../../packages/python-sdk/README.md#follow-a-scheduled-delivery) matches the selected revision, target and provider ID to seven-day insights. Both externally installed SDKs exercised separate author, approver and reader credentials, submission replay, stale approval rejection, one captured delivery run twice, and synthetic metrics including zero and unavailable values. The Python verification command checks that the approval scenario actually ran. Local results include 12 installed Python tests, 107 HTTP integration tests on disposable PostgreSQL, 184 API unit tests and the installed JavaScript and TypeScript checks. Neither package was released. No live provider or production environment participated.
 
+### Installed SDK webhook verification · 2026-12-14
+
+The [receiver guide](../../apps/docs/content/docs/getting-started/webhooks.mdx) shows how to verify raw completion requests in server-side JavaScript, TypeScript and Python. Both SDKs validate the signature, delivery time, workspace and versioned payload before returning the event. The caller opts into analytics separately and must store a unique workspace and event ID before acknowledging a delivery.
+
+Shared fixtures signed by the installed Svix library reproduced acceptance of a duplicated header in JavaScript and a malformed event ID in both clients before the fixes. External npm and wheel installations verified 85 operations each, including separate reviewed scheduling journeys with disposable PostgreSQL. Local runs passed 47 JavaScript SDK tests, 22 Python tests, the signed loopback receiver test, 121 HTTP integration cases and a TypeScript consumer check. All 45 documentation pages built and passed link checks. No registry publication, live endpoint or production key rotation was attempted.
+
 ### Workspace webhook delivery history and replay · 2026-12-13
 
 At `0a55cf5b`, enrolled workspaces can inspect accepted post and analytics completion events and delivery attempts through the [public API and SDKs](../../apps/docs/content/docs/getting-started/webhooks.mdx#inspect-and-replay-a-failed-delivery). Replay requires a separate write grant, a failed attempt and a matching active destination. The original message, workspace, event and source are checked before resend. No migration is required.

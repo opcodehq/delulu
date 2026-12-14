@@ -115,3 +115,37 @@ export declare function deliveryReport(
 	client: DeluluClient,
 	selection: DeliverySelection,
 ): Promise<DeliveryReport>;
+
+interface CompletionEnvelope {
+	readonly id: string;
+	readonly workspaceId: string;
+	readonly version: 1;
+	readonly occurredAt: string;
+}
+export interface PostCompletion extends CompletionEnvelope {
+	readonly type: "post.completed";
+	readonly data: {
+		readonly postId: string;
+		readonly revisionId: string;
+		readonly status: "published" | "partially_failed" | "failed";
+		readonly published: number;
+		readonly failed: number;
+	};
+}
+export interface AnalyticsCompletion extends CompletionEnvelope {
+	readonly type: "analytics.completed";
+	readonly data: {
+		readonly connectionId: string;
+		readonly windowDays: number;
+		readonly since: string;
+		readonly until: string;
+	};
+}
+/** Authenticate the unmodified delivery. Deduplicate the returned event ID in durable storage. */
+export declare function verifyCompletionWebhook(input: {
+	readonly body: Uint8Array;
+	readonly headers: Headers;
+	readonly secret: string;
+	readonly workspaceId: string;
+	readonly analytics?: boolean;
+}): Promise<PostCompletion | AnalyticsCompletion>;

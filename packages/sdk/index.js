@@ -7,6 +7,7 @@ import {
 	responseByteLimit,
 } from "./transport.js";
 
+export { verifyCompletionWebhook } from "./completion.js";
 export { operations } from "./operations.js";
 
 const TRAILING_SLASH = /\/$/;
