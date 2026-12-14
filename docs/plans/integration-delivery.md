@@ -949,6 +949,10 @@ The failures reproduced at `d6665ed0`. Local tests cover replacement deadlines, 
 
 The report originally succeeded after a different profile replaced the selected one during token renewal. The service now checks the original profile, LinkedIn target type and Google Business manager after renewal. Disposable PostgreSQL tests verify all three changes stop metric retrieval, cache writes and completion events. Rotating only the token still produces a fresh report. See `.context/report-grant-red.log` and `.context/reports-verified-*` for the failing case and the passing backend suites. Provider totals still require authorized comparison.
 
+### CMS reconciliation after permission changes · 2026-12-14
+
+A remote read could confirm a delivery after the reviewer lost publishing permission or the connection was replaced. Reconciliation rechecks the reviewer after the read. The database update also compares the site, provider, settings, publishing permission and connection timestamp with the original grant. The same comparison protects provider writes. Two disposable database tests in `.context/cms-receipt-reconcile-*` cover a demotion and a one-microsecond grant change. A fresh authorized read can reconcile either case without a second provider write.
+
 ### Wix retries and WordPress content verification · 2026-12-14
 
 A saved Wix draft ID could be published after the draft changed. A retry now reads that draft again and checks its identity, unpublished state, selected author, content and cover before the final permission check. Wix edits and new drafts with incomplete body receipts use the same read as reconciliation. A provider edit between the read and the publish request can still race that check.

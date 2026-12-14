@@ -595,6 +595,19 @@ export class ArticleService extends Context.Service<
         }
         return rows[0];
       });
+      // A token refresh preserves connected_at. Reconnecting creates a new grant.
+      // Compare the original microsecond timestamp inside the statement that uses it.
+      const sameGrant = (
+        destination: ConnectionRow & { grantEpoch: string }
+      ) => sql`EXISTS (
+                SELECT 1 FROM cms_connections c
+                WHERE c.id=${destination.id} AND c.id=p.connection_id AND c.workspace_id=p.workspace_id
+                  AND c.disconnected_at IS NULL AND c.provider=${destination.provider}
+                  AND extract(epoch FROM c.connected_at)=${destination.grantEpoch}::numeric
+                  AND c.site_id IS NOT DISTINCT FROM ${destination.siteId}::text
+                  AND c.site_url=${destination.siteUrl} AND c.can_publish=${destination.canPublish}
+                  AND c.settings=${JSON.stringify(destination.settings)}::jsonb
+              )`;
       /** Decrypts a connection credential, rotating an expiring Shopify token under a row lock. */
       const credentialFor = Effect.fn("ArticleService.credentialFor")(
         function* (row: ConnectionRow) {
@@ -1299,6 +1312,7 @@ export class ArticleService extends Context.Service<
             "The remote post does not match this selected revision and publication status"
           );
         }
+        yield* authorize(auth, workspaceId, "posts:write", true);
         // Provider reads can overlap. Only the review that still owns the
         // unknown outcome may confirm its chosen remote identity.
         const [confirmed] = yield* sql<PublicationRow>`
@@ -1312,10 +1326,11 @@ export class ArticleService extends Context.Service<
             AND p.article_id = ${id} AND p.status = 'unknown'
             AND p.revision_id = ${publication.revisionId} AND r.id = p.revision_id
             AND p.remote_id IS NOT DISTINCT FROM ${publication.remoteId}
+            AND ${sameGrant(destination)}
           RETURNING p.*, r.revision_number`.pipe(Effect.orDie);
         if (!confirmed) {
           return yield* conflict(
-            "This publication changed during verification. Refresh its history before trying again."
+            "This publication or its connection changed during verification. Refresh its history before trying again."
           );
         }
         return publicPublication(confirmed);
@@ -2070,17 +2085,8 @@ export class ArticleService extends Context.Service<
           } = prepared.success;
           const beforeWrite = Effect.gen(function* () {
             const eligible = yield* requirePublisher.pipe(Effect.result);
-            // Refreshing a Shopify token preserves connected_at. A new grant does not.
             const [current] = yield* sql<{ active: boolean }>`
-              SELECT EXISTS (
-                SELECT 1 FROM cms_connections c
-                WHERE c.id=p.connection_id AND c.workspace_id=p.workspace_id
-                  AND c.disconnected_at IS NULL AND c.provider=${destination.provider}
-                  AND extract(epoch FROM c.connected_at)=${destination.grantEpoch}::numeric
-                  AND c.site_id IS NOT DISTINCT FROM ${destination.siteId}::text
-                  AND c.site_url=${destination.siteUrl} AND c.can_publish=${destination.canPublish}
-                  AND c.settings=${JSON.stringify(destination.settings)}::jsonb
-              ) AS active
+              SELECT ${sameGrant(destination)} AS active
               FROM article_publications p
               WHERE p.id=${publicationId} AND p.workspace_id=${workspaceId}
                 AND p.connection_id=${claim.connectionId} AND p.revision_id=${claim.revisionId}

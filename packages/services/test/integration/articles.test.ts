@@ -572,6 +572,82 @@ describe("article revision and CMS publishing", () => {
     );
   });
 
+  it.each([
+    "reconnect",
+    "demotion",
+  ] as const)("discards a matching read after %s during reconciliation", async (change) => {
+    let duringRead: Effect.Effect<void> = Effect.void;
+    const h = harness((request) =>
+      request.method === "POST"
+        ? Effect.fail(
+            new WordPressRequestError({
+              message: "Lost response",
+              outcome: "unknown",
+            })
+          )
+        : duringRead.pipe(
+            Effect.andThen(
+              Effect.succeed({
+                id: 101,
+                link: "https://example.com/story",
+                status: "publish",
+                title: { raw: "First selected title" },
+                excerpt: { raw: "An article summary" },
+                content: {
+                  raw: '<h2><strong>Heading</strong></h2>\n<p>A &lt;safe&gt; article<a href="https://example.com/story">Read more</a></p>',
+                },
+              })
+            )
+          )
+    );
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const service = yield* ArticleService;
+        const sql = yield* SqlClient.SqlClient;
+        const article = yield* createArticle(f.auth, f.workspaceId);
+        const publication = yield* service.publish(
+          f.auth,
+          f.workspaceId,
+          article.id,
+          command(f.connection.id)
+        );
+        yield* service.executePublication(f.workspaceId, publication.id);
+        duringRead = (
+          change === "reconnect"
+            ? sql`UPDATE cms_connections SET connected_at=connected_at+interval '1 microsecond' WHERE id=${f.connection.id}`
+            : sql`UPDATE workspace_members SET role='viewer' WHERE workspace_id=${f.workspaceId} AND user_id=${f.auth.userId}`
+        ).pipe(Effect.asVoid, Effect.orDie);
+        const reconcile = () =>
+          service.reconcile(
+            f.auth,
+            f.workspaceId,
+            article.id,
+            publication.id,
+            "101"
+          );
+        expect(yield* reconcile().pipe(Effect.result)).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag: change === "reconnect" ? "ConflictError" : "ForbiddenError",
+          },
+        });
+        expect(
+          (yield* sql`SELECT status,remote_id FROM article_publications WHERE id=${publication.id}`)[0]
+        ).toMatchObject({ status: "unknown", remoteId: null });
+        duringRead = Effect.void;
+        if (change === "demotion") {
+          yield* sql`UPDATE workspace_members SET role='admin' WHERE workspace_id=${f.workspaceId} AND user_id=${f.auth.userId}`;
+        }
+        expect(yield* reconcile()).toMatchObject({
+          status: "succeeded",
+          remoteId: "101",
+        });
+        expect(h.requests.filter((r) => r.method === "POST")).toHaveLength(1);
+      })
+    );
+  });
+
   it("does not report a second remote identity as reconciled when another review wins", async () => {
     const both = Promise.withResolvers<void>();
     let reads = 0;
