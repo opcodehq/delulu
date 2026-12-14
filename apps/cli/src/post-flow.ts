@@ -140,7 +140,7 @@ export interface SubmitPostInput {
   readonly caption: string;
   readonly accountSelectors?: readonly string[];
   readonly mediaSources?: readonly string[];
-  readonly altText?: string;
+  readonly altTexts?: readonly string[];
   readonly intent: PostIntent;
   readonly idempotencyKey?: string;
   readonly scheduledAt?: string;
@@ -293,6 +293,37 @@ export const splitValues = (values: readonly string[] = []) =>
     .map((value) => value.trim())
     .filter(Boolean);
 
+export function mediaDescriptions(
+  sources: readonly string[],
+  descriptions: readonly string[]
+) {
+  if (!descriptions.length) {
+    return undefined;
+  }
+  if (
+    !sources.length ||
+    (descriptions.length !== 1 && descriptions.length !== sources.length)
+  ) {
+    throw new CliError({
+      code: "INVALID_MEDIA_DESCRIPTIONS",
+      message: "Provide one --alt for all media or one per --media in order",
+      exitCode: 2,
+    });
+  }
+  return descriptions.length === 1
+    ? sources.map(() => descriptions[0]!)
+    : descriptions;
+}
+
+export function describeMedia<T extends { readonly id: string }>(
+  media: readonly T[],
+  descriptions?: readonly string[]
+) {
+  return media.map((item, index) =>
+    descriptions ? { ...item, altText: descriptions[index]! } : item
+  );
+}
+
 export const matchesAuthorization = (
   account: PostAccount & { readonly authorizationId?: string },
   before: readonly PostAccount[],
@@ -421,7 +452,7 @@ export const submitPost = async (
   if (
     story &&
     (input.caption.trim() ||
-      input.altText ||
+      input.altTexts?.length ||
       trialReel ||
       input.threads ||
       input.farcasterChannel !== undefined ||
@@ -608,8 +639,8 @@ export const submitPost = async (
     }
   }
   const media = await Promise.all(
-    splitValues(input.mediaSources).map((source) =>
-      adapter.addMedia(source, input.altText)
+    splitValues(input.mediaSources).map((source, index) =>
+      adapter.addMedia(source, input.altTexts?.[index])
     )
   );
   if (media[0]) {

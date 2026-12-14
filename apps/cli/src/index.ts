@@ -45,7 +45,9 @@ import {
 import { formatError, resolveOutputMode } from "./output.js";
 import {
   canonicalAccountSelector,
+  describeMedia,
   matchesAuthorization,
+  mediaDescriptions,
   type PostAccount,
   type PostFlowResult,
   parseTwitterOptions,
@@ -1448,6 +1450,12 @@ const withPublishingOptions = (command: Command) =>
       "Publish the cast to this Farcaster channel"
     )
     .option(
+      "--alt <text>",
+      "Alt text for all media or repeat once per item in order",
+      collect,
+      []
+    )
+    .option(
       "--linkedin-mention <offset:urn=name>",
       "Mention a person or organization at a UTF-16 offset. Repeat in caption order",
       collect,
@@ -1554,7 +1562,6 @@ withThreadOptions(withPublishingOptions(program.command("post [caption]")))
     collect,
     []
   )
-  .option("--alt <text>", "Media alt text")
   .option("--draft", "Create a draft (the default)")
   .option("--now", "Publish immediately")
   .option("--at <timestamp>", "Schedule at an ISO 8601 timestamp")
@@ -1625,6 +1632,10 @@ withThreadOptions(withPublishingOptions(program.command("post [caption]")))
       const blueskyLanguages = command.blueskyLanguages
         ?.split(",")
         .map((tag: string) => tag.trim());
+      const altTexts = mediaDescriptions(
+        splitValues(command.media),
+        command.alt
+      );
       const fingerprintValue = {
         workspaceId: id,
         ...(threads ? { threads } : {}),
@@ -1651,6 +1662,7 @@ withThreadOptions(withPublishingOptions(program.command("post [caption]")))
       };
       const completedReplay = await findOperation({
         command: "post",
+        altTexts,
         fingerprintValue,
         forceNew: command.new,
       });
@@ -1702,6 +1714,7 @@ withThreadOptions(withPublishingOptions(program.command("post [caption]")))
       }
       const operation = await prepareOperation({
         command: "post",
+        altTexts,
         fingerprintValue,
         forceNew: command.new,
         idempotencyKey: command.idempotencyKey,
@@ -1754,7 +1767,7 @@ withThreadOptions(withPublishingOptions(program.command("post [caption]")))
             story: Boolean(command.story),
             accountSelectors: command.to,
             mediaSources: command.media,
-            altText: command.alt,
+            altTexts,
             intent,
             scheduledAt: command.at,
             privacy: command.privacy,
@@ -1814,7 +1827,10 @@ withThreadOptions(withPublishingOptions(program.command("post [caption]")))
                     segments: input.segments ?? [
                       {
                         text: input.caption,
-                        media: media ?? input.mediaIds.map((id) => ({ id })),
+                        media: describeMedia(
+                          media ?? input.mediaIds.map((id) => ({ id })),
+                          altTexts
+                        ),
                       },
                     ],
                     connections: input.connections,
@@ -1946,7 +1962,6 @@ withThreadOptions(
   .option("--file <path>", "Read replacement content from a UTF-8 file")
   .option("-t, --to <account>", "Replace target accounts", collect, [])
   .option("-m, --media <source>", "Replace media", collect, [])
-  .option("--alt <text>", "Media alt text")
   .option("--privacy <status>", "Platform privacy setting")
   .option("--at <timestamp>", "Replace the schedule")
   .option("--draft", "Move back to draft")
@@ -1977,8 +1992,10 @@ withThreadOptions(
             stdin: process.stdin,
           });
       const id = await workspaceId();
+      const altTexts = mediaDescriptions(command.media, command.alt);
       const operation = await prepareOperation({
         command: "edit",
+        altTexts,
         fingerprintValue: {
           workspaceId: id,
           postId,
@@ -2123,7 +2140,7 @@ withThreadOptions(
                   client,
                   workspaceId: id,
                   source,
-                  altText: command.alt,
+                  altText: altTexts?.[index],
                   operation,
                   slot: `media:${index}`,
                 }),
@@ -2146,7 +2163,7 @@ withThreadOptions(
           content: [
             {
               text: replacement || segment.text,
-              media: attachments,
+              media: describeMedia(attachments, altTexts),
             },
           ],
         });

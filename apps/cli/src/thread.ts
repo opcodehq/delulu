@@ -68,7 +68,7 @@ export async function readThread(
     threadFile?: string;
     file?: string;
     media: string[];
-    alt?: string;
+    alt?: readonly string[];
     coverFrame?: string;
     coverImage?: string;
     clearCover?: boolean;
@@ -85,7 +85,7 @@ export async function readThread(
     caption !== undefined ||
     command.file !== undefined ||
     command.media.length ||
-    command.alt !== undefined ||
+    command.alt?.length ||
     command.coverFrame !== undefined ||
     command.coverImage !== undefined ||
     command.clearCover ||

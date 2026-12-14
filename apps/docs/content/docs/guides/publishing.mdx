@@ -13,6 +13,27 @@ delulu post "Draft caption" --to linkedin:connection_abc123
 
 `--draft` is equivalent and can be useful in scripts for readability.
 
+## Describe Facebook Page photos
+
+Choose a connected Page and up to ten ready images from its workspace.
+Use one `--alt` per photo in attachment order. This example saves a draft.
+
+```bash
+delulu post "Two views of the new glaze" --draft --to connection_eeeeeeeeeeee \
+  --media media_bbbbbbbbbbbb --alt "Blue vase on a wooden shelf" \
+  --media media_dddddddddddd --alt "Close-up of the speckled glaze"
+```
+
+Replace the example IDs with your own. Check the photo order and captions
+before publishing to the public Page. The descriptions travel with this
+post. Reusing an existing media ID leaves its library description unchanged.
+For a Page Story, omit the caption and alt text.
+
+If a request is interrupted, retry it with the same descriptions. When the
+CLI cannot verify a match, check the earlier post before starting a new
+operation with `--new`. To correct a draft, use `delulu edit` and include the
+full list of media IDs and descriptions in the desired order.
+
 ## Choose TikTok settings
 
 Before creating a TikTok target, read `GET /v1/workspaces/{workspaceId}/connections/{id}/tiktok-creator-info`

@@ -3,10 +3,12 @@ import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import lockfile from "proper-lockfile";
+import { CliError } from "./cli-error.js";
 
 interface OperationRecord {
   readonly command: string;
   readonly fingerprint: string;
+  readonly altTextHash?: string;
   readonly idempotencyKey: string;
   readonly operationId: string;
   readonly resourceId?: string;
@@ -93,9 +95,31 @@ const updateJournal = async <T>(
 export const operationFingerprint = (value: unknown) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
+// Keep the original lookup key so an upgrade cannot duplicate an accepted
+// post. Older records cannot prove which descriptions an upload used.
+function replay(record: OperationRecord, altTexts?: readonly string[]) {
+  if (
+    record.altTextHash !==
+    (altTexts ? operationFingerprint(altTexts) : undefined)
+  ) {
+    throw new CliError({
+      code: "MEDIA_DESCRIPTION_CONFLICT",
+      message:
+        "The previous operation used different or unverified alt text. Check the post before using --new for a separate operation.",
+      exitCode: 2,
+      details: {
+        operationId: record.operationId,
+        resourceId: record.resourceId,
+      },
+    });
+  }
+  return { ...record, replayed: true as const };
+}
+
 export const findOperation = async (input: {
   readonly command: string;
   readonly fingerprintValue: unknown;
+  readonly altTexts?: readonly string[];
   readonly forceNew?: boolean;
   readonly now?: number;
 }) => {
@@ -110,12 +134,13 @@ export const findOperation = async (input: {
       record.command === input.command &&
       record.fingerprint === fingerprint
   );
-  return existing ? { ...existing, replayed: true as const } : undefined;
+  return existing ? replay(existing, input.altTexts) : undefined;
 };
 
 export const prepareOperation = async (input: {
   readonly command: string;
   readonly fingerprintValue: unknown;
+  readonly altTexts?: readonly string[];
   readonly forceNew?: boolean;
   readonly idempotencyKey?: string;
   readonly now?: number;
@@ -136,13 +161,16 @@ export const prepareOperation = async (input: {
     if (existing) {
       return {
         records,
-        value: { ...existing, replayed: true as const },
+        value: replay(existing, input.altTexts),
       };
     }
     const operationId = `op_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
     const record: OperationRecord = {
       command: input.command,
       fingerprint,
+      ...(input.altTexts
+        ? { altTextHash: operationFingerprint(input.altTexts) }
+        : {}),
       idempotencyKey: input.idempotencyKey ?? operationId,
       operationId,
       createdAt: now,

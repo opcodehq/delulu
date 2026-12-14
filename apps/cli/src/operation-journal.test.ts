@@ -118,3 +118,20 @@ it("keeps concurrent retries on one attachment ID without dropping other uploads
   const fresh = await prepareOperation({ ...input, forceNew: true });
   expect(fresh.uploads).toBeUndefined();
 });
+
+it("rejects reordered descriptions after interruption without retaining their text", async () => {
+  vi.stubEnv("HOME", await mkdtemp(join(tmpdir(), "delulu-journal-alt-")));
+  const input = {
+    command: "edit",
+    fingerprintValue: { media: ["a", "b"] },
+    altTexts: ["private trees", "private hills"],
+  };
+  const first = await prepareOperation(input);
+  expect(await readFile(journalPath(), "utf8")).not.toContain("private");
+  for (const altTexts of [undefined, [...input.altTexts].reverse()]) {
+    await expect(
+      prepareOperation({ ...input, altTexts })
+    ).rejects.toMatchObject({ code: "MEDIA_DESCRIPTION_CONFLICT" });
+  }
+  expect((await prepareOperation(input)).operationId).toBe(first.operationId);
+});

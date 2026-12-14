@@ -212,7 +212,7 @@ delulu post [caption] \
   [--file <path>] \
   [--media <source> ...] \
   [--cover-frame <seconds>] [--cover-image <source>] \
-  [--alt <text>] \
+  [--alt <text> ...] \
   [--draft | --now | --at <timestamp>] \
   [--privacy <status>] [--linkedin-resharing <allow|disable>] \
   [--trial-reel [--graduation-strategy <manual|performance>]] \
@@ -221,6 +221,12 @@ delulu post [caption] \
 ```
 
 Content accepts exactly one source: positional caption, `--file`, or stdin. At least one target is required. Intent defaults to draft. Publish wait defaults to 360 seconds.
+
+On `post` and `edit`, supply one `--alt` for all supplied media or one per
+`--media` in the same order. Commas inside descriptions are preserved.
+[Describe a Facebook Page album](/guides/publishing/#describe-facebook-page-photos)
+shows how to reuse workspace images. For a thread, put `altText` on each
+media reference in the thread file.
 
 For Farcaster, use `--farcaster-channel garden` on `post` or `edit`. Omit the flag to keep a saved channel. Use `edit POST_ID --clear-farcaster-channel` to return to the home feed. A cast accepts up to 320 UTF-8 bytes of text and two publicly readable HTTPS images. Keep the images available for the lifetime of the cast.
 
@@ -331,7 +337,7 @@ delulu edit <post-id> [caption] \
   [--file <path>] \
   [--to <account> ...] \
   [--media <source> ...] \
-  [--alt <text>] \
+  [--alt <text> ...] \
   [--cover-frame <seconds>] [--cover-image <source>] \
   [--clear-cover] \
   [--privacy <status>] [--linkedin-resharing <allow|disable>] \

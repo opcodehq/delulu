@@ -15,7 +15,9 @@ const youtube = "connection_bbbbbbbbbbbb";
 const tiktok = "connection_cccccccccccc";
 
 const linkedin = "connection_dddddddddddd";
+const facebook = "connection_eeeeeeeeeeee";
 const accounts = [
+  { id: facebook, platform: "FACEBOOK" },
   { id: linkedin, platform: "LINKEDIN" },
   { id: tiktok, platform: "TIKTOK" },
   { id: instagram, platform: "INSTAGRAM" },
@@ -640,6 +642,128 @@ it(
       expect(writes[1]).toMatchObject({
         targets: [{ settings: { values: { allowStitch: false } } }],
       });
+    }),
+  20_000
+);
+
+it(
+  "keeps per-image alt text on workspace media and checks descriptions before replay",
+  () =>
+    withCoverApi(async ({ run, writes, imports }) => {
+      const args = [
+        "post",
+        "--draft",
+        "--to",
+        facebook,
+        "--media",
+        image,
+        "--media",
+        "media_dddddddddddd",
+        "--alt",
+        "Blue, green",
+        "--alt",
+        "Sunset",
+      ];
+      await run(...args);
+      expect(writes[0]).toMatchObject({
+        targets: [
+          {
+            connectionId: facebook,
+            settings: { platform: "FACEBOOK", values: { privacy: "PUBLIC" } },
+          },
+        ],
+      });
+      expect(writes[0]?.groups[0]?.segments[0]?.media).toEqual([
+        { id: image, altText: "Blue, green" },
+        { id: "media_dddddddddddd", altText: "Sunset" },
+      ]);
+      await run(...args);
+      await expect(run(...args.slice(0, -1), "Sunrise")).rejects.toMatchObject({
+        code: 2,
+      });
+      await expect(run(...args, "--alt", "Extra")).rejects.toMatchObject({
+        code: 2,
+      });
+      await expect(run(...edit, "--alt", "No media")).rejects.toMatchObject({
+        code: 2,
+      });
+      expect(writes).toHaveLength(1);
+      await run(
+        ...edit,
+        "--media",
+        image,
+        "--media",
+        "media_dddddddddddd",
+        "--alt",
+        "Blue",
+        "--alt",
+        "Sunrise"
+      );
+      expect(writes[1]?.groups[0]?.segments[0]?.media).toEqual([
+        { id: image, altText: "Blue" },
+        { id: "media_dddddddddddd", altText: "Sunrise" },
+      ]);
+      expect(imports).toHaveLength(0);
+    }),
+  20_000
+);
+
+it(
+  "keeps the selected description when setting a cover and guards earlier operations",
+  () =>
+    withCoverApi(async ({ run, writes }) => {
+      const args = [...create, "--cover-image", image];
+      await run(...args);
+      await expect(run(...args, "--alt", "Moon")).rejects.toMatchObject({
+        code: 2,
+      });
+      await run(...args, "--alt", "Moon", "--new");
+      await run(
+        ...edit,
+        "--media",
+        video,
+        "--cover-frame",
+        "0",
+        "--alt",
+        "Dawn"
+      );
+      expect(writes.map((w) => w.groups[0]?.segments[0]?.media)).toEqual([
+        [{ id: video, thumbnailMediaId: image }],
+        [{ id: video, thumbnailMediaId: image, altText: "Moon" }],
+        [{ id: video, thumbnailTimestamp: 0, altText: "Dawn" }],
+      ]);
+    }),
+  20_000
+);
+
+it(
+  "sends shared alt text on import and the ordered references",
+  () =>
+    withCoverApi(async ({ run, writes, imports }) => {
+      const args = [
+        "post",
+        "--to",
+        facebook,
+        "--media",
+        "https://example.test/blue.jpg",
+        "--media",
+        "media_dddddddddddd",
+        "--alt",
+        "Blue vase",
+      ];
+      await run(...args);
+      await run(...args, "--alt", "Blue vase");
+      expect(imports).toEqual([
+        expect.objectContaining({
+          url: "https://example.test/blue.jpg",
+          altText: "Blue vase",
+        }),
+      ]);
+      expect(writes).toHaveLength(1);
+      expect(writes[0]?.groups[0]?.segments[0]?.media).toEqual([
+        { id: image, altText: "Blue vase" },
+        { id: "media_dddddddddddd", altText: "Blue vase" },
+      ]);
     }),
   20_000
 );
