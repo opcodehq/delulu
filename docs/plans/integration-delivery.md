@@ -943,6 +943,12 @@ Disconnecting a Google Ads or Meta account now withdraws its unexpired, unused a
 
 Three API cases originally left pending approvals active. With simulated providers and disposable PostgreSQL, reconnecting two of three Meta accounts withdrew those two approvals and preserved the third. The Google test checked used and expired records. Evidence in `.context/ads-withdraw-*` includes five backend typechecks, 1,306 unit passes with one skip and 562 database passes. No provider calls, campaign changes or spend occurred outside fixtures.
 
+### Analytics cache isolation · 2026-12-14
+
+Disposable database tests deliberately swapped valid cache entries. Before the fix, a request returned counts from another workspace and a ranked post from another account. Operational reads now check workspace and stats version. Reports check the complete lookup key before using fresh or stale data. Daily points may be sparse but must use distinct, increasing calendar dates in the requested half-open interval. Invalid provider periods fail before cache writes or completion events.
+
+The v4 report keys cause a cold read on rollout. With the Instagram fixture each account needed two periods and one ranking. A warm read added zero provider calls. Replacing one period and one ranking caused exactly those two components to refresh. Browser fixtures cover UI regressions only. See local logs in `.context/report-cache-*`. No deployed data or live provider was used.
+
 ### Analytics freshness and provider corrections · 2026-12-14
 
 The API fallback previously returned expired entries. A retryable provider failure could also return a day-old report from a cache that retained it. Period metrics and recent media now accept samples less than one hour old as fresh. During a retryable failure they accept samples less than 24 hours old and mark the report stale. Future and malformed timestamps require a new fetch. The in-memory fallback observes per-entry expiry and keeps at most 256 keys, evicting the oldest write first.

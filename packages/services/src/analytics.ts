@@ -48,11 +48,13 @@ const rankMedia = (items: readonly InsightMedia[]) =>
     .sort((left, right) => (right.engagements ?? -1) - (left.engagements ?? -1))
     .slice(0, 10);
 const CachedInsightPeriod = Schema.Struct({
+  key: Schema.String,
   media: Schema.optional(Schema.Array(InsightMedia)),
   value: InsightPeriod,
   cachedAt: Schema.String,
 });
 const CachedRecentMedia = Schema.Struct({
+  key: Schema.String,
   value: Schema.Array(InsightMedia),
   cachedAt: Schema.String,
 });
@@ -64,6 +66,30 @@ const decodeJson = <A, I>(
   const result = Schema.decodeUnknownOption(Schema.fromJsonString(schema))(raw);
   return Option.getOrNull(result);
 };
+
+function isReportingDay(day: string) {
+  if (day.length !== 10) {
+    return false;
+  }
+  const time = Date.parse(day);
+  return (
+    Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === day
+  );
+}
+
+function matchesPeriod(period: InsightPeriod, request: InsightPeriodRequest) {
+  return (
+    period.since === request.since &&
+    period.until === request.until &&
+    period.points.every(
+      (point, index, points) =>
+        isReportingDay(point.date) &&
+        point.date >= request.since &&
+        point.date < request.until &&
+        (index === 0 || points[index - 1]!.date < point.date)
+    )
+  );
+}
 
 export interface InsightPeriodRequest {
   readonly deliveries?: readonly { id: string; publishedAt: string }[];
@@ -345,7 +371,11 @@ export class AnalyticsService extends Context.Service<
               .pipe(Effect.orElseSucceed(() => null));
             if (cachedRaw) {
               const cached = decodeJson(CachedStats, cachedRaw);
-              if (cached) {
+              if (
+                cached &&
+                cached.value.workspaceId === workspaceId &&
+                cached.value.statsVersion === cachedVersion.value
+              ) {
                 return cached.value;
               }
             }
@@ -406,9 +436,13 @@ export class AnalyticsService extends Context.Service<
         const cachedRaw = yield* cache
           .get(key)
           .pipe(Effect.orElseSucceed(() => null));
-        const cached = cachedRaw
+        const entry = cachedRaw
           ? decodeJson(CachedInsightPeriod, cachedRaw)
           : null;
+        const cached =
+          entry?.key === key && matchesPeriod(entry.value, request)
+            ? entry
+            : null;
         const now = yield* DateTime.now;
         if (
           cached &&
@@ -422,6 +456,7 @@ export class AnalyticsService extends Context.Service<
           .pipe(Effect.result);
         if (fetched._tag === "Success") {
           const next: typeof CachedInsightPeriod.Type = {
+            key,
             ...("period" in fetched.success
               ? {
                   value: fetched.success.period,
@@ -430,6 +465,12 @@ export class AnalyticsService extends Context.Service<
               : { value: fetched.success }),
             cachedAt: DateTime.formatIso(now),
           };
+          if (!matchesPeriod(next.value, request)) {
+            return yield* new AnalyticsProviderError({
+              message: "The provider returned a different reporting period.",
+              retryable: false,
+            });
+          }
           return {
             ...next,
             stale: false,
@@ -460,9 +501,10 @@ export class AnalyticsService extends Context.Service<
           const cachedRaw = yield* cache
             .get(key)
             .pipe(Effect.orElseSucceed(() => null));
-          const cached = cachedRaw
+          const entry = cachedRaw
             ? decodeJson(CachedRecentMedia, cachedRaw)
             : null;
+          const cached = entry?.key === key ? entry : null;
           const now = yield* DateTime.now;
           if (
             cached &&
@@ -475,6 +517,7 @@ export class AnalyticsService extends Context.Service<
             .pipe(Effect.result);
           if (fetched._tag === "Success") {
             const next = {
+              key,
               value: rankMedia(fetched.success),
               cachedAt: DateTime.formatIso(now),
             };
