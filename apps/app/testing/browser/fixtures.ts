@@ -93,6 +93,7 @@ const revisionPost = (
   platform?: "PINTEREST" | "LINKEDIN" | "BLUESKY"
 ) => {
   const groupId = "post_group_123456789012";
+  const cast = window.fixtureConfig?.farcasterPost;
   const business = window.fixtureConfig?.businessReview;
   const target = {
     id: "post_target_123456789012",
@@ -178,7 +179,10 @@ const revisionPost = (
                   destinationLink: "https://shop.example.test/vase",
                 },
               }
-            : { platform: "TWITTER", values: { replyRestriction: "everyone" } },
+            : {
+                platform: "TWITTER",
+                values: { replyRestriction: "everyone" },
+              },
     scheduledAt: window.fixtureConfig?.pendingReview
       ? window.fixtureConfig.reviewTiming === "immediate"
         ? null
@@ -263,7 +267,16 @@ const revisionPost = (
               },
             },
           }
-        : target,
+        : cast
+          ? {
+              ...target,
+              connectionId: "connection_farcaster",
+              settings: {
+                platform: "FARCASTER",
+                values: { channelId: "garden" },
+              },
+            }
+          : target,
     ],
     draftTargets: [
       window.fixtureConfig?.trialReelDraft
@@ -452,6 +465,7 @@ export interface FixtureConfig
     CancellationFixtureConfig {
   pinterestVideo?: boolean;
   threadsPost?: boolean;
+  farcasterPost?: boolean;
   blueskyPost?: boolean;
   facebookPage?: boolean;
   pinterestPost?: boolean;
@@ -537,6 +551,7 @@ export function installFixtures() {
     dashboardWarnings: new URLSearchParams(location.search).has("warnings"),
     connections: new URLSearchParams(location.search).has("accounts"),
     threadsPost: new URLSearchParams(location.search).has("threads"),
+    farcasterPost: new URLSearchParams(location.search).has("farcaster"),
     blueskyPost: new URLSearchParams(location.search).has("bluesky"),
     facebookPage: new URLSearchParams(location.search).has("facebook"),
     signedOut: new URLSearchParams(location.search).has("signed-out"),
@@ -1487,6 +1502,21 @@ export function installFixtures() {
           .filter((c) => c.platform === "TIKTOK")
           .map((c) => ({ ...c, displayName: "Studio Films" }))
       );
+    } else if (
+      config.farcasterPost &&
+      url.pathname === "/v1/workspaces/workspace_a/connections"
+    ) {
+      body = list([
+        ...fixtureConnections,
+        {
+          ...fixtureConnections[0],
+          id: "connection_farcaster",
+          platform: "FARCASTER",
+          profileId: "42",
+          displayName: "Example Cast",
+          username: "garden",
+        },
+      ]);
     } else if (config.connections && url.pathname.endsWith("/connections")) {
       body = list(
         config.threadsPost

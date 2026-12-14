@@ -1,5 +1,6 @@
 import {
   applyBlueskyOptions,
+  applyFarcasterChannel,
   applyLinkedInOptions,
   applyPinterestOptions,
   applyThreadsOptions,
@@ -150,6 +151,7 @@ export interface SubmitPostInput {
   readonly youtube?: YouTubePostOptions;
   readonly blueskyCard?: BlueskyCard | null;
   readonly blueskyReference?: BlueskyPostReference | null;
+  readonly farcasterChannel?: string;
   readonly blueskyLanguages?: readonly string[];
   readonly story?: boolean;
   readonly trialReel?: boolean;
@@ -412,6 +414,7 @@ export const submitPost = async (
       input.altText ||
       trialReel ||
       input.threads ||
+      input.farcasterChannel !== undefined ||
       input.twitter ||
       input.tiktok ||
       input.linkedin ||
@@ -513,7 +516,16 @@ export const submitPost = async (
   }
   let connections: PostConnectionInput[];
   try {
-    connections = applyBlueskyOptions(targets, input);
+    connections = applyFarcasterChannel(targets, input.farcasterChannel);
+  } catch (cause) {
+    throw new CliError({
+      code: "INVALID_FARCASTER_CHANNEL",
+      message: cause instanceof Error ? cause.message : String(cause),
+      exitCode: 2,
+    });
+  }
+  try {
+    connections = applyBlueskyOptions(connections, input);
   } catch (cause) {
     throw new CliError({
       code: "INVALID_BLUESKY_LANGUAGES",

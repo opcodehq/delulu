@@ -4,6 +4,7 @@ import {
   BLUESKY_CHARACTER_LIMIT,
   graphemeCount,
 } from "@delulu/core/publishing/bluesky";
+import { CAST_BYTE_LIMIT, castBytes } from "@delulu/core/publishing/farcaster";
 import { PINTEREST_TITLE_LIMIT } from "@delulu/core/publishing/pin-content";
 import { type SocialType, SocialTypes } from "@delulu/core/publishing/post";
 import { Button } from "@delulu/design-system/components/ui/button";
@@ -124,6 +125,9 @@ export function ContentModule({
     : usesMultiPostLayout
       ? PLATFORM_CHARACTER_LIMITS[socialType]
       : undefined;
+  const includesCast = isGlobal
+    ? platformsInDefault.includes(SocialTypes.FARCASTER)
+    : socialType === SocialTypes.FARCASTER;
   const captionLength =
     characterLimit === BLUESKY_CHARACTER_LIMIT &&
     (isGlobal
@@ -685,11 +689,22 @@ export function ContentModule({
                   value={item.text}
                 />
 
-                {characterLimit && (
-                  <CaptionCount
-                    count={captionLength(item.text)}
-                    limit={characterLimit}
-                  />
+                {(characterLimit || includesCast) && (
+                  <div className="absolute right-0 bottom-3 flex gap-3">
+                    {includesCast && (
+                      <CaptionCount
+                        bytes
+                        count={castBytes(item.text)}
+                        limit={CAST_BYTE_LIMIT}
+                      />
+                    )}
+                    {characterLimit && (
+                      <CaptionCount
+                        count={captionLength(item.text)}
+                        limit={characterLimit}
+                      />
+                    )}
+                  </div>
                 )}
               </div>
             </div>
@@ -750,16 +765,25 @@ export function ContentModule({
 
 const codeUnitLength = (text: string) => text.length;
 
-function CaptionCount({ count, limit }: { count: number; limit: number }) {
+function CaptionCount({
+  count,
+  limit,
+  bytes,
+}: {
+  count: number;
+  limit: number;
+  bytes?: boolean;
+}) {
   return (
     <output
-      aria-label="Characters used"
+      aria-label={bytes ? "Farcaster bytes used" : "Characters used"}
       className={cn(
-        "absolute right-0 bottom-3 font-medium text-xs tabular-nums",
+        "font-medium text-xs tabular-nums",
         count > limit ? "text-destructive" : "text-muted-foreground"
       )}
     >
       {count.toLocaleString()} / {limit.toLocaleString()}
+      {bytes && " bytes"}
     </output>
   );
 }

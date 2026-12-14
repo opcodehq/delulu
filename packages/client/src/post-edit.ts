@@ -266,7 +266,37 @@ export function applyLinkedInOptions(
   });
 }
 
+export function applyFarcasterChannel(
+  connections: readonly SimplePostConnection[],
+  channel: string | null | undefined
+): SimplePostConnection[] {
+  if (channel === undefined) {
+    return [...connections];
+  }
+  const channelId = channel?.trim();
+  if (channel !== null && !channelId) {
+    throw new Error("Enter a Farcaster channel ID or explicitly clear it");
+  }
+  const selected = (item: SimplePostConnection) =>
+    item.platform.toUpperCase() === "FARCASTER";
+  if (!connections.some(selected)) {
+    throw new Error("Choose a Farcaster account for the channel");
+  }
+  return connections.map((item) =>
+    selected(item)
+      ? {
+          ...item,
+          settings: {
+            platform: "FARCASTER",
+            values: channelId ? { channelId } : {},
+          },
+        }
+      : item
+  );
+}
+
 interface PublishingOptions {
+  farcasterChannel?: string | null;
   tiktok?: TikTokPostOptions;
   linkedin?: LinkedInPostOptions;
   privacy?: string;
@@ -283,9 +313,13 @@ export function applyPublishingOptions(
   connections: readonly SimplePostConnection[],
   options: PublishingOptions
 ) {
+  const cast =
+    options.farcasterChannel === undefined
+      ? connections
+      : applyFarcasterChannel(connections, options.farcasterChannel);
   const pins = options.pinterest
-    ? applyPinterestOptions(connections, options.pinterest)
-    : connections;
+    ? applyPinterestOptions(cast, options.pinterest)
+    : cast;
   const twitter = applyTwitterPostOptions(pins, options.x);
   const bluesky = applyBlueskyOptions(twitter, options);
   const linkedin = applyLinkedInOptions(

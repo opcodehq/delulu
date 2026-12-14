@@ -211,6 +211,8 @@ delulu post [caption] \
 
 Content accepts exactly one source: positional caption, `--file`, or stdin. At least one target is required. Intent defaults to draft. Publish wait defaults to 360 seconds.
 
+For Farcaster, use `--farcaster-channel garden` on `post` or `edit`. Omit the flag to keep a saved channel. Use `edit POST_ID --clear-farcaster-channel` to return to the home feed. A cast accepts up to 320 UTF-8 bytes of text and two publicly readable HTTPS images. Keep the images available for the lifetime of the cast.
+
 For YouTube, pass `--youtube-paid-placement true` or `--youtube-paid-placement false`
 on `post` or `edit`. Omit the flag to preserve a saved declaration. Use
 `--youtube-paid-placement default` to clear it before upload.

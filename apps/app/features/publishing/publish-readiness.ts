@@ -8,6 +8,7 @@ import {
   facebookFeedMediaIssue,
   facebookStoryIssue,
 } from "@delulu/core/publishing/facebook";
+import { castIssue } from "@delulu/core/publishing/farcaster";
 import {
   DEFAULT_GOOGLE_BUSINESS_SETTINGS,
   googleBusinessSubmissionIssues,
@@ -91,6 +92,14 @@ export function getPublishIssues(
       push("thread", thread);
     }
 
+    if (socialType === "FARCASTER") {
+      const cast = segments[0];
+      const issue = castIssue(cast?.text ?? "", cast?.media ?? []);
+      if (issue) {
+        push("cast", issue);
+      }
+      continue;
+    }
     const target = settings[socialId];
     if (socialType === "GOOGLE_BUSINESS") {
       const issues = googleBusinessSubmissionIssues(

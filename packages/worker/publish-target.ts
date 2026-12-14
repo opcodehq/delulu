@@ -823,13 +823,18 @@ const processProgram = (
       return Date.now() + 15 * 60 * 1000;
     }
     const mediaResolution = yield* Effect.tryPromise(() =>
-      resolveMediaUrls(publishInput)
+      resolveMediaUrls(publishInput, platform)
     ).pipe(Effect.result);
     if (mediaResolution._tag === "Failure") {
-      yield* failBeforePublish("Unable to resolve authoritative media URLs", {
-        expectedAttempts: acquired,
-        acquiredLease: true,
-      });
+      yield* failBeforePublish(
+        platform === "FARCASTER"
+          ? "Check that Farcaster images are public and have lasting HTTPS URLs"
+          : "Unable to resolve authoritative media URLs",
+        {
+          expectedAttempts: acquired,
+          acquiredLease: true,
+        }
+      );
       return;
     }
     const activeAttempt = sql`id = ${targetId} AND status = 'publishing' AND attempts = ${acquired}`;

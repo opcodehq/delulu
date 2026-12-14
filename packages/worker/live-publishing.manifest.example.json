@@ -102,6 +102,89 @@
       }
     },
     {
+      "name": "farcaster-text",
+      "platform": "FARCASTER",
+      "connectionId": "connection_farcaster",
+      "farcasterFid": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_farcaster",
+        "content": [
+          {
+            "order": 0,
+            "name": "Cast",
+            "text": "Farcaster text verification",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "FARCASTER",
+          "socialProviderId": "connection_farcaster",
+          "settings": {}
+        }
+      }
+    },
+    {
+      "name": "farcaster-images",
+      "platform": "FARCASTER",
+      "connectionId": "connection_farcaster",
+      "farcasterFid": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_farcaster",
+        "content": [
+          {
+            "order": 0,
+            "name": "Cast",
+            "text": "Farcaster images verification",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/green.jpg"
+              },
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/blue.jpg"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "FARCASTER",
+          "socialProviderId": "connection_farcaster",
+          "settings": {}
+        }
+      }
+    },
+    {
+      "name": "farcaster-channel",
+      "platform": "FARCASTER",
+      "connectionId": "connection_farcaster",
+      "farcasterFid": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_farcaster",
+        "content": [
+          {
+            "order": 0,
+            "name": "Cast",
+            "text": "Farcaster channel verification",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "FARCASTER",
+          "socialProviderId": "connection_farcaster",
+          "settings": {
+            "channelId": "example-channel"
+          }
+        }
+      }
+    },
+    {
       "name": "bluesky-text",
       "platform": "BLUESKY",
       "connectionId": "connection_bluesky",

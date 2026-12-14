@@ -195,6 +195,7 @@ export class DeluluApiClient {
         data.pinterest ||
         data.blueskyCard ||
         data.blueskyReference ||
+        data.farcasterChannel !== undefined ||
         data.blueskyLanguages ||
         data.threads ||
         data.x)
@@ -289,6 +290,7 @@ export class DeluluApiClient {
       linkedin: data.linkedin,
       tiktok: data.tiktok,
       youtube: data.youtube,
+      farcasterChannel: data.farcasterChannel,
       blueskyLanguages: data.blueskyLanguages,
       threads: data.threads,
       x: data.x,
@@ -574,6 +576,7 @@ interface McpPostInput {
   readonly privacyStatus?: string;
   readonly blueskyCard?: BlueskyCard | null;
   readonly blueskyReference?: BlueskyLink | null;
+  readonly farcasterChannel?: string | null;
   readonly blueskyLanguages?: readonly string[];
   readonly threads?: ThreadsPostOptions;
   readonly x?: TwitterPostOptions;

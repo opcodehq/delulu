@@ -153,6 +153,11 @@ For YouTube, pass `"youtube": {"hasPaidProductPlacement":true}` on
 the field keeps the existing declaration. Use `false` to declare no placement
 or `null` to clear the declaration.
 
+For Farcaster, `create_post`, `submit_post_for_review` and `update_post`
+accept `"farcasterChannel": "garden"`. Omit it on an edit to keep the saved
+destination or send `null` for the home feed. Submit one cast with up to
+320 UTF-8 bytes of text and two publicly readable HTTPS images.
+
 For Threads accounts, `create_post`, `submit_post_for_review` and `update_post`
 accept a `threads` object. For example, include
 `"threads": {"replyControl":"followers","topicTag":"Trees","previewLink":"https://example.com/trees"}`.

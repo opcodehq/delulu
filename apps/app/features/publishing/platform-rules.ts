@@ -1,4 +1,5 @@
 import { FACEBOOK_MAX_IMAGES } from "@delulu/core/publishing/facebook";
+import { CAST_IMAGE_LIMIT } from "@delulu/core/publishing/farcaster";
 import { LINKEDIN_MAX_IMAGES } from "@delulu/core/publishing/linkedin";
 /**
  * Consolidated platform rules and validation utilities
@@ -83,7 +84,7 @@ export const PLATFORM_IMAGE_LIMITS: Record<SocialType, number> = {
   [SocialTypes.TIKTOK]: 35,
   [SocialTypes.YOUTUBE]: 1, // Thumbnail only
   [SocialTypes.THREADS]: getAllMediaRules().THREADS?.maxImages ?? 20,
-  [SocialTypes.FARCASTER]: 2,
+  [SocialTypes.FARCASTER]: CAST_IMAGE_LIMIT,
   [SocialTypes.BLUESKY]: 4,
   [SocialTypes.LENS]: 4,
   [SocialTypes.DEFAULT]: 4,

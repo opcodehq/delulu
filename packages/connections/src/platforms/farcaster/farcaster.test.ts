@@ -137,6 +137,8 @@ it("counts UTF-8 bytes and refuses unsupported embeds", () => {
   for (const media of [
     [image, image, image],
     [{ ...image, url: "data:bad" }],
+    [{ ...image, url: "https://assets.test/leaf.jpg?X-Amz-Signature=test" }],
+    [{ ...image, url: "https://user:pass@assets.test/leaf.jpg" }],
     [{ ...image, mediaType: "VIDEO" as const }],
   ]) {
     expect(farcasterRules.validate({ text: "Hello", media }).valid).toBe(false);

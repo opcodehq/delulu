@@ -76,6 +76,9 @@ const AVAILABLE_CASES = [
   "google_business-update",
   "google_business-event",
   "google_business-offer",
+  "farcaster-text",
+  "farcaster-channel",
+  "farcaster-images",
   "bluesky-text",
   "bluesky-images",
   "bluesky-video",
@@ -115,6 +118,7 @@ const HTTPS_URL = /^https:\/\//;
 
 const PublishablePlatform = z.enum([
   "GOOGLE_BUSINESS",
+  "FARCASTER",
   "BLUESKY",
   "FACEBOOK",
   "INSTAGRAM",
@@ -147,6 +151,7 @@ const LiveCase = z.object({
     .string()
     .regex(/^locations\/[A-Za-z0-9_-]+$/)
     .optional(),
+  farcasterFid: profileId,
   pageId: profileId,
   threadsProfileId: profileId,
   pinterestUsername: z.string().regex(/^\S+$/).optional(),
@@ -234,6 +239,9 @@ function isExampleUrl(value: string | undefined) {
 }
 
 function verificationProfile(entry: LiveCase) {
+  if (entry.platform === "FARCASTER") {
+    return entry.farcasterFid;
+  }
   if (entry.platform === "GOOGLE_BUSINESS") {
     return entry.googleBusinessLocation;
   }
@@ -388,6 +396,38 @@ function businessVerificationStore(
       })
     )
   ).pipe(Layer.provide(store));
+}
+
+function assertCastFormat(entry: LiveCase, forPublication: boolean) {
+  const provider = entry.content.providerSettings;
+  const cast = entry.content.content[0];
+  if (
+    !(entry.farcasterFid && Number.isSafeInteger(Number(entry.farcasterFid))) ||
+    provider?.type !== "FARCASTER" ||
+    provider.socialProviderId !== entry.connectionId ||
+    entry.content.socialProviderId !== entry.connectionId ||
+    cast?.order !== 0 ||
+    entry.content.content.length !== 1
+  ) {
+    throw new Error(
+      "Select a Farcaster FID and matching connection for a single cast"
+    );
+  }
+  const channel = provider.settings.channelId?.trim();
+  if (Boolean(channel) !== (entry.name === "farcaster-channel")) {
+    throw new Error(
+      "Farcaster channel does not match the selected destination"
+    );
+  }
+  if (
+    forPublication &&
+    (entry.connectionId === "connection_farcaster" ||
+      entry.farcasterFid === "1" ||
+      channel === "example-channel" ||
+      cast.media.some((media) => isExampleUrl(media.url)))
+  ) {
+    throw new Error("Replace example Farcaster identity, channel and media");
+  }
 }
 
 function assertBlueskyFormat(entry: LiveCase, forPublication: boolean) {
@@ -643,6 +683,39 @@ function assertBusinessReceipt(
   }
 }
 
+function assertCastReceipt(
+  entry: LiveCase,
+  target: {
+    receipt: unknown;
+    postId: string;
+    platformPostId: string | null;
+    platformPostUrl: string | null;
+  }
+) {
+  const { state, execution } = verificationReceipt(target.receipt);
+  const saved = confirmedPublication(
+    "FARCASTER",
+    { platform: "FARCASTER", values: entry.content.providerSettings?.settings },
+    state,
+    1,
+    {
+      postId: target.postId,
+      connectionId: entry.connectionId,
+      profileId: entry.farcasterFid,
+      username: null,
+    },
+    execution?.result
+  );
+  if (
+    state.platform !== "FARCASTER" ||
+    !saved ||
+    saved.platformPostId !== target.platformPostId ||
+    saved.platformPostUrl !== target.platformPostUrl
+  ) {
+    throw new Error("Missing or mismatched Farcaster receipt");
+  }
+}
+
 function assertBlueskyReceipt(
   entry: LiveCase,
   target: {
@@ -713,6 +786,9 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
   if (entry.platform === "BLUESKY") {
     assertBlueskyFormat(entry, forPublication);
   }
+  if (entry.platform === "FARCASTER") {
+    assertCastFormat(entry, forPublication);
+  }
   const expectedPlatform = entry.name.split("-")[0]?.toUpperCase();
   if (entry.platform !== expectedPlatform) {
     throw new Error(`${entry.name} must use ${expectedPlatform}`);
@@ -754,6 +830,11 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
         return exact("IMAGE", 1);
       case "google_business-event":
       case "google_business-offer":
+        return types.length === 0;
+      case "farcaster-images":
+        return exact("IMAGE", 2);
+      case "farcaster-text":
+      case "farcaster-channel":
         return types.length === 0;
       case "bluesky-thread":
         return segments >= 2 && types.length === 0;
@@ -1054,6 +1135,53 @@ describe("live publishing case selection", () => {
     }
   });
 
+  it("keeps public cast images stable and refuses private or temporary embeds", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const input = cases.find(
+      (item) => item.name === "farcaster-images"
+    )!.content;
+    const image = input.content[0]!.media[0]!;
+    const stable = "https://media.delulu.social/leaf.jpg";
+    image.url = stable;
+    const request = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        new Response(null, { headers: { "content-type": "image/jpeg" } })
+      );
+    for (const name of [
+      "R2_ACCESS_KEY_ID",
+      "R2_SECRET_ACCESS_KEY",
+      "R2_BUCKET_NAME",
+      "R2_ACCOUNT_ID",
+    ]) {
+      vi.stubEnv(name, "fixture");
+    }
+    try {
+      await resolveMediaUrls(input);
+      expect(image.url).toBe(stable);
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(request).toHaveBeenCalledWith(
+        stable,
+        expect.objectContaining({ redirect: "error", credentials: "omit" })
+      );
+      for (const response of [
+        new Response(null, { status: 403 }),
+        new Response(null, { headers: { "content-type": "text/html" } }),
+      ]) {
+        request.mockResolvedValueOnce(response);
+        await expect(resolveMediaUrls(input)).rejects.toThrow("Farcaster");
+      }
+      image.url = stable + "?X-Amz-Signature=example";
+      await expect(resolveMediaUrls(input)).rejects.toThrow("Farcaster");
+      expect(request).toHaveBeenCalledTimes(3);
+    } finally {
+      request.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("preflights photo Story metadata before seeding any live job", async () => {
     const { cases } = await loadManifest(
       new URL("./live-publishing.manifest.example.json", import.meta.url)
@@ -1110,6 +1238,87 @@ describe("live publishing case selection", () => {
     ).toEqual({ sizeBytes: 12_345, mimeType: "image/png" });
     expect(read(206, { "content-length": "1" }).sizeBytes).toBe(0);
     expect(read(206, { "content-range": "bytes 0-0/*" }).sizeBytes).toBe(0);
+  });
+
+  it("keeps Farcaster opt-in and binds the cast hash to its FID, channel and account", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
+    const examples = cases.filter((entry) => entry.platform === "FARCASTER");
+    expect(examples).toHaveLength(3);
+    for (const entry of examples) {
+      expect(selectedCaseNames()).not.toContain(entry.name);
+      expect(() => assertCaseShape(entry, true)).toThrow(
+        "Replace example Farcaster"
+      );
+      expect(() =>
+        assertCaseShape({ ...entry, farcasterFid: undefined })
+      ).toThrow("Farcaster FID");
+      expect(() =>
+        assertCaseShape({ ...entry, connectionId: "another" })
+      ).toThrow("Farcaster FID");
+      const ready = structuredClone(entry);
+      const provider = ready.content.providerSettings;
+      if (provider?.type !== "FARCASTER") {
+        throw new Error("Missing Farcaster settings");
+      }
+      ready.farcasterFid = "42";
+      ready.connectionId = "selected";
+      ready.content.socialProviderId = ready.connectionId;
+      provider.socialProviderId = ready.connectionId;
+      const cast = ready.content.content[0]!;
+      if (provider.settings.channelId || cast.media.length) {
+        expect(() => assertCaseShape(ready, true)).toThrow(
+          "Replace example Farcaster"
+        );
+      }
+      if (provider.settings.channelId) {
+        provider.settings.channelId = "garden";
+      }
+      for (const [index, item] of cast.media.entries()) {
+        item.url = "https://assets.invalid/" + index + ".jpg";
+      }
+      assertCaseShape(ready, true);
+      expect(verificationProfile(ready)).toBe("42");
+      expect(await contentFingerprint(ready)).not.toBe(
+        await contentFingerprint({ ...ready, farcasterFid: "43" })
+      );
+      const hash = "0x" + "a".repeat(40);
+      const receipt = {
+        platform: "FARCASTER",
+        postId: "post",
+        connectionId: "selected",
+        profileId: "42",
+        remoteId: hash,
+        channelId: provider.settings.channelId ?? null,
+      };
+      const target = {
+        receipt,
+        postId: "post",
+        platformPostId: hash,
+        platformPostUrl: "https://farcaster.xyz/~/conversations/" + hash,
+      };
+      assertCastReceipt(ready, target);
+      for (const invalid of [
+        { ...target, platformPostUrl: null },
+        { ...target, platformPostId: "other" },
+        ...[
+          { channelId: "other" },
+          { profileId: "43" },
+          { connectionId: "other" },
+          { remoteId: "bad" },
+        ].map((change) => ({ ...target, receipt: { ...receipt, ...change } })),
+      ]) {
+        expect(() => assertCastReceipt(ready, invalid)).toThrow(
+          "Farcaster receipt"
+        );
+      }
+      provider.settings.channelId = provider.settings.channelId
+        ? undefined
+        : "another";
+      expect(() => assertCaseShape(ready, true)).toThrow("Farcaster channel");
+    }
   });
 
   it("requires explicit Bluesky selection, matching DID, connection and format", async () => {
@@ -2242,6 +2451,9 @@ liveDescribe("explicit production-account publishing matrix", () => {
           }
           if (entry.platform === "BLUESKY") {
             assertBlueskyReceipt(entry, target);
+          }
+          if (entry.platform === "FARCASTER") {
+            assertCastReceipt(entry, target);
           }
           if (entry.platform === "PINTEREST") {
             assertPinReceipt(entry, target);

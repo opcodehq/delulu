@@ -58,6 +58,31 @@ describe("getPublishIssues", () => {
     expect(getPublishIssues(x, post([segment("Shipped")]))).toEqual([]);
   });
 
+  it("checks Farcaster bytes and image embeds on the selected cast", () => {
+    const cast = [provider("cast", SocialTypes.FARCASTER)];
+    const check = (part: ReturnType<typeof segment>) =>
+      getPublishIssues(cast, post([part]));
+    const image = {
+      mediaType: "IMAGE",
+      url: "https://example.test/fern.jpg",
+    } as const;
+    expect(check(segment("🌱".repeat(80)))).toEqual([]);
+    expect(check(segment("", [image, image]))).toEqual([]);
+    for (const part of [
+      segment("🌱".repeat(81)),
+      segment("Hi", [image, image, image]),
+      segment("Hi", [{ mediaType: "VIDEO" }]),
+      segment("Hi", [{ ...image, url: "http://example.test/a.jpg" }]),
+      segment("Hi", [
+        { ...image, url: "https://example.test/a.jpg?X-Amz-Signature=test" },
+      ]),
+    ]) {
+      expect(check(part)).toMatchObject([
+        { message: expect.stringContaining("Farcaster") },
+      ]);
+    }
+  });
+
   it("uses Bluesky graphemes and byte limits on every segment", () => {
     const sky = [provider("sky", SocialTypes.BLUESKY)];
     const check = (text: string) =>

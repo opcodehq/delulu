@@ -1392,6 +1392,10 @@ function linkedinOptions({
 const withPublishingOptions = (command: Command) =>
   withVideoOptions(withTikTokOptions(command))
     .option(
+      "--farcaster-channel <id>",
+      "Publish the cast to this Farcaster channel"
+    )
+    .option(
       "--linkedin-mention <offset:urn=name>",
       "Mention a person or organization at a UTF-16 offset. Repeat in caption order",
       collect,
@@ -1559,6 +1563,7 @@ withThreadOptions(withPublishingOptions(program.command("post [caption]")))
       const youtube = youtubeOptions(command);
       const linkedin = linkedinOptions(command);
       const reference = blueskyLink(command);
+      const farcasterChannel = command.farcasterChannel?.trim();
       const blueskyCard = readBlueskyCard(command);
       const pinterest = pinterestOptions(command);
       const blueskyLanguages = command.blueskyLanguages
@@ -1572,6 +1577,7 @@ withThreadOptions(withPublishingOptions(program.command("post [caption]")))
         ...(tiktok ? { tiktok } : {}),
         ...(youtube ? { youtube } : {}),
         ...(reference === undefined ? {} : { reference }),
+        ...(farcasterChannel === undefined ? {} : { farcasterChannel }),
         ...(blueskyCard === undefined ? {} : { blueskyCard }),
         ...(linkedin ? { linkedin } : {}),
         ...(pinterest ? { pinterest } : {}),
@@ -1684,6 +1690,7 @@ withThreadOptions(withPublishingOptions(program.command("post [caption]")))
             linkedin,
             pinterest,
             blueskyCard,
+            farcasterChannel,
             blueskyLanguages,
             blueskyReference,
             tiktok,
@@ -1871,6 +1878,12 @@ withThreadOptions(
   .option("--clear-threads-preview", "Remove the saved Threads link preview")
   .option("--clear-pinterest-section", "Remove the saved board section")
   .option("--clear-pinterest-link", "Remove the Pin destination link")
+  .addOption(
+    new Option(
+      "--clear-farcaster-channel",
+      "Return the cast to the home feed"
+    ).conflicts("farcasterChannel")
+  )
   .option("--clear-bluesky-card", "Remove the Bluesky link card")
   .option("--clear-bluesky-reference", "Remove a quote or reply from the draft")
   .option("--file <path>", "Read replacement content from a UTF-8 file")
@@ -1891,6 +1904,9 @@ withThreadOptions(
       const youtube = youtubeOptions(command);
       const linkedin = linkedinOptions(command);
       const reference = blueskyLink(command);
+      const farcasterChannel = command.clearFarcasterChannel
+        ? null
+        : command.farcasterChannel?.trim();
       const blueskyCard = readBlueskyCard(command);
       const pinterest = pinterestOptions(command);
       const segments = await readThread(command, caption);
@@ -1917,6 +1933,7 @@ withThreadOptions(
           ...(tiktok ? { tiktok } : {}),
           ...(youtube ? { youtube } : {}),
           ...(reference === undefined ? {} : { reference }),
+          ...(farcasterChannel === undefined ? {} : { farcasterChannel }),
           ...(blueskyCard === undefined ? {} : { blueskyCard }),
           ...(linkedin ? { linkedin } : {}),
           ...(pinterest ? { pinterest } : {}),
@@ -1975,6 +1992,7 @@ withThreadOptions(
         threads,
         x: twitter,
         blueskyCard,
+        farcasterChannel,
         blueskyReference: await pinBlueskyPost(
           client,
           runEffect,

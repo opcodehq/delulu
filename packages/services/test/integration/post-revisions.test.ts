@@ -2041,3 +2041,84 @@ it("validates every Threads segment before selecting a revision", async () => {
     }).pipe(Effect.provide(App))
   );
 });
+
+it("validates the selected Farcaster cast before review or scheduling while preserving drafts", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const setup = yield* fixture;
+      const sql = yield* SqlClient.SqlClient;
+      const posts = yield* PostService;
+      const target = setup.value.targets[0]!;
+      const settings = {
+        platform: "FARCASTER",
+        values: { channelId: "garden" },
+      } as const;
+      yield* sql`UPDATE connections SET platform='FARCASTER' WHERE id=${target.connectionId}`;
+      const image = makeId(MediaId);
+      const insecure = makeId(MediaId);
+      yield* sql`INSERT INTO media(id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,status)
+ VALUES (${image},${setup.workspaceId},'leaf.jpg','https://example.test/leaf.jpg','image','image/jpeg',50,'ready'),
+ (${insecure},${setup.workspaceId},'leaf2.jpg','http://example.test/leaf2.jpg','image','image/jpeg',50,'ready')`;
+      const cast = (text: string, media: { id: typeof image }[] = []) => ({
+        ...setup.value,
+        targets: [{ ...target, settings }],
+        groups: [{ ...setup.value.groups[0]!, segments: [{ text, media }] }],
+      });
+      const thread = cast("First");
+      const group = thread.groups[0]!;
+      const rejectedThread = yield* posts
+        .create({
+          ...setup,
+          value: {
+            ...thread,
+            intent: "draft",
+            submitForReview: true,
+            groups: [
+              {
+                ...group,
+                segments: [...group.segments, { text: "Next", media: [] }],
+              },
+            ],
+          },
+        })
+        .pipe(Effect.flip);
+      expect(rejectedThread).toMatchObject({
+        _tag: "ValidationError",
+        issues: expect.arrayContaining([
+          expect.objectContaining({
+            path: "targets[0].groupId",
+            message: expect.stringContaining("single post"),
+          }),
+        ]),
+      });
+      const long = cast("🌱".repeat(81));
+      for (const value of [
+        long,
+        { ...long, intent: "draft" as const, submitForReview: true },
+        cast("Media", [{ id: insecure }]),
+        cast("Missing", [{ id: makeId(MediaId) }]),
+      ]) {
+        const error = yield* posts
+          .create({ ...setup, value })
+          .pipe(Effect.flip);
+        expect(error).toMatchObject({
+          _tag: "ValidationError",
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              path: "targets[0].groupId",
+              message: expect.stringContaining("Farcaster"),
+            }),
+          ]),
+        });
+      }
+      yield* posts.create({ ...setup, value: { ...long, intent: "draft" } });
+      for (const value of [cast("🌱".repeat(80)), cast("", [{ id: image }])]) {
+        const selected = yield* posts.create({ ...setup, value });
+        const saved = yield* posts.get(setup.workspaceId, selected.id);
+        expect(saved.status).toBe("scheduled");
+        expect(saved.targets[0]?.settings).toEqual(settings);
+        expect(saved.draftTargets[0]?.settings).toEqual(settings);
+      }
+    }).pipe(Effect.provide(App))
+  );
+});
