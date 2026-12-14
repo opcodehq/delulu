@@ -38,6 +38,8 @@ For X, check the original post linked from a reply or quote, the reply audience,
 
 When submitting an existing draft or approving a review, the service checks the active destinations against the selected revision. A missing destination or changed account, content group, setting or scheduled time returns a conflict before delivery is queued. Reload the post and review. If the change was intentional, replace the selection and submit it for review again.
 
+Approval runs the publishing checks again while the selected targets are locked. For example, if an Instagram carousel photo has been deleted since submission, the review stays pending and no jobs are queued. Restore the original attachment or submit a corrected revision for a new review.
+
 If a scheduled time passes, approval without a decision returns a conflict. Review the times again. To move only overdue targets, send a future UTC timestamp to the same review endpoint.
 
 ```json

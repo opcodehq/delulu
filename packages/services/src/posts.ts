@@ -39,7 +39,10 @@ import {
   GoogleBusinessTargetValues,
   googleBusinessSubmissionIssues,
 } from "@delulu/core/publishing/google-business";
-import { instagramContentIssue } from "@delulu/core/publishing/instagram";
+import {
+  instagramContentIssue,
+  instagramPostIssues,
+} from "@delulu/core/publishing/instagram";
 import {
   isLinkedInPage,
   linkedInAudienceIssue,
@@ -498,6 +501,7 @@ export class PostService extends Context.Service<
             target.settings.platform === "BLUESKY" ||
             target.settings.platform === "GOOGLE_BUSINESS" ||
             target.settings.platform === "FACEBOOK" ||
+            target.settings.platform === "INSTAGRAM" ||
             target.settings.platform === "PINTEREST" ||
             target.settings.platform === "THREADS"
           ) {
@@ -507,10 +511,8 @@ export class PostService extends Context.Service<
               }
             }
           } else if (
-            (target.settings.platform === "INSTAGRAM" &&
-              target.settings.values.trialReels) ||
-            (target.settings.platform === "LINKEDIN" &&
-              target.settings.values.card)
+            target.settings.platform === "LINKEDIN" &&
+            target.settings.values.card
           ) {
             const media = segmentsByGroup.get(target.groupId)?.[0]?.media[0];
             if (media) {
@@ -777,12 +779,20 @@ export class PostService extends Context.Service<
               value.submitForReview ||
               (value.intent !== "draft" && target.settings.values.shareToStory))
           ) {
-            const first = segments[0]?.media[0];
-            const message = instagramContentIssue(
-              target.settings.values,
-              segments,
-              first ? (mediaById.get(first.id)?.mediaType ?? null) : null
-            );
+            const segment = segments[0];
+            const types =
+              segment?.media.map((ref) =>
+                mediaById.get(ref.id)?.mediaType.toUpperCase()
+              ) ?? [];
+            const message =
+              instagramContentIssue(
+                target.settings.values,
+                segments,
+                types[0] ?? null
+              ) ??
+              (submitting || value.submitForReview
+                ? instagramPostIssues(segment?.text ?? "", types)[0]
+                : undefined);
             if (message) {
               issues.push({ path: `targets[${index}].settings`, message });
             }

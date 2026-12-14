@@ -1,3 +1,4 @@
+import { instagramPostIssues } from "@delulu/core/publishing/instagram";
 import type { MediaType } from "@delulu/core/publishing/post";
 import type {
   PlatformRules,
@@ -12,23 +13,15 @@ export type InstagramMedia = MediaType & {
 };
 
 export function validateInstagram({ text, media }: ValidateInput) {
-  const errors: string[] = [];
-  if (text.length > CAPTION_LIMIT) {
-    errors.push(`Caption exceeds Instagram's ${CAPTION_LIMIT} character limit`);
-  }
-  if (!media.length) {
-    errors.push("Instagram requires at least one image or video");
-  }
-  if (media.length > MAX_CAROUSEL_ITEMS) {
-    errors.push(
-      `Instagram supports at most ${MAX_CAROUSEL_ITEMS} images and videos combined`
-    );
-  }
+  const errors = instagramPostIssues(
+    text,
+    media.map((item) => item.mediaType)
+  );
   const items = media.filter(
     (m): m is InstagramMedia =>
       (m.mediaType === "IMAGE" || m.mediaType === "VIDEO") && !!m.url?.trim()
   );
-  if (items.length !== media.length) {
+  if (media.some((item) => !item.url?.trim())) {
     errors.push(
       "Every Instagram attachment must be an image or video with a URL"
     );

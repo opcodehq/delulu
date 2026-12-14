@@ -233,7 +233,11 @@ export class ReviewService extends Context.Service<
                 targets,
               })
             );
-            return { fingerprint, missed: rows.some((row) => row.isMissed) };
+            return {
+              fingerprint,
+              missed: rows.some((row) => row.isMissed),
+              immediate: rows.some((row) => row.scheduledAt === null),
+            };
           });
 
           if (input.action.action === "comment") {
@@ -424,7 +428,7 @@ export class ReviewService extends Context.Service<
             });
           }
           const approve = input.action;
-          const { fingerprint, missed } = yield* lockSelection;
+          const { fingerprint, missed, immediate } = yield* lockSelection;
           const legacyFingerprint = yield* Effect.promise(() =>
             contentFingerprint(post.content)
           );
@@ -444,6 +448,13 @@ export class ReviewService extends Context.Service<
               resource: "schedule",
             });
           }
+          // A matching revision can still refer to a removed connection or
+          // unavailable media. Check it before changing times or queuing jobs.
+          yield* publications.validateSelected(
+            input.workspaceId,
+            input.postId,
+            immediate ? "publish_now" : "schedule"
+          );
           yield* sql
             .withTransaction(
               Effect.gen(function* () {

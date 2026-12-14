@@ -13,7 +13,10 @@ import {
   DEFAULT_GOOGLE_BUSINESS_SETTINGS,
   googleBusinessSubmissionIssues,
 } from "@delulu/core/publishing/google-business";
-import { instagramContentIssue } from "@delulu/core/publishing/instagram";
+import {
+  instagramContentIssue,
+  instagramPostIssues,
+} from "@delulu/core/publishing/instagram";
 import { linkedInContentIssue } from "@delulu/core/publishing/linkedin";
 import { pinterestContentIssue } from "@delulu/core/publishing/pin-content";
 import type {
@@ -181,6 +184,21 @@ export function getPublishIssues(
         push(target.settings.shareToStory ? "story" : "trialReels", issue);
         continue;
       }
+    }
+    if (
+      socialType === "INSTAGRAM" &&
+      segments.length === 1 &&
+      segments[0]?.media.length
+    ) {
+      const segment = segments[0];
+      const [issue] = instagramPostIssues(
+        segment.text,
+        segment.media.map((item) => item.mediaType)
+      );
+      if (issue) {
+        push("media", issue);
+      }
+      continue;
     }
     if (socialType === "THREADS" && segments.length) {
       const message = threadsSequenceIssue(segments, (item) => item.mediaType);

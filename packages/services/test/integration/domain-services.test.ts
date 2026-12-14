@@ -32,6 +32,16 @@ import { JobService } from "../../src/jobs";
 import { communityProductQuota } from "./product-policy";
 
 const intents: JobIntent[] = [];
+
+function readyImage(workspaceId: string) {
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const id = makeId(MediaId);
+    yield* sql`INSERT INTO media(id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,status) VALUES
+       (${id},${workspaceId},${id},'https://example.test/photo.jpg','image','image/jpeg',10,'ready')`;
+    return { id };
+  });
+}
 let rejectCancellation = false;
 
 import { LifecycleService } from "../../src/lifecycle";
@@ -302,39 +312,39 @@ describe("M2 PostService and JobService", () => {
         yield* sql`INSERT INTO media(id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,status) VALUES
         (${image},${workspaceId},${image},'https://example.test/a.jpg','image','image/jpeg',10,'ready'),
         (${video},${workspaceId},${video},'https://example.test/a.mp4','video','video/mp4',10,'ready')`;
-        const submitTrial = (
+        const feed = (
           ids: string[],
-          intent: "draft" | "schedule" | "publish_now"
+          text = "Caption",
+          mode: "draft" | "publish_now" | "schedule" | "review" = "schedule",
+          trialReels = false
         ) => {
-          const trialGroupId = makeId(PostGroupId);
+          const id = makeId(PostGroupId);
           return posts.create({
             workspaceId,
             actor,
             value: {
+              intent: mode === "review" ? "draft" : mode,
+              submitForReview: mode === "review",
               groups: [
                 {
-                  id: trialGroupId,
+                  id,
                   isDefault: true,
-                  segments: [
-                    { text: "Trial", media: ids.map((id) => ({ id })) },
-                  ],
+                  segments: [{ text, media: ids.map((id) => ({ id })) }],
                 },
               ],
-              intent,
               targets: [
                 {
-                  ...value.targets[0]!,
+                  connectionId: account.id,
+                  groupId: id,
                   scheduledAt:
-                    intent === "schedule"
-                      ? value.targets[0]!.scheduledAt
-                      : null,
-                  groupId: trialGroupId,
+                    mode === "schedule" ? value.targets[0]!.scheduledAt : null,
                   settings: {
                     ...settings,
                     values: {
                       ...settings.values,
                       shareToStory: false,
-                      trialReels: true,
+                      shareToFeed: !trialReels,
+                      trialReels,
                     },
                   },
                 },
@@ -342,6 +352,69 @@ describe("M2 PostService and JobService", () => {
             },
           });
         };
+        yield* feed([], "Incomplete", "draft");
+        for (const mode of ["schedule", "publish_now", "review"] as const) {
+          expect(
+            yield* feed([], "Missing image", mode).pipe(Effect.flip),
+            mode
+          ).toMatchObject({
+            _tag: "ValidationError",
+            issues: expect.arrayContaining([
+              expect.objectContaining({
+                message: "Instagram requires at least one image or video",
+              }),
+            ]),
+          });
+        }
+        const other = yield* identity.resolve({ sub: crypto.randomUUID() });
+        const foreign = yield* readyImage(other.personalWorkspace!.id);
+        const deleted = yield* readyImage(workspaceId);
+        yield* sql`UPDATE media SET deleted_at=now() WHERE id=${deleted.id}`;
+        const doc = makeId(MediaId);
+        yield* sql`INSERT INTO media(id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,status) VALUES
+        (${doc},${workspaceId},${doc},'https://example.test/a.pdf','document','application/pdf',10,'ready')`;
+        for (const unavailable of [
+          foreign.id,
+          deleted.id,
+          doc,
+          makeId(MediaId),
+        ]) {
+          expect(
+            yield* feed([image, unavailable]).pipe(Effect.flip)
+          ).toMatchObject({
+            _tag: "ValidationError",
+            issues: expect.arrayContaining([
+              expect.objectContaining({
+                message: expect.stringContaining("available image or video"),
+              }),
+            ]),
+          });
+        }
+        expect(
+          yield* feed([image], "x".repeat(2201)).pipe(Effect.flip)
+        ).toMatchObject({
+          _tag: "ValidationError",
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              message: expect.stringContaining("2200"),
+            }),
+          ]),
+        });
+        expect(
+          yield* feed(Array.from({ length: 21 }, () => image)).pipe(Effect.flip)
+        ).toMatchObject({
+          _tag: "ValidationError",
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              message: expect.stringContaining("at most 20"),
+            }),
+          ]),
+        });
+        yield* feed([image, video], "x".repeat(2200));
+        const submitTrial = (
+          ids: string[],
+          mode: "draft" | "schedule" | "publish_now"
+        ) => feed(ids, "Trial", mode, true);
         yield* submitTrial([image], "draft");
         for (const ids of [[image], [video, image], [makeId(MediaId)]]) {
           expect(
@@ -525,7 +598,9 @@ describe("M2 PostService and JobService", () => {
           {
             id: groupId,
             isDefault: true,
-            segments: [{ text: "Scheduled", media: [] }],
+            segments: [
+              { text: "Scheduled", media: [yield* readyImage(workspaceId)] },
+            ],
           },
         ],
         targets: [
@@ -766,6 +841,7 @@ describe("M2 PostService and JobService", () => {
           graduationStrategy: "MANUAL" as const,
         },
       };
+      const photo = yield* readyImage(workspaceId);
       const post = yield* posts.create({
         workspaceId,
         actor: { memberId: member.memberId, role: "editor" },
@@ -774,7 +850,12 @@ describe("M2 PostService and JobService", () => {
             {
               id: groupId,
               isDefault: true,
-              segments: [{ text: "Mixed schedules", media: [] }],
+              segments: [
+                {
+                  text: "Mixed schedules",
+                  media: [photo],
+                },
+              ],
             },
           ],
           targets: [
@@ -794,13 +875,33 @@ describe("M2 PostService and JobService", () => {
           source: "api",
         },
       });
-      yield* reviews.act({
-        workspaceId,
-        postId: post.id,
-        memberId: member.memberId,
-        role: "owner",
-        action: { action: "approve", missedSlot: "publish_now" },
+      const approve = () =>
+        reviews.act({
+          workspaceId,
+          postId: post.id,
+          memberId: member.memberId,
+          role: "owner",
+          action: { action: "approve", missedSlot: "publish_now" },
+        });
+      yield* sql`UPDATE media SET deleted_at=now() WHERE id=${photo.id}`;
+      expect(yield* approve().pipe(Effect.flip)).toMatchObject({
+        _tag: "ConflictError",
+        message: expect.stringContaining("available image or video"),
       });
+      expect((yield* posts.get(workspaceId, post.id)).status).toBe(
+        "pending_review"
+      );
+      for (const target of post.targets) {
+        expect(
+          intents.some(
+            (intent) =>
+              intent.key === `publish-target:${target.id}` &&
+              intent.job !== null
+          )
+        ).toBe(false);
+      }
+      yield* sql`UPDATE media SET deleted_at=null WHERE id=${photo.id}`;
+      yield* approve();
       return yield* sql<{
         id: string;
         scheduledAt: Date | null;
@@ -857,7 +958,12 @@ describe("M2 PostService and JobService", () => {
             {
               id: groupId,
               isDefault: true,
-              segments: [{ text: "Needs approval", media: [] }],
+              segments: [
+                {
+                  text: "Needs approval",
+                  media: [yield* readyImage(workspaceId)],
+                },
+              ],
             },
           ],
           targets: [

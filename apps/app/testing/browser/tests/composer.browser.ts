@@ -199,6 +199,53 @@ test("preview follows the selected account and its ordered thread", async ({
   expect(await connectionReads()).toBe(before);
 });
 
+async function uploadPhoto(page: Page) {
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jp1sAAAAASUVORK5CYII=",
+    "base64"
+  );
+  await page
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: png });
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.fixtureConfig?.mediaUploadWrites?.map((w) => w.stage)
+      )
+    )
+    .toEqual(["prepare", "put", "complete"]);
+  return png;
+}
+
+test("Instagram flags an oversized caption and accepts a corrected photo post", async ({
+  page,
+}) => {
+  await page.goto("/post?accounts");
+  await chip(page, "Swaraj").click();
+  const caption = page.getByRole("textbox", { name: "Post content" });
+  await caption.fill("a".repeat(2201));
+  await uploadPhoto(page);
+  const settings = await postSettings(page);
+  await expect(
+    settings.getByText(
+      "Swaraj: Caption exceeds Instagram's 2200 character limit"
+    )
+  ).toBeVisible();
+  await page.screenshot({
+    path: test.info().outputPath("instagram-caption.png"),
+  });
+  const sheet = page.getByRole("dialog", { name: "Post settings" });
+  if (await sheet.isVisible()) {
+    await sheet.getByRole("button", { name: "Close" }).click();
+    await expect(sheet).toBeHidden();
+  }
+  await caption.fill("The exhibition opens today");
+  await expect(
+    (await postSettings(page)).getByText("Ready to publish")
+  ).toBeVisible();
+});
+
 test("media uploads declare their exact size and forward the single-write capability", async ({
   page,
 }) => {
@@ -224,21 +271,7 @@ test("media uploads declare their exact size and forward the single-write capabi
       return peak;
     };
   });
-  const png = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jp1sAAAAASUVORK5CYII=",
-    "base64"
-  );
-  await page
-    .locator('input[type="file"]')
-    .first()
-    .setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: png });
-  await expect
-    .poll(() =>
-      page.evaluate(() =>
-        window.fixtureConfig?.mediaUploadWrites?.map((w) => w.stage)
-      )
-    )
-    .toEqual(["prepare", "put", "complete"]);
+  const png = await uploadPhoto(page);
   const writes = await page.evaluate(
     () => window.fixtureConfig!.mediaUploadWrites!
   );

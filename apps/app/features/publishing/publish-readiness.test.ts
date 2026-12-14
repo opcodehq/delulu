@@ -309,6 +309,28 @@ it("allows an optional LinkedIn card image but blocks video and extra images", (
   );
 });
 
+it("checks the whole Instagram carousel and caption before submission", () => {
+  const check = (count: number, length: number) =>
+    getPublishIssues(
+      [provider("ig", SocialTypes.INSTAGRAM)],
+      post([
+        segment(
+          "x".repeat(length),
+          Array.from({ length: count }, (_, i) => ({
+            mediaType: i % 2 ? "VIDEO" : "IMAGE",
+          }))
+        ),
+      ])
+    );
+  expect(check(20, 2200)).toEqual([]);
+  expect(check(21, 2200)).toMatchObject([
+    { message: expect.stringContaining("at most 20") },
+  ]);
+  expect(check(1, 2201)).toMatchObject([
+    { message: expect.stringContaining("2200") },
+  ]);
+});
+
 it("never treats a Trial Reel as an ordinary image or carousel", () => {
   const ig = provider("ig", SocialTypes.INSTAGRAM);
   const check = (...types: ("IMAGE" | "VIDEO")[]) =>

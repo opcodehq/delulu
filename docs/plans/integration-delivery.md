@@ -1112,6 +1112,10 @@ The worker reads the same active connection, profile, workspace, selected revisi
 
 A lost YouTube response still triggers a probe of the original upload. A conflicting worker result cannot override the saved video ID, channel or job. A thumbnail disconnect leaves the confirmed video intact. Local evidence in .context/video-grant-red.log, .context/video-receipt-red.log and .context/video-final-* uses mocked providers and disposable PostgreSQL. Live grants and provider visibility remain unverified.
 
+### Instagram feed submissions and review approval · 2026-12-14
+
+The API previously scheduled text-only Instagram posts, and approval could queue a target after its selected image disappeared. The editor, submission service and publisher now share the existing caption and carousel limits. The service checks every attachment against ready media in the workspace. Drafts can remain incomplete. [Approval](../features/publication-approval.md) revalidates the selected revision before changing times or queuing jobs, including for delayed reviews. The [database regression](../../packages/services/test/integration/domain-services.test.ts) covers deleted media, recovery and preserved future slots. Live Instagram verification remains open.
+
 ### Instagram and Facebook publishing authorization · 2026-12-14
 
 The worker checks the selected revision, attempt, active connection and profile immediately before Instagram publication, Facebook feed creation, Story submission and Reel finalization. A disconnect during upload or processing stops the public write. A request already sent can still produce a receipt. An interrupted Facebook feed request without a confirmed ID requires reconciliation.
