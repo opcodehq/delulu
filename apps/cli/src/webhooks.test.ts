@@ -72,7 +72,26 @@ it("pages through deliveries and requires explicit confirmation for one replay",
   );
 }, 15_000);
 
-it("requests only the selected webhook or review grants without expanding normal login", async () => {
+it.each([
+  { args: [], expected: "default" },
+  { args: ["--webhooks-only", "read"], expected: "webhooks:read" },
+  {
+    args: ["--webhooks-only", "replay"],
+    expected: "webhooks:read webhooks:write",
+  },
+  { args: ["--reviews-only", "read"], expected: "posts:read reviews:read" },
+  {
+    args: ["--reviews-only", "decide"],
+    expected: "posts:read reviews:read reviews:write",
+  },
+  {
+    args: ["--reviews-only", "read", "--webhooks-only", "read"],
+    expected: "invalid",
+  },
+])("requests only the selected login grants for $args", async ({
+  args,
+  expected,
+}) => {
   const scopes: (string | null)[] = [];
   const oauth = createServer(async (req, res) => {
     if (
@@ -111,38 +130,23 @@ it("requests only the selected webhook or review grants without expanding normal
     await withCliApi(
       (_req, res) => res.writeHead(404).end(),
       async (run) => {
-        for (const args of [
-          [],
-          ["--webhooks-only", "read"],
-          ["--webhooks-only", "replay"],
-          ["--reviews-only", "read"],
-          ["--reviews-only", "decide"],
-        ]) {
-          await expect(
-            run("login", "--issuer", issuer, ...args)
-          ).rejects.toThrow("Could not start device login: 403");
+        const login = run("login", "--issuer", issuer, ...args);
+        if (expected === "invalid") {
+          await expect(login).rejects.toMatchObject({ code: 2 });
+          expect(scopes).toEqual([]);
+          return;
         }
-        await expect(
-          run(
-            "login",
-            "--issuer",
-            issuer,
-            "--reviews-only",
-            "read",
-            "--webhooks-only",
-            "read"
-          )
-        ).rejects.toMatchObject({ code: 2 });
-        expect(scopes).toHaveLength(5);
-        expect(scopes[0]).not.toContain("reviews:");
-        expect(scopes[0]).toContain("posts:read");
-        expect(scopes[0]).not.toContain("webhooks:");
-        expect(scopes.slice(1)).toEqual([
-          "webhooks:read",
-          "webhooks:read webhooks:write",
-          "posts:read reviews:read",
-          "posts:read reviews:read reviews:write",
-        ]);
+        await expect(login).rejects.toThrow(
+          "Could not start device login: 403"
+        );
+        if (expected === "default") {
+          expect(scopes).toHaveLength(1);
+          expect(scopes[0]).not.toContain("reviews:");
+          expect(scopes[0]).toContain("posts:read");
+          expect(scopes[0]).not.toContain("webhooks:");
+        } else {
+          expect(scopes).toEqual([expected]);
+        }
       }
     );
   } finally {
