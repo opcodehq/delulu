@@ -58,6 +58,19 @@ describe("getPublishIssues", () => {
     expect(getPublishIssues(x, post([segment("Shipped")]))).toEqual([]);
   });
 
+  it("uses Bluesky graphemes and byte limits on every segment", () => {
+    const sky = [provider("sky", SocialTypes.BLUESKY)];
+    const check = (text: string) =>
+      getPublishIssues(sky, post([segment("Root"), segment(text)]));
+    expect(check("🌱".repeat(300))).toEqual([]);
+    expect(check("🌱".repeat(301))).toMatchObject([
+      { message: expect.stringContaining("300") },
+    ]);
+    expect(check("a" + "\u0301".repeat(1500))).toMatchObject([
+      { message: expect.stringContaining("3000") },
+    ]);
+  });
+
   it("checks Pin titles, media and board against the selected version", () => {
     const pin = provider("pin", SocialTypes.PINTEREST);
     const image = { mediaType: "IMAGE", bucketKey: "vase.jpg" } as const;

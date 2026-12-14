@@ -2,13 +2,7 @@
 
 import type { SupportedSocialPlatform } from "@delulu/design-system/lib/social-config";
 import { contentForAccount } from "@/features/publishing/custom-content";
-import { FacebookPreview } from "@/features/publishing/editor/sidebar/previews/facebook-preview";
-import { InstagramPreview } from "@/features/publishing/editor/sidebar/previews/instagram-preview";
-import { LinkedInPreview } from "@/features/publishing/editor/sidebar/previews/linkedin-preview";
-import { ThreadsPreview } from "@/features/publishing/editor/sidebar/previews/threads-preview";
-import { TikTokPreview } from "@/features/publishing/editor/sidebar/previews/tiktok-preview";
-import { TwitterPreview } from "@/features/publishing/editor/sidebar/previews/twitter-preview";
-import { YouTubePreview } from "@/features/publishing/editor/sidebar/previews/youtube-preview";
+import { ComposerSocialPreview } from "@/features/publishing/editor/sidebar/previews/composer-social-preview";
 import { usePost } from "@/features/publishing/store";
 
 interface PlatformPreviewProps {
@@ -73,19 +67,19 @@ export function PlatformPreview({
 }: PlatformPreviewProps) {
   switch (socialType) {
     case "TIKTOK":
-      return <TikTokPreview />;
     case "INSTAGRAM":
-      return <InstagramPreview />;
     case "TWITTER":
-      return <TwitterPreview />;
     case "LINKEDIN":
-      return <LinkedInPreview />;
     case "FACEBOOK":
-      return <FacebookPreview />;
     case "YOUTUBE":
-      return <YouTubePreview />;
     case "THREADS":
-      return <ThreadsPreview />;
+      return (
+        <ComposerSocialPreview
+          key={socialId}
+          platform={socialType}
+          socialId={socialId}
+        />
+      );
     default:
       return <GenericPreview socialId={socialId} socialType={socialType} />;
   }

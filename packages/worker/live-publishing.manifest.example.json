@@ -1,6 +1,245 @@
 {
   "cases": [
     {
+      "name": "bluesky-text",
+      "platform": "BLUESKY",
+      "connectionId": "connection_bluesky",
+      "blueskyDid": "did:plc:abcdefghijklmnopqrstuvwx",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_bluesky",
+        "content": [
+          {
+            "order": 0,
+            "name": "Post",
+            "text": "Bluesky text verification 1 #studio",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "BLUESKY",
+          "socialProviderId": "connection_bluesky",
+          "settings": {
+            "languages": ["en"]
+          }
+        }
+      }
+    },
+    {
+      "name": "bluesky-images",
+      "platform": "BLUESKY",
+      "connectionId": "connection_bluesky",
+      "blueskyDid": "did:plc:abcdefghijklmnopqrstuvwx",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_bluesky",
+        "content": [
+          {
+            "order": 0,
+            "name": "Post",
+            "text": "Bluesky images verification 1 #studio",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/green.jpg",
+                "altText": "A green vase"
+              },
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/blue.jpg",
+                "altText": "A blue vase"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "BLUESKY",
+          "socialProviderId": "connection_bluesky",
+          "settings": {
+            "languages": ["en"]
+          }
+        }
+      }
+    },
+    {
+      "name": "bluesky-video",
+      "platform": "BLUESKY",
+      "connectionId": "connection_bluesky",
+      "blueskyDid": "did:plc:abcdefghijklmnopqrstuvwx",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_bluesky",
+        "content": [
+          {
+            "order": 0,
+            "name": "Post",
+            "text": "Bluesky video verification 1 #studio",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "VIDEO",
+                "url": "https://media.example.test/studio.mp4",
+                "altText": "Tour of the studio"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "BLUESKY",
+          "socialProviderId": "connection_bluesky",
+          "settings": {
+            "languages": ["en"]
+          }
+        }
+      }
+    },
+    {
+      "name": "bluesky-thread",
+      "platform": "BLUESKY",
+      "connectionId": "connection_bluesky",
+      "blueskyDid": "did:plc:abcdefghijklmnopqrstuvwx",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_bluesky",
+        "content": [
+          {
+            "order": 0,
+            "name": "Post",
+            "text": "Bluesky thread verification 1 #studio",
+            "tags": [],
+            "media": []
+          },
+          {
+            "order": 1,
+            "name": "Post",
+            "text": "Bluesky thread verification 2 #studio",
+            "tags": [],
+            "media": []
+          },
+          {
+            "order": 2,
+            "name": "Post",
+            "text": "Bluesky thread verification 3 #studio",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "BLUESKY",
+          "socialProviderId": "connection_bluesky",
+          "settings": {
+            "languages": ["en"]
+          }
+        }
+      }
+    },
+    {
+      "name": "bluesky-card",
+      "platform": "BLUESKY",
+      "connectionId": "connection_bluesky",
+      "blueskyDid": "did:plc:abcdefghijklmnopqrstuvwx",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_bluesky",
+        "content": [
+          {
+            "order": 0,
+            "name": "Post",
+            "text": "Bluesky card verification 1 #studio",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "BLUESKY",
+          "socialProviderId": "connection_bluesky",
+          "settings": {
+            "languages": ["en"],
+            "card": {
+              "uri": "https://example.test/launch",
+              "title": "Studio launch"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "bluesky-reply",
+      "platform": "BLUESKY",
+      "connectionId": "connection_bluesky",
+      "blueskyDid": "did:plc:abcdefghijklmnopqrstuvwx",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_bluesky",
+        "content": [
+          {
+            "order": 0,
+            "name": "Post",
+            "text": "Bluesky reply verification 1 #studio",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "BLUESKY",
+          "socialProviderId": "connection_bluesky",
+          "settings": {
+            "languages": ["en"],
+            "reference": {
+              "kind": "reply",
+              "post": {
+                "uri": "at://did:plc:abcdefghijklmnopqrstuvwx/app.bsky.feed.post/example",
+                "cid": "bafyreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "root": {
+                "uri": "at://did:plc:abcdefghijklmnopqrstuvwx/app.bsky.feed.post/example",
+                "cid": "bafyreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "bluesky-quote",
+      "platform": "BLUESKY",
+      "connectionId": "connection_bluesky",
+      "blueskyDid": "did:plc:abcdefghijklmnopqrstuvwx",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_bluesky",
+        "content": [
+          {
+            "order": 0,
+            "name": "Post",
+            "text": "Bluesky quote verification 1 #studio",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "BLUESKY",
+          "socialProviderId": "connection_bluesky",
+          "settings": {
+            "languages": ["en"],
+            "reference": {
+              "kind": "quote",
+              "post": {
+                "uri": "at://did:plc:abcdefghijklmnopqrstuvwx/app.bsky.feed.post/example",
+                "cid": "bafyreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "root": {
+                "uri": "at://did:plc:abcdefghijklmnopqrstuvwx/app.bsky.feed.post/example",
+                "cid": "bafyreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "pinterest-image",
       "platform": "PINTEREST",
       "connectionId": "connection_pinterest",

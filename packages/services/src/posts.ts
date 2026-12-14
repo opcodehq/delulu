@@ -21,7 +21,10 @@ import {
   type WorkspaceId,
   type WorkspaceRole,
 } from "@delulu/core";
-import { blueskyCardIssue } from "@delulu/core/publishing/bluesky";
+import {
+  blueskyCardIssue,
+  blueskySequenceIssue,
+} from "@delulu/core/publishing/bluesky";
 import {
   type FacebookStoryMedia,
   facebookFeedMediaIssue,
@@ -616,7 +619,20 @@ export class PostService extends Context.Service<
               message: "Provider settings do not match the connection platform",
             });
           }
-          if (submitting && target.settings.platform === "BLUESKY") {
+          if (
+            (submitting || value.submitForReview) &&
+            target.settings.platform === "BLUESKY"
+          ) {
+            const issue = blueskySequenceIssue(
+              segments,
+              (ref) => mediaById.get(ref.id)?.mediaType
+            );
+            if (issue) {
+              issues.push({
+                path: `targets[${index}].groupId`,
+                message: issue,
+              });
+            }
             const message = blueskyCardIssue(
               target.settings.values.card,
               Boolean(segments[0]?.media.length)
@@ -627,16 +643,12 @@ export class PostService extends Context.Service<
                 message,
               });
             }
-          }
-          if (
-            submitting &&
-            target.settings.platform === "BLUESKY" &&
-            target.settings.values.replyDisabled
-          ) {
-            issues.push({
-              path: `targets[${index}].settings.values.replyDisabled`,
-              message: "Bluesky reply restrictions are unavailable",
-            });
+            if (target.settings.values.replyDisabled) {
+              issues.push({
+                path: `targets[${index}].settings.values.replyDisabled`,
+                message: "Bluesky reply restrictions are unavailable",
+              });
+            }
           }
           if (
             (submitting || value.submitForReview) &&

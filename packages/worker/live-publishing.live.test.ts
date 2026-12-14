@@ -17,6 +17,7 @@ import {
   PostTargetId,
   TokenCipher,
 } from "@delulu/core";
+import { blueskyPostUri } from "@delulu/core/publishing/bluesky";
 import {
   facebookLinkIssue,
   facebookStoryIssue,
@@ -26,6 +27,7 @@ import { instagramContentIssue } from "@delulu/core/publishing/instagram";
 import { linkedInContentIssue } from "@delulu/core/publishing/linkedin";
 import { pinterestContentIssue } from "@delulu/core/publishing/pin-content";
 import {
+  blueskyPostRef,
   SocialPublishInputSchema,
   type SocialPublishInputType,
 } from "@delulu/core/publishing/post";
@@ -69,6 +71,13 @@ const DEFAULT_CASES = [
 ] as const;
 const AVAILABLE_CASES = [
   ...DEFAULT_CASES,
+  "bluesky-text",
+  "bluesky-images",
+  "bluesky-video",
+  "bluesky-thread",
+  "bluesky-card",
+  "bluesky-reply",
+  "bluesky-quote",
   "pinterest-image",
   "pinterest-video",
   "threads-text",
@@ -100,6 +109,7 @@ const RUN_ID = /^[a-zA-Z0-9_-]{6,80}$/;
 const HTTPS_URL = /^https:\/\//;
 
 const PublishablePlatform = z.enum([
+  "BLUESKY",
   "FACEBOOK",
   "INSTAGRAM",
   "TWITTER",
@@ -117,6 +127,12 @@ const LiveCase = z.object({
   name: z.enum(AVAILABLE_CASES),
   platform: PublishablePlatform,
   connectionId: z.string().min(1),
+  blueskyDid: z
+    .string()
+    .refine((did) =>
+      blueskyPostUri.test(`at://${did}/app.bsky.feed.post/check`)
+    )
+    .optional(),
   pageId: profileId,
   threadsProfileId: profileId,
   pinterestUsername: z.string().regex(/^\S+$/).optional(),
@@ -204,6 +220,9 @@ function isExampleUrl(value: string | undefined) {
 }
 
 function verificationProfile(entry: LiveCase) {
+  if (entry.platform === "BLUESKY") {
+    return entry.blueskyDid;
+  }
   if (entry.platform === "PINTEREST") {
     return entry.pinterestUsername;
   }
@@ -269,6 +288,60 @@ function assertPageFormat(entry: LiveCase, forPublication: boolean) {
   ) {
     throw new Error(
       "Replace the example Page, connection, link and media before publishing"
+    );
+  }
+}
+
+function assertBlueskyFormat(entry: LiveCase, forPublication: boolean) {
+  const provider = entry.content.providerSettings;
+  const segments = entry.content.content;
+  if (
+    !entry.blueskyDid ||
+    provider?.type !== "BLUESKY" ||
+    provider.socialProviderId !== entry.connectionId ||
+    entry.content.socialProviderId !== entry.connectionId
+  ) {
+    throw new Error("Select the Bluesky DID and matching connection");
+  }
+  const { reference, card, replyDisabled } = provider.settings;
+  const expectedReference =
+    entry.name === "bluesky-quote"
+      ? "quote"
+      : entry.name === "bluesky-reply"
+        ? "reply"
+        : undefined;
+  if (
+    replyDisabled ||
+    reference?.kind !== expectedReference ||
+    Boolean(card) !== (entry.name === "bluesky-card") ||
+    segments.some(
+      (segment, index) =>
+        segment.order !== index ||
+        !(segment.text.trim() || segment.media.length)
+    )
+  ) {
+    throw new Error(
+      "Bluesky settings or segment order do not match the selected format"
+    );
+  }
+  const exampleDid = "did:plc:abcdefghijklmnopqrstuvwx";
+  if (
+    forPublication &&
+    (entry.blueskyDid === exampleDid ||
+      entry.connectionId === "connection_bluesky" ||
+      isExampleUrl(card?.uri) ||
+      (reference &&
+        [reference.post, reference.root].some(
+          (ref) =>
+            ref.uri.startsWith(`at://${exampleDid}/`) ||
+            ref.cid === "bafyrei" + "a".repeat(52)
+        )) ||
+      segments.some((segment) =>
+        segment.media.some((media) => isExampleUrl(media.url))
+      ))
+  ) {
+    throw new Error(
+      "Replace example Bluesky identity, references, links and media"
     );
   }
 }
@@ -435,6 +508,39 @@ function assertPinReceipt(
   }
 }
 
+function assertBlueskyReceipt(
+  entry: LiveCase,
+  target: {
+    receipt: unknown;
+    postId: string;
+    platformPostId: string | null;
+    platformPostUrl: string | null;
+  }
+) {
+  const { state, execution } = verificationReceipt(target.receipt);
+  const saved = confirmedPublication(
+    "BLUESKY",
+    { platform: "BLUESKY", values: entry.content.providerSettings?.settings },
+    state,
+    entry.content.content.length,
+    {
+      postId: target.postId,
+      connectionId: entry.connectionId,
+      profileId: entry.blueskyDid,
+      username: null,
+    },
+    execution?.result
+  );
+  if (
+    !(state.blueskyTarget && saved) ||
+    saved.platformPostId !== target.platformPostId ||
+    saved.platformPostUrl !== target.platformPostUrl ||
+    !z.array(blueskyPostRef).safeParse(state.blueskyReceipts).success
+  ) {
+    throw new Error("Missing or mismatched Bluesky receipt");
+  }
+}
+
 function assertThreadsReceipt(
   entry: LiveCase,
   target: { receipt: unknown; postId: string; platformPostId: string | null }
@@ -466,6 +572,9 @@ function assertThreadsReceipt(
 const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
   const types = mediaTypes(entry);
   const segments = entry.content.content.length;
+  if (entry.platform === "BLUESKY") {
+    assertBlueskyFormat(entry, forPublication);
+  }
   const expectedPlatform = entry.name.split("-")[0]?.toUpperCase();
   if (entry.platform !== expectedPlatform) {
     throw new Error(`${entry.name} must use ${expectedPlatform}`);
@@ -503,12 +612,21 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
 
   const valid = (() => {
     switch (entry.name) {
+      case "bluesky-thread":
+        return segments >= 2 && types.length === 0;
+      case "bluesky-images":
+        return segments === 1 && multiple("IMAGE");
+      case "bluesky-card":
+      case "bluesky-quote":
+      case "bluesky-reply":
+      case "bluesky-text":
       case "threads-text":
         return segments === 1 && types.length === 0;
       case "pinterest-image":
       case "threads-image":
         return segments === 1 && exact("IMAGE", 1);
       case "pinterest-video":
+      case "bluesky-video":
       case "threads-video":
         return segments === 1 && exact("VIDEO", 1);
       case "threads-mixed-carousel":
@@ -849,6 +967,128 @@ describe("live publishing case selection", () => {
     ).toEqual({ sizeBytes: 12_345, mimeType: "image/png" });
     expect(read(206, { "content-length": "1" }).sizeBytes).toBe(0);
     expect(read(206, { "content-range": "bytes 0-0/*" }).sizeBytes).toBe(0);
+  });
+
+  it("requires explicit Bluesky selection, matching DID, connection and format", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
+    const examples = cases.filter((item) => item.platform === "BLUESKY");
+    expect(examples).toHaveLength(7);
+    for (const entry of examples) {
+      expect(selectedCaseNames()).not.toContain(entry.name);
+      expect(() => assertCaseShape(entry, true)).toThrow(
+        "Replace example Bluesky"
+      );
+      expect(() =>
+        assertCaseShape({ ...entry, blueskyDid: undefined })
+      ).toThrow("Bluesky DID");
+      expect(() =>
+        assertCaseShape({ ...entry, connectionId: "another" })
+      ).toThrow("Bluesky DID");
+      expect(() =>
+        LiveCase.parse({ ...entry, blueskyDid: "fake.example.test" })
+      ).toThrow();
+      const ready = structuredClone(entry);
+      ready.blueskyDid = "did:web:studio.invalid";
+      ready.connectionId = "selected";
+      ready.content.socialProviderId = ready.connectionId;
+      const provider = ready.content.providerSettings;
+      if (provider?.type !== "BLUESKY") {
+        throw new Error("Missing Bluesky settings");
+      }
+      provider.socialProviderId = ready.connectionId;
+      const { card, reference } = provider.settings;
+      if (card || reference || ready.content.content[0]?.media.length) {
+        expect(() => assertCaseShape(ready, true)).toThrow(
+          "Replace example Bluesky"
+        );
+      }
+      if (card) {
+        card.uri = "https://studio.invalid/start";
+      }
+      if (reference) {
+        for (const ref of [reference.post, reference.root]) {
+          ref.uri = "at://did:web:studio.invalid/app.bsky.feed.post/source";
+          ref.cid = "bafyreia" + "b".repeat(50) + "a";
+        }
+        expect(() =>
+          assertCaseShape({ ...ready, name: "bluesky-text" }, true)
+        ).toThrow("settings");
+      }
+      for (const item of ready.content.content[0]!.media) {
+        item.url = item.url?.replace("example.test", "studio.invalid");
+      }
+      assertCaseShape(LiveCase.parse(ready), true);
+      expect(verificationProfile(ready)).toBe(ready.blueskyDid);
+      expect(await contentFingerprint(ready)).not.toBe(
+        await contentFingerprint({
+          ...ready,
+          blueskyDid: "did:web:changed.invalid",
+        })
+      );
+    }
+  });
+
+  it("checks every Bluesky URI, CID, root permalink and owner before accepting a thread", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === "bluesky-thread")!;
+    const did = entry.blueskyDid;
+    const owner = {
+      postId: "post",
+      connectionId: entry.connectionId,
+      profileId: did,
+      segmentCount: 3,
+    };
+    const receipts = ["one", "two", "three"].map((key) => ({
+      uri: `at://${did}/app.bsky.feed.post/${key}`,
+      cid: "bafyrei" + "a".repeat(52),
+    }));
+    const receipt = { blueskyTarget: owner, blueskyReceipts: receipts };
+    const target = {
+      receipt,
+      postId: "post",
+      platformPostId: receipts[0]!.uri,
+      platformPostUrl: `https://bsky.app/profile/${did}/post/one`,
+    };
+    assertBlueskyReceipt(entry, target);
+    for (const invalid of [
+      { ...target, postId: "other" },
+      { ...target, platformPostUrl: "https://example.test/wrong" },
+      { ...target, platformPostId: receipts[1]!.uri },
+      { ...target, receipt: { ...receipt, blueskyTarget: undefined } },
+      {
+        ...target,
+        receipt: { ...receipt, blueskyReceipts: receipts.slice(0, 2) },
+      },
+      {
+        ...target,
+        receipt: {
+          ...receipt,
+          blueskyReceipts: [receipts[0], receipts[1], receipts[1]],
+        },
+      },
+      {
+        ...target,
+        receipt: {
+          ...receipt,
+          blueskyReceipts: [
+            receipts[0],
+            receipts[1],
+            { ...receipts[2], cid: "invalid" },
+          ],
+        },
+      },
+    ]) {
+      expect(() => assertBlueskyReceipt(entry, invalid)).toThrow(
+        "Bluesky receipt"
+      );
+    }
+    entry.content.content[1]!.order = 0;
+    expect(() => assertCaseShape(entry)).toThrow("segment order");
   });
 
   it("keeps Pinterest image and video verification opt-in", async () => {
@@ -1690,6 +1930,9 @@ liveDescribe("explicit production-account publishing matrix", () => {
             );
           }
           expect(target.platformPostId, item.name).toBeTruthy();
+          if (entry.platform === "BLUESKY") {
+            assertBlueskyReceipt(entry, target);
+          }
           if (entry.platform === "PINTEREST") {
             assertPinReceipt(entry, target);
           }

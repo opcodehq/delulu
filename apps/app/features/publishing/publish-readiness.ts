@@ -2,6 +2,7 @@ import { threadIssue } from "@delulu/connections/catalog";
 import {
   blueskyCardIssue,
   blueskyLanguageIssue,
+  blueskySequenceIssue,
 } from "@delulu/core/publishing/bluesky";
 import {
   facebookFeedMediaIssue,
@@ -135,6 +136,13 @@ export function getPublishIssues(
       if (issue) {
         push("languages", issue);
       }
+    }
+    if (socialType === "BLUESKY") {
+      const message = blueskySequenceIssue(segments, (item) => item.mediaType);
+      if (message) {
+        push("segment", message);
+      }
+      continue;
     }
     if (socialType === "FACEBOOK" && target?.type === "FACEBOOK") {
       const issue = facebookStoryIssue(target.settings, segments);

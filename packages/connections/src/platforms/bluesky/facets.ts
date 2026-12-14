@@ -1,7 +1,7 @@
+import { graphemeCount } from "@delulu/core/publishing/bluesky";
 import axios from "axios";
 import { Effect } from "effect";
 import { validDid } from "./checkpoint";
-import { graphemeCount } from "./rules";
 
 // Keep links as a single token, even when their path includes a handle.
 const tokens =

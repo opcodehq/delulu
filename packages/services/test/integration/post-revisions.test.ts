@@ -1354,7 +1354,42 @@ it("stores pinned Bluesky references and languages in the selected revision and 
       } as const;
       yield* sql`UPDATE connections SET platform='BLUESKY' WHERE id=${target.connectionId}`;
       const value = { ...setup.value, targets: [{ ...target, settings }] };
-      const selected = yield* posts.create({ ...setup, value });
+      const thread = (text: string) => ({
+        ...value,
+        groups: [
+          {
+            ...value.groups[0]!,
+            segments: [
+              { text: "Root", media: [] },
+              { text, media: [] },
+            ],
+          },
+        ],
+      });
+      const tooLong = thread("🌱".repeat(301));
+      for (const invalid of [
+        tooLong,
+        { ...tooLong, intent: "draft" as const, submitForReview: true },
+        thread("a" + "\u0301".repeat(1500)),
+      ]) {
+        const error = yield* posts
+          .create({ ...setup, value: invalid })
+          .pipe(Effect.flip);
+        expect(error).toMatchObject({
+          _tag: "ValidationError",
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              path: "targets[0].groupId",
+              message: expect.stringContaining("Bluesky"),
+            }),
+          ]),
+        });
+      }
+      yield* posts.create({ ...setup, value: { ...tooLong, intent: "draft" } });
+      const selected = yield* posts.create({
+        ...setup,
+        value: thread("🌱".repeat(300)),
+      });
       const reloaded = yield* posts.get(setup.workspaceId, selected.id);
       expect(reloaded.targets[0]?.settings).toEqual(settings);
       expect(reloaded.draftTargets[0]?.settings).toEqual(settings);

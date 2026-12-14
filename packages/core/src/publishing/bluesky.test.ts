@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { expect, it } from "vitest";
 import { PlatformSettings } from "../domain/post-target";
+import { blueskySequenceIssue } from "./bluesky";
 import { providerSettingSchema } from "./post";
 
 const decode = Schema.decodeUnknownSync(PlatformSettings);
@@ -31,4 +32,25 @@ it.each([
   } else {
     expect(() => decode(settings)).toThrow();
   }
+});
+
+it("checks every Bluesky segment using workspace or editor media types", () => {
+  const check = (...media: (string | undefined)[]) =>
+    blueskySequenceIssue(
+      [
+        { text: "Root", media: [] },
+        { text: "", media },
+      ],
+      (type) => type
+    );
+  expect(check("image", "IMAGE", "image", "image")).toBeUndefined();
+  expect(check("VIDEO")).toBeUndefined();
+  expect(check("image", "video")).toBe(
+    "Post 2: Bluesky cannot mix images and video"
+  );
+  expect(check(...new Array<string>(5).fill("image"))).toContain("at most 4");
+  expect(check("video", "VIDEO")).toContain("only one video");
+  expect(check(undefined)).toContain("valid image or video");
+  expect(check("document")).toContain("valid image or video");
+  expect(check()).toContain("Add text or media");
 });

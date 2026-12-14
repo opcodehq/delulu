@@ -56,6 +56,10 @@ Use the [format and operation matrix](launch-provider-acceptance.md) as requirem
 
 For every row, prove connect, reconnect, select, validate, upload, save, reload, approve, schedule, cancel, execute and reconcile. Test partial success and revoked access. Track remote edit, delete, unpublish and native scheduling separately. Never create a replacement silently. Record an explicit restriction for every unavailable operation.
 
+**Bluesky and account previews · 2026-12-14.** The editor displayed 300 emoji as 600 characters while the service scheduled a 301-character reply. The composer, review submission, scheduling and publisher now share the 300-grapheme and 3000-byte limits and validate media per segment. Incomplete drafts remain editable. The phone preview now follows the selected connection and displays each thread segment. A two-account test checks identity, order, focus, stale content and account request counts.
+
+The [PV09 verification cases](launch-provider-acceptance.md) are opt-in. Offline evidence in `.context/pin-validation-sky-*` includes 25 verification tests, 1,384 unit tests, 281 service and 160 worker integration tests on disposable PostgreSQL, five typechecks, the worker import check and 50 desktop and mobile checks. The earlier account preview run passed 112 cases. No public records were created. Real delivery, permissions and media rendering remain unverified.
+
 **Threads verification · 2026-12-14.** Five optional publishing cases now cover PV07. The default selection remains unchanged. Local checks in `.context/threads-manifest-*` include 19 offline manifest tests and 150 publish-target integration tests on disposable PostgreSQL. The production test stayed disabled. Follow [PV07](launch-provider-acceptance.md) for separately authorized verification.
 
 ## 2. Analytics
