@@ -162,6 +162,10 @@ const LiveCase = z.object({
     .optional(),
   farcasterFid: profileId,
   pageId: profileId,
+  youtubeChannelId: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]+$/)
+    .optional(),
   instagramProfileId: profileId,
   threadsProfileId: profileId,
   twitterProfileId: profileId,
@@ -268,6 +272,9 @@ function verificationProfile(entry: LiveCase) {
   }
   if (entry.platform === "INSTAGRAM") {
     return entry.instagramProfileId;
+  }
+  if (entry.platform === "YOUTUBE") {
+    return entry.youtubeChannelId;
   }
   if (entry.platform === "THREADS") {
     return entry.threadsProfileId;
@@ -655,6 +662,9 @@ function runVerificationSteps(
   step: () => Promise<number | null>
 ) {
   return entry.name === "pinterest-video" ||
+    entry.name === "facebook-video-story" ||
+    entry.name === "facebook-reel" ||
+    entry.platform === "YOUTUBE" ||
     entry.platform === "INSTAGRAM" ||
     entry.platform === "GOOGLE_BUSINESS"
     ? runProcessingSteps(step)
@@ -700,7 +710,7 @@ function verificationReceipt(receipt: unknown) {
     .parse(state.executionOutcome);
   return { state, execution };
 }
-function assertInstagramReceipt(
+function assertMediaReceipt(
   entry: LiveCase,
   target: {
     receipt: unknown;
@@ -711,9 +721,9 @@ function assertInstagramReceipt(
 ) {
   const { state, execution } = verificationReceipt(target.receipt);
   const saved = confirmedPublication(
-    "INSTAGRAM",
+    entry.platform,
     {
-      platform: "INSTAGRAM",
+      platform: entry.platform,
       values: entry.content.providerSettings?.settings ?? {},
     },
     state,
@@ -721,12 +731,28 @@ function assertInstagramReceipt(
     {
       postId: target.postId,
       connectionId: entry.connectionId,
-      profileId: entry.instagramProfileId,
+      profileId: verificationProfile(entry),
       username: null,
       terminal: true,
     },
     execution?.result
   );
+  if (entry.platform === "YOUTUBE") {
+    const thumbnail = entry.content.content[0]?.media[0]?.thumbnailBucketUrl;
+    if (
+      !saved ||
+      saved.platformPostId !== target.platformPostId ||
+      saved.platformPostUrl !== target.platformPostUrl ||
+      (execution &&
+        execution.result.platformPostUrl !== saved.platformPostUrl) ||
+      (thumbnail &&
+        (state.youtubeThumbnailComplete !== true ||
+          state.youtubeThumbnailError !== undefined))
+    ) {
+      throw new Error("Missing or mismatched YouTube receipt");
+    }
+    return;
+  }
   if (
     !(state.profileId && saved) ||
     saved.platformPostId !== target.platformPostId ||
@@ -957,6 +983,21 @@ function assertSequenceReceipt(
   }
 }
 
+function assertPrivateYouTube(
+  entry: LiveCase,
+  provider: SocialPublishInputType["providerSettings"]
+) {
+  if (
+    !entry.youtubeChannelId ||
+    provider?.type !== "YOUTUBE" ||
+    provider.settings.privacy !== "PRIVATE" ||
+    entry.content.socialProviderId !== entry.connectionId ||
+    provider.socialProviderId !== entry.connectionId
+  ) {
+    throw new Error("Select a matching YouTube channel and private video");
+  }
+}
+
 function assertPrivateTikTok(
   entry: LiveCase,
   provider: SocialPublishInputType["providerSettings"]
@@ -1088,16 +1129,13 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
         const provider = entry.content.providerSettings;
         const segment = entry.content.content[0];
         const video = segment?.media[0];
+        assertPrivateYouTube(entry, provider);
         if (
           forPublication &&
-          [video?.url, video?.thumbnailBucketUrl].some(
-            (url) =>
-              url &&
-              URL.canParse(url) &&
-              new URL(url).hostname.endsWith(".example.test")
-          )
+          (entry.youtubeChannelId === "UCexample" ||
+            [video?.url, video?.thumbnailBucketUrl].some(isExampleUrl))
         ) {
-          throw new Error("Replace the example YouTube media");
+          throw new Error("Replace the example YouTube channel and media");
         }
         return (
           provider?.type === "YOUTUBE" &&
@@ -1971,6 +2009,9 @@ describe("live publishing case selection", () => {
   it.each([
     "pinterest-video",
     "instagram-mixed-carousel",
+    "facebook-video-story",
+    "facebook-reel",
+    "youtube-private",
   ])("honors processing times and stops on uncertain delivery for %s", async (name) => {
     const { cases } = await loadManifest(
       new URL("./live-publishing.manifest.example.json", import.meta.url)
@@ -2449,14 +2490,75 @@ describe("live publishing case selection", () => {
       throw new Error("Missing YouTube fixture");
     }
     const check = () => assertCaseShape(entry, true);
+    const exampleChannel = entry.youtubeChannelId;
+    entry.youtubeChannelId = "UCselected";
+    expect(verificationProfile(entry)).toBe("UCselected");
     expect(check).toThrow("Replace");
     media.url = "https://owned.test/movie.mp4";
     expect(check).toThrow("Replace");
     media.thumbnailBucketUrl = "http://owned.test/cover.jpg";
     expect(check).toThrow();
     media.thumbnailBucketUrl = "https://owned.test/cover.jpg";
+    expect(() =>
+      assertCaseShape({ ...entry, youtubeChannelId: exampleChannel }, true)
+    ).toThrow("Replace");
+    expect(() =>
+      assertPrivateYouTube(entry, {
+        ...provider,
+        settings: { ...provider.settings, privacy: "PUBLIC" },
+      })
+    ).toThrow("private");
+    expect(() =>
+      assertPrivateYouTube(entry, { ...provider, socialProviderId: "other" })
+    ).toThrow("matching");
     expect(check).not.toThrow();
+    expect(() =>
+      assertCaseShape({ ...entry, youtubeChannelId: undefined })
+    ).toThrow("YouTube");
+    expect(() => assertCaseShape({ ...entry, connectionId: "other" })).toThrow(
+      "YouTube"
+    );
+    const youtubeBinding = {
+      channelId: "UCselected",
+      connectionId: entry.connectionId,
+      postId: "post",
+    };
+    const target = {
+      postId: "post",
+      platformPostId: "video1",
+      platformPostUrl: "https://www.youtube.com/watch?v=video1",
+      receipt: {
+        youtubeBinding,
+        youtubeVideoId: "video1",
+        youtubeThumbnailComplete: true,
+      },
+    };
+    assertMediaReceipt(entry, target);
+    for (const receipt of [
+      { youtubeVideoId: "video1" },
+      { youtubeVideoId: "video1", youtubeBinding },
+      { ...target.receipt, youtubeThumbnailError: "denied" },
+      { ...target.receipt, youtubeVideoId: "other" },
+      {
+        ...target.receipt,
+        youtubeBinding: { ...youtubeBinding, channelId: "other" },
+      },
+    ]) {
+      expect(() => assertMediaReceipt(entry, { ...target, receipt })).toThrow(
+        "YouTube receipt"
+      );
+    }
+    expect(() =>
+      assertMediaReceipt(entry, {
+        ...target,
+        platformPostUrl: "https://example.test/other",
+      })
+    ).toThrow("YouTube receipt");
     media.thumbnailBucketUrl = undefined;
+    assertMediaReceipt(entry, {
+      ...target,
+      receipt: { youtubeBinding, youtubeVideoId: "video1" },
+    });
     expect(check).not.toThrow();
     provider.settings.privacy = "PUBLIC";
     expect(check).toThrow();
@@ -2499,7 +2601,7 @@ describe("live publishing case selection", () => {
         mediaId: "789",
       };
       const target = { postId: "post", platformPostId: "789", receipt };
-      assertInstagramReceipt(entry, target);
+      assertMediaReceipt(entry, target);
       const executionOutcome = {
         status: "PUBLISHED",
         result: {
@@ -2515,15 +2617,15 @@ describe("live publishing case selection", () => {
         platformPostUrl: executionOutcome.result.platformPostUrl,
         receipt: { ...receipt, executionOutcome },
       };
-      assertInstagramReceipt(entry, completed);
+      assertMediaReceipt(entry, completed);
       expect(() =>
-        assertInstagramReceipt(entry, {
+        assertMediaReceipt(entry, {
           ...completed,
           platformPostUrl: "other",
         })
       ).toThrow("Instagram receipt");
       expect(() =>
-        assertInstagramReceipt(entry, {
+        assertMediaReceipt(entry, {
           ...completed,
           receipt: { executionOutcome },
         })
@@ -2536,7 +2638,7 @@ describe("live publishing case selection", () => {
         { stage: "instagram_processing" },
       ]) {
         expect(() =>
-          assertInstagramReceipt(entry, {
+          assertMediaReceipt(entry, {
             ...target,
             receipt: { ...receipt, ...change },
           })
@@ -2894,10 +2996,7 @@ liveDescribe("explicit production-account publishing matrix", () => {
                       `${entry.name} has an incomplete persisted result in run ${runId}`
                     );
                   }
-                  if (
-                    entry.platform === "YOUTUBE" ||
-                    verificationProfile(entry)
-                  ) {
+                  if (verificationProfile(entry)) {
                     seeded.push({
                       name: entry.name,
                       ...existing[0],
@@ -3010,6 +3109,9 @@ liveDescribe("explicit production-account publishing matrix", () => {
                   ) {
                     throw new Error("Verification target changed");
                   }
+                  if (entry.platform === "YOUTUBE") {
+                    assertPrivateYouTube(entry, ctx.content.providerSettings);
+                  }
                   if (entry.platform === "TIKTOK") {
                     assertPrivateTikTok(entry, ctx.content.providerSettings);
                   }
@@ -3077,7 +3179,7 @@ liveDescribe("explicit production-account publishing matrix", () => {
             assertTikTokReceipt(entry, target);
           }
           if (entry.platform === "INSTAGRAM") {
-            assertInstagramReceipt(entry, target);
+            assertMediaReceipt(entry, target);
           }
           if (entry.platform === "FACEBOOK") {
             expect(target.receipt).toMatchObject({
@@ -3098,6 +3200,7 @@ liveDescribe("explicit production-account publishing matrix", () => {
             }
           }
           if (entry.platform === "YOUTUBE") {
+            assertMediaReceipt(entry, target);
             const profile = yield* makePostgresConnectionStore.pipe(
               Effect.flatMap((store) =>
                 store.getSocialProviderWithDecryptedTokens(entry.connectionId)
@@ -3110,6 +3213,7 @@ liveDescribe("explicit production-account publishing matrix", () => {
             if (
               !(videoId && channelId && refresh && profile?.refreshToken) ||
               profile._id !== entry.connectionId ||
+              channelId !== entry.youtubeChannelId ||
               profile.socialType !== "YOUTUBE"
             ) {
               throw new Error("Missing YouTube channel or receipt");

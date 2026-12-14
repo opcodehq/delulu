@@ -903,9 +903,10 @@
       "name": "youtube-private",
       "platform": "YOUTUBE",
       "connectionId": "connection_youtube",
+      "youtubeChannelId": "UCexample",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_youtube",
         "content": [
           {
             "order": 0,
