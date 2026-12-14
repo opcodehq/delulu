@@ -10,7 +10,9 @@ import {
   AdvertisingCallback,
   AdvertisingProof,
   AdvertisingStart,
+  ConversionEventId,
   common,
+  conversionFields,
   cursor,
 } from "./advertising";
 import { Authentication } from "./middleware";
@@ -215,6 +217,61 @@ const inventoryPage = {
   fetchedAt: Schema.NonEmptyString,
   nextCursor: Schema.NullOr(cursor),
 };
+export const MetaPixelId = Schema.String.check(
+  Schema.isPattern(/^[1-9][0-9]{0,24}$/)
+);
+export const MetaPixelLink = Schema.Struct({
+  ...MetaDisconnect.fields,
+  pixelId: MetaPixelId,
+  pixelRevision: MetaAttemptId,
+});
+export const MetaConversionKey = Schema.Struct({
+  ...MetaPixelLink.fields,
+  eventId: ConversionEventId,
+});
+const webEvent = {
+  ...MetaConversionKey.fields,
+  ...conversionFields,
+  eventName: Schema.Literals(["Purchase", "Lead"]),
+  adPersonalization: Schema.Literal("granted"),
+  email: Schema.String.check(
+    Schema.isMaxLength(320),
+    Schema.isPattern(/^[ ]*[^@\s]+@[^@\s]+\.[^@\s]+[ ]*$/)
+  ),
+  sourceUrl: Schema.NonEmptyString.check(Schema.isMaxLength(2048)),
+  userAgent: Schema.String.check(Schema.isPattern(/^[!-~][ -~]{0,1023}$/)),
+};
+export const MetaConversionEvent = Schema.Union([
+  Schema.Struct({
+    ...webEvent,
+    action: Schema.Literal("SEND_TEST_EVENT"),
+    testEventCode: Schema.String.check(
+      Schema.isPattern(/^[a-zA-Z0-9_-]{1,128}$/)
+    ),
+  }),
+  Schema.Struct({ ...webEvent, action: Schema.Literal("SUBMIT_CONVERSION") }),
+]);
+export const MetaConversionStatus = Schema.Struct({
+  ...MetaConversionKey.fields,
+  eventName: webEvent.eventName,
+  phase: Schema.Literals(["sending", "accepted", "rejected", "uncertain"]),
+  test: Schema.Boolean,
+  attempts: Schema.Int,
+  submittedAt: Schema.NonEmptyString,
+});
+export const MetaConversionHistory = Schema.Struct({
+  ...MetaPixelLink.fields,
+  cursor: Schema.optional(cursor),
+  limit: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 25 }))
+  ),
+});
+export const MetaPixelPage = Schema.Struct({
+  ...inventoryPage,
+  pixels: Schema.Array(
+    Schema.Struct({ id: MetaPixelId, name: Schema.NullOr(Schema.String) })
+  ).check(Schema.isMaxLength(25)),
+});
 const deliverySettings = {
   name: Schema.NullOr(Schema.String),
   status: Schema.NonEmptyString,
@@ -343,6 +400,41 @@ export const MetaCompletion = Schema.Struct({
 // The browser forwards the callback once. Codes and proofs never enter API URLs.
 export const MetaAdsGroup = HttpApiGroup.make("metaAds")
   .add(
+    HttpApiEndpoint.post("metaPixelStatus", "/pixels/status", {
+      ...common,
+      payload: MetaDisconnect,
+      success: Schema.NullOr(MetaPixelLink),
+    }),
+    HttpApiEndpoint.post("revokeMetaPixel", "/pixels/revoke", {
+      ...common,
+      payload: MetaPixelLink,
+      success: Schema.Struct({ revoked: Schema.Boolean }),
+    }),
+    HttpApiEndpoint.post("submitMetaConversion", "/conversions/submit", {
+      ...common,
+      payload: MetaConversionEvent,
+      success: MetaConversionStatus,
+    }),
+    HttpApiEndpoint.post("metaConversionStatus", "/conversions/status", {
+      ...common,
+      payload: MetaConversionKey,
+      success: MetaConversionStatus,
+    }),
+    HttpApiEndpoint.post("metaConversionHistory", "/conversions/history", {
+      ...common,
+      payload: MetaConversionHistory,
+      success: Schema.Struct({
+        events: Schema.Array(MetaConversionStatus).check(
+          Schema.isMaxLength(25)
+        ),
+        nextCursor: Schema.NullOr(cursor),
+      }),
+    }),
+    HttpApiEndpoint.post("pixels", "/pixels", {
+      ...common,
+      payload: MetaInventoryRequest,
+      success: MetaPixelPage,
+    }),
     HttpApiEndpoint.post("auditMetaBudget", "/campaigns/budget/audit", {
       ...common,
       payload: MetaBudgetAuditRequest,

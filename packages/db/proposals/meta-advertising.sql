@@ -59,6 +59,10 @@ CREATE TABLE meta_ad_accounts (
   currency text NOT NULL,
   time_zone text NOT NULL,
   account_status integer NOT NULL,
+  pixel_id text,
+  pixel_revision uuid,
+  encrypted_pixel text,
+  CHECK ((pixel_id IS NULL)=(pixel_revision IS NULL) AND (pixel_id IS NULL)=(encrypted_pixel IS NULL)),
   PRIMARY KEY(workspace_id,account_id),
   FOREIGN KEY (workspace_id,grant_id) REFERENCES meta_ad_grants(workspace_id,id) ON DELETE CASCADE
 );
@@ -126,3 +130,34 @@ CREATE TABLE meta_ad_budget_approvals (
   CHECK ((revoked_at IS NULL) = (revoked_by IS NULL))
 );
 CREATE INDEX meta_budget_latest ON meta_ad_budget_approvals(workspace_id,revision,sequence_id DESC);
+
+-- Removing or replacing the selected account clears its pixel. Retirement
+-- of an expired grant or app must also erase the independent credential.
+CREATE FUNCTION clear_retired_meta_pixels() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE meta_ad_accounts SET pixel_id=NULL,pixel_revision=NULL,encrypted_pixel=NULL
+    WHERE workspace_id=NEW.workspace_id AND grant_id=NEW.id AND encrypted_pixel IS NOT NULL;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER meta_pixel_retirement AFTER UPDATE OF encrypted_token ON meta_ad_grants
+  FOR EACH ROW WHEN (NEW.encrypted_token IS NULL) EXECUTE FUNCTION clear_retired_meta_pixels();
+
+CREATE TABLE meta_ad_conversions (
+  workspace_id text NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  sequence_id bigint GENERATED ALWAYS AS IDENTITY,
+  account_id text NOT NULL,
+  grant_id uuid NOT NULL,
+  pixel_id text NOT NULL,
+  pixel_revision uuid NOT NULL,
+  event_id uuid NOT NULL,
+  event_name text NOT NULL CHECK(event_name IN ('Purchase','Lead')),
+  test boolean NOT NULL,
+  operator_id text NOT NULL,
+  fingerprint text NOT NULL CHECK(fingerprint ~ '^[a-f0-9]{64}$'),
+  phase text NOT NULL CHECK(phase IN ('sending','accepted','rejected','uncertain')),
+  attempts integer NOT NULL DEFAULT 1 CHECK(attempts>0),
+  submitted_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY(workspace_id,pixel_id,event_id)
+);
+CREATE INDEX meta_ad_conversion_history ON meta_ad_conversions
+  (workspace_id,account_id,grant_id,pixel_revision,sequence_id DESC);

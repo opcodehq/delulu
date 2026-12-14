@@ -1,58 +1,12 @@
-import { MetaConsentApi } from "@delulu/contracts/meta-advertising";
-import { metaTestDatabase } from "@delulu/db/testing/meta-advertising";
-import { IdentityService } from "@delulu/services";
-import {
-  installMetaRevision,
-  retireMetaCredentials,
-} from "@delulu/services/private-meta-advertising";
-import { Effect, Layer, Redacted } from "effect";
-import { HttpRouter, HttpServer } from "effect/http";
-import { HttpApiBuilder } from "effect/http-api";
+import { retireMetaCredentials } from "@delulu/services/private-meta-advertising";
+import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
-import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
+import { cleanupEvidence, signal } from "./advertising-fixture";
+import { account, metaFixture } from "./meta-advertising-fixture";
 
-import { MetaConsentHandlers } from "../src/meta-advertising-handlers";
-import {
-  advertisingBase,
-  advertisingCalls,
-  cleanupEvidence,
-  signal,
-  subjects,
-} from "./advertising-fixture";
-
-const { pg, create, drop } = metaTestDatabase();
-const base = advertisingBase(pg);
-const { handler, dispose } = HttpRouter.toWebHandler(
-  HttpApiBuilder.layer(MetaConsentApi).pipe(
-    Layer.provide(MetaConsentHandlers),
-    Layer.provideMerge(base),
-    Layer.provide(HttpServer.layerServices)
-  )
-);
-let workspaceId: string;
-beforeAll(async () => {
-  workspaceId = await Effect.runPromise(
-    Effect.gen(function* () {
-      yield* create;
-      const user = yield* (yield* IdentityService).resolve({
-        sub: subjects.owner,
-      });
-      const id = user.personalWorkspace!.id;
-      yield* installMetaRevision(id, {
-        appId: "123",
-        secret: Redacted.make("test-private-secret"),
-        redirectUri: "https://app.example.com/ads/meta",
-      });
-      return id;
-    }).pipe(Effect.provide(base))
-  );
-});
-afterAll(async () => {
-  await dispose();
-  await Effect.runPromise(drop.pipe(Effect.provide(pg)));
-});
-afterEach(() => vi.restoreAllMocks());
-const { call, start } = advertisingCalls(handler, "meta", () => workspaceId);
+const fixture = metaFixture();
+const { base, pg, call, start, managedAccount, managementAttempt } = fixture;
 it("requires an authenticated workspace session and rejects foreign and lost proofs before exchange", async () => {
   const send = vi
     .spyOn(globalThis, "fetch")
@@ -97,14 +51,6 @@ it("requires an authenticated workspace session and rejects foreign and lost pro
   ).toBe(409);
   expect(send).not.toHaveBeenCalled();
 });
-const account = {
-  id: "act_42",
-  account_id: "42",
-  account_status: 1,
-  name: "Test account",
-  currency: "USD",
-  timezone_name: "UTC",
-};
 it("resumes interrupted inspection and recovers an exact completed receipt without another exchange", async () => {
   const { attempt, state } = await start();
   const deadline = Math.floor(Date.now() / 1000) + 600;
@@ -481,95 +427,6 @@ it("retires abandoned Meta credentials only on enabled and due maintenance runs"
   expect(check.again).toEqual(check.lease);
 });
 
-async function managementAttempt() {
-  const send = vi
-    .spyOn(globalThis, "fetch")
-    .mockRejectedValue(new Error("Unexpected Meta call"));
-  const queue = (...items: unknown[]) => {
-    for (const item of items) {
-      send.mockResolvedValueOnce(Response.json(item));
-    }
-  };
-  const deadline = Math.floor(Date.now() / 1000) + 600;
-  const inspect = (scopes: string[]) => ({
-    data: {
-      app_id: "123",
-      user_id: "7",
-      is_valid: true,
-      type: "USER",
-      scopes,
-      expires_at: deadline,
-      data_access_expires_at: deadline,
-    },
-  });
-  const report = inspect(["ads_read"]);
-  const both = inspect(["ads_read", "ads_management"]);
-  const writable = { ...account, user_tasks: ["ADVERTISE", "ANALYZE"] };
-  const viewer = { ...account, user_tasks: ["ANALYZE"] };
-  const issued = { access_token: "private-token" };
-  const response = await call("start", { mode: "manage" });
-
-  const { url, attemptId, proof } = (await response.json()) as {
-    url: string;
-    attemptId: string;
-    proof: string;
-  };
-  const target = new URL(url);
-
-  const attempt = { attemptId, proof };
-  return {
-    response,
-    send,
-    queue,
-    report,
-    both,
-    writable,
-    viewer,
-    issued,
-    target,
-    attempt,
-  };
-}
-async function managedAccount(ids = [account.account_id]) {
-  const fixture = await managementAttempt();
-  const { queue, issued, both, writable, attempt, target } = fixture;
-  const managed = ids.map((id) => ({
-    ...writable,
-    id: "act_" + id,
-    account_id: id,
-  }));
-  queue(issued, both, ...managed, both);
-  const callback = await call("callback", {
-    ...attempt,
-    state: target.searchParams.get("state"),
-    code: "private",
-  });
-  const complete = await call("complete", {
-    ...attempt,
-    accountIds: managed.map((item) => item.id),
-    completionId: crypto.randomUUID(),
-  });
-  if (callback.status !== 200 || complete.status !== 200) {
-    throw new Error("Failed to prepare the management grant");
-  }
-  const linked = (await (await call("linked", {})).json()) as {
-    accounts: { grantId: string }[];
-  };
-  const previous = linked.accounts[0]!.grantId;
-  const preview = "campaigns/preview";
-  const draft = {
-    accountId: account.id,
-    grantId: previous,
-    name: "Summer hiring",
-    currency: "USD",
-    lifetimeBudgetMinor: "9007199254740993",
-    objective: "OUTCOME_TRAFFIC",
-    categories: ["EMPLOYMENT"],
-    categoryCountries: ["US", "CA"],
-  };
-  return { ...fixture, draft, previous, preview, managed };
-}
-
 it("requires explicit management consent and rechecks account tasks and scope at completion", async () => {
   const {
     response,
@@ -768,7 +625,7 @@ it("validates canonical Meta campaign drafts and rejects stale and tampered gran
   await Effect.runPromise(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* sql`UPDATE meta_ad_grants SET mode='manage' WHERE workspace_id=${workspaceId} AND id=${fresh.accounts[0]!.grantId}`;
+      yield* sql`UPDATE meta_ad_grants SET mode='manage' WHERE workspace_id=${fixture.workspaceId} AND id=${fresh.accounts[0]!.grantId}`;
     }).pipe(Effect.provide(pg))
   );
   const selection = {
@@ -930,7 +787,7 @@ it("claims a paused revision once, verifies readback and recovers after a lost a
   await Effect.runPromise(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* sql`UPDATE meta_ad_campaigns SET validated_at=clock_timestamp()-interval '16 minutes' WHERE workspace_id=${workspaceId}`;
+      yield* sql`UPDATE meta_ad_campaigns SET validated_at=clock_timestamp()-interval '16 minutes' WHERE workspace_id=${fixture.workspaceId}`;
     }).pipe(Effect.provide(pg))
   );
   expect(
@@ -1099,7 +956,7 @@ it("binds temporary budget decisions to a freshly checked paused campaign withou
   await Effect.runPromise(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* sql`UPDATE meta_ad_budget_approvals SET approved_at=approved_at-interval '16 minutes',expires_at=expires_at-interval '16 minutes' WHERE workspace_id=${workspaceId} AND approval_id=${next.approvalId}`;
+      yield* sql`UPDATE meta_ad_budget_approvals SET approved_at=approved_at-interval '16 minutes',expires_at=expires_at-interval '16 minutes' WHERE workspace_id=${fixture.workspaceId} AND approval_id=${next.approvalId}`;
     }).pipe(Effect.provide(pg))
   );
   expect(await (await call(approve, next)).json()).toMatchObject({
@@ -1179,7 +1036,7 @@ it("binds temporary budget decisions to a freshly checked paused campaign withou
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql`SELECT approval_id,revoked_by,revoked_at FROM meta_ad_budget_approvals
-      WHERE workspace_id=${workspaceId} AND revision=${revision} ORDER BY sequence_id DESC`;
+      WHERE workspace_id=${fixture.workspaceId} AND revision=${revision} ORDER BY sequence_id DESC`;
     }).pipe(Effect.provide(pg))
   );
   expect(history).toEqual([
@@ -1256,7 +1113,7 @@ it("withdraws only budgets for the Meta accounts replaced in a shared grant", as
       Effect.runPromise(
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
-          return (yield* sql`SELECT revoked_by,revoked_at FROM meta_ad_budget_approvals WHERE workspace_id=${workspaceId} AND approval_id=${approvalId}`)[0];
+          return (yield* sql`SELECT revoked_by,revoked_at FROM meta_ad_budget_approvals WHERE workspace_id=${fixture.workspaceId} AND approval_id=${approvalId}`)[0];
         }).pipe(Effect.provide(pg))
       );
     expect(

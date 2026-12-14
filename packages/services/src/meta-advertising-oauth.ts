@@ -344,7 +344,7 @@ export const completeMetaAds = Effect.fnUntraced(function* (
       for (const item of accounts) {
         yield* sql`INSERT INTO meta_ad_accounts(workspace_id,account_id,grant_id,name,currency,time_zone,account_status)
         VALUES(${row.workspaceId},${item.id},${grantId},${item.name},${item.currency},${item.timeZone},${item.status})
-        ON CONFLICT(workspace_id,account_id) DO UPDATE SET grant_id=excluded.grant_id,name=excluded.name,
+        ON CONFLICT(workspace_id,account_id) DO UPDATE SET pixel_id=NULL,pixel_revision=NULL,encrypted_pixel=NULL,grant_id=excluded.grant_id,name=excluded.name,
           currency=excluded.currency,time_zone=excluded.time_zone,account_status=excluded.account_status`;
       }
       yield* removeUnusedMetaGrants(row.workspaceId);
@@ -380,12 +380,21 @@ export {
   reconcileMetaCampaign,
 } from "./meta-advertising-campaign";
 export {
+  installMetaPixel,
+  metaConversionHistory,
+  metaConversionStatus,
+  metaPixelStatus,
+  revokeMetaPixel,
+  submitMetaConversion,
+} from "./meta-advertising-conversions";
+export {
   disconnectMetaAccount,
   listLinkedMetaAccounts,
 } from "./meta-advertising-grants";
 export {
   metaAdCreatives,
   metaAdInventory,
+  metaAdPixels,
   metaAdSets,
   metaAdsReport,
   metaCampaignInventory,

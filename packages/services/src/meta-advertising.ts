@@ -4,6 +4,7 @@ import {
   type MetaCampaignDraft,
   MetaDecimal,
   type MetaMode,
+  MetaPixelId,
   type MetaReportRequest,
   MetaSpend,
   metaAdsScope,
@@ -42,6 +43,15 @@ const paging = Schema.optional(
     cursors: Schema.optional(Schema.Struct({ after: Schema.optional(opaque) })),
   })
 );
+const pixel = Schema.Struct({
+  id: MetaPixelId,
+  name: Schema.optional(Schema.String),
+  is_unavailable: Schema.Boolean,
+});
+const pixelPage = Schema.Struct({
+  data: Schema.Array(pixel).check(Schema.isMaxLength(25)),
+  paging,
+});
 const page = Schema.Struct({
   data: Schema.Array(account).check(Schema.isMaxLength(25)),
   paging,
@@ -268,22 +278,29 @@ export const exchangeCode = (app: MetaApp, code: string) =>
     issued
   ).pipe(Effect.map((value) => Redacted.make(value.access_token)));
 
-export const inspectUserToken = Effect.fnUntraced(function* (
+function debugToken<S extends Schema.Decoder<unknown, never>>(
   app: MetaApp,
   token: Redacted.Redacted<string>,
-  mode: MetaMode = "report"
+  schema: S
 ) {
   const url = new URL(graph + "/debug_token");
   url.searchParams.set("input_token", Redacted.value(token));
-  const { data } = yield* request(
+  return request(
     url,
     {
       headers: {
         authorization: "Bearer " + app.appId + "|" + Redacted.value(app.secret),
       },
     },
-    tokenInfo
+    schema
   );
+}
+export const inspectUserToken = Effect.fnUntraced(function* (
+  app: MetaApp,
+  token: Redacted.Redacted<string>,
+  mode: MetaMode = "report"
+) {
+  const { data } = yield* debugToken(app, token, tokenInfo);
   if (
     data.app_id !== app.appId ||
     !metaAdsScope(mode)
@@ -333,6 +350,74 @@ export const nextMetaPage = Effect.fnUntraced(function* (
   return cursor;
 });
 
+function appProof(app: MetaApp, token: Redacted.Redacted<string>) {
+  return Effect.promise(async () =>
+    bytesToHex(
+      await hmacSha256(Redacted.value(app.secret), Redacted.value(token))
+    )
+  );
+}
+const systemToken = Schema.Struct({
+  data: Schema.Struct({
+    ...tokenInfo.fields.data.fields,
+    type: Schema.Literals(["SYSTEM USER", "SYSTEM_USER"]),
+    data_access_expires_at: Schema.optional(Schema.Int),
+  }),
+});
+
+export const metaPixelSender = Effect.fnUntraced(function* (
+  app: MetaApp,
+  token: Redacted.Redacted<string>,
+  pixelId: string
+) {
+  if (
+    !(
+      Schema.is(MetaPixelId)(pixelId) &&
+      Schema.is(opaque)(Redacted.value(token))
+    )
+  ) {
+    return yield* metaError("invalid");
+  }
+  const { data } = yield* debugToken(app, token, systemToken);
+  if (
+    data.app_id !== app.appId ||
+    !data.scopes.includes("ads_management") ||
+    [data.expires_at, data.data_access_expires_at ?? 0].some(
+      (value) => value !== 0 && value * 1000 <= Date.now()
+    )
+  ) {
+    return yield* metaError("denied");
+  }
+  const proof = yield* appProof(app, token);
+  const headers = { authorization: "Bearer " + Redacted.value(token) };
+  const target = new URL(graph + "/" + pixelId);
+  target.search = new URLSearchParams({
+    fields: "id,name,is_unavailable",
+    appsecret_proof: proof,
+  }).toString();
+  const current = yield* request(target, { headers }, pixel);
+  if (current.id !== pixelId || current.is_unavailable) {
+    return yield* metaError("denied");
+  }
+  return {
+    subject: data.user_id,
+    send: (fields: Record<string, string>) =>
+      advertisingJson(
+        new URL(graph + "/" + pixelId + "/events"),
+        {
+          method: "POST",
+          headers,
+          body: new URLSearchParams({ ...fields, appsecret_proof: proof }),
+        },
+        Schema.Struct({
+          events_received: Schema.Literal(1),
+          error: Schema.optional(Schema.Never),
+        }),
+        65_536,
+        "denied"
+      ),
+  };
+});
 // Graph pagination URLs may contain credentials. Only the cursor can be
 // carried into the next request, always against the original fixed endpoint.
 export const metaAccounts = Effect.fnUntraced(function* (
@@ -340,11 +425,7 @@ export const metaAccounts = Effect.fnUntraced(function* (
   token: Redacted.Redacted<string>,
   mode: MetaMode = "report"
 ) {
-  const proof = bytesToHex(
-    yield* Effect.promise(() =>
-      hmacSha256(Redacted.value(app.secret), Redacted.value(token))
-    )
-  );
+  const proof = yield* appProof(app, token);
   const read = <S extends Schema.Decoder<unknown, never>>(
     path: string,
     params: Record<string, string>,
@@ -363,7 +444,7 @@ export const metaAccounts = Effect.fnUntraced(function* (
     );
   };
   const inventory = <S extends Schema.Decoder<unknown, never>>(
-    edge: "campaigns" | "ads" | "adsets" | "adcreatives",
+    edge: "campaigns" | "ads" | "adsets" | "adcreatives" | "adspixels",
     fields: string,
     schema: S
   ) =>
@@ -403,6 +484,7 @@ export const metaAccounts = Effect.fnUntraced(function* (
     ).pipe(Effect.mapError(metaError));
   });
   return {
+    pixels: inventory("adspixels", "id,name,is_unavailable", pixelPage),
     createPausedCampaign: Effect.fnUntraced(function* (
       draft: typeof MetaCampaignDraft.Type
     ) {

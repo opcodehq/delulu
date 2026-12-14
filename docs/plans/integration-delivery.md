@@ -375,6 +375,17 @@ All four operations use POST under `/v1/workspaces/:workspaceId/advertising/goog
 
 Local tests use simulated Google responses and disposable PostgreSQL. See [HTTP coverage](../../apps/api/test/google-advertising.test.ts), [client consent](../../packages/client/src/google-ads.test.ts) and [scope rotation](../../packages/services/src/google-ads-oauth.test.ts). Before release, reconcile the migration journals, approve the retention period, verify the project and consent screen, then compare an authorized test event with the destination and diagnostics in Google. Cross-account action ownership, customer identity matching beyond GCLID and adjustments remain open.
 
+### Meta conversion events · private verification
+
+The isolated API test harness exercises these POST operations under `/v1/workspaces/:workspaceId/advertising/meta/`. They are absent from the deployed router and public SDK. The SQL remains an unnumbered proposal. No live delivery or customer provisioning has been verified.
+
+- Use `pixels` to page through available pixels on a management account. The private installation service binds one pixel, HTTPS origin, partner identifier and encrypted system user credential to the account grant. The operator must independently verify domain ownership and partner registration. Replacing an installation requires the previous revision. Check `pixels/status` and remove the exact revision with `pixels/revoke`. Replacing or retiring the grant clears the separate credential.
+- Use `conversions/submit` only after collecting explicit consent for both data use and personalization. Supply a fresh Purchase or Lead, the account currency, a canonical page URL without query or fragment, a browser user agent and the same event UUID used for browser deduplication. Keep identifiers out of the URL path. The adapter normalizes and hashes the email and rechecks both credentials, account access and pixel membership before claiming delivery.
+- `SEND_TEST_EVENT` requires a test code. `SUBMIT_CONVERSION` excludes it. Both send data to Meta when connected. Each requires separate live authorization. An accepted receipt means Meta acknowledged one event. Check attribution separately.
+- Recover with `conversions/status` or page through `conversions/history` for the current pixel revision. An event ID is reserved per workspace and pixel across grant changes. Only a definitive rejection permits another identical attempt by the same operator. Ambiguous results stay unresolved. The delivery table stores a keyed fingerprint and receipt metadata without the original event payload.
+
+Before release, complete [platform review](provider-access.md#meta-conversions-api-platform-review), verify access with two separate customer accounts, and compare a permitted test receipt with Events Manager. Review [server event fields](https://developers.facebook.com/documentation/ads-commerce/conversions-api/parameters/server-event) and [customer information](https://developers.facebook.com/documentation/ads-commerce/conversions-api/parameters/customer-information-parameters) before increasing coverage.
+
 ### Advertising conversion reporting · 2026-12-14
 
 In a saved advertising account, choose **View report**, select a level and dates, then **Run report**. Continue using the same customer, grant and date range for subsequent pages. Start a new report if an older cursor is rejected after rollout.
@@ -384,7 +395,7 @@ In a saved advertising account, choose **View report**, select a level and dates
 
 At `95014f54` the new tests exposed missing Google metrics and unchecked Meta action records. After the change, local verification passed 1,319 backend unit tests with one skip, 570 disposable database tests, 51 client tests, 258 app tests and 38 desktop and mobile advertising cases. Fixtures cover reordered action types, missing and empty lists, duplicate rejection, fractional credit, exact decimal values, zero, invalid data and account boundaries.
 
-The private reports read provider metrics. Google event submission requires the separate consent flow above. Meta event delivery remains open. For live acceptance, compare the same dates, time zone, currency and attribution settings in each provider console. Recheck the period after late conversions arrive. Record the comparison privately before claiming accuracy.
+The private reports read provider metrics. Google event submission requires the separate consent flow above. Meta submissions require the separately authorized pixel described above. For live acceptance, compare the same dates, time zone, currency and attribution settings in each provider console. Recheck the period after late conversions arrive. Record the comparison privately before claiming accuracy.
 
 ### Private advertising CSV exports
 

@@ -11,18 +11,24 @@ import {
   listMetaAccounts,
   metaAdCreatives,
   metaAdInventory,
+  metaAdPixels,
   metaAdSets,
   metaAdsReport,
   metaAdsStatus,
   metaCampaignHistory,
   metaCampaignInventory,
   metaCampaignStatus,
+  metaConversionHistory,
+  metaConversionStatus,
+  metaPixelStatus,
   previewMetaCampaign,
   reconcileMetaCampaign,
   resumeMetaAds,
   reviewMetaBudget,
   revokeMetaBudget,
+  revokeMetaPixel,
   startMetaAds,
+  submitMetaConversion,
 } from "@delulu/services/private-meta-advertising";
 import { Effect, Layer } from "effect";
 import { HttpApiBuilder } from "effect/http-api";
@@ -35,6 +41,57 @@ export const MetaConsentHandlers = HttpApiBuilder.group(
   "metaAds",
   (handlers) =>
     handlers
+      .handle(
+        "metaConversionHistory",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* metaConversionHistory(
+            yield* session(params),
+            payload
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "metaConversionStatus",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* metaConversionStatus(
+            yield* session(params),
+            payload
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "submitMetaConversion",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* submitMetaConversion(
+            yield* session(params),
+            payload
+          ).pipe(Effect.mapError(failure));
+        })
+      )
+      .handle(
+        "revokeMetaPixel",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* revokeMetaPixel(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
+      .handle(
+        "metaPixelStatus",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* metaPixelStatus(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
+      .handle(
+        "pixels",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          return yield* metaAdPixels(yield* session(params), payload).pipe(
+            Effect.mapError(failure)
+          );
+        })
+      )
       .handle(
         "auditMetaBudget",
         Effect.fnUntraced(function* ({ params, payload }) {

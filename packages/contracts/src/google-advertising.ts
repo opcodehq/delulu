@@ -9,7 +9,9 @@ import { HttpApi, HttpApiEndpoint, HttpApiGroup } from "effect/http-api";
 import {
   AdvertisingCallback,
   AdvertisingStart,
+  ConversionEventId,
   common,
+  conversionFields,
   cursor,
   AdvertisingProof as proof,
   AdvertisingAttemptId as uuid,
@@ -31,17 +33,12 @@ const selection = { customerId: id, grantId: uuid };
 export const GoogleConversionKey = Schema.Struct({
   ...selection,
   actionId: id,
-  eventId: uuid.check(
-    Schema.makeFilter((value) => value === value.toLowerCase())
-  ),
+  eventId: ConversionEventId,
 });
 export const GoogleConversionEvent = Schema.Struct({
   ...GoogleConversionKey.fields,
-  occurredAt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  ...conversionFields,
   gclid: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,512}$/)),
-  currency: Schema.String.check(Schema.isPattern(/^[A-Z]{3}$/)),
-  value: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
-  adUserData: Schema.Literal("granted"),
   adPersonalization: Schema.Literals(["granted", "denied"]),
 });
 export const SubmitGoogleConversion = Schema.Struct({

@@ -107,6 +107,19 @@ export const disconnectMetaAccount = Effect.fn("MetaAds.disconnect")(function* (
   );
 });
 
+export function activeMetaGrant(
+  sql: SqlClient.SqlClient,
+  workspaceId: string,
+  query: typeof MetaDisconnect.Type
+) {
+  return sql` FROM meta_ad_accounts a
+ JOIN meta_ad_grants g ON g.workspace_id=a.workspace_id AND g.id=a.grant_id
+ JOIN meta_ad_app_revisions r ON r.workspace_id=g.workspace_id AND r.id=g.revision_id
+ WHERE a.workspace_id=${workspaceId} AND a.account_id=${query.accountId} AND g.id=${query.grantId}
+ AND r.revoked_at IS NULL AND g.encrypted_token IS NOT NULL AND g.expires_at>clock_timestamp()
+`;
+}
+
 const loadGrant = Effect.fnUntraced(function* (
   input: MetaSession,
   query: typeof MetaDisconnect.Type
@@ -129,11 +142,7 @@ const loadGrant = Effect.fnUntraced(function* (
         timeZone: string;
       }>`SELECT g.revision_id,g.mode,r.app_id,r.redirect_uri,r.encrypted_secret,
  g.encrypted_token,g.subject,g.expires_at,a.currency,a.time_zone
- FROM meta_ad_accounts a
- JOIN meta_ad_grants g ON g.workspace_id=a.workspace_id AND g.id=a.grant_id
- JOIN meta_ad_app_revisions r ON r.workspace_id=g.workspace_id AND r.id=g.revision_id
- WHERE a.workspace_id=${workspaceId} AND a.account_id=${query.accountId} AND g.id=${query.grantId}
- AND r.revoked_at IS NULL AND g.encrypted_token IS NOT NULL AND g.expires_at>clock_timestamp()
+ ${activeMetaGrant(sql, workspaceId, query)}
  FOR SHARE OF a,g,r`;
       if (!row) {
         return yield* metaError("denied");

@@ -20,13 +20,13 @@ type Row = (typeof MetaReportPage.Type)["rows"][number];
 const openReport = Effect.fnUntraced(function* (
   input: MetaSession,
   query: Query,
-  inventory?: InventoryKind
+  inventory?: InventoryKind | "pixels"
 ) {
   const { accountId, grantId } = query;
   const { grant, reader, verify, recheck } = yield* openMetaGrant(
     input,
     query,
-    "report"
+    inventory === "pixels" ? "manage" : "report"
   );
   const key = yield* digest(
     JSON.stringify([
@@ -49,6 +49,41 @@ const openReport = Effect.fnUntraced(function* (
   const after = yield* readMetaCursor(key, query.cursor);
   const account = yield* verify();
   return { reader, account, after, key, recheck };
+});
+
+export const metaAdPixels = Effect.fnUntraced(function* (
+  input: MetaSession,
+  query: typeof MetaInventoryRequest.Type
+) {
+  if ("level" in query || !Schema.is(MetaInventoryRequest)(query)) {
+    return yield* metaError("invalid");
+  }
+  const { reader, after, key, recheck } = yield* openReport(
+    input,
+    query,
+    "pixels"
+  );
+  const result = yield* reader.pixels(query.accountId, after);
+  const next = yield* nextMetaPage(result.paging, after);
+  const seen = new Set<string>();
+  const pixels = [];
+  for (const item of result.data) {
+    if (seen.has(item.id)) {
+      return yield* metaError("invalid");
+    }
+    seen.add(item.id);
+    if (!item.is_unavailable) {
+      pixels.push({ id: item.id, name: item.name ?? null });
+    }
+  }
+  const nextCursor = next ? yield* seal({ key, after: next }) : null;
+  yield* recheck();
+  return {
+    accountId: query.accountId,
+    pixels,
+    nextCursor,
+    fetchedAt: new Date().toISOString(),
+  };
 });
 
 const inventory = Effect.fnUntraced(function* (
