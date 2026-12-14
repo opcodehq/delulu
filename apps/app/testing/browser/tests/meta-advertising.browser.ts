@@ -472,7 +472,7 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
                 ],
               },
             ],
-        nextCursor: payload.cursor ? null : "opaque",
+        nextCursor: requests.length === 3 || !payload.cursor ? "opaque" : null,
       },
     });
   });
@@ -523,11 +523,24 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
     report.getByText("Value unavailable", { exact: true })
   ).toBeVisible();
   await report.getByRole("button", { name: "Next results" }).click();
+  await expect(report.getByRole("alert")).toContainText("repeated");
+  await expect(report.getByRole("button", { name: "Export " })).toHaveCount(0);
+  const retry = report.getByRole("button", { name: "Retry next results" });
+  await expect(retry).toBeVisible();
+  expect((await retry.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  await retry.focus();
+  await expect(retry).toBeFocused();
+  await retry.press("Enter");
   await expect(
     report.getByText("Meta returned no rows for these dates.")
   ).toBeVisible();
   await expect(report.getByRole("button", { name: "Export " })).toHaveCount(0);
-  expect(requests).toEqual([query, query, { ...query, cursor: "opaque" }]);
+  expect(requests).toEqual([
+    query,
+    query,
+    { ...query, cursor: "opaque" },
+    { ...query, cursor: "opaque" },
+  ]);
   await report.getByRole("combobox", { name: "Report level" }).click();
   await page.getByRole("option", { name: "Creative library" }).click();
   await expect(report.getByLabel("Start date")).toHaveCount(0);

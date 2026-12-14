@@ -197,7 +197,7 @@ async function setup(
             since: body.since,
             until: body.until,
             fetchedAt: Date.now(),
-            nextCursor: null,
+            nextCursor: body.cursor ? "fresh-token" : "batch-two",
             rows: [
               {
                 campaignId: "1",
@@ -368,6 +368,12 @@ test("recovers lost callback and completion responses, verifies the manager rout
   ).toBeVisible();
   await expect(panel.getByText("USD 0", { exact: true })).toBeVisible();
   await expect(page.getByText("Unavailable", { exact: true })).toBeVisible();
+  await button("Next results").click();
+  await expect(panel.getByRole("alert")).toContainText("repeated");
+  await expect(panel.getByRole("button", { name: "Export " })).toHaveCount(0);
+  await expect(panel.getByText("Autumn · 2")).toHaveCount(0);
+  await button("Run report").click();
+  await expect(panel.getByText("Autumn · 2")).toBeVisible();
   await page.getByRole("combobox", { name: "Report level" }).click();
   await page.getByRole("option", { name: "Creative library" }).click();
   await button("Load creatives").click();
