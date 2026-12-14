@@ -140,8 +140,11 @@ delulu post --file article.md --to x:connection_456 --article "Title" --media co
 ## Operate the lifecycle
 
 - List and inspect: use `delulu posts [--status ...]`, `delulu show <post-id>`,
-  `list_posts`, or `get_post`. Paginate rather than assuming the first page is
-  complete.
+  `list_posts`, or `get_post`. Pass `nextCursor` to `list_posts` as `cursor`
+  until null. Keep the workspace and status filter unchanged.
+- For a pending review, use `preview_post_review` with the saved
+  `expectedRevisionId` and both `posts:read` and `reviews:read`. If the
+  revision changed, inspect the new selection before any decision.
 - Edit: use `delulu edit <post-id>` for drafts or scheduled posts, or
   `update_post` with only intended changes. Supplied CLI targets or media
   replace existing values, so inspect the post first.

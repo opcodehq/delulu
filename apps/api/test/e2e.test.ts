@@ -1608,6 +1608,20 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
       selectedRevisionId: string;
       targets: { id: string }[];
     };
+    const filteredPosts = async (status: string) => {
+      const response = await get(
+        root + "/posts?limit=1&offset=0&status=" + status,
+        session
+      );
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    expect(await filteredPosts("pending_review")).toMatchObject({
+      data: [{ id, workspaceId, status: "pending_review" }],
+      total: 1,
+      limit: 1,
+      offset: 0,
+    });
     const deliveries = () =>
       preparedJobs.filter(
         ({ key }) => key === "publish-target:" + targets[0]!.id
@@ -1683,6 +1697,14 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
         revisionId: selectedRevisionId,
       });
       expect(JSON.parse(await approve()).summary.replayed).toBe(true);
+      expect(await filteredPosts("pending_review")).toMatchObject({
+        data: [],
+        total: 0,
+      });
+      expect(await filteredPosts("scheduled")).toMatchObject({
+        data: [{ id, workspaceId, status: "scheduled" }],
+        total: 1,
+      });
       expect(deliveries()).toHaveLength(1);
       expect(deliveries()[0]?.job).toMatchObject({
         runAt: Date.parse(scheduledAt),

@@ -16,6 +16,7 @@ import {
   type PinterestPostOptions,
   type PostSegmentEdit,
   pinBlueskyPost,
+  previewPostReview,
   resolveWorkspaceAccounts,
   runEffect,
   type SimplePostSegment,
@@ -41,6 +42,20 @@ export {
 } from "@delulu/client";
 
 const TRAILING_SLASH = /\/$/;
+
+function checkedPost<T extends { id: string; workspaceId: string }>(
+  post: T,
+  workspaceId: string,
+  id?: string
+): T {
+  if (
+    post.workspaceId !== workspaceId ||
+    (id !== undefined && post.id !== id)
+  ) {
+    throw new Error("Post does not match the request.");
+  }
+  return post;
+}
 
 interface HostedGrant {
   readonly workspaceId: string | null;
@@ -132,38 +147,86 @@ export class DeluluApiClient {
     cursor?: string;
     workspaceId?: string;
   }) {
-    const offset =
-      params?.cursor === undefined ? undefined : Number(params.cursor);
-    if (offset !== undefined && !Number.isSafeInteger(offset)) {
-      throw new Error("The workspace API accepts a numeric pagination cursor.");
+    const cursor = params?.cursor ?? "0";
+    const offset = Number(cursor);
+    const limit = params?.limit ?? 20;
+    if (
+      !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      String(offset) !== cursor
+    ) {
+      throw new Error("Expected a non-negative decimal pagination cursor.");
+    }
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+      throw new Error("Expected a page size between 1 and 100.");
     }
     const workspaceId = await this.resolveWorkspaceId(params?.workspaceId);
-    return this.run(
+    const status = params?.status;
+    const page = await this.run(
       this.client.posts.list({
         params: { workspaceId },
-        query: {
-          ...(params?.status ? { status: params.status } : {}),
-          ...(params?.limit ? { limit: params.limit } : {}),
-          ...(offset === undefined ? {} : { offset }),
-        },
+        query: { ...(status ? { status } : {}), limit, offset },
       })
     );
+    const next = offset + page.data.length;
+    if (
+      page.offset !== offset ||
+      page.limit !== limit ||
+      page.data.length > limit ||
+      !Number.isSafeInteger(page.total) ||
+      page.total < 0 ||
+      (page.data.length > 0 && next > page.total) ||
+      page.data.some(
+        (post) =>
+          post.workspaceId !== workspaceId ||
+          (status !== undefined && post.status !== status)
+      )
+    ) {
+      throw new Error("Post page does not match the request.");
+    }
+    return {
+      ...page,
+      nextCursor: next > offset && next < page.total ? String(next) : null,
+    };
   }
 
-  async getPost(id: string, workspaceId?: string) {
-    const resolvedWorkspaceId = await this.resolveWorkspaceId(workspaceId);
-    return this.run(
-      this.client.posts.get({
-        params: { workspaceId: resolvedWorkspaceId, id },
-      })
+  async getPost(id: string, requested?: string) {
+    const workspaceId = await this.resolveWorkspaceId(requested);
+    const post = await this.run(
+      this.client.posts.get({ params: { workspaceId, id } })
     );
+    return checkedPost(post, workspaceId, id);
   }
 
   async getPostReview(postId: string, requested?: string) {
     const workspaceId = await this.resolveWorkspaceId(requested);
-    return this.run(
+    const review = await this.run(
       this.client.reviews.getForPost({ params: { workspaceId, postId } })
     );
+    if (review !== null && review.postId !== postId) {
+      throw new Error("Review does not match the requested post.");
+    }
+    return review;
+  }
+
+  async previewPostReview(
+    postId: string,
+    requested?: string,
+    expectedRevisionId?: string
+  ) {
+    const workspaceId = await this.resolveWorkspaceId(requested);
+    const preview = await previewPostReview(
+      this.client,
+      this.run,
+      { workspaceId, postId },
+      expectedRevisionId
+    );
+    if (!preview) {
+      throw new Error(
+        "No matching pending review. Refresh the review before previewing."
+      );
+    }
+    return preview;
   }
 
   async createPost(
@@ -240,7 +303,7 @@ export class DeluluApiClient {
       privacy: data.privacyStatus,
       intent: data.intent,
     });
-    return this.run(
+    const post = await this.run(
       this.client.posts.create({
         params: { workspaceId },
         payload: data.submitForReview
@@ -248,6 +311,7 @@ export class DeluluApiClient {
           : payload,
       })
     );
+    return checkedPost(post, workspaceId);
   }
 
   async updatePost(
@@ -258,9 +322,7 @@ export class DeluluApiClient {
     }
   ) {
     const workspaceId = await this.resolveWorkspaceId(data.workspaceId);
-    const current = await this.run(
-      this.client.posts.get({ params: { workspaceId, id } })
-    );
+    const current = await this.getPost(id, workspaceId);
     const targets = current.draftTargets ?? current.targets;
     const connectionIds =
       data.socialProviderIds ?? targets.map((target) => target.connectionId);
@@ -301,9 +363,10 @@ export class DeluluApiClient {
             ? undefined
             : new Date(data.scheduledAt * 1000).toISOString(),
     });
-    return this.run(
+    const post = await this.run(
       this.client.posts.update({ params: { workspaceId, id }, payload })
     );
+    return checkedPost(post, workspaceId, id);
   }
 
   async deletePost(id: string, workspaceId?: string) {
@@ -318,11 +381,12 @@ export class DeluluApiClient {
   // Accounts
   async publishPostNow(id: string, workspaceId?: string) {
     const resolvedWorkspaceId = await this.resolveWorkspaceId(workspaceId);
-    return this.run(
+    const post = await this.run(
       this.client.posts.publishNow({
         params: { workspaceId: resolvedWorkspaceId, id },
       })
     );
+    return checkedPost(post, resolvedWorkspaceId, id);
   }
 
   async listAccounts(workspaceId?: string, limit?: number, offset?: number) {

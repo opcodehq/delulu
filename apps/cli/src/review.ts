@@ -1,4 +1,4 @@
-import { reviewSelection, runEffect } from "@delulu/client";
+import { previewPostReview, runEffect } from "@delulu/client";
 import type { Command } from "commander";
 import { CliError } from "./cli-error.js";
 import { completeOperation, prepareOperation } from "./operation-journal.js";
@@ -124,45 +124,11 @@ async function runReview(
   const params = { workspaceId: id, postId };
   const read = () => runEffect(client.reviews.getForPost({ params }));
   if (!payload) {
-    const review = await read();
-    if (
-      review?.postId !== postId ||
-      review.status !== "pending" ||
-      !review.revisionId
-    ) {
+    const data = await previewPostReview(client, runEffect, params);
+    if (!data) {
       throw changed(postId);
     }
-    const post = await runEffect(
-      client.posts.get({ params: { workspaceId: id, id: postId } })
-    );
-    const selection = reviewSelection(post);
-    if (
-      !selection ||
-      post.id !== postId ||
-      post.workspaceId !== id ||
-      post.status !== "pending_review" ||
-      post.selectedRevisionId !== review.revisionId
-    ) {
-      throw changed(postId);
-    }
-    return {
-      status: "ok",
-      message: "Pending review",
-      data: {
-        workspaceId: id,
-        postId,
-        revisionId: review.revisionId,
-        deliveries: selection.flatMap(({ group, targets }) =>
-          targets.map(({ connectionId, scheduledAt, settings }) => ({
-            connectionId,
-            groupId: group.id,
-            scheduledAt,
-            settings,
-            segments: group.segments,
-          }))
-        ),
-      },
-    };
+    return { status: "ok", message: "Pending review", data };
   }
   const operation = await prepareOperation({
     command: "review",

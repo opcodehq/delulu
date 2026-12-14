@@ -105,9 +105,11 @@ The returned media ID must be ready before it is referenced by a post.
 
 ### `list_posts`
 
+Pass `nextCursor` as the next request’s `cursor` with the same workspace and filter. A null cursor ends the list. Deleted posts are excluded. Existing clients can still use `SAVED` for drafts, `PROCESSING` for publishing, and uppercase `PUBLISHED`, `SCHEDULED` or `FAILED`.
+
 | Field | Type | Required |
 | --- | --- | --- |
-| `status` | `SAVED`, `PUBLISHED`, `SCHEDULED`, `DELETED`, `FAILED`, or `PROCESSING` | no |
+| `status` | `draft`, `pending_review`, `changes_requested`, `scheduled`, `publishing`, `published`, `partially_failed` or `failed` | no |
 | `limit` | number, maximum 100 | no |
 | `cursor` | numeric offset encoded as a string | no |
 | `workspaceId` | string | no |
@@ -217,6 +219,10 @@ Use this tool when a reviewer must approve delivery. The caller needs `accounts:
 ```
 
 Save the returned post ID, `selectedRevisionId` and target IDs. If you lose the response, repeat the identical request with the same key. Switching to `create_post` can bypass the intended review workflow.
+
+### `preview_post_review`
+
+With both `posts:read` and `reviews:read`, pass `postId` and optionally `workspaceId`. Use `expectedRevisionId` to reject changes since submission. The preview includes the pending revision’s destinations, settings, scheduled times and selected segments. It omits later drafts and unassigned captions. This tool cannot approve or reject a post.
 
 ### `get_post_review`
 

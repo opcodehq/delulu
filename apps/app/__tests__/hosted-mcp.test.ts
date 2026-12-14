@@ -533,6 +533,121 @@ it("requires review access even when the caller can read and write posts", async
   ]);
 });
 
+it("requires both scopes and previews only the selected delivery", async () => {
+  const workspaceId = "workspace_a";
+  const postId = "post_a";
+  const revisionId = "revision_a";
+  const root = "/v1/workspaces/" + workspaceId;
+  const requests: string[] = [];
+  let scopes: string[] = [];
+  let selectedRevisionId = revisionId;
+  const when = "2026-01-01T00:00:00Z";
+  const group = (id: string, text: string) => ({
+    id,
+    isDefault: id === "a",
+    segments: [{ text, media: [] }],
+  });
+  vi.stubGlobal(
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = new Request(input, init);
+      const path = new URL(req.url).pathname;
+      if (path === "/oauth/introspect") {
+        return Response.json({
+          active: true,
+          sub: "user",
+          aud: audience,
+          scopes,
+          workspaceId,
+        });
+      }
+      requests.push(req.method + " " + path);
+      if (path === root + "/reviews/posts/post_a") {
+        return Response.json({
+          id: "review_a",
+          postId,
+          revisionId,
+          status: "pending",
+          contentFingerprint: "digest",
+          submittedByMemberId: "member_a",
+          resolvedByMemberId: null,
+          resolvedAt: null,
+        });
+      }
+      if (path === root + "/posts/post_a") {
+        return Response.json({
+          id: postId,
+          workspaceId,
+          status: "pending_review",
+          source: "api",
+          externalSubmissionId: null,
+          createdAt: when,
+          updatedAt: when,
+          selectedRevisionId,
+          groups: [group("a", "Private draft")],
+          selectedGroups: [
+            group("b", "Unused"),
+            group("a", "Selected caption"),
+          ],
+          targets: [
+            {
+              id: "t",
+              groupId: "a",
+              connectionId: "connection_x",
+              settings: {
+                platform: "TWITTER",
+                values: { replyRestriction: "everyone" },
+              },
+              revisionId,
+              scheduledAt: when,
+              status: "pending",
+              platformPostId: null,
+              platformPostUrl: null,
+              postedAt: null,
+              error: null,
+              attempts: 0,
+            },
+          ],
+        });
+      }
+      throw new Error("Unexpected request " + path);
+    }
+  );
+  const preview = (expectedRevisionId = revisionId, workspace?: string) =>
+    call("user", workspace, undefined, {
+      name: "preview_post_review",
+      arguments: { postId, expectedRevisionId },
+    });
+  for (const scope of ["posts:read", "reviews:read"]) {
+    scopes = [scope];
+    expect((await preview()).body).toContain('"isError":true');
+  }
+  scopes = ["posts:read", "reviews:read"];
+  expect((await preview(revisionId, "workspace_b")).body).toContain(
+    '"isError":true'
+  );
+  expect(requests).toEqual([]);
+  expect((await preview("stale")).body).toContain('"isError":true');
+  expect(requests).toEqual(["GET " + root + "/reviews/posts/post_a"]);
+  selectedRevisionId = "changed";
+  expect((await preview()).body).toContain('"isError":true');
+  selectedRevisionId = revisionId;
+  const { body } = await preview();
+  expect(body).toContain("Selected caption");
+  expect(body).toContain("connection_x");
+  expect(body).not.toContain("Unused");
+  expect(body).not.toContain("Private draft");
+  expect(requests).toEqual([
+    "GET " + root + "/reviews/posts/post_a",
+    ...new Array(2)
+      .fill([
+        "GET " + root + "/reviews/posts/post_a",
+        "GET " + root + "/posts/post_a",
+      ])
+      .flat(),
+  ]);
+});
+
 it("replays a keyed create across hosted requests with the same grant and a later-page account", async () => {
   const writes: {
     submitForReview?: boolean;
