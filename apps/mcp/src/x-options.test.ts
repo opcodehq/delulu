@@ -359,6 +359,48 @@ describe("MCP X options", () => {
       await tools.close();
     }
   });
+  it("sends an X parent only to X and rejects conflicting quotes", async () => {
+    const { client, create } = fakeApi();
+    const tools = await connectTools(client);
+    const args = {
+      workspaceId,
+      content: [{ order: 0, name: "Post", text: "Response", media: [] }],
+      socialProviderIds: [x.id, linkedin.id],
+      x: { replyToPost: "1987654321098765432" },
+    };
+    try {
+      expect(
+        (await tools.callTool({ name: "create_post", arguments: args })).isError
+      ).toBeFalsy();
+      expect(targetSettings(create.mock.calls[0]?.[0])).toEqual([
+        {
+          connectionId: x.id,
+          settings: {
+            platform: "TWITTER",
+            values: {
+              replyRestriction: "everyone",
+              replyToTweetId: "1987654321098765432",
+            },
+          },
+        },
+        {
+          connectionId: linkedin.id,
+          settings: { platform: "LINKEDIN", values: { visibility: "PUBLIC" } },
+        },
+      ]);
+      expect(
+        (
+          await tools.callTool({
+            name: "create_post",
+            arguments: { ...args, x: { ...args.x, quotePost: "123" } },
+          })
+        ).isError
+      ).toBe(true);
+      expect(create).toHaveBeenCalledTimes(1);
+    } finally {
+      await tools.close();
+    }
+  });
   it("create_post quotes from X targets only", async () => {
     const { client, create } = fakeApi();
     const mcp = await connectTools(client);

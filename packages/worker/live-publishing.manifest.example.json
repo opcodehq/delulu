@@ -1194,6 +1194,34 @@
       "twitterProfileId": "1"
     },
     {
+      "name": "twitter-reply",
+      "platform": "TWITTER",
+      "connectionId": "connection_twitter",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_twitter",
+        "content": [
+          {
+            "order": 0,
+            "name": "Reply",
+            "text": "Thanks for inviting us to share the workshop details.",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "TWITTER",
+          "socialProviderId": "connection_twitter",
+          "settings": {
+            "replyRestriction": "everyone",
+            "format": "post",
+            "replyToTweetId": "1"
+          }
+        }
+      },
+      "twitterProfileId": "1"
+    },
+    {
       "name": "twitter-article",
       "platform": "TWITTER",
       "connectionId": "connection_twitter",

@@ -15,6 +15,13 @@ export const twitterSettings: PlatformSettings = {
       ],
     },
     {
+      key: "replyToTweetId",
+      label: "Post to reply to",
+      type: "text",
+      description:
+        "X post ID or URL. Later segments reply to the preceding post.",
+    },
+    {
       key: "quoteTweetId",
       label: "Post to quote",
       type: "text",

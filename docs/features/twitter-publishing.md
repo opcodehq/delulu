@@ -1,11 +1,14 @@
 # X publishing
 
-X accounts support posts, threads, quote posts and native Articles. When an X
-account publishes a content group, the composer shows X controls inline: a
-**Post / Article** switch and a reply-audience pill above the editor, and a
-quote action in the first post's toolbar. Settings are saved per account; X
-accounts that share one content group share the same format and quote, because
-Articles and threads need different content shapes.
+X accounts support posts, threads, replies to existing posts, quotes and native Articles. X accounts sharing one content group use the same format and source post. Use separate groups for different parents.
+
+## Reply to an existing X post
+
+Choose **Reply to a post** in the first post’s toolbar. Paste a numeric ID or an HTTPS post link from x.com or twitter.com. Check the displayed parent ID. For [X self-serve access](https://docs.x.com/x-api/posts/manage-tweets/introduction), the original author must have mentioned the account or quoted one of its posts. Confirm eligibility for each selected account. X makes the final eligibility decision.
+
+Use **Remove reply target** to return to a standalone post. A blank or invalid parent blocks submission. The first segment replies to the selected post. Each later segment replies to the last confirmed segment, including after recovery. A reply cannot quote a post or be an Article. Switching to Article removes the parent.
+
+For the API and SDKs, set `settings.values.replyToTweetId` to a string on the `TWITTER` target. Preserve the ID as a string even when the value is numeric. Omit it for an independent post. `replyRestriction` separately controls who can reply.
 
 ## CLI and MCP
 
@@ -14,8 +17,10 @@ the options and their errors are the same:
 
 | Option | CLI | MCP (`create_post`, `update_post`) |
 | --- | --- | --- |
+| Reply to a post | `--reply-to <url-or-id>` | `x.replyToPost` |
+| Remove a saved parent | `--clear-reply-to` when editing | `x.replyToPost: null` |
 | Quote a post | `--quote <url-or-id>` | `x.quotePost` |
-| Who can reply | `--replies everyone\|following\|mentioned` | `x.replyRestriction` |
+| Who can reply | `--replies everyone\|following\|mentioned\|verified\|subscribers` | `x.replyRestriction` |
 | Native Article | `--article <title>` | `x.articleTitle` |
 
 The options apply only to X targets; other platforms in the same post are

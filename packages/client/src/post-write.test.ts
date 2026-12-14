@@ -165,6 +165,39 @@ describe("applyTwitterPostOptions", () => {
   const x = { id: "connection_aaaaaaaaaaaa", platform: "TWITTER" };
   const threads = { id: "connection_bbbbbbbbbbbb", platform: "THREADS" };
 
+  it("preserves a saved reply target on edits and clears it only when requested", () => {
+    const saved = {
+      ...x,
+      settings: {
+        platform: "TWITTER" as const,
+        values: {
+          replyRestriction: "everyone" as const,
+          replyToTweetId: "123",
+        },
+      },
+    };
+    expect(
+      applyTwitterPostOptions([saved], { replyRestriction: "following" })[0]
+        ?.settings.values
+    ).toEqual({ replyRestriction: "following", replyToTweetId: "123" });
+    expect(
+      applyTwitterPostOptions([saved], { replyToPost: null })[0]?.settings
+        .values.replyToTweetId
+    ).toBeUndefined();
+    expect(() =>
+      applyTwitterPostOptions([saved], { quotePost: "456" })
+    ).toThrow("reply");
+    expect(() => applyTwitterPostOptions([x], { replyToPost: " " })).toThrow(
+      "reply"
+    );
+    expect(() =>
+      applyTwitterPostOptions([x], {
+        replyToPost: "123",
+        articleTitle: "Article",
+      })
+    ).toThrow("reply");
+  });
+
   it("sets quote and reply audience on X targets only", () => {
     const post = makeSimplePostWrite({
       caption: "Hot take",

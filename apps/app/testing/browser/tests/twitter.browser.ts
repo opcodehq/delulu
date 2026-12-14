@@ -162,6 +162,47 @@ test("an Article keeps the thread other channels still publish", async ({
   await twitterSettings(page).toMatchObject({ format: "article" });
 });
 
+test("X replies keep the explicit parent separate from the reply audience", async ({
+  page,
+}, info) => {
+  await openComposer(page);
+  const add = page.getByRole("button", { name: "Reply to a post" });
+  await add.focus();
+  await add.press("Enter");
+  const field = page.getByLabel("Post to reply to");
+  await expect(field).toBeFocused();
+  await twitterSettings(page).toMatchObject({ replyToTweetId: "" });
+  await field.fill("https://evil.test/wiz/status/123");
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  const url = "https://x.com/wiz/status/1987654321098765432";
+  await field.fill(url);
+  await expect(
+    page.getByText("Replying to post 1987654321098765432")
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Quote a post" })).toHaveCount(
+    0
+  );
+  await twitterSettings(page).toMatchObject({
+    replyToTweetId: url,
+    replyRestriction: "everyone",
+  });
+  await page.screenshot({
+    path: `../../.context/x-parent-${info.project.name}.png`,
+  });
+  const remove = page.getByRole("button", { name: "Remove reply target" });
+  if (info.project.name === "mobile-dark") {
+    expect((await remove.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  }
+  await remove.click();
+  await expect(field).toHaveCount(0);
+  await twitterSettings(page).not.toHaveProperty("replyToTweetId", url);
+  await add.click();
+  await field.fill("123");
+  await page.getByRole("radio", { name: "Article" }).click();
+  await twitterSettings(page).not.toHaveProperty("replyToTweetId", "123");
+  await expect(field).toHaveCount(0);
+});
+
 test("X quotes and reply audience are edited inline in the composer", async ({
   page,
 }, info) => {

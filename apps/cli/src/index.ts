@@ -1444,6 +1444,10 @@ const withPublishingOptions = (command: Command) =>
     )
     .option("--pinterest-link <url>", "Website opened by the Pin")
     .option(
+      "--reply-to <post>",
+      "X parent post URL or ID. Self-serve accounts require a mention or quote by the author"
+    )
+    .option(
       "--replies <who>",
       "X reply audience (everyone, following, mentioned, verified or subscribers)"
     )
@@ -1873,6 +1877,7 @@ withThreadOptions(
 )
   .description("Edit a draft or scheduled post without publishing it")
   .option("--clear-cover", "Remove the saved video frame and image")
+  .option("--clear-reply-to", "Remove the saved X reply target")
   .option("--clear-poll", "Remove the saved X poll")
   .option("--clear-threads-topic", "Remove the saved Threads topic")
   .option("--clear-threads-preview", "Remove the saved Threads link preview")

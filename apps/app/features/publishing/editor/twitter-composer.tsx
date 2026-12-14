@@ -17,6 +17,7 @@ import {
 import { cn } from "@delulu/design-system/lib/utils";
 import { Icon } from "@delulu/design-system/providers/icon";
 import {
+  ArrowTurnBackwardIcon,
   AtIcon,
   Cancel01Icon,
   GlobalIcon,
@@ -257,31 +258,54 @@ export function TwitterArticleTitle({
 }
 
 /** Toolbar action that starts quoting from the first post. */
-export function TwitterQuoteButton({ onClick }: { onClick: () => void }) {
+export function TwitterReferenceButtons({
+  onSelect,
+  canQuote,
+}: {
+  onSelect: (kind: "reply" | "quote") => void;
+  canQuote: boolean;
+}) {
   return (
-    <Button
-      aria-label="Quote a post"
-      className="text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:h-11"
-      onClick={onClick}
-      variant="ghost"
-    >
-      <Icon icon={QuoteDownIcon} size={15} />
-      <span className="hidden sm:inline">Quote</span>
-    </Button>
+    <>
+      <Button
+        aria-label="Reply to a post"
+        className="text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:h-11"
+        onClick={() => onSelect("reply")}
+        variant="ghost"
+      >
+        <Icon icon={ArrowTurnBackwardIcon} size={15} />
+        <span className="hidden sm:inline">Reply</span>
+      </Button>
+      {canQuote && (
+        <Button
+          aria-label="Quote a post"
+          className="text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:h-11"
+          onClick={() => onSelect("quote")}
+          variant="ghost"
+        >
+          <Icon icon={QuoteDownIcon} size={15} />
+          <span className="hidden sm:inline">Quote</span>
+        </Button>
+      )}
+    </>
   );
 }
 
-/** Inline quote target, styled like the embedded post it will create. */
-export function TwitterQuoteCard({
+export function TwitterReferenceCard({
+  kind,
   twitter,
   inputId,
   onRemove,
 }: {
+  kind: "reply" | "quote";
   twitter: TwitterComposer;
   inputId: string;
   onRemove: () => void;
 }) {
-  const value = twitter.settings.quoteTweetId ?? "";
+  const reply = kind === "reply";
+  const value =
+    (reply ? twitter.settings.replyToTweetId : twitter.settings.quoteTweetId) ??
+    "";
   const postId = value.trim() ? parseTwitterPostId(value) : undefined;
   const invalid = Boolean(value.trim()) && !postId;
   return (
@@ -294,11 +318,11 @@ export function TwitterQuoteCard({
       <div className="flex items-center gap-2">
         <Icon
           className="shrink-0 text-muted-foreground"
-          icon={QuoteDownIcon}
+          icon={reply ? ArrowTurnBackwardIcon : QuoteDownIcon}
           size={15}
         />
         <label className="sr-only" htmlFor={inputId}>
-          Post to quote
+          {reply ? "Post to reply to" : "Post to quote"}
         </label>
         <input
           aria-describedby={`${inputId}-status`}
@@ -307,13 +331,21 @@ export function TwitterQuoteCard({
           className="min-w-0 flex-1 bg-transparent py-1 text-sm outline-none placeholder:text-muted-foreground/70"
           id={inputId}
           onChange={(event) =>
-            twitter.update({ quoteTweetId: event.target.value })
+            twitter.update(
+              reply
+                ? { replyToTweetId: event.target.value }
+                : { quoteTweetId: event.target.value }
+            )
           }
-          placeholder="Paste a link to the X post you're quoting"
+          placeholder={
+            reply
+              ? "Paste an X post link or ID to reply"
+              : "Paste a link to the X post you're quoting"
+          }
           value={value}
         />
         <Button
-          aria-label="Remove quote"
+          aria-label={reply ? "Remove reply target" : "Remove quote"}
           className="size-8 shrink-0 rounded-full text-muted-foreground [@media(pointer:coarse)]:size-11"
           onClick={onRemove}
           size="icon"
@@ -332,8 +364,16 @@ export function TwitterQuoteCard({
         {invalid
           ? "That isn't an X post link. Use x.com/…/status/… or a post ID."
           : postId
-            ? `Quoting post ${postId}`
-            : "Your first post will quote it."}
+            ? `${reply ? "Replying to" : "Quoting"} post ${postId}`
+            : reply
+              ? "Your first post will reply to it."
+              : "Your first post will quote it."}
+        {reply && (
+          <span className="mt-1 block">
+            On self-serve X plans, the author must have mentioned this account
+            or quoted one of its posts.
+          </span>
+        )}
       </p>
     </div>
   );

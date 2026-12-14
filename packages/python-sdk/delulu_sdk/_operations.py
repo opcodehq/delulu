@@ -572,6 +572,7 @@ PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9Values = TypedDic
     'replyRestriction': Literal['everyone', 'following', 'mentioned', 'verified', 'subscribers'],
     'poll': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9ValuesPollOption0 | None],
     'format': NotRequired[Literal['post', 'article'] | None],
+    'replyToTweetId': NotRequired[str | None],
     'quoteTweetId': NotRequired[str | None],
     'articleTitle': NotRequired[str | None],
 })

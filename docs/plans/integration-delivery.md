@@ -765,6 +765,12 @@ The [CLI](../../apps/docs/content/docs/guides/publishing.mdx) accepts a JSON doc
 
 Threads targets support reply audience, topic and custom preview in the CLI and in MCP create, review and edit calls. Preview validation checks the first segment of the selected group. Local evidence in `.context/threads-*` includes 172 passing client, CLI and MCP tests, 492 disposable database tests, three type checks, the Workers boundary and links across 45 generated pages. The built stdio server exposed all three settings on all three tools. These checks used simulated provider responses. Live account eligibility and rendering remain unverified.
 
+### X reply publishing · 2026-12-14
+
+The [composer, CLI, MCP and public SDKs](../features/twitter-publishing.md) accept an explicit X reply target. A resumed thread continues under its last accepted segment. The optional `twitter-reply` verification case needs an eligible parent and separate authorization. No inbox or conversation reader is involved.
+
+Deploy the updated publishing worker before exposing the new field to callers. Earlier versions can ignore an unknown parent and create a standalone post. Verify the API, worker and editor agree on the saved parent before enabling clients. Local evidence in `.context/x-parent-*` includes desktop and mobile screenshots, contract round trips, simulated X requests, recovery and disposable PostgreSQL. Live access and placement remain open.
+
 ### X release verification · 2026-12-14
 
 [PV03](launch-provider-acceptance.md) now includes optional GIF, poll, quote and native Article cases. Existing X manifests require explicit account selection. The verifier checks the profile before publication and validates the stored segment or Article receipt and root URL on replay. Offline fixtures reproduced the ordinary post limit blocking long Articles and a GIF passing as a still image. See `.context/x-manifest-*`. Provider eligibility and live delivery remain unverified.

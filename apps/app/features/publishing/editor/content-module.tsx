@@ -28,8 +28,8 @@ import { MediaUploader } from "@/features/publishing/editor/media-uploader";
 import {
   TwitterArticleTitle,
   TwitterComposerBar,
-  TwitterQuoteButton,
-  TwitterQuoteCard,
+  TwitterReferenceButtons,
+  TwitterReferenceCard,
   useTwitterComposer,
 } from "@/features/publishing/editor/twitter-composer";
 import { VideoContentLayout } from "@/features/publishing/editor/video-content-layout";
@@ -83,10 +83,12 @@ export function ContentModule({
   const isGlobal = socialType === SocialTypes.DEFAULT;
   const twitter = useTwitterComposer(socialId, isGlobal);
   const [quoteOpen, setQuoteOpen] = useState(false);
-  const showQuote =
-    !twitter.isArticle &&
-    twitter.providerIds.length > 0 &&
-    (quoteOpen || Boolean(twitter.settings.quoteTweetId));
+  const reference =
+    twitter.settings.replyToTweetId !== undefined
+      ? "reply"
+      : quoteOpen || twitter.settings.quoteTweetId
+        ? "quote"
+        : undefined;
 
   // Determine which platforms are in default (for intelligent defaults) - memoized
   const platformsInDefault = useMemo(
@@ -356,6 +358,7 @@ export function ContentModule({
     twitter.update({
       format: "article",
       quoteTweetId: "",
+      replyToTweetId: undefined,
       replyRestriction: "everyone",
     });
     setQuoteOpen(false);
@@ -426,21 +429,37 @@ export function ContentModule({
       </div>
     ) : null;
   const hasTwitter = twitter.providerIds.length > 0;
-  const canAddPoll = !(showQuote || content[0]?.media.length);
-  const quoteButton =
-    hasTwitter && !twitter.isArticle && !twitter.settings.poll && !showQuote ? (
-      <TwitterQuoteButton onClick={() => setQuoteOpen(true)} />
+  const canAddPoll = !(reference === "quote" || content[0]?.media.length);
+  const referenceButtons =
+    hasTwitter && !twitter.isArticle && !reference ? (
+      <TwitterReferenceButtons
+        canQuote={!twitter.settings.poll}
+        onSelect={(kind) => {
+          if (kind === "reply") {
+            // An unfinished reply must never publish as a standalone post.
+            twitter.update({ replyToTweetId: "" });
+          } else {
+            setQuoteOpen(true);
+          }
+        }}
+      />
     ) : null;
-  const quoteCard = showQuote ? (
-    <TwitterQuoteCard
-      inputId={`twitter-quote-${socialId}`}
-      onRemove={() => {
-        twitter.update({ quoteTweetId: "" });
-        setQuoteOpen(false);
-      }}
-      twitter={twitter}
-    />
-  ) : null;
+  const referenceCard =
+    hasTwitter && !twitter.isArticle && reference ? (
+      <TwitterReferenceCard
+        inputId={`twitter-${reference}-${socialId}`}
+        kind={reference}
+        onRemove={() => {
+          twitter.update(
+            reference === "reply"
+              ? { replyToTweetId: undefined }
+              : { quoteTweetId: "" }
+          );
+          setQuoteOpen(false);
+        }}
+        twitter={twitter}
+      />
+    ) : null;
   const articleTitle = twitter.isArticle ? (
     <TwitterArticleTitle
       inputId={`twitter-article-title-${socialId}`}
@@ -588,13 +607,13 @@ export function ContentModule({
       <>
         <div className="mx-auto w-full max-w-[780px]">
           <TwitterComposerBar
-            actions={quoteButton}
+            actions={referenceButtons}
             canAddPoll={canAddPoll}
             onFormatChange={changeTwitterFormat}
             twitter={twitter}
           />
           {articleTitle && <div className="px-1 sm:px-2">{articleTitle}</div>}
-          {quoteCard}
+          {referenceCard}
         </div>
         {videoLayout}
       </>
@@ -708,15 +727,15 @@ export function ContentModule({
                 )}
               </div>
             </div>
-            {index === 0 && quoteCard}
+            {index === 0 && referenceCard}
             {!twitter.isArticle && (
               <MediaUploader
                 extraActions={
                   usesMultiPostLayout ||
                   content.length > 1 ||
-                  (index === 0 && quoteButton) ? (
+                  (index === 0 && referenceButtons) ? (
                     <>
-                      {index === 0 && quoteButton}
+                      {index === 0 && referenceButtons}
                       {usesMultiPostLayout && (
                         <Button
                           aria-label="Add another post to thread"

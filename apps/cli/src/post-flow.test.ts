@@ -442,6 +442,9 @@ describe("X options", () => {
 
   it("parses quote, replies and Article flags", () => {
     expect(parseTwitterOptions({})).toBeUndefined();
+    expect(parseTwitterOptions({ replyTo: "1987654321098765432" })).toEqual({
+      replyToPost: "1987654321098765432",
+    });
     expect(parseTwitterOptions({ quote: "123", replies: "Following" })).toEqual(
       { quotePost: "123", replyRestriction: "following" }
     );

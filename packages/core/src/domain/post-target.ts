@@ -212,6 +212,15 @@ export const PlatformSettings = Schema.Union([
         })
       ),
       format: Schema.optional(Schema.Literals(["post", "article"])),
+      replyToTweetId: Schema.optional(
+        Schema.String.check(
+          Schema.makeFilter(
+            (value) =>
+              Boolean(parseTwitterPostId(value)) ||
+              "Enter a valid X reply target"
+          )
+        )
+      ),
       quoteTweetId: Schema.optional(
         Schema.String.check(
           Schema.makeFilter(

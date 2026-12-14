@@ -95,6 +95,7 @@ const AVAILABLE_CASES = [
   "twitter-article",
   "twitter-poll",
   "twitter-quote",
+  "twitter-reply",
   "twitter-gif",
   "threads-text",
   "threads-image",
@@ -513,10 +514,12 @@ function assertTwitterFormat(entry: LiveCase, forPublication: boolean) {
   if (issue) {
     throw new Error(issue);
   }
+  const parent = parseTwitterPostId(settings.replyToTweetId ?? "");
   const quote = parseTwitterPostId(settings.quoteTweetId ?? "");
   const media = segments.flatMap((segment) => segment.media);
   if (
     (entry.name === "twitter-poll") !== Boolean(settings.poll) ||
+    (entry.name === "twitter-reply") !== Boolean(parent) ||
     (entry.name === "twitter-quote") !== Boolean(quote) ||
     (entry.name === "twitter-article") !== (settings.format === "article") ||
     (entry.name === "twitter-gif") !==
@@ -534,11 +537,12 @@ function assertTwitterFormat(entry: LiveCase, forPublication: boolean) {
     forPublication &&
     (entry.twitterProfileId === "1" ||
       entry.connectionId === "connection_twitter" ||
+      parent === "1" ||
       quote === "1" ||
       media.some((item) => isExampleUrl(item.url)))
   ) {
     throw new Error(
-      "Replace the example X profile, connection, quoted post and media before publishing"
+      "Replace the example X profile, connection, source post and media before publishing"
     );
   }
 }
@@ -1011,6 +1015,7 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
       case "linkedin-image":
         return segments === 1 && exact("IMAGE", 1);
       case "twitter-poll":
+      case "twitter-reply":
       case "twitter-quote":
       case "twitter-single-text":
         return segments === 1 && types.length === 0;
@@ -1851,13 +1856,13 @@ describe("live publishing case selection", () => {
     }
   });
 
-  it("pins the X profile and keeps GIF, poll, quote and Article cases opt-in", async () => {
+  it("pins the X profile and keeps GIF, poll, quote, reply and Article cases opt-in", async () => {
     Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
     const { cases } = await loadManifest(
       new URL("./live-publishing.manifest.example.json", import.meta.url)
     );
     const examples = cases.filter((entry) => entry.platform === "TWITTER");
-    expect(examples).toHaveLength(9);
+    expect(examples).toHaveLength(10);
     for (const entry of examples) {
       expect(() => assertCaseShape(entry, true)).toThrow("Replace");
       expect(verificationProfile(entry)).toBe("1");
@@ -1873,6 +1878,10 @@ describe("live publishing case selection", () => {
         throw new Error("Missing X settings");
       }
       provider.socialProviderId = "account";
+      if (provider.settings.replyToTweetId) {
+        expect(() => assertCaseShape(ready, true)).toThrow("Replace");
+        provider.settings.replyToTweetId = "987";
+      }
       if (provider.settings.quoteTweetId) {
         expect(() => assertCaseShape(ready, true)).toThrow("Replace");
         provider.settings.quoteTweetId = "789";
@@ -1891,6 +1900,7 @@ describe("live publishing case selection", () => {
         [
           "twitter-poll",
           "twitter-quote",
+          "twitter-reply",
           "twitter-article",
           "twitter-gif",
         ].includes(entry.name)
