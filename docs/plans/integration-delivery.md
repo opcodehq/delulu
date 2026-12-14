@@ -359,6 +359,10 @@ The private reports read provider metrics. Sending conversion events requires se
 
 ### Private advertising CSV exports
 
+**Spend so far** adds all accepted Google Ads or Meta rows across loaded batches for the selected report. **Total spend** appears when there is no next cursor. A missing spend amount anywhere makes the total unavailable. An empty final batch retains the previous subtotal. A report with no rows shows no total. The dashboard preserves decimal precision, including zeros, and counts each entity once even after retries. Compare the total with the spend column across all exported batches for that run. Provider changes during pagination may cause a fresh report to differ.
+
+On 2026-12-14, 289 app tests and 38 desktop and mobile advertising checks passed locally. Fixtures cover a 10,000-row response, a repeated cursor, retry, fractional amounts, zero spend and missing values. See `.context/ads-sum-*`. Live console comparisons remain open.
+
 During a report run, the dashboard discards a batch if a Google Ads or Meta entity repeats or the provider returns a previously seen cursor. Google ad identities include the group ID. **Retry next results** requests the same continuation without exporting the rejected batch. **Run report** starts a new history. Local tests on 2026-12-14 reproduced four failures across desktop and mobile before the fix. All 38 advertising browser checks and 284 app tests passed afterward. See `.context/pin-validation-ads-pages-*.log`.
 
 Run a Google Ads or Meta metrics report and choose **Export**. The count includes every row in the current provider response, even across local groups of 25. If more results are available, save each batch separately. The file records the account, currency, time zone, inclusive dates, retrieval timestamp and whether another batch exists. Import IDs and decimal strings as text when checking precision in a spreadsheet.

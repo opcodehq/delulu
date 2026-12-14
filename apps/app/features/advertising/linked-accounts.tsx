@@ -178,6 +178,14 @@ export function LinkedAccounts({
                     <AdvertisingReport
                       account={item}
                       connection={connection}
+                      key={JSON.stringify([
+                        workspaceId,
+                        connection.provider,
+                        item.grantId,
+                        item.loginCustomerId,
+                        item.currency,
+                        item.timeZone,
+                      ])}
                       workspaceId={workspaceId}
                     />
                   )}
