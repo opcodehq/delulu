@@ -11,6 +11,7 @@ const input = {
   beforeWrite: Effect.void,
   credentials: "fixture",
   destination: {
+    accountId: "987654",
     kind: "topic" as const,
     remoteChatId: String(chat.id),
     remoteThreadId: "18",
@@ -105,7 +106,13 @@ const verify = (
     verifyTelegramDestination(
       {
         request: (_, call) =>
-          Effect.succeed(call.method === "getChat" ? chatReply : memberReply),
+          Effect.succeed(
+            call.method === "getMe"
+              ? { ...botUser, username: "launch_bot" }
+              : call.method === "getChat"
+                ? chatReply
+                : memberReply
+          ),
       },
       { token: "fixture", botId: "123", chatId, threadId: 18, media }
     )

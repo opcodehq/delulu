@@ -190,6 +190,7 @@ const write = (input: Omit<Send, "replyToRemoteId">, editId?: string) =>
         : undefined;
     const hook = yield* verifyDiscordWebhook(credentials);
     if (
+      hook.accountId !== destination.accountId ||
       hook.channel !== destination.remoteChatId ||
       destination.remoteThreadId !== null
     ) {

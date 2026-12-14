@@ -11,6 +11,8 @@ import {
 const channel = "C1234567890";
 const ts = "1777777777.123456";
 const credentials = "xoxb-local-slack-fixture";
+const identity = (botId = "B123") =>
+  Response.json({ ok: true, team_id: "T123", bot_id: botId, team: "Team" });
 const info = (member = true) =>
   Response.json({
     ok: true,
@@ -26,6 +28,7 @@ const input = {
   beforeWrite: Effect.void,
   credentials,
   destination: {
+    accountId: "T123/B123",
     kind: "channel" as const,
     remoteChatId: channel,
     remoteThreadId: null,
@@ -48,6 +51,7 @@ it("binds the credential to a Slack workspace and rejects direct or inaccessible
     .mockResolvedValueOnce(
       Response.json({ ok: true, team_id: "T123", bot_id: "B123", team: "Team" })
     )
+    .mockResolvedValueOnce(identity())
     .mockResolvedValueOnce(info(false));
   vi.stubGlobal("fetch", fetcher);
   expect(await Effect.runPromise(verifySlackBot(credentials))).toEqual({
@@ -56,16 +60,20 @@ it("binds the credential to a Slack workspace and rejects direct or inaccessible
   });
   for (const id of ["D1234567890", channel]) {
     await expect(
-      Effect.runPromise(verifySlackChannel(credentials, id))
+      Effect.runPromise(
+        verifySlackChannel(credentials, id, input.destination.accountId)
+      )
     ).rejects.toMatchObject({ outcome: "rejected" });
   }
-  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher).toHaveBeenCalledTimes(3);
 });
 it("uses literal rich text, a thread timestamp and explicit unfurl controls then edits the confirmed message", async () => {
   const fetcher = vi
     .fn()
+    .mockResolvedValueOnce(identity())
     .mockResolvedValueOnce(info())
     .mockResolvedValueOnce(Response.json({ ok: true, ts, channel }))
+    .mockResolvedValueOnce(identity())
     .mockResolvedValueOnce(info())
     .mockResolvedValueOnce(Response.json({ ok: true, ts, channel }));
   vi.stubGlobal("fetch", fetcher);
@@ -73,7 +81,7 @@ it("uses literal rich text, a thread timestamp and explicit unfurl controls then
     slackAdapter.send({ ...input, replyToRemoteId: "1666666666.000001" })
   );
   expect(result.remoteMessageIds).toEqual([ts]);
-  const form = fetcher.mock.calls[1][1].body as URLSearchParams;
+  const form = fetcher.mock.calls[2][1].body as URLSearchParams;
   expect(form.get("thread_ts")).toBe("1666666666.000001");
   expect(form.get("unfurl_links")).toBe("false");
   expect(form.get("text")).toContain("&lt;@U123&gt;");
@@ -85,13 +93,17 @@ it("uses literal rich text, a thread timestamp and explicit unfurl controls then
   await Effect.runPromise(
     slackAdapter.edit({ ...input, remoteMessageIds: [ts] })
   );
-  expect(fetcher.mock.calls[3][0]).toBe("https://slack.com/api/chat.update");
-  expect(fetcher.mock.calls[3][1].body.get("ts")).toBe(ts);
+  expect(fetcher.mock.calls[5][0]).toBe("https://slack.com/api/chat.update");
+  expect(fetcher.mock.calls[5][1].body.get("ts")).toBe(ts);
 });
-it("shares files only on completion and excludes authorization from the upload URL", async () => {
+it.each([
+  true,
+  false,
+])("requires an ordered array of matching Slack file receipts (valid=%s)", async (valid) => {
   const id = "F0123456789";
   const fetcher = vi
     .fn()
+    .mockResolvedValueOnce(identity())
     .mockResolvedValueOnce(info())
     .mockResolvedValueOnce(new Response("data"))
     .mockResolvedValueOnce(
@@ -102,10 +114,16 @@ it("shares files only on completion and excludes authorization from the upload U
       })
     )
     .mockResolvedValueOnce(new Response("ok"))
+    .mockResolvedValueOnce(identity())
     .mockResolvedValueOnce(info())
-    .mockResolvedValueOnce(Response.json({ ok: true, files: [{ id }] }));
+    .mockResolvedValueOnce(
+      Response.json({
+        ok: true,
+        files: valid ? [{ id }] : { 0: { id }, length: 1 },
+      })
+    );
   vi.stubGlobal("fetch", fetcher);
-  const result = await Effect.runPromise(
+  const completion = Effect.runPromise(
     slackAdapter.send({
       ...input,
       message: {
@@ -122,32 +140,40 @@ it("shares files only on completion and excludes authorization from the upload U
       },
     })
   );
-  expect(result.remoteMessageIds).toEqual([id]);
-  expect(fetcher.mock.calls[3][1].headers.authorization).toBeUndefined();
-  expect(fetcher.mock.calls[5][0]).toBe(
+  if (valid) {
+    expect((await completion).remoteMessageIds).toEqual([id]);
+  } else {
+    await expect(completion).rejects.toMatchObject({ outcome: "unknown" });
+  }
+  expect(fetcher.mock.calls[4][1].headers.authorization).toBeUndefined();
+  expect(fetcher.mock.calls[7][0]).toBe(
     "https://slack.com/api/files.completeUploadExternal"
   );
-  expect(fetcher.mock.calls[5][1].body.get("channel_id")).toBe(channel);
+  expect(fetcher.mock.calls[7][1].body.get("channel_id")).toBe(channel);
 });
 it.each([
   [{ ok: false, error: "not_in_channel" }, "rejected"],
   [{ ok: false, error: "internal_error" }, "unknown"],
+  [{ error: "not_in_channel" }, "unknown"],
+  [{ ok: true, ts, channel, error: "invalid_auth" }, "unknown"],
   [{ ok: true, channel: "C0000000000", ts }, "unknown"],
   [{ ok: true, channel }, "unknown"],
 ] as const)("classifies Slack responses without repeating a send %j", async (response, outcome) => {
   const fetcher = vi
     .fn()
+    .mockResolvedValueOnce(identity())
     .mockResolvedValueOnce(info())
     .mockResolvedValueOnce(Response.json(response));
   vi.stubGlobal("fetch", fetcher);
   await expect(
     Effect.runPromise(slackAdapter.send(input))
   ).rejects.toMatchObject({ outcome });
-  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher).toHaveBeenCalledTimes(3);
 });
 
 it.each([
   "revoked membership",
+  "changed bot",
   "duplicate file ID",
   "disconnect before upload",
   "disconnect before share",
@@ -162,6 +188,9 @@ it.each([
   const uploadUrl = "https://files.slack.com/upload/v1/mock";
   let reads = 0;
   const fetcher = vi.fn(async (url: string) => {
+    if (url.endsWith("/auth.test")) {
+      return identity(reason === "changed bot" && reads > 0 ? "B456" : "B123");
+    }
     if (url.includes("/conversations.info?")) {
       return info(++reads === 1 || reason !== "revoked membership");
     }
@@ -218,7 +247,10 @@ it.each([
 });
 
 it("rechecks local authorization after membership lookup for Slack edits", async () => {
-  const fetcher = vi.fn().mockResolvedValueOnce(info());
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(identity())
+    .mockResolvedValueOnce(info());
   vi.stubGlobal("fetch", fetcher);
   const error = new ChannelDeliveryError({
     outcome: "rejected",
@@ -234,5 +266,49 @@ it("rechecks local authorization after membership lookup for Slack edits", async
       .pipe(Effect.flip)
   );
   expect(result).toBe(error);
-  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  "send",
+  "edit",
+  "upload",
+] as const)("checks the Slack installation before %s", async (operation) => {
+  const fetcher = vi.fn(async (url: string) => {
+    if (url.endsWith("/auth.test")) {
+      return identity("B999");
+    }
+    if (url.includes("/conversations.info?")) {
+      return info();
+    }
+    throw new Error("Unexpected write or file read");
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const action =
+    operation === "edit"
+      ? slackAdapter.edit({ ...input, remoteMessageIds: [ts] })
+      : slackAdapter.send({
+          ...input,
+          message: {
+            ...input.message,
+            media:
+              operation === "upload"
+                ? [
+                    {
+                      id: "image",
+                      url: "https://media.test/file",
+                      mediaType: "IMAGE",
+                      mimeType: "image/png",
+                      sizeBytes: 4,
+                    },
+                  ]
+                : [],
+          },
+        });
+  await expect(Effect.runPromise(Effect.asVoid(action))).rejects.toMatchObject({
+    outcome: "rejected",
+  });
+  expect(fetcher.mock.calls).toEqual([
+    ["https://slack.com/api/auth.test", expect.anything()],
+  ]);
 });

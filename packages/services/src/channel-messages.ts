@@ -52,8 +52,8 @@ import {
   type TelegramVerifyError,
   telegramMessageUrl,
   verifyTelegramBot,
+  verifyTelegramDelivery,
   verifyTelegramDestination,
-  verifyTelegramSend,
 } from "./channel-telegram";
 import { EntitlementPolicy } from "./entitlements";
 import { JobService } from "./jobs";
@@ -1448,6 +1448,7 @@ export class ChannelMessageService extends Context.Service<
               ? yield* verifySlackChannel(
                   token,
                   value.chatId,
+                  connection.accountId,
                   value.threadId
                 ).pipe(Effect.mapError((e) => invalid(e.message, "connection")))
               : connection.provider === "discord"
@@ -1488,14 +1489,25 @@ export class ChannelMessageService extends Context.Service<
                   verified.remoteChatId,
                   verified.remoteThreadId ?? ""
                 );
-                const live =
-                  yield* sql`SELECT id FROM channel_connections WHERE id = ${connectionId} AND disconnected_at IS NULL FOR UPDATE`.pipe(
-                    Effect.orDie
-                  );
+                const live = yield* sql<{ unchanged: boolean }>`SELECT
+                    (provider = ${connection.provider} AND account_id = ${connection.accountId}
+                      AND encrypted_credentials = ${connection.encryptedCredentials}
+                      AND cipher_version = ${connection.cipherVersion}) AS unchanged
+                    FROM channel_connections
+                    WHERE id = ${connectionId} AND workspace_id = ${workspaceId}
+                      AND disconnected_at IS NULL FOR UPDATE`.pipe(
+                  Effect.orDie
+                );
                 if (!live[0]) {
                   return yield* notFound(
                     "channel_connection",
                     "Channel connection not found"
+                  );
+                }
+                if (!live[0].unchanged) {
+                  return yield* invalid(
+                    "Channel credentials changed. Verify the destination again.",
+                    "connection"
                   );
                 }
                 const previous = yield* sql<{
@@ -1686,6 +1698,14 @@ export class ChannelMessageService extends Context.Service<
         const { destination, message, adapter, replyToRemoteId, credentials } =
           prepared.success;
         const beforeWrite = Effect.gen(function* () {
+          if (destination.provider === "telegram") {
+            yield* verifyTelegramDelivery(
+              telegramApi,
+              credentials,
+              destination,
+              message.media
+            );
+          }
           yield* checkPublisher.pipe(
             Effect.mapError(
               () =>
@@ -1706,6 +1726,10 @@ export class ChannelMessageService extends Context.Service<
               AND delivery.attempts=${claim.attempts} AND delivery.status='running'
               AND d.id=${destination.id} AND d.disconnected_at IS NULL
               AND c.id=${destination.connectionId} AND c.disconnected_at IS NULL
+              AND d.remote_chat_id=${destination.remoteChatId}
+              AND d.remote_thread_id IS NOT DISTINCT FROM ${destination.remoteThreadId}
+              AND c.provider=${destination.provider} AND c.account_id=${destination.accountId}
+              AND c.cipher_version=${destination.cipherVersion}
               AND c.encrypted_credentials=${destination.encryptedCredentials}`.pipe(
               Effect.orDie
             );
@@ -1736,24 +1760,16 @@ export class ChannelMessageService extends Context.Service<
               );
           return null;
         }
-        const result = yield* Effect.gen(function* () {
-          if (destination.provider === "telegram") {
-            yield* verifyTelegramSend(
-              telegramApi,
-              credentials,
-              destination,
-              message.media
-            );
-          }
-          return yield* adapter.send({
+        const result = yield* adapter
+          .send({
             beforeWrite,
             credentials,
             destination,
             message,
             options: claim.options,
             replyToRemoteId,
-          });
-        }).pipe(Effect.result);
+          })
+          .pipe(Effect.result);
         if (result._tag === "Success") {
           yield* sql`UPDATE channel_message_deliveries SET status = 'succeeded', remote_message_ids = ${[...result.success.remoteMessageIds]}::text[], remote_url = ${result.success.remoteUrl}, error = NULL, updated_at = now() WHERE ${owned} AND status IN ('running','unknown')`.pipe(
             Effect.orDie

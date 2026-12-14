@@ -5,7 +5,7 @@ Run `delulu channel connect discord` with credential JSON containing `webhookUrl
 Use an incoming webhook created for the intended server channel. Anyone with the URL can post through it. Keep it out of tickets and logs. Rotate it in Discord if disclosed.
 
 1. In Channel messages, connect the webhook using a workspace account with account management access.
-2. Enable Developer Mode in Discord and copy the channel ID. Add that ID as the destination. The service verifies the webhook and checks its current channel again before sending.
+2. Enable Developer Mode in Discord and copy the channel ID. Add that ID as the destination. The service checks both the saved webhook ID and its channel before each send or edit. A replacement webhook in the same channel requires a new connection.
 3. Save a revision, select the destination and send or schedule it. The delivery records the Discord message ID and link. An edit changes the text and keeps the original attachments.
 
 The same flow is available under `/v1/workspaces/{workspaceId}`. Send `{"webhookUrl":"<secret>"}` to `POST /channel-connections/discord`, then `{"chatId":"<channel ID>"}` to `POST /channel-connections/{id}/destinations`. Use the returned destination ID in the channel message delivery request. Keep snowflakes as strings.

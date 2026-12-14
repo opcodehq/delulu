@@ -9,6 +9,7 @@ import {
 import { channelFilename, downloadChannelFile } from "./channel-file";
 
 const channelId = /^[CG][A-Z0-9]{8,19}$/;
+const installationId = /^[A-Z0-9]+$/;
 const tokenPattern = /^xoxb-[a-zA-Z0-9-]{10,240}$/;
 export const slackTimestamp = /^[1-9]\d{8,11}\.\d{6}$/;
 const fileId = /^F[A-Z0-9]{8,19}$/;
@@ -106,8 +107,14 @@ const request = (
         throw new Error("Slack HTTP error");
       }
       const data = (await response.json()) as Result;
-      if (data?.ok !== true) {
-        if (data?.error && definiteErrors.has(data.error)) {
+      if (data?.ok !== true || data.error !== undefined) {
+        if (
+          data?.ok === false &&
+          data.error &&
+          definiteErrors.has(data.error) &&
+          data.ts === undefined &&
+          data.files === undefined
+        ) {
           throw rejected("Slack rejected the request (" + data.error + ").");
         }
         throw new Error("Unconfirmed response");
@@ -127,7 +134,14 @@ const request = (
 export const verifySlackBot = (token: string) =>
   Effect.gen(function* () {
     const result = yield* request(token, "auth.test");
-    if (!(result.team_id && result.bot_id && result.team)) {
+    if (
+      typeof result.team_id !== "string" ||
+      !installationId.test(result.team_id) ||
+      typeof result.bot_id !== "string" ||
+      !installationId.test(result.bot_id) ||
+      typeof result.team !== "string" ||
+      !result.team.trim()
+    ) {
       return yield* unavailable();
     }
     return {
@@ -138,11 +152,18 @@ export const verifySlackBot = (token: string) =>
 export const verifySlackChannel = (
   token: string,
   id: string,
+  accountId: string,
   thread?: number
 ) =>
   Effect.gen(function* () {
     if (!channelId.test(id) || thread !== undefined) {
       return yield* rejected("Enter a Slack channel ID.");
+    }
+    const bot = yield* verifySlackBot(token);
+    if (bot.accountId !== accountId) {
+      return yield* rejected(
+        "Slack installation changed. Reconnect the selected workspace and bot."
+      );
     }
     const { channel } = yield* request(token, "conversations.info", {
       channel: id,
@@ -151,12 +172,13 @@ export const verifySlackChannel = (
       !channel ||
       typeof channel === "string" ||
       channel.id !== id ||
-      !channel.name ||
+      typeof channel.name !== "string" ||
+      !channel.name.trim() ||
       channel.is_member !== true ||
       channel.is_archived !== false ||
       channel.is_im ||
       channel.is_mpim ||
-      !(channel.is_channel || channel.is_group)
+      !(channel.is_channel === true || channel.is_group === true)
     ) {
       return yield* rejected("Invite the Slack app to an active channel.");
     }
@@ -259,10 +281,11 @@ const upload = (
     const url = ticket.upload_url;
     if (
       !(
-        id &&
+        typeof id === "string" &&
         fileId.test(id) &&
         !issued.has(id) &&
-        url?.startsWith("https://files.slack.com/upload/")
+        typeof url === "string" &&
+        url.startsWith("https://files.slack.com/upload/")
       )
     ) {
       return yield* unavailable();
@@ -307,7 +330,7 @@ const write = (input: Send, editId?: string) =>
     if (replyToRemoteId && !slackTimestamp.test(replyToRemoteId)) {
       return yield* rejected("Choose a Slack parent message with a timestamp.");
     }
-    yield* verifySlackChannel(token, channel);
+    yield* verifySlackChannel(token, channel, destination.accountId);
     const thread: Record<string, string> = replyToRemoteId
       ? { thread_ts: replyToRemoteId }
       : {};
@@ -323,7 +346,7 @@ const write = (input: Send, editId?: string) =>
         { concurrency: 1 }
       );
       // Private uploads may outlast membership. Check again at the share boundary.
-      yield* verifySlackChannel(token, channel);
+      yield* verifySlackChannel(token, channel, destination.accountId);
       yield* input.beforeWrite;
       const result = yield* request(token, "files.completeUploadExternal", {
         channel_id: channel,
@@ -332,7 +355,8 @@ const write = (input: Send, editId?: string) =>
         ...(message.formatted.text ? { blocks } : {}),
       });
       if (
-        result.files?.length !== files.length ||
+        !Array.isArray(result.files) ||
+        result.files.length !== files.length ||
         files.some((f, i) => result.files?.[i]?.id !== f.id)
       ) {
         return yield* unknown();

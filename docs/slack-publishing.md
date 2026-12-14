@@ -2,6 +2,8 @@
 
 Run `delulu channel connect slack` with credential JSON containing `botToken` on standard input from a trusted secret manager. Use `delulu channel add "$CONNECTION_ID" --file destination.json` with the channel ID as a string in `chatId`. MCP can verify a destination on an existing connection using `add_channel_destination`. Keep credentials out of tool arguments.
 
+Delulu compares the workspace ID and bot ID with the saved installation when adding a destination, sending, editing and sharing uploaded files. If the token changes during destination setup, verify the channel again with the new token.
+
 The worker rechecks the publisher’s workspace access, the connection and the delivery attempt before each private file upload, the final share and each text send or edit. Disconnecting cannot recall a request already sent to Slack.
 
 Use a Slack app installed by a workspace owner. This flow accepts a bot token for an existing installation. Hosted OAuth installation remains separate.
