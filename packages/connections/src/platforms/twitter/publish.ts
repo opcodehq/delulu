@@ -24,7 +24,11 @@ import {
   publishRejected,
 } from "../../errors";
 import { savePublishProgress } from "../../publish-progress";
-import { inspectMedia, readMediaRange } from "../../remote-media";
+import {
+  inspectMedia,
+  type MediaSource,
+  readMediaRange,
+} from "../../remote-media";
 import { ConnectionStore } from "../../services/connection-store";
 import { ensureFreshCredentials } from "../../services/token-service";
 import { isPostId, publishThread } from "../../thread-checkpoint";
@@ -184,17 +188,16 @@ const initializeChunkedUpload = (
 const uploadChunks = (
   client: Client,
   mediaId: string,
-  fileUrl: string,
-  fileSize: number,
-  mimeType: string
+  source: MediaSource
 ): Effect.Effect<void, ConnectionError> => {
+  const fileSize = source.size;
   const totalChunks = Math.ceil(fileSize / CHUNK_SIZE);
 
   const uploadAllChunks = async (): Promise<void> => {
     for (let i = 0; i < totalChunks; i++) {
       const start = i * CHUNK_SIZE;
       const end = Math.min(start + CHUNK_SIZE, fileSize);
-      const chunk = Buffer.from(await readMediaRange(fileUrl, start, end - 1));
+      const chunk = Buffer.from(await readMediaRange(source, start, end - 1));
 
       await client.media.appendUpload(mediaId, {
         media: chunk.toString("base64"),
@@ -205,7 +208,7 @@ const uploadChunks = (
 
   return Effect.tryPromise({
     try: () => uploadAllChunks(),
-    catch: () => networkError(PROVIDER, "chunk upload"),
+    catch: (error) => fromUnknownHttp(PROVIDER, error),
   });
 };
 
@@ -270,10 +273,11 @@ const uploadMediaToTwitter = (
     if (!fileUrl) {
       return yield* invalidMedia(PROVIDER, "Missing media URL");
     }
-    const { size, mimeType: declared } = yield* Effect.tryPromise({
+    const source = yield* Effect.tryPromise({
       try: () => inspectMedia(fileUrl),
       catch: (e) => fromUnknownHttp(PROVIDER, e),
     });
+    const { size, mimeType: declared } = source;
     const type = declared.split(";")[0].trim().toLowerCase();
     const mimeType =
       type === "application/octet-stream" ? getMimeType(fileUrl) : type;
@@ -301,7 +305,7 @@ const uploadMediaToTwitter = (
 
     if (isSmallImage) {
       const bytes = yield* Effect.tryPromise({
-        try: () => readMediaRange(fileUrl, 0, size - 1),
+        try: () => readMediaRange(source, 0, size - 1),
         catch: (e) => fromUnknownHttp(PROVIDER, e),
       });
       return yield* oneShotUpload(client, Buffer.from(bytes), mediaCategory);
@@ -313,7 +317,7 @@ const uploadMediaToTwitter = (
       mimeType,
       mediaCategory
     );
-    yield* uploadChunks(client, mediaId, fileUrl, size, mimeType);
+    yield* uploadChunks(client, mediaId, source);
     const { processingRequired } = yield* finalizeUpload(client, mediaId);
     if (processingRequired) {
       yield* waitForProcessing(client, mediaId);

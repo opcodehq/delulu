@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { strongMediaEtag } from "../../remote-media";
 import { MAX_FILE_SIZE } from "./constants";
 
 const videoIdPattern = /^[a-zA-Z0-9_-]+$/;
@@ -37,6 +38,7 @@ const upload = z.object({
   youtubeThumbnailComplete: z.never().optional(),
   youtubeThumbnailError: z.never().optional(),
   youtubeUploadUrl: z.string().refine(validUploadSession),
+  youtubeUploadEtag: z.string().regex(strongMediaEtag).optional(),
   youtubeUploadSize: z.number().int().positive().max(MAX_FILE_SIZE).optional(),
   youtubeBinding: binding.optional(),
 });
@@ -55,7 +57,10 @@ export function canResumeYouTube(
     "youtubeVideoId" in state
       ? video.safeParse(state).data
       : upload.safeParse(state).data;
-  if (!saved) {
+  if (
+    !saved ||
+    ("youtubeUploadEtag" in state && !("youtubeUploadSize" in state))
+  ) {
     return false;
   }
   // Existing uploads predate the binding. They still require a live channel

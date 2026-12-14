@@ -140,16 +140,23 @@ delulu post --file article.md --to x:connection_456 --article "Title" --media co
 ## Operate the lifecycle
 
 - List and inspect: use `delulu posts [--status ...]`, `delulu show <post-id>`,
-  `list_posts`, or `get_post`. Paginate rather than assuming the first page is
-  complete.
+  `list_posts`, or `get_post`. Pass `nextCursor` to `list_posts` as `cursor`
+  until null. Keep the workspace and status filter unchanged.
+- For a pending review, use `preview_post_review` with the saved
+  `expectedRevisionId` and both `posts:read` and `reviews:read`. If the
+  revision changed, inspect the new selection before any decision.
 - Edit: use `delulu edit <post-id>` for drafts or scheduled posts, or
   `update_post` with only intended changes. Supplied CLI targets or media
   replace existing values, so inspect the post first.
 - Publish an existing draft: use `delulu publish <post-id> --now` or
   `publish_post_now` only after the user has authorized immediate delivery.
-- Review: use `delulu reviews`, then perform exactly one explicit action with
-  `delulu review <post-id> --approve|--reject|--comment|--submit|--withdraw`.
-  Never approve or reject without the user's requested decision.
+- Use `delulu reviews` and `delulu review <post-id> --preview` to inspect the
+  selected revision. Review login modes are `--reviews-only read` and
+  `--reviews-only decide`. Show the user the destinations, content and timing.
+  For an explicit decision, use `--approve` or `--reject <reason>` with
+  `--revision <inspected-id>`. On a mismatch, review again. Use `--missed-now`
+  or `--missed-at <timestamp>` only with explicit instructions for overdue
+  targets. Use `--comment <text>`, `--submit` or `--withdraw` as separate actions.
 - Delete or disconnect: inspect the exact resource first. Add required `--yes`
   only when the user explicitly authorized that deletion or disconnection.
 - Usage: use `delulu usage`, `get_usage`, or `get_subscription`; distinguish

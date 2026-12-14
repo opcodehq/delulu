@@ -267,10 +267,17 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
     {
       status: z
         .enum([
+          "draft",
+          "pending_review",
+          "changes_requested",
+          "scheduled",
+          "publishing",
+          "published",
+          "partially_failed",
+          "failed",
           "SAVED",
           "PUBLISHED",
           "SCHEDULED",
-          "DELETED",
           "FAILED",
           "PROCESSING",
         ])
@@ -278,14 +285,23 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
         .describe("Filter by post status"),
       limit: z
         .number()
+        .int()
+        .min(1)
+        .max(100)
         .optional()
         .describe("Number of posts to return (max 100)"),
       cursor: z.string().optional().describe("Pagination cursor"),
       workspaceId: z.string().optional().describe("Workspace ID"),
     },
     async (params, extra) => {
+      const status =
+        params.status === "SAVED"
+          ? "draft"
+          : params.status === "PROCESSING"
+            ? "publishing"
+            : params.status?.toLowerCase();
       const result = await resolveClient(client, extra, "posts:read").listPosts(
-        params
+        { ...params, status }
       );
       return {
         content: [
@@ -327,6 +343,27 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
       ).getPostReview(postId, workspaceId);
       return {
         content: [{ type: "text" as const, text: JSON.stringify(review) }],
+      };
+    }
+  );
+
+  server.tool(
+    "preview_post_review",
+    "Preview only the selected deliveries of a pending review. Requires reviews:read and posts:read.",
+    {
+      postId: z.string().min(1),
+      workspaceId: z.string().optional(),
+      expectedRevisionId: z.string().min(1).optional(),
+    },
+    async ({ postId, workspaceId, expectedRevisionId }, extra) => {
+      resolveClient(client, extra, "reviews:read");
+      const preview = await resolveClient(
+        client,
+        extra,
+        "posts:read"
+      ).previewPostReview(postId, workspaceId, expectedRevisionId);
+      return {
+        content: [{ type: "text" as const, text: JSON.stringify(preview) }],
       };
     }
   );

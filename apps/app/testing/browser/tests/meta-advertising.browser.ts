@@ -540,10 +540,14 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
     report.getByText("Total spend · USD 123456789012345678.90 · 1 row")
   ).toBeVisible();
   await expect(report.getByRole("button", { name: "Export " })).toHaveCount(0);
+  const complete = await downloadAdReport(report, "Download full report (CSV)");
+  expect(complete).toEqual(csv);
   expect(requests).toEqual([
     query,
     query,
     { ...query, cursor: "opaque" },
+    { ...query, cursor: "opaque" },
+    query,
     { ...query, cursor: "opaque" },
   ]);
   await report.getByRole("combobox", { name: "Report level" }).click();

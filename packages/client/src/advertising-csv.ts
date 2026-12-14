@@ -3,7 +3,10 @@ import type { GoogleAdMetrics } from "./google-ads.js";
 import type { MetaAdReport } from "./meta-consent.js";
 
 /** One authorized provider response. Never include the continuation token. */
-export function advertisingCsv(report: GoogleAdMetrics | MetaAdReport) {
+export function advertisingCsv(
+  report: GoogleAdMetrics | MetaAdReport,
+  { header = true } = {}
+) {
   const common = [
     "provider",
     "account_id",
@@ -107,5 +110,8 @@ export function advertisingCsv(report: GoogleAdMetrics | MetaAdReport) {
       );
     }
   }
-  return lines.join("\r\n") + "\r\n";
+  if (!header) {
+    lines.shift();
+  }
+  return lines.length ? lines.join("\r\n") + "\r\n" : "";
 }

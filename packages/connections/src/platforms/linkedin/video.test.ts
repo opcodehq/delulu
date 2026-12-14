@@ -216,6 +216,31 @@ it("does not publish a video returned for another owner", async () => {
 
 const first = { uploadUrl: upload + "first", firstByte: 0, lastByte: 2 };
 const second = { uploadUrl: upload + "second", firstByte: 3, lastByte: 5 };
+it("stops when the source changes between LinkedIn parts", async () => {
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(
+      new Response("abc", {
+        status: 206,
+        headers: { "content-range": "bytes 0-2/5", etag: '"first"' },
+      })
+    )
+    .mockResolvedValueOnce(new Response(null, { headers: { etag: "part-id" } }))
+    .mockResolvedValueOnce(new Response(null, { status: 412 }));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(
+    uploadVideoParts(
+      { video, uploadToken: "token", uploadInstructions: [first, second] },
+      { url: source, size: 5, etag: '"first"' }
+    )
+  ).rejects.toThrow("Media changed");
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  for (const index of [0, 2]) {
+    expect(
+      new Headers(fetcher.mock.calls[index][1].headers).get("if-match")
+    ).toBe('"first"');
+  }
+});
 it("keeps the provider part IDs in order and clips the last range to the actual file", async () => {
   const calls: string[] = [];
   vi.stubGlobal(

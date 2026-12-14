@@ -390,14 +390,37 @@ describe("X publishing formats", () => {
     });
   });
 
-  it("uploads video through the current chunked media SDK", async () => {
-    mockMedia("video");
+  it.each([
+    "range",
+    "whole",
+    "weak",
+    "replaced",
+  ])("uploads X video only from an unchanged source (%s)", async (mode) => {
+    if (mode === "range") {
+      mockMedia("video");
+    } else {
+      const media = (etag: string) =>
+        new Response("video", {
+          headers: { "content-length": "5", "content-type": "video/mp4", etag },
+        });
+      vi.stubGlobal(
+        "fetch",
+        vi
+          .fn()
+          .mockResolvedValueOnce(
+            media(mode === "weak" ? 'W/"weak"' : '"original"')
+          )
+          .mockResolvedValueOnce(
+            media(mode === "replaced" ? '"replacement"' : '"original"')
+          )
+      );
+    }
     xdk.initializeUpload.mockResolvedValue({ data: { id: "media-video" } });
     xdk.appendUpload.mockResolvedValue({ data: {} });
     xdk.finalizeUpload.mockResolvedValue({ data: {} });
     xdk.create.mockResolvedValue({ data: { id: "106" } });
 
-    await Effect.runPromise(
+    const publishing = Effect.runPromise(
       twitterPublisher
         .publish({
           socialProviderId: "connection_x",
@@ -420,6 +443,15 @@ describe("X publishing formats", () => {
         .pipe(Effect.provide(currentStore()))
     );
 
+    if (mode === "replaced") {
+      await expect(publishing).rejects.toMatchObject({ code: "INVALID_MEDIA" });
+      expect(xdk.initializeUpload).toHaveBeenCalledTimes(1);
+      expect(xdk.appendUpload).not.toHaveBeenCalled();
+      expect(xdk.finalizeUpload).not.toHaveBeenCalled();
+      expect(xdk.create).not.toHaveBeenCalled();
+      return;
+    }
+    await publishing;
     expect(xdk.initializeUpload).toHaveBeenCalledWith({
       totalBytes: 5,
       mediaType: "video/mp4",

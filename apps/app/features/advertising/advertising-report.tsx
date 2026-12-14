@@ -24,6 +24,7 @@ import {
 } from "@delulu/design-system/components/ui/select";
 import { useRef, useState } from "react";
 import { downloadCsv } from "@/shared/download-csv";
+import { FullReportDownload } from "./full-report-download";
 import { GoogleInventory } from "./google-inventory";
 import type { AdConnection, SavedAccount } from "./linked-accounts";
 import {
@@ -216,6 +217,15 @@ export function AdvertisingReport({
   >();
   const [offset, setOffset] = useState(0);
   const page = result && "rows" in result ? result : undefined;
+  const filename =
+    page &&
+    [
+      "account" in page ? "google-ads" : "meta",
+      account.id,
+      page.level,
+      page.since,
+      page.until,
+    ].join("-");
   const googleSettings =
     result &&
     ("campaigns" in result || "items" in result) &&
@@ -284,6 +294,88 @@ export function AdvertisingReport({
       data.until === range.until
     );
   }
+  async function read(cursor?: string, signal?: AbortSignal) {
+    const params = { workspaceId };
+    const selection = {
+      grantId: account.grantId,
+      ...(cursor ? { cursor } : {}),
+    };
+    if (
+      connection.provider === "Meta" &&
+      level !== "adGroup" &&
+      level !== "adGroups"
+    ) {
+      const payload = { ...selection, accountId: account.id };
+      const request = { params, payload };
+      const data =
+        level === "campaigns"
+          ? await runEffect(connection.client.campaigns(request))
+          : level === "ads"
+            ? await runEffect(connection.client.ads(request))
+            : level === "adSets"
+              ? await runEffect(connection.client.adSets(request))
+              : level === "creatives"
+                ? await runEffect(connection.client.creatives(request))
+                : await runEffect(
+                    connection.client.report({
+                      params,
+                      payload: { ...payload, level, ...range },
+                    }),
+                    signal
+                  );
+      if (
+        data.accountId !== account.id ||
+        ("currency" in data && data.currency !== account.currency) ||
+        ("rows" in data &&
+          (data.timeZone !== account.timeZone || !matchesRange(data)))
+      ) {
+        throw new Error("Report does not match the selected account or dates.");
+      }
+      return data;
+    }
+    if (
+      connection.provider === "Google Ads" &&
+      level !== "adset" &&
+      level !== "adSets"
+    ) {
+      const payload = { ...selection, customerId: account.id };
+      const data =
+        level === "ads" || level === "adGroups"
+          ? await runEffect(
+              connection.client.deliverySettings({
+                params,
+                payload: { ...payload, kind: level },
+              })
+            )
+          : level === "campaigns"
+            ? await runEffect(connection.client.campaigns({ params, payload }))
+            : level === "creatives"
+              ? await runEffect(connection.client.assets({ params, payload }))
+              : await runEffect(
+                  connection.client.report({
+                    params,
+                    payload: { ...payload, level, ...range },
+                  }),
+                  signal
+                );
+      const current = data.account;
+      if (
+        current.customerId !== account.id ||
+        current.loginCustomerId !== account.loginCustomerId ||
+        current.currency !== account.currency ||
+        current.timeZone !== account.timeZone ||
+        current.testAccount !== account.testAccount ||
+        ("items" in data && data.kind !== level) ||
+        current.manager ||
+        current.status !== "ENABLED" ||
+        ("rows" in data && !matchesRange(data))
+      ) {
+        throw new Error("Report does not match the selected account or dates.");
+      }
+      return data;
+    }
+    throw new Error("Unsupported report level.");
+  }
   async function load(cursor?: string) {
     if (!valid || busy) {
       return;
@@ -303,86 +395,7 @@ export function AdvertisingReport({
       setResult(data);
     }
     try {
-      const params = { workspaceId };
-      const selection = {
-        grantId: account.grantId,
-        ...(cursor ? { cursor } : {}),
-      };
-      if (
-        connection.provider === "Meta" &&
-        level !== "adGroup" &&
-        level !== "adGroups"
-      ) {
-        const payload = { ...selection, accountId: account.id };
-        const request = { params, payload };
-        const data =
-          level === "campaigns"
-            ? await runEffect(connection.client.campaigns(request))
-            : level === "ads"
-              ? await runEffect(connection.client.ads(request))
-              : level === "adSets"
-                ? await runEffect(connection.client.adSets(request))
-                : level === "creatives"
-                  ? await runEffect(connection.client.creatives(request))
-                  : await runEffect(
-                      connection.client.report({
-                        params,
-                        payload: { ...payload, level, ...range },
-                      })
-                    );
-        if (
-          data.accountId !== account.id ||
-          ("currency" in data && data.currency !== account.currency) ||
-          ("rows" in data &&
-            (data.timeZone !== account.timeZone || !matchesRange(data)))
-        ) {
-          setFailure({ cursor });
-          return;
-        }
-        show(data);
-      } else if (
-        connection.provider === "Google Ads" &&
-        level !== "adset" &&
-        level !== "adSets"
-      ) {
-        const payload = { ...selection, customerId: account.id };
-        const data =
-          level === "ads" || level === "adGroups"
-            ? await runEffect(
-                connection.client.deliverySettings({
-                  params,
-                  payload: { ...payload, kind: level },
-                })
-              )
-            : level === "campaigns"
-              ? await runEffect(
-                  connection.client.campaigns({ params, payload })
-                )
-              : level === "creatives"
-                ? await runEffect(connection.client.assets({ params, payload }))
-                : await runEffect(
-                    connection.client.report({
-                      params,
-                      payload: { ...payload, level, ...range },
-                    })
-                  );
-        const current = data.account;
-        if (
-          current.customerId !== account.id ||
-          current.loginCustomerId !== account.loginCustomerId ||
-          current.currency !== account.currency ||
-          current.timeZone !== account.timeZone ||
-          current.testAccount !== account.testAccount ||
-          ("items" in data && data.kind !== level) ||
-          current.manager ||
-          current.status !== "ENABLED" ||
-          ("rows" in data && !matchesRange(data))
-        ) {
-          setFailure({ cursor });
-          return;
-        }
-        show(data);
-      }
+      show(await read(cursor));
     } catch {
       setFailure({ cursor });
     } finally {
@@ -508,19 +521,9 @@ export function AdvertisingReport({
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 className="min-h-11"
-                onClick={() => {
-                  const provider = "account" in page ? "google-ads" : "meta";
-                  downloadCsv(
-                    [
-                      provider,
-                      account.id,
-                      page.level,
-                      page.since,
-                      page.until,
-                    ].join("-") + ".csv",
-                    advertisingCsv(page)
-                  );
-                }}
+                onClick={() =>
+                  downloadCsv(filename + ".csv", advertisingCsv(page))
+                }
                 variant="outline"
               >
                 Export {page.rows.length}{" "}
@@ -532,6 +535,19 @@ export function AdvertisingReport({
                   : "Exports this batch only."}
               </p>
             </div>
+          )}
+          {(page.nextCursor ||
+            (summary && summary.count > page.rows.length)) && (
+            <FullReportDownload
+              filename={filename + "-full.csv"}
+              read={async (cursor, signal) => {
+                const data = await read(cursor, signal);
+                if (!("rows" in data)) {
+                  throw new Error("Expected a report page.");
+                }
+                return data;
+              }}
+            />
           )}
           {"account" in page && page.rows.length > 0 && (
             <p className="text-muted-foreground text-sm">

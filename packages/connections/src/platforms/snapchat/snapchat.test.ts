@@ -174,6 +174,21 @@ it.each([
   expect(save).not.toHaveBeenCalled();
   expect(result).toMatchObject({ failure: { code: "PROFILE_NOT_FOUND" } });
 });
+it("does not send a Spotlight part when the video size changes after inspection", async () => {
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(profile))
+    .mockResolvedValueOnce(inspect(20))
+    .mockResolvedValueOnce(Response.json(media))
+    .mockResolvedValueOnce(range(0, 19, 25))
+    .mockResolvedValueOnce(Response.json(ok));
+  vi.stubGlobal("fetch", request);
+  const save = vi.fn();
+  const result = await publish({ persistProviderState: save });
+  expect(request).toHaveBeenCalledTimes(4);
+  expect(save).not.toHaveBeenCalled();
+  expect(result).toMatchObject({ failure: { code: "PUBLISH_REJECTED" } });
+});
 it("uploads one CBC stream across bounded reads before submitting the exact finalized media", async () => {
   const part = 8 * 1024 * 1024;
   const size = part + 17;

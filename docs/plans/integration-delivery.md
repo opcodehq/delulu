@@ -367,7 +367,9 @@ On 2026-12-14, 289 app tests and 38 desktop and mobile advertising checks passed
 
 During a report run, the dashboard discards a batch if a Google Ads or Meta entity repeats or the provider returns a previously seen cursor. Google ad identities include the group ID. **Retry next results** requests the same continuation without exporting the rejected batch. **Run report** starts a new history. Local tests on 2026-12-14 reproduced four failures across desktop and mobile before the fix. All 38 advertising browser checks and 284 app tests passed afterward. See `.context/pin-validation-ads-pages-*.log`.
 
-Run a Google Ads or Meta metrics report and choose **Export**. The count includes every row in the current provider response, even across local groups of 25. If more results are available, save each batch separately. The file records the account, currency, time zone, inclusive dates, retrieval timestamp and whether another batch exists. Import IDs and decimal strings as text when checking precision in a spreadsheet.
+Run a Google Ads or Meta metrics report and choose **Export**. The count includes every row in the current provider response, even across local groups of 25. This saves the displayed batch. For paginated results, **Download full report (CSV)** starts a fresh read from the first batch. It keeps the on-screen total and pagination unchanged. Every row records the account, currency, time zone, inclusive dates, retrieval timestamp and whether its source batch had a continuation. A final empty response can end the export without adding a row. A fresh read may differ from the batches on screen. Import IDs and decimal strings as text when checking precision in a spreadsheet.
+
+The full download stops without saving a partial file if the selection changes, a read fails, or the provider repeats a row or cursor. Use **Cancel download** to stop early. Browser exports support up to 100 batches, 100,000 rows and 32 MiB per file. Narrow the date range or save the individual batches for larger reports.
 
 Compare Google cost in micros and conversions against the same direct or manager route and account type. Compare Meta actions by type and attribution setting. Each Meta entity occupies one row with its actions in a JSON cell so summing spend counts each entity once. Blank metrics indicate unavailable data. Exports use the validated response already in the browser and omit grants and pagination tokens.
 
@@ -602,6 +604,12 @@ Before implementation, the API rejected Bluesky and the dashboard omitted the in
 [Farcaster reports](../features/farcaster-analytics.md) count lifetime interactions by delivery day for up to 25 workspace casts in each completed UTC period. The dashboard, CLI, MCP and analytics API share the report. Refresh verifies signer approval and cast ownership. Missing counters and incomplete days remain unavailable.
 
 The API originally rejected Farcaster. The new PostgreSQL test covers both periods, delivery deletion and revoked access. Local checks passed 198 API, 291 service, 474 connection, 244 app, 19 MCP and 99 CLI tests, 261 service and 111 API integration tests on disposable PostgreSQL, and 26 desktop and mobile analytics browser checks. Evidence is in `.context/cast-report-*.log`. Live account access, counts and costs still need verification.
+
+### CLI review decisions · 2026-12-14
+
+The [review guide](../features/publication-approval.md#review-from-the-cli) documents the new required revision argument for CLI approval and rejection, scoped login and explicit missed-slot options. The CLI and dashboard pair selected content with destinations by group ID and reject mismatched target revisions. Keep older CLI consumers on their existing version until their scripts pass the reviewed ID.
+
+On loopback HTTP with disposable PostgreSQL, a read-only key previewed the selected Threads delivery and could not approve it. A stale revision conflicted. The matching decision and its replay produced one job carrying the selected revision and scheduled time. The device grant tests inspect the requested scopes before authorization. They do not establish live consent.
 
 ### MCP review submissions · 2026-12-13
 

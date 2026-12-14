@@ -72,7 +72,7 @@ it("pages through deliveries and requires explicit confirmation for one replay",
   );
 }, 15_000);
 
-it("requests only the selected delivery grants without expanding normal login", async () => {
+it("requests only the selected webhook or review grants without expanding normal login", async () => {
   const scopes: (string | null)[] = [];
   const oauth = createServer(async (req, res) => {
     if (
@@ -115,17 +115,33 @@ it("requests only the selected delivery grants without expanding normal login", 
           [],
           ["--webhooks-only", "read"],
           ["--webhooks-only", "replay"],
+          ["--reviews-only", "read"],
+          ["--reviews-only", "decide"],
         ]) {
           await expect(
             run("login", "--issuer", issuer, ...args)
           ).rejects.toThrow("Could not start device login: 403");
         }
-        expect(scopes).toHaveLength(3);
+        await expect(
+          run(
+            "login",
+            "--issuer",
+            issuer,
+            "--reviews-only",
+            "read",
+            "--webhooks-only",
+            "read"
+          )
+        ).rejects.toMatchObject({ code: 2 });
+        expect(scopes).toHaveLength(5);
+        expect(scopes[0]).not.toContain("reviews:");
         expect(scopes[0]).toContain("posts:read");
         expect(scopes[0]).not.toContain("webhooks:");
         expect(scopes.slice(1)).toEqual([
           "webhooks:read",
           "webhooks:read webhooks:write",
+          "posts:read reviews:read",
+          "posts:read reviews:read reviews:write",
         ]);
       }
     );

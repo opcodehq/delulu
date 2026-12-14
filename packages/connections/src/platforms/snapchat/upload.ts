@@ -58,7 +58,8 @@ export async function uploadSpotlight(
   url: string,
   beforeWrite: () => Promise<void>
 ) {
-  const { size, mimeType } = await inspectMedia(url);
+  const source = await inspectMedia(url);
+  const { size, mimeType } = source;
   if (!spotlightFileValid(mimeType.split(";")[0]?.toLowerCase() ?? "", size)) {
     return null;
   }
@@ -94,7 +95,7 @@ export async function uploadSpotlight(
   const finalize = uploadUrl(media.finalize_path, profileId, media.media_id);
   for (let start = 0; start < size; start += partSize) {
     const end = Math.min(size, start + partSize);
-    const bytes = await readMediaRange(url, start, end - 1);
+    const bytes = await readMediaRange(source, start, end - 1);
     const encrypted = await crypto.subtle.encrypt(
       { name: "AES-CBC", iv },
       key,

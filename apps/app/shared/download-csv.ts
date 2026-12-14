@@ -1,4 +1,4 @@
-export function downloadCsv(filename: string, contents: string) {
+export function downloadCsv(filename: string, contents: string | Blob) {
   const file = new Blob([contents], { type: "text/csv;charset=utf-8" });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(file);

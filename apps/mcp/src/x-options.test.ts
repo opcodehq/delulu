@@ -23,8 +23,14 @@ const skyPost = {
   cid: "bafyreig2fjxi3rptqdgylg7e5hmjl6mcke7rn2b6cugzlqq3i4zu6rq52q",
 };
 const fakeApi = (targets: readonly unknown[] = [], draft: object = {}) => {
-  const create = vi.fn((request: unknown) => Effect.succeed(request));
-  const update = vi.fn((request: unknown) => Effect.succeed(request));
+  const create = vi.fn(
+    (request: { params: { workspaceId: string }; payload: unknown }) =>
+      Effect.succeed({ id: "post_aaaaaaaaaaaa", ...request.params })
+  );
+  const update = vi.fn(
+    (request: { params: { workspaceId: string }; payload: unknown }) =>
+      Effect.succeed({ id: "post_aaaaaaaaaaaa", ...request.params })
+  );
   const blueskyPost = vi.fn(() =>
     Effect.succeed({
       post: skyPost,
@@ -62,6 +68,8 @@ const fakeApi = (targets: readonly unknown[] = [], draft: object = {}) => {
       update,
       get: () =>
         Effect.succeed({
+          workspaceId,
+          id: "post_aaaaaaaaaaaa",
           groups: [
             {
               id: "default",

@@ -66,6 +66,7 @@ import {
   presentReviews,
   presentWorkspaces,
 } from "./presentation.js";
+import { registerReviewCommand } from "./review.js";
 import {
   type CommandContext,
   executeCommand,
@@ -181,7 +182,10 @@ const helpExamples: Readonly<Record<string, readonly string[]>> = {
     'delulu post --file article.md --to x --article "Article title" --draft',
   ],
   posts: ["delulu posts --status scheduled"],
-  review: ["delulu review <post-id> --approve"],
+  review: [
+    "delulu review <post-id> --preview",
+    "delulu review <post-id> --approve --revision <revision-id>",
+  ],
 };
 
 const exitCodes = {
@@ -234,6 +238,23 @@ program.action(() =>
   })
 );
 
+function loginScopes(options: {
+  reviewsOnly?: "read" | "decide";
+  webhooksOnly?: "read" | "replay";
+}) {
+  if (options.reviewsOnly) {
+    return options.reviewsOnly === "decide"
+      ? "posts:read reviews:read reviews:write"
+      : "posts:read reviews:read";
+  }
+  if (options.webhooksOnly) {
+    return options.webhooksOnly === "replay"
+      ? "webhooks:read webhooks:write"
+      : "webhooks:read";
+  }
+  return undefined;
+}
+
 program
   .command("login")
   .description("Authorize this CLI with device login")
@@ -245,6 +266,14 @@ program
       "Request only webhook access"
     ).choices(["read", "replay"])
   )
+  .addOption(
+    new Option(
+      "--reviews-only <access>",
+      "Request post and review reads, optionally with review decisions"
+    )
+      .choices(["read", "decide"])
+      .conflicts("webhooksOnly")
+  )
   .option("--loopback", "Use loopback PKCE")
   .action((command) =>
     run(async (context) => {
@@ -252,12 +281,7 @@ program
         clientId: command.clientId,
         issuer: command.issuer,
         loopback: command.loopback,
-        scopes:
-          command.webhooksOnly === "replay"
-            ? "webhooks:read webhooks:write"
-            : command.webhooksOnly === "read"
-              ? "webhooks:read"
-              : undefined,
+        scopes: loginScopes(command),
         onChallenge: context.progress,
       });
       return {
@@ -2297,84 +2321,7 @@ program
     })
   );
 
-program
-  .command("review <post-id>")
-  .description("Act on a post review")
-  .option("--approve", "Approve the post")
-  .option("--reject <reason>", "Reject with a reason")
-  .option("--comment <text>", "Add a review comment")
-  .option("--submit", "Submit the post for review")
-  .option("--withdraw", "Withdraw the review request")
-  .option("--new", "Force a new review operation")
-  .action((postId, command) =>
-    run(async ({ client, workspaceId }) => {
-      const actions = [
-        command.approve,
-        command.reject,
-        command.comment,
-        command.submit,
-        command.withdraw,
-      ].filter(Boolean);
-      if (actions.length !== 1) {
-        throw usageError(
-          "Choose exactly one review action: --approve, --reject, --comment, --submit, or --withdraw"
-        );
-      }
-      const payload = command.approve
-        ? ({ action: "approve" } as const)
-        : command.reject
-          ? ({ action: "reject", reason: command.reject } as const)
-          : command.comment
-            ? ({ action: "comment", comment: command.comment } as const)
-            : command.submit
-              ? ({ action: "submit" } as const)
-              : ({ action: "withdraw" } as const);
-      const id = await workspaceId();
-      const operation = await prepareOperation({
-        command: "review",
-        fingerprintValue: { workspaceId: id, postId, payload },
-        forceNew: command.new,
-      });
-      if (operation.resourceId) {
-        const previous = await runEffect(
-          client.reviews.getForPost({
-            params: { workspaceId: id, postId },
-          })
-        );
-        return {
-          status: "ok",
-          message: previous ? `Review ${previous.status}` : "Review completed",
-          summary: { replayed: true },
-          data: previous,
-          next: [`delulu show ${postId}`, "delulu reviews"],
-        };
-      }
-      const params = { workspaceId: id, postId };
-      const result = await runEffect(
-        payload.action === "approve"
-          ? client.reviews.act({ params, payload })
-          : payload.action === "reject"
-            ? client.reviews.act({ params, payload })
-            : payload.action === "comment"
-              ? client.reviews.act({ params, payload })
-              : payload.action === "submit"
-                ? client.reviews.act({ params, payload })
-                : client.reviews.act({ params, payload })
-      );
-      await completeOperation(operation.operationId, postId);
-      return {
-        status: "ok",
-        message: `Review ${result.status}`,
-        data: {
-          id: result.id,
-          post: result.postId,
-          state: result.status,
-          action: payload.action,
-        },
-        next: [`delulu show ${postId}`, "delulu reviews"],
-      };
-    })
-  );
+registerReviewCommand(program, run);
 
 const integrate = program
   .command("integrate")
