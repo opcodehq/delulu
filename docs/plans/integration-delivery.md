@@ -786,6 +786,12 @@ New Bluesky checkpoints include the post, connection, author DID and segment cou
 
 A competing-worker regression reproduced a deadlock between the workspace stats trigger and the worker’s billing lock. Lease acquisition now skips locked posts and targets and requests a fresh read after one second. It does not increment the target attempt counter while waiting. The local worker suite covers both lock conflicts, concurrent recovery, changed identity and conflicting outcomes. Evidence is in `.context/bs-deadlock-red.log` and `.context/bs-ownership-*`. No deployed database or live Bluesky account was used.
 
+### Facebook Page formats and verification · 2026-12-14
+
+The scheduler previously accepted a photo mixed with a Reel, and the composer missed an incompatible document. Submission now checks the ready media in the workspace against the same album and video rules as the composer and publisher. Drafts remain editable. Seven [Page verification cases](launch-provider-acceptance.md#social-status-notes-audited-2026-12-10) require explicit selection. They check the Page ID before publication and the saved receipt after delivery. Reusing a Page run with changed input fails closed.
+
+Local checks passed 1,314 backend and 257 app unit tests, 564 disposable database tests and 58 desktop and dark mobile browser cases. The production-account test stayed skipped. The manifest and simulated worker tests cover separate parts of the verification flow. See `.context/fb-media-*.log` and `.context/fb-case-*.log`. Actual Page permissions, delivery and rendering remain unverified.
+
 ### Instagram Trial Reel media changes · 2026-12-14
 
 An image scheduled with Trial Reel enabled previously reached the regular feed container request. The composer, submission service and publisher now require exactly one video. Drafts can retain the setting after a media change, and the switch lets the author turn it off. The service checks ready media in the target workspace. The opt-in verification runner also rejects a Story or Trial Reel configured as an ordinary Reel.

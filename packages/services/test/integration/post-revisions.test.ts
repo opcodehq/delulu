@@ -1449,3 +1449,74 @@ it("validates cover references against workspace media before scheduling and rel
     }).pipe(Effect.provide(App))
   );
 });
+
+it("validates all Facebook attachments in the workspace before review or delivery", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const setup = yield* fixture;
+      const other = yield* fixture;
+      const sql = yield* SqlClient.SqlClient;
+      const posts = yield* PostService;
+      const target = setup.value.targets[0]!;
+      const photo = makeId(MediaId);
+      const video = makeId(MediaId);
+      const foreign = makeId(MediaId);
+      yield* sql`UPDATE connections SET platform='FACEBOOK' WHERE id=${target.connectionId}`;
+      yield* sql`INSERT INTO media(id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,status) VALUES
+    (${photo},${setup.workspaceId},${photo},'https://example.test/p.jpg','image','image/jpeg',50,'ready'),
+    (${video},${setup.workspaceId},${video},'https://example.test/v.mp4','video','video/mp4',500,'ready'),
+    (${foreign},${other.workspaceId},${foreign},'https://example.test/f.jpg','image','image/jpeg',50,'ready')`;
+      const submit = (
+        ids: string[],
+        intent: "draft" | "schedule" | "publish_now",
+        submitForReview = false
+      ) =>
+        posts.create({
+          ...setup,
+          value: {
+            intent,
+            submitForReview,
+            targets: [
+              {
+                ...target,
+                scheduledAt: intent === "schedule" ? target.scheduledAt : null,
+                settings: {
+                  platform: "FACEBOOK",
+                  values: { privacy: "PUBLIC" },
+                },
+              },
+            ],
+            groups: [
+              {
+                ...setup.value.groups[0]!,
+                segments: [
+                  { text: "Page post", media: ids.map((id) => ({ id })) },
+                ],
+              },
+            ],
+          },
+        });
+      yield* submit([photo, video], "draft");
+      for (const ids of [
+        [photo, video],
+        [video, video],
+        [photo, foreign],
+        new Array<string>(11).fill(photo),
+      ]) {
+        expect(yield* submit(ids, "schedule").pipe(Effect.flip)).toMatchObject({
+          _tag: "ValidationError",
+          issues: [{ path: "targets[0].groupId" }],
+        });
+      }
+      expect(
+        yield* submit([photo, video], "publish_now", true).pipe(Effect.flip)
+      ).toMatchObject({ _tag: "ValidationError" });
+      yield* submit([video], "schedule");
+      yield* submit([photo], "schedule");
+      yield* sql`UPDATE media SET deleted_at=now() WHERE id=${photo}`;
+      expect(
+        yield* submit([photo], "schedule").pipe(Effect.flip)
+      ).toMatchObject({ _tag: "ValidationError" });
+    }).pipe(Effect.provide(App))
+  );
+});

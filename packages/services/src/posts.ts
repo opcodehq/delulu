@@ -24,6 +24,7 @@ import {
 import { blueskyCardIssue } from "@delulu/core/publishing/bluesky";
 import {
   type FacebookStoryMedia,
+  facebookFeedMediaIssue,
   facebookLinkIssue,
   facebookPageAudienceIssue,
   facebookStoryIssue,
@@ -494,9 +495,12 @@ export class PostService extends Context.Service<
             continue;
           }
           submittedGroups.add(target.groupId);
-          if (
-            (target.settings.platform === "FACEBOOK" &&
-              target.settings.values.shareToStory) ||
+          if (target.settings.platform === "FACEBOOK") {
+            for (const ref of segmentsByGroup.get(target.groupId)?.[0]?.media ??
+              []) {
+              mediaToCheck.add(ref.id);
+            }
+          } else if (
             (target.settings.platform === "INSTAGRAM" &&
               target.settings.values.trialReels) ||
             (target.settings.platform === "LINKEDIN" &&
@@ -670,6 +674,15 @@ export class PostService extends Context.Service<
                   path: `targets[${index}].settings.values.${field}`,
                   message: issue,
                 });
+              } else if (!values.shareToStory) {
+                const message = facebookFeedMediaIssue(
+                  (segments[0]?.media ?? []).map(
+                    (ref) => mediaById.get(ref.id)?.mediaType
+                  )
+                );
+                if (message) {
+                  issues.push({ path: `targets[${index}].groupId`, message });
+                }
               }
             }
             const message = facebookPageAudienceIssue(

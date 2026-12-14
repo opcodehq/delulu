@@ -1,6 +1,227 @@
 {
   "cases": [
     {
+      "name": "facebook-text",
+      "platform": "FACEBOOK",
+      "connectionId": "connection_facebook",
+      "pageId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "replaced-by-live-run",
+        "content": [
+          {
+            "order": 0,
+            "name": "text",
+            "text": "Facebook Page text verification",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "FACEBOOK",
+          "socialProviderId": "connection_facebook",
+          "settings": {
+            "privacy": "PUBLIC",
+            "shareToStory": false
+          }
+        }
+      }
+    },
+    {
+      "name": "facebook-link",
+      "platform": "FACEBOOK",
+      "connectionId": "connection_facebook",
+      "pageId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "replaced-by-live-run",
+        "content": [
+          {
+            "order": 0,
+            "name": "link",
+            "text": "Facebook Page link verification",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "FACEBOOK",
+          "socialProviderId": "connection_facebook",
+          "settings": {
+            "privacy": "PUBLIC",
+            "shareToStory": false,
+            "destinationLink": "https://example.test/page"
+          }
+        }
+      }
+    },
+    {
+      "name": "facebook-photo",
+      "platform": "FACEBOOK",
+      "connectionId": "connection_facebook",
+      "pageId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "replaced-by-live-run",
+        "content": [
+          {
+            "order": 0,
+            "name": "photo",
+            "text": "Facebook Page photo verification",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/1.jpg"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "FACEBOOK",
+          "socialProviderId": "connection_facebook",
+          "settings": {
+            "privacy": "PUBLIC",
+            "shareToStory": false
+          }
+        }
+      }
+    },
+    {
+      "name": "facebook-album",
+      "platform": "FACEBOOK",
+      "connectionId": "connection_facebook",
+      "pageId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "replaced-by-live-run",
+        "content": [
+          {
+            "order": 0,
+            "name": "album",
+            "text": "Facebook Page album verification",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/1.jpg"
+              },
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/2.jpg"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "FACEBOOK",
+          "socialProviderId": "connection_facebook",
+          "settings": {
+            "privacy": "PUBLIC",
+            "shareToStory": false
+          }
+        }
+      }
+    },
+    {
+      "name": "facebook-reel",
+      "platform": "FACEBOOK",
+      "connectionId": "connection_facebook",
+      "pageId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "replaced-by-live-run",
+        "content": [
+          {
+            "order": 0,
+            "name": "reel",
+            "text": "Facebook Page reel verification",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "VIDEO",
+                "url": "https://media.example.test/vertical.mp4",
+                "durationSeconds": 10
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "FACEBOOK",
+          "socialProviderId": "connection_facebook",
+          "settings": {
+            "privacy": "PUBLIC",
+            "shareToStory": false
+          }
+        }
+      }
+    },
+    {
+      "name": "facebook-photo-story",
+      "platform": "FACEBOOK",
+      "connectionId": "connection_facebook",
+      "pageId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "replaced-by-live-run",
+        "content": [
+          {
+            "order": 0,
+            "name": "photo-story",
+            "text": "",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/1.jpg"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "FACEBOOK",
+          "socialProviderId": "connection_facebook",
+          "settings": {
+            "privacy": "PUBLIC",
+            "shareToStory": true
+          }
+        }
+      }
+    },
+    {
+      "name": "facebook-video-story",
+      "platform": "FACEBOOK",
+      "connectionId": "connection_facebook",
+      "pageId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "replaced-by-live-run",
+        "content": [
+          {
+            "order": 0,
+            "name": "video-story",
+            "text": "",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "VIDEO",
+                "url": "https://media.example.test/vertical.mp4",
+                "durationSeconds": 10
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "FACEBOOK",
+          "socialProviderId": "connection_facebook",
+          "settings": {
+            "privacy": "PUBLIC",
+            "shareToStory": true
+          }
+        }
+      }
+    },
+    {
       "name": "youtube-private",
       "platform": "YOUTUBE",
       "connectionId": "connection_youtube",

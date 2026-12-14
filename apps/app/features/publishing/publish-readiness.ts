@@ -3,7 +3,10 @@ import {
   blueskyCardIssue,
   blueskyLanguageIssue,
 } from "@delulu/core/publishing/bluesky";
-import { facebookStoryIssue } from "@delulu/core/publishing/facebook";
+import {
+  facebookFeedMediaIssue,
+  facebookStoryIssue,
+} from "@delulu/core/publishing/facebook";
 import { instagramContentIssue } from "@delulu/core/publishing/instagram";
 import { linkedInContentIssue } from "@delulu/core/publishing/linkedin";
 import type {
@@ -33,6 +36,9 @@ type Segment = FullPostType["content"][number];
 function mediaIssue(socialType: SocialType, segments: Segment[]) {
   const rules = PLATFORM_MEDIA_RULES[socialType];
   const media = segments.flatMap((segment) => segment.media);
+  if (socialType === "FACEBOOK") {
+    return facebookFeedMediaIssue(media.map((item) => item.mediaType)) ?? null;
+  }
   const hasVideo = media.some((item) => item.mediaType === "VIDEO");
   const hasImage = media.some((item) => item.mediaType === "IMAGE");
   if (rules.requiresVideo && !hasVideo) {

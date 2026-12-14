@@ -4,6 +4,7 @@ import { Effect, Layer } from "effect";
 import { afterEach, expect, it, vi } from "vitest";
 import { ConnectionStore } from "../../services/connection-store";
 import { facebookPublisher } from "./publish";
+import { facebookRules } from "./rules";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -706,4 +707,24 @@ it("does not repeat a Page feed write after a lost response", async () => {
     ).code
   ).toBe("AMBIGUOUS_PUBLISH");
   expect(post).toHaveBeenCalledTimes(1);
+});
+
+it("checks Page upload URLs as well as the photo and Reel limits", () => {
+  const image: MediaType = {
+    mediaType: "IMAGE",
+    url: "https://media.test/photo.jpg",
+  };
+  const video: MediaType = {
+    mediaType: "VIDEO",
+    url: "https://media.test/reel.mp4",
+  };
+  const check = (...media: MediaType[]) =>
+    facebookRules.validate({ text: "Page", media });
+  const album = Array.from({ length: 10 }, () => image);
+  expect(check(...album).valid).toBe(true);
+  expect(check(video).valid).toBe(true);
+  expect(check(...album, image).valid).toBe(false);
+  expect(check(image, video).valid).toBe(false);
+  expect(check({ ...image, url: " " }).valid).toBe(false);
+  expect(check({ ...image, mediaType: "DOCUMENT" }).valid).toBe(false);
 });

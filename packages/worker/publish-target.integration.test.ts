@@ -2584,6 +2584,14 @@ it.each([
       target: {
         status: "published",
         platformPostId,
+        providerState: {
+          platform: "FACEBOOK",
+          postId: seeded.postId,
+          connectionId: seeded.connectionId,
+          profileId,
+          remoteId: platformPostId,
+          kind: reel ? "reel" : isStory ? "story" : "feed",
+        },
         platformPostUrl: reel
           ? "https://www.facebook.com/" + profileId + "/videos/123"
           : "",

@@ -247,3 +247,33 @@ it("never treats a Trial Reel as an ordinary image or carousel", () => {
     ]);
   }
 });
+
+it("checks the Facebook Page's own photo or Reel selection", () => {
+  const page = provider("fb", SocialTypes.FACEBOOK);
+  const photo = { mediaType: "IMAGE" } as const;
+  const video = { mediaType: "VIDEO" } as const;
+  const photos = Array.from({ length: 10 }, () => photo);
+  const check = (...media: FullPostType["content"][number]["media"]) =>
+    getPublishIssues(
+      [page],
+      post(
+        [segment("Default")],
+        [{ socialProvider: page, content: [segment("Page", media)] }]
+      )
+    );
+  expect(check()).toEqual([]);
+  expect(check(...photos)).toEqual([]);
+  expect(check(video)).toEqual([]);
+  expect(check(video, photo)).toMatchObject([
+    { message: expect.stringContaining("mixing") },
+  ]);
+  expect(check(video, video)).toMatchObject([
+    { message: expect.stringContaining("one video") },
+  ]);
+  expect(check(...photos, photo)).toMatchObject([
+    { message: expect.stringContaining("10 images") },
+  ]);
+  expect(check({ mediaType: "DOCUMENT" })).toMatchObject([
+    { message: expect.stringContaining("image or video") },
+  ]);
+});

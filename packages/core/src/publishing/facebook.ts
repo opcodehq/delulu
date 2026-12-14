@@ -122,6 +122,32 @@ export function facebookPageAudienceIssue(
   return "Facebook Page publishing supports public posts only. Select Public explicitly or remove the Page.";
 }
 
+export const FACEBOOK_MAX_IMAGES = 10;
+
+export function facebookFeedMediaIssue(types: readonly (string | undefined)[]) {
+  let videos = 0;
+  for (const type of types) {
+    if (!type) {
+      return "Choose ready Facebook attachments from this workspace";
+    }
+    const kind = type.toUpperCase();
+    if (kind === "VIDEO") {
+      videos++;
+    } else if (kind !== "IMAGE") {
+      return "Each Facebook attachment must be an image or video";
+    }
+  }
+  if (videos > 1) {
+    return "Facebook supports only one video per post";
+  }
+  if (videos && types.length > 1) {
+    return "Facebook does not support mixing videos and images";
+  }
+  if (types.length > FACEBOOK_MAX_IMAGES) {
+    return `Facebook supports at most ${FACEBOOK_MAX_IMAGES} images`;
+  }
+}
+
 export function facebookLinkIssue(
   link: string | undefined,
   segments: readonly { readonly media: readonly unknown[] }[]
