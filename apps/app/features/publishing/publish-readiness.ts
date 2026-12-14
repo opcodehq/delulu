@@ -17,6 +17,7 @@ import type {
 } from "@delulu/core/publishing/post";
 import {
   threadsPreviewIssue,
+  threadsSequenceIssue,
   threadsTopicIssue,
 } from "@delulu/core/publishing/threads";
 import {
@@ -139,6 +140,13 @@ export function getPublishIssues(
         push(target.settings.shareToStory ? "story" : "trialReels", issue);
         continue;
       }
+    }
+    if (socialType === "THREADS" && segments.length) {
+      const message = threadsSequenceIssue(segments, (item) => item.mediaType);
+      if (message) {
+        push("segment", message);
+      }
+      continue;
     }
     const media = mediaIssue(socialType, segments);
     if (media) {

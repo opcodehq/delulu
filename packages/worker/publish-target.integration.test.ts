@@ -99,6 +99,7 @@ const seed = (
   withThumbnail:
     | boolean
     | "story-photo"
+    | "root-video"
     | { thumbnailTimestamp: number } = false,
   pinterest = false,
   agency = false
@@ -156,6 +157,11 @@ const seed = (
                   ? [{ id: mediaId, altText: "A green vase" }]
                   : [],
       }));
+      if (withThumbnail === "root-video") {
+        for (const reply of segments.slice(1)) {
+          reply.media = [];
+        }
+      }
       yield* sql`INSERT INTO posts (id, workspace_id, status, content, created_by_member_id, source)
     VALUES (${postId}, ${workspaceId}, 'scheduled', ${JSON.stringify({ groups: [{ id: groupId, isDefault: true, segments }] })}::jsonb, ${memberId}, 'api')`;
       yield* sql`INSERT INTO post_targets (id, post_id, connection_id, group_id, settings, status)
@@ -1035,10 +1041,15 @@ describe("Durable publish outcomes", () => {
 
   it.each([
     "between",
+    "removed-root",
+    "removed-reply",
     "in-flight",
     "wrong-owner",
   ])("recovers a Threads reply from a %s checkpoint", async (scenario) => {
-    const seeded = await seed(["Root", "Reply"]);
+    const seeded = await seed(
+      [scenario === "removed-root" ? "" : "Root", "Reply"],
+      scenario === "removed-root" ? "root-video" : scenario === "removed-reply"
+    );
     const profileId = crypto.randomUUID();
     const token = await Effect.runPromise(
       makeTokenCipher("integration-key").encrypt("threads-token")
@@ -1059,6 +1070,9 @@ describe("Durable publish outcomes", () => {
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* sql`UPDATE connections SET platform='THREADS',profile_id=${profileId},access_token=${token.ciphertext},cipher_version='v1' WHERE id=${seeded.connectionId}`;
+        if (scenario.startsWith("removed-")) {
+          yield* sql`UPDATE media SET deleted_at=now() WHERE workspace_id=${seeded.workspaceId}`;
+        }
         yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
         yield* sql`INSERT INTO post_targets (id,post_id,connection_id,group_id,settings,status,attempts,retry_safe,updated_at,provider_state)
       VALUES (${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.groupId},'{"platform":"THREADS","values":{"replyControl":"everyone"}}'::jsonb,
@@ -1093,7 +1107,7 @@ describe("Durable publish outcomes", () => {
     try {
       await execute(seeded, runPublish);
       await execute(seeded, runPublish);
-      if (scenario === "between") {
+      if (scenario === "between" || scenario === "removed-root") {
         expect(await read()).toMatchObject({
           status: "published",
           attempts: 2,
@@ -1208,13 +1222,17 @@ describe("Durable publish outcomes", () => {
 
   it.each([
     "matched",
+    "expired root media",
     "foreign post",
     "foreign connection",
     "legacy",
     "in-flight",
     "conflicting outcome",
   ])("checks ownership before reclaiming a Bluesky thread (%s)", async (scenario) => {
-    const seeded = await seed(["Root", "Reply"]);
+    const seeded = await seed(
+      ["Root", "Reply"],
+      scenario === "expired root media" ? "root-video" : false
+    );
     const profileId = "did:web:" + crypto.randomUUID() + ".example.test";
     const root = {
       uri: "at://" + profileId + "/app.bsky.feed.post/root",
@@ -1252,6 +1270,9 @@ describe("Durable publish outcomes", () => {
     await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
+        if (scenario === "expired root media") {
+          yield* sql`UPDATE media SET deleted_at=now() WHERE workspace_id=${seeded.workspaceId}`;
+        }
         yield* sql`UPDATE connections SET platform='BLUESKY',profile_id=${profileId} WHERE id=${seeded.connectionId}`;
         yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
         yield* sql`INSERT INTO post_targets(id,post_id,connection_id,group_id,settings,status,attempts,retry_safe,updated_at,provider_state)
@@ -1274,7 +1295,7 @@ describe("Durable publish outcomes", () => {
         return yield* sql`SELECT status,attempts,platform_post_id,retry_safe FROM post_targets WHERE id=${seeded.targetId}`;
       }).pipe(Effect.provide(Pg))
     );
-    const matched = scenario === "matched";
+    const matched = scenario === "matched" || scenario === "expired root media";
     expect(runner).toHaveBeenCalledTimes(matched ? 1 : 0);
     expect(row).toMatchObject({
       status: matched ? "published" : "failed",
@@ -3206,10 +3227,16 @@ VALUES(${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.group
 });
 
 it.each([
-  false,
-  true,
-])("keeps the original X poll when publishing and replaying a thread (resume=%s)", async (resume) => {
-  const seeded = await seed(["Where?", "Thanks"]);
+  "new poll",
+  "saved poll",
+  "expired root media",
+])("preserves the original X thread and sends each reply once (%s)", async (scenario) => {
+  const resume = scenario !== "new poll";
+  const expired = scenario === "expired root media";
+  const seeded = await seed(
+    [expired ? "" : "Where?", "Thanks"],
+    expired ? "root-video" : false
+  );
   const profileId = crypto.randomUUID();
   const token = await Effect.runPromise(
     makeTokenCipher("integration-key").encrypt("test-x-token")
@@ -3218,7 +3245,9 @@ it.each([
     platform: "TWITTER",
     values: {
       replyRestriction: "verified",
-      poll: { options: ["Forest", "Sea"], durationMinutes: 60 },
+      poll: expired
+        ? undefined
+        : { options: ["Forest", "Sea"], durationMinutes: 60 },
     },
   };
   const checkpoint = {
@@ -3234,6 +3263,9 @@ it.each([
   await Effect.runPromise(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      if (expired) {
+        yield* sql`UPDATE media SET deleted_at=now() WHERE workspace_id=${seeded.workspaceId}`;
+      }
       yield* sql`UPDATE connections SET platform='TWITTER',profile_id=${profileId},username='writer',access_token=${token.ciphertext},cipher_version='v1' WHERE id=${seeded.connectionId}`;
       yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
       yield* sql`INSERT INTO post_targets (id,post_id,connection_id,group_id,settings,status,attempts,retry_safe,updated_at,provider_state)

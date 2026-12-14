@@ -5,6 +5,7 @@ import {
   ConnectionStore,
   canResumePublish,
   confirmedPublication,
+  resumableSegmentCount,
   runPublish,
 } from "@delulu/connections/worker";
 import {
@@ -348,6 +349,14 @@ const loadSelectedTarget = Effect.fnUntraced(function* (
   return row;
 });
 
+function segmentMediaIds(segment: {
+  media: readonly { id: string; thumbnailMediaId?: string }[];
+}) {
+  return segment.media.flatMap((item) =>
+    item.thumbnailMediaId ? [item.id, item.thumbnailMediaId] : [item.id]
+  );
+}
+
 const targetMedia = (row: Record<string, unknown>) => {
   const content = row.content as {
     groups: Array<{
@@ -367,15 +376,7 @@ const targetMedia = (row: Record<string, unknown>) => {
     }>;
   };
   const group = content.groups.find((entry) => entry.id === row.groupId);
-  const primaryMediaIds = (group?.segments ?? []).flatMap((segment) =>
-    segment.media.map((item) => item.id)
-  );
-  const thumbnailMediaIds = (group?.segments ?? []).flatMap((segment) =>
-    segment.media.flatMap((item) =>
-      item.thumbnailMediaId ? [item.thumbnailMediaId] : []
-    )
-  );
-  const mediaIds = [...primaryMediaIds, ...thumbnailMediaIds];
+  const mediaIds = (group?.segments ?? []).flatMap(segmentMediaIds);
   return { group, mediaIds };
 };
 
@@ -516,23 +517,40 @@ const processProgram = (
       );
       return;
     }
+    const settings = providerSettings(String(row.connectionId), row.settings);
+    const platform = String(row.platform) as Exclude<
+      SocialType,
+      "DEFAULT" | "LENS"
+    >;
+    const sequence = {
+      postId: row.postId,
+      connectionId: row.connectionId,
+      profileId: row.profileId,
+      segmentCount: group.segments.length,
+      format:
+        settings?.type === "TWITTER" ? settings.settings?.format : undefined,
+    };
+    // Keep original positions for replies and all media IDs for retention.
+    const accepted = resumableSegmentCount(platform, providerState, sequence);
+    const pending = accepted ? group.segments.slice(accepted) : group.segments;
+    const requiredIds = accepted ? pending.flatMap(segmentMediaIds) : mediaIds;
     const mediaRows =
-      mediaIds.length === 0
+      requiredIds.length === 0
         ? []
         : yield* sql<Record<string, unknown> & FacebookStoryMedia>`
       SELECT id, url, bucket_key, media_type, mime_type, size_bytes, width, height,
              duration_seconds, alt_text, thumbnails FROM media
-      WHERE id IN ${sql.in(mediaIds)} AND workspace_id = ${row.workspaceId}
+      WHERE id IN ${sql.in(requiredIds)} AND workspace_id = ${row.workspaceId}
         AND status = 'ready' AND deleted_at IS NULL`;
     const byMedia = new Map(
       mediaRows.map((media) => [String(media.id), media])
     );
-    const missingMediaId = mediaIds.find((id) => !byMedia.has(id));
+    const missingMediaId = requiredIds.find((id) => !byMedia.has(id));
     if (missingMediaId) {
       yield* failBeforePublish(`Media ${missingMediaId} is not ready`);
       return;
     }
-    for (const segment of group.segments) {
+    for (const segment of pending) {
       for (const reference of segment.media) {
         const issue = videoCoverIssue(reference, byMedia);
         if (issue) {
@@ -541,7 +559,7 @@ const processProgram = (
         }
       }
     }
-    const settings = providerSettings(String(row.connectionId), row.settings);
+
     if (settings?.type === "FACEBOOK" && settings.settings.shareToStory) {
       const id = group.segments[0]?.media[0]?.id;
       const issue = facebookStoryMediaIssue(id ? byMedia.get(id) : undefined);
@@ -559,7 +577,7 @@ const processProgram = (
         text: segment.text,
         title: segment.title,
         tags: segment.tags ?? [],
-        media: segment.media.map((reference) => {
+        media: (index < accepted ? [] : segment.media).map((reference) => {
           const media = byMedia.get(reference.id);
           if (!media) {
             throw new Error("Validated media disappeared");
@@ -597,10 +615,7 @@ const processProgram = (
       providerSettings: settings,
     };
     const recoveryTarget = {
-      postId: row.postId,
-      connectionId: row.connectionId,
-      profileId: row.profileId,
-      segmentCount: group.segments.length,
+      ...sequence,
       googleBusinessAccount: row.googleBusinessAccount,
       topicType:
         settings?.type === "GOOGLE_BUSINESS"
@@ -618,13 +633,7 @@ const processProgram = (
         : {}),
       privacy:
         settings?.type === "TIKTOK" ? settings.settings?.privacy : undefined,
-      format:
-        settings?.type === "TWITTER" ? settings.settings?.format : undefined,
     };
-    const platform = String(row.platform) as Exclude<
-      SocialType,
-      "DEFAULT" | "LENS"
-    >;
     let rules: ReturnType<typeof getConnection>["rules"];
     try {
       rules = getConnection(platform).rules;
@@ -653,7 +662,7 @@ const processProgram = (
         return;
       }
     } else {
-      for (const segment of publishInput.content) {
+      for (const segment of publishInput.content.slice(accepted)) {
         const validation = rules.validate({
           text: segment.text,
           media: segment.media,

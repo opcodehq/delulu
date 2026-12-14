@@ -277,3 +277,22 @@ it("checks the Facebook Page's own photo or Reel selection", () => {
     { message: expect.stringContaining("image or video") },
   ]);
 });
+
+it("checks the media limit per Threads post and identifies an incomplete reply", () => {
+  const providerAccount = provider("th", SocialTypes.THREADS);
+  const carousel = Array.from({ length: 20 }, (_, i) => ({
+    mediaType: i % 2 ? ("IMAGE" as const) : ("VIDEO" as const),
+  }));
+  const check = (reply: ReturnType<typeof segment>) =>
+    getPublishIssues([providerAccount], post([segment("", carousel), reply]));
+  expect(check(segment("", carousel))).toEqual([]);
+  for (const reply of [
+    segment(""),
+    segment("", [...carousel, carousel[0]!]),
+    segment("file", [{ mediaType: "DOCUMENT" }]),
+  ]) {
+    expect(check(reply)).toMatchObject([
+      { message: expect.stringContaining("Post 2") },
+    ]);
+  }
+});

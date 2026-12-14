@@ -786,6 +786,14 @@ New Bluesky checkpoints include the post, connection, author DID and segment cou
 
 A competing-worker regression reproduced a deadlock between the workspace stats trigger and the worker’s billing lock. Lease acquisition now skips locked posts and targets and requests a fresh read after one second. It does not increment the target attempt counter while waiting. The local worker suite covers both lock conflicts, concurrent recovery, changed identity and conflicting outcomes. Evidence is in `.context/bs-deadlock-red.log` and `.context/bs-ownership-*`. No deployed database or live Bluesky account was used.
 
+### Thread recovery after media removal · 2026-12-14
+
+Threads previously accepted a scheduled reply with 21 attachments. The composer and submission service now check every segment for text, empty replies, ready workspace media and the 20-item limit. The publisher shares those limits. Incomplete drafts remain editable.
+
+Threads, X and Bluesky previously failed to resume when an accepted root lost its media. The worker now resolves attachments for pending segments only when receipts identify the same post, account, connection and segment count. Missing media on a pending reply still stops delivery. A partial checkpoint without ownership evidence cannot reclaim an expired lease.
+
+With simulated providers, 1,315 backend and 258 app unit tests passed, along with 569 disposable PostgreSQL tests, 36 browser checks and links across 45 documentation pages. The live account test stayed skipped. See `.context/thread-sub-*.log` and `.context/prefix-red-*.log`.
+
 ### Facebook Page formats and verification · 2026-12-14
 
 The scheduler previously accepted a photo mixed with a Reel, and the composer missed an incompatible document. Submission now checks the ready media in the workspace against the same album and video rules as the composer and publisher. Drafts remain editable. Seven [Page verification cases](launch-provider-acceptance.md#social-status-notes-audited-2026-12-10) require explicit selection. They check the Page ID before publication and the saved receipt after delivery. Reusing a Page run with changed input fails closed.

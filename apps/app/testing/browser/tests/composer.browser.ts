@@ -468,25 +468,28 @@ test("a saved Trial Reel without its video can be corrected explicitly", async (
   await expect(trial).toBeDisabled();
 });
 
-test("a Facebook Page cannot publish a LinkedIn document", async ({ page }) => {
-  await page.addInitScript(() => {
-    window.fixtureConfig = {
-      connections: true,
-      facebookPage: true,
-      linkedinPost: "member",
-      revisionPost: "scheduled",
-    };
+for (const [account, message] of [
+  ["Example Page", "Each Facebook attachment must be an image or video"],
+  ["Example Threads", "Threads does not support documents"],
+] as const) {
+  test(`${account} cannot publish a LinkedIn document`, async ({ page }) => {
+    await page.addInitScript((account) => {
+      window.fixtureConfig = {
+        connections: true,
+        facebookPage: account === "Example Page",
+        threadsPost: account === "Example Threads",
+        linkedinPost: "member",
+        revisionPost: "scheduled",
+      };
+    }, account);
+    await page.goto("/post/post_fixture0001");
+    await expect(
+      page.getByRole("textbox", { name: "Post content" })
+    ).toHaveValue("New draft caption");
+    await chip(page, account).click();
+    const settings = await postSettings(page);
+    await expect(
+      settings.getByText(account + ": " + message, { exact: true })
+    ).toBeVisible();
   });
-  await page.goto("/post/post_fixture0001");
-  await expect(page.getByRole("textbox", { name: "Post content" })).toHaveValue(
-    "New draft caption"
-  );
-  await chip(page, "Example Page").click();
-  const settings = await postSettings(page);
-  await expect(
-    settings.getByText(
-      "Example Page: Each Facebook attachment must be an image or video",
-      { exact: true }
-    )
-  ).toBeVisible();
-});
+}

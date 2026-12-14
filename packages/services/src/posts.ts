@@ -42,7 +42,10 @@ import {
   linkedInImageLimitIssue,
 } from "@delulu/core/publishing/linkedin";
 import { PinterestTargetValues } from "@delulu/core/publishing/pinterest";
-import { threadsPreviewIssue } from "@delulu/core/publishing/threads";
+import {
+  threadsPreviewIssue,
+  threadsSequenceIssue,
+} from "@delulu/core/publishing/threads";
 import { validateTwitterContent } from "@delulu/core/publishing/twitter";
 import {
   hasVideoCover,
@@ -495,10 +498,14 @@ export class PostService extends Context.Service<
             continue;
           }
           submittedGroups.add(target.groupId);
-          if (target.settings.platform === "FACEBOOK") {
-            for (const ref of segmentsByGroup.get(target.groupId)?.[0]?.media ??
-              []) {
-              mediaToCheck.add(ref.id);
+          if (
+            target.settings.platform === "FACEBOOK" ||
+            target.settings.platform === "THREADS"
+          ) {
+            for (const segment of segmentsByGroup.get(target.groupId) ?? []) {
+              for (const ref of segment.media) {
+                mediaToCheck.add(ref.id);
+              }
             }
           } else if (
             (target.settings.platform === "INSTAGRAM" &&
@@ -554,7 +561,20 @@ export class PostService extends Context.Service<
         value.targets.forEach((target, index) => {
           const segments = segmentsByGroup.get(target.groupId) ?? [];
           const submitting = isSubmitting(target.scheduledAt);
-          if (submitting && target.settings.platform === "THREADS") {
+          if (
+            (submitting || value.submitForReview) &&
+            target.settings.platform === "THREADS"
+          ) {
+            const issue = threadsSequenceIssue(
+              segments,
+              (ref) => mediaById.get(ref.id)?.mediaType
+            );
+            if (issue) {
+              issues.push({
+                path: `targets[${index}].groupId`,
+                message: issue,
+              });
+            }
             const message = threadsPreviewIssue(
               target.settings.values.previewLink,
               Boolean(segments[0]?.media.length)
