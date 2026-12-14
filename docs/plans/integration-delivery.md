@@ -300,6 +300,17 @@ The [publishing guide](../features/bluesky-publishing.md) covers the composer, C
 
 The publisher marks tags with UTF-8 byte offsets and leaves URL fragments intact. The first segment accepts an authored link card alongside a quote or outbound reply. The approved revision carries its URL, title and optional description. Delulu never looks up the destination for metadata. Submission and delivery reject a first-segment attachment conflict. Confirm live rendering during PV09.
 
+### Advertising conversion reporting · 2026-12-14
+
+In a saved advertising account, choose **View report**, select a level and dates, then **Run report**. Continue using the same customer, grant and date range for subsequent pages. Start a new report if an older cursor is rejected after rollout.
+
+- The private Google Ads report returns [conversions](https://developers.google.com/google-ads/api/fields/v26/metrics#metrics.conversions) and [conversionsValue](https://developers.google.com/google-ads/api/fields/v26/metrics#metrics.conversions_value) for account, campaign, ad group and ad rows. These numbers include conversion actions selected for reporting. Preserve fractional credit and zero. Missing metrics are null. Spend keeps its existing exact micros representation.
+- For Meta, expand **Actions by type**. The private report pairs [actions and action values](https://github.com/facebook/facebook-python-business-sdk/blob/main/facebook_business/adobjects/adsinsights.py) by [action type](https://github.com/facebook/facebook-python-business-sdk/blob/main/facebook_business/adobjects/adsactionstats.py). Each entry carries a type and decimal strings for count and value. An absent side is null. A missing breakdown is null and an explicitly empty list stays empty. Repeated types in one list invalidate the page. Compare overlapping action categories separately under the displayed attribution setting.
+
+At `95014f54` the new tests exposed missing Google metrics and unchecked Meta action records. After the change, local verification passed 1,319 backend unit tests with one skip, 570 disposable database tests, 51 client tests, 258 app tests and 38 desktop and mobile advertising cases. Fixtures cover reordered action types, missing and empty lists, duplicate rejection, fractional credit, exact decimal values, zero, invalid data and account boundaries.
+
+The private reports read provider metrics. Sending conversion events requires separate consent and delivery work. For live acceptance, compare the same dates, time zone, currency and attribution settings in each provider console. Recheck the period after late conversions arrive. Record the comparison privately before claiming accuracy.
+
 ### Google Ads account selection and reporting · local verification
 
 The private adapter checks direct access and the selected manager hierarchy on each read. It loads aggregated account, campaign, ad group and ad metrics and lists creative assets separately. Spend retains integer micros and a six-place decimal string. Missing counters remain null.

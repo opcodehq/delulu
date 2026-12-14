@@ -211,6 +211,10 @@ it("resumes interrupted inspection and recovers an exact completed receipt witho
           date_stop: query.until,
           spend: "0.00",
           clicks: "0",
+          actions: [
+            { action_type: "purchase", value: "0", access_token: "private" },
+          ],
+          action_values: [{ action_type: "purchase", value: "0.00" }],
           access_token: "private",
         },
       ],
@@ -236,6 +240,7 @@ it("resumes interrupted inspection and recovers an exact completed receipt witho
         impressions: null,
         clicks: "0",
         attributionSetting: null,
+        actions: [{ type: "purchase", count: "0", value: "0.00" }],
       },
     ],
     nextCursor: null,

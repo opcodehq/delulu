@@ -755,6 +755,14 @@ const insight = {
   campaign_id: "22",
   campaign_name: "Launch",
   attribution_setting: "7d_click",
+  actions: [
+    { action_type: "purchase", value: "1.25", access_token: "private" },
+    { action_type: "link_click", value: "0" },
+  ],
+  action_values: [
+    { action_type: "lead", value: "12.00" },
+    { action_type: "purchase", value: "987654321098765432.123" },
+  ],
   access_token: "private",
 };
 it("reports exact spend, binds cursors to the account and dates and never follows provider URLs", async () => {
@@ -779,6 +787,11 @@ it("reports exact spend, binds cursors to the account and dates and never follow
       impressions: "0",
       clicks: null,
       attributionSetting: "7d_click",
+      actions: [
+        { type: "purchase", count: "1.25", value: "987654321098765432.123" },
+        { type: "link_click", count: "0", value: null },
+        { type: "lead", count: null, value: "12.00" },
+      ],
     },
   ]);
   expect(JSON.stringify(first)).not.toContain("private");
@@ -812,6 +825,9 @@ it("reports exact spend, binds cursors to the account and dates and never follow
   );
   expect(endpoint.searchParams.get("after")).toBe("provider-private");
   expect(endpoint.searchParams.get("level")).toBe("campaign");
+  expect(endpoint.searchParams.get("fields")?.split(",")).toEqual(
+    expect.arrayContaining(["actions", "action_values"])
+  );
   expect(endpoint.searchParams.has("access_token")).toBe(false);
   expect(endpoint.searchParams.get("appsecret_proof")).toHaveLength(64);
   expect(JSON.parse(endpoint.searchParams.get("time_range")!)).toEqual({
@@ -822,6 +838,19 @@ it("reports exact spend, binds cursors to the account and dates and never follow
     redirect: "error",
     headers: { authorization: "Bearer " + token },
   });
+});
+it("keeps a missing action breakdown distinct from an explicitly empty one", async () => {
+  const { input, query, send } = await linkedReport();
+  send.mockResolvedValueOnce(Response.json(account("1"))).mockResolvedValueOnce(
+    Response.json({
+      data: [
+        { ...insight, actions: undefined, action_values: undefined },
+        { ...insight, campaign_id: "23", actions: [], action_values: null },
+      ],
+    })
+  );
+  const report = await run(metaAdsReport(input, query));
+  expect(report.rows.map((row) => row.actions)).toEqual([null, []]);
 });
 it("rejects foreign, duplicated, malformed or out-of-period insight rows", async () => {
   const { input, query, send } = await linkedReport();
@@ -835,6 +864,10 @@ it("rejects foreign, duplicated, malformed or out-of-period insight rows", async
       { campaign_id: undefined },
       { spend: "1e4" },
       { clicks: "-1" },
+      { actions: [insight.actions[0], insight.actions[0]] },
+      { action_values: [insight.action_values[0], insight.action_values[0]] },
+      { actions: [{ action_type: "lead", value: "-1" }] },
+      { action_values: [{ action_type: "lead", value: "NaN" }] },
     ].map((change) => [{ ...insight, ...change }]),
   ]) {
     send

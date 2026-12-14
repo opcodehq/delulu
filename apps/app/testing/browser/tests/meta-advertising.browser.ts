@@ -461,6 +461,14 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
                 clicks: null,
                 impressions: "0",
                 attributionSetting: "7d_click",
+                actions: [
+                  {
+                    type: "purchase",
+                    count: "1.25",
+                    value: "9007199254740993.55",
+                  },
+                  { type: "lead", count: "0", value: null },
+                ],
               },
             ],
         nextCursor: payload.cursor ? null : "opaque",
@@ -494,6 +502,16 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
   await expect(report.getByText("0", { exact: true })).toBeVisible();
   await expect(report.getByText("Unavailable", { exact: true })).toBeVisible();
   await expect(report.getByText("7d_click")).toBeVisible();
+  await report.getByText("Actions by type").click();
+  await expect(report.getByText("purchase", { exact: true })).toBeVisible();
+  await expect(report.getByText("Count 1.25", { exact: true })).toBeVisible();
+  await expect(
+    report.getByText("Value USD 9007199254740993.55", { exact: true })
+  ).toBeVisible();
+  await expect(report.getByText("Count 0", { exact: true })).toBeVisible();
+  await expect(
+    report.getByText("Value unavailable", { exact: true })
+  ).toBeVisible();
   await report.getByRole("button", { name: "Next results" }).click();
   await expect(
     report.getByText("Meta returned no rows for these dates.")

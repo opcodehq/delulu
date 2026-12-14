@@ -207,6 +207,8 @@ async function setup(
                 adName: null,
                 adType: null,
                 costMicros: "0",
+                conversions: 1.25,
+                conversionsValue: 0,
                 spend: "0.000000",
                 clicks: "0",
                 impressions: null,
@@ -352,6 +354,13 @@ test("recovers lost callback and completion responses, verifies the manager rout
   await button("Run report").click();
   await expect(panel.getByRole("alert")).toHaveCount(0);
   await expect(page.getByText("USD 0.000000")).toBeVisible();
+  await expect(
+    panel.getByRole("article").getByText("1.25", { exact: true })
+  ).toBeVisible();
+  await expect(
+    panel.getByText("Conversion value", { exact: true })
+  ).toBeVisible();
+  await expect(panel.getByText("USD 0", { exact: true })).toBeVisible();
   await expect(page.getByText("Unavailable", { exact: true })).toBeVisible();
   await page.getByRole("combobox", { name: "Report level" }).click();
   await page.getByRole("option", { name: "Creative library" }).click();
