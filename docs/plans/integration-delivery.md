@@ -786,6 +786,12 @@ New Bluesky checkpoints include the post, connection, author DID and segment cou
 
 A competing-worker regression reproduced a deadlock between the workspace stats trigger and the worker’s billing lock. Lease acquisition now skips locked posts and targets and requests a fresh read after one second. It does not increment the target attempt counter while waiting. The local worker suite covers both lock conflicts, concurrent recovery, changed identity and conflicting outcomes. Evidence is in `.context/bs-deadlock-red.log` and `.context/bs-ownership-*`. No deployed database or live Bluesky account was used.
 
+### Migration lint from package scripts · 2026-12-14
+
+The package script previously asked Git for a repository-relative path from inside the database package. It missed all four new migrations on the channel stack. Lint now reads the diff relative to the SQL directory and checks untracked additions too. A temporary Git fixture reproduced missed edits and destructive additions, and now also checks deletion.
+
+Lint passed for 44 migrations here and 48 at `3afee6c9`. Database typechecking, the Workers boundary, 16 database unit tests and 16 disposable PostgreSQL tests passed. See `.context/migration-path-*.log`. The deployed journal still needs reconciliation before the channel migrations can ship.
+
 ### Webhook access during provider lookups · 2026-12-14
 
 Revoking a key during a simulated Svix lookup previously allowed replay to return 200. The API now verifies credentials and workspace access again before releasing event or attempt logs or submitting a resend. All three revoked-key cases return 401 and no additional resend occurs. A revocation after submission cannot cancel a provider request.
