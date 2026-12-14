@@ -1,13 +1,11 @@
-import {
-  accountHistoryStart,
-  InsightMedia,
-} from "@delulu/core/domain/analytics";
-import { DateTime, Effect, Schema } from "effect";
+import { InsightMedia } from "@delulu/core/domain/analytics";
+import { Effect, Schema } from "effect";
 import {
   dailyInsights,
   date,
   lastDay,
   type ReportDates,
+  retainedReportStart,
 } from "./daily-insights";
 import { fetchInsightsJson, providerError } from "./insights-http";
 
@@ -90,15 +88,14 @@ export const pinterestPeriod = Effect.fn("Pinterest.period")(function* (
   account: Account,
   range: ReportDates
 ) {
-  const now = yield* DateTime.now;
-  const earliest = accountHistoryStart(now);
-  if (range.since < earliest) {
+  const since = yield* retainedReportStart(range);
+  if (since >= range.until) {
     return dailyInsights(range, new Map(), true);
   }
   yield* verifyAccount(account);
   const response = yield* fetchInsightsJson(
     report,
-    endpoint(range),
+    endpoint({ since, until: range.until }),
     account.accessToken,
     "Pinterest"
   );
@@ -117,7 +114,7 @@ export const pinterestPeriod = Effect.fn("Pinterest.period")(function* (
   >();
   for (const row of buckets[0]?.daily_metrics ?? []) {
     if (
-      row.date < range.since ||
+      row.date < since ||
       row.date >= range.until ||
       !Number.isFinite(Date.parse(row.date)) ||
       date(Date.parse(row.date)) !== row.date
@@ -135,7 +132,7 @@ export const pinterestPeriod = Effect.fn("Pinterest.period")(function* (
     }
     rows.set(row.date, { impressions, engagements, followersGained: null });
   }
-  return dailyInsights(range, rows);
+  return dailyInsights(range, rows, since > range.since);
 });
 
 export const pinterestPins = Effect.fn("Pinterest.topPins")(function* (

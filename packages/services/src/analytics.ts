@@ -129,6 +129,7 @@ function matchesPeriod(period: InsightPeriod, request: InsightPeriodRequest) {
 }
 
 export interface InsightPeriodRequest {
+  readonly historyStart?: string | null;
   readonly deliveries?: readonly { id: string; publishedAt: string }[];
   readonly revision: string;
   readonly workspaceId: string;
@@ -720,8 +721,15 @@ export class AnalyticsService extends Context.Service<
             publishedAt,
           }));
           const periodDeliveries = byPeriod ? deliveries : undefined;
+          // Pin both requests and their cache entries to the same UTC cutoff,
+          // even when a slow provider read spans midnight.
+          const historyStart =
+            platform === "PINTEREST" || platform === "INSTAGRAM"
+              ? accountHistoryStart(now)
+              : null;
           const current = yield* loadPeriod({
             ...input,
+            historyStart,
             deliveries: periodDeliveries?.filter((d) => d.publishedAt >= since),
             revision,
             since,
@@ -729,6 +737,7 @@ export class AnalyticsService extends Context.Service<
           });
           const previous = yield* loadPeriod({
             ...input,
+            historyStart,
             deliveries: periodDeliveries?.filter((d) => d.publishedAt < since),
             revision,
             since: previousSince,
@@ -825,10 +834,7 @@ export class AnalyticsService extends Context.Service<
               unit: "count" as const,
               endExclusive: true as const,
               maxWindowDays: 90,
-              historyStart:
-                platform === "PINTEREST" || platform === "INSTAGRAM"
-                  ? accountHistoryStart(now)
-                  : null,
+              historyStart,
               freshSeconds: INSIGHTS_FRESH_SECONDS,
             },
             current: current.value,

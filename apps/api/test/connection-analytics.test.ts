@@ -329,6 +329,18 @@ it("renews Pinterest, excludes paid impressions, scopes Pin rankings to the repo
       expect(paths.filter((p) => p.endsWith("/analytics"))).toHaveLength(3);
       expect(paths.filter((p) => p.endsWith("/top_pins"))).toHaveLength(2);
       expect(paths.filter((p) => p.endsWith("/token"))).toHaveLength(1);
+      const clipped = yield* load(60);
+      expect(clipped.previous.points).toHaveLength(60);
+      expect(clipped.previous.points.at(-1)).toMatchObject({
+        impressions: 12,
+        engagements: 0,
+      });
+      expect(clipped.previous.missing?.impressions).toBe("outside_history");
+      expect(clipped.previous.totals.impressions).toBeNull();
+      expect(clipped.percentageChange.impressions).toBeNull();
+      const reads = request.mock.calls.length;
+      expect(yield* load(60)).toEqual(clipped);
+      expect(request).toHaveBeenCalledTimes(reads);
     }).pipe(Effect.provide(layer))
   );
 });

@@ -6,7 +6,6 @@ import {
 import { TokenCipher } from "@delulu/core";
 import {
   type AnalyticsProviderError,
-  accountHistoryStart,
   InsightMedia,
   type InsightPeriod,
 } from "@delulu/core/domain/analytics";
@@ -15,6 +14,7 @@ import { insightRefreshGrant, LiveInsightsProvider } from "@delulu/services";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { blueskyPeriod } from "./bluesky-insights";
+import { type ReportDates, retainedReportStart } from "./daily-insights";
 import { facebookPeriod, facebookPosts } from "./facebook-insights";
 import { farcasterPeriod } from "./farcaster-insights";
 import { googleBusinessPeriod } from "./google-business-insights";
@@ -94,11 +94,9 @@ interface ConnectionCredentials {
 
 export const instagramPeriod = Effect.fn("Instagram.period")(function* (
   connection: ConnectionCredentials,
-  request: { since: string; until: string }
+  request: ReportDates
 ) {
-  const today = yield* DateTime.now;
-  const oldest = accountHistoryStart(today);
-  const availableSince = request.since < oldest ? oldest : request.since;
+  const availableSince = yield* retainedReportStart(request);
   const windows = yield* Effect.forEach(
     reportingWindows(availableSince, request.until),
     (window) =>

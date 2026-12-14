@@ -45,11 +45,11 @@ it("distinguishes a reported zero from processing and estimates", async () => {
   expect(url.searchParams.get("end_date")).toBe(day(1));
 });
 
-it("suppresses a comparison crossing the retention boundary without making a partial request", async () => {
+it("keeps a wholly expired comparison unavailable without any provider request", async () => {
   const request = vi.fn();
   vi.stubGlobal("fetch", request);
   const data = await Effect.runPromise(
-    pinterestPeriod(account, { since: day(92), until: day(46) })
+    pinterestPeriod(account, { since: day(180), until: day(90) })
   );
   expect(data.missing?.engagements).toBe("outside_history");
   expect(request).not.toHaveBeenCalled();
@@ -105,5 +105,65 @@ it("never swallows permission denial when retrieving Pin details", async () => {
     .mockResolvedValueOnce(new Response(null, { status: 403 }));
   expect(
     await Effect.runPromise(Effect.result(pinterestPins(account, range)))
+  ).toMatchObject({ failure: { retryable: false } });
+});
+
+it("keeps usable daily observations when the comparison starts before retained history", async () => {
+  const request = mock().mockResolvedValueOnce(
+    Response.json({
+      all: {
+        daily_metrics: Array.from({ length: 30 }, (_, i) => ({
+          date: day(90 - i),
+          data_status: "READY",
+          metrics: { IMPRESSION: i, ENGAGEMENT: 0 },
+        })),
+      },
+    })
+  );
+  const result = await Effect.runPromise(
+    pinterestPeriod(account, { since: day(120), until: day(60) })
+  );
+  expect(result.points).toHaveLength(60);
+  expect(result.points[29]).toMatchObject({
+    date: day(91),
+    impressions: null,
+    engagements: null,
+  });
+  expect(result.points[30]).toMatchObject({
+    date: day(90),
+    impressions: 0,
+    engagements: 0,
+  });
+  expect(result.points[59]).toMatchObject({
+    date: day(61),
+    impressions: 29,
+    engagements: 0,
+  });
+  expect(result.totals).toMatchObject({ impressions: null, engagements: null });
+  expect(result.missing).toMatchObject({
+    impressions: "outside_history",
+    engagements: "outside_history",
+  });
+  const url = request.mock.calls[1]?.[0];
+  expect(url.searchParams.get("start_date")).toBe(day(90));
+  expect(url.searchParams.get("end_date")).toBe(day(61));
+});
+
+it("rejects provider rows older than the clipped Pinterest request", async () => {
+  mock().mockResolvedValueOnce(
+    Response.json({
+      all: {
+        daily_metrics: [
+          { date: day(91), data_status: "READY", metrics: { IMPRESSION: 1 } },
+        ],
+      },
+    })
+  );
+  expect(
+    await Effect.runPromise(
+      Effect.result(
+        pinterestPeriod(account, { since: day(92), until: day(46) })
+      )
+    )
   ).toMatchObject({ failure: { retryable: false } });
 });

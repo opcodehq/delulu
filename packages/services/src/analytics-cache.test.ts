@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import { describe, expect, it, vi } from "vitest";
 import {
   AnalyticsCache,
+  insightPeriodCacheKey,
   makeMemoryAnalyticsCacheLayer,
   operationalStatsCacheKey,
   recentMediaCacheKey,
@@ -29,6 +30,27 @@ describe("AnalyticsCache", () => {
     expect(recentMediaCacheKey({ ...input, platform: "LINKEDIN" })).toBe(old);
   });
 
+  it("isolates clipped reports from empty historical samples without invalidating complete periods", () => {
+    const query = {
+      workspaceId: "w",
+      connectionId: "c",
+      revision: "1",
+      since: "2026-01-01",
+      until: "2026-02-01",
+    };
+    const key = insightPeriodCacheKey(query);
+    expect(
+      insightPeriodCacheKey({ ...query, historyStart: "2026-01-01" })
+    ).toEqual(key);
+    expect(
+      insightPeriodCacheKey({ ...query, historyStart: "2026-01-15" })
+    ).not.toEqual(key);
+    expect(
+      insightPeriodCacheKey({ ...query, historyStart: "2026-01-16" })
+    ).not.toEqual(
+      insightPeriodCacheKey({ ...query, historyStart: "2026-01-15" })
+    );
+  });
   it("expires fallback values at their own deadlines and respects replacement", async () => {
     const now = vi.spyOn(Date, "now").mockReturnValue(1000);
     try {

@@ -1,13 +1,22 @@
 import {
+  accountHistoryStart,
   InsightPeriod,
   type InsightTotals,
 } from "@delulu/core/domain/analytics";
-import { Schema } from "effect";
+import { DateTime, Effect, Schema } from "effect";
 
 export interface ReportDates {
+  readonly historyStart?: string | null;
   readonly since: string;
   readonly until: string;
 }
+export const retainedReportStart = Effect.fnUntraced(function* (
+  range: ReportDates
+) {
+  const earliest =
+    range.historyStart ?? accountHistoryStart(yield* DateTime.now);
+  return range.since < earliest ? earliest : range.since;
+});
 export const dayMs = 86_400_000;
 export const date = (time: number) => new Date(time).toISOString().slice(0, 10);
 export const lastDay = (range: ReportDates) =>
