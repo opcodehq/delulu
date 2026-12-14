@@ -14,7 +14,7 @@ describe("AnalyticsCache", () => {
     );
   });
 
-  it("separates verified Instagram and Threads rankings from incomplete cached samples", () => {
+  it("separates verified Meta rankings from incomplete cached samples", () => {
     const input = {
       workspaceId: "w",
       connectionId: "c",
@@ -23,7 +23,7 @@ describe("AnalyticsCache", () => {
       until: "2026-01-08",
     };
     const old = "analytics:insights:v4:w:c:1:recent-media:lifetime";
-    for (const platform of ["INSTAGRAM", "THREADS"]) {
+    for (const platform of ["INSTAGRAM", "THREADS", "FACEBOOK"]) {
       expect(recentMediaCacheKey({ ...input, platform })).not.toBe(old);
     }
     expect(recentMediaCacheKey({ ...input, platform: "LINKEDIN" })).toBe(old);

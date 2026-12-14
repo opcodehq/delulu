@@ -336,6 +336,7 @@ it("renews Pinterest, excludes paid impressions, scopes Pin rankings to the repo
 it("joins Facebook Page posts to their exact publishing receipt without masking revoked access", async () => {
   const profile = String(Date.now());
   const post = profile + "_456";
+  let refused = false;
   const request = vi.fn(async (url: URL, init: RequestInit) => {
     expect(url.origin).toBe("https://graph.facebook.com");
     expect(new Headers(init.headers).get("Authorization")).toBe(
@@ -344,6 +345,16 @@ it("joins Facebook Page posts to their exact publishing receipt without masking 
     expect(url.searchParams.has("access_token")).toBe(false);
     if (url.pathname.endsWith("/published_posts")) {
       expect(url.pathname).toBe(`/v23.0/${profile}/published_posts`);
+      if (!url.searchParams.has("after")) {
+        return Response.json({
+          data: [],
+          paging: { next: "ignored", cursors: { after: "page-two" } },
+        });
+      }
+      expect(url.searchParams.get("after")).toBe("page-two");
+      if (refused) {
+        return new Response(null, { status: 403 });
+      }
       return Response.json({
         data: [
           {
@@ -429,8 +440,16 @@ it("joins Facebook Page posts to their exact publishing receipt without masking 
         },
       ]);
       yield* load();
-      expect(request).toHaveBeenCalledTimes(3);
+      expect(request).toHaveBeenCalledTimes(4);
       expireReports();
+      const before = [...cache.entries()];
+      refused = true;
+      expect(yield* Effect.result(load())).toMatchObject({
+        failure: { retryable: false },
+      });
+      expect(request).toHaveBeenCalledTimes(8);
+      expect([...cache.entries()]).toEqual(before);
+      refused = false;
       request.mockResolvedValueOnce(new Response(null, { status: 403 }));
       expect(yield* Effect.result(load())).toMatchObject({
         failure: { retryable: false },

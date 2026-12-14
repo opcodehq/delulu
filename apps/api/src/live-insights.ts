@@ -20,6 +20,7 @@ import { farcasterPeriod } from "./farcaster-insights";
 import { googleBusinessPeriod } from "./google-business-insights";
 import { fetchInsightsJson, providerError } from "./insights-http";
 import { linkedinPeriod, linkedinPosts } from "./linkedin-insights";
+import { collectMetaMedia, mediaPaging } from "./meta-media-pages";
 import {
   MetricsResponse,
   mediaTotals,
@@ -37,7 +38,6 @@ import { tiktokPeriod } from "./tiktok-insights";
 import { xPeriod } from "./x-insights";
 import { youtubePeriod, youtubeVideos } from "./youtube-insights";
 
-const maxMediaPages = 10;
 const instagramPost =
   /^\/(?:[A-Za-z0-9_.-]+\/)?(?:p|reel|tv)\/[A-Za-z0-9_-]+\/?$/;
 const threadsPost = /^\/@[A-Za-z0-9_.-]+\/post\/[A-Za-z0-9_-]+\/?$/;
@@ -82,14 +82,7 @@ const MediaItem = Schema.Struct({
 });
 const MediaResponse = Schema.Struct({
   data: Schema.Array(MediaItem),
-  paging: Schema.optional(
-    Schema.Struct({
-      next: Schema.optional(Schema.String),
-      cursors: Schema.optional(
-        Schema.Struct({ after: Schema.optional(Schema.String) })
-      ),
-    })
-  ),
+  paging: mediaPaging,
 });
 
 interface ConnectionCredentials {
@@ -158,69 +151,57 @@ export const recentMetaMedia = Effect.fn("Meta.recentMedia")(function* (
   const base = threads ? THREADS_BASE : API_BASE;
   const limit = threads ? Math.min(10, requestedLimit) : requestedLimit;
   const items = new Map<string, typeof MediaItem.Type>();
-  const cursors = new Set<string>();
-  let after: string | undefined;
-  for (let page = 0; page < maxMediaPages && items.size < limit; page++) {
-    const url = new URL(
-      base +
-        "/" +
-        encodeURIComponent(connection.profileId) +
-        (threads ? "/threads" : "/media")
-    );
-    url.searchParams.set(
-      "fields",
-      threads
-        ? "id,text,owner,media_type,timestamp,permalink"
-        : "id,caption,media_type,timestamp,permalink"
-    );
-    url.searchParams.set("limit", String(Math.min(25, limit - items.size)));
-    if (after) {
-      url.searchParams.set("after", after);
-    }
-    const media = yield* fetchInsightsJson(
-      MediaResponse,
-      url,
-      connection.accessToken,
-      provider
-    );
-    for (const item of media.data) {
-      if (items.size >= limit) {
-        break;
-      }
-      if (
-        threads &&
-        (item.owner?.id !== connection.profileId || !threadsId.test(item.id))
-      ) {
-        return yield* providerError("Unexpected Threads post identity", false);
-      }
-      const previous = items.get(item.id);
-      if (
-        !item.id.trim() ||
-        (previous &&
-          (previous.media_type !== item.media_type ||
-            Date.parse(previous.timestamp) !== Date.parse(item.timestamp)))
-      ) {
-        return yield* providerError(
-          "Invalid " + provider + " media identity",
-          false
-        );
-      }
-      items.set(item.id, item);
-    }
-    if (items.size >= limit || !media.paging?.next) {
-      break;
-    }
-    // A partial sample cannot support the advertised ranking. Never follow a
-    // provider-supplied URL or cache a stalled walk as a successful report.
-    after = media.paging.cursors?.after;
-    if (!after?.trim() || cursors.has(after) || page + 1 === maxMediaPages) {
-      return yield* providerError(
-        "Incomplete " + provider + " media ranking",
-        false
-      );
-    }
-    cursors.add(after);
-  }
+  const url = new URL(
+    base +
+      "/" +
+      encodeURIComponent(connection.profileId) +
+      (threads ? "/threads" : "/media")
+  );
+  url.searchParams.set(
+    "fields",
+    threads
+      ? "id,text,owner,media_type,timestamp,permalink"
+      : "id,caption,media_type,timestamp,permalink"
+  );
+  yield* collectMetaMedia(
+    url,
+    provider,
+    connection.accessToken,
+    limit,
+    MediaResponse,
+    (media) =>
+      Effect.gen(function* () {
+        for (const item of media.data) {
+          if (items.size >= limit) {
+            break;
+          }
+          if (
+            threads &&
+            (item.owner?.id !== connection.profileId ||
+              !threadsId.test(item.id))
+          ) {
+            return yield* providerError(
+              "Unexpected Threads post identity",
+              false
+            );
+          }
+          const previous = items.get(item.id);
+          if (
+            !item.id.trim() ||
+            (previous &&
+              (previous.media_type !== item.media_type ||
+                Date.parse(previous.timestamp) !== Date.parse(item.timestamp)))
+          ) {
+            return yield* providerError(
+              "Invalid " + provider + " media identity",
+              false
+            );
+          }
+          items.set(item.id, item);
+        }
+        return items.size;
+      })
+  );
   return yield* Effect.forEach(
     [...items.values()],
     (item) =>

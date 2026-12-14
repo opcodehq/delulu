@@ -3,6 +3,7 @@ import { InsightMedia } from "@delulu/core/domain/analytics";
 import { Effect, Schema } from "effect";
 import type { ReportDates } from "./daily-insights";
 import { fetchInsightsJson, providerError } from "./insights-http";
+import { collectMetaMedia, mediaPaging } from "./meta-media-pages";
 import {
   type MetaMetric,
   MetricsResponse,
@@ -118,6 +119,7 @@ const postInsights = Schema.Struct({
   ),
 });
 const published = Schema.Struct({
+  paging: mediaPaging,
   data: Schema.Array(
     Schema.Struct({
       id: Schema.String,
@@ -130,21 +132,11 @@ const published = Schema.Struct({
 });
 const sameMedia = Schema.toEquivalence(InsightMedia);
 const postId = /^\d+_\d+$/;
-export const facebookPosts = Effect.fn("Facebook.posts")(function* (
-  page: Page
+const appendFacebookPosts = Effect.fnUntraced(function* (
+  page: Page,
+  posts: Map<string, InsightMedia>,
+  response: typeof published.Type
 ) {
-  const url = endpoint(page, "published_posts");
-  url.search = new URLSearchParams({
-    limit: "10",
-    fields: `id,message,created_time,permalink_url,insights.metric(${postMetrics.join(",")}).period(lifetime)`,
-  }).toString();
-  const response = yield* fetchInsightsJson(
-    published,
-    url,
-    page.accessToken,
-    "Facebook"
-  );
-  const posts = new Map<string, InsightMedia>();
   for (const item of response.data) {
     const time = Date.parse(item.created_time);
     if (
@@ -208,5 +200,25 @@ export const facebookPosts = Effect.fn("Facebook.posts")(function* (
     }
     posts.set(item.id, media);
   }
-  return [...posts.values()].slice(0, 10);
+  return posts.size;
+});
+
+export const facebookPosts = Effect.fn("Facebook.posts")(function* (
+  page: Page
+) {
+  const url = endpoint(page, "published_posts");
+  url.search = new URLSearchParams({
+    fields: `id,message,created_time,permalink_url,insights.metric(${postMetrics.join(",")}).period(lifetime)`,
+  }).toString();
+  const limit = 10;
+  const posts = new Map<string, InsightMedia>();
+  yield* collectMetaMedia(
+    url,
+    "Facebook",
+    page.accessToken,
+    limit,
+    published,
+    (response) => appendFacebookPosts(page, posts, response)
+  );
+  return [...posts.values()].slice(0, limit);
 });

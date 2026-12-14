@@ -130,9 +130,11 @@ export const recentMediaCacheKey = (input: {
   readonly connectionId: string;
   readonly revision: string;
 }): string => {
-  // v4 Instagram and Threads entries can contain partial page walks.
+  // v4 Meta rankings can contain partial page walks.
   const version =
-    input.platform === "INSTAGRAM" || input.platform === "THREADS"
+    input.platform === "INSTAGRAM" ||
+    input.platform === "THREADS" ||
+    input.platform === "FACEBOOK"
       ? "v5"
       : "v4";
   const period =

@@ -196,3 +196,106 @@ it("deduplicates matching posts and only exports direct Facebook links", async (
     { id: "123_789", permalink: null },
   ]);
 });
+
+const paging = (after?: string) => ({
+  next: "https://other.example/next?access_token=private",
+  cursors: { after },
+});
+it("fills a Facebook ranking across short, overlapping and empty pages with only the Page cursor", async () => {
+  const other = { ...feedPost, id: "123_789" };
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({ data: [feedPost], paging: paging("first") })
+    )
+    .mockResolvedValueOnce(Response.json({ data: [], paging: paging("empty") }))
+    .mockResolvedValueOnce(Response.json({ data: [feedPost, other] }));
+  vi.stubGlobal("fetch", request);
+  expect(await Effect.runPromise(facebookPosts(page))).toMatchObject([
+    { id: feedPost.id },
+    { id: other.id },
+  ]);
+  expect(
+    request.mock.calls.map(([url]) => [
+      url.searchParams.get("after"),
+      url.searchParams.get("limit"),
+    ])
+  ).toEqual([
+    [null, "10"],
+    ["first", "9"],
+    ["empty", "9"],
+  ]);
+  for (const [url, init] of request.mock.calls) {
+    expect(url.origin).toBe("https://graph.facebook.com");
+    expect(url.pathname.endsWith("/123/published_posts")).toBe(true);
+    expect(url.searchParams.has("access_token")).toBe(false);
+    expect(new Headers(init.headers).get("Authorization")).toBe(
+      "Bearer test-page"
+    );
+  }
+});
+
+it.each([
+  "missing",
+  "repeated",
+  "exhausted",
+  "other-page",
+  "conflict",
+  "permission",
+  "throttled",
+])("refuses a partial Facebook ranking on %s", async (mode) => {
+  let count = 0;
+  const request = vi.fn(async () => {
+    count++;
+    if (count === 2) {
+      if (mode === "permission" || mode === "throttled") {
+        return new Response(null, {
+          status: mode === "permission" ? 403 : 429,
+        });
+      }
+      if (mode === "other-page" || mode === "conflict") {
+        return Response.json({
+          data: [
+            {
+              ...feedPost,
+              id: mode === "other-page" ? "321_123" : feedPost.id,
+              message: "changed",
+            },
+          ],
+        });
+      }
+    }
+    const cursor =
+      mode === "missing"
+        ? undefined
+        : mode === "repeated"
+          ? "again"
+          : String(count);
+    return Response.json({ data: [feedPost], paging: paging(cursor) });
+  });
+  vi.stubGlobal("fetch", request);
+  expect(
+    await Effect.runPromise(Effect.result(facebookPosts(page)))
+  ).toMatchObject({ failure: { retryable: mode === "throttled" } });
+  expect(request).toHaveBeenCalledTimes(
+    mode === "exhausted" ? 10 : mode === "missing" ? 1 : 2
+  );
+});
+
+it("stops at ten distinct Facebook posts even when the feed continues", async () => {
+  const data = Array.from({ length: 10 }, (_, i) => ({
+    ...feedPost,
+    id: "123_" + (100 + i),
+  }));
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({ data: data.slice(0, 8), paging: paging("continue") })
+    )
+    .mockResolvedValueOnce(
+      Response.json({ data: data.slice(8), paging: paging("continue") })
+    );
+  vi.stubGlobal("fetch", request);
+  expect(await Effect.runPromise(facebookPosts(page))).toHaveLength(10);
+  expect(request).toHaveBeenCalledTimes(2);
+});
