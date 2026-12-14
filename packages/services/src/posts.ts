@@ -41,6 +41,7 @@ import {
   linkedInContentIssue,
   linkedInImageLimitIssue,
 } from "@delulu/core/publishing/linkedin";
+import { pinterestContentIssue } from "@delulu/core/publishing/pin-content";
 import { PinterestTargetValues } from "@delulu/core/publishing/pinterest";
 import {
   threadsPreviewIssue,
@@ -484,6 +485,7 @@ export class PostService extends Context.Service<
           submittedGroups.add(target.groupId);
           if (
             target.settings.platform === "FACEBOOK" ||
+            target.settings.platform === "PINTEREST" ||
             target.settings.platform === "THREADS"
           ) {
             for (const segment of segmentsByGroup.get(target.groupId) ?? []) {
@@ -710,6 +712,17 @@ export class PostService extends Context.Service<
               message:
                 "Select a Pinterest board before scheduling or publishing",
             });
+          } else if (
+            target.settings.platform === "PINTEREST" &&
+            (submitting || value.submitForReview)
+          ) {
+            const message = pinterestContentIssue(
+              segments,
+              (ref) => mediaById.get(ref.id)?.mediaType
+            );
+            if (message) {
+              issues.push({ path: `targets[${index}].groupId`, message });
+            }
           }
           if (
             target.settings.platform === "GOOGLE_BUSINESS" &&

@@ -24,6 +24,7 @@ import {
 } from "@delulu/core/publishing/facebook";
 import { instagramContentIssue } from "@delulu/core/publishing/instagram";
 import { linkedInContentIssue } from "@delulu/core/publishing/linkedin";
+import { pinterestContentIssue } from "@delulu/core/publishing/pin-content";
 import {
   SocialPublishInputSchema,
   type SocialPublishInputType,
@@ -68,6 +69,8 @@ const DEFAULT_CASES = [
 ] as const;
 const AVAILABLE_CASES = [
   ...DEFAULT_CASES,
+  "pinterest-image",
+  "pinterest-video",
   "threads-text",
   "threads-image",
   "threads-video",
@@ -103,6 +106,7 @@ const PublishablePlatform = z.enum([
   "LINKEDIN",
   "TIKTOK",
   "THREADS",
+  "PINTEREST",
   "YOUTUBE",
 ]);
 const profileId = z
@@ -115,6 +119,7 @@ const LiveCase = z.object({
   connectionId: z.string().min(1),
   pageId: profileId,
   threadsProfileId: profileId,
+  pinterestUsername: z.string().regex(/^\S+$/).optional(),
   content: SocialPublishInputSchema,
 });
 const LiveManifest = z.object({ cases: z.array(LiveCase) });
@@ -199,6 +204,9 @@ function isExampleUrl(value: string | undefined) {
 }
 
 function verificationProfile(entry: LiveCase) {
+  if (entry.platform === "PINTEREST") {
+    return entry.pinterestUsername;
+  }
   if (entry.platform === "FACEBOOK") {
     return entry.pageId;
   }
@@ -301,11 +309,81 @@ function assertThreadsFormat(entry: LiveCase, forPublication: boolean) {
   }
 }
 
-function assertThreadsReceipt(
-  entry: LiveCase,
-  target: { receipt: unknown; postId: string; platformPostId: string | null }
-) {
-  const state = z.record(z.string(), z.unknown()).parse(target.receipt);
+function assertPinFormat(entry: LiveCase, forPublication: boolean) {
+  const provider = entry.content.providerSettings;
+  const segment = entry.content.content[0];
+  const media = segment?.media[0];
+  const video = entry.name === "pinterest-video";
+  if (
+    !entry.pinterestUsername ||
+    provider?.type !== "PINTEREST" ||
+    provider.socialProviderId !== entry.connectionId ||
+    entry.content.socialProviderId !== entry.connectionId
+  ) {
+    throw new Error("Select the matching Pinterest username and connection");
+  }
+  const { boardId, boardSectionId, destinationLink } = provider.settings;
+  const issue = pinterestContentIssue(
+    entry.content.content,
+    (item) => item.mediaType
+  );
+  if (issue) {
+    throw new Error(issue);
+  }
+  if (
+    !boardId ||
+    Boolean(boardSectionId) !== video ||
+    !destinationLink ||
+    !segment?.title?.trim() ||
+    !segment.text.trim() ||
+    !media?.altText?.trim() ||
+    segment.order !== 0 ||
+    media.thumbnailTimestamp !== undefined ||
+    Boolean(media.thumbnailBucketUrl) !== video ||
+    (video && !media.thumbnailBucketUrl?.startsWith("https://"))
+  ) {
+    throw new Error(
+      "Check the Pin board, section, title, description, link, alt text and cover"
+    );
+  }
+  if (
+    forPublication &&
+    (entry.pinterestUsername === "example_pinner" ||
+      entry.connectionId === "connection_pinterest" ||
+      boardId === "1" ||
+      boardSectionId === "2" ||
+      [destinationLink, media.url, media.thumbnailBucketUrl].some(isExampleUrl))
+  ) {
+    throw new Error(
+      "Replace the example Pinterest account, board, section, destination and media"
+    );
+  }
+}
+
+async function runPinVideo(step: () => Promise<number | null>) {
+  const deadline = Date.now() + 6 * 60_000;
+  for (let attempt = 0; attempt < 31; attempt++) {
+    const next = await step();
+    if (next === null) {
+      return null;
+    }
+    if (!Number.isSafeInteger(next) || next <= 0 || next >= deadline) {
+      break;
+    }
+    await new Promise((resolve) =>
+      setTimeout(resolve, Math.max(0, next - Date.now()))
+    );
+    if (Date.now() >= deadline) {
+      break;
+    }
+  }
+  throw new Error(
+    "Pin video processing incomplete. Inspect the existing run before continuing."
+  );
+}
+
+function verificationReceipt(receipt: unknown) {
+  const state = z.record(z.string(), z.unknown()).parse(receipt);
   const execution = z
     .object({
       status: z.literal("PUBLISHED"),
@@ -319,6 +397,49 @@ function assertThreadsReceipt(
     })
     .optional()
     .parse(state.executionOutcome);
+  return { state, execution };
+}
+function assertPinReceipt(
+  entry: LiveCase,
+  target: {
+    receipt: unknown;
+    postId: string;
+    platformPostId: string | null;
+    platformPostUrl: string | null;
+  }
+) {
+  const { state, execution } = verificationReceipt(target.receipt);
+  const saved = confirmedPublication(
+    "PINTEREST",
+    { platform: "PINTEREST", values: entry.content.providerSettings?.settings },
+    state,
+    1,
+    {
+      postId: target.postId,
+      connectionId: entry.connectionId,
+      profileId: entry.pinterestUsername,
+      username: entry.pinterestUsername,
+    },
+    execution?.result
+  );
+  if (
+    state.stage !== "pinterest_published" ||
+    !entry.pinterestUsername ||
+    state.profileId !== entry.pinterestUsername ||
+    !saved ||
+    saved.platformPostId !== target.platformPostId ||
+    saved.platformPostUrl !== target.platformPostUrl ||
+    (execution && execution.result.platformPostUrl !== target.platformPostUrl)
+  ) {
+    throw new Error("Missing or mismatched Pinterest receipt");
+  }
+}
+
+function assertThreadsReceipt(
+  entry: LiveCase,
+  target: { receipt: unknown; postId: string; platformPostId: string | null }
+) {
+  const { state, execution } = verificationReceipt(target.receipt);
   const segmentCount = entry.content.content.length;
   const owner = {
     postId: target.postId,
@@ -355,6 +476,9 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
   if (entry.platform === "THREADS") {
     assertThreadsFormat(entry, forPublication);
   }
+  if (entry.platform === "PINTEREST") {
+    assertPinFormat(entry, forPublication);
+  }
   if (entry.platform === "INSTAGRAM") {
     const provider = entry.content.providerSettings;
     const settings =
@@ -381,8 +505,10 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
     switch (entry.name) {
       case "threads-text":
         return segments === 1 && types.length === 0;
+      case "pinterest-image":
       case "threads-image":
         return segments === 1 && exact("IMAGE", 1);
+      case "pinterest-video":
       case "threads-video":
         return segments === 1 && exact("VIDEO", 1);
       case "threads-mixed-carousel":
@@ -554,7 +680,10 @@ const preflightMedia = async (manifest: z.infer<typeof LiveManifest>) => {
     for (const segment of entry.content.content) {
       for (const item of segment.media) {
         media.set(item.url as string, item.mediaType);
-        if (entry.platform === "YOUTUBE" && item.thumbnailBucketUrl) {
+        if (
+          (entry.platform === "YOUTUBE" || entry.platform === "PINTEREST") &&
+          item.thumbnailBucketUrl
+        ) {
           media.set(item.thumbnailBucketUrl, "IMAGE");
         }
       }
@@ -720,6 +849,153 @@ describe("live publishing case selection", () => {
     ).toEqual({ sizeBytes: 12_345, mimeType: "image/png" });
     expect(read(206, { "content-length": "1" }).sizeBytes).toBe(0);
     expect(read(206, { "content-range": "bytes 0-0/*" }).sizeBytes).toBe(0);
+  });
+
+  it("keeps Pinterest image and video verification opt-in", async () => {
+    Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const pins = cases.filter((entry) => entry.name.startsWith("pinterest-"));
+    expect(pins.map((entry) => entry.name)).toEqual([
+      "pinterest-image",
+      "pinterest-video",
+    ]);
+    for (const pin of pins) {
+      expect(selectedCaseNames()).not.toContain(pin.name);
+      expect(() => assertCaseShape(pin, true)).toThrow("Replace");
+      const provider = pin.content.providerSettings;
+      if (provider?.type !== "PINTEREST") {
+        throw new Error("Missing settings");
+      }
+      pin.pinterestUsername = "selected";
+      pin.connectionId = "connection_selected";
+      pin.content.socialProviderId = pin.connectionId;
+      provider.socialProviderId = pin.connectionId;
+      provider.settings.boardId = "222";
+      if (provider.settings.boardSectionId) {
+        provider.settings.boardSectionId = "333";
+      }
+      provider.settings.destinationLink = "https://shop.invalid/vase";
+      const media = pin.content.content[0]!.media[0]!;
+      media.url = media.url?.replace("example.test", "assets.invalid");
+      if (media.thumbnailBucketUrl) {
+        expect(() => assertCaseShape(pin, true)).toThrow("Replace");
+        media.thumbnailBucketUrl = "https://assets.invalid/cover.jpg";
+      }
+      assertCaseShape(pin, true);
+      expect(verificationProfile(pin)).toBe("selected");
+      expect(() =>
+        assertCaseShape({ ...pin, connectionId: "other" }, true)
+      ).toThrow("matching");
+      const hash = await contentFingerprint(pin);
+      provider.settings.boardId = "444";
+      expect(await contentFingerprint(pin)).not.toEqual(hash);
+      provider.settings.boardId = "";
+      expect(() => assertCaseShape(pin, true)).toThrow("board");
+    }
+  });
+  it("requires a Pin receipt for this profile, post, connection, board, section and URL", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === "pinterest-video")!;
+    const state = {
+      stage: "pinterest_published",
+      postId: "post",
+      connectionId: entry.connectionId,
+      profileId: entry.pinterestUsername,
+      boardId: "1",
+      boardSectionId: "2",
+      pinId: "456",
+    };
+    const target = {
+      postId: "post",
+      platformPostId: "456",
+      platformPostUrl: "https://www.pinterest.com/pin/456/",
+    };
+    const result = {
+      ...target,
+      platformId: entry.connectionId,
+      postedAt: new Date().toISOString(),
+    };
+    const receipt = {
+      ...state,
+      executionOutcome: { status: "PUBLISHED", result },
+    };
+    assertPinReceipt(entry, { ...target, receipt });
+    for (const patch of [
+      { postId: "other" },
+      { connectionId: "other" },
+      { profileId: "different" },
+      { profileId: undefined },
+      { boardId: "9" },
+      { boardSectionId: null },
+      { pinId: "123" },
+      {
+        executionOutcome: {
+          status: "PUBLISHED",
+          result: { ...result, platformPostId: "123" },
+        },
+      },
+    ]) {
+      expect(() =>
+        assertPinReceipt(entry, {
+          ...target,
+          receipt: { ...receipt, ...patch },
+        })
+      ).toThrow();
+    }
+    expect(() =>
+      assertPinReceipt(entry, {
+        ...target,
+        receipt,
+        platformPostUrl: "https://example.test",
+      })
+    ).toThrow();
+  });
+  it("preflights the Pin video cover as an image", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === "pinterest-video")!;
+    const request = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(
+        async () =>
+          new Response(null, { headers: { "content-type": "video/mp4" } })
+      );
+    try {
+      await expect(preflightMedia({ cases: [entry] })).rejects.toThrow(
+        "invalid content type"
+      );
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      request.mockRestore();
+    }
+  });
+  it("only continues a Pin video when requested and stops on a timeout or ambiguous failure", async () => {
+    vi.useFakeTimers();
+    try {
+      const step = vi
+        .fn()
+        .mockResolvedValueOnce(Date.now() + 10_000)
+        .mockResolvedValueOnce(null);
+      const pending = runPinVideo(step);
+      await vi.advanceTimersByTimeAsync(9999);
+      expect(step).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await pending;
+      expect(step).toHaveBeenCalledTimes(2);
+      const late = vi.fn().mockResolvedValue(Date.now() + 360_000);
+      await expect(runPinVideo(late)).rejects.toThrow("incomplete");
+      expect(late).toHaveBeenCalledTimes(1);
+      const failed = vi.fn().mockRejectedValue(new Error("uncertain"));
+      await expect(runPinVideo(failed)).rejects.toThrow("uncertain");
+      expect(failed).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps all five Threads formats opt-in and bound to one profile", async () => {
@@ -1353,7 +1629,7 @@ liveDescribe("explicit production-account publishing matrix", () => {
             throw new Error(`Missing manifest case ${item.name}`);
           }
           if (!item.alreadyPublished) {
-            yield* Effect.tryPromise(() =>
+            const step = () =>
               publishTarget(
                 {
                   id: item.jobId,
@@ -1392,7 +1668,9 @@ liveDescribe("explicit production-account publishing matrix", () => {
                     store
                   );
                 }
-              )
+              );
+            yield* Effect.tryPromise(() =>
+              entry.name === "pinterest-video" ? runPinVideo(step) : step()
             );
           }
           const result = yield* sql<{
@@ -1412,6 +1690,9 @@ liveDescribe("explicit production-account publishing matrix", () => {
             );
           }
           expect(target.platformPostId, item.name).toBeTruthy();
+          if (entry.platform === "PINTEREST") {
+            assertPinReceipt(entry, target);
+          }
           if (entry.platform === "THREADS") {
             assertThreadsReceipt(entry, target);
           }

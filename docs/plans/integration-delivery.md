@@ -294,6 +294,12 @@ Optional `topicTag` and `previewLink` apply to the first post. Use a topic of 1�
 
 The scheduled revision test saves and reloads both settings snapshots. The [worker test](../../packages/worker/publish-target.integration.test.ts) runs the same job twice against simulated provider responses and checks the outgoing parameters. The connection tests also interrupt a mixed-media sequence and verify the resumed parent. The browser composer tests cover validation, account settings and clearing fields.
 
+### Pinterest submission and verification · 2026-12-14
+
+A scheduled review accepted a Pin without media. The post service now checks the target group for exactly one ready workspace image or video, the title and description limits, and the board before submission. Incomplete drafts remain editable. PV08 covers opt-in board and section verification, including the saved Pin URL and account identity.
+
+Local tests passed 281 service, 160 worker and 121 API integrations against disposable PostgreSQL, four type checks, the Workers boundary and 23 offline verification cases. The production case remained disabled. See `.context/pin-validation-*`. Live collaborator permissions and final presentation still need separately authorized checks.
+
 ### Pinterest board and section discovery
 
 The [Pinterest publishing guide](../features/pinterest-publishing.md) covers the editor, CLI, HTTP, SDKs and MCP. Destination pages require an active Pinterest account and workspace account-read access. Board changes reset the section. Approval shows the selected revision’s destination. Delivery rejects mismatched and ad-only board lookups before upload. A conflicting creation receipt requires reconciliation. Verify live boards, sections and permissions separately.

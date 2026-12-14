@@ -35,6 +35,7 @@ const Pg = PgClient.layer({
   transformResultNames: EffectString.snakeToCamel,
   transformJson: true,
 });
+const pinIssue = /Pinterest|Pin title/;
 const prepared: JobIntent[] = [];
 const Jobs = JobService.layer.pipe(
   Layer.provide(
@@ -365,6 +366,77 @@ describe("immutable social revisions", () => {
     );
   });
 
+  it("holds incomplete Pins out of review and scheduling without blocking draft saves", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const sql = yield* SqlClient.SqlClient;
+        const posts = yield* PostService;
+        const target = setup.value.targets[0]!;
+        yield* sql`UPDATE connections SET platform='PINTEREST' WHERE id=${target.connectionId}`;
+        const id = makeId(MediaId);
+        yield* sql`INSERT INTO media(id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,status)
+VALUES (${id},${setup.workspaceId},'video.mp4','https://example.test/video.mp4','video','video/mp4',100,'ready')`;
+        const segment = { text: "Description", title: "Pin", media: [{ id }] };
+        const write = (
+          segments: (typeof setup.value.groups)[number]["segments"],
+          boardId: string,
+          mode: "review" | "draft" | "schedule"
+        ) =>
+          posts.create({
+            ...setup,
+            value: {
+              ...setup.value,
+              intent: mode === "draft" ? "draft" : "schedule",
+              submitForReview: mode === "review",
+              groups: setup.value.groups.map((group) => ({
+                ...group,
+                segments,
+              })),
+              targets: [
+                {
+                  ...target,
+                  settings: { platform: "PINTEREST", values: { boardId } },
+                },
+              ],
+            },
+          });
+        const before = prepared.length;
+        expect(
+          (yield* write([{ text: "Draft", media: [] }], "", "draft")).status
+        ).toBe("draft");
+        for (const mode of ["review", "schedule"] as const) {
+          for (const [segments, board] of [
+            [[segment], ""],
+            [[{ ...segment, media: [] }], "222"],
+            [[{ ...segment, media: [{ id: makeId(MediaId) }] }], "222"],
+            [[{ ...segment, title: "x".repeat(101) }], "222"],
+            [[{ ...segment, text: "x".repeat(501) }], "222"],
+            [[segment, segment], "222"],
+          ] as const) {
+            const result = yield* write(segments, board, mode).pipe(
+              Effect.result
+            );
+            expect(result).toMatchObject({
+              _tag: "Failure",
+              failure: {
+                _tag: "ValidationError",
+                issues: expect.arrayContaining([
+                  expect.objectContaining({
+                    message: expect.stringMatching(pinIssue),
+                  }),
+                ]),
+              },
+            });
+          }
+        }
+        expect(prepared.length).toBe(before);
+        expect((yield* write([segment], "222", "schedule")).status).toBe(
+          "scheduled"
+        );
+      }).pipe(Effect.provide(App))
+    );
+  });
   it("persists authored Pinterest destinations through revisions and reload without changing selected settings", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {
@@ -381,9 +453,19 @@ describe("immutable social revisions", () => {
             destinationLink: "https://shop.example.test/vase",
           },
         };
+        const id = makeId(MediaId);
+        yield* sql`INSERT INTO media(id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,status)
+VALUES (${id},${setup.workspaceId},'vase.jpg','https://example.test/vase.jpg','image','image/jpeg',100,'ready')`;
         const selected = yield* posts.create({
           ...setup,
-          value: { ...setup.value, targets: [{ ...target, settings }] },
+          value: {
+            ...setup.value,
+            groups: setup.value.groups.map((group) => ({
+              ...group,
+              segments: [{ text: "Vase", media: [{ id }] }],
+            })),
+            targets: [{ ...target, settings }],
+          },
         });
         const updated = yield* posts.update({
           ...setup,

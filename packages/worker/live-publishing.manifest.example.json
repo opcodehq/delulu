@@ -1,6 +1,76 @@
 {
   "cases": [
     {
+      "name": "pinterest-image",
+      "platform": "PINTEREST",
+      "connectionId": "connection_pinterest",
+      "pinterestUsername": "example_pinner",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_pinterest",
+        "content": [
+          {
+            "order": 0,
+            "name": "Pin",
+            "title": "Studio vase",
+            "text": "Pin image verification",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/pin.jpg",
+                "altText": "A vase on a shelf"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "PINTEREST",
+          "socialProviderId": "connection_pinterest",
+          "settings": {
+            "boardId": "1",
+            "destinationLink": "https://example.test/product"
+          }
+        }
+      }
+    },
+    {
+      "name": "pinterest-video",
+      "platform": "PINTEREST",
+      "connectionId": "connection_pinterest",
+      "pinterestUsername": "example_pinner",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_pinterest",
+        "content": [
+          {
+            "order": 0,
+            "name": "Pin",
+            "title": "Studio vase",
+            "text": "Pin video verification",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "VIDEO",
+                "url": "https://media.example.test/pin.mp4",
+                "altText": "A vase on a shelf",
+                "thumbnailBucketUrl": "https://media.example.test/pin-cover.jpg"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "PINTEREST",
+          "socialProviderId": "connection_pinterest",
+          "settings": {
+            "boardId": "1",
+            "destinationLink": "https://example.test/product",
+            "boardSectionId": "2"
+          }
+        }
+      }
+    },
+    {
       "name": "threads-text",
       "platform": "THREADS",
       "connectionId": "connection_threads",
