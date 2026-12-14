@@ -73,6 +73,11 @@ test("single post TikTok starts without a public audience", async ({
     page.getByRole("switch", { name: "Allow Comment" })
   ).not.toBeChecked();
   await page.keyboard.press("Escape");
+  if (mobile) {
+    await expect(settings).toBeHidden();
+    await open.click();
+    await expect(settings).toBeVisible();
+  }
   await expect(missingPrivacy).toHaveCount(0);
   await expect(
     settings.getByText(
