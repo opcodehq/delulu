@@ -31,6 +31,7 @@ import {
   threadsReplyChoices,
   threadsTopicIssue,
 } from "./threads";
+import { tikTokAudienceIssue } from "./tiktok";
 import { type TwitterSettings, twitterSettingsSchema } from "./twitter";
 
 import { youtubeCategoryIdPattern, youtubeRegionPattern } from "./youtube";
@@ -338,22 +339,12 @@ export const tikTokSettingsSchema = z
     /** Label the post as AI-generated content (`is_aigc`). */
     isAigc: z.boolean().optional(),
   })
-  .refine(
-    (data) => {
-      // Paid partnerships and BOTH cannot have privacy level "SELF_ONLY"
-      if (
-        (data.promotionContent === "PAID" ||
-          data.promotionContent === "BOTH") &&
-        data.privacy === "SELF_ONLY"
-      ) {
-        return false;
-      }
-      return true;
-    },
-    {
-      message: "Paid partnerships cannot have privacy level set to 'Only me'",
+  .superRefine((settings, ctx) => {
+    const issue = tikTokAudienceIssue(settings);
+    if (issue) {
+      ctx.addIssue({ code: "custom", message: issue });
     }
-  );
+  });
 
 export type TikTokSettings = z.infer<typeof tikTokSettingsSchema>;
 

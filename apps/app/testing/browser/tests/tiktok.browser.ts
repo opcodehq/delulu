@@ -70,6 +70,13 @@ test("single post TikTok starts without a public audience", async ({
   await expect(
     page.getByRole("switch", { name: "Allow Comment" })
   ).not.toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByText(
+      "Studio Films: TikTok requires a video or at least one photo",
+      { exact: true }
+    )
+  ).toBeVisible();
 });
 
 const reviewQueue = /Review queue/;

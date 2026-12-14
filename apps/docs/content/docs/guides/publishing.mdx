@@ -42,6 +42,15 @@ Ask for an explicit choice, even if the list contains one item. Check the video
 duration against `max_video_post_duration_sec` and leave interactions off unless
 the creator opts in and the account permits them. See [TikTok’s sharing guidelines](https://developers.tiktok.com/docs/en/content-sharing-guidelines).
 
+Attach one video or 1–35 photos. Delulu checks every attachment before
+submission. Keep captions within 2,200 UTF-16 code units and photo titles
+within 90. Paid partnerships require an audience other than Only me.
+You can save an incomplete draft while preparing the media.
+
+If a delivery is still processing, check its status before creating another
+post. Delulu polls the existing operation when it has a matching TikTok
+publish ID. A creator handoff requires action in the TikTok app.
+
 For example, if the creator chooses Only me, the target's `settings` can be
 
 ```json

@@ -2109,10 +2109,11 @@ const deliveryState = (targetId: string) =>
   );
 
 it.each([
-  ["SELF_ONLY", false],
-  ["PUBLIC_TO_EVERYONE", false],
-  ["PUBLIC_TO_EVERYONE", true],
-] as const)("checks TikTok %s receipt recovery and creator access (disconnect=%s)", async (privacy, disconnected) => {
+  ["SELF_ONLY", false, false],
+  ["PUBLIC_TO_EVERYONE", false, false],
+  ["PUBLIC_TO_EVERYONE", false, true],
+  ["PUBLIC_TO_EVERYONE", true, false],
+] as const)("checks TikTok %s receipt recovery and creator access (disconnect=%s, removed=%s)", async (privacy, disconnected, removed) => {
   const seeded = await seed("TikTok clip", { thumbnailTimestamp: 0 });
   const profileId = crypto.randomUUID();
   const token = await Effect.runPromise(
@@ -2132,6 +2133,24 @@ it.each([
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* sql`UPDATE connections SET platform='TIKTOK',username='creator',profile_id=${profileId},access_token=${token.ciphertext},cipher_version='v1',expires_at=now()+interval '12 hours' WHERE id=${seeded.connectionId}`;
+      if (removed) {
+        const checkpoint = {
+          tiktokTarget: {
+            postId: seeded.postId,
+            connectionId: seeded.connectionId,
+            profileId,
+            privacy,
+          },
+          tiktokStatus: "INITIATED",
+          tiktokPublishId: "operation",
+        };
+        yield* sql`UPDATE media SET deleted_at=now() WHERE id=${seeded.mediaId}`;
+        yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
+        yield* sql`INSERT INTO post_targets (id,post_id,connection_id,group_id,settings,status,attempts,retry_safe,updated_at,provider_state)
+        VALUES (${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.groupId},${JSON.stringify(settings)}::jsonb,
+         'publishing',1,false,now()-interval '1 hour',${JSON.stringify(checkpoint)}::jsonb)`;
+        return;
+      }
       yield* sql`UPDATE post_targets SET settings=${JSON.stringify(settings)}::jsonb WHERE id=${seeded.targetId}`;
     }).pipe(Effect.provide(Pg))
   );
@@ -2167,6 +2186,30 @@ it.each([
       },
     });
   try {
+    if (removed) {
+      post
+        .mockReset()
+        .mockRejectedValue(new Error("Unexpected duplicate TikTok request"))
+        .mockResolvedValueOnce({
+          data: {
+            data: {
+              status: "PUBLISH_COMPLETE",
+              publicaly_available_post_id: [publicPostId],
+            },
+            error: { code: "ok" },
+          },
+        });
+      await execute(seeded, runPublish);
+      expect(post).toHaveBeenCalledOnce();
+      expect(post.mock.calls[0]?.[0]).toContain("/status/fetch/");
+      expect(post.mock.calls[0]?.[1]).toEqual({ publish_id: "operation" });
+      expect(creator).not.toHaveBeenCalled();
+      expect(await deliveryState(seeded.targetId)).toMatchObject({
+        status: "published",
+        platformPostId: publicPostId,
+      });
+      return;
+    }
     if (disconnected) {
       await execute(seeded, runPublish);
       await execute(seeded, runPublish);

@@ -461,6 +461,7 @@ const publishVideo = (
   options: {
     store?: ReturnType<typeof creatorStore>;
     text?: string;
+    media?: ReturnType<typeof media>[];
     providerState?: Record<string, unknown>;
     persistProviderState?: (state: Record<string, unknown>) => Promise<void>;
     overrides?: Record<string, unknown>;
@@ -482,7 +483,7 @@ const publishVideo = (
               name: "Video",
               text: options.text ?? "Video caption",
               tags: [],
-              media: [media("VIDEO", "clip.mp4")],
+              media: options.media ?? [media("VIDEO", "clip.mp4")],
             },
           ],
           providerSettings: {
@@ -494,6 +495,46 @@ const publishVideo = (
       })
       .pipe(Effect.provide(options.store ?? creatorStore()))
   );
+
+describe("TikTok initialization", () => {
+  it.each([
+    [media("VIDEO", "clip.mp4"), media("IMAGE", "second.jpg")],
+    [media("VIDEO", "clip.mp4"), media("VIDEO", "second.mp4")],
+    [media("IMAGE", "first.jpg"), { mediaType: "IMAGE" as const, url: " " }],
+  ])("rejects the whole selection instead of publishing a subset %#", async (first, second) => {
+    const post = vi
+      .spyOn(axios, "post")
+      .mockRejectedValue(new Error("Unexpected init"));
+    await expect(
+      publishVideo({ media: [first, second] })
+    ).rejects.toMatchObject({ code: "INVALID_MEDIA" });
+    expect(post).not.toHaveBeenCalled();
+  });
+  it("rejects paid partnerships with a private audience before initialization", async () => {
+    const post = vi
+      .spyOn(axios, "post")
+      .mockRejectedValue(new Error("Unexpected init"));
+    await expect(
+      publishVideo({ overrides: { promotionContent: "PAID" } })
+    ).rejects.toMatchObject({ code: "PUBLISH_REJECTED" });
+    expect(post).not.toHaveBeenCalled();
+  });
+  it("returns an existing private receipt even after media is unavailable", async () => {
+    const post = vi
+      .spyOn(axios, "post")
+      .mockRejectedValue(new Error("Unexpected init"));
+    const result = await publishVideo({
+      media: [],
+      providerState: {
+        tiktokTarget: videoTarget,
+        tiktokStatus: "PUBLISH_COMPLETE",
+        tiktokPublishId: "existing",
+      },
+    });
+    expect(result.postId).toBe(videoTarget.postId);
+    expect(post).not.toHaveBeenCalled();
+  });
+});
 
 describe("TikTok video request contract", () => {
   it("sends the whole caption and AI-generated disclosure without inventing a cover", () => {

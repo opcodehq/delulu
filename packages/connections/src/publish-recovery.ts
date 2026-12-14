@@ -41,15 +41,23 @@ import {
 import { type ThreadTarget, threadCheckpoint } from "./thread-checkpoint";
 import type { PostResult, PublishableSocialType } from "./types";
 
-/** Only a partial sequence bound to this account and post may skip media
- * preparation on recovery. Unbound legacy receipts cannot reclaim a lease. */
+/** Skip media preparation only for segments already accepted by the provider
+ * and bound to this post and account. A TikTok operation still needs polling. */
 export function resumableSegmentCount(
   platform: PublishableSocialType,
   state: Record<string, unknown> | undefined,
-  target: ThreadTarget & { format?: unknown }
+  target: ThreadTarget & TikTokTargetInput & { format?: unknown }
 ): number {
   if (!state) {
     return 0;
+  }
+  if (platform === "TIKTOK" && target.segmentCount === 1) {
+    const saved = tikTokCheckpoint(state, target);
+    return saved?.tiktokTarget &&
+      (saved.tiktokStatus === "INITIATED" ||
+        saved.tiktokStatus === "PUBLISH_COMPLETE")
+      ? 1
+      : 0;
   }
   if (platform === "BLUESKY") {
     const saved = blueskyCheckpoint(state, target);

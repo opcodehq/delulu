@@ -3,6 +3,10 @@ import {
   promotionContentTypes,
   type TikTokSettings,
 } from "@delulu/core/publishing/post";
+import {
+  tikTokAudienceIssue,
+  tikTokPhotoTitleIssue,
+} from "@delulu/core/publishing/tiktok";
 import axios from "axios";
 import { Duration, Effect } from "effect";
 import {
@@ -39,7 +43,6 @@ import {
 } from "./checkpoint";
 import {
   PHOTO_INIT_URL,
-  PHOTO_TITLE_LIMIT,
   POLL_INTERVAL_MS,
   POLL_MAX_ATTEMPTS,
   PROVIDER,
@@ -47,6 +50,7 @@ import {
   VIDEO_INIT_URL,
 } from "./constants";
 import { getTikTokCreatorInfo } from "./queries";
+import { tiktokRules } from "./rules";
 
 export const buildTikTokCommercialFields = (
   promotionContent: TikTokSettings["promotionContent"]
@@ -388,28 +392,6 @@ const publishContent = (
       );
     }
 
-    const validMedia = getValidMediaUrls(firstContent.media);
-    const videoMedia = validMedia.find((m) => m.mediaType === "VIDEO" && m.url);
-    const photoUrls = validMedia.flatMap((item) =>
-      item.mediaType === "IMAGE" && item.url ? [item.url] : []
-    );
-    if (!(videoMedia?.url || photoUrls.length > 0)) {
-      return yield* Effect.fail(
-        invalidMedia(PROVIDER, "TikTok requires a video or photo carousel")
-      );
-    }
-
-    const caption = firstContent.text ?? "";
-    const photoTitle = firstContent.title?.trim() ?? "";
-    if (!videoMedia?.url && photoTitle.length > PHOTO_TITLE_LIMIT) {
-      return yield* Effect.fail(
-        publishRejected(
-          PROVIDER,
-          `Photo titles must be at most ${PHOTO_TITLE_LIMIT} characters`
-        )
-      );
-    }
-
     const tiktokSettings =
       content.providerSettings?.type === "TIKTOK"
         ? content.providerSettings.settings
@@ -464,6 +446,37 @@ const publishContent = (
         postedAt: new Date(),
       } satisfies PostResult;
     }
+    const caption = firstContent.text ?? "";
+    const photoTitle = firstContent.title?.trim() ?? "";
+    if (!storedPublishId) {
+      if (content.content.length !== 1) {
+        return yield* Effect.fail(
+          invalidMedia(PROVIDER, "Expected one TikTok post")
+        );
+      }
+      const validation = tiktokRules.validate({
+        text: caption,
+        media: firstContent.media,
+      });
+      if (!validation.valid) {
+        return yield* Effect.fail(
+          invalidMedia(PROVIDER, validation.errors.join(". "))
+        );
+      }
+      const issue =
+        tikTokAudienceIssue(tiktokSettings) ??
+        (firstContent.media[0]?.mediaType === "IMAGE"
+          ? tikTokPhotoTitleIssue(photoTitle)
+          : undefined);
+      if (issue) {
+        return yield* Effect.fail(publishRejected(PROVIDER, issue));
+      }
+    }
+    const validMedia = getValidMediaUrls(firstContent.media);
+    const videoMedia = validMedia.find((m) => m.mediaType === "VIDEO" && m.url);
+    const photoUrls = validMedia.flatMap((item) =>
+      item.mediaType === "IMAGE" && item.url ? [item.url] : []
+    );
     const { accessToken: freshAccessToken } = yield* ensureFreshCredentials(
       profile._id,
       profile

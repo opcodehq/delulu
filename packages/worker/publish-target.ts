@@ -604,6 +604,8 @@ const processProgram = (
       connectionId: row.connectionId,
       profileId: row.profileId,
       segmentCount: group.segments.length,
+      privacy:
+        settings?.type === "TIKTOK" ? settings.settings?.privacy : undefined,
       format:
         settings?.type === "TWITTER" ? settings.settings?.format : undefined,
     };
@@ -708,8 +710,6 @@ const processProgram = (
                 : undefined,
           }
         : {}),
-      privacy:
-        settings?.type === "TIKTOK" ? settings.settings?.privacy : undefined,
     };
     let rules: ReturnType<typeof getConnection>["rules"];
     try {

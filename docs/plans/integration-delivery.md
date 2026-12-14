@@ -958,6 +958,12 @@ The composer supports explicit person and organization URNs and a choice of repe
 
 Local evidence under `.context/li-mention-*` covers 54 browser checks, 508 database tests, 530 provider tests, 10 manifest tests, the installed SDKs and links across 45 pages. The Page fixture recovered a post with two mentions after simulated acceptance. A regression test reproduced partial words becoming hashtags beside a mention and now passes. The separate `linkedin-mentions` case remained off. Live name matching, recipient identity and rendering still require an authorized check.
 
+### TikTok media selection and interrupted uploads · 2026-12-14
+
+The [submission checks](../../packages/core/src/publishing/tiktok.ts) validate each attachment, caption, photo title and paid audience before review or scheduling. A fresh publisher request rejects incomplete selections. After TikTok accepts an upload, the [worker](../../packages/worker/publish-target.ts) can poll its saved operation even when the source file has disappeared. Skipping media preparation requires a single segment and matching post, connection, creator and privacy. Rejected operations still require the original media before a new submission.
+
+The local [worker case](../../packages/worker/publish-target.integration.test.ts) failed before the fix because no request reached the status endpoint. It now records one status request, no creator lookup and the returned public post ID. Live verification remains open.
+
 ### TikTok publishing controls · 2026-12-14
 
 A worker recovering a TikTok creator handoff after lease expiry or job exhaustion now preserves the instruction to finish or discard it in TikTok. The target remains failed with retries disabled and no published ID, even after media removal. If an older handoff or rejection conflicts with a saved success, the worker requires reconciliation. A matching completed receipt still recovers. Local evidence in `.context/tiktok-handoff-*` includes four reproduced failures, 156 passing worker integration tests on disposable PostgreSQL, 606 provider tests and 19 offline manifest checks. Real publishing stayed disabled.

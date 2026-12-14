@@ -30,6 +30,7 @@ import {
   threadsSequenceIssue,
   threadsTopicIssue,
 } from "@delulu/core/publishing/threads";
+import { tikTokSubmissionIssue } from "@delulu/core/publishing/tiktok";
 import { contentForAccount } from "@/features/publishing/custom-content";
 import {
   PLATFORM_CHARACTER_LIMITS,
@@ -125,8 +126,21 @@ export function getPublishIssues(
       }
       continue;
     }
-    if (socialType === "TIKTOK" && target?.type !== "TIKTOK") {
-      push("privacy", "Choose TikTok privacy in channel options");
+    if (socialType === "TIKTOK") {
+      const choices = target?.type === "TIKTOK" ? target.settings : undefined;
+      if (!choices) {
+        push("privacy", "Choose TikTok privacy in channel options");
+      }
+      const segment = segments[0];
+      const issue = tikTokSubmissionIssue(
+        segment,
+        segment?.media.map((item) => item.mediaType) ?? [],
+        choices
+      );
+      if (issue) {
+        push("content", issue);
+      }
+      continue;
     }
     if (socialType === "THREADS" && target?.type === "THREADS") {
       const topic = threadsTopicIssue(target.settings.topicTag);

@@ -1,5 +1,9 @@
 import { expect, it } from "vitest";
-import { canResumePublish, confirmedPublication } from "./publish-recovery";
+import {
+  canResumePublish,
+  confirmedPublication,
+  resumableSegmentCount,
+} from "./publish-recovery";
 
 const tiktokPublishId = "publish_existing";
 
@@ -1329,5 +1333,42 @@ it("recovers a saved LinkedIn video success only after a matching create intent"
     { video: "broken" },
   ]) {
     expect(recover({ ...intent, ...patch })).toBeUndefined();
+  }
+});
+
+it("skips media only for the accepted TikTok segment and matching audience", () => {
+  const tiktokTarget = {
+    postId: "post",
+    connectionId: "connection",
+    profileId: "creator",
+    privacy: "SELF_ONLY",
+  };
+  const target = { ...tiktokTarget, segmentCount: 1 };
+  const state = { tiktokTarget, tiktokPublishId, tiktokStatus: "INITIATED" };
+  expect(resumableSegmentCount("TIKTOK", state, target)).toBe(1);
+  expect(
+    resumableSegmentCount(
+      "TIKTOK",
+      { ...state, tiktokStatus: "PUBLISH_COMPLETE" },
+      target
+    )
+  ).toBe(1);
+  for (const patch of [
+    { profileId: "other" },
+    { privacy: "PUBLIC_TO_EVERYONE" },
+    { connectionId: "other" },
+    { postId: "other" },
+    { segmentCount: 2 },
+  ]) {
+    expect(
+      resumableSegmentCount("TIKTOK", state, { ...target, ...patch })
+    ).toBe(0);
+  }
+  for (const invalid of [
+    { tiktokPublishId, tiktokStatus: "INITIATED" },
+    { ...state, tiktokStatus: "FAILED" },
+    { ...state, tiktokStatus: "SEND_TO_USER_INBOX" },
+  ]) {
+    expect(resumableSegmentCount("TIKTOK", invalid, target)).toBe(0);
   }
 });

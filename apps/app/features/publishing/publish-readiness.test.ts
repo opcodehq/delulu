@@ -169,6 +169,45 @@ describe("getPublishIssues", () => {
     ]);
   });
 
+  it("checks all TikTok photos and the creator's selected title and disclosure", () => {
+    const check = (count: number, title: string, paid = false) =>
+      getPublishIssues(
+        [provider("tt", SocialTypes.TIKTOK)],
+        post([
+          {
+            ...segment(
+              "Caption",
+              Array.from({ length: count }, () => ({ mediaType: "IMAGE" }))
+            ),
+            title,
+          },
+        ]),
+        {
+          tt: {
+            type: "TIKTOK",
+            socialProviderId: "tt",
+            settings: {
+              privacy: "SELF_ONLY",
+              allowComments: false,
+              allowDuet: false,
+              allowStitch: false,
+              promotionContent: paid ? "PAID" : "NONE",
+            },
+          },
+        }
+      );
+    expect(check(35, "x".repeat(90))).toEqual([]);
+    expect(check(36, "")).toMatchObject([
+      { message: expect.stringContaining("35") },
+    ]);
+    expect(check(1, "x".repeat(91))).toMatchObject([
+      { message: expect.stringContaining("90") },
+    ]);
+    expect(check(1, "", true)).toMatchObject([
+      { message: expect.stringContaining("Paid partnerships") },
+    ]);
+  });
+
   it("requires an audience for the selected TikTok account even with a valid video", () => {
     const video = post([
       segment("", [{ mediaType: "VIDEO", bucketKey: "video.mp4" }]),

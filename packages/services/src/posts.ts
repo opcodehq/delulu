@@ -55,6 +55,7 @@ import {
   threadsPreviewIssue,
   threadsSequenceIssue,
 } from "@delulu/core/publishing/threads";
+import { tikTokSubmissionIssue } from "@delulu/core/publishing/tiktok";
 import { validateTwitterContent } from "@delulu/core/publishing/twitter";
 import {
   hasVideoCover,
@@ -501,6 +502,7 @@ export class PostService extends Context.Service<
             target.settings.platform === "BLUESKY" ||
             target.settings.platform === "GOOGLE_BUSINESS" ||
             target.settings.platform === "FACEBOOK" ||
+            target.settings.platform === "TIKTOK" ||
             target.settings.platform === "INSTAGRAM" ||
             target.settings.platform === "PINTEREST" ||
             target.settings.platform === "THREADS"
@@ -553,6 +555,8 @@ export class PostService extends Context.Service<
             )
           : [];
         const mediaById = new Map(mediaRows.map((item) => [item.id, item]));
+        const mediaType = (ref: { id: string }) =>
+          mediaById.get(ref.id)?.mediaType.toUpperCase();
         for (const { reference, path } of covers) {
           const message = videoCoverIssue(reference, mediaById);
           if (message) {
@@ -774,16 +778,27 @@ export class PostService extends Context.Service<
             }
           }
           if (
+            target.settings.platform === "TIKTOK" &&
+            (submitting || value.submitForReview)
+          ) {
+            const segment = segments[0];
+            const message = tikTokSubmissionIssue(
+              segment,
+              segment?.media.map(mediaType) ?? [],
+              target.settings.values
+            );
+            if (message) {
+              issues.push({ path: `targets[${index}].settings`, message });
+            }
+          }
+          if (
             target.settings.platform === "INSTAGRAM" &&
             (submitting ||
               value.submitForReview ||
               (value.intent !== "draft" && target.settings.values.shareToStory))
           ) {
             const segment = segments[0];
-            const types =
-              segment?.media.map((ref) =>
-                mediaById.get(ref.id)?.mediaType.toUpperCase()
-              ) ?? [];
+            const types = segment?.media.map(mediaType) ?? [];
             const message =
               instagramContentIssue(
                 target.settings.values,

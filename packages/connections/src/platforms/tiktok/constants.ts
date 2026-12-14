@@ -1,17 +1,5 @@
 export const PROVIDER = "TikTok";
 
-/**
- * Video caption (`post_info.title`) limit in UTF-16 code units. Photo posts
- * accept a 4000-unit description; the shared composer keeps the lower limit.
- */
-export const CAPTION_LIMIT = 2200;
-
-/** Photo post `post_info.title` limit in UTF-16 code units. */
-export const PHOTO_TITLE_LIMIT = 90;
-
-/** Maximum photos accepted by TikTok's photo-post endpoint. */
-export const MAX_PHOTOS = 35;
-
 /** Direct Post and creator identity only. */
 export const SCOPES = "user.info.basic,video.publish,user.info.profile";
 

@@ -241,6 +241,104 @@ describe("M2 PostService and JobService", () => {
     );
   });
 
+  it("checks every TikTok attachment, audience and photo title before review or delivery", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const identity = yield* IdentityService;
+        const connections = yield* ConnectionsService;
+        const memberships = yield* MembershipService;
+        const posts = yield* PostService;
+        const owner = yield* identity.resolve({ sub: crypto.randomUUID() });
+        const workspaceId = owner.personalWorkspace!.id;
+        const member = Option.getOrThrow(
+          yield* memberships.resolve({ workspaceId, userId: owner.user.id })
+        );
+        const actor = { memberId: member.memberId, role: member.role };
+        yield* connections.upsertFromOAuth(workspaceId, {
+          socialType: "TIKTOK",
+          profileId: crypto.randomUUID(),
+          accessToken: "access-secret",
+        });
+        const account = (yield* connections.list(workspaceId, 10, 0)).data[0]!;
+        const image = yield* readyImage(workspaceId);
+        const video = { id: makeId(MediaId) };
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO media(id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,status) VALUES
+       (${video.id},${workspaceId},${video.id},'https://example.test/video.mp4','video','video/mp4',10,'ready')`;
+        const submit = (
+          media: { id: string }[],
+          mode: "draft" | "review" | "schedule" | "publish_now",
+          title = "",
+          promotionContent: "NONE" | "PAID" | "BOTH" = "NONE"
+        ) => {
+          const groupId = makeId(PostGroupId);
+          return posts.create({
+            workspaceId,
+            actor,
+            value: {
+              intent: mode === "review" ? "schedule" : mode,
+              submitForReview: mode === "review",
+              groups: [
+                {
+                  id: groupId,
+                  isDefault: true,
+                  segments: [{ media, text: "Caption", title }],
+                },
+              ],
+              targets: [
+                {
+                  groupId,
+                  connectionId: account.id,
+                  scheduledAt:
+                    mode === "schedule" || mode === "review"
+                      ? new Date(Date.now() + 60_000).toISOString()
+                      : null,
+                  settings: {
+                    platform: "TIKTOK",
+                    values: {
+                      privacy: "SELF_ONLY",
+                      allowComments: false,
+                      allowStitch: false,
+                      allowDuet: false,
+                      promotionContent,
+                    },
+                  },
+                },
+              ],
+            },
+          });
+        };
+        yield* submit([], "draft");
+        for (const [attempt, reason] of [
+          [submit([image, video], "review"), "mixing"],
+          [submit([video, video], "schedule"), "only one video"],
+          [
+            submit([image, { id: makeId(MediaId) }], "publish_now"),
+            "available photo",
+          ],
+          [submit([image], "schedule", "x".repeat(91)), "90"],
+          [submit([image], "schedule", "", "PAID"), "Paid partnerships"],
+          [submit([video], "review", "", "BOTH"), "Paid partnerships"],
+        ] as const) {
+          expect(yield* attempt.pipe(Effect.flip)).toMatchObject({
+            _tag: "ValidationError",
+            issues: expect.arrayContaining([
+              expect.objectContaining({
+                message: expect.stringContaining(reason),
+              }),
+            ]),
+          });
+        }
+        yield* submit(
+          [image, yield* readyImage(workspaceId)],
+          "schedule",
+          "x".repeat(90)
+        );
+        yield* submit([video], "publish_now");
+      }).pipe(Effect.provide(AppLayer))
+    );
+  });
+
   it("allows incomplete Instagram drafts but rejects invalid Stories and threads at scheduling", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {
@@ -323,7 +421,7 @@ describe("M2 PostService and JobService", () => {
             workspaceId,
             actor,
             value: {
-              intent: mode === "review" ? "draft" : mode,
+              intent: mode === "review" ? "schedule" : mode,
               submitForReview: mode === "review",
               groups: [
                 {
@@ -337,7 +435,9 @@ describe("M2 PostService and JobService", () => {
                   connectionId: account.id,
                   groupId: id,
                   scheduledAt:
-                    mode === "schedule" ? value.targets[0]!.scheduledAt : null,
+                    mode === "schedule" || mode === "review"
+                      ? value.targets[0]!.scheduledAt
+                      : null,
                   settings: {
                     ...settings,
                     values: {
