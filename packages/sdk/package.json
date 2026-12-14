@@ -9,6 +9,8 @@
 		"delivery-selection.js",
 		"completion.js",
 		"examples/delivery-report.mjs",
+		"examples/threads-review.mjs",
+		"examples/threads-review.json",
 		"index.js",
 		"index.d.ts",
 		"operations.js",

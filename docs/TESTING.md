@@ -118,7 +118,9 @@ The worker must receive the expected media URL and alt text.
 ### JavaScript SDK
 
 Run `pnpm --filter @delulu/sdk test:package` for the offline package check.
-With a migrated disposable database, add `--api` to schedule a synthetic Threads
+It runs the [Threads preview](../packages/sdk/README.md#try-a-threads-image-post)
+from the installed archive with no credentials and checks that extra input
+fields cannot bypass review. With a migrated disposable database, add `--api` to schedule a synthetic Threads
 post through the installed SDK and local HTTP handlers. The author, reviewer
 and reader run in separate Node processes with distinct workspace keys. The
 check covers identical replay, a changed submission, a denied approval, a stale

@@ -30,6 +30,8 @@ try {
 		"delivery-selection.js",
 		"completion.js",
 		"examples/delivery-report.mjs",
+		"examples/threads-review.mjs",
+		"examples/threads-review.json",
 		"index.js",
 		"index.d.ts",
 		"operations.d.ts",
@@ -72,6 +74,42 @@ try {
 		),
 	);
 	assert.equal(Object.keys(manifest.dependencies ?? {}).length, 0);
+	await copyFile(
+		path.join(outside, "node_modules/@delulu/sdk/examples/threads-review.mjs"),
+		path.join(outside, "threads-review.mjs"),
+	);
+	const fixture = JSON.parse(
+		await readFile(
+			path.join(
+				outside,
+				"node_modules/@delulu/sdk/examples/threads-review.json",
+			),
+			"utf8",
+		),
+	);
+	const input = JSON.stringify({
+		...fixture,
+		submitForReview: false,
+		intent: "publish_now",
+	});
+	const preview = (...args) =>
+		spawnSync(process.execPath, ["threads-review.mjs", ...args], {
+			cwd: outside,
+			input,
+			encoding: "utf8",
+			env: {},
+		});
+	const offline = preview();
+	assert.equal(offline.status, 0, offline.stderr);
+	const { params, body } = JSON.parse(offline.stdout);
+	assert.equal(params.workspaceId, "workspace_test");
+	assert.equal(body.submitForReview, true);
+	assert.equal(body.intent, "schedule");
+	assert.equal(body.externalSubmissionId, "submission_test");
+	assert.equal(body.targets[0].connectionId, "connection_test");
+	assert.equal(body.groups[0].segments[0].media[0].id, "media_test");
+	assert.equal(preview("--submit-for-review").status, 1);
+	assert.equal(preview("--publish").status, 1);
 	await writeFile(
 		path.join(outside, "smoke.mjs"),
 		`

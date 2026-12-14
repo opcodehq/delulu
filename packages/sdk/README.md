@@ -84,6 +84,24 @@ The helper accepts a typed Blob or File and an optional AbortSignal in `signal`.
 
 Use a unique checkpoint path per upload. The optional callback runs before the PUT. A failed callback stops the transfer and can leave a pending reservation. After an interruption, use `media.get` with the saved ID and `posts:read`. Reuse a ready record. If the upload succeeded but completion was interrupted, call `media.complete` with that same ID. The helper never retries an ambiguous write.
 
+## Try a Threads image post
+
+From a Node.js project with the packed SDK installed, copy the example and preview the request offline. The preview prints your post text, so keep it out of shared logs.
+
+```sh
+cp node_modules/@delulu/sdk/examples/threads-review.mjs .
+cp node_modules/@delulu/sdk/examples/threads-review.json submission.json
+node threads-review.mjs < submission.json
+```
+
+To request review, edit the file with your workspace ID, chosen Threads connection ID, ready image ID, text and a future UTC timestamp with milliseconds. Use a fresh group ID and external submission ID for each new post. Keep the exact file for recovery. Set `DELULU_API_URL` to your trusted HTTPS API origin and supply `DELULU_API_KEY` with `posts:write` through your server's secret manager.
+
+```sh
+node threads-review.mjs --submit-for-review < submission.json
+```
+
+This command creates a review request. A separate reviewer can approve it for scheduled publication. Save the returned post, revision and target IDs for delivery tracking. If the response is lost, check the workspace first. Replay the unchanged file to recover the original submission. Reusing an ID with a changed request can return HTTP 409.
+
 ## Follow a delivery into provider reporting
 
 Save the workspace ID, post ID, selected revision ID and each target ID when scheduling. After a publishing notification, read the selected target with `posts:read`. This makes one API request and requires no analytics access.

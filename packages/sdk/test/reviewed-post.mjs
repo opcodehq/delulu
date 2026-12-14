@@ -1,6 +1,7 @@
 // This consumer runs outside the repository with the installed public SDK.
 // The integration harness creates a fresh workspace and injects a synthetic provider response.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import {
 	createClient,
@@ -64,33 +65,36 @@ async function submit() {
 	const image = await upload(false);
 	const groupId = "post_group_" + randomBytes(9).toString("base64url");
 	const scheduledAt = new Date(Date.now() + 3600000).toISOString();
-	const body = {
+	const input = JSON.stringify({
+		workspaceId,
+		groupId,
+		connectionId: account.id,
+		mediaId: image.id,
 		externalSubmissionId: randomUUID(),
-		intent: "schedule",
-		submitForReview: true,
-		groups: [
-			{
-				id: groupId,
-				isDefault: true,
-				segments: [{ text: "Release notes", media: [{ id: image.id }] }],
-			},
-		],
-		targets: [
-			{
-				connectionId: account.id,
-				groupId,
-				scheduledAt,
-				settings: { platform: "THREADS", values: { replyControl: "everyone" } },
-			},
-		],
-	};
-	const create = () => client.request("posts.create", { params, body });
-	const post = await create();
+		scheduledAt,
+		text: "Release notes",
+	});
+	const example = (...args) =>
+		JSON.parse(
+			execFileSync(process.execPath, ["threads-review.mjs", ...args], {
+				input,
+				encoding: "utf8",
+				env: { DELULU_API_URL: baseUrl, DELULU_API_KEY: token },
+			}),
+		);
+	const { body } = example();
+	const selection = example("--submit-for-review");
+	assert.equal(selection.status, "pending_review");
+	const post = await client.request("posts.create", { params, body });
 	assert.equal(post.status, "pending_review");
 	assert.ok(post.selectedRevisionId);
-	const replay = await create();
-	assert.equal(replay.id, post.id);
-	assert.equal(replay.selectedRevisionId, post.selectedRevisionId);
+	assert.deepEqual(selection, {
+		workspaceId,
+		postId: post.id,
+		revisionId: post.selectedRevisionId,
+		targetId: post.targets[0].id,
+		status: post.status,
+	});
 	await assert.rejects(
 		client.request("posts.create", {
 			params,
