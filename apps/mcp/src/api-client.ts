@@ -12,6 +12,7 @@ import {
   type LinkedInPostOptions,
   makeComposerPostWrite,
   makePostEdit,
+  matchesInsightSelection,
   type PinterestPostOptions,
   type PostSegmentEdit,
   pinBlueskyPost,
@@ -514,12 +515,25 @@ export class DeluluApiClient {
     workspaceId?: string;
   }) {
     const workspaceId = await this.resolveWorkspaceId(input.workspaceId);
-    return this.run(
+    const report = await this.run(
       this.client.analytics.insights({
         params: { workspaceId, connectionId: input.connectionId },
         query: { windowDays: input.windowDays },
       })
     );
+    if (
+      !matchesInsightSelection(
+        report,
+        workspaceId,
+        input.connectionId,
+        input.windowDays
+      )
+    ) {
+      throw new Error(
+        "The analytics report does not match the requested workspace, account and period."
+      );
+    }
+    return report;
   }
 
   async getUsage(requestedWorkspaceId?: string) {

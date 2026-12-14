@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { resource as audience } from "../app/mcp/config";
 import { DELETE, GET, POST } from "../app/mcp/route";
+import { analyticsFixture } from "../testing/browser/analytics-fixtures";
 
 const call = async (
   token: string,
@@ -155,6 +156,47 @@ it("rejects stale session IDs before tool dispatch and accepts fresh initializat
   expect(await fresh.text()).toContain("serverInfo");
   expect((await call("current")).body).not.toContain('"isError":true');
   expect(calls).toEqual(["/v1/workspaces/workspace_bound/connections"]);
+});
+
+it("withholds analytics from another workspace before returning hosted tool content", async () => {
+  const connectionId = "connection_facebook";
+  const report = analyticsFixture(connectionId, "2026-10-03T00:00:00Z", 30);
+  let workspaceId = "workspace_other";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = new Request(input, init);
+      const url = new URL(req.url);
+      if (url.pathname === "/oauth/introspect") {
+        return Response.json({
+          active: true,
+          sub: "user",
+          aud: audience,
+          scopes: ["stats:read"],
+          workspaceId: "workspace_a",
+        });
+      }
+      expect(req.headers.get("authorization")).toBe("Bearer user");
+      expect(url.pathname).toBe(
+        "/v1/workspaces/workspace_a/analytics/connections/connection_facebook/insights"
+      );
+      expect(url.searchParams.get("windowDays")).toBe("30");
+      return Response.json({
+        ...report,
+        reporting: { ...report.reporting, workspaceId },
+      });
+    })
+  );
+  const read = () =>
+    call("user", undefined, undefined, {
+      name: "get_insights",
+      arguments: { connectionId },
+    });
+  const rejected = await read();
+  expect(rejected.body).toContain('"isError":true');
+  expect(rejected.body).not.toContain("Bakery launch");
+  workspaceId = "workspace_a";
+  expect((await read()).body).toContain("Bakery launch");
 });
 
 it("checks delivery scopes and workspace on every hosted webhook call", async () => {

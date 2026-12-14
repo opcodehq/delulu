@@ -247,6 +247,8 @@ Publish an existing prepared post. Live roles and review rules apply.
 
 Call `get_insights` with `stats:read` and a `connectionId` from `list_accounts`. Pass `workspaceId` to select a workspace. The optional `windowDays` accepts integers from 1 through 90 and defaults to 30.
 
+Both hosted and local MCP check the returned workspace, connection and window against your request. A mismatch returns a tool error and withholds the report. The response includes `reporting.historyStart` when the provider has a fixed account history cutoff.
+
 ```json
 { "connectionId": "CONNECTION_ID", "windowDays": 7 }
 ```
