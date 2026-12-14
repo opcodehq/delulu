@@ -10,6 +10,7 @@ import {
   googleAdsCampaigns,
   googleAdsDeliverySettings,
   googleAdsReport,
+  googleConversionActions,
 } from "./google-ads-reports";
 
 const privateData = /private-provider-body|test-access|test-developer/;
@@ -241,6 +242,7 @@ it("rejects nonnumeric manager and customer IDs before fetching", async () => {
 it.each([
   { customer: { ...customer, id: "88" } },
   { customer: { ...customer, currencyCode: "EUR" } },
+  { segments: { date: range.since } },
   { metrics: { clicks: 0 } },
   { metrics: { conversions: "oops" } },
   { metrics: { conversionsValue: "Infinity" } },
@@ -496,4 +498,133 @@ it.each([
       )
     )
   ).toMatchObject({ reason: "invalid" });
+});
+
+it.each([
+  ["account", {}],
+  ["campaign", { campaign }],
+  ["adGroup", { campaign, adGroup }],
+  ["ad", { campaign, adGroup, adGroupAd }],
+] as const)("groups %s metrics by sparse account-local days", async (level, details) => {
+  const fetch = fixture(roots, profile, {
+    results: [
+      { customer, ...details, segments: { date: range.since }, metrics },
+      {
+        customer,
+        ...details,
+        segments: { date: range.until },
+        metrics: { costMicros: "0" },
+      },
+    ],
+  });
+  const result = await run(
+    googleAdsReport(credentials, direct, { ...range, level, breakdown: "day" })
+  );
+  expect(result).toMatchObject({
+    breakdown: "day",
+    rows: [
+      { date: range.since, spend: "900719925474.099301", conversions: 1.25 },
+      { date: range.until, spend: "0.000000", conversions: null },
+    ],
+  });
+  expect(String(fetch.mock.calls.at(-1)?.[1]?.body)).toContain(
+    "segments.date, metrics.cost_micros"
+  );
+});
+
+it.each([
+  { dates: [undefined] },
+  { dates: ["2024-02-30"] },
+  { dates: ["2024-02-28"] },
+  { dates: ["2024-03-13"] },
+  { dates: [range.until, range.until] },
+])("rejects malformed daily groups %j", async ({ dates }) => {
+  fixture(roots, profile, {
+    results: dates.map((date) => ({
+      customer,
+      ...(date ? { segments: { date } } : {}),
+    })),
+  });
+  const failure = await run(
+    Effect.flip(
+      googleAdsReport(credentials, direct, {
+        ...range,
+        level: "account",
+        breakdown: "day",
+      })
+    )
+  );
+  expect(failure.reason).toBe("invalid");
+});
+
+const action = {
+  id: "54",
+  resourceName: "customers/22/conversionActions/54",
+  category: "PURCHASE",
+  type: "WEBPAGE",
+  status: "ENABLED",
+};
+it("keeps system and shared conversion ownership separate from the selected customer", async () => {
+  const fetch = fixture(
+    roots,
+    manager,
+    hierarchy,
+    profile,
+    {
+      results: [
+        { conversionAction: action },
+        {
+          conversionAction: {
+            ...action,
+            id: "55",
+            resourceName: "customers/22/conversionActions/55",
+            ownerCustomer: "customers/11",
+            viewThroughLookbackWindowDays: "0",
+          },
+        },
+      ],
+      nextPageToken: "page-two",
+    },
+    roots,
+    manager,
+    hierarchy,
+    profile,
+    {}
+  );
+  const result = await run(googleConversionActions(credentials, managed));
+  expect(result).toMatchObject({
+    account: managed,
+    conversionActions: [
+      { id: "54", ownerCustomerId: null, primaryForGoal: null },
+      { id: "55", ownerCustomerId: "11", viewThroughLookbackWindowDays: "0" },
+    ],
+  });
+  expect(
+    await run(
+      googleConversionActions(credentials, managed, result.nextPageToken!)
+    )
+  ).toMatchObject({ conversionActions: [], nextPageToken: null });
+  const [url, options] = fetch.mock.calls.at(-1)!;
+  expect(String(url)).toContain("/customers/22/googleAds:search");
+  expect(options?.headers).toHaveProperty("login-customer-id", "11");
+  const request = JSON.parse(String(options?.body));
+  expect(request.pageToken).toBe("page-two");
+  expect(request.query).toContain("FROM conversion_action");
+  expect(request.query).not.toContain("tag_snippets");
+});
+it.each(
+  [
+    [{ ...action, resourceName: "customers/11/conversionActions/54" }],
+    [{ ...action, ownerCustomer: "customers/11/other" }],
+    [{ ...action, clickThroughLookbackWindowDays: "-1" }],
+    [action, action],
+  ].map((actions) => ({ actions }))
+)("rejects ambiguous conversion metadata %j", async ({ actions }) => {
+  fixture(roots, profile, {
+    results: actions.map((conversionAction) => ({ conversionAction })),
+  });
+  expect(
+    (await run(Effect.flip(googleConversionActions(credentials, direct))))
+      .reason
+  ).toBe("invalid");
 });

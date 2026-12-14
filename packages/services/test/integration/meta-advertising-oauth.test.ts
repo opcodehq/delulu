@@ -765,6 +765,50 @@ const insight = {
   ],
   access_token: "private",
 };
+it("groups Meta spend and actions by day within the requested period", async () => {
+  const { input, query, send } = await linkedReport();
+  const daily = { ...query, breakdown: "day" as const };
+  const day = (date: string) => ({
+    ...insight,
+    date_start: date,
+    date_stop: date,
+  });
+  for (const data of [
+    [insight],
+    [day(query.since), day(query.since)],
+    [day("2026-04-30")],
+    [day("2026-05-32")],
+  ]) {
+    send
+      .mockResolvedValueOnce(Response.json(account("1")))
+      .mockResolvedValueOnce(Response.json({ data }));
+    expect(await run(Effect.flip(metaAdsReport(input, daily)))).toMatchObject({
+      reason: "invalid",
+    });
+  }
+  send.mockResolvedValueOnce(Response.json(account("1"))).mockResolvedValueOnce(
+    Response.json({
+      data: [
+        day(query.since),
+        { ...day(query.until), spend: "0", actions: [], action_values: [] },
+      ],
+    })
+  );
+  const result = await run(metaAdsReport(input, daily));
+  expect(result).toMatchObject({
+    breakdown: "day",
+    rows: [
+      { id: "22", date: query.since, spend: insight.spend },
+      { id: "22", date: query.until, spend: "0", actions: [] },
+    ],
+  });
+  expect(result.rows[0]?.actions?.[0]?.count).toBe("1.25");
+  expect(
+    new URL(String(send.mock.calls.at(-1)?.[0])).searchParams.get(
+      "time_increment"
+    )
+  ).toBe("1");
+});
 it("reports exact spend, binds cursors to the account and dates and never follows provider URLs", async () => {
   const { input, query, send } = await linkedReport();
   send.mockResolvedValueOnce(Response.json(account("1"))).mockResolvedValueOnce(
@@ -798,6 +842,7 @@ it("reports exact spend, binds cursors to the account and dates and never follow
   const cursor = first.nextCursor!;
   expect(cursor).toBeTruthy();
   for (const modified of [
+    { breakdown: "day" as const },
     { since: "2026-05-02" },
     { level: "ad" as const },
     { cursor: cursor + "x" },

@@ -278,6 +278,21 @@ export const GoogleConsentHandlers = HttpApiBuilder.group(
         })
       )
       .handle(
+        "conversionActions",
+        Effect.fnUntraced(function* ({ params, payload }) {
+          const page = yield* readLinkedGoogleAds(
+            yield* session(params),
+            payload,
+            "conversionActions",
+            payload.cursor
+          ).pipe(Effect.mapError(failure));
+          if (!("conversionActions" in page)) {
+            return yield* unexpectedPage();
+          }
+          return page;
+        })
+      )
+      .handle(
         "assets",
         Effect.fnUntraced(function* ({ params, payload }) {
           const page = yield* readLinkedGoogleAds(

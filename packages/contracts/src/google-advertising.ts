@@ -84,6 +84,24 @@ export const GoogleAdsAssets = Schema.Struct({
   ).check(Schema.isMaxLength(10_000)),
 });
 const count = Schema.NullOr(AdvertisingCount);
+export const GoogleConversionActions = Schema.Struct({
+  ...page,
+  conversionActions: Schema.Array(
+    Schema.Struct({
+      id,
+      ownerCustomerId: Schema.NullOr(id),
+      name: label,
+      type: Schema.NonEmptyString,
+      category: Schema.NonEmptyString,
+      status: Schema.NonEmptyString,
+      primaryForGoal: Schema.NullOr(Schema.Boolean),
+      countingType: label,
+      attributionModel: label,
+      clickThroughLookbackWindowDays: count,
+      viewThroughLookbackWindowDays: count,
+    })
+  ).check(Schema.isMaxLength(10_000)),
+});
 const deliveryKind = Schema.Literals(["adGroups", "ads"]);
 export const GoogleAdsDeliverySettings = Schema.Struct({
   ...page,
@@ -140,6 +158,7 @@ export const GoogleAdsReport = Schema.Struct({
   ...googleReportRange,
   rows: Schema.Array(
     Schema.Struct({
+      date: Schema.optional(AdvertisingDay),
       campaignId: Schema.NullOr(id),
       campaignName: label,
       adGroupId: Schema.NullOr(id),
@@ -551,6 +570,11 @@ const group = HttpApiGroup.make("googleAds")
       ...common,
       payload: Schema.Struct(request),
       success: GoogleAdsCampaigns,
+    }),
+    HttpApiEndpoint.post("conversionActions", "/conversion-actions", {
+      ...common,
+      payload: Schema.Struct(request),
+      success: GoogleConversionActions,
     }),
     HttpApiEndpoint.post("assets", "/assets", {
       ...common,

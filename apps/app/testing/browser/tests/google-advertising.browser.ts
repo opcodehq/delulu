@@ -205,6 +205,7 @@ async function setup(
                 : {}),
             },
             level: body.level,
+            breakdown: body.breakdown,
             since: body.since,
             until: body.until,
             fetchedAt: Date.now(),
@@ -215,11 +216,19 @@ async function setup(
               : "batch-two",
             rows: [
               {
+                ...(body.breakdown === "day"
+                  ? { date: body.cursor ? body.until : body.since }
+                  : {}),
                 campaignId: "1",
                 campaignName: null,
-                adGroupId: body.cursor && continuation > 2 ? "3" : "2",
+                adGroupId:
+                  !body.breakdown && body.cursor && continuation > 2
+                    ? "3"
+                    : "2",
                 adGroupName:
-                  body.cursor && continuation > 2 ? "Spring" : "Autumn",
+                  !body.breakdown && body.cursor && continuation > 2
+                    ? "Spring"
+                    : "Autumn",
                 adId: null,
                 adName: null,
                 adType: null,
@@ -422,6 +431,28 @@ test("recovers lost callback and completion responses, verifies the manager rout
   await expect(
     panel.getByText("Spend so far · USD 0.000000 · 1 row")
   ).toBeVisible();
+  const daily = panel.getByRole("checkbox", { name: "Group by day" });
+  await daily.focus();
+  await daily.press("Space");
+  await expect(panel.getByRole("article")).toHaveCount(0);
+  const firstDay = await panel.getByLabel("Start date").inputValue();
+  const lastDay = await panel.getByLabel("End date").inputValue();
+  await button("Run report").click();
+  await expect(panel.locator("article time")).toHaveText(firstDay);
+  const dated = await downloadAdReport(panel, full);
+  expect(
+    dated
+      .trimEnd()
+      .split("\r\n")
+      .map((line) => line.split(",").at(-1))
+  ).toEqual(["date", firstDay, lastDay]);
+  await button("Next results").click();
+  await expect(panel.locator("article time")).toHaveText(lastDay);
+  await expect(
+    panel.getByText("Total spend · USD 0.000000 · 2 rows")
+  ).toBeVisible();
+  await daily.uncheck();
+  await expect(panel.getByRole("article")).toHaveCount(0);
   await page.getByRole("combobox", { name: "Report level" }).click();
   await page.getByRole("option", { name: "Creative library" }).click();
   await button("Load creatives").click();

@@ -37,7 +37,12 @@ const openReport = Effect.fnUntraced(function* (
       grantId,
       grant.encryptedToken,
       ...("level" in query
-        ? ["actions", query.level, query.since, query.until]
+        ? [
+            query.breakdown ? "daily-actions" : "actions",
+            query.level,
+            query.since,
+            query.until,
+          ]
         : [inventory]),
     ])
   );
@@ -222,7 +227,7 @@ export const metaAdsReport = Effect.fn("MetaAds.report")(function* (
   if (!Schema.is(MetaReportRequest)(query)) {
     return yield* metaError("invalid");
   }
-  const { accountId, level, since, until } = query;
+  const { accountId, level, since, until, breakdown } = query;
   const { reader, account, after, key, recheck } = yield* openReport(
     input,
     query
@@ -230,7 +235,7 @@ export const metaAdsReport = Effect.fn("MetaAds.report")(function* (
   const { currency, timeZone } = account;
   const result = yield* reader.insights(query, after);
   const next = yield* nextMetaPage(result.paging, after);
-  if (level === "account" && next) {
+  if (level === "account" && !breakdown && next) {
     return yield* metaError("invalid");
   }
   const rows: Row[] = [];
@@ -238,21 +243,27 @@ export const metaAdsReport = Effect.fn("MetaAds.report")(function* (
   for (const item of result.data) {
     const id = level === "account" ? accountId : item[`${level}_id`];
     const name = level === "account" ? account.name : item[`${level}_name`];
+    const key = item.date_start + "/" + id;
+    const validPeriod = breakdown
+      ? item.date_start === item.date_stop &&
+        item.date_start >= since &&
+        item.date_stop <= until
+      : item.date_start === since && item.date_stop === until;
     if (
       !id ||
-      seen.has(id) ||
+      seen.has(key) ||
       "act_" + item.account_id !== accountId ||
       item.account_currency !== currency ||
-      item.date_start !== since ||
-      item.date_stop !== until ||
+      !validPeriod ||
       Boolean(item.campaign_id) !== (level !== "account") ||
       Boolean(item.adset_id) !== (level === "adset" || level === "ad") ||
       Boolean(item.ad_id) !== (level === "ad")
     ) {
       return yield* metaError("invalid");
     }
-    seen.add(id);
+    seen.add(key);
     rows.push({
+      ...(breakdown ? { date: item.date_start } : {}),
       id,
       name: name ?? null,
       campaignId: item.campaign_id ?? null,
@@ -268,6 +279,7 @@ export const metaAdsReport = Effect.fn("MetaAds.report")(function* (
   yield* recheck();
   return {
     accountId,
+    ...(breakdown ? { breakdown } : {}),
     level,
     since,
     until,

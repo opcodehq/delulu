@@ -197,6 +197,38 @@ it("selects a managed customer, recovers the receipt and reports only under the 
     {
       results: [
         {
+          customer,
+          segments: { date: "2026-01-03" },
+          metrics: { clicks: "1" },
+        },
+      ],
+    },
+    ...verify,
+    {
+      results: [
+        {
+          conversionAction: {
+            resourceName: "customers/22/conversionActions/54",
+            id: "54",
+            ownerCustomer: "customers/22",
+            name: "Purchase",
+            type: "UPLOAD_CLICKS",
+            status: "ENABLED",
+            category: "PURCHASE",
+            primaryForGoal: false,
+            clickThroughLookbackWindowDays: "30",
+            attributionModelSettings: {
+              attributionModel: "GOOGLE_ADS_LAST_CLICK",
+            },
+            tagSnippets: ["private"],
+          },
+        },
+      ],
+    },
+    ...verify,
+    {
+      results: [
+        {
           asset: {
             id: "33",
             type: "IMAGE",
@@ -298,6 +330,36 @@ it("selects a managed customer, recovers the receipt and reports only under the 
       },
     ],
   });
+  expect((await call("report", { ...report, breakdown: "hour" })).status).toBe(
+    400
+  );
+  expect(await ok("report", { ...report, breakdown: "day" })).toMatchObject({
+    breakdown: "day",
+    account: route,
+    rows: [{ date: "2026-01-03", clicks: "1" }],
+  });
+  const actions = "conversion-actions";
+  expect((await call(actions, selection, "stranger")).status).toBe(403);
+  expect(
+    (await call(actions, { ...selection, loginCustomerId: "11" })).status
+  ).toBe(400);
+  const inventoryPage = await ok(actions, selection);
+  expect(inventoryPage).toMatchObject({
+    account: route,
+    conversionActions: [
+      {
+        id: "54",
+        ownerCustomerId: "22",
+        name: "Purchase",
+        type: "UPLOAD_CLICKS",
+        primaryForGoal: false,
+        clickThroughLookbackWindowDays: "30",
+        viewThroughLookbackWindowDays: null,
+        attributionModel: "GOOGLE_ADS_LAST_CLICK",
+      },
+    ],
+  });
+  expect(JSON.stringify(inventoryPage)).not.toContain("private");
   expect(await ok("assets", selection)).toMatchObject({
     assets: [{ id: "33", type: "IMAGE" }],
   });
@@ -373,7 +435,8 @@ it("selects a managed customer, recovers the receipt and reports only under the 
   expect(await ok("linked", {})).toEqual({ accounts: [], nextCursor: null });
   expect((await call("campaigns", selection)).status).toBe(403);
   expect((await call(settings, ads)).status).toBe(403);
-  expect(send).toHaveBeenCalledTimes(36);
+  expect((await call(actions, selection)).status).toBe(403);
+  expect(send).toHaveBeenCalledTimes(46);
 });
 it("reports an ambiguous exchange once and exposes only recovery status", async () => {
   const { attempt, state } = await start();

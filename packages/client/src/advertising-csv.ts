@@ -45,6 +45,7 @@ export function advertisingCsv(
         "cost_micros",
         "conversions",
         "conversions_value",
+        ...(report.breakdown ? ["date"] : []),
       ])
     );
     for (const row of report.rows) {
@@ -70,6 +71,7 @@ export function advertisingCsv(
           row.costMicros,
           row.conversions,
           row.conversionsValue,
+          ...(report.breakdown ? [row.date ?? null] : []),
         ])
       );
     }
@@ -84,6 +86,7 @@ export function advertisingCsv(
         ...metrics,
         "attribution_setting",
         "actions_json",
+        ...(report.breakdown ? ["date"] : []),
       ])
     );
     for (const row of report.rows) {
@@ -106,6 +109,7 @@ export function advertisingCsv(
           row.clicks,
           row.attributionSetting,
           row.actions === null ? null : JSON.stringify(row.actions),
+          ...(report.breakdown ? [row.date ?? null] : []),
         ])
       );
     }

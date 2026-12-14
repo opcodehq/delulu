@@ -12,6 +12,7 @@ import {
   googleAdsCampaigns,
   googleAdsDeliverySettings,
   googleAdsReport,
+  googleConversionActions,
   googleReportStatement,
   reportQuery,
 } from "./google-ads-reports";
@@ -195,13 +196,20 @@ type Report = Omit<typeof reportQuery.Type, "pageToken">;
 export const readLinkedGoogleAds = Effect.fnUntraced(function* (
   input: AdvertisingSession,
   selection: Selection,
-  report: Report | "assets" | "campaigns" | "ads" | "adGroups",
+  report:
+    | Report
+    | "conversionActions"
+    | "assets"
+    | "campaigns"
+    | "ads"
+    | "adGroups",
   cursor?: string
 ) {
   if (
     report !== "ads" &&
     report !== "adGroups" &&
     report !== "assets" &&
+    report !== "conversionActions" &&
     report !== "campaigns" &&
     !Schema.is(reportQuery)(report)
   ) {
@@ -220,9 +228,14 @@ export const readLinkedGoogleAds = Effect.fnUntraced(function* (
       ? yield* googleAdsDeliverySettings(credentials, row, report, pageToken)
       : report === "campaigns"
         ? yield* googleAdsCampaigns(credentials, row, pageToken)
-        : report === "assets"
-          ? yield* googleAdsAssets(credentials, row, pageToken)
-          : yield* googleAdsReport(credentials, row, { ...report, pageToken });
+        : report === "conversionActions"
+          ? yield* googleConversionActions(credentials, row, pageToken)
+          : report === "assets"
+            ? yield* googleAdsAssets(credentials, row, pageToken)
+            : yield* googleAdsReport(credentials, row, {
+                ...report,
+                pageToken,
+              });
   const nextCursor = nextPageToken
     ? yield* seal({ key, after: nextPageToken })
     : null;

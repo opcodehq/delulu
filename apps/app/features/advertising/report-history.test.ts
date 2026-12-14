@@ -78,3 +78,16 @@ it("includes all 10,000 Google rows even when only the first 25 are visible", ()
     spend: "0.010000",
   });
 });
+
+it("counts each daily observation once across report pages", () => {
+  const accept = createReportHistory();
+  const row = { id: "1", date: "2026-02-01", spend: "0.10" };
+  expect(accept({ rows: [row], nextCursor: "more" })).toEqual({
+    count: 1,
+    spend: "0.10",
+  });
+  expect(accept({ rows: [row], nextCursor: null })).toBeNull();
+  expect(
+    accept({ rows: [{ ...row, date: "2026-02-02" }], nextCursor: null })
+  ).toEqual({ count: 2, spend: "0.20" });
+});

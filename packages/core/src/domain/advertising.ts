@@ -14,8 +14,12 @@ export const AdvertisingCount = Schema.String.check(
 export const GoogleCustomerId = Schema.String.check(
   Schema.isPattern(/^[1-9][0-9]{0,18}$/)
 );
-export const googleReportRange = {
-  level: Schema.Literals(["account", "campaign", "adGroup", "ad"]),
+export const advertisingPeriod = {
+  breakdown: Schema.optional(Schema.Literal("day")),
   since: AdvertisingDay,
   until: AdvertisingDay,
+};
+export const googleReportRange = {
+  ...advertisingPeriod,
+  level: Schema.Literals(["account", "campaign", "adGroup", "ad"]),
 };

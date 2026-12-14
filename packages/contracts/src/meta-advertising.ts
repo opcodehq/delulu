@@ -1,6 +1,7 @@
 import {
   AdvertisingCount,
   AdvertisingDay,
+  advertisingPeriod,
 } from "@delulu/core/domain/advertising";
 import { Schema } from "effect";
 import { HttpApi, HttpApiEndpoint, HttpApiGroup } from "effect/http-api";
@@ -275,8 +276,7 @@ export const MetaAdPage = Schema.Struct({
 });
 const reportRange = {
   level: Schema.Literals(["account", "campaign", "adset", "ad"]),
-  since: AdvertisingDay,
-  until: AdvertisingDay,
+  ...advertisingPeriod,
 };
 export const MetaReportRequest = Schema.Struct({
   ...MetaDisconnect.fields,
@@ -299,6 +299,7 @@ export const MetaReportPage = Schema.Struct({
   rows: Schema.Array(
     Schema.Struct({
       id: Schema.NonEmptyString,
+      date: Schema.optional(AdvertisingDay),
       name: Schema.NullOr(Schema.String),
       campaignId: Schema.NullOr(Schema.String),
       adSetId: Schema.NullOr(Schema.String),

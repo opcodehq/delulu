@@ -1,5 +1,6 @@
 import {
   AdvertisingCount,
+  AdvertisingDay,
   googleReportRange,
 } from "@delulu/core/domain/advertising";
 import { Effect, Schema } from "effect";
@@ -47,6 +48,7 @@ const reportPage = googlePage(
     campaign: Schema.optional(entity),
     adGroup: Schema.optional(entity),
     adGroupAd: Schema.optional(Schema.Struct({ ad })),
+    segments: Schema.optional(Schema.Struct({ date: AdvertisingDay })),
     metrics: Schema.optional(
       Schema.Struct({
         costMicros: Schema.optional(AdvertisingCount),
@@ -79,6 +81,7 @@ export function googleReportStatement(input: typeof reportQuery.Type) {
     "customer.id",
     "customer.currency_code",
     ...fields,
+    ...(input.breakdown === "day" ? ["segments.date"] : []),
     "metrics.cost_micros",
     "metrics.clicks",
     "metrics.impressions",
@@ -106,7 +109,7 @@ export const googleAdsReport = Effect.fn("GoogleAds.report")(function* (
   if (!Schema.is(reportQuery)(input)) {
     return yield* googleAdsFailure("invalid");
   }
-  const { level, since, until, pageToken } = input;
+  const { level, since, until, pageToken, breakdown } = input;
   const query = googleReportStatement(input);
   const { account, page } = yield* readGoogleAdsPage(
     credentials,
@@ -115,7 +118,7 @@ export const googleAdsReport = Effect.fn("GoogleAds.report")(function* (
     query,
     pageToken
   );
-  if (page.nextPageToken && level === "account") {
+  if (page.nextPageToken && level === "account" && !breakdown) {
     return yield* googleAdsFailure("invalid");
   }
   const seen = new Set<string>();
@@ -125,10 +128,13 @@ export const googleAdsReport = Effect.fn("GoogleAds.report")(function* (
     campaign,
     adGroup,
     adGroupAd,
+    segments,
     metrics,
   } of page.results ?? []) {
     const item = adGroupAd?.ad;
     if (
+      Boolean(segments) !== (breakdown === "day") ||
+      (segments && (segments.date < since || segments.date > until)) ||
       customer.id !== account.customerId ||
       customer.currencyCode !== account.currency ||
       Boolean(campaign) !== (level !== "account") ||
@@ -137,15 +143,17 @@ export const googleAdsReport = Effect.fn("GoogleAds.report")(function* (
     ) {
       return yield* googleAdsFailure("invalid");
     }
-    const key = item
+    const identity = item
       ? adGroup?.id + "/" + item.id
       : (adGroup?.id ?? campaign?.id ?? customer.id);
+    const key = segments ? segments.date + "/" + identity : identity;
     if (seen.has(key)) {
       return yield* googleAdsFailure("invalid");
     }
     seen.add(key);
     const costMicros = metrics?.costMicros ?? null;
     rows.push({
+      ...segments,
       campaignId: campaign?.id ?? null,
       campaignName: campaign?.name ?? null,
       adGroupId: adGroup?.id ?? null,
@@ -163,6 +171,7 @@ export const googleAdsReport = Effect.fn("GoogleAds.report")(function* (
   }
   return {
     account,
+    ...(breakdown ? { breakdown } : {}),
     level,
     since,
     until,
@@ -206,6 +215,90 @@ export const googleAdsAssets = Effect.fn("GoogleAds.assets")(function* (
     fetchedAt: Date.now(),
   };
 });
+
+const conversionPage = googlePage(
+  Schema.Struct({
+    conversionAction: Schema.Struct({
+      ...entity.fields,
+      resourceName: Schema.NonEmptyString,
+      ownerCustomer: Schema.optional(Schema.NullOr(Schema.NonEmptyString)),
+      type: Schema.NonEmptyString,
+      category: Schema.NonEmptyString,
+      status: Schema.NonEmptyString,
+      primaryForGoal: Schema.optional(Schema.Boolean),
+      countingType: Schema.optional(Schema.NonEmptyString),
+      attributionModelSettings: Schema.optional(
+        Schema.Struct({
+          attributionModel: Schema.optional(Schema.NonEmptyString),
+        })
+      ),
+      clickThroughLookbackWindowDays: Schema.optional(AdvertisingCount),
+      viewThroughLookbackWindowDays: Schema.optional(AdvertisingCount),
+    }),
+  })
+);
+
+export const googleConversionActions = Effect.fn("GoogleAds.conversionActions")(
+  function* (
+    credentials: GoogleAdsCredentials,
+    route: GoogleAdsRoute,
+    after?: string
+  ) {
+    const query = `SELECT conversion_action.resource_name, conversion_action.id,
+ conversion_action.owner_customer, conversion_action.name, conversion_action.type,
+ conversion_action.category, conversion_action.status, conversion_action.primary_for_goal,
+ conversion_action.counting_type, conversion_action.attribution_model_settings.attribution_model,
+ conversion_action.click_through_lookback_window_days, conversion_action.view_through_lookback_window_days
+ FROM conversion_action ORDER BY conversion_action.id`;
+    const { account, page } = yield* readGoogleAdsPage(
+      credentials,
+      route,
+      conversionPage,
+      query,
+      after
+    );
+    const seen = new Set<string>();
+    const conversionActions = [];
+    for (const { conversionAction: action } of page.results ?? []) {
+      // Ownership is metadata. Never use it to change the authorized customer route.
+      const ownerCustomerId = resourceId(
+        action.ownerCustomer ?? undefined,
+        "customers/"
+      );
+      if (
+        seen.has(action.id) ||
+        (action.ownerCustomer && !ownerCustomerId) ||
+        action.resourceName !==
+          "customers/" + account.customerId + "/conversionActions/" + action.id
+      ) {
+        return yield* googleAdsFailure("invalid");
+      }
+      seen.add(action.id);
+      conversionActions.push({
+        id: action.id,
+        ownerCustomerId: ownerCustomerId ?? null,
+        name: action.name ?? null,
+        type: action.type,
+        category: action.category,
+        status: action.status,
+        primaryForGoal: action.primaryForGoal ?? null,
+        countingType: action.countingType ?? null,
+        attributionModel:
+          action.attributionModelSettings?.attributionModel ?? null,
+        clickThroughLookbackWindowDays:
+          action.clickThroughLookbackWindowDays ?? null,
+        viewThroughLookbackWindowDays:
+          action.viewThroughLookbackWindowDays ?? null,
+      });
+    }
+    return {
+      account,
+      conversionActions,
+      nextPageToken: page.nextPageToken ?? null,
+      fetchedAt: Date.now(),
+    };
+  }
+);
 
 const campaignSettingsPage = googlePage(
   Schema.Struct({

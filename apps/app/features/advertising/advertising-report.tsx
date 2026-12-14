@@ -203,6 +203,8 @@ export function AdvertisingReport({
   workspaceId: string;
 }) {
   const [range, setRange] = useState(() => lastWeek(account.timeZone));
+  const [daily, setDaily] = useState(false);
+  const breakdown = daily ? "day" : undefined;
   const [level, setLevel] = useState<keyof typeof labels>("account");
   const [result, setResult] = useState<
     | MetaAdInventory
@@ -223,6 +225,7 @@ export function AdvertisingReport({
       "account" in page ? "google-ads" : "meta",
       account.id,
       page.level,
+      ...(page.breakdown ? [page.breakdown] : []),
       page.since,
       page.until,
     ].join("-");
@@ -290,6 +293,12 @@ export function AdvertisingReport({
     return (
       Number.isFinite(new Date(data.fetchedAt).getTime()) &&
       data.level === level &&
+      data.breakdown === breakdown &&
+      data.rows.every(({ date }) =>
+        daily
+          ? date !== undefined && date >= range.since && date <= range.until
+          : date === undefined
+      ) &&
       data.since === range.since &&
       data.until === range.until
     );
@@ -319,7 +328,7 @@ export function AdvertisingReport({
                 : await runEffect(
                     connection.client.report({
                       params,
-                      payload: { ...payload, level, ...range },
+                      payload: { ...payload, level, ...range, breakdown },
                     }),
                     signal
                   );
@@ -354,7 +363,7 @@ export function AdvertisingReport({
               : await runEffect(
                   connection.client.report({
                     params,
-                    payload: { ...payload, level, ...range },
+                    payload: { ...payload, level, ...range, breakdown },
                   }),
                   signal
                 );
@@ -438,7 +447,6 @@ export function AdvertisingReport({
         </p>
       ) : (
         <>
-          {" "}
           <div className="grid gap-3 sm:grid-cols-2">
             {(["since", "until"] as const).map((key) => (
               <div className="space-y-2" key={key}>
@@ -462,6 +470,23 @@ export function AdvertisingReport({
           <p className="text-muted-foreground text-sm">
             Both dates included · {account.timeZone}
           </p>
+          <Label className="min-h-11 cursor-pointer">
+            <input
+              checked={daily}
+              disabled={busy}
+              onChange={(event) => {
+                clear();
+                setDaily(event.currentTarget.checked);
+              }}
+              type="checkbox"
+            />
+            Group by day
+          </Label>
+          {daily && (
+            <p className="text-muted-foreground text-sm">
+              Only days returned by the provider are shown.
+            </p>
+          )}
         </>
       )}
       {!valid && (
@@ -585,6 +610,14 @@ export function AdvertisingReport({
               >
                 <h3 className="break-words font-medium">
                   {name || labels[page.level]} · {id}
+                  {row.date && (
+                    <time
+                      className="block font-normal text-muted-foreground text-sm"
+                      dateTime={row.date}
+                    >
+                      {row.date}
+                    </time>
+                  )}
                 </h3>
                 <dl className="grid grid-cols-2 gap-3 text-sm">
                   <div>

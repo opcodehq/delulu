@@ -1,10 +1,15 @@
 import type { GoogleAdMetrics, MetaAdReport } from "@delulu/client";
 
-type Identity =
+type Entity =
   | Pick<MetaAdReport["rows"][number], "id">
   | Pick<GoogleAdMetrics["rows"][number], "campaignId" | "adGroupId" | "adId">;
 
+type Identity = Entity & { date?: string };
 export function reportRowKey(row: Identity) {
+  const key = entityKey(row);
+  return row.date ? row.date + "/" + key : key;
+}
+function entityKey(row: Entity) {
   if ("id" in row) {
     return row.id;
   }

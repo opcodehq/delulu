@@ -8,7 +8,10 @@ import {
   MetaSpend,
   metaAdsScope,
 } from "@delulu/contracts/meta-advertising";
-import { AdvertisingCount } from "@delulu/core/domain/advertising";
+import {
+  AdvertisingCount,
+  AdvertisingDay,
+} from "@delulu/core/domain/advertising";
 import { Effect, Redacted, Schema } from "effect";
 import { advertisingJson } from "./advertising-http";
 import { bytesToHex, hmacSha256 } from "./crypto";
@@ -167,8 +170,8 @@ const insights = Schema.Struct({
     Schema.Struct({
       account_id: digits,
       account_currency: account.fields.currency,
-      date_start: Schema.String,
-      date_stop: Schema.String,
+      date_start: AdvertisingDay,
+      date_stop: AdvertisingDay,
       campaign_id: Schema.optional(digits),
       campaign_name: Schema.optional(Schema.String),
       adset_id: Schema.optional(digits),
@@ -516,6 +519,7 @@ export const metaAccounts = Effect.fnUntraced(function* (
           level: query.level,
           fields: fields.join(","),
           limit: "25",
+          ...(query.breakdown ? { time_increment: "1" } : {}),
           time_range: JSON.stringify({
             since: query.since,
             until: query.until,

@@ -196,6 +196,7 @@ it("resumes interrupted inspection and recovers an exact completed receipt witho
     { since: "2026-02-29" },
     { since: "2026-03-01" },
     { level: "invalid" },
+    { breakdown: "hour" },
     { accountId: "act_42/insights" },
     { access_token: "untrusted" },
   ]) {
@@ -244,6 +245,26 @@ it("resumes interrupted inspection and recovers an exact completed receipt witho
       },
     ],
     nextCursor: null,
+  });
+  send.mockResolvedValueOnce(Response.json(account)).mockResolvedValueOnce(
+    Response.json({
+      data: [
+        {
+          account_id: "42",
+          account_currency: "USD",
+          date_start: query.until,
+          date_stop: query.until,
+          spend: "0.00",
+        },
+      ],
+      paging: { next: "https://example.org", cursors: { after: "private" } },
+    })
+  );
+  const daily = await call("report", { ...query, breakdown: "day" });
+  expect(await daily.json()).toMatchObject({
+    breakdown: "day",
+    rows: [{ id: "act_42", date: query.until, spend: "0.00" }],
+    nextCursor: expect.any(String),
   });
   expect((await call("ads", remove, "stranger")).status).toBe(403);
   expect((await call("ads", query)).status).toBe(400);
@@ -427,7 +448,7 @@ it("resumes interrupted inspection and recovers an exact completed receipt witho
   expect((await call("campaigns", remove)).status).toBe(403);
   expect((await call("ad-sets", remove)).status).toBe(403);
   expect((await call("ads", remove)).status).toBe(403);
-  expect(send).toHaveBeenCalledTimes(16);
+  expect(send).toHaveBeenCalledTimes(18);
 });
 it("keeps uncertain issuance terminal after the claim window closes", async () => {
   const { attempt, state } = await start();

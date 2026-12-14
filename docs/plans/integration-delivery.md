@@ -352,6 +352,14 @@ The [publishing guide](../features/bluesky-publishing.md) covers the composer, C
 
 The publisher marks tags with UTF-8 byte offsets and leaves URL fragments intact. The first segment accepts an authored link card alongside a quote or outbound reply. The approved revision carries its URL, title and optional description. Delulu never looks up the destination for metadata. Submission and delivery reject a first-segment attachment conflict. Confirm live rendering during PV09.
 
+### Daily advertising reports and Google conversion actions · private verification
+
+Choose **Group by day** in a saved Google or Meta report. The private report request accepts `breakdown: "day"`. Omitting it preserves the range total and existing CSV columns. Daily rows include `date` in the advertising account's time zone. The server requests [Google date segments](https://developers.google.com/google-ads/api/docs/reporting/segmentation) or [Meta one-day increments](https://developers.facebook.com/docs/marketing-api/reference/ad-account/insights/). A missing day does not imply zero spend. Changing the grouping starts a fresh report. The dashboard and full CSV export reject duplicate entity and date pairs across pages.
+
+Use private `POST /v1/workspaces/:workspaceId/advertising/google/conversion-actions` with `customerId`, `grantId` and an optional cursor to inspect [action ownership, status, primary goal setting, attribution model and lookback windows](https://developers.google.com/google-ads/api/fields/v26/conversion_action). The API uses the saved login route. A system action can lack an owner. An action visible in a report may belong to a different account. Visibility does not establish upload permission.
+
+Local evidence under `.context/ads-daily-*` covers direct and managed access, grant removal, cursor separation, exact spend, sparse dates, invalid ranges and metadata. Compare against authorized provider accounts before enabling either feature. The private conversion action inventory is API-only.
+
 ### Advertising conversion reporting · 2026-12-14
 
 In a saved advertising account, choose **View report**, select a level and dates, then **Run report**. Continue using the same customer, grant and date range for subsequent pages. Start a new report if an older cursor is rejected after rollout.
