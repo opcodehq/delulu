@@ -749,6 +749,12 @@ Local evidence under `.context/insights-*` covers 426 package tests, 78 passing 
 
 The account API reads the rows and total in a single PostgreSQL statement per page. Concurrent edits between pages can still change the list. Disposable database checks cover tied creation times, inactive and foreign accounts, authorization filters and empty offsets. A warm analytics report hides an ambiguous receipt and restores the unique match after soft deletion without refetching provider metrics. Local evidence under `.context/accounts-snapshot-*` includes 308 service unit tests and 500 database tests across worker, services and HTTP API.
 
+### Workspace post pagination and credential boundaries · 2026-12-14
+
+The PostgreSQL test reproduced unstable pages for equal creation times. The listing now uses ascending post IDs to break ties and reads the filtered page and count together. Target hydration still happens separately. The JavaScript and Python iterators in the [API guide](../../apps/docs/content/docs/api-reference/index.mdx) reject a malformed batch before yielding any of its posts. They track IDs across pages and allow an early exit. Concurrent edits across requests can still preserve totals and evade detection.
+
+Both installed clients listed a simulated publication with a viewer credential restricted to `posts:read`. A separate test reproduced four unnecessary credential lookups on public brand and guest review calls. JavaScript now omits those credentials like Python. Verification under `.context/post-pages-*` includes 51 JavaScript SDK tests, 25 installed Python tests, 52 shared client tests, the installed JavaScript approval scenario, 122 API and 280 service integration tests with disposable PostgreSQL, and 45 generated documentation pages with valid internal links.
+
 ### SDK destination selection · 2026-12-14
 
 Both installed SDKs now select the only Threads account after 100 other accounts before uploading media, submitting for review, approving, executing twice with a single simulated publish and matching analytics. The JavaScript package generates its traversal from the same source as the app, CLI and MCP. Both helpers keep an optional authorization filter across requests and fail on inconsistent pages. Account changes between requests that preserve the count can still escape detection.

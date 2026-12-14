@@ -362,31 +362,7 @@ export class PostService extends Context.Service<
         });
       };
 
-      const findPosts = SqlSchema.findAll({
-        Request: Schema.Struct({
-          workspaceId: Schema.String,
-          limit: Schema.Number,
-          offset: Schema.Number,
-          status: Schema.optional(Schema.String),
-        }),
-        Result: PostRow,
-        execute: ({ workspaceId, limit, offset, status }) => {
-          const statuses = parseStatuses(status);
-          return statuses
-            ? sql`SELECT id, workspace_id, status, content, source, external_submission_id, created_at, updated_at,
-                  draft_version, draft_revision_id, selected_revision_id,
-                  (SELECT r.content FROM post_revisions r WHERE r.id = posts.selected_revision_id) AS selected_content,
-                  (SELECT r.target_plan FROM post_revisions r WHERE r.id = posts.draft_revision_id) AS draft_targets
-                  FROM posts WHERE workspace_id = ${workspaceId} AND deleted_at IS NULL AND status IN ${sql.in(statuses)}
-                  ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`
-            : sql`SELECT id, workspace_id, status, content, source, external_submission_id, created_at, updated_at,
-                  draft_version, draft_revision_id, selected_revision_id,
-                  (SELECT r.content FROM post_revisions r WHERE r.id = posts.selected_revision_id) AS selected_content,
-                  (SELECT r.target_plan FROM post_revisions r WHERE r.id = posts.draft_revision_id) AS draft_targets
-                  FROM posts WHERE workspace_id = ${workspaceId} AND deleted_at IS NULL
-                  ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`;
-        },
-      });
+      const decodePosts = Schema.decodeUnknownSync(Schema.Array(PostRow));
       const findPost = SqlSchema.findOneOption({
         Request: Schema.Struct({
           workspaceId: Schema.String,
@@ -434,25 +410,33 @@ export class PostService extends Context.Service<
         readonly offset: number;
         readonly status?: string;
       }) {
-        const posts = yield* findPosts(input).pipe(Effect.orDie);
-        const targets = yield* findTargets(posts.map((post) => post.id)).pipe(
+        const { workspaceId, limit, offset } = input;
+        const statuses = parseStatuses(input.status);
+        const active = sql`workspace_id = ${workspaceId} AND deleted_at IS NULL`;
+        const where = statuses
+          ? sql`${active} AND status IN ${sql.in(statuses)}`
+          : active;
+        // Use a single snapshot even when the requested page is empty.
+        const rows = yield* sql<Record<string, unknown>>`
+          SELECT page.*, totals.total FROM
+          (SELECT count(*)::text AS total FROM posts WHERE ${where}) totals
+          LEFT JOIN (
+            SELECT id, workspace_id, status, content, source, external_submission_id, created_at, updated_at,
+              draft_version, draft_revision_id, selected_revision_id,
+              (SELECT r.content FROM post_revisions r WHERE r.id = posts.selected_revision_id) AS selected_content,
+              (SELECT r.target_plan FROM post_revisions r WHERE r.id = posts.draft_revision_id) AS draft_targets
+            FROM posts WHERE ${where}
+            ORDER BY created_at DESC, id COLLATE "C" LIMIT ${limit} OFFSET ${offset}
+          ) page ON true ORDER BY page.created_at DESC, page.id COLLATE "C"`.pipe(
           Effect.orDie
         );
-        const statuses = parseStatuses(input.status);
-        const totals = yield* (
-          statuses
-            ? sql<{
-                count: string;
-              }>`SELECT count(*)::text AS count FROM posts
-                WHERE workspace_id = ${input.workspaceId} AND deleted_at IS NULL AND status IN ${sql.in(statuses)}`
-            : sql<{
-                count: string;
-              }>`SELECT count(*)::text AS count FROM posts
-                WHERE workspace_id = ${input.workspaceId} AND deleted_at IS NULL`
-        ).pipe(Effect.orDie);
+        const posts = rows[0]?.id == null ? [] : decodePosts(rows);
+        const targets = posts.length
+          ? yield* findTargets(posts.map((post) => post.id)).pipe(Effect.orDie)
+          : [];
         return {
           data: hydrate(posts, targets),
-          total: Number(totals[0]?.count ?? 0),
+          total: Number(rows[0]?.total ?? 0),
           limit: input.limit,
           offset: input.offset,
         };

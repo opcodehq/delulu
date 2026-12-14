@@ -105,6 +105,44 @@ const changed = (
 });
 
 describe("immutable social revisions", () => {
+  it("paginates posts with equal creation times in ID order and keeps totals past the end", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const { workspaceId, actor, value } = yield* fixture;
+        const posts = yield* PostService;
+        const sql = yield* SqlClient.SqlClient;
+        const ids: string[] = [];
+        for (let i = 0; i < 6; i++) {
+          const draft = yield* posts.create({
+            workspaceId,
+            actor,
+            value: changed(value, "draft " + i),
+          });
+          ids.push(draft.id);
+        }
+        yield* sql`UPDATE posts SET created_at=now() WHERE workspace_id=${workspaceId}`;
+        for (const status of [undefined, "draft,scheduled", "published"]) {
+          const expected = status === "published" ? [] : [...ids].sort();
+          const received: string[] = [];
+          for (const offset of [0, 2, 4, 6]) {
+            const page = yield* posts.list({
+              workspaceId,
+              limit: 2,
+              offset,
+              status,
+            });
+            expect(page.total).toBe(expected.length);
+            expect(page.data.map((item) => item.id)).toEqual(
+              expected.slice(offset, offset + 2)
+            );
+            received.push(...page.data.map((item) => item.id));
+          }
+          expect(received).toEqual(expected);
+        }
+      }).pipe(Effect.provide(App))
+    );
+  });
+
   it("checks LinkedIn mentions against the submitted group before review or scheduling", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {

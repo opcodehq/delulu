@@ -8,6 +8,7 @@ import {
 	DeluluProtocolError,
 	deliveryReport,
 	getDeliveryTarget,
+	iterateWorkspacePosts,
 	listWorkspaceAccounts,
 	uploadMedia,
 } from "@delulu/sdk";
@@ -208,6 +209,15 @@ async function receipt({ postId, revisionId, targetId, connectionId }) {
 
 async function target({ postId, revisionId, targetId }) {
 	const ids = { workspaceId, postId, revisionId, targetId };
+	const listed = [];
+	for await (const post of iterateWorkspacePosts(client, {
+		workspaceId,
+		status: "published",
+		pageSize: 1,
+	})) {
+		listed.push(post.id);
+	}
+	assert.deepEqual(listed, [postId]);
 	const result = await getDeliveryTarget(client, ids);
 	await assert.rejects(deliveryReport(client, ids), status(403));
 	return {

@@ -1,7 +1,41 @@
-interface AccountPage<T> {
+interface OffsetPage<T> {
   readonly data: readonly T[];
   readonly total: number;
   readonly offset: number;
+}
+
+// Validate an entire batch before exposing any of its rows to the caller.
+export function validOffsetPage<T extends { readonly id: string }>(
+  page: OffsetPage<T>,
+  seen: { readonly size: number; has(id: string): boolean },
+  total: number | undefined,
+  limit: number
+) {
+  const offset = seen.size;
+  if (
+    !Array.isArray(page?.data) ||
+    page.data.length > limit ||
+    page.offset !== offset ||
+    !Number.isSafeInteger(page.total) ||
+    (total !== undefined && page.total !== total) ||
+    offset + page.data.length > page.total ||
+    (!page.data.length && offset < page.total)
+  ) {
+    return false;
+  }
+  const ids = new Set<string>();
+  for (const item of page.data) {
+    if (
+      typeof item?.id !== "string" ||
+      !item.id ||
+      seen.has(item.id) ||
+      ids.has(item.id)
+    ) {
+      return false;
+    }
+    ids.add(item.id);
+  }
+  return true;
 }
 
 const changed = () =>
@@ -20,25 +54,12 @@ export function accountPages<T extends { readonly id: string }>() {
     get complete() {
       return accounts.size === total;
     },
-    append(page: AccountPage<T>) {
-      const offset = accounts.size;
-      if (!Array.isArray(page?.data) || page.data.length > 100) {
+    append(page: OffsetPage<T>) {
+      if (!validOffsetPage(page, accounts, total, 100)) {
         return changed();
       }
       total ??= page.total;
-      if (
-        page.offset !== offset ||
-        page.total !== total ||
-        !Number.isSafeInteger(total) ||
-        offset + page.data.length > total ||
-        (!page.data.length && offset < total)
-      ) {
-        return changed();
-      }
       for (const item of page.data) {
-        if (typeof item?.id !== "string" || !item.id || accounts.has(item.id)) {
-          return changed();
-        }
         accounts.set(item.id, item);
       }
     },
@@ -50,7 +71,7 @@ export function accountPages<T extends { readonly id: string }>() {
 export async function resolveWorkspaceAccounts<
   T extends { readonly id: string },
 >(
-  read: (query: { limit: number; offset?: number }) => Promise<AccountPage<T>>,
+  read: (query: { limit: number; offset?: number }) => Promise<OffsetPage<T>>,
   ids?: readonly string[]
 ): Promise<T[]> {
   const remaining = ids ? new Set(ids) : undefined;

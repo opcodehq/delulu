@@ -2,6 +2,7 @@ import {
 	createClient,
 	deliveryReport,
 	getDeliveryTarget,
+	iterateWorkspacePosts,
 	listWorkspaceAccounts,
 	type Operations,
 	operations,
@@ -88,6 +89,15 @@ export const linkedInArticle: Operations["posts.create"]["input"]["body"]["targe
 			},
 		},
 	};
+
+export const postStream: AsyncIterable<
+	Operations["posts.list"]["output"]["data"][number]
+> = iterateWorkspacePosts(client, {
+	workspaceId: "ws",
+	pageSize: 10,
+	status: "failed",
+	signal: selection.signal,
+});
 
 export const posts: Promise<Operations["posts.list"]["output"]> =
 	client.request("posts.list", {

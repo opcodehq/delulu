@@ -149,3 +149,13 @@ export declare function verifyCompletionWebhook(input: {
 	readonly workspaceId: string;
 	readonly analytics?: boolean;
 }): Promise<PostCompletion | AnalyticsCompletion>;
+
+/** Read posts lazily, retaining IDs to reject duplicates across batches. */
+export declare function iterateWorkspacePosts(
+	client: DeluluClient,
+	input: RequestOptions & {
+		readonly workspaceId: string;
+		readonly status?: string;
+		readonly pageSize?: number;
+	},
+): AsyncGenerator<Operations["posts.list"]["output"]["data"][number], void>;
