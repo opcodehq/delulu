@@ -93,6 +93,7 @@ const revisionPost = (
   platform?: "PINTEREST" | "LINKEDIN" | "BLUESKY" | "SNAPCHAT"
 ) => {
   const groupId = "post_group_123456789012";
+  const cast = window.fixtureConfig?.farcasterPost;
   const business = window.fixtureConfig?.businessReview;
   const target = {
     id: "post_target_123456789012",
@@ -268,7 +269,16 @@ const revisionPost = (
               },
             },
           }
-        : target,
+        : cast
+          ? {
+              ...target,
+              connectionId: "connection_farcaster",
+              settings: {
+                platform: "FARCASTER",
+                values: { channelId: "garden" },
+              },
+            }
+          : target,
     ],
     draftTargets: [
       window.fixtureConfig?.trialReelDraft
@@ -457,6 +467,7 @@ export interface FixtureConfig
     CancellationFixtureConfig {
   pinterestVideo?: boolean;
   threadsPost?: boolean;
+  farcasterPost?: boolean;
   blueskyPost?: boolean;
   facebookPage?: boolean;
   pinterestPost?: boolean;
@@ -490,6 +501,7 @@ export interface FixtureConfig
   tiktokCreator?: "private" | "public";
   connections?: boolean;
   reportingAccounts?: boolean;
+  mismatchedReport?: "workspaceId" | "connectionId" | "windowDays";
   pagedAccounts?: boolean;
   /** Make workspace A a team workspace with this role and sharing policy. */
   team?: {
@@ -542,6 +554,7 @@ export function installFixtures() {
     dashboardWarnings: new URLSearchParams(location.search).has("warnings"),
     connections: new URLSearchParams(location.search).has("accounts"),
     threadsPost: new URLSearchParams(location.search).has("threads"),
+    farcasterPost: new URLSearchParams(location.search).has("farcaster"),
     blueskyPost: new URLSearchParams(location.search).has("bluesky"),
     facebookPage: new URLSearchParams(location.search).has("facebook"),
     signedOut: new URLSearchParams(location.search).has("signed-out"),
@@ -1213,7 +1226,24 @@ export function installFixtures() {
       method === "GET" &&
       reportPath.test(url.pathname)
     ) {
-      body = analyticsFixture(url.pathname.split("/").at(-2)!, now);
+      const report = analyticsFixture(
+        url.pathname.split("/").at(-2)!,
+        now,
+        Number(url.searchParams.get("windowDays") ?? 30)
+      );
+      const mismatch =
+        report.reporting.platform === "LINKEDIN"
+          ? config.mismatchedReport
+          : undefined;
+      body = mismatch
+        ? {
+            ...report,
+            reporting: {
+              ...report.reporting,
+              [mismatch]: mismatch === "windowDays" ? 7 : "another",
+            },
+          }
+        : report;
     } else if (url.pathname.endsWith("/analytics/operational")) {
       body = {
         workspaceId: url.pathname.split("/")[3],
@@ -1477,6 +1507,21 @@ export function installFixtures() {
           .filter((c) => c.platform === "TIKTOK")
           .map((c) => ({ ...c, displayName: "Studio Films" }))
       );
+    } else if (
+      config.farcasterPost &&
+      url.pathname === "/v1/workspaces/workspace_a/connections"
+    ) {
+      body = list([
+        ...fixtureConnections,
+        {
+          ...fixtureConnections[0],
+          id: "connection_farcaster",
+          platform: "FARCASTER",
+          profileId: "42",
+          displayName: "Example Cast",
+          username: "garden",
+        },
+      ]);
     } else if (config.connections && url.pathname.endsWith("/connections")) {
       body = list(
         config.threadsPost

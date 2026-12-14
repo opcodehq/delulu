@@ -34,6 +34,7 @@ import {
   facebookStoryIssue,
   facebookStoryMediaIssue,
 } from "@delulu/core/publishing/facebook";
+import { castIssue } from "@delulu/core/publishing/farcaster";
 import {
   GoogleBusinessTargetValues,
   googleBusinessSubmissionIssues,
@@ -521,6 +522,7 @@ export class PostService extends Context.Service<
           }
           submittedGroups.add(target.groupId);
           if (
+            target.settings.platform === "FARCASTER" ||
             target.settings.platform === "BLUESKY" ||
             target.settings.platform === "GOOGLE_BUSINESS" ||
             target.settings.platform === "FACEBOOK" ||
@@ -570,8 +572,8 @@ export class PostService extends Context.Service<
         });
         const mediaRows = mediaToCheck.size
           ? yield* sql<
-              FacebookStoryMedia & { id: string }
-            >`SELECT id,media_type,mime_type,size_bytes,width,height,duration_seconds,alt_text
+              FacebookStoryMedia & { id: string; url: string }
+            >`SELECT id,url,media_type,mime_type,size_bytes,width,height,duration_seconds,alt_text
           FROM media WHERE workspace_id=${workspaceId} AND id IN ${sql.in([...mediaToCheck])} AND status='ready' AND deleted_at IS NULL`.pipe(
               Effect.orDie
             )
@@ -639,8 +641,21 @@ export class PostService extends Context.Service<
             }
           }
           const thread = threadIssue(target.settings.platform, segments.length);
-          if (submitting && thread) {
+          if ((submitting || value.submitForReview) && thread) {
             issues.push({ path: `targets[${index}].groupId`, message: thread });
+          }
+          if (
+            (submitting || value.submitForReview) &&
+            target.settings.platform === "FARCASTER"
+          ) {
+            const cast = segments[0];
+            const message = castIssue(
+              cast?.text ?? "",
+              cast?.media.map((ref) => mediaById.get(ref.id)) ?? []
+            );
+            if (message) {
+              issues.push({ path: "targets[" + index + "].groupId", message });
+            }
           }
           const connection = connectionsById.get(target.connectionId);
           const platform = connection?.platform;

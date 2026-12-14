@@ -23,7 +23,8 @@ const owner = Effect.fnUntraced(function* (agencyId: string) {
   return { auth: yield* CurrentAuth, agencyId };
 });
 export function brandDomainHandlers(operator: DomainOperator) {
-  const view = (claim: Claim) => ({
+  const view = (agencyId: string, claim: Claim) => ({
+    agencyId,
     ...claim,
     txtName: "_delulu." + claim.hostname,
     cnameTarget: operator.target,
@@ -40,13 +41,17 @@ export function brandDomainHandlers(operator: DomainOperator) {
             yield* owner(params.agencyId),
             payload.after
           ).pipe(Effect.catchTag("SqlError", Effect.die));
-          return { ...page, items: page.items.map(view) };
+          return {
+            ...page,
+            items: page.items.map((item) => view(page.agencyId, item)),
+          };
         })
       )
       .handle(
         "claim",
         Effect.fnUntraced(function* ({ params, payload }) {
           return view(
+            params.agencyId,
             yield* claimDomain(
               yield* owner(params.agencyId),
               payload.hostname,
@@ -59,6 +64,7 @@ export function brandDomainHandlers(operator: DomainOperator) {
         "status",
         Effect.fnUntraced(function* ({ params, payload }) {
           return view(
+            params.agencyId,
             yield* domainStatus(yield* owner(params.agencyId), payload.id).pipe(
               Effect.catchTag("SqlError", Effect.die)
             )
@@ -69,6 +75,7 @@ export function brandDomainHandlers(operator: DomainOperator) {
         "refresh",
         Effect.fnUntraced(function* ({ params, payload }) {
           return view(
+            params.agencyId,
             yield* refreshDomain(
               yield* owner(params.agencyId),
               payload.id,
@@ -81,6 +88,7 @@ export function brandDomainHandlers(operator: DomainOperator) {
         "revoke",
         Effect.fnUntraced(function* ({ params, payload }) {
           return view(
+            params.agencyId,
             yield* revokeDomain(yield* owner(params.agencyId), payload.id).pipe(
               Effect.catchTag("SqlError", Effect.die)
             )

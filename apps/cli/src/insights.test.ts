@@ -7,6 +7,7 @@ it("exports insights for the selected workspace and window without losing nulls"
   const path =
     "/v1/workspaces/ws/analytics/connections/channel/insights?windowDays=1";
   const calls: string[] = [];
+  let reportedDays = 1;
   const totals = {
     impressions: 0,
     reach: null,
@@ -31,12 +32,16 @@ it("exports insights for the selected workspace and window without losing nulls"
       response.end(
         JSON.stringify({
           reporting: {
+            workspaceId: "ws",
+            connectionId: "channel",
+            windowDays: reportedDays,
             platform: "YOUTUBE",
             timeZone: "America/Los_Angeles",
             interval: "day",
             unit: "count",
             endExclusive: true,
             maxWindowDays: 90,
+            historyStart: null,
             freshSeconds: 3600,
             definitions: { impressions: "Views" },
             ranking: "Top videos",
@@ -72,6 +77,11 @@ it("exports insights for the selected workspace and window without losing nulls"
       expect(csv).toContain(",previous,total,2026-05-01,2026-05-02,");
       await expect(run("--csv", file)).rejects.toThrow();
       expect(await readFile(file, "utf8")).toBe(csv);
+      reportedDays = 7;
+      const wrong = join(home, "wrong.csv");
+      await expect(run("--csv", wrong)).rejects.toThrow();
+      await expect(readFile(wrong)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(run()).rejects.toThrow();
     }
   );
 }, 10_000);

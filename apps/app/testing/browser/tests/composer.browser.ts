@@ -587,3 +587,35 @@ for (const [account, message] of [
     ).toBeVisible();
   });
 }
+
+test("Farcaster counts bytes and saves or clears the selected channel", async ({
+  page,
+}) => {
+  await page.goto("/post?accounts&farcaster");
+  await chip(page, "Example Cast").click();
+  const input = page.getByRole("textbox", { name: "Post content" });
+  const counter = page.getByLabel("Farcaster bytes used");
+  await input.fill("🌱".repeat(80));
+  await expect(counter).toHaveText("320 / 320 bytes");
+  await input.fill("🌱".repeat(81));
+  await expect(counter).toHaveText("324 / 320 bytes");
+  const settings = await postSettings(page);
+  await expect(
+    settings.getByText("Example Cast: Farcaster text exceeds 320 UTF-8 bytes", {
+      exact: true,
+    })
+  ).toBeVisible();
+  const options = settings.getByRole("button", {
+    name: "Example Cast options",
+  });
+  await options.click();
+  const field = page.getByLabel("Farcaster channel ID", { exact: true });
+  await field.fill("garden");
+  await page.keyboard.press("Escape");
+  await options.click();
+  await expect(field).toHaveValue("garden");
+  await field.fill("");
+  await page.keyboard.press("Escape");
+  await options.click();
+  await expect(field).toHaveValue("");
+});

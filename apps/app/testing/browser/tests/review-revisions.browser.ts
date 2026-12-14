@@ -268,3 +268,21 @@ for (const topic of ["STANDARD", "EVENT", "OFFER"] as const) {
     });
   });
 }
+
+test("shows the Farcaster destination before approval", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = {
+      team: { role: "approver", publicShareLinks: false },
+      revisionPost: "scheduled",
+      pendingReview: true,
+      farcasterPost: true,
+    };
+  });
+  await page.goto("/posts?status=review");
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(
+    page
+      .getByRole("dialog", { name: "Approve post" })
+      .getByText("Farcaster channel · garden")
+  ).toBeVisible();
+});

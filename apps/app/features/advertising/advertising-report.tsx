@@ -22,10 +22,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@delulu/design-system/components/ui/select";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { downloadCsv } from "@/shared/download-csv";
 import { GoogleInventory } from "./google-inventory";
 import type { AdConnection, SavedAccount } from "./linked-accounts";
+import { createReportHistory, reportRowKey } from "./report-history";
 
 const labels = {
   account: "Account",
@@ -245,7 +246,11 @@ export function AdvertisingReport({
       ? ["adGroup", "adGroups"]
       : ["adset", "adSets"];
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const history = useRef<ReturnType<typeof createReportHistory> | null>(null);
+  const [failure, setFailure] = useState<{
+    repeated?: boolean;
+    cursor?: string;
+  }>();
   const inventoryLabel =
     level === "campaigns" ||
     level === "adGroups" ||
@@ -257,10 +262,13 @@ export function AdvertisingReport({
   const valid =
     !!inventoryLabel ||
     (range.since && range.until && range.since <= range.until);
-  function clear() {
+  function clear(continuing = false) {
+    if (!continuing) {
+      history.current = null;
+    }
     setResult(undefined);
     setOffset(0);
-    setFailed(false);
+    setFailure(undefined);
   }
   function matchesRange(data: GoogleAdMetrics | MetaAdReport) {
     return (
@@ -275,7 +283,17 @@ export function AdvertisingReport({
       return;
     }
     setBusy(true);
-    clear();
+    clear(!!cursor);
+    function show(data: NonNullable<typeof result>) {
+      if ("rows" in data) {
+        history.current ??= createReportHistory();
+        if (!history.current(data)) {
+          setFailure({ repeated: true, cursor });
+          return;
+        }
+      }
+      setResult(data);
+    }
     try {
       const params = { workspaceId };
       const selection = {
@@ -310,10 +328,10 @@ export function AdvertisingReport({
           ("rows" in data &&
             (data.timeZone !== account.timeZone || !matchesRange(data)))
         ) {
-          setFailed(true);
+          setFailure({ cursor });
           return;
         }
-        setResult(data);
+        show(data);
       } else if (
         connection.provider === "Google Ads" &&
         level !== "adset" &&
@@ -352,13 +370,13 @@ export function AdvertisingReport({
           current.status !== "ENABLED" ||
           ("rows" in data && !matchesRange(data))
         ) {
-          setFailed(true);
+          setFailure({ cursor });
           return;
         }
-        setResult(data);
+        show(data);
       }
     } catch {
-      setFailed(true);
+      setFailure({ cursor });
     } finally {
       setBusy(false);
     }
@@ -435,10 +453,24 @@ export function AdvertisingReport({
       >
         {busy ? "Loading…" : (inventoryLabel?.button ?? "Run report")}
       </Button>
-      {failed && (
-        <p role="alert">
-          Couldn’t load the report. Refresh the account list and try again.
-        </p>
+      {failure && (
+        <>
+          <p role="alert">
+            {failure.repeated
+              ? "The provider repeated report results. This batch was discarded to avoid double counting."
+              : "Couldn’t load the report. Refresh the account list and try again."}
+          </p>
+          {failure.cursor && (
+            <Button
+              className="min-h-11"
+              disabled={busy}
+              onClick={() => load(failure.cursor)}
+              variant="outline"
+            >
+              Retry next results
+            </Button>
+          )}
+        </>
       )}
       {result && "ads" in result && <AdSettings inventory={result} />}
       {googleSettings && (
@@ -512,7 +544,7 @@ export function AdvertisingReport({
             return (
               <article
                 className="space-y-2 border-t pt-3"
-                key={"adGroupId" in row ? row.adGroupId + "/" + id : id}
+                key={reportRowKey(row)}
               >
                 <h3 className="break-words font-medium">
                   {name || labels[page.level]} · {id}

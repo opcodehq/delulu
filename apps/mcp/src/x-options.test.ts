@@ -11,6 +11,7 @@ const threads = { id: "connection_threads00001", platform: "THREADS" };
 const x = { id: "connection_twitter0001", platform: "TWITTER" };
 const linkedin = { id: "connection_linkedin001", platform: "LINKEDIN" };
 
+const farcaster = { id: "connection_farcaster001", platform: "FARCASTER" };
 const bluesky = { id: "connection_bluesky0001", platform: "BLUESKY" };
 const facebook = { id: "connection_facebook0001", platform: "FACEBOOK" };
 const snapchat = { id: "connection_snapchat001", platform: "SNAPCHAT" };
@@ -43,6 +44,7 @@ const fakeApi = (targets: readonly unknown[] = [], draft: object = {}) => {
             linkedin,
             facebook,
             bluesky,
+            farcaster,
             youtube,
             pinterest,
             snapchat,
@@ -502,6 +504,61 @@ it("MCP sends explicit Page Story settings and rejects a mixed feed audience", a
     });
     expect(rejected.isError).toBe(true);
     expect(create).toHaveBeenCalledTimes(1);
+  } finally {
+    await mcp.close();
+  }
+});
+
+it("MCP selects, preserves and clears Farcaster channels only on cast targets", async () => {
+  const saved = {
+    connectionId: farcaster.id,
+    groupId: "default",
+    scheduledAt: null,
+    settings: { platform: "FARCASTER", values: { channelId: "garden" } },
+  };
+  const { client, create, update } = fakeApi([saved], { draftVersion: 3 });
+  const mcp = await connectTools(client);
+  try {
+    const args = {
+      workspaceId,
+      socialProviderIds: [farcaster.id],
+      content: [{ order: 0, name: "Cast", text: "Garden", media: [] }],
+      farcasterChannel: "garden",
+    };
+    expect(
+      (await mcp.callTool({ name: "create_post", arguments: args })).isError
+    ).toBeFalsy();
+    expect(targetSettings(create.mock.calls[0][0])[0]?.settings).toEqual(
+      saved.settings
+    );
+    for (const change of [
+      { socialProviderIds: [x.id] },
+      { farcasterChannel: " " },
+    ]) {
+      expect(
+        (
+          await mcp.callTool({
+            name: "create_post",
+            arguments: { ...args, ...change },
+          })
+        ).isError
+      ).toBe(true);
+    }
+    expect(create).toHaveBeenCalledTimes(1);
+    for (const edit of [{}, { farcasterChannel: null }]) {
+      const result = await mcp.callTool({
+        name: "update_post",
+        arguments: { workspaceId, id: "post_aaaaaaaaaaaa", ...edit },
+      });
+      expect(result.isError).toBeFalsy();
+    }
+    expect(targetSettings(update.mock.calls[0][0])[0]?.settings).toEqual(
+      saved.settings
+    );
+    expect(targetSettings(update.mock.calls[1][0])[0]?.settings).toEqual({
+      platform: "FARCASTER",
+      values: {},
+    });
   } finally {
     await mcp.close();
   }

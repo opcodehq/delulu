@@ -12,6 +12,7 @@ import {
   type LinkedInPostOptions,
   makeComposerPostWrite,
   makePostEdit,
+  matchesInsightSelection,
   type PinterestPostOptions,
   type PostSegmentEdit,
   pinBlueskyPost,
@@ -195,6 +196,7 @@ export class DeluluApiClient {
         data.pinterest ||
         data.blueskyCard ||
         data.blueskyReference ||
+        data.farcasterChannel !== undefined ||
         data.blueskyLanguages ||
         data.threads ||
         data.x)
@@ -290,6 +292,7 @@ export class DeluluApiClient {
       linkedin: data.linkedin,
       tiktok: data.tiktok,
       youtube: data.youtube,
+      farcasterChannel: data.farcasterChannel,
       blueskyLanguages: data.blueskyLanguages,
       threads: data.threads,
       x: data.x,
@@ -516,12 +519,25 @@ export class DeluluApiClient {
     workspaceId?: string;
   }) {
     const workspaceId = await this.resolveWorkspaceId(input.workspaceId);
-    return this.run(
+    const report = await this.run(
       this.client.analytics.insights({
         params: { workspaceId, connectionId: input.connectionId },
         query: { windowDays: input.windowDays },
       })
     );
+    if (
+      !matchesInsightSelection(
+        report,
+        workspaceId,
+        input.connectionId,
+        input.windowDays
+      )
+    ) {
+      throw new Error(
+        "The analytics report does not match the requested workspace, account and period."
+      );
+    }
+    return report;
   }
 
   async getUsage(requestedWorkspaceId?: string) {
@@ -563,6 +579,7 @@ interface McpPostInput {
   readonly privacyStatus?: string;
   readonly blueskyCard?: BlueskyCard | null;
   readonly blueskyReference?: BlueskyLink | null;
+  readonly farcasterChannel?: string | null;
   readonly blueskyLanguages?: readonly string[];
   readonly threads?: ThreadsPostOptions;
   readonly x?: TwitterPostOptions;

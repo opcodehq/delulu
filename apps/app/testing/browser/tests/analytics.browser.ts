@@ -363,6 +363,7 @@ test("explains missing totals alongside measured zeros for the selected account"
   await expect(details).toBeVisible();
   await expect(details).toContainText("2026-10-01");
   await expect(details).toContainText("90 days");
+  await expect(details).toContainText("Account history starts on 2026-07-05.");
   await expect(details).toContainText("1 hour");
   await expect(details).toContainText("UTC");
   await expect(details).toContainText("Refresh failed");
@@ -468,3 +469,40 @@ test("delivery receipts expose exact IDs and use report dates without placeholde
   await expect(toggle).toHaveCount(0);
   await expect(page.getByText("target_fixture0001")).toHaveCount(0);
 });
+
+for (const key of ["workspaceId", "connectionId", "windowDays"] as const) {
+  test(`does not show or export another report when ${key} differs`, async ({
+    page,
+  }) => {
+    await page.addInitScript((mismatchedReport) => {
+      window.fixtureConfig = {
+        connections: true,
+        reportingAccounts: true,
+        mismatchedReport,
+      };
+    }, key);
+    await page.goto("/analytics");
+    const account = page.getByRole("combobox", { name: "Reporting account" });
+    await account.click();
+    await page.getByRole("option", { name: "LinkedIn" }).click();
+    const button = page.getByRole("button", { name: "Export CSV" });
+    await expect(page.getByText("Unable to load data")).toBeVisible();
+    await expect(button).toBeDisabled();
+    await expect(page.getByRole("link", { name: "LinkedIn post" })).toHaveCount(
+      0
+    );
+    await expect(page.getByText("Report details", { exact: true })).toHaveCount(
+      0
+    );
+    await page.evaluate(() => {
+      if (window.fixtureConfig) {
+        window.fixtureConfig.mismatchedReport = undefined;
+      }
+    });
+    await page.getByRole("button", { name: "Retry" }).click();
+    await expect(
+      page.getByRole("link", { name: "LinkedIn post" })
+    ).toBeVisible();
+    await expect(button).toBeEnabled();
+  });
+}

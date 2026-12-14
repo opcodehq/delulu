@@ -43037,6 +43037,17 @@
                     "reporting": {
                       "type": "object",
                       "properties": {
+                        "workspaceId": {
+                          "type": "string"
+                        },
+                        "connectionId": {
+                          "type": "string"
+                        },
+                        "windowDays": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 90
+                        },
                         "platform": {
                           "type": "string"
                         },
@@ -43076,6 +43087,16 @@
                             }
                           ]
                         },
+                        "historyStart": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "freshSeconds": {
                           "anyOf": [
                             {
@@ -43102,12 +43123,16 @@
                         }
                       },
                       "required": [
+                        "workspaceId",
+                        "connectionId",
+                        "windowDays",
                         "platform",
                         "timeZone",
                         "interval",
                         "unit",
                         "endExclusive",
                         "maxWindowDays",
+                        "historyStart",
                         "freshSeconds",
                         "definitions",
                         "ranking"

@@ -43,6 +43,16 @@ export async function deliveryReport(client, ids) {
 		query: { windowDays: "7" },
 		signal,
 	});
+	const { reporting } = report;
+	if (
+		reporting?.workspaceId !== workspaceId ||
+		reporting.connectionId !== target.connectionId ||
+		reporting.windowDays !== 7
+	) {
+		throw new Error(
+			"The report does not match this workspace, connection or period.",
+		);
+	}
 	const matches = report.topPosts.filter(
 		(item) =>
 			item.id === target.platformPostId &&

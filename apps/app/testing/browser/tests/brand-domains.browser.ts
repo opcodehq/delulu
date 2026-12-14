@@ -8,6 +8,7 @@ guardFixtureRequests();
 const hostname = "clients.north.test";
 function claim(name = hostname): DomainClaim {
   return {
+    agencyId: "agency_north",
     hostname: name,
     id: crypto.randomUUID(),
     proof: crypto.randomUUID(),
@@ -198,4 +199,54 @@ test("pages within one agency and hides previous DNS records when switching agen
   await expect(panel.getByText(first.proof)).toHaveCount(0);
   await agency.selectOption("agency_member");
   await expect(panel).toHaveCount(0);
+});
+
+test("rejects a foreign claim and a replaced DNS proof without replaying changes", async ({
+  page,
+}) => {
+  const panel = page.getByRole("region", { name: "Custom domains" });
+  const item = claim();
+  const foreign = { ...claim(), agencyId: "agency_south" };
+  const calls: string[] = [];
+  let lists = 0;
+  await page.route(
+    fixtureOrigin + "/v1/agencies/agency_north/brand/domains/*",
+    async (route) => {
+      const request = route.request();
+      const op = request.url().split("/").at(-1)!;
+      calls.push(op);
+      if (op === "list") {
+        lists++;
+        return route.fulfill({
+          json: {
+            agencyId: "agency_north",
+            items: lists === 1 ? [foreign] : lists === 2 ? [] : [item],
+            nextCursor: null,
+          },
+        });
+      }
+      if (op === "claim") {
+        expect(request.postDataJSON()).toEqual({ hostname });
+        return route.fulfill({ json: foreign });
+      }
+      expect(op).toBe("refresh");
+      expect(request.postDataJSON()).toEqual({ id: item.id });
+      return route.fulfill({ json: { ...item, proof: foreign.proof } });
+    }
+  );
+  await page.goto("/__domains");
+  async function recover() {
+    await expect(panel.getByRole("alert")).toBeVisible();
+    await expect(panel.getByText(foreign.proof)).toHaveCount(0);
+    await panel.getByRole("button", { name: "Reload domains" }).click();
+  }
+  await recover();
+  await panel.getByLabel("Hostname", { exact: true }).fill(hostname);
+  await panel.getByRole("button", { name: "Add domain" }).click();
+  await recover();
+  await expect(panel.getByText(item.proof)).toBeVisible();
+  await panel.getByRole("button", { name: "Check domain" }).click();
+  await recover();
+  await expect(panel.getByText(item.proof)).toBeVisible();
+  expect(calls).toEqual(["list", "list", "claim", "list", "refresh", "list"]);
 });

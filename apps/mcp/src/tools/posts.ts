@@ -186,6 +186,15 @@ const blueskyReference = z
   .describe(
     "Reference a public Bluesky post by bsky.app link or AT URI. Null clears an existing reference."
   );
+const farcasterChannel = z
+  .string()
+  .trim()
+  .min(1)
+  .nullable()
+  .optional()
+  .describe(
+    "Farcaster channel ID. Omit to preserve the selection or use null for the home feed."
+  );
 const blueskyLanguages = z
   .array(z.string())
   .min(1)
@@ -356,6 +365,7 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
     youtube,
     blueskyCard,
     blueskyReference,
+    farcasterChannel,
     blueskyLanguages,
     threads,
     x: xOptions,
@@ -443,6 +453,7 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
       youtube,
       blueskyCard,
       blueskyReference,
+      farcasterChannel,
       blueskyLanguages,
       threads,
       x: xOptions,

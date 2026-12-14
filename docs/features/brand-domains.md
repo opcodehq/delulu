@@ -4,6 +4,8 @@ The [private API](../../packages/contracts/src/brand-domains.ts) exercises claim
 
 ## Owner workflow
 
+Every claim response and list entry includes the authorized `agencyId`. Update the private API before the dashboard. The dashboard clears DNS instructions when the agency or TXT name differs from the selection or an existing claim changes proof during refresh or revocation. **Reload domains** reads the current list without repeating a write.
+
 Use a full first-party session belonging to the agency owner. All five calls use POST under `/v1/agencies/:agencyId/brand/domains`.
 
 | Operation | Body | Result |

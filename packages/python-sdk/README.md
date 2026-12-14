@@ -117,6 +117,8 @@ if result.metrics is not None:
 
 Both helpers raise `ValueError` for a different workspace, post, selected revision or target. The report requests seven-day insights only for a published target with a provider ID. It does not poll. A missing or ambiguous match in the provider ranking yields `metrics=None`. An individual count can be zero or unavailable. An insights request can fail after successful publication. Use `get_delivery_target` to check the receipt before considering another write.
 
+Deploy the updated API before upgrading the report helper. It checks that `reporting.workspaceId` and `reporting.connectionId` match the selection and that `reporting.windowDays` is seven. Missing or mismatched values fail the report. For Instagram and Pinterest, `reporting.historyStart` gives the earliest supported account date in UTC. A null value means no fixed cutoff is declared. It does not guarantee complete history.
+
 ## Verify completion webhooks
 
 Use the endpoint signing secret and expected workspace ID from server

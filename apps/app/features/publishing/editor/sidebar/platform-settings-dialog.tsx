@@ -14,6 +14,7 @@ import { YouTubeSettingsDisplay } from "@/features/publishing/editor/sidebar/you
 import { usePost } from "@/features/publishing/store";
 import { BlueskySettingsDisplay } from "./bluesky-settings";
 import { FacebookSettingsDisplay } from "./facebook-settings";
+import { FarcasterSettingsDisplay } from "./farcaster-settings";
 import { LinkedInSettingsDisplay } from "./linkedin-settings";
 import { SnapchatSettingsDisplay } from "./snapchat-settings";
 import { ThreadsSettingsDisplay } from "./threads-settings";
@@ -55,6 +56,8 @@ export function PlatformSettingsDialog({
             providerId={socialId}
           />
         );
+      case "FARCASTER":
+        return <FarcasterSettingsDisplay providerId={socialId} />;
       case "BLUESKY":
         return <BlueskySettingsDisplay providerId={socialId} />;
       case "FACEBOOK":

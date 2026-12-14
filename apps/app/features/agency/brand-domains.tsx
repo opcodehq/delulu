@@ -172,6 +172,12 @@ export function BrandDomains({
   const [failed, setFailed] = useState(false);
   const pending = useRef<AbortController | null>(null);
 
+  function matchesAgency(item: DomainClaim) {
+    return (
+      item.agencyId === agencyId && item.txtName === "_delulu." + item.hostname
+    );
+  }
+
   async function execute(command: Command) {
     if (pending.current) {
       return;
@@ -193,7 +199,9 @@ export function BrandDomains({
         }
         if (
           page.agencyId !== agencyId ||
-          page.items.some((item) => item.revokedAt !== null) ||
+          page.items.some(
+            (item) => !matchesAgency(item) || item.revokedAt !== null
+          ) ||
           (page.nextCursor &&
             (page.nextCursor === after ||
               page.nextCursor !== page.items.at(-1)?.id))
@@ -223,6 +231,7 @@ export function BrandDomains({
           return;
         }
         if (
+          !matchesAgency(item) ||
           item.hostname !== command.hostname.toLowerCase() ||
           item.revokedAt
         ) {
@@ -248,7 +257,9 @@ export function BrandDomains({
           return;
         }
         if (
+          !matchesAgency(result) ||
           result.id !== id ||
+          result.proof !== command.item.proof ||
           result.hostname !== command.item.hostname ||
           Boolean(result.revokedAt) !== (command.kind === "revoke")
         ) {

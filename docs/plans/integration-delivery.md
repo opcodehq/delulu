@@ -56,6 +56,10 @@ Use the [format and operation matrix](launch-provider-acceptance.md) as requirem
 
 For every row, prove connect, reconnect, select, validate, upload, save, reload, approve, schedule, cancel, execute and reconcile. Test partial success and revoked access. Track remote edit, delete, unpublish and native scheduling separately. Never create a replacement silently. Record an explicit restriction for every unavailable operation.
 
+**Farcaster · 2026-12-14.** The composer, review submission, scheduling service and publisher now check the same 320-byte and two-image limits. Drafts remain editable. The review dialog shows the selected channel or home feed. The CLI and MCP also support choosing, retaining and clearing the channel. The worker checks anonymous image access on the Delulu media host and avoids embedding expiring R2 signatures.
+
+The [Farcaster verification cases](launch-provider-acceptance.md) remain opt-in. Local logs under `.context/pin-validation-cast-*` cover 1,589 unit tests, 569 integration tests on disposable PostgreSQL, 56 browser checks and 30 offline verification tests. The production test stayed disabled. Verify actual signer permissions, channel access and lasting image availability before launch.
+
 **[Approval timing](../features/publication-approval.md) and worker recovery · 2026-12-14.** Direct submission and immediate publication now validate saved content. The reviewer sees each delivery time and must explicitly resolve missed slots. A past replacement time leaves the review pending. New jobs carry the selected revision through scheduling, approval, manual publication and retry. Workers ignore a stale revision on both dispatch and exhaustion. Older alarms without revision IDs still check the target due time. Drain those alarms before requiring revision IDs everywhere.
 
 Local evidence in `.context/pin-validation-pinned-*` and `.context/pin-validation-review-timing-verified.log` covers 1,008 unit and offline checks, 284 service, 121 API and 163 worker integration cases, six typechecks, the worker import check and 50 desktop and mobile cases. The installed JS and Python clients each scheduled a reviewed post. An early worker call deferred, and two calls at the scheduled time invoked the simulated publisher once. Real alarms and provider delivery remain unverified.
@@ -71,6 +75,8 @@ The [PV09 verification cases](launch-provider-acceptance.md) are opt-in. Offline
 **Threads verification · 2026-12-14.** Five optional publishing cases now cover PV07. The default selection remains unchanged. Local checks in `.context/threads-manifest-*` include 19 offline manifest tests and 150 publish-target integration tests on disposable PostgreSQL. The production test stayed disabled. Follow [PV07](launch-provider-acceptance.md) for separately authorized verification.
 
 ## 2. Analytics
+
+On 2026-12-14 the dashboard, CSV, CLI and both SDK report helpers rejected mismatched workspaces, accounts and reporting windows in local tests. Instagram and Pinterest expose the 90-day account history cutoff. Deleting a ranked LinkedIn post during a provider read now prevents cache writes and completion events. Local verification passed 1,203 unit tests, 568 database integration tests, 36 browser checks and installed JS and Python client checks. See `.context/pin-validation-analytics-final-*.log`. Provider comparisons still require authorized accounts.
 
 Start with Instagram and the same published receipt used in 1A. Recover or implement YouTube, Threads, Pinterest, Facebook, LinkedIn, X, TikTok and Google Business next. Assess every remaining destination for available account, post and channel metrics. Keep operational delivery counts separate from provider metrics.
 
@@ -89,6 +95,8 @@ Expose metric definitions, units, time zones, periods, freshness, pagination, ba
 Follow the [white-label requirements](white-label-delivery.md). Finish custom domain ownership, TLS, sign-in and callback routing, branded onboarding, invitations, review links, errors, billing returns, revocation and fallback. Support platform-managed and eligible agency-owned applications with pinned revisions. Display actual provider consent identity. Test two agencies and an individual across domains, cache, files, redirects, roles, quotas and billing. Domain removal must invalidate prior routing safely.
 
 ## 5. Developer platform release
+
+On 2026-12-14 local and hosted MCP tests reproduced a mismatched analytics response reaching tool content. Both now use the same selection check as the dashboard and CLI. Local verification passed the compiled MCP build, 27 MCP tests and 285 app tests including a hosted request that recovers on the next matching response. See `.context/pin-validation-stats-*.log`. The hosted handler ran locally with a simulated API and issuer.
 
 Build the public contract alongside each feature. Use the existing typed contract, services and storage. Classify public, project-authorized and internal operations explicitly. Generate OpenAPI, JS/TS and Python SDKs and eligible MCP tools. Test CLI workflows against the same behavior. Reject unclassified operations and accidental internal exposure in CI.
 
@@ -346,6 +354,8 @@ At `95014f54` the new tests exposed missing Google metrics and unchecked Meta ac
 The private reports read provider metrics. Sending conversion events requires separate consent and delivery work. For live acceptance, compare the same dates, time zone, currency and attribution settings in each provider console. Recheck the period after late conversions arrive. Record the comparison privately before claiming accuracy.
 
 ### Private advertising CSV exports
+
+During a report run, the dashboard discards a batch if a Google Ads or Meta entity repeats or the provider returns a previously seen cursor. Google ad identities include the group ID. **Retry next results** requests the same continuation without exporting the rejected batch. **Run report** starts a new history. Local tests on 2026-12-14 reproduced four failures across desktop and mobile before the fix. All 38 advertising browser checks and 284 app tests passed afterward. See `.context/pin-validation-ads-pages-*.log`.
 
 Run a Google Ads or Meta metrics report and choose **Export**. The count includes every row in the current provider response, even across local groups of 25. If more results are available, save each batch separately. The file records the account, currency, time zone, inclusive dates, retrieval timestamp and whether another batch exists. Import IDs and decimal strings as text when checking precision in a spreadsheet.
 
@@ -614,6 +624,8 @@ The previous status command described an absent journal as an unmigrated databas
 On disposable PostgreSQL, the 0044 checkout reported 44 recorded and zero pending on the base database. The same checkout reported unknown IDs 0045 through 0048 on the channel replay and exited unsuccessfully. All 15 database unit tests and 16 integration tests passed, including the real CLI against a missing journal, a prefix, mixed conflicts and an unknown later release. Database type checking, lint and validation of 44 forward migrations passed. Evidence is in `.context/journal-*.log`. No deployed history was inspected.
 
 ### Agency domain ownership and routing eligibility · private verification
+
+On 2026-12-14 the private domain API added the authorized agency to individual claims. A mixed list, another agency’s claim for the same hostname and a changed proof during refresh all trigger list recovery before any further changes. Local evidence in `.context/pin-validation-claim-*.log` includes the failing fixture, six passing browser cases, 405 disposable database tests and 541 unit tests. DNS and Cloudflare were simulated.
 
 The [domain workflow](../features/brand-domains.md) uses a separate DNS challenge for each claim. The private owner API can claim, inspect, refresh and revoke. The resolver checks the exact operator mapping, a current verification and a published brand. The proposed table remains outside the migration journal and the HTTP handlers remain outside production routing.
 

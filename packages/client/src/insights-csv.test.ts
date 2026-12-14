@@ -17,12 +17,16 @@ const period = {
 };
 const report: LiveInsights = {
   reporting: {
+    workspaceId: "ws",
+    connectionId: "account",
+    windowDays: 1,
     platform: "LINKEDIN",
     timeZone: "UTC",
     interval: "day",
     unit: "count",
     endExclusive: true,
     maxWindowDays: 90,
+    historyStart: null,
     freshSeconds: 3600,
     definitions: {},
     ranking: "Interactions",
@@ -47,7 +51,10 @@ const report: LiveInsights = {
   ],
 };
 it("quotes Unicode captions and neutralizes formula text while preserving numeric negatives", () => {
-  const csv = insightsCsv("ws", " @account", report);
+  const csv = insightsCsv("ws", " @account", {
+    ...report,
+    reporting: { ...report.reporting, connectionId: " @account" },
+  });
   expect(csv).toContain("ws,' @account,LINKEDIN");
   expect(csv).toContain(',"\'=SUM(1,2)\r\n""Quoted"" ✓",Interactions,');
   expect(csv).toContain(",percentage_change,2026-02-01,2026-02-02,,0,-50,,,");
@@ -65,6 +72,17 @@ it("keeps both periods aligned to the header and preserves zeros, blanks and sta
     expect(row.split(",")).toHaveLength(header!.split(",").length);
     expect(row).toContain(",UTC,true,");
   }
+  expect(header).toContain(",window_days,history_start");
   expect(rows[1]).toContain(",2026-02-01,0,3,,,");
+  expect(rows[1]?.endsWith(",1,")).toBe(true);
   expect(rows[2]).toContain(",previous,total,");
+});
+
+it("never relabels a report for another workspace or connection", () => {
+  expect(() => insightsCsv("other", "account", report)).toThrow(
+    "The report belongs"
+  );
+  expect(() => insightsCsv("ws", "other", report)).toThrow(
+    "The report belongs"
+  );
 });

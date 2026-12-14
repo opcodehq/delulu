@@ -463,6 +463,7 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
   let calls = 0;
   let mediaCalls = 0;
   let changeDuringRead = false;
+  let removeDuringRead: string | undefined;
   let failPeriod = false;
   let refreshChange: "profile" | "target" | "manager" | "token" | undefined;
   let failure: AnalyticsProviderError | null = null;
@@ -528,7 +529,7 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
                       engagements: 0,
                     },
                   }),
-            fetchRecentMedia: ({ connectionId }) =>
+            fetchRecentMedia: ({ connectionId, deliveries }) =>
               Effect.gen(function* () {
                 mediaCalls++;
                 if (failure) {
@@ -538,6 +539,28 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
                   yield* sql`UPDATE connections SET access_token='changed' WHERE id=${connectionId}`.pipe(
                     Effect.orDie
                   );
+                }
+                if (removeDuringRead) {
+                  yield* sql`UPDATE posts SET deleted_at=now() WHERE id=${removeDuringRead}`.pipe(
+                    Effect.orDie
+                  );
+                }
+                if (deliveries) {
+                  return deliveries.map((item) => {
+                    expect(Object.keys(item).sort()).toEqual([
+                      "id",
+                      "publishedAt",
+                    ]);
+                    return {
+                      ...item,
+                      caption: null,
+                      mediaType: "POST",
+                      permalink: null,
+                      impressions: 0,
+                      reach: null,
+                      engagements: 0,
+                    };
+                  });
                 }
                 return ["missing", "confirmed"].map((id) => ({
                   id,
@@ -718,6 +741,42 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
       expect(yield* load()).toEqual(corrected);
       expect({ calls, mediaCalls }).toEqual(reads);
       expect(events).toHaveLength(5);
+
+      // Deleting a ranked LinkedIn post during the provider read invalidates the report.
+      const linkedPost = crypto.randomUUID();
+      const linkedTarget = crypto.randomUUID();
+      yield* sql`INSERT INTO posts (id,workspace_id,status,content,created_by_member_id,source)
+        SELECT ${linkedPost},workspace_id,status,content,created_by_member_id,source FROM posts WHERE id=${postId}`;
+      yield* sql`INSERT INTO post_targets(id,post_id,connection_id,group_id,status,platform_post_id,posted_at)
+        VALUES (${linkedTarget},${linkedPost},${connectionId},'group','published','urn:li:share:1234',now())`;
+      const beforeChange = [...cache.entries()];
+      removeDuringRead = linkedPost;
+      expect(yield* load().pipe(Effect.result)).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "AnalyticsProviderError", retryable: true },
+      });
+      expect([...cache.entries()]).toEqual(beforeChange);
+      expect(events).toHaveLength(5);
+      removeDuringRead = undefined;
+      expect((yield* load()).topPosts).toEqual([]);
+      yield* sql`UPDATE posts SET deleted_at=NULL WHERE id=${linkedPost}`;
+      const restored = yield* load();
+      expect(restored.reporting).toMatchObject({
+        workspaceId,
+        connectionId,
+        windowDays: 7,
+      });
+      expect(restored.topPosts).toMatchObject([
+        {
+          id: "urn:li:share:1234",
+          engagements: 0,
+          receipt: { postId: linkedPost, targetId: linkedTarget },
+        },
+      ]);
+      expect(events).toHaveLength(6);
+      expect(JSON.stringify([...cache.entries()])).not.toContain(linkedTarget);
+      expect(yield* load()).toEqual(restored);
+      expect(events).toHaveLength(6);
     }).pipe(Effect.provide(layer))
   );
 });

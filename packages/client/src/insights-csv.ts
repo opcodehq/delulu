@@ -12,12 +12,31 @@ const metrics = (value: InsightTotals) => ({
   followers_gained: value.followersGained,
   profile_views: value.profileViews,
 });
+export function matchesInsightSelection(
+  report: LiveInsights,
+  workspaceId: string,
+  connectionId: string,
+  windowDays?: number
+) {
+  const selection = report.reporting;
+  return (
+    selection.workspaceId === workspaceId &&
+    selection.connectionId === connectionId &&
+    (windowDays === undefined || selection.windowDays === windowDays)
+  );
+}
+
 /** Export a single authorized snapshot. Keep unsupported values blank and measured zeros numeric. */
 export function insightsCsv(
   workspaceId: string,
   connectionId: string,
   report: LiveInsights
 ) {
+  if (!matchesInsightSelection(report, workspaceId, connectionId)) {
+    throw new Error(
+      "The report belongs to a different workspace or connection."
+    );
+  }
   const { reporting, stale, cachedAt } = report;
   const columns = [
     "workspace_id",
@@ -46,6 +65,8 @@ export function insightsCsv(
     "ranking",
     "definitions",
     "missing",
+    "window_days",
+    "history_start",
   ] as const;
   type Row = Partial<Record<(typeof columns)[number], Cell>>;
   const lines = [columns.join(",")];
@@ -55,6 +76,8 @@ export function insightsCsv(
       connection_id: connectionId,
       platform: reporting.platform,
       time_zone: reporting.timeZone,
+      window_days: reporting.windowDays,
+      history_start: reporting.historyStart,
       stale,
       cached_at: cachedAt,
       period,

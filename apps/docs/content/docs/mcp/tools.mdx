@@ -153,6 +153,11 @@ For YouTube, pass `"youtube": {"hasPaidProductPlacement":true}` on
 the field keeps the existing declaration. Use `false` to declare no placement
 or `null` to clear the declaration.
 
+For Farcaster, `create_post`, `submit_post_for_review` and `update_post`
+accept `"farcasterChannel": "garden"`. Omit it on an edit to keep the saved
+destination or send `null` for the home feed. Submit one cast with up to
+320 UTF-8 bytes of text and two publicly readable HTTPS images.
+
 For Threads accounts, `create_post`, `submit_post_for_review` and `update_post`
 accept a `threads` object. For example, include
 `"threads": {"replyControl":"followers","topicTag":"Trees","previewLink":"https://example.com/trees"}`.
@@ -246,6 +251,8 @@ Publish an existing prepared post. Live roles and review rules apply.
 ## Connection insights
 
 Call `get_insights` with `stats:read` and a `connectionId` from `list_accounts`. Pass `workspaceId` to select a workspace. The optional `windowDays` accepts integers from 1 through 90 and defaults to 30.
+
+Both hosted and local MCP check the returned workspace, connection and window against your request. A mismatch returns a tool error and withholds the report. The response includes `reporting.historyStart` when the provider has a fixed account history cutoff.
 
 ```json
 { "connectionId": "CONNECTION_ID", "windowDays": 7 }

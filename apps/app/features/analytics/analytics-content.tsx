@@ -4,7 +4,7 @@ import type {
   createAnalyticsEffects,
   ResourceEffectSuccess,
 } from "@delulu/client";
-import { insightsCsv } from "@delulu/client";
+import { insightsCsv, matchesInsightSelection } from "@delulu/client";
 import { Badge } from "@delulu/design-system/components/ui/badge";
 import { Button } from "@delulu/design-system/components/ui/button";
 import { EmptyState } from "@delulu/design-system/components/ui/dither";
@@ -84,10 +84,10 @@ export function AnalyticsContent({
   onSelectProvider,
   days,
   onChangeDays,
-  insights,
+  insights: report,
   isLoading,
   isRefreshing,
-  error,
+  error: loadError,
   onSync,
 }: AnalyticsContentProps) {
   if (isLoading && accounts.length === 0) {
@@ -114,6 +114,18 @@ export function AnalyticsContent({
     accounts
       .find((account) => account.id === selectedProviderId)
       ?.platform.toUpperCase() ?? "INSTAGRAM";
+  const mismatch =
+    report &&
+    (report.reporting.platform !== platform ||
+      !matchesInsightSelection(report, workspaceId, selectedProviderId, days));
+  const insights = mismatch ? null : report;
+  const error =
+    loadError ??
+    (mismatch
+      ? Object.assign(new Error("Analytics report selection mismatch"), {
+          _tag: "AnalyticsSelectionError",
+        })
+      : null);
   const youtube = platform === "YOUTUBE";
   const threads = platform === "THREADS";
   const reconnect =
@@ -148,8 +160,7 @@ export function AnalyticsContent({
               !!error ||
               isRefreshing ||
               isLoading ||
-              !selectedProviderId ||
-              insights.reporting.platform !== platform
+              !selectedProviderId
             }
             onClick={() => {
               if (!insights) {

@@ -371,6 +371,14 @@ function ReviewDestination({
   if (settings.platform === "LINKEDIN" && settings.values.card) {
     return <LinkCardPreview card={settings.values.card} platform="LinkedIn" />;
   }
+  if (settings.platform === "FARCASTER") {
+    const channel = settings.values.channelId?.trim();
+    return (
+      <p className="break-all text-sm">
+        {channel ? "Farcaster channel · " + channel : "Farcaster home feed"}
+      </p>
+    );
+  }
   if (settings.platform === "BLUESKY") {
     const { reference, card } = settings.values;
     return (
