@@ -25,6 +25,7 @@ import {
 import { lazy, Suspense } from "react";
 import { AnalyticsStatCards } from "@/features/analytics/analytics-stat-cards";
 import { OperationsError } from "@/features/workspace/query-state";
+import { downloadCsv } from "@/shared/download-csv";
 import { PageLoading } from "@/shell/loading";
 import { AppLink as Link } from "@/shell/navigation/app-link";
 import { PageSection, PageShell } from "@/shell/navigation/page-shell";
@@ -154,19 +155,13 @@ export function AnalyticsContent({
               if (!insights) {
                 return;
               }
-              const file = new Blob(
-                [insightsCsv(workspaceId, selectedProviderId, insights)],
-                { type: "text/csv;charset=utf-8" }
-              );
-              const link = document.createElement("a");
-              link.href = URL.createObjectURL(file);
-              link.download =
+              downloadCsv(
                 platform.toLowerCase() +
-                "-insights-" +
-                insights.current.since +
-                ".csv";
-              link.click();
-              setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+                  "-insights-" +
+                  insights.current.since +
+                  ".csv",
+                insightsCsv(workspaceId, selectedProviderId, insights)
+              );
             }}
             variant="outline"
           >

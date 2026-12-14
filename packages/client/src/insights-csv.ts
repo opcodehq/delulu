@@ -3,20 +3,8 @@ import type {
   LiveInsights,
 } from "@delulu/core/domain/analytics";
 
-type Cell = string | number | boolean | null | undefined;
-const formula = /^(?:[\t\r\n]|[\s\uFEFF]*[=+@\-＝＋＠－])/u;
-const needsQuotes = /[",\r\n]/;
-function encode(value: Cell): string {
-  if (value == null) {
-    return "";
-  }
-  if (typeof value !== "string") {
-    return String(value);
-  }
-  // Provider text, including captions, can start with a spreadsheet formula.
-  const text = formula.test(value) ? "'" + value : value;
-  return needsQuotes.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
-}
+import { type Cell, csvLine } from "./csv.js";
+
 const metrics = (value: InsightTotals) => ({
   impressions: value.impressions,
   engagements: value.engagements,
@@ -75,7 +63,7 @@ export function insightsCsv(
       until_exclusive: report[period].until,
       ...fields,
     };
-    lines.push(columns.map((column) => encode(row[column])).join(","));
+    lines.push(csvLine(columns.map((column) => row[column])));
   }
   for (const label of ["current", "previous"] as const) {
     const period = report[label];

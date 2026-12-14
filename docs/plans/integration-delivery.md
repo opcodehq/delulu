@@ -323,6 +323,14 @@ At `95014f54` the new tests exposed missing Google metrics and unchecked Meta ac
 
 The private reports read provider metrics. Sending conversion events requires separate consent and delivery work. For live acceptance, compare the same dates, time zone, currency and attribution settings in each provider console. Recheck the period after late conversions arrive. Record the comparison privately before claiming accuracy.
 
+### Private advertising CSV exports
+
+Run a Google Ads or Meta metrics report and choose **Export**. The count includes every row in the current provider response, even across local groups of 25. If more results are available, save each batch separately. The file records the account, currency, time zone, inclusive dates, retrieval timestamp and whether another batch exists. Import IDs and decimal strings as text when checking precision in a spreadsheet.
+
+Compare Google cost in micros and conversions against the same direct or manager route and account type. Compare Meta actions by type and attribution setting. Each Meta entity occupies one row with its actions in a JSON cell so summing spend counts each entity once. Blank metrics indicate unavailable data. Exports use the validated response already in the browser and omit grants and pagination tokens.
+
+The fixture first reproduced a missing download action. Local verification passed 52 client tests, 270 app tests and 68 desktop and mobile browser cases across advertising and analytics. Checks included rejected accounts and dates, empty results, keyboard downloads, formula handling, large decimal strings and a 26-row batch. See `.context/ads-export-*` for local logs and screenshots. Provider comparisons remain outstanding.
+
 ### Google Ads account selection and reporting · local verification
 
 The private adapter checks direct access and the selected manager hierarchy on each read. It loads aggregated account, campaign, ad group and ad metrics and lists creative assets separately. Spend retains integer micros and a six-place decimal string. Missing counters remain null.

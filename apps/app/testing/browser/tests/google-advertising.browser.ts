@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { fixtureOrigin } from "../fixture-origin";
+import { downloadAdReport } from "./download-ad-report";
 import { guardFixtureRequests } from "./fixture-guards";
 
 guardFixtureRequests();
@@ -350,10 +351,15 @@ test("recovers lost callback and completion responses, verifies the manager rout
       JSON.stringify(mismatch)
     ).toBeVisible();
     await expect(panel.getByText("USD 0.000000")).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: "Export " })).toHaveCount(0);
   }
   await button("Run report").click();
   await expect(panel.getByRole("alert")).toHaveCount(0);
   await expect(page.getByText("USD 0.000000")).toBeVisible();
+  const csv = await downloadAdReport(panel);
+  expect(csv).toContain("google_ads,22,11,true,USD,UTC,adGroup,");
+  expect(csv).toContain(",1,,2,Autumn,,,,0.000000,,0,0,1.25,0");
+  expect(csv).not.toContain(grantId);
   await expect(
     panel.getByRole("article").getByText("1.25", { exact: true })
   ).toBeVisible();
@@ -366,6 +372,7 @@ test("recovers lost callback and completion responses, verifies the manager rout
   await page.getByRole("option", { name: "Creative library" }).click();
   await button("Load creatives").click();
   await expect(page.getByText("Cover · 99")).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Export " })).toHaveCount(0);
   await panel.getByRole("combobox", { name: "Report level" }).click();
   await page.getByRole("option", { name: "Campaign settings" }).click();
   await expect(panel.getByLabel("Start date")).toHaveCount(0);
