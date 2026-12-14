@@ -836,6 +836,12 @@ Disconnecting a Google Ads or Meta account now withdraws its unexpired, unused a
 
 Three API cases originally left pending approvals active. With simulated providers and disposable PostgreSQL, reconnecting two of three Meta accounts withdrew those two approvals and preserved the third. The Google test checked used and expired records. Evidence in `.context/ads-withdraw-*` includes five backend typechecks, 1,306 unit passes with one skip and 562 database passes. No provider calls, campaign changes or spend occurred outside fixtures.
 
+### Analytics freshness and provider corrections · 2026-12-14
+
+The API fallback previously returned expired entries. A retryable provider failure could also return a day-old report from a cache that retained it. Period metrics and recent media now accept samples less than one hour old as fresh. During a retryable failure they accept samples less than 24 hours old and mark the report stale. Future and malformed timestamps require a new fetch. The in-memory fallback observes per-entry expiry and keeps at most 256 keys, evicting the oldest write first.
+
+The failures reproduced at `d6665ed0`. Local tests cover replacement deadlines, capacity, rate limits, invalid timestamps, credential rejection and a corrected report that produces one completion event before warm reads resume. Backend checks passed 1,317 unit tests with one skipped and 569 disposable database tests. App checks passed 258 tests and 30 analytics browser cases. Browser fixtures cover report presentation and exports. They cannot measure API cache latency or establish live provider accuracy.
+
 ### Analytics account identity during renewal · 2026-12-14
 
 The report originally succeeded after a different profile replaced the selected one during token renewal. The service now checks the original profile, LinkedIn target type and Google Business manager after renewal. Disposable PostgreSQL tests verify all three changes stop metric retrieval, cache writes and completion events. Rotating only the token still produces a fresh report. See `.context/report-grant-red.log` and `.context/reports-verified-*` for the failing case and the passing backend suites. Provider totals still require authorized comparison.

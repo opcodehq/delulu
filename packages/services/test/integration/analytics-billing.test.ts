@@ -463,6 +463,7 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
   let calls = 0;
   let mediaCalls = 0;
   let changeDuringRead = false;
+  let failPeriod = false;
   let refreshChange: "profile" | "target" | "manager" | "token" | undefined;
   let failure: AnalyticsProviderError | null = null;
   let reject = false;
@@ -513,18 +514,20 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
                 );
               }),
             fetchPeriod: ({ since, until }) =>
-              Effect.succeed({
-                since,
-                until,
-                points: [],
-                totals: {
-                  impressions: ++calls,
-                  reach: 0,
-                  profileViews: 0,
-                  followersGained: 0,
-                  engagements: 0,
-                },
-              }),
+              failPeriod && failure
+                ? Effect.fail(failure)
+                : Effect.succeed({
+                    since,
+                    until,
+                    points: [],
+                    totals: {
+                      impressions: ++calls,
+                      reach: 0,
+                      profileViews: 0,
+                      followersGained: 0,
+                      engagements: 0,
+                    },
+                  }),
             fetchRecentMedia: ({ connectionId }) =>
               Effect.gen(function* () {
                 mediaCalls++;
@@ -632,20 +635,36 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
       yield* analytics.insights({ workspaceId, connectionId, windowDays: 14 });
       enrolled.add(workspaceId);
       expect(mediaCalls).toBe(2);
-      for (const [key, entry] of cache) {
-        cache.set(
-          key,
-          JSON.stringify({
-            ...JSON.parse(entry),
-            cachedAt: new Date(Date.now() - 7_200_000).toISOString(),
-          })
-        );
-      }
+      const stamp = (cachedAt: string) => {
+        for (const [key, entry] of cache) {
+          cache.set(key, JSON.stringify({ ...JSON.parse(entry), cachedAt }));
+        }
+      };
+      const staleTime = new Date(Date.now() - 7_200_000).toISOString();
+      stamp(staleTime);
       failure = new AnalyticsProviderError({
         message: "rate limited",
         retryable: true,
       });
-      expect((yield* load()).stale).toBe(true);
+      for (const period of [false, true]) {
+        failPeriod = period;
+        stamp(staleTime);
+        expect((yield* load()).stale).toBe(true);
+        for (const timestamp of [
+          new Date(Date.now() - 86_400_000).toISOString(),
+          new Date(Date.now() + 3_600_000).toISOString(),
+          "invalid",
+        ]) {
+          stamp(timestamp);
+          expect(yield* load().pipe(Effect.result)).toMatchObject({
+            _tag: "Failure",
+            failure: { message: "rate limited" },
+          });
+        }
+      }
+      failPeriod = false;
+      stamp(staleTime);
+      expect(events).toHaveLength(2);
       failure = new AnalyticsProviderError({
         message: "revoked",
         retryable: false,
@@ -688,6 +707,17 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
           );
         }
       }
+      const original = yield* load();
+      stamp(staleTime);
+      const corrected = yield* load();
+      expect(corrected.stale).toBe(false);
+      expect(corrected.current.totals.impressions).toBeGreaterThan(
+        original.current.totals.impressions!
+      );
+      const reads = { calls, mediaCalls };
+      expect(yield* load()).toEqual(corrected);
+      expect({ calls, mediaCalls }).toEqual(reads);
+      expect(events).toHaveLength(5);
     }).pipe(Effect.provide(layer))
   );
 });
