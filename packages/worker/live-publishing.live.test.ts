@@ -162,6 +162,7 @@ const LiveCase = z.object({
     .optional(),
   farcasterFid: profileId,
   pageId: profileId,
+  instagramProfileId: profileId,
   threadsProfileId: profileId,
   twitterProfileId: profileId,
   tiktokOpenId: z.string().regex(/^\S+$/).optional(),
@@ -264,6 +265,9 @@ function verificationProfile(entry: LiveCase) {
   }
   if (entry.platform === "FACEBOOK") {
     return entry.pageId;
+  }
+  if (entry.platform === "INSTAGRAM") {
+    return entry.instagramProfileId;
   }
   if (entry.platform === "THREADS") {
     return entry.threadsProfileId;
@@ -646,6 +650,17 @@ function assertPinFormat(entry: LiveCase, forPublication: boolean) {
   }
 }
 
+function runVerificationSteps(
+  entry: LiveCase,
+  step: () => Promise<number | null>
+) {
+  return entry.name === "pinterest-video" ||
+    entry.platform === "INSTAGRAM" ||
+    entry.platform === "GOOGLE_BUSINESS"
+    ? runProcessingSteps(step)
+    : step();
+}
+
 async function runProcessingSteps(step: () => Promise<number | null>) {
   const deadline = Date.now() + 6 * 60_000;
   for (let attempt = 0; attempt < 31; attempt++) {
@@ -685,6 +700,42 @@ function verificationReceipt(receipt: unknown) {
     .parse(state.executionOutcome);
   return { state, execution };
 }
+function assertInstagramReceipt(
+  entry: LiveCase,
+  target: {
+    receipt: unknown;
+    postId: string;
+    platformPostId: string | null;
+    platformPostUrl?: string | null;
+  }
+) {
+  const { state, execution } = verificationReceipt(target.receipt);
+  const saved = confirmedPublication(
+    "INSTAGRAM",
+    {
+      platform: "INSTAGRAM",
+      values: entry.content.providerSettings?.settings ?? {},
+    },
+    state,
+    entry.content.content.length,
+    {
+      postId: target.postId,
+      connectionId: entry.connectionId,
+      profileId: entry.instagramProfileId,
+      username: null,
+      terminal: true,
+    },
+    execution?.result
+  );
+  if (
+    !(state.profileId && saved) ||
+    saved.platformPostId !== target.platformPostId ||
+    (execution && saved.platformPostUrl !== (target.platformPostUrl ?? ""))
+  ) {
+    throw new Error("Missing or mismatched Instagram receipt");
+  }
+}
+
 function assertTikTokReceipt(
   entry: LiveCase,
   target: {
@@ -953,6 +1004,18 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
   }
   if (entry.platform === "INSTAGRAM") {
     const provider = entry.content.providerSettings;
+    if (
+      !entry.instagramProfileId ||
+      entry.content.socialProviderId !== entry.connectionId ||
+      (provider && provider.socialProviderId !== entry.connectionId)
+    ) {
+      throw new Error("Select an Instagram profile and matching connection");
+    }
+    if (forPublication && entry.instagramProfileId === "1") {
+      throw new Error(
+        "Replace the example Instagram profile before publishing"
+      );
+    }
     const settings =
       provider?.type === "INSTAGRAM" ? provider.settings : undefined;
     if (
@@ -1905,24 +1968,35 @@ describe("live publishing case selection", () => {
       request.mockRestore();
     }
   });
-  it("only continues a Pin video when requested and stops on a timeout or ambiguous failure", async () => {
+  it.each([
+    "pinterest-video",
+    "instagram-mixed-carousel",
+  ])("honors processing times and stops on uncertain delivery for %s", async (name) => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === name)!;
     vi.useFakeTimers();
     try {
       const step = vi
         .fn()
         .mockResolvedValueOnce(Date.now() + 10_000)
         .mockResolvedValueOnce(null);
-      const pending = runProcessingSteps(step);
+      const pending = runVerificationSteps(entry, step);
       await vi.advanceTimersByTimeAsync(9999);
       expect(step).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(1);
       await pending;
       expect(step).toHaveBeenCalledTimes(2);
       const late = vi.fn().mockResolvedValue(Date.now() + 360_000);
-      await expect(runProcessingSteps(late)).rejects.toThrow("incomplete");
+      await expect(runVerificationSteps(entry, late)).rejects.toThrow(
+        "incomplete"
+      );
       expect(late).toHaveBeenCalledTimes(1);
       const failed = vi.fn().mockRejectedValue(new Error("uncertain"));
-      await expect(runProcessingSteps(failed)).rejects.toThrow("uncertain");
+      await expect(runVerificationSteps(entry, failed)).rejects.toThrow(
+        "uncertain"
+      );
       expect(failed).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
@@ -2398,6 +2472,77 @@ describe("live publishing case selection", () => {
   it("keeps Stories and mixed carousels opt-in", () => {
     Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
     expect(selectedCaseNames()).toEqual(DEFAULT_CASES);
+  });
+
+  it("pins every Instagram format to the intended account and published media", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const formats = cases.filter((item) => item.platform === "INSTAGRAM");
+    expect(formats).toHaveLength(7);
+    for (const entry of formats) {
+      expect(() => assertCaseShape(entry, true)).toThrow("Replace");
+      entry.instagramProfileId = "456";
+      expect(verificationProfile(entry)).toBe("456");
+      assertCaseShape(entry, true);
+      expect(() =>
+        assertCaseShape({ ...entry, instagramProfileId: undefined })
+      ).toThrow("Instagram");
+      expect(() =>
+        assertCaseShape({ ...entry, connectionId: "other" })
+      ).toThrow("Instagram");
+      const receipt = {
+        stage: "instagram_published",
+        profileId: "456",
+        postId: "post",
+        connectionId: entry.connectionId,
+        mediaId: "789",
+      };
+      const target = { postId: "post", platformPostId: "789", receipt };
+      assertInstagramReceipt(entry, target);
+      const executionOutcome = {
+        status: "PUBLISHED",
+        result: {
+          postId: target.postId,
+          platformId: entry.connectionId,
+          platformPostId: target.platformPostId,
+          platformPostUrl: "https://www.instagram.com/p/code/",
+          postedAt: new Date(),
+        },
+      };
+      const completed = {
+        ...target,
+        platformPostUrl: executionOutcome.result.platformPostUrl,
+        receipt: { ...receipt, executionOutcome },
+      };
+      assertInstagramReceipt(entry, completed);
+      expect(() =>
+        assertInstagramReceipt(entry, {
+          ...completed,
+          platformPostUrl: "other",
+        })
+      ).toThrow("Instagram receipt");
+      expect(() =>
+        assertInstagramReceipt(entry, {
+          ...completed,
+          receipt: { executionOutcome },
+        })
+      ).toThrow("Instagram receipt");
+      for (const change of [
+        { profileId: "123" },
+        { connectionId: "other" },
+        { postId: "other" },
+        { mediaId: "other" },
+        { stage: "instagram_processing" },
+      ]) {
+        expect(() =>
+          assertInstagramReceipt(entry, {
+            ...target,
+            receipt: { ...receipt, ...change },
+          })
+        ).toThrow("Instagram receipt");
+      }
+    }
   });
 
   it("prevents ordinary Reel verification from publishing a Story or Trial Reel", async () => {
@@ -2894,12 +3039,7 @@ liveDescribe("explicit production-account publishing matrix", () => {
                   );
                 }
               );
-            yield* Effect.tryPromise(() =>
-              entry.name === "pinterest-video" ||
-              entry.platform === "GOOGLE_BUSINESS"
-                ? runProcessingSteps(step)
-                : step()
-            );
+            yield* Effect.tryPromise(() => runVerificationSteps(entry, step));
           }
           const result = yield* sql<{
             status: string;
@@ -2935,6 +3075,9 @@ liveDescribe("explicit production-account publishing matrix", () => {
           }
           if (entry.platform === "TIKTOK") {
             assertTikTokReceipt(entry, target);
+          }
+          if (entry.platform === "INSTAGRAM") {
+            assertInstagramReceipt(entry, target);
           }
           if (entry.platform === "FACEBOOK") {
             expect(target.receipt).toMatchObject({

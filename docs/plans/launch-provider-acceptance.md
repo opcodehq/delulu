@@ -98,6 +98,8 @@ The inspected [social enum](../../packages/core/src/publishing/post.ts) and [pub
 
 ## Instagram restart checks
 
+For each Instagram case, replace `instagramProfileId` with the numeric profile ID and set `connectionId`, `content.socialProviderId` and any provider settings connection to the same authorized connection. The verification runner follows scheduled container checks for up to six minutes per case. If processing remains incomplete, inspect the existing job and receipt before proceeding. A passing result requires a matching post, connection, profile and media ID.
+
 The worker schedules dispatch locally. It records the ordered carousel child IDs before polling videos, then records the final container before polling it. A processing response schedules another check in ten seconds, with up to 60 observations per phase. A restart uses the same IDs only for the original post, connection and profile. A crash during initial container allocation may leave unused containers.
 
 Before sending `media_publish`, the worker saves an in-flight marker. A lost response or a restart with this marker requires reconciliation against the authorized profile. Never infer a public media ID from a container ID. After a successful response, the worker saves the media ID before the optional permalink lookup. A missing permalink can coexist with a confirmed ID.
