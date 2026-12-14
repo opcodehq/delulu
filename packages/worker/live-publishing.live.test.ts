@@ -37,6 +37,10 @@ import {
   threadsPreviewIssue,
   threadsSequenceIssue,
 } from "@delulu/core/publishing/threads";
+import {
+  parseTwitterPostId,
+  validateTwitterContent,
+} from "@delulu/core/publishing/twitter";
 import { youtubeContentIssue } from "@delulu/core/publishing/youtube";
 import { makePostgresConnectionStore } from "@delulu/db";
 import { makePostgresTypes } from "@delulu/db/postgres-types";
@@ -88,6 +92,10 @@ const AVAILABLE_CASES = [
   "bluesky-quote",
   "pinterest-image",
   "pinterest-video",
+  "twitter-article",
+  "twitter-poll",
+  "twitter-quote",
+  "twitter-gif",
   "threads-text",
   "threads-image",
   "threads-video",
@@ -154,6 +162,7 @@ const LiveCase = z.object({
   farcasterFid: profileId,
   pageId: profileId,
   threadsProfileId: profileId,
+  twitterProfileId: profileId,
   pinterestUsername: z.string().regex(/^\S+$/).optional(),
   content: SocialPublishInputSchema,
 });
@@ -256,6 +265,9 @@ function verificationProfile(entry: LiveCase) {
   }
   if (entry.platform === "THREADS") {
     return entry.threadsProfileId;
+  }
+  if (entry.platform === "TWITTER") {
+    return entry.twitterProfileId;
   }
 }
 
@@ -480,6 +492,53 @@ function assertBlueskyFormat(entry: LiveCase, forPublication: boolean) {
   ) {
     throw new Error(
       "Replace example Bluesky identity, references, links and media"
+    );
+  }
+}
+
+const gifUrl = /\.gif(?:[?#]|$)/i;
+function assertTwitterFormat(entry: LiveCase, forPublication: boolean) {
+  const provider = entry.content.providerSettings;
+  const segments = entry.content.content;
+  if (
+    !entry.twitterProfileId ||
+    provider?.type !== "TWITTER" ||
+    provider.socialProviderId !== entry.connectionId ||
+    entry.content.socialProviderId !== entry.connectionId
+  ) {
+    throw new Error("Select the X profile and matching connection");
+  }
+  const settings = provider.settings;
+  const issue = validateTwitterContent(settings, segments)[0];
+  if (issue) {
+    throw new Error(issue);
+  }
+  const quote = parseTwitterPostId(settings.quoteTweetId ?? "");
+  const media = segments.flatMap((segment) => segment.media);
+  if (
+    (entry.name === "twitter-poll") !== Boolean(settings.poll) ||
+    (entry.name === "twitter-quote") !== Boolean(quote) ||
+    (entry.name === "twitter-article") !== (settings.format === "article") ||
+    (entry.name === "twitter-gif") !==
+      media.some((item) => gifUrl.test(item.url ?? "")) ||
+    segments.some(
+      (segment, index) => segment.order !== index || !segment.text.trim()
+    ) ||
+    media.some((item) => item.mediaType === "IMAGE" && !item.altText?.trim())
+  ) {
+    throw new Error(
+      "Check the X format, text, segment order and image descriptions"
+    );
+  }
+  if (
+    forPublication &&
+    (entry.twitterProfileId === "1" ||
+      entry.connectionId === "connection_twitter" ||
+      quote === "1" ||
+      media.some((item) => isExampleUrl(item.url)))
+  ) {
+    throw new Error(
+      "Replace the example X profile, connection, quoted post and media before publishing"
     );
   }
 }
@@ -749,31 +808,48 @@ function assertBlueskyReceipt(
   }
 }
 
-function assertThreadsReceipt(
+function assertSequenceReceipt(
   entry: LiveCase,
-  target: { receipt: unknown; postId: string; platformPostId: string | null }
+  target: {
+    receipt: unknown;
+    postId: string;
+    platformPostId: string | null;
+    platformPostUrl?: string | null;
+  }
 ) {
   const { state, execution } = verificationReceipt(target.receipt);
   const segmentCount = entry.content.content.length;
   const owner = {
     postId: target.postId,
     connectionId: entry.connectionId,
-    profileId: entry.threadsProfileId,
+    profileId: verificationProfile(entry),
     username: null,
   };
   const saved = confirmedPublication(
-    "THREADS",
-    { platform: "THREADS", values: entry.content.providerSettings?.settings },
+    entry.platform,
+    {
+      platform: entry.platform,
+      values: entry.content.providerSettings?.settings,
+    },
     state,
     segmentCount,
     owner,
     execution?.result
   );
+  const binding =
+    entry.name === "twitter-article" ? state.articleTarget : state.threadTarget;
   if (
-    !(state.threadTarget && saved) ||
-    saved.platformPostId !== target.platformPostId
+    !(binding && saved) ||
+    saved.platformPostId !== target.platformPostId ||
+    (entry.platform === "TWITTER" &&
+      (!target.platformPostUrl?.startsWith("https://") ||
+        parseTwitterPostId(target.platformPostUrl) !== saved.platformPostId))
   ) {
-    throw new Error("Missing or mismatched Threads segment receipts");
+    throw new Error(
+      entry.platform === "THREADS"
+        ? "Missing or mismatched Threads segment receipts"
+        : "Missing or mismatched X publication receipt"
+    );
   }
 }
 
@@ -798,6 +874,9 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
   }
   if (entry.platform === "THREADS") {
     assertThreadsFormat(entry, forPublication);
+  }
+  if (entry.platform === "TWITTER") {
+    assertTwitterFormat(entry, forPublication);
   }
   if (entry.platform === "PINTEREST") {
     assertPinFormat(entry, forPublication);
@@ -927,11 +1006,16 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
       case "tiktok-photo-carousel":
         return segments === 1 && multiple("IMAGE");
       case "instagram-single-image":
+      case "twitter-gif":
       case "twitter-single-image":
       case "linkedin-image":
         return segments === 1 && exact("IMAGE", 1);
+      case "twitter-poll":
+      case "twitter-quote":
       case "twitter-single-text":
         return segments === 1 && types.length === 0;
+      case "twitter-article":
+        return segments === 1 && (types.length === 0 || exact("IMAGE", 1));
       case "linkedin-article":
         return (
           segments === 1 &&
@@ -968,10 +1052,13 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
   if (!valid) {
     throw new Error(`${entry.name} does not contain its required media shape`);
   }
-  for (const segment of entry.content.content) {
-    const validation = getConnection(entry.platform).rules.validate(segment);
-    if (!validation.valid) {
-      throw new Error(`${entry.name}: ${validation.errors.join("; ")}`);
+  // The worker validates native Articles with validateTwitterContent above.
+  if (entry.name !== "twitter-article") {
+    for (const segment of entry.content.content) {
+      const validation = getConnection(entry.platform).rules.validate(segment);
+      if (!validation.valid) {
+        throw new Error(`${entry.name}: ${validation.errors.join("; ")}`);
+      }
     }
   }
   if (
@@ -1017,11 +1104,21 @@ const preflightMedia = async (manifest: z.infer<typeof LiveManifest>) => {
   await Promise.all(
     prepared.cases.map((entry) => resolveMediaUrls(entry.content))
   );
+  const gifs = new Set<string>();
+  const stills = new Set<string>();
   const media = new Map<string, "IMAGE" | "VIDEO" | "DOCUMENT">();
   for (const entry of prepared.cases) {
     for (const segment of entry.content.content) {
       for (const item of segment.media) {
         media.set(item.url as string, item.mediaType);
+        if (
+          entry.platform === "TWITTER" &&
+          item.mediaType === "IMAGE" &&
+          item.url
+        ) {
+          const expected = entry.name === "twitter-gif" ? gifs : stills;
+          expected.add(item.url);
+        }
         if (
           (entry.platform === "YOUTUBE" || entry.platform === "PINTEREST") &&
           item.thumbnailBucketUrl
@@ -1046,6 +1143,12 @@ const preflightMedia = async (manifest: z.infer<typeof LiveManifest>) => {
       const info = mediaMetadata(response);
       metadata.set(url, info);
       const contentType = info.mimeType;
+      if (gifs.has(url) && contentType !== "image/gif") {
+        throw new Error("Expected X GIF media");
+      }
+      if (stills.has(url) && contentType === "image/gif") {
+        throw new Error("Select the GIF case for animated X media");
+      }
       const validType =
         (type === "IMAGE" && contentType.startsWith("image/")) ||
         (type === "VIDEO" && contentType.startsWith("video/")) ||
@@ -1059,7 +1162,7 @@ const preflightMedia = async (manifest: z.infer<typeof LiveManifest>) => {
       }
     })
   );
-  const stories = new Map<string, ReturnType<typeof mediaMetadata>>();
+  const verifiedMedia = new Map<string, ReturnType<typeof mediaMetadata>>();
   for (const entry of prepared.cases) {
     if (entry.platform !== "FACEBOOK" || facebookKind(entry) !== "story") {
       continue;
@@ -1080,13 +1183,16 @@ const preflightMedia = async (manifest: z.infer<typeof LiveManifest>) => {
     if (issue) {
       throw new Error(issue);
     }
-    stories.set(entry.name, info);
+    verifiedMedia.set(entry.name, info);
   }
-  return stories;
+  return verifiedMedia;
 };
 
 const mimeType = (url: string, type: "IMAGE" | "VIDEO" | "DOCUMENT") => {
   if (type === "IMAGE") {
+    if (gifUrl.test(url)) {
+      return "image/gif";
+    }
     return PNG_URL.test(url) ? "image/png" : "image/jpeg";
   }
   if (type === "VIDEO") {
@@ -1745,6 +1851,101 @@ describe("live publishing case selection", () => {
     }
   });
 
+  it("pins the X profile and keeps GIF, poll, quote and Article cases opt-in", async () => {
+    Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const examples = cases.filter((entry) => entry.platform === "TWITTER");
+    expect(examples).toHaveLength(9);
+    for (const entry of examples) {
+      expect(() => assertCaseShape(entry, true)).toThrow("Replace");
+      expect(verificationProfile(entry)).toBe("1");
+      expect(() =>
+        assertCaseShape({ ...entry, connectionId: "wrong" })
+      ).toThrow("X profile");
+      const ready = structuredClone(entry);
+      ready.twitterProfileId = "456";
+      ready.connectionId = "account";
+      ready.content.socialProviderId = "account";
+      const provider = ready.content.providerSettings;
+      if (provider?.type !== "TWITTER") {
+        throw new Error("Missing X settings");
+      }
+      provider.socialProviderId = "account";
+      if (provider.settings.quoteTweetId) {
+        expect(() => assertCaseShape(ready, true)).toThrow("Replace");
+        provider.settings.quoteTweetId = "789";
+      }
+      for (const segment of ready.content.content) {
+        for (const media of segment.media) {
+          media.url = media.url?.replace("example.test", "launch.invalid");
+        }
+      }
+      assertCaseShape(ready, true);
+      expect(verificationProfile(ready)).toBe("456");
+      expect(await contentFingerprint(ready)).not.toEqual(
+        await contentFingerprint({ ...ready, twitterProfileId: "789" })
+      );
+      if (
+        [
+          "twitter-poll",
+          "twitter-quote",
+          "twitter-article",
+          "twitter-gif",
+        ].includes(entry.name)
+      ) {
+        expect(selectedCaseNames()).not.toContain(entry.name);
+        expect(() =>
+          assertCaseShape({ ...ready, name: "twitter-single-text" })
+        ).toThrow();
+      }
+    }
+  });
+
+  it("allows a long X Article while enforcing ordinary post limits and segment order", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const article = cases.find((entry) => entry.name === "twitter-article")!;
+    const thread = cases.find((entry) => entry.name === "twitter-thread")!;
+    const body = "An article paragraph. ".repeat(40);
+    article.content.content[0]!.text = body;
+    assertCaseShape(article);
+    thread.content.content[0]!.text = body;
+    expect(() => assertCaseShape(thread)).toThrow("character limit");
+    thread.content.content[0]!.order = 1;
+    expect(() => assertCaseShape(thread)).toThrow("segment order");
+  });
+
+  it("rejects a GIF with a misleading media type before creating a job", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === "twitter-gif")!;
+    const response = (type: string) =>
+      new Response(null, {
+        headers: { "content-type": type, "content-length": "412" },
+      });
+    const request = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(response("image/jpeg"))
+      .mockResolvedValueOnce(response("image/gif"));
+    try {
+      const run = () => preflightMedia({ cases: [entry] });
+      await expect(run()).rejects.toThrow("GIF");
+      await run();
+      expect(mimeType(entry.content.content[0]!.media[0]!.url!, "IMAGE")).toBe(
+        "image/gif"
+      );
+      const still = cases.find((item) => item.name === "twitter-single-image")!;
+      request.mockResolvedValueOnce(response("image/gif"));
+      await expect(preflightMedia({ cases: [still] })).rejects.toThrow("GIF");
+    } finally {
+      request.mockRestore();
+    }
+  });
+
   it("keeps all five Threads formats opt-in and bound to one profile", async () => {
     Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
     expect(
@@ -1789,6 +1990,69 @@ describe("live publishing case selection", () => {
     }
   });
 
+  it("requires X segment and Article receipts for the selected account and root", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    for (const name of ["twitter-thread", "twitter-article"]) {
+      const entry = cases.find((item) => item.name === name)!;
+      const owner = {
+        postId: "post",
+        connectionId: entry.connectionId,
+        profileId: entry.twitterProfileId,
+      };
+      const bound = (profileId: string | undefined) =>
+        name === "twitter-article"
+          ? {
+              articleTarget: { ...owner, profileId },
+              articleId: "456",
+              articlePostId: "123",
+            }
+          : {
+              threadTarget: {
+                ...owner,
+                profileId,
+                platform: "TWITTER",
+                segmentCount: 2,
+              },
+              publishedSegmentIds: ["123", "234"],
+            };
+      const check = (
+        receipt: unknown,
+        platformPostId = "123",
+        platformPostUrl = "https://x.com/studio/status/123"
+      ) =>
+        assertSequenceReceipt(entry, {
+          platformPostUrl,
+          postId: "post",
+          platformPostId,
+          receipt,
+        });
+      const valid = bound(owner.profileId);
+      check(valid);
+      expect(() => check(bound("456"))).toThrow("X publication");
+      expect(() => check(valid, "789")).toThrow("X publication");
+      expect(() =>
+        check(valid, "123", "https://x.com/studio/status/345")
+      ).toThrow("X publication");
+      expect(() =>
+        check(valid, "123", "https://example.test/studio/status/123")
+      ).toThrow("X publication");
+      if (name === "twitter-article") {
+        expect(() => check({ articleId: "456", articlePostId: "123" })).toThrow(
+          "X publication"
+        );
+      } else {
+        expect(() =>
+          check({ ...valid, publishedSegmentIds: ["123", "123"] })
+        ).toThrow("X publication");
+        expect(() => check({ ...valid, publishedSegmentIds: ["123"] })).toThrow(
+          "X publication"
+        );
+      }
+    }
+  });
+
   it("checks the full ordered Threads sequence and its saved root even without a permalink", async () => {
     const { cases } = await loadManifest(
       new URL("./live-publishing.manifest.example.json", import.meta.url)
@@ -1813,7 +2077,7 @@ describe("live publishing case selection", () => {
       postedAt: "2026-12-12T00:00:00Z",
     };
     const check = (receipt: unknown) =>
-      assertThreadsReceipt(entry, {
+      assertSequenceReceipt(entry, {
         receipt,
         postId: "post",
         platformPostId: "123",
@@ -2214,7 +2478,7 @@ liveDescribe("explicit production-account publishing matrix", () => {
           }
           uploads.push(entry);
         }
-        const stories = yield* Effect.tryPromise(() =>
+        const verifiedMedia = yield* Effect.tryPromise(() =>
           preflightMedia({ cases: uploads })
         );
         const work = yield* sql.withTransaction(
@@ -2309,7 +2573,7 @@ liveDescribe("explicit production-account publishing matrix", () => {
               const targetId = makeId(PostTargetId);
               const jobId = makeId(JobId);
               const groupId = makeId(PostGroupId);
-              const story = stories.get(entry.name);
+              const verified = verifiedMedia.get(entry.name);
               const segments = [];
               for (const segment of entry.content.content) {
                 const mediaReferences = [];
@@ -2322,7 +2586,7 @@ liveDescribe("explicit production-account publishing matrix", () => {
                     VALUES (${mediaId}, ${connection.workspaceId},
                       ${media.bucketKey ?? `live/${runId}/${entry.name}/${mediaId}`},
                       ${url}, ${media.mediaType.toLowerCase()},
-                      ${story?.mimeType ?? mimeType(url, media.mediaType)}, ${story?.sizeBytes ?? 0},
+                      ${verified?.mimeType ?? mimeType(url, media.mediaType)}, ${verified?.sizeBytes ?? 0},
                       ${media.durationSeconds ?? null}, ${media.altText ?? null},
                       ${JSON.stringify(media.thumbnailBucketUrl ? [media.thumbnailBucketUrl] : [])}::jsonb,
                       'ready')`;
@@ -2458,8 +2722,8 @@ liveDescribe("explicit production-account publishing matrix", () => {
           if (entry.platform === "PINTEREST") {
             assertPinReceipt(entry, target);
           }
-          if (entry.platform === "THREADS") {
-            assertThreadsReceipt(entry, target);
+          if (entry.platform === "THREADS" || entry.platform === "TWITTER") {
+            assertSequenceReceipt(entry, target);
           }
           if (entry.platform === "FACEBOOK") {
             expect(target.receipt).toMatchObject({

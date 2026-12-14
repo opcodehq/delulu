@@ -1135,12 +1135,132 @@
       }
     },
     {
+      "name": "twitter-poll",
+      "platform": "TWITTER",
+      "connectionId": "connection_twitter",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_twitter",
+        "content": [
+          {
+            "order": 0,
+            "name": "Poll",
+            "text": "Which workshop should we run next?",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "TWITTER",
+          "socialProviderId": "connection_twitter",
+          "settings": {
+            "replyRestriction": "everyone",
+            "format": "post",
+            "poll": {
+              "options": ["Photography", "Illustration"],
+              "durationMinutes": 60
+            }
+          }
+        }
+      },
+      "twitterProfileId": "1"
+    },
+    {
+      "name": "twitter-quote",
+      "platform": "TWITTER",
+      "connectionId": "connection_twitter",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_twitter",
+        "content": [
+          {
+            "order": 0,
+            "name": "Quote",
+            "text": "A useful reference for our next workshop.",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "TWITTER",
+          "socialProviderId": "connection_twitter",
+          "settings": {
+            "replyRestriction": "everyone",
+            "format": "post",
+            "quoteTweetId": "1"
+          }
+        }
+      },
+      "twitterProfileId": "1"
+    },
+    {
+      "name": "twitter-article",
+      "platform": "TWITTER",
+      "connectionId": "connection_twitter",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_twitter",
+        "content": [
+          {
+            "order": 0,
+            "name": "Article",
+            "text": "Our first workshop brought photographers and illustrators together.\n\nWe paired a photograph with a sketch and compared how each artist used light.",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "TWITTER",
+          "socialProviderId": "connection_twitter",
+          "settings": {
+            "replyRestriction": "everyone",
+            "format": "article",
+            "articleTitle": "What we learned at the first workshop"
+          }
+        }
+      },
+      "twitterProfileId": "1"
+    },
+    {
+      "name": "twitter-gif",
+      "platform": "TWITTER",
+      "connectionId": "connection_twitter",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_twitter",
+        "content": [
+          {
+            "order": 0,
+            "name": "GIF",
+            "text": "A short animation from the workshop.",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/loop.gif",
+                "altText": "A pencil drawing of a sun rises over the hills."
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "TWITTER",
+          "socialProviderId": "connection_twitter",
+          "settings": {
+            "replyRestriction": "everyone",
+            "format": "post"
+          }
+        }
+      },
+      "twitterProfileId": "1"
+    },
+    {
       "name": "twitter-single-text",
       "platform": "TWITTER",
       "connectionId": "connection_twitter",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_twitter",
         "content": [
           {
             "order": 0,
@@ -1149,8 +1269,17 @@
             "tags": [],
             "media": []
           }
-        ]
-      }
+        ],
+        "providerSettings": {
+          "type": "TWITTER",
+          "socialProviderId": "connection_twitter",
+          "settings": {
+            "replyRestriction": "everyone",
+            "format": "post"
+          }
+        }
+      },
+      "twitterProfileId": "1"
     },
     {
       "name": "twitter-thread",
@@ -1158,7 +1287,7 @@
       "connectionId": "connection_twitter",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_twitter",
         "content": [
           {
             "order": 0,
@@ -1174,8 +1303,17 @@
             "tags": [],
             "media": []
           }
-        ]
-      }
+        ],
+        "providerSettings": {
+          "type": "TWITTER",
+          "socialProviderId": "connection_twitter",
+          "settings": {
+            "replyRestriction": "following",
+            "format": "post"
+          }
+        }
+      },
+      "twitterProfileId": "1"
     },
     {
       "name": "twitter-video",
@@ -1183,7 +1321,7 @@
       "connectionId": "connection_twitter",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_twitter",
         "content": [
           {
             "order": 0,
@@ -1197,8 +1335,17 @@
               }
             ]
           }
-        ]
-      }
+        ],
+        "providerSettings": {
+          "type": "TWITTER",
+          "socialProviderId": "connection_twitter",
+          "settings": {
+            "replyRestriction": "everyone",
+            "format": "post"
+          }
+        }
+      },
+      "twitterProfileId": "1"
     },
     {
       "name": "twitter-multiple-images",
@@ -1206,7 +1353,7 @@
       "connectionId": "connection_twitter",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_twitter",
         "content": [
           {
             "order": 0,
@@ -1216,16 +1363,27 @@
             "media": [
               {
                 "mediaType": "IMAGE",
-                "url": "https://media.example.test/one.jpg"
+                "url": "https://media.example.test/one.jpg",
+                "altText": "A pencil sketch of the hills."
               },
               {
                 "mediaType": "IMAGE",
-                "url": "https://media.example.test/two.jpg"
+                "url": "https://media.example.test/two.jpg",
+                "altText": "The same landscape at sunset."
               }
             ]
           }
-        ]
-      }
+        ],
+        "providerSettings": {
+          "type": "TWITTER",
+          "socialProviderId": "connection_twitter",
+          "settings": {
+            "replyRestriction": "everyone",
+            "format": "post"
+          }
+        }
+      },
+      "twitterProfileId": "1"
     },
     {
       "name": "twitter-single-image",
@@ -1233,7 +1391,7 @@
       "connectionId": "connection_twitter",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_twitter",
         "content": [
           {
             "order": 0,
@@ -1243,12 +1401,22 @@
             "media": [
               {
                 "mediaType": "IMAGE",
-                "url": "https://media.example.test/one.jpg"
+                "url": "https://media.example.test/one.jpg",
+                "altText": "A pencil sketch of the hills."
               }
             ]
           }
-        ]
-      }
+        ],
+        "providerSettings": {
+          "type": "TWITTER",
+          "socialProviderId": "connection_twitter",
+          "settings": {
+            "replyRestriction": "everyone",
+            "format": "post"
+          }
+        }
+      },
+      "twitterProfileId": "1"
     },
     {
       "name": "linkedin-video",
