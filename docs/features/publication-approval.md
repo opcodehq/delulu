@@ -13,7 +13,7 @@ An editor author can also submit an existing selected draft with `{"action":"sub
 
 ## Approve the snapshot you inspected
 
-Read the review at `GET /v1/workspaces/{workspaceId}/reviews/posts/{postId}`. Match its `revisionId` to the post's `selectedRevisionId`. Display `selectedGroups` and `targets` together. A newer draft can exist alongside that selection. Send the inspected revision as `expectedRevisionId` when approving or rejecting.
+Read the review at `GET /v1/workspaces/{workspaceId}/reviews/posts/{postId}`. Match its `revisionId` to the post's `selectedRevisionId`. Match each target’s `groupId` to an `id` in `selectedGroups` and show the account alongside its caption. The two arrays can have different ordering and lengths. If a target has no matching content, reload the selection before approving. A newer draft can exist alongside that selection. Send the inspected revision as `expectedRevisionId` when approving or rejecting.
 
 For X, check the original post linked from a reply or quote, the reply audience, and any poll or article details. These belong to the selected revision even when a newer draft exists.
 

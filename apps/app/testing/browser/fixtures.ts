@@ -238,6 +238,20 @@ const revisionPost = (
       },
     ],
     selectedGroups: [
+      ...(window.fixtureConfig?.reviewGroups === "multiple"
+        ? [
+            {
+              id: "post_group_234567890123",
+              isDefault: false,
+              segments: [{ text: "Company announcement", media: [] }],
+            },
+            {
+              id: "post_group_345678901234",
+              isDefault: false,
+              segments: [{ text: "Unused caption", media: [] }],
+            },
+          ]
+        : []),
       {
         id: groupId,
         isDefault: true,
@@ -286,6 +300,20 @@ const revisionPost = (
                 },
               }
             : target,
+      ...(window.fixtureConfig?.reviewGroups
+        ? [
+            {
+              ...target,
+              id: "post_target_234567890123",
+              connectionId: "connection_linkedin",
+              groupId: "post_group_234567890123",
+              settings: {
+                platform: "LINKEDIN",
+                values: { visibility: "PUBLIC" },
+              },
+            },
+          ]
+        : []),
     ],
     draftTargets: [
       window.fixtureConfig?.trialReelDraft
@@ -483,6 +511,7 @@ export interface FixtureConfig
   linkedinAudience?: "CONNECTIONS" | "LOGGED_IN";
   linkedinMentions?: boolean;
   twitterReview?: TwitterSettings;
+  reviewGroups?: "multiple" | "missing";
   linkedinPoll?: boolean;
   linkedinReshare?: string;
   trialReelDraft?: boolean;

@@ -364,3 +364,50 @@ for (const [kind, twitterReview] of [
     });
   });
 }
+
+for (const mode of ["multiple", "missing"] as const) {
+  test(`review maps destination captions with ${mode} groups`, async ({
+    page,
+  }, info) => {
+    await page.addInitScript((reviewGroups) => {
+      window.fixtureConfig = {
+        team: { role: "approver", publicShareLinks: false },
+        revisionPost: "scheduled",
+        pendingReview: true,
+        reviewGroups,
+      };
+    }, mode);
+    await page.goto("/posts?status=review");
+    await page.getByRole("button", { name: "Approve", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Approve post" });
+    const approve = dialog.getByRole("button", {
+      name: "Approve",
+      exact: true,
+    });
+    if (mode === "missing") {
+      await expect(
+        dialog.getByText("Selected content is missing")
+      ).toBeVisible();
+      await expect(approve).toBeDisabled();
+    } else {
+      const groups = dialog.getByRole("group", { name: "Publication content" });
+      await expect(groups).toHaveCount(2);
+      const x = groups.filter({ hasText: "connection_x" });
+      const linkedin = groups.filter({ hasText: "connection_linkedin" });
+      await expect(x.getByText("Scheduled caption")).toBeInViewport({
+        ratio: 1,
+      });
+      await expect(x.getByText("Company announcement")).toHaveCount(0);
+      await expect(linkedin.getByText("Company announcement")).toBeInViewport({
+        ratio: 1,
+      });
+      await expect(linkedin.getByText("Scheduled caption")).toHaveCount(0);
+      await expect(approve).toBeEnabled();
+    }
+    await expect(dialog.getByText("New draft caption")).toHaveCount(0);
+    await expect(dialog.getByText("Unused caption")).toHaveCount(0);
+    await page.screenshot({
+      path: `../../.context/dispatch-groups-${mode}-${info.project.name}.png`,
+    });
+  });
+}

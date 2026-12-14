@@ -194,7 +194,10 @@ export function ReviewActions({
         <ReviewDialog
           comment={comment}
           groups={
-            selectedPost.data?.selectedGroups ?? selectedPost.data?.groups
+            selectedPost.data?.selectedGroups ??
+            (selectedPost.data?.hasUnselectedChanges
+              ? []
+              : selectedPost.data?.groups)
           }
           isProcessing={isProcessing || previewUnavailable}
           onClose={() => {
@@ -444,6 +447,64 @@ function ReviewDestination({
   return null;
 }
 
+function ReviewGroup({
+  group,
+  targets,
+}: {
+  group: PostView["groups"][number];
+  targets: PostView["targets"];
+}) {
+  return (
+    <fieldset className="min-w-0 space-y-2 border-t pt-2">
+      <legend className="sr-only">Publication content</legend>
+      {targets.map(({ id, settings, connectionId, scheduledAt }) => (
+        <React.Fragment key={id}>
+          {settings.platform !== "GOOGLE_BUSINESS" && (
+            <p className="break-all font-medium text-sm">
+              {platformLabel(normalizePlatform(settings.platform))} ·{" "}
+              {connectionId}
+            </p>
+          )}
+          <p className="text-sm">
+            {scheduledAt ? (
+              <time dateTime={scheduledAt}>
+                {new Date(scheduledAt).toUTCString()}
+              </time>
+            ) : (
+              "Publishes immediately on approval"
+            )}
+          </p>
+          {settings.platform === "LINKEDIN" && (
+            <p className="text-sm">
+              LinkedIn audience ·{" "}
+              {linkedInAudienceLabels[settings.values.visibility]}
+              {settings.values.disableResharing ? " · Resharing disabled" : ""}
+            </p>
+          )}
+          {settings.platform === "LINKEDIN" && settings.values.mentions && (
+            <LinkedInMentions
+              mentions={settings.values.mentions}
+              text={group.segments[0]?.text ?? ""}
+            />
+          )}
+          <ReviewDestination connectionId={connectionId} settings={settings} />
+        </React.Fragment>
+      ))}
+      {group.segments.map((segment, index) => (
+        <div className="space-y-1 text-sm" key={`${group.id}:${index}`}>
+          {segment.title && <p className="font-medium">{segment.title}</p>}
+          <p className="whitespace-pre-wrap">{segment.text || "No text"}</p>
+          {segment.media.length > 0 && (
+            <p className="text-muted-foreground">
+              {segment.media.length} media attachment(s)
+            </p>
+          )}
+        </div>
+      ))}
+    </fieldset>
+  );
+}
+
 function ReviewDialog({
   type,
   comment,
@@ -466,6 +527,21 @@ function ReviewDialog({
   onCommentChange: (v: string) => void;
 }) {
   const isReject = type === "reject";
+  const byGroup = new Map<string, PostView["targets"][number][]>();
+  for (const group of groups ?? []) {
+    if (group.segments.length) {
+      byGroup.set(group.id, []);
+    }
+  }
+  let incomplete = targets?.length === 0;
+  for (const target of targets ?? []) {
+    const destinations = byGroup.get(target.groupId);
+    if (destinations) {
+      destinations.push(target);
+    } else if (groups) {
+      incomplete = true;
+    }
+  }
   const [now, setNow] = React.useState(Date.now);
   const [choice, setChoice] = React.useState<TimingDecision["missedSlot"]>();
   const [time, setTime] = React.useState("");
@@ -473,7 +549,9 @@ function ReviewDialog({
     targets?.flatMap((t) =>
       t.scheduledAt ? [Date.parse(t.scheduledAt)] : []
     ) ?? [];
-  const missed = !(isReject || selectionChanged) && times.some((t) => t <= now);
+  const missed =
+    !(isReject || selectionChanged || incomplete) &&
+    times.some((t) => t <= now);
   const replacement =
     choice === "reschedule" ? Date.parse(time + "Z") : Number.NaN;
   const next = Math.min(...[...times, replacement].filter((t) => t > now));
@@ -510,76 +588,29 @@ function ReviewDialog({
             {isReject ? "Decline post" : "Approve post"}
           </DialogTitle>
         </DialogHeader>
-        <div className="max-h-60 space-y-2 overflow-y-auto rounded-md border p-3">
+        <div className="max-h-[min(42dvh,24rem)] space-y-2 overflow-y-auto rounded-md border p-3 [overflow-wrap:anywhere]">
           <p className="font-medium text-sm">Selected publication</p>
-          {!selectionChanged &&
-            targets?.map(
-              ({ id, settings, groupId, connectionId, scheduledAt }) => (
-                <React.Fragment key={id}>
-                  {settings.platform !== "GOOGLE_BUSINESS" && (
-                    <p className="break-all font-medium text-sm">
-                      {platformLabel(normalizePlatform(settings.platform))} ·{" "}
-                      {connectionId}
-                    </p>
-                  )}
-                  <p className="text-sm">
-                    {scheduledAt ? (
-                      <time dateTime={scheduledAt}>
-                        {new Date(scheduledAt).toUTCString()}
-                      </time>
-                    ) : (
-                      "Publishes immediately on approval"
-                    )}
-                  </p>
-                  {settings.platform === "LINKEDIN" && (
-                    <p className="text-sm">
-                      LinkedIn audience ·{" "}
-                      {linkedInAudienceLabels[settings.values.visibility]}
-                      {settings.values.disableResharing
-                        ? " · Resharing disabled"
-                        : ""}
-                    </p>
-                  )}
-                  {settings.platform === "LINKEDIN" &&
-                    settings.values.mentions && (
-                      <LinkedInMentions
-                        mentions={settings.values.mentions}
-                        text={
-                          groups?.find((group) => group.id === groupId)
-                            ?.segments[0]?.text ?? ""
-                        }
-                      />
-                    )}
-                  <ReviewDestination
-                    connectionId={connectionId}
-                    settings={settings}
-                  />
-                </React.Fragment>
-              )
-            )}
           {selectionChanged ? (
-            <p className="text-destructive text-sm">
+            <p className="text-red-700 text-sm dark:text-red-400">
               The selected revision changed. Close this dialog and review it
               again.
             </p>
-          ) : groups ? (
-            groups.flatMap((group) =>
-              group.segments.map((segment, index) => (
-                <div className="space-y-1 text-sm" key={`${group.id}:${index}`}>
-                  {segment.title && (
-                    <p className="font-medium">{segment.title}</p>
-                  )}
-                  <p className="whitespace-pre-wrap">
-                    {segment.text || "No text"}
-                  </p>
-                  {segment.media.length > 0 && (
-                    <p className="text-muted-foreground">
-                      {segment.media.length} media attachment(s)
-                    </p>
-                  )}
-                </div>
-              ))
-            )
+          ) : incomplete ? (
+            <p className="text-red-700 text-sm dark:text-red-400" role="alert">
+              Selected content is missing for one or more destinations. Reload
+              the post before approving.
+            </p>
+          ) : groups && targets ? (
+            groups.map((group) => {
+              const destinations = byGroup.get(group.id);
+              return destinations?.length ? (
+                <ReviewGroup
+                  group={group}
+                  key={group.id}
+                  targets={destinations}
+                />
+              ) : null;
+            })
           ) : (
             <p className="text-muted-foreground text-sm">
               Loading selected content…
@@ -656,6 +687,7 @@ function ReviewDialog({
             className="max-sm:min-h-11"
             disabled={
               isProcessing ||
+              (!isReject && incomplete) ||
               (isReject && !comment.trim()) ||
               (missed && !timing)
             }
