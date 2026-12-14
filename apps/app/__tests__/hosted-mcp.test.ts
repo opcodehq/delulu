@@ -199,6 +199,106 @@ it("withholds analytics from another workspace before returning hosted tool cont
   expect((await read()).body).toContain("Bakery launch");
 });
 
+it("checks both grants before delivery reporting and withholds unrelated rankings", async () => {
+  const workspaceId = "workspace_a";
+  const connectionId = "connection_facebook";
+  const selection = {
+    postId: "post_a",
+    revisionId: "revision_a",
+    targetId: "target_a",
+  };
+  const when = "2026-10-03T00:00:00Z";
+  const report = analyticsFixture(connectionId, when, 7);
+  const requests: string[] = [];
+  let scopes = ["posts:read"];
+  let reportWorkspace = "other";
+  vi.stubGlobal(
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = new Request(input, init);
+      const url = new URL(req.url);
+      if (url.pathname === "/oauth/introspect") {
+        return Response.json({
+          active: true,
+          sub: "user",
+          aud: audience,
+          scopes,
+          workspaceId,
+        });
+      }
+      requests.push(url.pathname);
+      expect(req.headers.get("authorization")).toBe("Bearer user");
+      if (url.pathname === "/v1/workspaces/workspace_a/posts/post_a") {
+        return Response.json({
+          id: selection.postId,
+          workspaceId,
+          status: "published",
+          source: "api",
+          externalSubmissionId: null,
+          createdAt: when,
+          updatedAt: when,
+          groups: [],
+          selectedRevisionId: selection.revisionId,
+          targets: [
+            {
+              id: selection.targetId,
+              revisionId: selection.revisionId,
+              groupId: "a",
+              connectionId,
+              settings: { platform: "FACEBOOK", values: { privacy: "PUBLIC" } },
+              scheduledAt: null,
+              status: "published",
+              platformPostId: "103_456",
+              platformPostUrl: null,
+              postedAt: when,
+              error: null,
+              attempts: 1,
+            },
+          ],
+        });
+      }
+      expect(url.pathname).toBe(
+        "/v1/workspaces/workspace_a/analytics/connections/connection_facebook/insights"
+      );
+      expect(url.searchParams.get("windowDays")).toBe("7");
+      const metric = report.topPosts[0]!;
+      return Response.json({
+        ...report,
+        reporting: { ...report.reporting, workspaceId: reportWorkspace },
+        topPosts: [
+          {
+            ...metric,
+            receipt: { postId: selection.postId, targetId: selection.targetId },
+          },
+          { ...metric, id: "other", caption: "Private ranking" },
+        ],
+      });
+    }
+  );
+  const read = (includeMetrics: boolean, workspace?: string) =>
+    call("user", workspace, undefined, {
+      name: "get_delivery",
+      arguments: { ...selection, includeMetrics },
+    });
+  expect((await read(true)).body).toContain('"isError":true');
+  scopes = ["stats:read"];
+  expect((await read(true)).body).toContain('"isError":true');
+  scopes = ["posts:read"];
+  expect((await read(false, "foreign")).body).toContain('"isError":true');
+  expect(requests).toHaveLength(0);
+  expect((await read(false)).body).toContain("103_456");
+  expect(requests).toHaveLength(1);
+  scopes.push("stats:read");
+  const mismatch = await read(true);
+  expect(mismatch.body).toContain('"isError":true');
+  expect(mismatch.body).not.toContain("Bakery launch");
+  reportWorkspace = workspaceId;
+  const accepted = await read(true);
+  expect(accepted.body).toContain("Bakery launch");
+  expect(accepted.body).not.toContain("Private ranking");
+  expect(requests).toHaveLength(5);
+});
+
 it("checks delivery scopes and workspace on every hosted webhook call", async () => {
   const eventType = "analytics.completed";
   const eventId = "evt_job_a";

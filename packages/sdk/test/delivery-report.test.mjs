@@ -12,6 +12,7 @@ const target = {
 	id: ids.targetId,
 	revisionId: ids.revisionId,
 	status: "published",
+	settings: { platform: "THREADS", values: {} },
 	connectionId: "account",
 	platformPostId: "remote",
 };
@@ -77,6 +78,8 @@ test("rejects missing IDs and mismatched or ambiguous targets before requesting 
 for (const [name, topPosts] of Object.entries({
 	empty: [],
 	ambiguous: [metric, metric],
+	conflictingRemote: [metric, { ...metric, receipt: null }],
+	conflictingLocal: [metric, { ...metric, id: "other" }],
 	unlinked: [{ id: "remote", receipt: null }],
 	differentPost: [
 		{ id: "remote", receipt: { postId: "other", targetId: "target" } },
@@ -117,11 +120,12 @@ for (const [name, topPosts] of Object.entries({
 	);
 }
 
-test("rejects a matching receipt in the wrong account or period", async () => {
+test("rejects a matching receipt in the wrong account, platform or period", async () => {
 	for (const patch of [
 		{ workspaceId: "other" },
 		{ connectionId: "other" },
 		{ windowDays: 30 },
+		{ platform: "FACEBOOK" },
 	]) {
 		const client = {
 			request: async (op) =>

@@ -111,15 +111,17 @@ jobs:
       - run: pnpm pg:migrate
       - run: pnpm --filter=@delulu/db test:integration
       - run: pnpm --filter=@delulu/services test:integration
-      - name: Verify the installed JavaScript SDK and reviewed scheduling
-        run: pnpm --filter @delulu/sdk test:package --api
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
       - name: Build the review CLI for API integration tests
         run: |
           pnpm --filter @delulu/client build
           pnpm --filter delulu-cli build
+      - name: Verify the installed JavaScript SDK, CLI and hosted MCP delivery reads
+        env:
+          DELULU_TEST_CLI: ${{ github.workspace }}/apps/cli/dist/index.js
+        run: pnpm --filter @delulu/sdk test:package --api
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Verify the installed Python SDK and run HTTP API integration tests
         env:
           DELULU_TEST_CLI: ${{ github.workspace }}/apps/cli/dist/index.js

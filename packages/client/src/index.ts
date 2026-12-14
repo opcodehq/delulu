@@ -11,6 +11,8 @@ export * from "./agency-domains.js";
 export * from "./article-commands.js";
 export * from "./automation-write.js";
 export * from "./client.js";
+export * from "./delivery.js";
+export { matchesInsightSelection } from "./delivery-selection.js";
 export * from "./effect.js";
 export * from "./google-ads.js";
 export * from "./insights-csv.js";

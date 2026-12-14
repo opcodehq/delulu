@@ -1,6 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import { UnauthorizedError } from "@delulu/contracts";
 import {
   ConnectionId,
@@ -32,7 +30,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { publishTarget } from "../../../packages/worker/publish-target";
 import { buildWebHandler } from "../src/app";
 import { makeBaseLayer } from "../src/base-layer";
-import { installedPostClient, runConsumer } from "./installed-sdk";
+import { installedPostClient, runConsumer, withCliHome } from "./installed-sdk";
 import { verifyPythonAccess } from "./python-sdk";
 import { threadsInsightsFixture } from "./sdk-threads";
 import { deliveryFixture } from "./workspace-webhook-fixture";
@@ -1626,10 +1624,7 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
       preparedJobs.filter(
         ({ key }) => key === "publish-target:" + targets[0]!.id
       );
-    const home = await mkdtemp(join(tmpdir(), "review-cli-"));
-    try {
-      const config = join(home, ".config", "delulu");
-      await mkdir(config, { recursive: true });
+    await withCliHome(async (runScopedCli) => {
       const login = async (scopes: string[]) => {
         const issued = await postJson(
           root + "/api-keys",
@@ -1638,32 +1633,12 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
         );
         expect(issued.status).toBe(200);
         const { token } = (await issued.json()) as { token: string };
-        await writeFile(
-          join(config, "credentials.json"),
-          JSON.stringify({ accessToken: token }),
-          { mode: 0o600 }
-        );
         return (...args: string[]) =>
-          runConsumer({
-            get,
-            post: postJson,
-            workspaceId,
-            token,
-            cliHome: home,
-            installed: import.meta.dirname + "/..",
-            command: process.execPath,
-            args: [
-              ...(process.env.DELULU_TEST_CLI
-                ? [process.env.DELULU_TEST_CLI]
-                : ["--import", "tsx", "../cli/src/index.ts"]),
-              "--workspace",
-              workspaceId,
-              "--json",
-              "review",
-              id,
-              ...args,
-            ],
-          });
+          runScopedCli({ get, post: postJson, token, workspaceId }, [
+            "review",
+            id,
+            ...args,
+          ]);
       };
       const read = await login(["posts:read", "reviews:read"]);
       expect(JSON.parse(await read("--preview")).data).toMatchObject({
@@ -1710,9 +1685,7 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
         runAt: Date.parse(scheduledAt),
         payload: { revisionId: selectedRevisionId },
       });
-    } finally {
-      await rm(home, { force: true, recursive: true });
-    }
+    });
   });
 
   for (const [language, installed] of [
@@ -1862,6 +1835,121 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
         expect(provider).toHaveBeenCalledTimes(4);
       } finally {
         provider.mockRestore();
+      }
+      if (language === "JavaScript") {
+        const args = [
+          "delivery",
+          postId,
+          "--revision",
+          revisionId,
+          "--target",
+          targetId,
+        ];
+        await withCliHome(async (runScopedCli) => {
+          const cli = (token: string, ...options: string[]) =>
+            runScopedCli({ get, workspaceId, token }, [...args, ...options]);
+          expect(JSON.parse(await cli(observer)).data).toMatchObject({
+            target: { id: targetId, platformPostId: remoteId },
+            metrics: null,
+            reporting: null,
+          });
+          await expect(cli(observer, "--metrics")).rejects.toMatchObject({
+            code: 4,
+          });
+          expect(JSON.parse(await cli(reader, "--metrics")).data).toMatchObject(
+            {
+              target: { id: targetId, revisionId, platformPostId: remoteId },
+              metrics: {
+                id: remoteId,
+                receipt: { postId, targetId },
+                impressions: 37,
+                engagements: 0,
+                reach: null,
+              },
+              reporting: { workspaceId, connectionId, windowDays: 7 },
+            }
+          );
+        });
+        const scope = "posts:read stats:read";
+        const start = await postForm("/oauth/device/authorize", {
+          client_id: "delulu-cli",
+          scope,
+          resource: ISSUER,
+          workspace_id: workspaceId,
+        });
+        expect(start.status).toBe(200);
+        const device = (await start.json()) as {
+          user_code: string;
+          device_code: string;
+        };
+        const approval = await postJson(
+          "/oauth/device/approve",
+          { user_code: device.user_code, scope, workspace_id: workspaceId },
+          session
+        );
+        expect(approval.status).toBe(200);
+        const exchange = await postForm("/oauth/token", {
+          grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+          device_code: device.device_code,
+          client_id: "delulu-cli",
+        });
+        expect(exchange.status).toBe(200);
+        const { access_token: token } = (await exchange.json()) as {
+          access_token: string;
+        };
+        vi.stubEnv("DELULU_API_URL", ISSUER);
+        vi.stubEnv("API_RESOURCE", ISSUER);
+        const requests: string[] = [];
+        // Route the hosted handler through the actual test issuer and API.
+        // A warm report should require no further provider calls.
+        const upstream = vi
+          .spyOn(globalThis, "fetch")
+          .mockImplementation(async (input, init) => {
+            const req = new Request(input, init);
+            const url = new URL(req.url);
+            if (url.origin !== ISSUER) {
+              throw new Error("Unexpected external request");
+            }
+            requests.push(url.pathname);
+            return handler(req);
+          });
+        try {
+          const { POST } = await import("../../app/app/mcp/route");
+          const hosted = (action: string) =>
+            runConsumer({
+              get,
+              workspaceId,
+              installed,
+              token,
+              submission,
+              command: process.execPath,
+              args: ["reviewed-post.mjs", action],
+              mcp: POST,
+            });
+          expect(JSON.parse(await hosted("hosted"))).toEqual({
+            targetId,
+            remoteId,
+          });
+          expect(requests).toEqual([
+            "/oauth/introspect",
+            "/oauth/introspect",
+            "/v1/workspaces/" + workspaceId + "/posts/" + postId,
+            "/v1/workspaces/" +
+              workspaceId +
+              "/analytics/connections/" +
+              connectionId +
+              "/insights",
+          ]);
+          expect((await postForm("/oauth/revoke", { token })).status).toBe(200);
+          requests.length = 0;
+          expect(JSON.parse(await hosted("revoked"))).toEqual({
+            revoked: true,
+          });
+          expect(requests).toEqual(["/oauth/introspect"]);
+        } finally {
+          upstream.mockRestore();
+          vi.unstubAllEnvs();
+        }
       }
     });
   }

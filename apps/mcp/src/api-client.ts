@@ -9,6 +9,7 @@ import {
   type BlueskyLink,
   createApiClient,
   type EffectRunner,
+  getDelivery,
   type LinkedInPostOptions,
   makeComposerPostWrite,
   makePostEdit,
@@ -196,6 +197,27 @@ export class DeluluApiClient {
       this.client.posts.get({ params: { workspaceId, id } })
     );
     return checkedPost(post, workspaceId, id);
+  }
+
+  async getDelivery(input: {
+    workspaceId?: string;
+    postId: string;
+    revisionId: string;
+    targetId: string;
+    includeMetrics: boolean;
+  }) {
+    const workspaceId = await this.resolveWorkspaceId(input.workspaceId);
+    return getDelivery(
+      this.client,
+      this.run,
+      {
+        workspaceId,
+        postId: input.postId,
+        revisionId: input.revisionId,
+        targetId: input.targetId,
+      },
+      input.includeMetrics
+    );
   }
 
   async getPostReview(postId: string, requested?: string) {

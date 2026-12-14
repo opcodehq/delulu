@@ -326,6 +326,28 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
   );
 
   server.tool(
+    "get_delivery",
+    "Read one post target for its selected revision with posts:read. Set includeMetrics for matching seven-day insights with stats:read. Null metrics do not mean zero.",
+    {
+      workspaceId: z.string().min(1).optional(),
+      postId: z.string().min(1),
+      revisionId: z.string().min(1),
+      targetId: z.string().min(1),
+      includeMetrics: z.boolean().default(false),
+    },
+    async (params, extra) => {
+      const api = resolveClient(client, extra, "posts:read");
+      if (params.includeMetrics) {
+        resolveClient(client, extra, "stats:read");
+      }
+      const delivery = await api.getDelivery(params);
+      return {
+        content: [{ type: "text" as const, text: JSON.stringify(delivery) }],
+      };
+    }
+  );
+
+  server.tool(
     "get_post_review",
     "Get the current review or null. Compare revisionId with the revision saved at submission.",
     { postId: z.string().min(1), workspaceId: z.string().optional() },

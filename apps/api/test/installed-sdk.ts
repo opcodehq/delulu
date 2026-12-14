@@ -1,6 +1,9 @@
 import { execFile } from "node:child_process";
 import { once } from "node:events";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { sdkMedia } from "./sdk-media";
 
@@ -20,11 +23,42 @@ export async function runConsumer(input: {
   media?: ReturnType<typeof sdkMedia>;
   truncateCompletion?: boolean;
   cliHome?: string;
+  mcp?: (request: Request) => Promise<Response>;
 }) {
   const { get, post, workspaceId, token, installed, media } = input;
   let origin: string;
   const server = createServer(async (req, res) => {
     try {
+      if (input.mcp) {
+        if (
+          req.method !== "POST" ||
+          req.url !== "/mcp" ||
+          req.headers.authorization !== "Bearer " + token
+        ) {
+          res.writeHead(400).end();
+          return;
+        }
+        let body = "";
+        for await (const chunk of req) {
+          body += chunk;
+        }
+        const response = await input.mcp(
+          new Request(origin + "/mcp", {
+            method: "POST",
+            body,
+            headers: {
+              authorization: req.headers.authorization,
+              accept: req.headers.accept ?? "",
+              "content-type": req.headers["content-type"] ?? "",
+            },
+          })
+        );
+        res.writeHead(response.status, {
+          "content-type": response.headers.get("content-type") ?? "text/plain",
+        });
+        res.end(Buffer.from(await response.arrayBuffer()));
+        return;
+      }
       if (media && req.method === "PUT") {
         await media.upload(req);
         res.writeHead(200).end();
@@ -101,6 +135,46 @@ export async function runConsumer(input: {
   } finally {
     server.close();
     await once(server, "close");
+  }
+}
+
+type ScopedCommand = (
+  input: { get: Get; post?: Post; workspaceId: string; token: string },
+  args: string[]
+) => Promise<string>;
+
+// One temporary CLI installation per scenario. Keep its operation journal across retries.
+export async function withCliHome(
+  check: (run: ScopedCommand) => Promise<void>
+) {
+  const home = await mkdtemp(join(tmpdir(), "delivery-cli-"));
+  try {
+    const config = join(home, ".config", "delulu");
+    await mkdir(config, { recursive: true });
+    await check(async (input, args) => {
+      await writeFile(
+        join(config, "credentials.json"),
+        JSON.stringify({ accessToken: input.token }),
+        { mode: 0o600 }
+      );
+      return runConsumer({
+        ...input,
+        cliHome: home,
+        installed: import.meta.dirname + "/..",
+        command: process.execPath,
+        args: [
+          ...(process.env.DELULU_TEST_CLI
+            ? [process.env.DELULU_TEST_CLI]
+            : ["--import", "tsx", "../cli/src/index.ts"]),
+          "--workspace",
+          input.workspaceId,
+          "--json",
+          ...args,
+        ],
+      });
+    });
+  } finally {
+    await rm(home, { force: true, recursive: true });
   }
 }
 

@@ -7,6 +7,7 @@ import {
   blueskyCardIssue,
   decodeAutomationPatch,
   decodeAutomationWrite,
+  getDelivery,
   insightsCsv,
   type LinkedInMention,
   type LinkedInPoll,
@@ -472,6 +473,33 @@ program
   );
 
 registerWebhookCommands(program, run);
+
+program
+  .command("delivery <post-id>")
+  .description("Read one target from the selected post revision")
+  .requiredOption("--revision <id>", "Selected revision ID saved at submission")
+  .requiredOption("--target <id>", "Delivery target ID")
+  .option("--metrics", "Include matching seven-day analytics with stats:read")
+  .action((postId: string, command) =>
+    run(async ({ client, workspaceId }) => {
+      const data = await getDelivery(
+        client,
+        runEffect,
+        {
+          workspaceId: await workspaceId(),
+          postId,
+          revisionId: command.revision,
+          targetId: command.target,
+        },
+        command.metrics
+      );
+      return {
+        status: "ok",
+        message: "Delivery · " + data.target.status,
+        data,
+      };
+    })
+  );
 
 program
   .command("insights <connection-id>")

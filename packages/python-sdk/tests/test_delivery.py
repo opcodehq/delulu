@@ -10,6 +10,7 @@ class DeliveryTests(unittest.TestCase):
         self.target = {
             "id": "target", "revisionId": "revision", "connectionId": "connection",
             "platformPostId": "remote", "status": "published",
+            "settings": {"platform": "THREADS", "values": {}},
         }
         self.client.posts_get.return_value = {
             "id": "post", "workspaceId": "workspace", "selectedRevisionId": "revision", "targets": [self.target],
@@ -30,7 +31,8 @@ class DeliveryTests(unittest.TestCase):
                                revision_id="revision", target_id="target")
 
     def test_report_must_match_the_requested_subject(self):
-        for patch in ({"workspaceId": "other"}, {"connectionId": "other"}, {"windowDays": 30}):
+        for patch in ({"workspaceId": "other"}, {"connectionId": "other"}, {"windowDays": 30},
+                      {"platform": "FACEBOOK"}):
             self.client.analytics_insights.return_value = {
                 **self.report, "reporting": {**self.report["reporting"], **patch},
             }
@@ -77,6 +79,11 @@ class DeliveryTests(unittest.TestCase):
         self.assertIsNone(self.load().metrics)
         self.report["topPosts"] = []
         self.assertIsNone(self.load().metrics)
+
+    def test_conflicting_remote_or_local_identity_withholds_metrics(self):
+        for change in ({"receipt": None}, {"id": "other"}):
+            self.report["topPosts"] = [self.metrics, {**self.metrics, **change}]
+            self.assertIsNone(self.load().metrics)
 
     def test_unpublished_or_missing_id_skips_reporting(self):
         for state in ("pending", "publishing", "failed", "published"):

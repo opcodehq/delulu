@@ -44,6 +44,9 @@ async function fixture() {
     reply(value: unknown) {
       response = value;
     },
+    delivery(args: Record<string, unknown>) {
+      return client.callTool({ name: "get_delivery", arguments: args });
+    },
     list(args: Record<string, unknown>) {
       return client.callTool({
         name: "list_posts",
@@ -127,6 +130,55 @@ it("withholds mismatched pages and posts and stops before editing a foreign draf
     expect(f.urls).toHaveLength(5);
     f.reply(post);
     expect(await f.api.getPost(post.id)).toMatchObject(post);
+  } finally {
+    await f.close();
+  }
+});
+
+it("isolates one delivery and refuses a replaced or ambiguous target", async () => {
+  const f = await fixture();
+  const selection = { postId: post.id, revisionId: "revision", targetId: "t" };
+  const target = {
+    id: "t",
+    revisionId: "revision",
+    groupId: "g",
+    connectionId: "connection_x",
+    settings: { platform: "TWITTER", values: { replyRestriction: "everyone" } },
+    status: "published",
+    scheduledAt: null,
+    platformPostId: "123",
+    platformPostUrl: null,
+    postedAt: post.updatedAt,
+    error: null,
+    attempts: 1,
+  };
+  const published = {
+    ...post,
+    selectedRevisionId: "revision",
+    status: "published",
+    targets: [
+      target,
+      { ...target, id: "sibling", connectionId: "private_account" },
+    ],
+  };
+  try {
+    f.reply(published);
+    const result = await f.delivery(selection);
+    expect(result.isError).not.toBe(true);
+    expect(JSON.stringify(result)).not.toContain("private_account");
+    expect(f.urls).toHaveLength(1);
+    for (const patch of [
+      { workspaceId: "foreign" },
+      { selectedRevisionId: "replaced" },
+      { targets: [target, target] },
+      { targets: [{ ...target, revisionId: "old" }] },
+    ]) {
+      f.reply({ ...published, ...patch });
+      const rejected = await f.delivery({ ...selection, includeMetrics: true });
+      expect(rejected.isError).toBe(true);
+      expect(JSON.stringify(rejected)).not.toContain("connection_x");
+    }
+    expect(f.urls).toHaveLength(5);
   } finally {
     await f.close();
   }

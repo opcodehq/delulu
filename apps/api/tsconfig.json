@@ -2,6 +2,7 @@
   "extends": "@delulu/typescript-config/base.json",
   "compilerOptions": {
     "baseUrl": ".",
+    "rewriteRelativeImportExtensions": true,
     "jsx": "react-jsx",
     "lib": ["ES2022", "DOM", "DOM.Iterable"]
   },

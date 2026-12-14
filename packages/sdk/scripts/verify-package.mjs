@@ -27,6 +27,7 @@ try {
 	)[0];
 	for (const name of [
 		"account-pages.js",
+		"delivery-selection.js",
 		"completion.js",
 		"examples/delivery-report.mjs",
 		"index.js",
@@ -93,7 +94,11 @@ assert.equal(calls,1);
 		path.join(root, "test/completion-fixtures.json"),
 		path.join(outside, "completion-fixtures.json"),
 	);
-	for (const name of ["upload.test.mjs", "completion.test.mjs"]) {
+	for (const name of [
+		"upload.test.mjs",
+		"completion.test.mjs",
+		"delivery-report.test.mjs",
+	]) {
 		const suite = await readFile(path.join(root, "test", name), "utf8");
 		await writeFile(
 			path.join(outside, name),

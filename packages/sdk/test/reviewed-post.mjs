@@ -227,7 +227,74 @@ async function target({ postId, revisionId, targetId }) {
 	};
 }
 
+async function hostedDelivery(
+	{ postId, revisionId, targetId, connectionId },
+	revoked,
+) {
+	const call = (args) =>
+		fetch(new URL("/mcp", baseUrl), {
+			method: "POST",
+			headers: {
+				authorization: "Bearer " + token,
+				accept: "application/json, text/event-stream",
+				"content-type": "application/json",
+			},
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				id: 1,
+				method: "tools/call",
+				params: {
+					name: "get_delivery",
+					arguments: {
+						postId,
+						revisionId,
+						targetId,
+						includeMetrics: true,
+						...args,
+					},
+				},
+			}),
+		});
+	if (revoked) {
+		const denied = await call({});
+		assert.equal(denied.status, 401);
+		await denied.body?.cancel();
+		return { revoked: true };
+	}
+	const read = async (args) => {
+		const response = await call(args);
+		assert.equal(response.status, 200);
+		const line = (await response.text())
+			.split("\n")
+			.find((value) => value.startsWith("data: "));
+		assert.ok(line);
+		const message = JSON.parse(line.slice(6));
+		assert.equal(message.id, 1);
+		return message.result;
+	};
+	const foreign = await read({ workspaceId: workspaceId + "_other" });
+	assert.equal(foreign.isError, true);
+	const result = await read({});
+	assert.ok(!result.isError);
+	const { target, metrics, reporting } = JSON.parse(result.content[0].text);
+	assert.equal(target.id, targetId);
+	assert.equal(target.revisionId, revisionId);
+	assert.equal(target.connectionId, connectionId);
+	assert.equal(target.status, "published");
+	assert.equal(metrics.id, target.platformPostId);
+	assert.deepEqual(metrics.receipt, { postId, targetId });
+	assert.equal(metrics.impressions, 37);
+	assert.equal(metrics.engagements, 0);
+	assert.equal(metrics.reach, null);
+	assert.equal(reporting.workspaceId, workspaceId);
+	assert.equal(reporting.connectionId, connectionId);
+	assert.equal(reporting.windowDays, 7);
+	return { targetId, remoteId: target.platformPostId };
+}
+
 const actions = {
+	hosted: (selection) => hostedDelivery(selection, false),
+	revoked: (selection) => hostedDelivery(selection, true),
 	recover: () => upload(true),
 	submit,
 	approve,

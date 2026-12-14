@@ -110,6 +110,10 @@ Follow the [white-label requirements](white-label-delivery.md). Finish custom do
 
 ## 5. Developer platform release
 
+**Reading a selected delivery · 2026-12-14.** [MCP](../../apps/docs/content/docs/mcp/tools.mdx#get_delivery) and the [CLI](../../apps/docs/content/docs/cli/commands.mdx) now use the JavaScript SDK's selection logic. The Python wheel mirrors it. Callers can read one receipt with `posts:read` and separately request the matching seven-day metrics with `stats:read`. Replaced revisions fail before reporting. If multiple rows claim the target or remote ID, callers still get the receipt and metrics stay unavailable.
+
+The [installed SDK scenario](../TESTING.md#javascript-sdk) exercises the compiled CLI and hosted MCP against a local API and OAuth issuer after a synthetic Threads delivery. An external process requests a foreign workspace, retrieves the authorized receipt and metrics, then loses access after token revocation. The test issuer uses a simulated user session. The hosted handler runs on loopback without a deployed Next server. No provider, app approval or production token is involved. Local evidence lives under `.context/delivery-selection-*`.
+
 On 2026-12-14 local and hosted MCP tests reproduced a mismatched analytics response reaching tool content. Both now use the same selection check as the dashboard and CLI. Local verification passed the compiled MCP build, 27 MCP tests and 285 app tests including a hosted request that recovers on the next matching response. See `.context/pin-validation-stats-*.log`. The hosted handler ran locally with a simulated API and issuer.
 
 Build the public contract alongside each feature. Use the existing typed contract, services and storage. Classify public, project-authorized and internal operations explicitly. Generate OpenAPI, JS/TS and Python SDKs and eligible MCP tools. Test CLI workflows against the same behavior. Reject unclassified operations and accidental internal exposure in CI.

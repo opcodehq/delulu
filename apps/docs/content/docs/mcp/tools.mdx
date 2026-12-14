@@ -121,6 +121,12 @@ Pass `nextCursor` as the next request’s `cursor` with the same workspace and f
 | `id` | post ID | yes |
 | `workspaceId` | string | no |
 
+### `get_delivery`
+
+Read one target from the selected revision with `posts:read`. Supply `postId`, `revisionId` and `targetId` from submission. The optional `workspaceId` must match the grant. The tool rejects a replaced revision or duplicate target and omits the editable draft and other destinations.
+
+Set `includeMetrics` to `true` to request seven-day insights. Hosted MCP checks both `posts:read` and `stats:read` before fetching the post. The tool skips analytics until the target is published with a provider ID. A missing or ambiguous ranking match leaves `metrics` null. Check `reporting.stale` when reporting is available. If analytics fails, omit `includeMetrics` to recover the receipt without another publication.
+
 ### `create_post`
 
 Create once with explicit intent.

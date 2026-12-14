@@ -52,19 +52,23 @@ def delivery_report(
         workspace_id=workspace_id, connection_id=target["connectionId"], window_days="7"
     )
     selection = report["reporting"]
-    if (selection.get("workspaceId") != workspace_id
+    platform = target.get("settings", {}).get("platform")
+    if ((platform and selection.get("platform") != platform)
+            or selection.get("workspaceId") != workspace_id
             or selection.get("connectionId") != target["connectionId"]
             or selection.get("windowDays") != 7):
         raise ValueError("The report does not match this workspace, connection or period.")
     reporting: DeliveryReporting = {
         **report["reporting"], "cachedAt": report["cachedAt"], "stale": report["stale"],
     }
-    metrics = None
-    for item in report["topPosts"]:
+    candidates = [
+        item for item in report["topPosts"]
+        if item["id"] == remote_id or (item["receipt"] and item["receipt"]["targetId"] == target_id)
+    ]
+    if len(candidates) == 1:
+        item = candidates[0]
         receipt = item["receipt"]
         if (item["id"] == remote_id and receipt is not None
                 and receipt["postId"] == post_id and receipt["targetId"] == target_id):
-            if metrics is not None:
-                return DeliveryReport(target, None, reporting)
-            metrics = item
-    return DeliveryReport(target, metrics, reporting)
+            return DeliveryReport(target, item, reporting)
+    return DeliveryReport(target, None, reporting)

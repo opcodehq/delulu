@@ -294,3 +294,27 @@ it("keeps submission, review notes and withdrawal independent of approval option
     ]);
   });
 }, 15_000);
+
+it("reads only a selected delivery and skips reporting while pending", async () => {
+  await withReview(async (run, state) => {
+    const args = [
+      "delivery",
+      postId,
+      "--revision",
+      revisionId,
+      "--target",
+      "t",
+    ];
+    const { stdout } = await run(...args, "--metrics");
+    expect(JSON.parse(stdout).data).toEqual({
+      target: selected.targets[0],
+      metrics: null,
+      reporting: null,
+    });
+    expect(stdout).not.toContain("Unapproved draft");
+    state.post.selectedRevisionId = nextRevision;
+    await expect(run(...args)).rejects.toThrow();
+    expect(state.reads).toEqual(["posts/" + postId, "posts/" + postId]);
+    expect(state.writes).toEqual([]);
+  });
+}, 15_000);

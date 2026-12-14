@@ -265,23 +265,26 @@ const selectedTags = new Set(
 		methods.flatMap((method) => item[method]?.tags ?? []),
 	),
 );
-// Ship the same dependency-free traversal used by the app, CLI and MCP.
-const accountPages = ts.transpileModule(
-	await readFile(
-		new URL("../../client/src/account-pages.ts", import.meta.url),
-		"utf8",
-	),
-	{
-		compilerOptions: {
-			target: ts.ScriptTarget.ES2022,
-			module: ts.ModuleKind.ESNext,
+// Share the same dependency-free readers across the SDK, CLI and MCP.
+async function reader(name: string) {
+	const source = `../../client/src/${name}.ts`;
+	const { outputText } = ts.transpileModule(
+		await readFile(new URL(source, import.meta.url), "utf8"),
+		{
+			compilerOptions: {
+				target: ts.ScriptTarget.ES2022,
+				module: ts.ModuleKind.ESNext,
+			},
 		},
-	},
-);
+	);
+	return (
+		`// Generated from packages/client/src/${name}.ts. Run pnpm --filter @delulu/sdk generate.\n` +
+		outputText
+	);
+}
 const outputs = {
-	"account-pages.js":
-		"// Generated from packages/client/src/account-pages.ts. Run pnpm --filter @delulu/sdk generate.\n" +
-		accountPages.outputText,
+	"account-pages.js": await reader("account-pages"),
+	"delivery-selection.js": await reader("delivery-selection"),
 	"operations.js": `${generated}const catalog = ${JSON.stringify(catalog, null, 2)};\nfor (const operation of Object.values(catalog)) {\n  Object.freeze(operation.pathParams);\n  Object.freeze(operation.queryParams);\n  Object.freeze(operation.headerParams);\n  Object.freeze(operation.successResponses);\n  Object.freeze(operation);\n}\nexport const operations = Object.freeze(catalog);\n`,
 	"operations.d.ts": `${generated}export interface Schemas {\n${schemaTypes.join("\n")}\n}\nexport interface Operations {\n${operationTypes.join("\n")}\n}\nexport declare const operations: Readonly<Record<keyof Operations, Readonly<{ method: string; path: string; pathParams: readonly string[]; queryParams: readonly string[]; headerParams: readonly string[]; authenticated: boolean; successResponses: Readonly<Record<string, "json" | "empty">> }>>>;\n`,
 	"openapi.json": `${JSON.stringify({ ...spec, paths, tags: spec.tags?.filter((tag) => selectedTags.has(tag.name)), components: { ...spec.components, schemas } }, null, 2)}\n`,

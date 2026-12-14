@@ -127,7 +127,14 @@ revision, runs the worker early and expects the scheduled time back without a
 provider call. It advances the worker clock to that time and delivers the same
 job twice to an injected publisher, which must receive exactly one call. The reader
 uses the packaged delivery report example to link the receipt to synthetic
-Threads metrics. No live provider or real alarm is involved.
+Threads metrics. The CLI checks the same delivery with and without reporting
+access. Set `DELULU_TEST_CLI="$PWD/apps/cli/dist/index.js"` after building the
+client and CLI to exercise the compiled executable. Otherwise the fixture uses
+the local CLI source. The external consumer also invokes the hosted MCP route
+over loopback with a workspace-bound token from the disposable issuer. It
+checks a foreign workspace, reads the same cached metrics and verifies HTTP
+401 after revocation. The route runs inside the fixture without a Next.js
+server. No live provider or real alarm is involved.
 
 ### Python SDK
 

@@ -2,8 +2,8 @@ import type {
   InsightTotals,
   LiveInsights,
 } from "@delulu/core/domain/analytics";
-
 import { type Cell, csvLine } from "./csv.js";
+import { matchesInsightSelection } from "./delivery-selection.js";
 
 const metrics = (value: InsightTotals) => ({
   impressions: value.impressions,
@@ -12,20 +12,6 @@ const metrics = (value: InsightTotals) => ({
   followers_gained: value.followersGained,
   profile_views: value.profileViews,
 });
-export function matchesInsightSelection(
-  report: LiveInsights,
-  workspaceId: string,
-  connectionId: string,
-  windowDays?: number
-) {
-  const selection = report.reporting;
-  return (
-    selection.workspaceId === workspaceId &&
-    selection.connectionId === connectionId &&
-    (windowDays === undefined || selection.windowDays === windowDays)
-  );
-}
-
 /** Export a single authorized snapshot. Keep unsupported values blank and measured zeros numeric. */
 export function insightsCsv(
   workspaceId: string,

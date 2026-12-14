@@ -147,6 +147,17 @@ Read the available audiences, interaction restrictions and maximum video duratio
 delulu tiktok-creator connection_abc123
 ```
 
+## `delulu delivery`
+
+Save the post ID, selected revision ID and target ID from submission. Use the first command to check that delivery with `posts:read`. The second also needs `stats:read` to read the seven-day report for a published target.
+
+```bash
+delulu --json delivery POST_ID --revision REVISION_ID --target TARGET_ID
+delulu --json delivery POST_ID --revision REVISION_ID --target TARGET_ID --metrics
+```
+
+Read `data.target.status` and `data.target.platformPostId` before retrying publication. A replaced selection fails the command. Missing or conflicting links leave `data.metrics` null. If analytics access fails, run the first command to check delivery separately.
+
 ## `delulu insights`
 
 Read [connection insights](/api-reference/#connection-insights) with `stats:read`. Use a Facebook Page, Google Business Profile, Instagram, LinkedIn, Pinterest, Threads, TikTok, X or YouTube connection ID from `delulu accounts`. Set `--days` to 1 through 90 completed days. The default is 30.
