@@ -4,6 +4,7 @@ import {
   AnalyticsCache,
   makeMemoryAnalyticsCacheLayer,
   operationalStatsCacheKey,
+  recentMediaCacheKey,
 } from "./analytics-cache";
 
 describe("AnalyticsCache", () => {
@@ -11,6 +12,21 @@ describe("AnalyticsCache", () => {
     expect(operationalStatsCacheKey("workspace_one", 7)).toBe(
       "analytics:operational:workspace_one:v7"
     );
+  });
+
+  it("separates verified Instagram and Threads rankings from incomplete cached samples", () => {
+    const input = {
+      workspaceId: "w",
+      connectionId: "c",
+      revision: "1",
+      since: "2026-01-01",
+      until: "2026-01-08",
+    };
+    const old = "analytics:insights:v4:w:c:1:recent-media:lifetime";
+    for (const platform of ["INSTAGRAM", "THREADS"]) {
+      expect(recentMediaCacheKey({ ...input, platform })).not.toBe(old);
+    }
+    expect(recentMediaCacheKey({ ...input, platform: "LINKEDIN" })).toBe(old);
   });
 
   it("expires fallback values at their own deadlines and respects replacement", async () => {

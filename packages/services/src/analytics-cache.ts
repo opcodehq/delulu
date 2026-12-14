@@ -129,5 +129,15 @@ export const recentMediaCacheKey = (input: {
   readonly workspaceId: string;
   readonly connectionId: string;
   readonly revision: string;
-}): string =>
-  `analytics:insights:v4:${input.workspaceId}:${input.connectionId}:${input.revision}:recent-media:${input.platform === "YOUTUBE" || input.platform === "PINTEREST" ? `${input.since}:${input.until}` : "lifetime"}`;
+}): string => {
+  // v4 Instagram and Threads entries can contain partial page walks.
+  const version =
+    input.platform === "INSTAGRAM" || input.platform === "THREADS"
+      ? "v5"
+      : "v4";
+  const period =
+    input.platform === "YOUTUBE" || input.platform === "PINTEREST"
+      ? `${input.since}:${input.until}`
+      : "lifetime";
+  return `analytics:insights:${version}:${input.workspaceId}:${input.connectionId}:${input.revision}:recent-media:${period}`;
+};

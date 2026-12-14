@@ -166,7 +166,7 @@ it("requests separate series and totals using exclusive UTC boundaries", async (
   );
 });
 
-it("deduplicates media and stops repeated cursors without following provider URLs", async () => {
+it("deduplicates media across complete pages without following provider URLs", async () => {
   const item = {
     id: "a",
     timestamp: "2026-01-01T00:00:00Z",
@@ -180,7 +180,7 @@ it("deduplicates media and stops repeated cursors without following provider URL
     .fn()
     .mockResolvedValueOnce(Response.json({ data: [item], paging }))
     .mockResolvedValueOnce(
-      Response.json({ data: [item, { ...item, id: "b" }], paging })
+      Response.json({ data: [item, { ...item, id: "b" }] })
     )
     .mockImplementation(() =>
       Promise.resolve(
@@ -299,4 +299,96 @@ it.each([
   expect(
     await Effect.runPromise(Effect.result(recentMetaMedia(connection, 1)))
   ).toMatchObject({ failure: { retryable: false } });
+});
+
+it.each([
+  "INSTAGRAM",
+  "THREADS",
+])("rejects incomplete %s rankings before requesting metrics", async (platform) => {
+  for (const mode of ["missing", "repeated", "exhausted"]) {
+    let page = 0;
+    const request = vi.fn(async (url: URL) => {
+      if (url.pathname.endsWith("/insights")) {
+        throw new Error("Unexpected post metric lookup");
+      }
+      page++;
+      return Response.json({
+        data: [{ ...original, owner: { id: connection.profileId } }],
+        paging: {
+          next: "next",
+          cursors:
+            mode === "missing"
+              ? undefined
+              : { after: mode === "repeated" ? "same" : String(page) },
+        },
+      });
+    });
+    vi.stubGlobal("fetch", request);
+    const result = await Effect.runPromise(
+      Effect.result(recentMetaMedia({ ...connection, platform }, 50))
+    );
+    expect(result, mode).toMatchObject({ failure: { retryable: false } });
+    expect(request).toHaveBeenCalledTimes(
+      mode === "missing" ? 1 : mode === "repeated" ? 2 : 10
+    );
+  }
+});
+
+it.each([
+  [
+    "INSTAGRAM",
+    "https://www.instagram.com/reel/xyz/?token=hidden",
+    "https://www.instagram.com/reel/xyz/",
+  ],
+  [
+    "THREADS",
+    "https://www.threads.net/@writer/post/xyz#private",
+    "https://www.threads.net/@writer/post/xyz",
+  ],
+  [
+    "THREADS",
+    "https://www.threads.com/@writer/post/xyz",
+    "https://www.threads.com/@writer/post/xyz",
+  ],
+  ["INSTAGRAM", "https://other.example/p/abc", null],
+  ["INSTAGRAM", "https://www.instagram.com/redirect?url=other", null],
+  ["THREADS", "https://www.instagram.com/p/xyz", null],
+  ["THREADS", "https://secret@threads.net/@person/post/xyz", null],
+])("keeps only direct %s publication links from %s", async (platform, permalink, expected) => {
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({
+        data: [{ ...original, owner: { id: connection.profileId }, permalink }],
+      })
+    )
+    .mockResolvedValueOnce(Response.json({ data: [] }));
+  vi.stubGlobal("fetch", request);
+  const result = await Effect.runPromise(
+    recentMetaMedia({ ...connection, platform: platform! }, 1)
+  );
+  expect(result[0]?.permalink).toBe(expected);
+});
+
+it("accepts the requested number of unique posts despite a next page", async () => {
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({
+        data: [],
+        paging: { next: "next", cursors: { after: "a" } },
+      })
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        data: [original],
+        paging: { next: "next", cursors: { after: "a" } },
+      })
+    )
+    .mockResolvedValueOnce(Response.json({ data: [] }));
+  vi.stubGlobal("fetch", request);
+  expect(await Effect.runPromise(recentMetaMedia(connection, 1))).toMatchObject(
+    [{ id: original.id }]
+  );
+  expect(request).toHaveBeenCalledTimes(3);
 });

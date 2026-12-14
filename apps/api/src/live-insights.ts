@@ -37,6 +37,28 @@ import { tiktokPeriod } from "./tiktok-insights";
 import { xPeriod } from "./x-insights";
 import { youtubePeriod, youtubeVideos } from "./youtube-insights";
 
+const maxMediaPages = 10;
+const instagramPost =
+  /^\/(?:[A-Za-z0-9_.-]+\/)?(?:p|reel|tv)\/[A-Za-z0-9_-]+\/?$/;
+const threadsPost = /^\/@[A-Za-z0-9_.-]+\/post\/[A-Za-z0-9_-]+\/?$/;
+function metaPermalink(raw: string | undefined, threads: boolean) {
+  if (!(raw && URL.canParse(raw))) {
+    return null;
+  }
+  const url = new URL(raw);
+  if (url.protocol !== "https:" || url.username || url.password || url.port) {
+    return null;
+  }
+  const host = url.hostname.startsWith("www.")
+    ? url.hostname.slice(4)
+    : url.hostname;
+  const direct = threads
+    ? (host === "threads.net" || host === "threads.com") &&
+      threadsPost.test(url.pathname)
+    : host === "instagram.com" && instagramPost.test(url.pathname);
+  return direct ? url.origin + url.pathname : null;
+}
+
 const threadsId = /^\d+$/;
 const API_BASE = "https://graph.instagram.com/v24.0";
 const MEDIA_METRICS = [
@@ -138,7 +160,7 @@ export const recentMetaMedia = Effect.fn("Meta.recentMedia")(function* (
   const items = new Map<string, typeof MediaItem.Type>();
   const cursors = new Set<string>();
   let after: string | undefined;
-  for (let page = 0; page < 10 && items.size < limit; page++) {
+  for (let page = 0; page < maxMediaPages && items.size < limit; page++) {
     const url = new URL(
       base +
         "/" +
@@ -185,9 +207,17 @@ export const recentMetaMedia = Effect.fn("Meta.recentMedia")(function* (
       }
       items.set(item.id, item);
     }
-    after = media.paging?.cursors?.after;
-    if (!(media.paging?.next && after) || cursors.has(after)) {
+    if (items.size >= limit || !media.paging?.next) {
       break;
+    }
+    // A partial sample cannot support the advertised ranking. Never follow a
+    // provider-supplied URL or cache a stalled walk as a successful report.
+    after = media.paging.cursors?.after;
+    if (!after?.trim() || cursors.has(after) || page + 1 === maxMediaPages) {
+      return yield* providerError(
+        "Incomplete " + provider + " media ranking",
+        false
+      );
     }
     cursors.add(after);
   }
@@ -219,7 +249,7 @@ export const recentMetaMedia = Effect.fn("Meta.recentMedia")(function* (
           id: item.id,
           caption: (threads ? item.text : item.caption) ?? null,
           mediaType: item.media_type,
-          permalink: item.permalink ?? null,
+          permalink: metaPermalink(item.permalink, threads),
           publishedAt: DateTime.formatIso(published.value),
           ...(threads
             ? yield* threadsMediaTotals(metrics.data)

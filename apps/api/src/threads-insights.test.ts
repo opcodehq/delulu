@@ -55,7 +55,10 @@ it("deduplicates posts across pages and measures lifetime post views separately"
       expect(url.searchParams.get("limit")).toBe(
         url.searchParams.has("after") ? "9" : "10"
       );
-      return Response.json({ data: [item], paging });
+      return Response.json({
+        data: [item],
+        paging: url.searchParams.has("after") ? undefined : paging,
+      });
     }
     expect(url.pathname).toBe("/v1.0/456/insights");
     return Response.json({
