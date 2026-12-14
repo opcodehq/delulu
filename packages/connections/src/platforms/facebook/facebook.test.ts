@@ -4,6 +4,7 @@ import { Effect, Layer } from "effect";
 import { afterEach, expect, it, vi } from "vitest";
 import { ConnectionStore } from "../../services/connection-store";
 import { facebookPublisher } from "./publish";
+import { facebookRules } from "./rules";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -645,7 +646,9 @@ it.each([
     .mockResolvedValueOnce({ data: { id: "page_123" } });
   const save = vi.fn().mockResolvedValue(undefined);
   if (failed) {
-    save.mockRejectedValueOnce(new Error("lost lease"));
+    save
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("lost lease"));
   }
   const get = vi.spyOn(axios, "get").mockResolvedValueOnce({
     data: {
@@ -654,7 +657,17 @@ it.each([
     },
   });
   const result = await Effect.runPromise(feed("PUBLIC", [], {}, save));
-  expect(save).toHaveBeenCalledWith({
+  expect(save).toHaveBeenNthCalledWith(
+    1,
+    {
+      stage: "facebook_feed_publishing",
+      postId: "post",
+      connectionId: "facebook",
+      profileId: "page",
+    },
+    { beforePublishTo: "page" }
+  );
+  expect(save).toHaveBeenNthCalledWith(2, {
     platform: "FACEBOOK",
     profileId: "page",
     connectionId: "facebook",
@@ -668,11 +681,50 @@ it.each([
     expect(get).not.toHaveBeenCalled();
     expect(result.platformPostUrl).toBe("");
   } else {
-    expect(save.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(save.mock.invocationCallOrder[1]).toBeLessThan(
       get.mock.invocationCallOrder[0]
     );
     expect(result.platformPostUrl).toBe(
       "https://www.facebook.com/page/posts/123"
     );
   }
+});
+
+it("does not repeat a Page feed write after a lost response", async () => {
+  const post = vi.spyOn(axios, "post").mockRejectedValue(new Error("timeout"));
+  const save = vi.fn().mockResolvedValue(undefined);
+  const error = await Effect.runPromise(
+    feed("PUBLIC", [], {}, save).pipe(Effect.flip)
+  );
+  expect(error.code).toBe("AMBIGUOUS_PUBLISH");
+  const marker = save.mock.calls[0]![0];
+  expect(marker.stage).toBe("facebook_feed_publishing");
+  expect(
+    (
+      await Effect.runPromise(
+        feed("PUBLIC", [], marker, save).pipe(Effect.flip)
+      )
+    ).code
+  ).toBe("AMBIGUOUS_PUBLISH");
+  expect(post).toHaveBeenCalledTimes(1);
+});
+
+it("checks Page upload URLs as well as the photo and Reel limits", () => {
+  const image: MediaType = {
+    mediaType: "IMAGE",
+    url: "https://media.test/photo.jpg",
+  };
+  const video: MediaType = {
+    mediaType: "VIDEO",
+    url: "https://media.test/reel.mp4",
+  };
+  const check = (...media: MediaType[]) =>
+    facebookRules.validate({ text: "Page", media });
+  const album = Array.from({ length: 10 }, () => image);
+  expect(check(...album).valid).toBe(true);
+  expect(check(video).valid).toBe(true);
+  expect(check(...album, image).valid).toBe(false);
+  expect(check(image, video).valid).toBe(false);
+  expect(check({ ...image, url: " " }).valid).toBe(false);
+  expect(check({ ...image, mediaType: "DOCUMENT" }).valid).toBe(false);
 });

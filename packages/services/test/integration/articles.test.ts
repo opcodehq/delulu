@@ -1582,6 +1582,7 @@ describe("Shopify, Wix and Webflow article destinations", () => {
   });
 
   it("keeps Wix draft and live identities, never recreates a checkpointed draft and reconciles a lost publish", async () => {
+    let beforeTokenResponse: Effect.Effect<void> = Effect.void;
     let beforeDraftResponse: Effect.Effect<void> = Effect.void;
     let lateDraft = crypto.randomUUID();
     let creates = 0;
@@ -1590,7 +1591,9 @@ describe("Shopify, Wix and Webflow article destinations", () => {
     const h = harness(undefined, "self_hosted", false, (input) => {
       if (input.url.endsWith("/oauth2/token")) {
         expect(input.json).toMatchObject({ instance_id: wixInstance });
-        return ok({ access_token: "wix-access-token" });
+        return beforeTokenResponse.pipe(
+          Effect.andThen(ok({ access_token: "wix-access-token" }))
+        );
       }
       if (input.url.endsWith("/apps/v1/instance")) {
         return ok({
@@ -1893,6 +1896,55 @@ describe("Shopify, Wix and Webflow article destinations", () => {
           ).toBe(false);
         }
         expect(creates).toBe(4);
+        // Reconnecting during token exchange invalidates the prepared grant.
+        beforeDraftResponse = Effect.void;
+        beforeTokenResponse =
+          sql`UPDATE cms_connections SET connected_at=clock_timestamp() WHERE id=${connection!.id}`.pipe(
+            Effect.asVoid,
+            Effect.orDie
+          );
+        const switched = yield* createArticle(f.auth, f.workspaceId);
+        const first = yield* articles.publish(
+          f.auth,
+          f.workspaceId,
+          switched.id,
+          command(connection!.id, { options })
+        );
+        yield* articles.executePublication(f.workspaceId, first.id);
+        expect(creates).toBe(4);
+        expect(
+          (yield* articles.get(f.auth, f.workspaceId, switched.id))
+            .publications[0]
+        ).toMatchObject({ status: "failed", remoteId: null });
+        // Keep a confirmed draft but do not make it public after revocation.
+        beforeTokenResponse = Effect.void;
+        lateDraft = crypto.randomUUID();
+        beforeDraftResponse = articles
+          .disconnect(f.auth, f.workspaceId, connection!.id)
+          .pipe(Effect.asVoid, Effect.orDie);
+        const revoked = yield* createArticle(f.auth, f.workspaceId);
+        const last = yield* articles.publish(
+          f.auth,
+          f.workspaceId,
+          revoked.id,
+          command(connection!.id, { options })
+        );
+        yield* articles.executePublication(f.workspaceId, last.id);
+        yield* articles.executePublication(f.workspaceId, last.id);
+        expect(creates).toBe(5);
+        expect(
+          h.cmsRequests.some((request) =>
+            request.url.endsWith("/draft-posts/" + lateDraft + "/publish")
+          )
+        ).toBe(false);
+        expect(
+          (yield* articles.get(f.auth, f.workspaceId, revoked.id))
+            .publications[0]
+        ).toMatchObject({
+          status: "failed",
+          remoteId: lateDraft,
+          remoteLiveId: null,
+        });
       })
     );
   });

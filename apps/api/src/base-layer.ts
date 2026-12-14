@@ -225,7 +225,7 @@ export const makeBaseLayer = (
       }),
     ])
   );
-  const Reviews = ReviewService.layer.pipe(Layer.provide(Jobs));
+  const Reviews = ReviewService.layer.pipe(Layer.provide([Jobs, Posts]));
   const ShareLinks = ShareLinkService.layer.pipe(
     Layer.provide([
       Posts,

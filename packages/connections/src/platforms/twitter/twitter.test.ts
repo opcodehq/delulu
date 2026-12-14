@@ -156,6 +156,46 @@ describe("X publishing token lifecycle", () => {
     expect(xdk.configs).toContainEqual({ accessToken: "fresh-access" });
   });
 
+  it("stops when the selected X profile changes while acquiring the refresh lock", async () => {
+    let reads = 0;
+    const update = vi.fn(() => Effect.void);
+    const store = Layer.succeed(ConnectionStore, {
+      getSocialProviderWithDecryptedTokens: () =>
+        Effect.sync(() => {
+          const first = ++reads === 1;
+          return {
+            _id: "connection_x",
+            socialType: "TWITTER" as const,
+            accessToken: first ? "stale" : "other-token",
+            refreshToken: "refresh",
+            expiresIn: Date.now() + (first ? 0 : 12 * 3_600_000),
+            profileId: first ? "selected" : "other",
+          };
+        }),
+      updateSocialProvider: update,
+      withTokenRefreshLock: (_id, refresh) => refresh,
+    });
+    xdk.create.mockResolvedValue({ data: { id: "101" } });
+    const result = await Effect.runPromise(
+      twitterPublisher
+        .publish({
+          socialProviderId: "connection_x",
+          content: {
+            postId: "post",
+            socialProviderId: "connection_x",
+            content: [
+              { order: 0, name: "Post", text: "Hello", tags: [], media: [] },
+            ],
+          },
+        })
+        .pipe(Effect.provide(store), Effect.result)
+    );
+    expect(xdk.create).not.toHaveBeenCalled();
+    expect(xdk.configs).toEqual([]);
+    expect(update).not.toHaveBeenCalled();
+    expect(result._tag).toBe("Failure");
+  });
+
   it("resumes an interrupted thread from durable segment state", async () => {
     xdk.create
       .mockResolvedValueOnce({ data: { id: "102" } })
@@ -205,6 +245,14 @@ describe("X publishing token lifecycle", () => {
       text: "Third",
       reply: { inReplyToTweetId: "102" },
     });
+    expect(persistProviderState).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        creatingSegment: true,
+        publishedSegmentIds: ["101"],
+      }),
+      { beforePublishTo: "x_user_1" }
+    );
     expect(persistProviderState).toHaveBeenLastCalledWith({
       threadTarget: {
         platform: "TWITTER",
@@ -782,10 +830,13 @@ describe("X quotes and Articles", () => {
     ).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
     expect(xdk.articlePublish).toHaveBeenCalledTimes(stage === "draft" ? 0 : 1);
     if (stage === "publish") {
-      expect(persist).toHaveBeenLastCalledWith({
-        ...draft,
-        publishingArticle: true,
-      });
+      expect(persist).toHaveBeenLastCalledWith(
+        {
+          ...draft,
+          publishingArticle: true,
+        },
+        { beforePublishTo: "x_user_1" }
+      );
     }
   });
 
@@ -808,10 +859,13 @@ describe("X quotes and Articles", () => {
     const persist = vi.fn().mockResolvedValue(undefined);
     xdk.articlePublish.mockImplementation(async () => {
       expect(persist).toHaveBeenNthCalledWith(1, draft);
-      expect(persist).toHaveBeenLastCalledWith({
-        ...draft,
-        publishingArticle: true,
-      });
+      expect(persist).toHaveBeenLastCalledWith(
+        {
+          ...draft,
+          publishingArticle: true,
+        },
+        { beforePublishTo: "x_user_1" }
+      );
       return { data: { postId: "301" } };
     });
     const input = content(article, [

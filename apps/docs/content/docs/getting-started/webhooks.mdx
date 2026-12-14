@@ -66,6 +66,51 @@ The dates use the report time zone. The range includes `since` and excludes
 contains no metric values. Delivery can be skipped if the connection changes
 before dispatch.
 
+## Verify completion webhooks
+
+Use the endpoint signing secret and expected workspace ID from server
+configuration. Keep both independent of the request. Limit the incoming
+body to 64 KiB before buffering it. Preserve the original bytes and the
+`svix-id`, `svix-timestamp` and `svix-signature` headers.
+Post completions are enabled by default. Enable analytics only for an
+endpoint enrolled for both event types.
+
+Use a Fetch `Request` on a server with Web Crypto. Invalid requests reject the promise.
+
+```js
+import { verifyCompletionWebhook } from "@delulu/sdk"
+
+export async function receive(request, workspaceId, endpointSecret) {
+  return verifyCompletionWebhook({
+    body: new Uint8Array(await request.arrayBuffer()),
+    headers: request.headers,
+    workspaceId,
+    secret: endpointSecret,
+    analytics: true,
+  })
+}
+```
+
+Pass raw `bytes` and a mapping of header names to strings. Invalid requests raise `ValueError`.
+
+```python
+from delulu_sdk import verify_completion_webhook
+
+def receive(raw_body, headers, workspace_id, endpoint_secret):
+    return verify_completion_webhook(
+        body=raw_body, headers=headers, workspace_id=workspace_id,
+        secret=endpoint_secret, analytics=True,
+    )
+```
+
+The helper checks the [Svix signature](https://docs.svix.com/receiving/verifying-payloads/how-manual),
+allows five minutes of clock skew on the delivery timestamp, and validates
+the workspace, version and event data. An older event can be delivered again
+with a fresh signature. Reject verification failures without logging the
+request. Store a unique receipt for each pair of workspace ID and event
+`id` before acknowledging delivery. Acknowledge an already recorded event
+without processing it again.
+
 ## Try the receiver locally
 
 From the repository root with workspace dependencies installed and Node.js

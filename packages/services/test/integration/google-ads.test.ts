@@ -268,7 +268,15 @@ const report = {
 } as const;
 const campaignPage = {
   results: [
-    { customer, campaign: { id: "99" }, metrics: { costMicros: "2300000" } },
+    {
+      customer,
+      campaign: { id: "99" },
+      metrics: {
+        costMicros: "2300000",
+        conversions: 0.125,
+        conversionsValue: 0,
+      },
+    },
   ],
   nextPageToken: "remote-token",
 };
@@ -287,7 +295,7 @@ it("uses saved Google credentials, binds report cursors to the grant and query, 
   }
   const page = await run(readLinkedGoogleAds(input, receipt, report));
   expect(page).toMatchObject({
-    rows: [{ spend: "2.300000" }],
+    rows: [{ spend: "2.300000", conversions: 0.125, conversionsValue: 0 }],
     account: direct,
   });
   expect(page.nextCursor).toBeTruthy();

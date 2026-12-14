@@ -1,6 +1,63 @@
 import { type LinkCard, linkCardIssue } from "./link-card";
 export type BlueskyCard = LinkCard;
 
+export const BLUESKY_CHARACTER_LIMIT = 300;
+export const BLUESKY_MAX_IMAGES = 4;
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const utf8 = new TextEncoder();
+
+export function graphemeCount(value: string) {
+  let count = 0;
+  for (const _segment of graphemes.segment(value)) {
+    count++;
+  }
+  return count;
+}
+
+export function blueskySegmentIssue(
+  text: string,
+  media: readonly (string | undefined)[]
+) {
+  if (utf8.encode(text).length > 3000) {
+    return "Bluesky text exceeds 3000 UTF-8 bytes";
+  }
+  if (graphemeCount(text) > BLUESKY_CHARACTER_LIMIT) {
+    return `Text exceeds Bluesky's ${BLUESKY_CHARACTER_LIMIT} character limit`;
+  }
+  if (!(text.trim() || media.length)) {
+    return "Add text or media";
+  }
+  const types = media.map((type) => type?.toLowerCase());
+  if (types.some((type) => type !== "image" && type !== "video")) {
+    return "Each attachment must be a valid image or video";
+  }
+  if (types.includes("video")) {
+    if (types.includes("image")) {
+      return "Bluesky cannot mix images and video";
+    }
+    if (types.length > 1) {
+      return "Bluesky supports only one video per post";
+    }
+  } else if (types.length > BLUESKY_MAX_IMAGES) {
+    return `Bluesky supports at most ${BLUESKY_MAX_IMAGES} images`;
+  }
+}
+
+export function blueskySequenceIssue<T>(
+  segments: readonly { readonly text: string; readonly media: readonly T[] }[],
+  typeOf: (item: T) => string | undefined
+) {
+  if (!segments.length) {
+    return "Add a Bluesky post";
+  }
+  for (const [index, segment] of segments.entries()) {
+    const issue = blueskySegmentIssue(segment.text, segment.media.map(typeOf));
+    if (issue) {
+      return segments.length === 1 ? issue : `Post ${index + 1}: ${issue}`;
+    }
+  }
+}
+
 export function blueskyCardIssue(
   card: BlueskyCard | undefined,
   hasMedia = false

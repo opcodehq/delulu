@@ -2,8 +2,12 @@
 import { useAuth } from "@delulu/auth";
 import type { BrandPresentation } from "@delulu/core/domain/brand";
 import { useEffect, useRef, useState } from "react";
-import { BrandAuth, type BrandAuthAction } from "@/features/agency/brand-auth";
-import { AuthorizationShell } from "@/shell/navigation/authorization-shell";
+import {
+  BrandAuth,
+  type BrandAuthAction,
+  BrandAuthFrame,
+} from "@/features/agency/brand-auth";
+import { watchDeadline } from "@/shared/deadline";
 import { pendingReview } from "./review-session";
 
 export function ReviewAuth({
@@ -22,24 +26,34 @@ export function ReviewAuth({
     if (!isLoaded || returning.current) {
       return;
     }
-    const destination = pendingReview(brand, id, Boolean(isSignedIn));
-    if (destination && isSignedIn) {
+    const pending = pendingReview(brand, id, Boolean(isSignedIn));
+    if (pending?.destination) {
       returning.current = true;
-      window.location.replace(destination);
+      window.location.replace(pending.destination);
       return;
     }
-    setValid(!!destination);
+    setValid(!!pending);
+    if (pending) {
+      return watchDeadline(pending.expiresAt, () => {
+        if (!pendingReview(brand, id, false)) {
+          setValid(false);
+        }
+      });
+    }
   }, [brand, id, isLoaded, isSignedIn]);
   if (valid && isLoaded && !isSignedIn) {
     return <BrandAuth action={action} brand={brand} reviewId={id} />;
   }
   return (
-    <AuthorizationShell>
+    <BrandAuthFrame brand={brand}>
       {valid === false ? (
-        <p role="alert">Open the original review link again to continue.</p>
+        <div className="space-y-2 text-center">
+          <h1 className="font-semibold text-2xl">Review session unavailable</h1>
+          <p role="alert">Open the original review link again to continue.</p>
+        </div>
       ) : (
         <output>Checking review…</output>
       )}
-    </AuthorizationShell>
+    </BrandAuthFrame>
   );
 }

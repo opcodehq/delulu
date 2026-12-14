@@ -52,6 +52,8 @@ const reportPage = googlePage(
         costMicros: Schema.optional(AdvertisingCount),
         clicks: Schema.optional(AdvertisingCount),
         impressions: Schema.optional(AdvertisingCount),
+        conversions: Schema.optional(Schema.Finite),
+        conversionsValue: Schema.optional(Schema.Finite),
       })
     ),
   })
@@ -69,6 +71,33 @@ function spend(micros: string | null) {
   return padded.slice(0, -6) + "." + padded.slice(-6);
 }
 
+// Bind a continuation to the exact projection as well as its reporting dates.
+export function googleReportStatement(input: typeof reportQuery.Type) {
+  const { level, since, until } = input;
+  const { table, fields } = dimensions[level];
+  const select = [
+    "customer.id",
+    "customer.currency_code",
+    ...fields,
+    "metrics.cost_micros",
+    "metrics.clicks",
+    "metrics.impressions",
+    "metrics.conversions",
+    "metrics.conversions_value",
+  ];
+  return (
+    "SELECT " +
+    select.join(", ") +
+    " FROM " +
+    table +
+    " WHERE segments.date BETWEEN '" +
+    since +
+    "' AND '" +
+    until +
+    "'"
+  );
+}
+
 export const googleAdsReport = Effect.fn("GoogleAds.report")(function* (
   credentials: GoogleAdsCredentials,
   route: GoogleAdsRoute,
@@ -78,25 +107,7 @@ export const googleAdsReport = Effect.fn("GoogleAds.report")(function* (
     return yield* googleAdsFailure("invalid");
   }
   const { level, since, until, pageToken } = input;
-  const { table, fields } = dimensions[level];
-  const select = [
-    "customer.id",
-    "customer.currency_code",
-    ...fields,
-    "metrics.cost_micros",
-    "metrics.clicks",
-    "metrics.impressions",
-  ];
-  const query =
-    "SELECT " +
-    select.join(", ") +
-    " FROM " +
-    table +
-    " WHERE segments.date BETWEEN '" +
-    since +
-    "' AND '" +
-    until +
-    "'";
+  const query = googleReportStatement(input);
   const { account, page } = yield* readGoogleAdsPage(
     credentials,
     route,
@@ -146,6 +157,8 @@ export const googleAdsReport = Effect.fn("GoogleAds.report")(function* (
       spend: spend(costMicros),
       clicks: metrics?.clicks ?? null,
       impressions: metrics?.impressions ?? null,
+      conversions: metrics?.conversions ?? null,
+      conversionsValue: metrics?.conversionsValue ?? null,
     });
   }
   return {

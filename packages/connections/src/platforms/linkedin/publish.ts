@@ -20,9 +20,13 @@ import {
   publishRejected,
 } from "../../errors";
 import { linkedInPostId, recordPublication } from "../../post-receipt";
+import {
+  requirePublishAccess,
+  savePublishProgress,
+} from "../../publish-progress";
 import { inspectMedia } from "../../remote-media";
 import { ConnectionStore } from "../../services/connection-store";
-import { ensureFreshToken } from "../../services/token-service";
+import { ensureFreshCredentials } from "../../services/token-service";
 import type {
   PlatformPublisher,
   PostResult,
@@ -137,10 +141,14 @@ const getProfile = (
     ) {
       return yield* Effect.fail(profileNotFound(PROVIDER));
     }
+    const { accessToken } = yield* ensureFreshCredentials(
+      socialProviderId,
+      profile
+    );
     return {
       id: profile._id,
       profileId: profile.profileId,
-      accessToken: profile.accessToken,
+      accessToken,
       username: profile.username ?? "",
       targetType: profile.linkedinTargetType ?? "member",
     };
@@ -701,6 +709,7 @@ const publishContent = (
       return yield* ambiguousPublish(PROVIDER);
     }
     let mediaAssets: LinkedInMediaAsset[];
+    let videoIntent: Record<string, unknown> | undefined;
 
     if (videoMedia.length > 0) {
       // Only support one video per post for now.
@@ -750,15 +759,8 @@ const publishContent = (
           },
           target
         );
-      const save = (value: Record<string, unknown>) =>
-        persist
-          ? Effect.tryPromise({
-              try: () => persist(value),
-              catch: () => ambiguousPublish(PROVIDER),
-            })
-          : Effect.void;
       if (state && !saved) {
-        yield* save(state);
+        yield* savePublishProgress(PROVIDER, persist, state);
       }
       yield* waitForVideoProcessing(
         assetUrn,
@@ -767,7 +769,7 @@ const publishContent = (
       );
       // A lost create response must never resume from the processing checkpoint.
       if (state) {
-        yield* save({ ...state, stage: "linkedin_creating" });
+        videoIntent = { ...state, stage: "linkedin_creating" };
       }
       mediaAssets = [
         {
@@ -815,6 +817,16 @@ const publishContent = (
       mediaAssets = [];
     }
 
+    if (videoIntent && ctx.persistProviderState) {
+      yield* savePublishProgress(
+        PROVIDER,
+        ctx.persistProviderState,
+        videoIntent,
+        profile.profileId
+      );
+    } else {
+      yield* requirePublishAccess(ctx, PROVIDER, profile.profileId);
+    }
     const postResponse = yield* createAndPublishPost(
       firstContent.text,
       mediaAssets,
@@ -847,12 +859,6 @@ export const linkedinPublisher: PlatformPublisher = {
   id: "LINKEDIN",
   publish: (ctx: PublishContext) =>
     getProfile(ctx.socialProviderId).pipe(
-      Effect.flatMap((profile) =>
-        ensureFreshToken(ctx.socialProviderId).pipe(
-          Effect.flatMap((accessToken) =>
-            publishContent(ctx, { ...profile, accessToken })
-          )
-        )
-      )
+      Effect.flatMap((profile) => publishContent(ctx, profile))
     ),
 };

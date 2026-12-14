@@ -463,6 +463,8 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
   let calls = 0;
   let mediaCalls = 0;
   let changeDuringRead = false;
+  let failPeriod = false;
+  let refreshChange: "profile" | "target" | "manager" | "token" | undefined;
   let failure: AnalyticsProviderError | null = null;
   let reject = false;
   const events: EnqueueJob[] = [];
@@ -494,20 +496,38 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
           const sql = yield* SqlClient.SqlClient;
           return LiveInsightsProvider.of({
             xAnalyticsEnabled: false,
-            refreshGrant: () => Effect.die("Unexpected grant refresh"),
-            fetchPeriod: ({ since, until }) =>
-              Effect.succeed({
-                since,
-                until,
-                points: [],
-                totals: {
-                  impressions: ++calls,
-                  reach: 0,
-                  profileViews: 0,
-                  followersGained: 0,
-                  engagements: 0,
-                },
+            refreshGrant: (_workspaceId, id) =>
+              Effect.gen(function* () {
+                if (!refreshChange) {
+                  return yield* Effect.die("Unexpected grant refresh");
+                }
+                const metadata =
+                  refreshChange === "target"
+                    ? { linkedinTargetType: "member" }
+                    : refreshChange === "manager"
+                      ? { googleBusinessAccount: "accounts/456" }
+                      : {};
+                yield* sql`UPDATE connections SET access_token='rotated',expires_at=now()+interval '1 day',
+                profile_id=CASE WHEN ${refreshChange === "profile"} THEN ${crypto.randomUUID()} ELSE profile_id END,
+                metadata=metadata || ${JSON.stringify(metadata)}::jsonb WHERE id=${id}`.pipe(
+                  Effect.orDie
+                );
               }),
+            fetchPeriod: ({ since, until }) =>
+              failPeriod && failure
+                ? Effect.fail(failure)
+                : Effect.succeed({
+                    since,
+                    until,
+                    points: [],
+                    totals: {
+                      impressions: ++calls,
+                      reach: 0,
+                      profileViews: 0,
+                      followersGained: 0,
+                      engagements: 0,
+                    },
+                  }),
             fetchRecentMedia: ({ connectionId }) =>
               Effect.gen(function* () {
                 mediaCalls++;
@@ -615,20 +635,36 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
       yield* analytics.insights({ workspaceId, connectionId, windowDays: 14 });
       enrolled.add(workspaceId);
       expect(mediaCalls).toBe(2);
-      for (const [key, entry] of cache) {
-        cache.set(
-          key,
-          JSON.stringify({
-            ...JSON.parse(entry),
-            cachedAt: new Date(Date.now() - 7_200_000).toISOString(),
-          })
-        );
-      }
+      const stamp = (cachedAt: string) => {
+        for (const [key, entry] of cache) {
+          cache.set(key, JSON.stringify({ ...JSON.parse(entry), cachedAt }));
+        }
+      };
+      const staleTime = new Date(Date.now() - 7_200_000).toISOString();
+      stamp(staleTime);
       failure = new AnalyticsProviderError({
         message: "rate limited",
         retryable: true,
       });
-      expect((yield* load()).stale).toBe(true);
+      for (const period of [false, true]) {
+        failPeriod = period;
+        stamp(staleTime);
+        expect((yield* load()).stale).toBe(true);
+        for (const timestamp of [
+          new Date(Date.now() - 86_400_000).toISOString(),
+          new Date(Date.now() + 3_600_000).toISOString(),
+          "invalid",
+        ]) {
+          stamp(timestamp);
+          expect(yield* load().pipe(Effect.result)).toMatchObject({
+            _tag: "Failure",
+            failure: { message: "rate limited" },
+          });
+        }
+      }
+      failPeriod = false;
+      stamp(staleTime);
+      expect(events).toHaveLength(2);
       failure = new AnalyticsProviderError({
         message: "revoked",
         retryable: false,
@@ -649,6 +685,39 @@ it("isolates warm insights across disconnect, reconnect, expiry and an in-flight
       reject = false;
       yield* load();
       expect(events).toHaveLength(3);
+      const beforeRefresh = { calls, mediaCalls, size: cache.size };
+      for (const change of ["profile", "target", "manager", "token"] as const) {
+        refreshChange = change;
+        const platform = change === "manager" ? "GOOGLE_BUSINESS" : "LINKEDIN";
+        const metadata =
+          change === "manager"
+            ? { googleBusinessAccount: "accounts/123" }
+            : { linkedinTargetType: "organization" };
+        yield* sql`UPDATE connections SET platform=${platform},metadata=${JSON.stringify(metadata)}::jsonb,
+          refresh_token='refresh',expires_at=now()-interval '1 minute' WHERE id=${connectionId}`;
+        if (change === "token") {
+          yield* load();
+          expect(events).toHaveLength(4);
+          expect(calls).toBe(beforeRefresh.calls + 2);
+        } else {
+          yield* denied();
+          expect(events).toHaveLength(3);
+          expect({ calls, mediaCalls, size: cache.size }).toEqual(
+            beforeRefresh
+          );
+        }
+      }
+      const original = yield* load();
+      stamp(staleTime);
+      const corrected = yield* load();
+      expect(corrected.stale).toBe(false);
+      expect(corrected.current.totals.impressions).toBeGreaterThan(
+        original.current.totals.impressions!
+      );
+      const reads = { calls, mediaCalls };
+      expect(yield* load()).toEqual(corrected);
+      expect({ calls, mediaCalls }).toEqual(reads);
+      expect(events).toHaveLength(5);
     }).pipe(Effect.provide(layer))
   );
 });

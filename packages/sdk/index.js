@@ -1,4 +1,4 @@
-import { resolveWorkspaceAccounts } from "./account-pages.js";
+import { resolveWorkspaceAccounts, validOffsetPage } from "./account-pages.js";
 import { operations } from "./operations.js";
 import {
 	parseSuccessBody,
@@ -7,6 +7,7 @@ import {
 	responseByteLimit,
 } from "./transport.js";
 
+export { verifyCompletionWebhook } from "./completion.js";
 export { operations } from "./operations.js";
 
 const TRAILING_SLASH = /\/$/;
@@ -162,7 +163,9 @@ export function createClient({
 				}
 			}
 			headers.set("Accept", "application/json");
-			const credential = await resolveCredential(token, input.signal);
+			const credential = operation.authenticated
+				? await resolveCredential(token, input.signal)
+				: undefined;
 			if (operation.authenticated && !credential) {
 				throw new TypeError("An API token is required for this operation");
 			}
@@ -262,3 +265,50 @@ export {
 	deliveryReport,
 	getDeliveryTarget,
 } from "./examples/delivery-report.mjs";
+
+export async function* iterateWorkspacePosts(
+	client,
+	{ workspaceId, status, pageSize = 20, signal },
+) {
+	if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+		throw new RangeError("pageSize must be an integer from 1 through 100.");
+	}
+	const statuses = new Set(
+		status
+			?.split(",")
+			.map((value) => value.trim())
+			.filter(Boolean),
+	);
+	const seen = new Set();
+	let total;
+	while (seen.size !== total) {
+		if (signal?.aborted) {
+			throw cancelledRequest();
+		}
+		const page = await client.request("posts.list", {
+			params: { workspaceId },
+			query: { limit: String(pageSize), offset: String(seen.size), status },
+			signal,
+		});
+		if (
+			!validOffsetPage(page, seen, total, pageSize) ||
+			page.data.some(
+				(post) =>
+					post.workspaceId !== workspaceId ||
+					(statuses.size && !statuses.has(post.status)),
+			)
+		) {
+			throw new Error(
+				"Post list changed during pagination. Restart the listing.",
+			);
+		}
+		total = page.total;
+		for (const post of page.data) {
+			if (signal?.aborted) {
+				throw cancelledRequest();
+			}
+			seen.add(post.id);
+			yield post;
+		}
+	}
+}

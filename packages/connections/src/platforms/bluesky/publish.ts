@@ -13,6 +13,7 @@ import {
   profileNotFound,
   publishRejected,
 } from "../../errors";
+import { savePublishProgress } from "../../publish-progress";
 import { publishSegments } from "../../segment-checkpoints";
 import { ConnectionStore } from "../../services/connection-store";
 import type { PlatformPublisher } from "../../types";
@@ -92,23 +93,22 @@ export const blueskyPublisher: PlatformPublisher = {
       const langs = languages
         ? Intl.getCanonicalLocales([...languages])
         : undefined;
-      for (const segment of segments) {
-        const check = blueskyRules.validate(segment);
-        if (!check.valid) {
-          return yield* invalidMedia(PROVIDER, check.errors.join(". "));
-        }
-      }
       const blueskyTarget = blueskyTargetSchema.safeParse({
         postId: content.postId,
         connectionId: ctx.socialProviderId,
         profileId: did,
         segmentCount: segments.length,
       }).data;
-      if (
-        !blueskyTarget ||
-        (Object.keys(state).length && !blueskyCheckpoint(state, blueskyTarget))
-      ) {
+      const saved = blueskyTarget && blueskyCheckpoint(state, blueskyTarget);
+      if (!blueskyTarget || (Object.keys(state).length && !saved)) {
         return yield* ambiguousPublish(PROVIDER);
+      }
+      const accepted = saved?.blueskyTarget ? saved.blueskyReceipts.length : 0;
+      for (const segment of segments.slice(accepted)) {
+        const check = blueskyRules.validate(segment);
+        if (!check.valid) {
+          return yield* invalidMedia(PROVIDER, check.errors.join(". "));
+        }
       }
       const session = yield* openSession(
         store,
@@ -170,17 +170,16 @@ export const blueskyPublisher: PlatformPublisher = {
               ...(parent && root ? { reply: { root, parent } } : {}),
             };
             // A crash after dispatch must not turn the prior receipt into permission to resend.
-            if (save) {
-              yield* Effect.tryPromise({
-                try: () =>
-                  save({
-                    blueskyTarget,
-                    blueskyCreating: true,
-                    blueskyReceipts: [...previous],
-                  }),
-                catch: () => ambiguousPublish(PROVIDER),
-              });
-            }
+            yield* savePublishProgress(
+              PROVIDER,
+              save,
+              {
+                blueskyTarget,
+                blueskyCreating: true,
+                blueskyReceipts: [...previous],
+              },
+              did
+            );
             const data = yield* Effect.tryPromise({
               try: async () => {
                 const response = await session.fetchHandler(

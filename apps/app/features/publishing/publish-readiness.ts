@@ -2,10 +2,19 @@ import { threadIssue } from "@delulu/connections/catalog";
 import {
   blueskyCardIssue,
   blueskyLanguageIssue,
+  blueskySequenceIssue,
 } from "@delulu/core/publishing/bluesky";
-import { facebookStoryIssue } from "@delulu/core/publishing/facebook";
-import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
+import {
+  facebookFeedMediaIssue,
+  facebookStoryIssue,
+} from "@delulu/core/publishing/facebook";
+import {
+  DEFAULT_GOOGLE_BUSINESS_SETTINGS,
+  googleBusinessSubmissionIssues,
+} from "@delulu/core/publishing/google-business";
+import { instagramContentIssue } from "@delulu/core/publishing/instagram";
 import { linkedInContentIssue } from "@delulu/core/publishing/linkedin";
+import { pinterestContentIssue } from "@delulu/core/publishing/pin-content";
 import type {
   FullPostType,
   ProviderSetting,
@@ -14,8 +23,10 @@ import type {
 } from "@delulu/core/publishing/post";
 import {
   threadsPreviewIssue,
+  threadsSequenceIssue,
   threadsTopicIssue,
 } from "@delulu/core/publishing/threads";
+import { contentForAccount } from "@/features/publishing/custom-content";
 import {
   PLATFORM_CHARACTER_LIMITS,
   PLATFORM_MEDIA_RULES,
@@ -33,6 +44,9 @@ type Segment = FullPostType["content"][number];
 function mediaIssue(socialType: SocialType, segments: Segment[]) {
   const rules = PLATFORM_MEDIA_RULES[socialType];
   const media = segments.flatMap((segment) => segment.media);
+  if (socialType === "FACEBOOK") {
+    return facebookFeedMediaIssue(media.map((item) => item.mediaType)) ?? null;
+  }
   const hasVideo = media.some((item) => item.mediaType === "VIDEO");
   const hasImage = media.some((item) => item.mediaType === "IMAGE");
   if (rules.requiresVideo && !hasVideo) {
@@ -63,10 +77,7 @@ export function getPublishIssues(
 
   const issues: PublishIssue[] = [];
   for (const provider of selected) {
-    const segments =
-      post.alternativeContent.find(
-        (item) => item.socialProvider.socialId === provider.socialId
-      )?.content ?? post.content;
+    const segments = contentForAccount(post, provider.socialId);
     const { socialType, socialId, name } = provider;
     const push = (kind: string, message: string) =>
       issues.push({
@@ -81,6 +92,27 @@ export function getPublishIssues(
     }
 
     const target = settings[socialId];
+    if (socialType === "GOOGLE_BUSINESS") {
+      const issues = googleBusinessSubmissionIssues(
+        target?.type === "GOOGLE_BUSINESS"
+          ? target.settings
+          : DEFAULT_GOOGLE_BUSINESS_SETTINGS,
+        segments,
+        (item) => item.mediaType
+      );
+      issues.forEach((message, index) => push(`business-${index}`, message));
+      continue;
+    }
+    if (socialType === "PINTEREST") {
+      if (target?.type !== "PINTEREST" || !target.settings.boardId) {
+        push("board", "Choose a Pinterest board in channel options");
+      }
+      const issue = pinterestContentIssue(segments, (item) => item.mediaType);
+      if (issue) {
+        push("pin", issue);
+      }
+      continue;
+    }
     if (socialType === "TIKTOK" && target?.type !== "TIKTOK") {
       push("privacy", "Choose TikTok privacy in channel options");
     }
@@ -120,6 +152,13 @@ export function getPublishIssues(
         push("languages", issue);
       }
     }
+    if (socialType === "BLUESKY") {
+      const message = blueskySequenceIssue(segments, (item) => item.mediaType);
+      if (message) {
+        push("segment", message);
+      }
+      continue;
+    }
     if (socialType === "FACEBOOK" && target?.type === "FACEBOOK") {
       const issue = facebookStoryIssue(target.settings, segments);
       if (issue) {
@@ -128,11 +167,18 @@ export function getPublishIssues(
       }
     }
     if (socialType === "INSTAGRAM" && target?.type === "INSTAGRAM") {
-      const issue = instagramStoryIssue(target.settings, segments);
+      const issue = instagramContentIssue(target.settings, segments);
       if (issue) {
-        push("story", issue);
+        push(target.settings.shareToStory ? "story" : "trialReels", issue);
         continue;
       }
+    }
+    if (socialType === "THREADS" && segments.length) {
+      const message = threadsSequenceIssue(segments, (item) => item.mediaType);
+      if (message) {
+        push("segment", message);
+      }
+      continue;
     }
     const media = mediaIssue(socialType, segments);
     if (media) {

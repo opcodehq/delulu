@@ -5,6 +5,7 @@ import {
   type ConnectionError,
   isDefinitePublishFailure,
 } from "./errors";
+import { savePublishProgress } from "./publish-progress";
 import { publishSegments } from "./segment-checkpoints";
 import type { PublishContext } from "./types";
 
@@ -99,13 +100,6 @@ export function publishThread<Segment>(input: {
         }
       }
     }
-    const save = (progress: Record<string, unknown>) =>
-      persist
-        ? Effect.tryPromise({
-            try: () => persist(progress),
-            catch: () => ambiguousPublish(provider),
-          })
-        : Effect.void;
     return yield* publishSegments({
       provider,
       segments,
@@ -121,19 +115,27 @@ export function publishThread<Segment>(input: {
           // containers cannot publish the reply.
           let marked = false;
           const prefix = { threadTarget, publishedSegmentIds: [...previous] };
-          const beforeCreate =
-            segments.length > 1
-              ? Effect.gen(function* () {
-                  yield* save({ ...prefix, creatingSegment: true });
-                  marked = true;
-                })
-              : Effect.void;
+          const beforeCreate = persist
+            ? Effect.gen(function* () {
+                yield* savePublishProgress(
+                  provider,
+                  persist,
+                  { ...prefix, creatingSegment: true },
+                  threadTarget.profileId
+                );
+                marked = true;
+              })
+            : Effect.void;
           const result = yield* input
             .publish(segment, previous.at(-1), beforeCreate)
             .pipe(Effect.result);
           if (result._tag === "Failure") {
-            if (marked && isDefinitePublishFailure(result.failure)) {
-              yield* save(previous.length ? prefix : {});
+            if (persist && marked && isDefinitePublishFailure(result.failure)) {
+              yield* savePublishProgress(
+                provider,
+                persist,
+                previous.length ? prefix : {}
+              );
             }
             return yield* result.failure;
           }

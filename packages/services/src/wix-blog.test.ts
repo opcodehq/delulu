@@ -67,6 +67,7 @@ const input = (
   remoteLiveId: null,
   options: { provider: "wix", status: "published", slug: "launch-notes" },
   content,
+  beforeWrite: Effect.void,
   checkpoint: () => Effect.void,
   ...overrides,
 });
@@ -79,6 +80,28 @@ const signed = (payload: unknown, secret = "wix-secret") => {
 };
 
 describe("Wix blog client", () => {
+  it.each([
+    "create",
+    "update",
+  ] as const)("stops %s if access changed before the write", async (operation) => {
+    const http = fakeCmsHttp(token);
+    const result = await run(
+      makeWixDestination(http.service, config).publish(
+        input({
+          operation,
+          remoteId: operation === "update" ? draftId : null,
+          beforeWrite: Effect.fail(unknownReply()),
+        })
+      )
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { outcome: "unknown" },
+    });
+    expect(http.requests).toHaveLength(1);
+    expect(http.requests[0]?.url).toContain("/oauth2/token");
+  });
+
   it("builds the external install URL with the state in the post-installation callback", () => {
     const url = new URL(
       wixInstallUrl({ ...config, shareUrlId: "share" }, "s1")

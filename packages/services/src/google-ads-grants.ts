@@ -12,6 +12,7 @@ import {
   googleAdsCampaigns,
   googleAdsDeliverySettings,
   googleAdsReport,
+  googleReportStatement,
   reportQuery,
 } from "./google-ads-reports";
 import {
@@ -93,6 +94,13 @@ export const disconnectGoogleAds = Effect.fnUntraced(function* (
       yield* authorize(input, true);
       const deleted =
         yield* sql`DELETE FROM google_ad_accounts WHERE workspace_id=${input.workspaceId} AND customer_id=${selection.customerId} AND grant_id=${selection.grantId} RETURNING grant_id`;
+      if (deleted.length) {
+        yield* sql`UPDATE google_ad_spend_approvals
+          SET revoked_at=clock_timestamp(),revoked_by=${input.auth.userId}
+          WHERE workspace_id=${input.workspaceId} AND customer_id=${selection.customerId}
+            AND grant_id=${selection.grantId} AND used_at IS NULL
+            AND revoked_at IS NULL AND expires_at>clock_timestamp()`;
+      }
       return { disconnected: deleted.length === 1 };
     })
   );
@@ -200,12 +208,10 @@ export const readLinkedGoogleAds = Effect.fnUntraced(function* (
     return yield* googleAdsFailure("invalid");
   }
   const row = yield* loadAccount(input, selection);
-  const params =
-    typeof report === "string"
-      ? [report]
-      : [report.level, report.since, report.until];
+  const statement =
+    typeof report === "string" ? report : googleReportStatement(report);
   const key = yield* digest(
-    JSON.stringify([grantBinding(row), input.auth.userId, ...params])
+    JSON.stringify([grantBinding(row), input.auth.userId, statement])
   );
   const pageToken = yield* readCursor(key, cursor);
   const credentials = yield* credentialsFor(input, row);

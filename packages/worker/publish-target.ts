@@ -5,7 +5,9 @@ import {
   ConnectionStore,
   canResumePublish,
   confirmedPublication,
+  resumableSegmentCount,
   runPublish,
+  tikTokHandoff,
 } from "@delulu/connections/worker";
 import {
   PostCompletion,
@@ -136,6 +138,25 @@ const updatePostStatus = Effect.fnUntraced(function* (
 interface DeliveryReceipt {
   status: "PUBLISHED";
   result: { platformPostId: string; platformPostUrl: string };
+}
+
+function savedHandoff(row: Record<string, unknown>, segmentCount: number) {
+  if (row.platform !== "TIKTOK" || segmentCount !== 1) {
+    return;
+  }
+  const settings = providerSettings(String(row.connectionId), row.settings);
+  if (settings?.type !== "TIKTOK") {
+    return;
+  }
+  return tikTokHandoff(
+    row.providerState as Record<string, unknown> | undefined,
+    {
+      postId: row.postId,
+      connectionId: row.connectionId,
+      profileId: row.profileId,
+      privacy: settings.settings?.privacy,
+    }
+  );
 }
 
 function savedPublication(
@@ -317,12 +338,13 @@ const finalizeOutcome = (
 const loadSelectedTarget = Effect.fnUntraced(function* (
   workspaceId: string,
   targetId: string,
-  lock: boolean
+  lock: boolean,
+  expectedRevisionId?: string
 ) {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<Record<string, unknown>>`
       SELECT t.id, t.post_id, t.connection_id, t.group_id, t.settings, t.revision_id,
-             t.provider_state, t.status, t.attempts, t.retry_safe,
+             t.provider_state, t.status, t.attempts, t.retry_safe, t.scheduled_at,
              t.updated_at < now() - interval '15 minutes' AS lease_expired,
              r.content, p.workspace_id, c.platform, c.profile_id, c.username, p.status AS post_status,
              c.metadata->>'googleBusinessAccount' AS google_business_account,
@@ -338,6 +360,8 @@ const loadSelectedTarget = Effect.fnUntraced(function* (
     return;
   }
   if (
+    (expectedRevisionId !== undefined &&
+      expectedRevisionId !== row.revisionId) ||
     row.status === "published" ||
     row.postStatus === "draft" ||
     row.postStatus === "pending_review" ||
@@ -347,6 +371,24 @@ const loadSelectedTarget = Effect.fnUntraced(function* (
   }
   return row;
 });
+
+// A previous alarm may be running while a replacement commits under the
+// same target ID. Legacy alarms have no revision ID, so also honor the due time.
+function futureDispatch(row: Record<string, unknown>) {
+  if (row.status !== "pending" || !row.scheduledAt) {
+    return undefined;
+  }
+  const due = new Date(row.scheduledAt as Date | string).getTime();
+  return due > Date.now() ? due : undefined;
+}
+
+function segmentMediaIds(segment: {
+  media: readonly { id: string; thumbnailMediaId?: string }[];
+}) {
+  return segment.media.flatMap((item) =>
+    item.thumbnailMediaId ? [item.id, item.thumbnailMediaId] : [item.id]
+  );
+}
 
 const targetMedia = (row: Record<string, unknown>) => {
   const content = row.content as {
@@ -367,22 +409,19 @@ const targetMedia = (row: Record<string, unknown>) => {
     }>;
   };
   const group = content.groups.find((entry) => entry.id === row.groupId);
-  const primaryMediaIds = (group?.segments ?? []).flatMap((segment) =>
-    segment.media.map((item) => item.id)
-  );
-  const thumbnailMediaIds = (group?.segments ?? []).flatMap((segment) =>
-    segment.media.flatMap((item) =>
-      item.thumbnailMediaId ? [item.thumbnailMediaId] : []
-    )
-  );
-  const mediaIds = [...primaryMediaIds, ...thumbnailMediaIds];
+  const mediaIds = (group?.segments ?? []).flatMap(segmentMediaIds);
   return { group, mediaIds };
 };
 
 // Lock in the same order as publication. A receipt committed while the
 // scheduler waited for the target must win over the exhaustion error.
 export const exhaustPublishTarget = Effect.fn("exhaustPublishTarget")(
-  function* (workspaceId: string, targetId: string, message: string) {
+  function* (
+    workspaceId: string,
+    targetId: string,
+    message: string,
+    revisionId?: string
+  ) {
     const sql = yield* SqlClient.SqlClient;
     yield* sql.withTransaction(
       Effect.gen(function* () {
@@ -394,8 +433,17 @@ export const exhaustPublishTarget = Effect.fn("exhaustPublishTarget")(
         if (!parents[0]) {
           return;
         }
-        const row = yield* loadSelectedTarget(workspaceId, targetId, true);
-        if (!row || row.postId !== parents[0].id) {
+        const row = yield* loadSelectedTarget(
+          workspaceId,
+          targetId,
+          true,
+          revisionId
+        );
+        if (
+          !row ||
+          row.postId !== parents[0].id ||
+          futureDispatch(row) !== undefined
+        ) {
           return;
         }
         const { group, mediaIds } = targetMedia(row);
@@ -403,13 +451,14 @@ export const exhaustPublishTarget = Effect.fn("exhaustPublishTarget")(
         if (saved) {
           yield* finalizeOutcome(row, saved, mediaIds, Number(row.attempts));
         } else if (row.status === "pending" || row.status === "publishing") {
+          const handoff = savedHandoff(row, group?.segments.length ?? 0);
           yield* finalizeOutcome(
             row,
             {
               status: "FAILED",
               retryable: false,
-              retrySafe: row.retrySafe === true,
-              message,
+              retrySafe: !handoff && row.retrySafe === true,
+              message: handoff ?? message,
             },
             [],
             Number(row.attempts)
@@ -433,9 +482,18 @@ const processProgram = (
       throw new Error("Expected publish target");
     }
     const targetId = job.payload.targetId;
-    const row = yield* loadSelectedTarget(job.workspaceId, targetId, false);
+    const row = yield* loadSelectedTarget(
+      job.workspaceId,
+      targetId,
+      false,
+      job.payload.revisionId
+    );
     if (!row) {
       return;
+    }
+    const due = futureDispatch(row);
+    if (due !== undefined) {
+      return due;
     }
     const { group, mediaIds } = targetMedia(row);
     const providerState = row.providerState as
@@ -510,29 +568,51 @@ const processProgram = (
       yield* failBeforePublish("Target content group not found");
       return;
     }
+    const handoff = savedHandoff(row, group.segments.length);
+    if (handoff) {
+      yield* failBeforePublish(handoff, { retrySafe: false });
+      return;
+    }
     if (group.segments.some((segment) => (segment.delayMinutes ?? 0) > 0)) {
       yield* failBeforePublish(
         "Segment delays are not supported by this publisher. Remove the delay before publishing."
       );
       return;
     }
+    const settings = providerSettings(String(row.connectionId), row.settings);
+    const platform = String(row.platform) as Exclude<
+      SocialType,
+      "DEFAULT" | "LENS"
+    >;
+    const sequence = {
+      postId: row.postId,
+      connectionId: row.connectionId,
+      profileId: row.profileId,
+      segmentCount: group.segments.length,
+      format:
+        settings?.type === "TWITTER" ? settings.settings?.format : undefined,
+    };
+    // Keep original positions for replies and all media IDs for retention.
+    const accepted = resumableSegmentCount(platform, providerState, sequence);
+    const pending = accepted ? group.segments.slice(accepted) : group.segments;
+    const requiredIds = accepted ? pending.flatMap(segmentMediaIds) : mediaIds;
     const mediaRows =
-      mediaIds.length === 0
+      requiredIds.length === 0
         ? []
         : yield* sql<Record<string, unknown> & FacebookStoryMedia>`
       SELECT id, url, bucket_key, media_type, mime_type, size_bytes, width, height,
              duration_seconds, alt_text, thumbnails FROM media
-      WHERE id IN ${sql.in(mediaIds)} AND workspace_id = ${row.workspaceId}
+      WHERE id IN ${sql.in(requiredIds)} AND workspace_id = ${row.workspaceId}
         AND status = 'ready' AND deleted_at IS NULL`;
     const byMedia = new Map(
       mediaRows.map((media) => [String(media.id), media])
     );
-    const missingMediaId = mediaIds.find((id) => !byMedia.has(id));
+    const missingMediaId = requiredIds.find((id) => !byMedia.has(id));
     if (missingMediaId) {
       yield* failBeforePublish(`Media ${missingMediaId} is not ready`);
       return;
     }
-    for (const segment of group.segments) {
+    for (const segment of pending) {
       for (const reference of segment.media) {
         const issue = videoCoverIssue(reference, byMedia);
         if (issue) {
@@ -541,7 +621,7 @@ const processProgram = (
         }
       }
     }
-    const settings = providerSettings(String(row.connectionId), row.settings);
+
     if (settings?.type === "FACEBOOK" && settings.settings.shareToStory) {
       const id = group.segments[0]?.media[0]?.id;
       const issue = facebookStoryMediaIssue(id ? byMedia.get(id) : undefined);
@@ -559,7 +639,7 @@ const processProgram = (
         text: segment.text,
         title: segment.title,
         tags: segment.tags ?? [],
-        media: segment.media.map((reference) => {
+        media: (index < accepted ? [] : segment.media).map((reference) => {
           const media = byMedia.get(reference.id);
           if (!media) {
             throw new Error("Validated media disappeared");
@@ -597,10 +677,7 @@ const processProgram = (
       providerSettings: settings,
     };
     const recoveryTarget = {
-      postId: row.postId,
-      connectionId: row.connectionId,
-      profileId: row.profileId,
-      segmentCount: group.segments.length,
+      ...sequence,
       googleBusinessAccount: row.googleBusinessAccount,
       topicType:
         settings?.type === "GOOGLE_BUSINESS"
@@ -618,13 +695,7 @@ const processProgram = (
         : {}),
       privacy:
         settings?.type === "TIKTOK" ? settings.settings?.privacy : undefined,
-      format:
-        settings?.type === "TWITTER" ? settings.settings?.format : undefined,
     };
-    const platform = String(row.platform) as Exclude<
-      SocialType,
-      "DEFAULT" | "LENS"
-    >;
     let rules: ReturnType<typeof getConnection>["rules"];
     try {
       rules = getConnection(platform).rules;
@@ -653,7 +724,7 @@ const processProgram = (
         return;
       }
     } else {
-      for (const segment of publishInput.content) {
+      for (const segment of publishInput.content.slice(accepted)) {
         const validation = rules.validate({
           text: segment.text,
           media: segment.media,
@@ -761,6 +832,21 @@ const processProgram = (
       });
       return;
     }
+    const activeAttempt = sql`id = ${targetId} AND status = 'publishing' AND attempts = ${acquired}`;
+    const authorizedDestination = (
+      profileId: string
+    ) => sql`AND revision_id = ${row.revisionId} AND superseded_at IS NULL
+              AND connection_id = ${row.connectionId} AND post_id = ${row.postId}
+              AND EXISTS (
+                SELECT 1 FROM posts p JOIN active_connections c ON c.workspace_id = p.workspace_id
+                WHERE p.id = post_targets.post_id AND p.workspace_id = ${row.workspaceId}
+                  AND p.selected_revision_id = post_targets.revision_id AND p.deleted_at IS NULL
+                  AND p.status = 'publishing' AND c.id = post_targets.connection_id
+                  AND c.platform = ${row.platform} AND c.profile_id = ${row.profileId}
+                  AND c.profile_id = ${profileId}
+                  AND (c.platform <> 'LINKEDIN' OR (c.metadata->>'linkedinTargetType') IS NOT DISTINCT FROM ${row.linkedinTargetType}::text)
+                  AND (c.platform <> 'GOOGLE_BUSINESS' OR (c.metadata->>'googleBusinessAccount') IS NOT DISTINCT FROM ${row.googleBusinessAccount}::text)
+              )`;
     let outcome = yield* Effect.promise(() =>
       publishRunner(
         platform,
@@ -768,12 +854,22 @@ const processProgram = (
           content: publishInput,
           socialProviderId: String(row.connectionId),
           providerState,
-          persistProviderState: async (state) => {
+          isPublishActive: async (profileId) => {
+            const active = await Effect.runPromise(
+              sql`SELECT 1 FROM post_targets WHERE ${activeAttempt} ${authorizedDestination(profileId)}`
+            );
+            return active.length === 1;
+          },
+          persistProviderState: async (state, guard) => {
+            // Check authorization in the same statement as the submission marker.
+            // A later disconnect must never discard an accepted provider receipt.
+            const authorized = guard
+              ? authorizedDestination(guard.beforePublishTo)
+              : sql``;
             const updated = await Effect.runPromise(
               sql<{ id: string }>`UPDATE post_targets
                 SET provider_state = ${JSON.stringify(state)}::jsonb
-                WHERE id = ${targetId} AND status = 'publishing' AND attempts = ${acquired}
-                RETURNING id`
+                WHERE ${activeAttempt} ${authorized} RETURNING id`
             );
             if (updated.length !== 1) {
               throw new Error("Publish progress lease is no longer active");

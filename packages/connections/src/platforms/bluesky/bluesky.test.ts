@@ -92,11 +92,14 @@ it("rejects a repeated record URI before checkpointing another segment", async (
   createRecord.mockResolvedValue({ data: { ...ref(1), cid: "changed" } });
   await expect(run(ctx)).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
   expect(createRecord).toHaveBeenCalledTimes(1);
-  expect(ctx.persistProviderState).toHaveBeenLastCalledWith({
-    blueskyTarget: targetFor(3),
-    blueskyCreating: true,
-    blueskyReceipts: [ref(1)],
-  });
+  expect(ctx.persistProviderState).toHaveBeenLastCalledWith(
+    {
+      blueskyTarget: targetFor(3),
+      blueskyCreating: true,
+      blueskyReceipts: [ref(1)],
+    },
+    { beforePublishTo: did }
+  );
   ctx.providerState = { blueskyReceipts: [ref(1), ref(1)] };
   await expect(run(ctx)).rejects.toMatchObject({ code: "AMBIGUOUS_PUBLISH" });
   expect(createRecord).toHaveBeenCalledTimes(1);
@@ -560,4 +563,15 @@ it.each([
   createRecord.mockResolvedValue({ data: ref(1) });
   await expect(run(ctx)).rejects.toBeDefined();
   expect(createRecord).not.toHaveBeenCalled();
+});
+
+it("resumes a reply when an accepted media-only root is no longer available", async () => {
+  const ctx = context("", "reply");
+  ctx.providerState = {
+    blueskyTarget: targetFor(2),
+    blueskyReceipts: [ref(1)],
+  };
+  createRecord.mockResolvedValue({ data: ref(2) });
+  expect(await run(ctx)).toMatchObject({ platformPostId: ref(1).uri });
+  expect(createRecord).toHaveBeenCalledOnce();
 });

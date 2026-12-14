@@ -10,6 +10,7 @@ import {
   PublishContinuation,
 } from "../../errors";
 import { recordPublication } from "../../post-receipt";
+import { savePublishProgress } from "../../publish-progress";
 import type { PublishContext } from "../../types";
 import { facebookMediaId, pagePostId, storyCheckpoint } from "./checkpoint";
 import { POLL_INTERVAL_MS, POLL_MAX_ATTEMPTS, PROVIDER } from "./constants";
@@ -112,18 +113,18 @@ export const publishStory = Effect.fnUntraced(function* (
   }
   const persist = ctx.persistProviderState;
   const save = (mediaId: string, polls: number) =>
-    persist
-      ? Effect.tryPromise({
-          try: () =>
-            persist({
-              facebookPageId: profile.profileId,
-              facebookStoryMediaId: mediaId,
-              facebookStoryType: kind,
-              facebookPolls: polls,
-            }),
-          catch: () => ambiguousPublish(PROVIDER),
-        })
-      : Effect.void;
+    savePublishProgress(
+      PROVIDER,
+      persist,
+      {
+        facebookPageId: profile.profileId,
+        facebookStoryMediaId: mediaId,
+        facebookStoryType: kind,
+        facebookPolls: polls,
+      },
+      polls === 0 ? profile.profileId : undefined
+    );
+
   const defer = Effect.fnUntraced(function* (mediaId: string, polls: number) {
     if (!persist || polls >= POLL_MAX_ATTEMPTS) {
       return yield* ambiguousPublish(PROVIDER);

@@ -1,6 +1,13 @@
 import { readFile } from "node:fs/promises";
-import { getConnection, verifyPrivateYouTubeVideo } from "@delulu/connections";
 import {
+  ConnectionStore,
+  facebookPermalink,
+  getConnection,
+  verifyPrivateYouTubeVideo,
+} from "@delulu/connections";
+import { confirmedPublication, runPublish } from "@delulu/connections/worker";
+import {
+  contentFingerprint,
   JobId,
   MediaId,
   makeId,
@@ -11,12 +18,25 @@ import {
   PostTargetId,
   TokenCipher,
 } from "@delulu/core";
-import { instagramStoryIssue } from "@delulu/core/publishing/instagram";
-import { linkedInContentIssue } from "@delulu/core/publishing/linkedin";
+import { blueskyPostUri } from "@delulu/core/publishing/bluesky";
 import {
+  facebookLinkIssue,
+  facebookStoryIssue,
+  facebookStoryMediaIssue,
+} from "@delulu/core/publishing/facebook";
+import { googleBusinessSubmissionIssues } from "@delulu/core/publishing/google-business";
+import { instagramContentIssue } from "@delulu/core/publishing/instagram";
+import { linkedInContentIssue } from "@delulu/core/publishing/linkedin";
+import { pinterestContentIssue } from "@delulu/core/publishing/pin-content";
+import {
+  blueskyPostRef,
   SocialPublishInputSchema,
   type SocialPublishInputType,
 } from "@delulu/core/publishing/post";
+import {
+  threadsPreviewIssue,
+  threadsSequenceIssue,
+} from "@delulu/core/publishing/threads";
 import { youtubeContentIssue } from "@delulu/core/publishing/youtube";
 import { makePostgresConnectionStore } from "@delulu/db";
 import { makePostgresTypes } from "@delulu/db/postgres-types";
@@ -29,7 +49,7 @@ import {
 import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Layer, Redacted } from "effect";
 import { SqlClient } from "effect/sql";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { publishTarget } from "./publish-target";
 import { resolveMediaUrls } from "./resolve-media-urls";
@@ -53,8 +73,33 @@ const DEFAULT_CASES = [
 ] as const;
 const AVAILABLE_CASES = [
   ...DEFAULT_CASES,
+  "google_business-update",
+  "google_business-event",
+  "google_business-offer",
+  "bluesky-text",
+  "bluesky-images",
+  "bluesky-video",
+  "bluesky-thread",
+  "bluesky-card",
+  "bluesky-reply",
+  "bluesky-quote",
+  "pinterest-image",
+  "pinterest-video",
+  "threads-text",
+  "threads-image",
+  "threads-video",
+  "threads-mixed-carousel",
+  "threads-sequence",
+  "facebook-text",
+  "facebook-link",
+  "facebook-photo",
+  "facebook-album",
+  "facebook-reel",
+  "facebook-photo-story",
+  "facebook-video-story",
   "youtube-private",
   "instagram-story",
+  "instagram-trial-reel",
   "instagram-mixed-carousel",
   "linkedin-text",
   "linkedin-mentions",
@@ -69,16 +114,42 @@ const RUN_ID = /^[a-zA-Z0-9_-]{6,80}$/;
 const HTTPS_URL = /^https:\/\//;
 
 const PublishablePlatform = z.enum([
+  "GOOGLE_BUSINESS",
+  "BLUESKY",
+  "FACEBOOK",
   "INSTAGRAM",
   "TWITTER",
   "LINKEDIN",
   "TIKTOK",
+  "THREADS",
+  "PINTEREST",
   "YOUTUBE",
 ]);
+const profileId = z
+  .string()
+  .regex(/^[1-9][0-9]*$/)
+  .optional();
 const LiveCase = z.object({
   name: z.enum(AVAILABLE_CASES),
   platform: PublishablePlatform,
   connectionId: z.string().min(1),
+  blueskyDid: z
+    .string()
+    .refine((did) =>
+      blueskyPostUri.test(`at://${did}/app.bsky.feed.post/check`)
+    )
+    .optional(),
+  googleBusinessAccount: z
+    .string()
+    .regex(/^accounts\/[A-Za-z0-9_-]+$/)
+    .optional(),
+  googleBusinessLocation: z
+    .string()
+    .regex(/^locations\/[A-Za-z0-9_-]+$/)
+    .optional(),
+  pageId: profileId,
+  threadsProfileId: profileId,
+  pinterestUsername: z.string().regex(/^\S+$/).optional(),
   content: SocialPublishInputSchema,
 });
 const LiveManifest = z.object({ cases: z.array(LiveCase) });
@@ -154,12 +225,520 @@ const assertLinkedInFormat = (entry: LiveCase, forPublication: boolean) => {
   }
 };
 
+function isExampleUrl(value: string | undefined) {
+  if (!(value && URL.canParse(value))) {
+    return false;
+  }
+  const host = new URL(value).hostname;
+  return host === "example.test" || host.endsWith(".example.test");
+}
+
+function verificationProfile(entry: LiveCase) {
+  if (entry.platform === "GOOGLE_BUSINESS") {
+    return entry.googleBusinessLocation;
+  }
+  if (entry.platform === "BLUESKY") {
+    return entry.blueskyDid;
+  }
+  if (entry.platform === "PINTEREST") {
+    return entry.pinterestUsername;
+  }
+  if (entry.platform === "FACEBOOK") {
+    return entry.pageId;
+  }
+  if (entry.platform === "THREADS") {
+    return entry.threadsProfileId;
+  }
+}
+
+// Profile selection can change after manifest validation and before the worker
+// loads the account. Keep the worker's lease and authorization guard as well.
+function profileProgress(
+  selectedProfileId: string,
+  persist: NonNullable<Parameters<typeof runPublish>[1]["persistProviderState"]>
+): typeof persist {
+  return async (state, guard) => {
+    if (guard && guard.beforePublishTo !== selectedProfileId) {
+      throw new Error("Selected profile changed during verification");
+    }
+    await persist(state, guard);
+  };
+}
+
+function facebookKind(entry: LiveCase) {
+  if (entry.name.endsWith("-story")) {
+    return "story";
+  }
+  return entry.name === "facebook-reel" ? "reel" : "feed";
+}
+
+function assertPageFormat(entry: LiveCase, forPublication: boolean) {
+  const provider = entry.content.providerSettings;
+  if (
+    !entry.pageId ||
+    provider?.type !== "FACEBOOK" ||
+    provider.settings.privacy !== "PUBLIC" ||
+    provider.socialProviderId !== entry.connectionId
+  ) {
+    throw new Error("Select the public Facebook Page and matching connection");
+  }
+  const { settings } = provider;
+  const segments = entry.content.content;
+  if (
+    segments.length !== 1 ||
+    Boolean(settings.shareToStory) !== (facebookKind(entry) === "story") ||
+    Boolean(settings.destinationLink) !== (entry.name === "facebook-link") ||
+    facebookStoryIssue(settings, segments) ||
+    facebookLinkIssue(settings.destinationLink, segments)
+  ) {
+    throw new Error("Facebook settings do not match the selected format");
+  }
+  const sources = [
+    settings.destinationLink,
+    ...segments[0]!.media.map((item) => item.url),
+  ];
+  if (
+    forPublication &&
+    (entry.pageId === "1" ||
+      entry.connectionId === "connection_facebook" ||
+      sources.some(isExampleUrl))
+  ) {
+    throw new Error(
+      "Replace the example Page, connection, link and media before publishing"
+    );
+  }
+}
+
+function assertBusinessFormat(entry: LiveCase, forPublication: boolean) {
+  const provider = entry.content.providerSettings;
+  if (
+    !(entry.googleBusinessAccount && entry.googleBusinessLocation) ||
+    provider?.type !== "GOOGLE_BUSINESS" ||
+    provider.socialProviderId !== entry.connectionId ||
+    entry.content.socialProviderId !== entry.connectionId
+  ) {
+    throw new Error(
+      "Select a matching Business Profile account, location and connection"
+    );
+  }
+  const settings = provider.settings;
+  const topic =
+    entry.name === "google_business-update"
+      ? "STANDARD"
+      : entry.name === "google_business-event"
+        ? "EVENT"
+        : "OFFER";
+  if (settings.topicType !== topic || entry.content.content[0]?.order !== 0) {
+    throw new Error(
+      "Business Profile topic or order does not match the selected case"
+    );
+  }
+  const issues = googleBusinessSubmissionIssues(
+    settings,
+    entry.content.content,
+    (item) => item.mediaType
+  );
+  if (issues.length) {
+    throw new Error(issues.join(". "));
+  }
+  if (
+    forPublication &&
+    (entry.googleBusinessAccount === "accounts/example" ||
+      entry.googleBusinessLocation === "locations/example" ||
+      entry.connectionId === "connection_google_business" ||
+      isExampleUrl(settings.callToActionUrl) ||
+      isExampleUrl(settings.offerRedeemUrl) ||
+      settings.offerCouponCode === "EXAMPLE" ||
+      entry.content.content.some((segment) =>
+        segment.media.some((item) => isExampleUrl(item.url))
+      ))
+  ) {
+    throw new Error(
+      "Replace example Business Profile destination, terms, links and photo"
+    );
+  }
+}
+
+// Read the approved location and manager again when the publisher loads or
+// refreshes credentials. The worker still checks the active lease before create.
+function businessVerificationStore(
+  entry: LiveCase,
+  store: Layer.Layer<ConnectionStore>
+) {
+  return Layer.effect(
+    ConnectionStore,
+    Effect.map(ConnectionStore, (original) =>
+      ConnectionStore.of({
+        ...original,
+        getSocialProviderWithDecryptedTokens: (id) =>
+          original
+            .getSocialProviderWithDecryptedTokens(id)
+            .pipe(
+              Effect.map((profile) =>
+                profile &&
+                id === entry.connectionId &&
+                profile._id === id &&
+                profile.socialType === "GOOGLE_BUSINESS" &&
+                profile.profileId === entry.googleBusinessLocation &&
+                profile.googleBusinessAccount === entry.googleBusinessAccount
+                  ? profile
+                  : null
+              )
+            ),
+      })
+    )
+  ).pipe(Layer.provide(store));
+}
+
+function assertBlueskyFormat(entry: LiveCase, forPublication: boolean) {
+  const provider = entry.content.providerSettings;
+  const segments = entry.content.content;
+  if (
+    !entry.blueskyDid ||
+    provider?.type !== "BLUESKY" ||
+    provider.socialProviderId !== entry.connectionId ||
+    entry.content.socialProviderId !== entry.connectionId
+  ) {
+    throw new Error("Select the Bluesky DID and matching connection");
+  }
+  const { reference, card, replyDisabled } = provider.settings;
+  const expectedReference =
+    entry.name === "bluesky-quote"
+      ? "quote"
+      : entry.name === "bluesky-reply"
+        ? "reply"
+        : undefined;
+  if (
+    replyDisabled ||
+    reference?.kind !== expectedReference ||
+    Boolean(card) !== (entry.name === "bluesky-card") ||
+    segments.some(
+      (segment, index) =>
+        segment.order !== index ||
+        !(segment.text.trim() || segment.media.length)
+    )
+  ) {
+    throw new Error(
+      "Bluesky settings or segment order do not match the selected format"
+    );
+  }
+  const exampleDid = "did:plc:abcdefghijklmnopqrstuvwx";
+  if (
+    forPublication &&
+    (entry.blueskyDid === exampleDid ||
+      entry.connectionId === "connection_bluesky" ||
+      isExampleUrl(card?.uri) ||
+      (reference &&
+        [reference.post, reference.root].some(
+          (ref) =>
+            ref.uri.startsWith(`at://${exampleDid}/`) ||
+            ref.cid === "bafyrei" + "a".repeat(52)
+        )) ||
+      segments.some((segment) =>
+        segment.media.some((media) => isExampleUrl(media.url))
+      ))
+  ) {
+    throw new Error(
+      "Replace example Bluesky identity, references, links and media"
+    );
+  }
+}
+
+function assertThreadsFormat(entry: LiveCase, forPublication: boolean) {
+  const provider = entry.content.providerSettings;
+  const segments = entry.content.content;
+  if (
+    !entry.threadsProfileId ||
+    provider?.type !== "THREADS" ||
+    provider.socialProviderId !== entry.connectionId ||
+    entry.content.socialProviderId !== entry.connectionId
+  ) {
+    throw new Error("Select the Threads profile and matching connection");
+  }
+  const preview = provider.settings.previewLink;
+  const issue =
+    threadsPreviewIssue(preview, Boolean(segments[0]?.media.length)) ??
+    threadsSequenceIssue(segments, (item) => item.mediaType);
+  if (issue) {
+    throw new Error(issue);
+  }
+  if (segments.some((segment, index) => segment.order !== index)) {
+    throw new Error("Threads segments must be in zero-based order");
+  }
+  if (
+    forPublication &&
+    (entry.threadsProfileId === "1" ||
+      entry.connectionId === "connection_threads" ||
+      isExampleUrl(preview) ||
+      segments.some((segment) =>
+        segment.media.some((item) => isExampleUrl(item.url))
+      ))
+  ) {
+    throw new Error(
+      "Replace the example Threads profile, connection, preview and media before publishing"
+    );
+  }
+}
+
+function assertPinFormat(entry: LiveCase, forPublication: boolean) {
+  const provider = entry.content.providerSettings;
+  const segment = entry.content.content[0];
+  const media = segment?.media[0];
+  const video = entry.name === "pinterest-video";
+  if (
+    !entry.pinterestUsername ||
+    provider?.type !== "PINTEREST" ||
+    provider.socialProviderId !== entry.connectionId ||
+    entry.content.socialProviderId !== entry.connectionId
+  ) {
+    throw new Error("Select the matching Pinterest username and connection");
+  }
+  const { boardId, boardSectionId, destinationLink } = provider.settings;
+  const issue = pinterestContentIssue(
+    entry.content.content,
+    (item) => item.mediaType
+  );
+  if (issue) {
+    throw new Error(issue);
+  }
+  if (
+    !boardId ||
+    Boolean(boardSectionId) !== video ||
+    !destinationLink ||
+    !segment?.title?.trim() ||
+    !segment.text.trim() ||
+    !media?.altText?.trim() ||
+    segment.order !== 0 ||
+    media.thumbnailTimestamp !== undefined ||
+    Boolean(media.thumbnailBucketUrl) !== video ||
+    (video && !media.thumbnailBucketUrl?.startsWith("https://"))
+  ) {
+    throw new Error(
+      "Check the Pin board, section, title, description, link, alt text and cover"
+    );
+  }
+  if (
+    forPublication &&
+    (entry.pinterestUsername === "example_pinner" ||
+      entry.connectionId === "connection_pinterest" ||
+      boardId === "1" ||
+      boardSectionId === "2" ||
+      [destinationLink, media.url, media.thumbnailBucketUrl].some(isExampleUrl))
+  ) {
+    throw new Error(
+      "Replace the example Pinterest account, board, section, destination and media"
+    );
+  }
+}
+
+async function runProcessingSteps(step: () => Promise<number | null>) {
+  const deadline = Date.now() + 6 * 60_000;
+  for (let attempt = 0; attempt < 31; attempt++) {
+    const next = await step();
+    if (next === null) {
+      return null;
+    }
+    if (!Number.isSafeInteger(next) || next <= 0 || next >= deadline) {
+      break;
+    }
+    await new Promise((resolve) =>
+      setTimeout(resolve, Math.max(0, next - Date.now()))
+    );
+    if (Date.now() >= deadline) {
+      break;
+    }
+  }
+  throw new Error(
+    "Provider processing incomplete. Inspect the existing run before continuing."
+  );
+}
+
+function verificationReceipt(receipt: unknown) {
+  const state = z.record(z.string(), z.unknown()).parse(receipt);
+  const execution = z
+    .object({
+      status: z.literal("PUBLISHED"),
+      result: z.object({
+        postId: z.string(),
+        platformId: z.string(),
+        platformPostId: z.string(),
+        platformPostUrl: z.string(),
+        postedAt: z.coerce.date(),
+      }),
+    })
+    .optional()
+    .parse(state.executionOutcome);
+  return { state, execution };
+}
+function assertPinReceipt(
+  entry: LiveCase,
+  target: {
+    receipt: unknown;
+    postId: string;
+    platformPostId: string | null;
+    platformPostUrl: string | null;
+  }
+) {
+  const { state, execution } = verificationReceipt(target.receipt);
+  const saved = confirmedPublication(
+    "PINTEREST",
+    { platform: "PINTEREST", values: entry.content.providerSettings?.settings },
+    state,
+    1,
+    {
+      postId: target.postId,
+      connectionId: entry.connectionId,
+      profileId: entry.pinterestUsername,
+      username: entry.pinterestUsername,
+    },
+    execution?.result
+  );
+  if (
+    state.stage !== "pinterest_published" ||
+    !entry.pinterestUsername ||
+    state.profileId !== entry.pinterestUsername ||
+    !saved ||
+    saved.platformPostId !== target.platformPostId ||
+    saved.platformPostUrl !== target.platformPostUrl ||
+    (execution && execution.result.platformPostUrl !== target.platformPostUrl)
+  ) {
+    throw new Error("Missing or mismatched Pinterest receipt");
+  }
+}
+
+function assertBusinessReceipt(
+  entry: LiveCase,
+  target: {
+    receipt: unknown;
+    postId: string;
+    platformPostId: string | null;
+    platformPostUrl: string | null;
+  }
+) {
+  const { state, execution } = verificationReceipt(target.receipt);
+  const saved = confirmedPublication(
+    "GOOGLE_BUSINESS",
+    {
+      platform: "GOOGLE_BUSINESS",
+      values: entry.content.providerSettings?.settings,
+    },
+    state,
+    entry.content.content.length,
+    {
+      postId: target.postId,
+      connectionId: entry.connectionId,
+      profileId: entry.googleBusinessLocation,
+      googleBusinessAccount: entry.googleBusinessAccount,
+      username: null,
+    },
+    execution?.result
+  );
+  if (
+    !saved ||
+    saved.platformPostId !== target.platformPostId ||
+    saved.platformPostUrl !== target.platformPostUrl ||
+    !(state.platform === "GOOGLE_BUSINESS" || state.googleBusinessTarget)
+  ) {
+    throw new Error("Missing or mismatched Business Profile receipt");
+  }
+}
+
+function assertBlueskyReceipt(
+  entry: LiveCase,
+  target: {
+    receipt: unknown;
+    postId: string;
+    platformPostId: string | null;
+    platformPostUrl: string | null;
+  }
+) {
+  const { state, execution } = verificationReceipt(target.receipt);
+  const saved = confirmedPublication(
+    "BLUESKY",
+    { platform: "BLUESKY", values: entry.content.providerSettings?.settings },
+    state,
+    entry.content.content.length,
+    {
+      postId: target.postId,
+      connectionId: entry.connectionId,
+      profileId: entry.blueskyDid,
+      username: null,
+    },
+    execution?.result
+  );
+  if (
+    !(state.blueskyTarget && saved) ||
+    saved.platformPostId !== target.platformPostId ||
+    saved.platformPostUrl !== target.platformPostUrl ||
+    !z.array(blueskyPostRef).safeParse(state.blueskyReceipts).success
+  ) {
+    throw new Error("Missing or mismatched Bluesky receipt");
+  }
+}
+
+function assertThreadsReceipt(
+  entry: LiveCase,
+  target: { receipt: unknown; postId: string; platformPostId: string | null }
+) {
+  const { state, execution } = verificationReceipt(target.receipt);
+  const segmentCount = entry.content.content.length;
+  const owner = {
+    postId: target.postId,
+    connectionId: entry.connectionId,
+    profileId: entry.threadsProfileId,
+    username: null,
+  };
+  const saved = confirmedPublication(
+    "THREADS",
+    { platform: "THREADS", values: entry.content.providerSettings?.settings },
+    state,
+    segmentCount,
+    owner,
+    execution?.result
+  );
+  if (
+    !(state.threadTarget && saved) ||
+    saved.platformPostId !== target.platformPostId
+  ) {
+    throw new Error("Missing or mismatched Threads segment receipts");
+  }
+}
+
 const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
+  if (entry.platform === "GOOGLE_BUSINESS") {
+    assertBusinessFormat(entry, forPublication);
+  }
   const types = mediaTypes(entry);
   const segments = entry.content.content.length;
+  if (entry.platform === "BLUESKY") {
+    assertBlueskyFormat(entry, forPublication);
+  }
   const expectedPlatform = entry.name.split("-")[0]?.toUpperCase();
   if (entry.platform !== expectedPlatform) {
     throw new Error(`${entry.name} must use ${expectedPlatform}`);
+  }
+  if (entry.platform === "FACEBOOK") {
+    assertPageFormat(entry, forPublication);
+  }
+  if (entry.platform === "THREADS") {
+    assertThreadsFormat(entry, forPublication);
+  }
+  if (entry.platform === "PINTEREST") {
+    assertPinFormat(entry, forPublication);
+  }
+  if (entry.platform === "INSTAGRAM") {
+    const provider = entry.content.providerSettings;
+    const settings =
+      provider?.type === "INSTAGRAM" ? provider.settings : undefined;
+    if (
+      (provider && !settings) ||
+      Boolean(settings?.shareToStory) !== (entry.name === "instagram-story") ||
+      Boolean(settings?.trialReels) !==
+        (entry.name === "instagram-trial-reel") ||
+      instagramContentIssue(settings, entry.content.content)
+    ) {
+      throw new Error("Instagram settings do not match the selected format");
+    }
   }
   if (entry.platform === "LINKEDIN") {
     assertLinkedInFormat(entry, forPublication);
@@ -171,6 +750,47 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
 
   const valid = (() => {
     switch (entry.name) {
+      case "google_business-update":
+        return exact("IMAGE", 1);
+      case "google_business-event":
+      case "google_business-offer":
+        return types.length === 0;
+      case "bluesky-thread":
+        return segments >= 2 && types.length === 0;
+      case "bluesky-images":
+        return segments === 1 && multiple("IMAGE");
+      case "bluesky-card":
+      case "bluesky-quote":
+      case "bluesky-reply":
+      case "bluesky-text":
+      case "threads-text":
+        return segments === 1 && types.length === 0;
+      case "pinterest-image":
+      case "threads-image":
+        return segments === 1 && exact("IMAGE", 1);
+      case "pinterest-video":
+      case "bluesky-video":
+      case "threads-video":
+        return segments === 1 && exact("VIDEO", 1);
+      case "threads-mixed-carousel":
+        return (
+          segments === 1 && types.includes("IMAGE") && types.includes("VIDEO")
+        );
+      case "threads-sequence":
+        return segments >= 2;
+      case "facebook-text":
+      case "facebook-link":
+        return (
+          types.length === 0 && Boolean(entry.content.content[0]?.text.trim())
+        );
+      case "facebook-photo":
+      case "facebook-photo-story":
+        return exact("IMAGE", 1);
+      case "facebook-album":
+        return multiple("IMAGE");
+      case "facebook-reel":
+      case "facebook-video-story":
+        return exact("VIDEO", 1);
       case "youtube-private": {
         const provider = entry.content.providerSettings;
         const segment = entry.content.content[0];
@@ -200,13 +820,15 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
           )
         );
       }
-      case "instagram-story": {
-        const settings = entry.content.providerSettings;
+      case "instagram-story":
+        return exact("VIDEO", 1) || exact("IMAGE", 1);
+      case "instagram-trial-reel": {
+        const provider = entry.content.providerSettings;
         return (
-          settings?.type === "INSTAGRAM" &&
-          settings.settings.shareToStory &&
-          !instagramStoryIssue(settings.settings, entry.content.content) &&
-          (exact("VIDEO", 1) || exact("IMAGE", 1))
+          provider?.type === "INSTAGRAM" &&
+          provider.settings.graduationStrategy === "MANUAL" &&
+          !provider.settings.shareToFeed &&
+          exact("VIDEO", 1)
         );
       }
       case "instagram-mixed-carousel":
@@ -291,6 +913,24 @@ const assertCaseShape = (entry: LiveCase, forPublication = false): void => {
   }
 };
 
+const firstByteRange = /^bytes 0-0\/(\d+)$/;
+function mediaMetadata(response: Response) {
+  const raw =
+    response.status === 206
+      ? firstByteRange.exec(response.headers.get("content-range") ?? "")?.[1]
+      : response.headers.get("content-length");
+  const bytes = Number(raw);
+  return {
+    sizeBytes: Number.isSafeInteger(bytes) && bytes > 0 ? bytes : 0,
+    mimeType:
+      response.headers
+        .get("content-type")
+        ?.split(";")[0]
+        ?.trim()
+        .toLowerCase() ?? "",
+  };
+}
+
 const preflightMedia = async (manifest: z.infer<typeof LiveManifest>) => {
   const prepared = structuredClone(manifest);
   await Promise.all(
@@ -301,12 +941,16 @@ const preflightMedia = async (manifest: z.infer<typeof LiveManifest>) => {
     for (const segment of entry.content.content) {
       for (const item of segment.media) {
         media.set(item.url as string, item.mediaType);
-        if (entry.platform === "YOUTUBE" && item.thumbnailBucketUrl) {
+        if (
+          (entry.platform === "YOUTUBE" || entry.platform === "PINTEREST") &&
+          item.thumbnailBucketUrl
+        ) {
           media.set(item.thumbnailBucketUrl, "IMAGE");
         }
       }
     }
   }
+  const metadata = new Map<string, ReturnType<typeof mediaMetadata>>();
   await Promise.all(
     [...media].map(async ([url, type]) => {
       const response = await fetch(url, {
@@ -318,7 +962,9 @@ const preflightMedia = async (manifest: z.infer<typeof LiveManifest>) => {
       if (!response.ok) {
         throw new Error(`Live media preflight failed (${response.status})`);
       }
-      const contentType = response.headers.get("content-type") ?? "";
+      const info = mediaMetadata(response);
+      metadata.set(url, info);
+      const contentType = info.mimeType;
       const validType =
         (type === "IMAGE" && contentType.startsWith("image/")) ||
         (type === "VIDEO" && contentType.startsWith("video/")) ||
@@ -332,6 +978,30 @@ const preflightMedia = async (manifest: z.infer<typeof LiveManifest>) => {
       }
     })
   );
+  const stories = new Map<string, ReturnType<typeof mediaMetadata>>();
+  for (const entry of prepared.cases) {
+    if (entry.platform !== "FACEBOOK" || facebookKind(entry) !== "story") {
+      continue;
+    }
+    const item = entry.content.content[0]?.media[0];
+    const info = item?.url ? metadata.get(item.url) : undefined;
+    if (!(item && info)) {
+      throw new Error("Missing Story media");
+    }
+    const issue = facebookStoryMediaIssue({
+      ...info,
+      mediaType: item.mediaType.toLowerCase(),
+      width: null,
+      height: null,
+      durationSeconds: item.durationSeconds ?? null,
+      altText: item.altText ?? null,
+    });
+    if (issue) {
+      throw new Error(issue);
+    }
+    stories.set(entry.name, info);
+  }
+  return stories;
 };
 
 const mimeType = (url: string, type: "IMAGE" | "VIDEO" | "DOCUMENT") => {
@@ -351,6 +1021,8 @@ const loadManifest = async (path: string | URL) =>
   LiveManifest.parse(JSON.parse(await readFile(path, "utf8")));
 
 const requiresPublicUrl = (entry: LiveCase) =>
+  entry.platform !== "THREADS" &&
+  (entry.platform !== "FACEBOOK" || facebookKind(entry) === "reel") &&
   !(
     entry.platform === "TIKTOK" &&
     entry.content.providerSettings?.type === "TIKTOK" &&
@@ -382,6 +1054,639 @@ describe("live publishing case selection", () => {
     }
   });
 
+  it("preflights photo Story metadata before seeding any live job", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === "facebook-photo-story")!;
+    const request = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (url, init) => {
+        expect(url).toBe(entry.content.content[0]!.media[0]!.url);
+        expect(new Headers(init?.headers).get("range")).toBe("bytes=0-0");
+        return new Response(null, {
+          status: 206,
+          headers: {
+            "content-range": "bytes 0-0/10000000",
+            "content-type": "image/jpeg",
+          },
+        });
+      });
+    try {
+      const run = () => preflightMedia({ cases: [entry] });
+      expect((await run()).get(entry.name)).toEqual({
+        mimeType: "image/jpeg",
+        sizeBytes: 10_000_000,
+      });
+      request.mockResolvedValueOnce(
+        new Response(null, {
+          status: 206,
+          headers: {
+            "content-range": "bytes 0-0/10000001",
+            "content-type": "image/jpeg",
+          },
+        })
+      );
+      await expect(run()).rejects.toThrow("10 MB");
+    } finally {
+      request.mockRestore();
+    }
+  });
+
+  it("uses the complete Story size instead of the one-byte response length", () => {
+    const read = (status: number, headers: Record<string, string>) =>
+      mediaMetadata(
+        new Response(null, {
+          status,
+          headers: { "content-type": "image/png; charset=UTF-8", ...headers },
+        })
+      );
+    expect(read(200, { "content-length": "345" })).toEqual({
+      sizeBytes: 345,
+      mimeType: "image/png",
+    });
+    expect(
+      read(206, { "content-length": "1", "content-range": "bytes 0-0/12345" })
+    ).toEqual({ sizeBytes: 12_345, mimeType: "image/png" });
+    expect(read(206, { "content-length": "1" }).sizeBytes).toBe(0);
+    expect(read(206, { "content-range": "bytes 0-0/*" }).sizeBytes).toBe(0);
+  });
+
+  it("requires explicit Bluesky selection, matching DID, connection and format", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
+    const examples = cases.filter((item) => item.platform === "BLUESKY");
+    expect(examples).toHaveLength(7);
+    for (const entry of examples) {
+      expect(selectedCaseNames()).not.toContain(entry.name);
+      expect(() => assertCaseShape(entry, true)).toThrow(
+        "Replace example Bluesky"
+      );
+      expect(() =>
+        assertCaseShape({ ...entry, blueskyDid: undefined })
+      ).toThrow("Bluesky DID");
+      expect(() =>
+        assertCaseShape({ ...entry, connectionId: "another" })
+      ).toThrow("Bluesky DID");
+      expect(() =>
+        LiveCase.parse({ ...entry, blueskyDid: "fake.example.test" })
+      ).toThrow();
+      const ready = structuredClone(entry);
+      ready.blueskyDid = "did:web:studio.invalid";
+      ready.connectionId = "selected";
+      ready.content.socialProviderId = ready.connectionId;
+      const provider = ready.content.providerSettings;
+      if (provider?.type !== "BLUESKY") {
+        throw new Error("Missing Bluesky settings");
+      }
+      provider.socialProviderId = ready.connectionId;
+      const { card, reference } = provider.settings;
+      if (card || reference || ready.content.content[0]?.media.length) {
+        expect(() => assertCaseShape(ready, true)).toThrow(
+          "Replace example Bluesky"
+        );
+      }
+      if (card) {
+        card.uri = "https://studio.invalid/start";
+      }
+      if (reference) {
+        for (const ref of [reference.post, reference.root]) {
+          ref.uri = "at://did:web:studio.invalid/app.bsky.feed.post/source";
+          ref.cid = "bafyreia" + "b".repeat(50) + "a";
+        }
+        expect(() =>
+          assertCaseShape({ ...ready, name: "bluesky-text" }, true)
+        ).toThrow("settings");
+      }
+      for (const item of ready.content.content[0]!.media) {
+        item.url = item.url?.replace("example.test", "studio.invalid");
+      }
+      assertCaseShape(LiveCase.parse(ready), true);
+      expect(verificationProfile(ready)).toBe(ready.blueskyDid);
+      expect(await contentFingerprint(ready)).not.toBe(
+        await contentFingerprint({
+          ...ready,
+          blueskyDid: "did:web:changed.invalid",
+        })
+      );
+    }
+  });
+
+  it("checks every Bluesky URI, CID, root permalink and owner before accepting a thread", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === "bluesky-thread")!;
+    const did = entry.blueskyDid;
+    const owner = {
+      postId: "post",
+      connectionId: entry.connectionId,
+      profileId: did,
+      segmentCount: 3,
+    };
+    const receipts = ["one", "two", "three"].map((key) => ({
+      uri: `at://${did}/app.bsky.feed.post/${key}`,
+      cid: "bafyrei" + "a".repeat(52),
+    }));
+    const receipt = { blueskyTarget: owner, blueskyReceipts: receipts };
+    const target = {
+      receipt,
+      postId: "post",
+      platformPostId: receipts[0]!.uri,
+      platformPostUrl: `https://bsky.app/profile/${did}/post/one`,
+    };
+    assertBlueskyReceipt(entry, target);
+    for (const invalid of [
+      { ...target, postId: "other" },
+      { ...target, platformPostUrl: "https://example.test/wrong" },
+      { ...target, platformPostId: receipts[1]!.uri },
+      { ...target, receipt: { ...receipt, blueskyTarget: undefined } },
+      {
+        ...target,
+        receipt: { ...receipt, blueskyReceipts: receipts.slice(0, 2) },
+      },
+      {
+        ...target,
+        receipt: {
+          ...receipt,
+          blueskyReceipts: [receipts[0], receipts[1], receipts[1]],
+        },
+      },
+      {
+        ...target,
+        receipt: {
+          ...receipt,
+          blueskyReceipts: [
+            receipts[0],
+            receipts[1],
+            { ...receipts[2], cid: "invalid" },
+          ],
+        },
+      },
+    ]) {
+      expect(() => assertBlueskyReceipt(entry, invalid)).toThrow(
+        "Bluesky receipt"
+      );
+    }
+    entry.content.content[1]!.order = 0;
+    expect(() => assertCaseShape(entry)).toThrow("segment order");
+  });
+
+  it("keeps Business Profile verification opt-in and limits it to the selected location and topic", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
+    const examples = cases.filter(
+      (item) => item.platform === "GOOGLE_BUSINESS"
+    );
+    expect(examples).toHaveLength(3);
+    for (const entry of examples) {
+      expect(selectedCaseNames()).not.toContain(entry.name);
+      expect(() => assertCaseShape(entry, true)).toThrow(
+        "Replace example Business Profile"
+      );
+      expect(() =>
+        assertCaseShape({ ...entry, connectionId: "changed" })
+      ).toThrow("matching Business Profile");
+      expect(() =>
+        assertCaseShape({ ...entry, googleBusinessLocation: undefined })
+      ).toThrow("matching Business Profile");
+      expect(() =>
+        assertCaseShape({ ...entry, googleBusinessAccount: undefined })
+      ).toThrow("matching Business Profile");
+      expect(() =>
+        assertCaseShape({
+          ...entry,
+          name:
+            entry.name === "google_business-event"
+              ? "google_business-offer"
+              : "google_business-event",
+        })
+      ).toThrow("topic");
+      const ready = structuredClone(entry);
+      ready.googleBusinessLocation = "locations/123";
+      ready.googleBusinessAccount = "accounts/456";
+      ready.connectionId = "selected";
+      ready.content.socialProviderId = ready.connectionId;
+      const provider = ready.content.providerSettings;
+      if (provider?.type !== "GOOGLE_BUSINESS") {
+        throw new Error("Missing business settings");
+      }
+      provider.socialProviderId = ready.connectionId;
+      expect(() => assertCaseShape(ready, true)).toThrow(
+        "Replace example Business Profile"
+      );
+      const normalized = LiveCase.parse(
+        JSON.parse(
+          JSON.stringify(ready)
+            .replaceAll("example.test", "studio.invalid")
+            .replaceAll("EXAMPLE", "TESTCODE")
+        )
+      );
+      assertCaseShape(normalized, true);
+      expect(verificationProfile(normalized)).toBe("locations/123");
+      expect(await contentFingerprint(normalized)).not.toBe(
+        await contentFingerprint({
+          ...normalized,
+          googleBusinessAccount: "accounts/789",
+        })
+      );
+    }
+  });
+
+  it("stops Business Profile token reads after a manager or location change", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === "google_business-event")!;
+    const profile = {
+      _id: entry.connectionId,
+      socialType: "GOOGLE_BUSINESS" as const,
+      accessToken: "test",
+      profileId: entry.googleBusinessLocation,
+      googleBusinessAccount: entry.googleBusinessAccount,
+    };
+    const store = businessVerificationStore(
+      entry,
+      Layer.succeed(
+        ConnectionStore,
+        ConnectionStore.of({
+          getSocialProviderWithDecryptedTokens: () =>
+            Effect.succeed({ ...profile }),
+          updateSocialProvider: () => Effect.void,
+        })
+      )
+    );
+    const read = () =>
+      Effect.runPromise(
+        ConnectionStore.pipe(
+          Effect.flatMap((service) =>
+            service.getSocialProviderWithDecryptedTokens(entry.connectionId)
+          ),
+          Effect.provide(store)
+        )
+      );
+    expect(await read()).toEqual(profile);
+    profile.googleBusinessAccount = "accounts/other";
+    expect(await read()).toBeNull();
+    profile.googleBusinessAccount = entry.googleBusinessAccount;
+    profile.profileId = "locations/other";
+    expect(await read()).toBeNull();
+  });
+
+  it("requires a bound Google local post resource and the stored link", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === "google_business-event")!;
+    const owner = {
+      postId: "post",
+      connectionId: entry.connectionId,
+      topicType: "EVENT",
+    };
+    const receipt = {
+      ...owner,
+      profileId: entry.googleBusinessLocation,
+      platform: "GOOGLE_BUSINESS",
+      remoteId: "accounts/example/locations/example/localPosts/123",
+      searchUrl: "https://search.google.com/local/123",
+    };
+    const target = {
+      postId: "post",
+      platformPostId: receipt.remoteId,
+      platformPostUrl: receipt.searchUrl,
+      receipt,
+    };
+    assertBusinessReceipt(entry, target);
+    for (const changed of [
+      { ...entry, googleBusinessAccount: "accounts/456" },
+      { ...entry, googleBusinessLocation: "locations/123" },
+      { ...entry, connectionId: "other" },
+    ]) {
+      expect(() => assertBusinessReceipt(changed, target)).toThrow(
+        "Business Profile receipt"
+      );
+    }
+    for (const invalid of [
+      { ...target, postId: "other" },
+      { ...target, platformPostUrl: "https://example.test" },
+      { ...target, receipt: { ...receipt, topicType: "OFFER" } },
+      {
+        ...target,
+        receipt: {
+          googleBusinessPost: receipt.remoteId,
+          googleBusinessTarget: owner,
+          googleBusinessPolls: 1,
+        },
+      },
+    ]) {
+      expect(() => assertBusinessReceipt(entry, invalid)).toThrow(
+        "Business Profile receipt"
+      );
+    }
+  });
+
+  it("keeps Pinterest image and video verification opt-in", async () => {
+    Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const pins = cases.filter((entry) => entry.name.startsWith("pinterest-"));
+    expect(pins.map((entry) => entry.name)).toEqual([
+      "pinterest-image",
+      "pinterest-video",
+    ]);
+    for (const pin of pins) {
+      expect(selectedCaseNames()).not.toContain(pin.name);
+      expect(() => assertCaseShape(pin, true)).toThrow("Replace");
+      const provider = pin.content.providerSettings;
+      if (provider?.type !== "PINTEREST") {
+        throw new Error("Missing settings");
+      }
+      pin.pinterestUsername = "selected";
+      pin.connectionId = "connection_selected";
+      pin.content.socialProviderId = pin.connectionId;
+      provider.socialProviderId = pin.connectionId;
+      provider.settings.boardId = "222";
+      if (provider.settings.boardSectionId) {
+        provider.settings.boardSectionId = "333";
+      }
+      provider.settings.destinationLink = "https://shop.invalid/vase";
+      const media = pin.content.content[0]!.media[0]!;
+      media.url = media.url?.replace("example.test", "assets.invalid");
+      if (media.thumbnailBucketUrl) {
+        expect(() => assertCaseShape(pin, true)).toThrow("Replace");
+        media.thumbnailBucketUrl = "https://assets.invalid/cover.jpg";
+      }
+      assertCaseShape(pin, true);
+      expect(verificationProfile(pin)).toBe("selected");
+      expect(() =>
+        assertCaseShape({ ...pin, connectionId: "other" }, true)
+      ).toThrow("matching");
+      const hash = await contentFingerprint(pin);
+      provider.settings.boardId = "444";
+      expect(await contentFingerprint(pin)).not.toEqual(hash);
+      provider.settings.boardId = "";
+      expect(() => assertCaseShape(pin, true)).toThrow("board");
+    }
+  });
+  it("requires a Pin receipt for this profile, post, connection, board, section and URL", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === "pinterest-video")!;
+    const state = {
+      stage: "pinterest_published",
+      postId: "post",
+      connectionId: entry.connectionId,
+      profileId: entry.pinterestUsername,
+      boardId: "1",
+      boardSectionId: "2",
+      pinId: "456",
+    };
+    const target = {
+      postId: "post",
+      platformPostId: "456",
+      platformPostUrl: "https://www.pinterest.com/pin/456/",
+    };
+    const result = {
+      ...target,
+      platformId: entry.connectionId,
+      postedAt: new Date().toISOString(),
+    };
+    const receipt = {
+      ...state,
+      executionOutcome: { status: "PUBLISHED", result },
+    };
+    assertPinReceipt(entry, { ...target, receipt });
+    for (const patch of [
+      { postId: "other" },
+      { connectionId: "other" },
+      { profileId: "different" },
+      { profileId: undefined },
+      { boardId: "9" },
+      { boardSectionId: null },
+      { pinId: "123" },
+      {
+        executionOutcome: {
+          status: "PUBLISHED",
+          result: { ...result, platformPostId: "123" },
+        },
+      },
+    ]) {
+      expect(() =>
+        assertPinReceipt(entry, {
+          ...target,
+          receipt: { ...receipt, ...patch },
+        })
+      ).toThrow();
+    }
+    expect(() =>
+      assertPinReceipt(entry, {
+        ...target,
+        receipt,
+        platformPostUrl: "https://example.test",
+      })
+    ).toThrow();
+  });
+  it("preflights the Pin video cover as an image", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === "pinterest-video")!;
+    const request = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(
+        async () =>
+          new Response(null, { headers: { "content-type": "video/mp4" } })
+      );
+    try {
+      await expect(preflightMedia({ cases: [entry] })).rejects.toThrow(
+        "invalid content type"
+      );
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      request.mockRestore();
+    }
+  });
+  it("only continues a Pin video when requested and stops on a timeout or ambiguous failure", async () => {
+    vi.useFakeTimers();
+    try {
+      const step = vi
+        .fn()
+        .mockResolvedValueOnce(Date.now() + 10_000)
+        .mockResolvedValueOnce(null);
+      const pending = runProcessingSteps(step);
+      await vi.advanceTimersByTimeAsync(9999);
+      expect(step).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await pending;
+      expect(step).toHaveBeenCalledTimes(2);
+      const late = vi.fn().mockResolvedValue(Date.now() + 360_000);
+      await expect(runProcessingSteps(late)).rejects.toThrow("incomplete");
+      expect(late).toHaveBeenCalledTimes(1);
+      const failed = vi.fn().mockRejectedValue(new Error("uncertain"));
+      await expect(runProcessingSteps(failed)).rejects.toThrow("uncertain");
+      expect(failed).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps all five Threads formats opt-in and bound to one profile", async () => {
+    Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
+    expect(
+      selectedCaseNames().some((name) => name.startsWith("threads-"))
+    ).toBe(false);
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const examples = cases.filter((entry) => entry.platform === "THREADS");
+    expect(examples).toHaveLength(5);
+    for (const entry of examples) {
+      expect(() => assertCaseShape(entry, true)).toThrow("Replace");
+      expect(() =>
+        assertCaseShape({ ...entry, threadsProfileId: undefined })
+      ).toThrow("Threads");
+      expect(() =>
+        assertCaseShape({ ...entry, connectionId: "other" })
+      ).toThrow("Threads");
+      const ready = structuredClone(entry);
+      ready.threadsProfileId = "456";
+      ready.connectionId = "account";
+      ready.content.socialProviderId = "account";
+      const provider = ready.content.providerSettings;
+      if (provider?.type !== "THREADS") {
+        throw new Error("Missing Threads settings");
+      }
+      provider.socialProviderId = "account";
+      expect(verificationProfile(ready)).toBe("456");
+      expect(() => assertCaseShape(ready, true)).toThrow("Replace");
+      if (provider.settings.previewLink) {
+        provider.settings.previewLink = "https://launch.invalid/news";
+      }
+      for (const segment of ready.content.content) {
+        for (const item of segment.media) {
+          item.url = item.url?.replace("example.test", "launch.invalid");
+        }
+      }
+      assertCaseShape(ready, true);
+      expect(await contentFingerprint(ready)).not.toEqual(
+        await contentFingerprint({ ...ready, threadsProfileId: "789" })
+      );
+    }
+  });
+
+  it("checks the full ordered Threads sequence and its saved root even without a permalink", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const entry = cases.find((item) => item.name === "threads-sequence")!;
+    const owner = {
+      platform: "THREADS",
+      postId: "post",
+      connectionId: entry.connectionId,
+      profileId: entry.threadsProfileId,
+      segmentCount: 3,
+    };
+    const progress = {
+      threadTarget: owner,
+      publishedSegmentIds: ["123", "234", "345"],
+    };
+    const result = {
+      postId: "post",
+      platformId: entry.connectionId,
+      platformPostId: "123",
+      platformPostUrl: "",
+      postedAt: "2026-12-12T00:00:00Z",
+    };
+    const check = (receipt: unknown) =>
+      assertThreadsReceipt(entry, {
+        receipt,
+        postId: "post",
+        platformPostId: "123",
+      });
+    expect(requiresPublicUrl(entry)).toBe(false);
+    check(progress);
+    check({ ...progress, executionOutcome: { status: "PUBLISHED", result } });
+    for (const invalid of [
+      { ...progress, threadTarget: undefined },
+      { ...progress, threadTarget: { ...owner, profileId: "456" } },
+      { ...progress, publishedSegmentIds: ["123", "234"] },
+      { ...progress, publishedSegmentIds: ["234", "123", "345"] },
+      { ...progress, publishedSegmentIds: ["123", "234", "234"] },
+      {
+        ...progress,
+        executionOutcome: {
+          status: "PUBLISHED",
+          result: { ...result, platformPostId: "567" },
+        },
+      },
+    ]) {
+      expect(() => check(invalid)).toThrow("Threads segment receipts");
+    }
+    entry.content.content[2]!.order = 0;
+    expect(() => assertCaseShape(entry)).toThrow("zero-based order");
+    entry.content.content[2]!.order = 2;
+    entry.content.content[2]!.text = "a".repeat(501);
+    expect(() => assertCaseShape(entry)).toThrow("Post 3");
+  });
+
+  it("pins public writes to the selected Page while retaining accepted receipts", async () => {
+    const saved: string[] = [];
+    const persist = profileProgress("123", async (_, guard) => {
+      saved.push(guard?.beforePublishTo ?? "receipt");
+    });
+    await expect(persist({}, { beforePublishTo: "456" })).rejects.toThrow(
+      "profile changed"
+    );
+    await persist({}, { beforePublishTo: "123" });
+    await persist({ remoteId: "789" });
+    expect(saved).toEqual(["123", "receipt"]);
+  });
+
+  it("keeps Page cases opt-in and checks Page identity, privacy, format and destination", async () => {
+    Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
+    expect(
+      selectedCaseNames().some((name) => name.startsWith("facebook-"))
+    ).toBe(false);
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const pages = cases.filter((item) => item.platform === "FACEBOOK");
+    expect(pages).toHaveLength(7);
+    for (const entry of pages) {
+      process.env.DELULU_LIVE_CASES = entry.name;
+      expect(selectedCaseNames()).toEqual([entry.name]);
+      const provider = entry.content.providerSettings;
+      if (provider?.type !== "FACEBOOK") {
+        throw new Error("Missing Page settings");
+      }
+      const check = () => assertCaseShape(entry, true);
+      expect(check).toThrow("Replace");
+      entry.pageId = "246";
+      entry.connectionId = "connection_selected";
+      provider.socialProviderId = entry.connectionId;
+      if (entry.name !== "facebook-text") {
+        expect(check).toThrow("Replace");
+      }
+      for (const media of entry.content.content[0]!.media) {
+        media.url = media.url?.replace("media.example.test", "owned.test");
+      }
+      if (provider.settings.destinationLink) {
+        provider.settings.destinationLink = "https://owned.test/page";
+      }
+      expect(check).not.toThrow();
+      provider.settings.privacy = "ONLY_ME";
+      expect(check).toThrow();
+      provider.settings.privacy = "PUBLIC";
+      provider.settings.shareToStory = !provider.settings.shareToStory;
+      expect(check).toThrow();
+    }
+  });
   it("requires a private YouTube video with a title and optional secure thumbnail", async () => {
     Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
     expect(selectedCaseNames()).not.toContain("youtube-private");
@@ -423,6 +1728,46 @@ describe("live publishing case selection", () => {
     expect(selectedCaseNames()).toEqual(DEFAULT_CASES);
   });
 
+  it("prevents ordinary Reel verification from publishing a Story or Trial Reel", async () => {
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const reel = cases.find((item) => item.name === "instagram-reel")!;
+    const story = cases.find((item) => item.name === "instagram-story")!;
+    const provider = story.content.providerSettings;
+    if (provider?.type !== "INSTAGRAM") {
+      throw new Error("Missing Story");
+    }
+    reel.content.providerSettings = provider;
+    expect(() => assertCaseShape(reel)).toThrow("Instagram settings");
+    provider.settings.shareToStory = false;
+    provider.settings.trialReels = true;
+    expect(() => assertCaseShape(reel)).toThrow("Instagram settings");
+  });
+  it("requires explicit selection of a manual Trial Reel without feed sharing", async () => {
+    Reflect.deleteProperty(process.env, "DELULU_LIVE_CASES");
+    expect(selectedCaseNames()).not.toContain("instagram-trial-reel");
+    process.env.DELULU_LIVE_CASES = "instagram-trial-reel";
+    expect(selectedCaseNames()).toEqual(["instagram-trial-reel"]);
+    const { cases } = await loadManifest(
+      new URL("./live-publishing.manifest.example.json", import.meta.url)
+    );
+    const trial = cases.find((item) => item.name === "instagram-trial-reel")!;
+    const provider = trial.content.providerSettings;
+    if (provider?.type !== "INSTAGRAM") {
+      throw new Error("Missing Trial Reel");
+    }
+    const check = () => assertCaseShape(trial);
+    expect(check).not.toThrow();
+    provider.settings.trialReels = false;
+    expect(check).toThrow();
+    provider.settings.trialReels = true;
+    provider.settings.shareToFeed = true;
+    expect(check).toThrow();
+    provider.settings.shareToFeed = false;
+    provider.settings.graduationStrategy = "SS_PERFORMANCE";
+    expect(check).toThrow();
+  });
   it("selects Stories without adding a feed post", () => {
     process.env.DELULU_LIVE_CASES = "instagram-story";
     expect(selectedCaseNames()).toEqual(["instagram-story"]);
@@ -604,24 +1949,34 @@ liveDescribe("explicit production-account publishing matrix", () => {
           platform: string;
           workspaceId: string;
           memberId: string;
+          profileId: string;
+          googleBusinessAccount: string | null;
         }>`
-          SELECT c.id, c.platform, c.workspace_id AS "workspaceId",
+          SELECT c.metadata->>'googleBusinessAccount' AS "googleBusinessAccount",c.id, c.platform, c.profile_id AS "profileId", c.workspace_id AS "workspaceId",
                  wm.id AS "memberId"
-          FROM connections c
+          FROM active_connections c
           JOIN workspaces w ON w.id = c.workspace_id
           JOIN users u ON u.id = w.billing_owner_user_id
-          JOIN workspace_members wm
+          JOIN live_workspace_members wm
             ON wm.workspace_id = w.id AND wm.user_id = u.id AND wm.role = 'owner'
           WHERE c.id IN ${sql.in(connectionIds)}
             AND u.external_id = ${clerkUserId}
-            AND w.is_personal = true`;
+            AND w.is_personal = true AND w.deleted_at IS NULL`;
         const allowed = new Map(connections.map((row) => [row.id, row]));
 
         // Finish authorization and format preflight before creating any records.
         const uploads: LiveCase[] = [];
         for (const entry of cases) {
           const connection = allowed.get(entry.connectionId);
-          if (!connection || connection.platform !== entry.platform) {
+          const expectedProfile = verificationProfile(entry);
+          if (
+            !connection ||
+            connection.platform !== entry.platform ||
+            (entry.platform === "GOOGLE_BUSINESS" &&
+              connection.googleBusinessAccount !==
+                entry.googleBusinessAccount) ||
+            (expectedProfile && connection.profileId !== expectedProfile)
+          ) {
             throw new Error(
               `${entry.name} must reference an explicit matching connection in the user's personal workspace`
             );
@@ -650,7 +2005,9 @@ liveDescribe("explicit production-account publishing matrix", () => {
           }
           uploads.push(entry);
         }
-        yield* Effect.tryPromise(() => preflightMedia({ cases: uploads }));
+        const stories = yield* Effect.tryPromise(() =>
+          preflightMedia({ cases: uploads })
+        );
         const work = yield* sql.withTransaction(
           Effect.gen(function* () {
             const seeded: Array<{
@@ -666,7 +2023,12 @@ liveDescribe("explicit production-account publishing matrix", () => {
                 throw new Error("Authorized connection disappeared");
               }
               const externalId = `live:${runId}:${entry.name}`;
+              const fingerprint = verificationProfile(entry)
+                ? yield* Effect.promise(() => contentFingerprint(entry))
+                : null;
               const existing = yield* sql<{
+                fingerprint: string | null;
+                superseded: boolean;
                 jobId: string;
                 targetId: string;
                 targetStatus: string;
@@ -675,7 +2037,7 @@ liveDescribe("explicit production-account publishing matrix", () => {
                 platformPostId: string | null;
                 platformPostUrl: string | null;
               }>`
-                SELECT t.id AS "jobId", t.id AS "targetId", p.workspace_id AS "workspaceId",
+                SELECT p.creation_fingerprint AS fingerprint, (p.deleted_at IS NOT NULL OR t.superseded_at IS NOT NULL) AS superseded, t.id AS "jobId", t.id AS "targetId", p.workspace_id AS "workspaceId",
                        t.status AS "targetStatus", t.settings #>> '{values,privacy}' AS privacy,
                        t.platform_post_id AS "platformPostId",
                        t.platform_post_url AS "platformPostUrl"
@@ -685,6 +2047,16 @@ liveDescribe("explicit production-account publishing matrix", () => {
                   AND p.workspace_id = ${connection.workspaceId}
                   AND t.connection_id = ${entry.connectionId}`;
               if (existing[0]) {
+                if (
+                  verificationProfile(entry) &&
+                  (existing.length !== 1 ||
+                    existing[0].superseded ||
+                    existing[0].fingerprint !== fingerprint)
+                ) {
+                  throw new Error(
+                    "Run no longer matches the selected profile and content"
+                  );
+                }
                 if (
                   entry.platform === "YOUTUBE" &&
                   existing[0].privacy !== "PRIVATE"
@@ -703,7 +2075,10 @@ liveDescribe("explicit production-account publishing matrix", () => {
                       `${entry.name} has an incomplete persisted result in run ${runId}`
                     );
                   }
-                  if (entry.platform === "YOUTUBE") {
+                  if (
+                    entry.platform === "YOUTUBE" ||
+                    verificationProfile(entry)
+                  ) {
                     seeded.push({
                       name: entry.name,
                       ...existing[0],
@@ -725,6 +2100,7 @@ liveDescribe("explicit production-account publishing matrix", () => {
               const targetId = makeId(PostTargetId);
               const jobId = makeId(JobId);
               const groupId = makeId(PostGroupId);
+              const story = stories.get(entry.name);
               const segments = [];
               for (const segment of entry.content.content) {
                 const mediaReferences = [];
@@ -737,7 +2113,7 @@ liveDescribe("explicit production-account publishing matrix", () => {
                     VALUES (${mediaId}, ${connection.workspaceId},
                       ${media.bucketKey ?? `live/${runId}/${entry.name}/${mediaId}`},
                       ${url}, ${media.mediaType.toLowerCase()},
-                      ${mimeType(url, media.mediaType)}, 0,
+                      ${story?.mimeType ?? mimeType(url, media.mediaType)}, ${story?.sizeBytes ?? 0},
                       ${media.durationSeconds ?? null}, ${media.altText ?? null},
                       ${JSON.stringify(media.thumbnailBucketUrl ? [media.thumbnailBucketUrl] : [])}::jsonb,
                       'ready')`;
@@ -770,10 +2146,10 @@ liveDescribe("explicit production-account publishing matrix", () => {
               };
               yield* sql`INSERT INTO posts
                 (id, workspace_id, status, content, created_by_member_id, source,
-                 external_submission_id)
+                 external_submission_id, creation_fingerprint)
                 VALUES (${postId}, ${connection.workspaceId}, 'scheduled',
                   ${JSON.stringify(content)}::jsonb, ${connection.memberId}, 'api',
-                  ${externalId})`;
+                  ${externalId},${fingerprint})`;
               yield* sql`INSERT INTO post_targets
                 (id, post_id, connection_id, group_id, settings, status)
                 VALUES (${targetId}, ${postId}, ${entry.connectionId}, ${groupId},
@@ -790,8 +2166,12 @@ liveDescribe("explicit production-account publishing matrix", () => {
         );
 
         for (const item of work) {
+          const entry = cases.find((value) => value.name === item.name);
+          if (!entry) {
+            throw new Error(`Missing manifest case ${item.name}`);
+          }
           if (!item.alreadyPublished) {
-            yield* Effect.tryPromise(() =>
+            const step = () =>
               publishTarget(
                 {
                   id: item.jobId,
@@ -803,16 +2183,51 @@ liveDescribe("explicit production-account publishing matrix", () => {
                   runAt: Date.now(),
                   maxAttempts: 1,
                 },
-                PublishLayer
-              )
+                PublishLayer,
+                async (platform, ctx, store) => {
+                  if (
+                    platform !== entry.platform ||
+                    ctx.socialProviderId !== entry.connectionId
+                  ) {
+                    throw new Error("Verification target changed");
+                  }
+                  const selectedProfile = verificationProfile(entry);
+                  if (!selectedProfile) {
+                    return runPublish(platform, ctx, store);
+                  }
+                  if (!ctx.persistProviderState) {
+                    throw new Error("Missing verification checkpoint");
+                  }
+                  return runPublish(
+                    platform,
+                    {
+                      ...ctx,
+                      persistProviderState: profileProgress(
+                        selectedProfile,
+                        ctx.persistProviderState
+                      ),
+                    },
+                    platform === "GOOGLE_BUSINESS"
+                      ? businessVerificationStore(entry, store)
+                      : store
+                  );
+                }
+              );
+            yield* Effect.tryPromise(() =>
+              entry.name === "pinterest-video" ||
+              entry.platform === "GOOGLE_BUSINESS"
+                ? runProcessingSteps(step)
+                : step()
             );
           }
           const result = yield* sql<{
             status: string;
+            receipt: unknown;
+            postId: string;
             platformPostId: string | null;
             platformPostUrl: string | null;
             error: string | null;
-          }>`SELECT status, platform_post_id AS "platformPostId",
+          }>`SELECT status,post_id AS "postId",provider_state AS receipt, platform_post_id AS "platformPostId",
                    platform_post_url AS "platformPostUrl", error
               FROM post_targets WHERE id = ${item.targetId}`;
           const target = result[0];
@@ -822,9 +2237,35 @@ liveDescribe("explicit production-account publishing matrix", () => {
             );
           }
           expect(target.platformPostId, item.name).toBeTruthy();
-          const entry = cases.find((value) => value.name === item.name);
-          if (!entry) {
-            throw new Error(`Missing manifest case ${item.name}`);
+          if (entry.platform === "GOOGLE_BUSINESS") {
+            assertBusinessReceipt(entry, target);
+          }
+          if (entry.platform === "BLUESKY") {
+            assertBlueskyReceipt(entry, target);
+          }
+          if (entry.platform === "PINTEREST") {
+            assertPinReceipt(entry, target);
+          }
+          if (entry.platform === "THREADS") {
+            assertThreadsReceipt(entry, target);
+          }
+          if (entry.platform === "FACEBOOK") {
+            expect(target.receipt).toMatchObject({
+              platform: "FACEBOOK",
+              postId: target.postId,
+              kind: facebookKind(entry),
+              profileId: entry.pageId,
+              connectionId: entry.connectionId,
+              remoteId: target.platformPostId,
+            });
+            if (target.platformPostUrl) {
+              expect(
+                facebookPermalink(
+                  target.platformPostUrl,
+                  facebookKind(entry) === "story" ? "story" : "post"
+                )
+              ).toBe(target.platformPostUrl);
+            }
           }
           if (entry.platform === "YOUTUBE") {
             const profile = yield* makePostgresConnectionStore.pipe(

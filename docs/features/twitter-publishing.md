@@ -70,3 +70,11 @@ automatically after the worker lease expires.
 
 Provider references: [Create Posts](https://docs.x.com/x-api/posts/create-post)
 and [Articles](https://docs.x.com/x-api/articles/introduction).
+
+## Recovery after a disconnect
+
+The publishing worker checks the selected X account before each public post
+and before publishing an Article draft. Disconnecting cannot cancel a request
+that X has already received. If a response was lost, check the X profile
+before retrying. A confirmed thread segment keeps its original ID so a safe
+retry can continue with the next reply.

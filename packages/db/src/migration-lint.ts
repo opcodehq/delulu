@@ -50,8 +50,10 @@ export const validateMigrations = ({
       errors.push(`${changed.name}: merged migrations are immutable`);
     }
     if (changed.status === "A") {
-      const file = files.find((candidate) =>
-        changed.name.endsWith(`/${candidate.name}`)
+      const file = files.find(
+        (candidate) =>
+          changed.name === candidate.name ||
+          changed.name.endsWith(`/${candidate.name}`)
       );
       if (
         file &&
@@ -67,37 +69,49 @@ export const validateMigrations = ({
   return errors;
 };
 
-const run = () => {
-  const directory = resolve(import.meta.dirname, "../migrations");
+export const inspectMigrations = (directory: string) => {
   const files = readdirSync(directory)
     .filter((name) => name.endsWith(".sql"))
     .map((name) => ({
       name,
       sql: readFileSync(resolve(directory, name), "utf8"),
     }));
-  let diff = "";
-  try {
-    diff = execFileSync(
-      "git",
-      ["diff", "--name-status", "origin/main", "--", "packages/db/migrations"],
-      {
-        encoding: "utf8",
-      }
-    );
-  } catch (error) {
-    throw new Error("Unable to compare migrations with origin/main", {
-      cause: error,
-    });
+  // Resolve both Git paths from the directory whose SQL we actually read.
+  // Package scripts run below the repo root, and diff omits untracked files.
+  const git = (...args: string[]) => {
+    try {
+      return execFileSync("git", args, { cwd: directory, encoding: "utf8" })
+        .split("\n")
+        .filter(Boolean);
+    } catch (cause) {
+      throw new Error("Unable to compare migrations with origin/main", {
+        cause,
+      });
+    }
+  };
+  const changedTrackedFiles = git(
+    "diff",
+    "--relative",
+    "--no-renames",
+    "--name-status",
+    "origin/main",
+    "--",
+    "."
+  ).map((line) => {
+    const [status, name] = line.split("\t");
+    return { status: status ?? "", name: name ?? line };
+  });
+  for (const name of git("ls-files", "--others", "--", "*.sql")) {
+    changedTrackedFiles.push({ status: "A", name });
   }
-  const changedTrackedFiles = diff
-    .trim()
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => {
-      const [status, name] = line.split("\t");
-      return { status: status?.slice(0, 1) ?? "", name: name ?? line };
-    });
   const errors = validateMigrations({ files, changedTrackedFiles });
+  return { files, errors };
+};
+
+const run = () => {
+  const { files, errors } = inspectMigrations(
+    resolve(import.meta.dirname, "../migrations")
+  );
   if (errors.length > 0) {
     for (const error of errors) {
       console.error(error);

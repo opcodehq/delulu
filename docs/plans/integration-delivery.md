@@ -23,12 +23,22 @@ Capture current branch heads, review threads and required checks again before ac
 
 With authorized read access, run `pnpm pg:migrate:status` against the intended database using the migration runner’s search path. Record the checkout and reported journal schema. The command reads a consistent snapshot. It exits unsuccessfully if the journal is missing or inaccessible, a known migration is missing below the head, a name differs, IDs repeat or the checkout cannot identify a recorded migration. A newer journal can be valid for another checkout. Investigate each unknown ID against its original files. A matching journal only establishes the recorded IDs and names.
 
-Use the [read-only evidence query](migration-evidence.sql) in a fresh, authorized session with the migration runner’s search path. Keep each environment’s journal, column inventory and constraint results together privately. Compare the full ordered list with the original SQL files and check that the corresponding schema changes exist. A missing journal, limited visibility or an unrecognized name needs investigation. Never create a journal to fill a gap. The query distinguished disposable 0044 and channel 0048 databases, including the Slack constraint and brand support address. Neither copy establishes the history of a deployed database.
+Use the [read-only evidence query](migration-evidence.sql) in a fresh, authorized session with the migration runner’s search path. Keep each environment’s journal, column inventory, constraints and index definitions together privately. Compare the full ordered list with the original SQL files and check that the corresponding schema changes exist. A missing journal, limited visibility or an unrecognized name needs investigation. Never create a journal to fill a gap. The query distinguished disposable 0044 and channel 0048 databases, including the Slack constraint, brand support address and valid, ready unique indexes for channel sends and edits. Compare partial index predicates with the migration SQL. Discard the entire snapshot on error, including when a journal policy would filter rows. Neither copy establishes the history of a deployed database.
+
+**Migration journal gaps and index evidence · 2026-12-14**
+
+On disposable PostgreSQL the runner applied step 3 over an unfamiliar step 2 when the loader supplied only steps 1 and 3. The locked comparison now rejects unknown IDs within the loaded range before later SQL runs. Older binaries can still return without changes when the only unknown entries follow their complete known history. The status command continues to flag every unknown ID.
+
+Local verification covered ten lineage and upgrade cases. The evidence query distinguished 0044 from 0048 and failed when a temporary journal had a row security policy that would hide history. See `.context/lineage-*` for local results. Deployed journals and the reported 0058 history remain unverified.
 
 **Two additional fixes before expanding coverage**
 
 - In [publish-target](../../packages/worker/publish-target.ts), let the publisher interpret its saved state for a crash or a reported failure. Keep leases and receipts in the worker. Test TikTok polling after restart without a second create, terminal failure, inbox handoff, malformed state, unknown outcomes and YouTube resume. Require reconciliation when safety is uncertain.
 - In the [MCP server](../../apps/mcp/src/index.ts), remove the single replaceable SSE transport. Keep stdio working. For shared hosting, bind each transport to an authenticated session and project, enforce scopes per call and clean up on disconnect. Test two concurrent clients, invalid session IDs, revoked access, reconnect and cancellation. Compare any recovered hosted implementation first.
+
+The compiled Next server previously rewrote loopback MCP traffic through browser sessions until timeout. Only the MCP endpoint and two public OAuth discovery paths now skip browser middleware. The MCP handler still checks OAuth. Both discovery endpoints use the same runtime API configuration. A compiled-server check used local synthetic OAuth and API responses to verify metadata, uncached issuer outages, anonymous requests, stale sessions, simultaneous workspace grants and revocation without browser cookies. No deployed identity service was contacted.
+
+Hosted MCP now rejects a stale `Mcp-Session-Id` after OAuth verification and before tool dispatch. The endpoint uses a fresh transport for each request. The [MCP transport recovery procedure](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#session-management) lets clients initialize again without the header after HTTP 404. Local handler tests reproduced HTTP 200 on a stale request before the fix and now cover POST, GET, DELETE, unauthenticated requests and reconnect. Evidence in `.context/mcp-session-*` uses mock OAuth and downstream API responses. Local SSE continues to require its own stream ID.
 
 Exit when each PR is merged or superseded with evidence, both reliability fixes have regression coverage, and affected migrations have verified upgrade paths. Keep blocked work visible and continue independent checks.
 
@@ -45,6 +55,20 @@ Use the [format and operation matrix](launch-provider-acceptance.md) as requirem
 | 1E | Farcaster and Snapchat | Preserve and verify the existing Farcaster publisher. Add Snapchat Public Profile publishing where eligible. Track both separately from the original 17. |
 
 For every row, prove connect, reconnect, select, validate, upload, save, reload, approve, schedule, cancel, execute and reconcile. Test partial success and revoked access. Track remote edit, delete, unpublish and native scheduling separately. Never create a replacement silently. Record an explicit restriction for every unavailable operation.
+
+**[Approval timing](../features/publication-approval.md) and worker recovery · 2026-12-14.** Direct submission and immediate publication now validate saved content. The reviewer sees each delivery time and must explicitly resolve missed slots. A past replacement time leaves the review pending. New jobs carry the selected revision through scheduling, approval, manual publication and retry. Workers ignore a stale revision on both dispatch and exhaustion. Older alarms without revision IDs still check the target due time. Drain those alarms before requiring revision IDs everywhere.
+
+Local evidence in `.context/pin-validation-pinned-*` and `.context/pin-validation-review-timing-verified.log` covers 1,008 unit and offline checks, 284 service, 121 API and 163 worker integration cases, six typechecks, the worker import check and 50 desktop and mobile cases. The installed JS and Python clients each scheduled a reviewed post. An early worker call deferred, and two calls at the scheduled time invoked the simulated publisher once. Real alarms and provider delivery remain unverified.
+
+**Business Profile and review safety · 2026-12-14.** The composer, submission service and publisher share summary and photo checks. Approvers can inspect the selected update, event or offer. The service now loads workspace media for Business Profile and Bluesky submissions, fixing a false rejection of valid Bluesky photos. Saving an editor draft no longer requests approval. Withdrawal returns the resolved review. Clearing a reviewed schedule without explicit immediate publication fails and preserves the selected revision.
+
+Local evidence in `.context/pin-validation-gbp-*` covers 1,385 unit tests, 282 service and 160 worker integration tests, 84 desktop and mobile cases and 28 offline verification tests. Five typechecks and the worker import check passed. The [PV10 cases](launch-provider-acceptance.md) require authorized provider access. No live posts were created.
+
+**Bluesky and account previews · 2026-12-14.** The editor displayed 300 emoji as 600 characters while the service scheduled a 301-character reply. The composer, review submission, scheduling and publisher now share the 300-grapheme and 3000-byte limits and validate media per segment. Incomplete drafts remain editable. The phone preview now follows the selected connection and displays each thread segment. A two-account test checks identity, order, focus, stale content and account request counts.
+
+The [PV09 verification cases](launch-provider-acceptance.md) are opt-in. Offline evidence in `.context/pin-validation-sky-*` includes 25 verification tests, 1,384 unit tests, 281 service and 160 worker integration tests on disposable PostgreSQL, five typechecks, the worker import check and 50 desktop and mobile checks. The earlier account preview run passed 112 cases. No public records were created. Real delivery, permissions and media rendering remain unverified.
+
+**Threads verification · 2026-12-14.** Five optional publishing cases now cover PV07. The default selection remains unchanged. Local checks in `.context/threads-manifest-*` include 19 offline manifest tests and 150 publish-target integration tests on disposable PostgreSQL. The production test stayed disabled. Follow [PV07](launch-provider-acceptance.md) for separately authorized verification.
 
 ## 2. Analytics
 
@@ -282,6 +306,16 @@ Optional `topicTag` and `previewLink` apply to the first post. Use a topic of 1�
 
 The scheduled revision test saves and reloads both settings snapshots. The [worker test](../../packages/worker/publish-target.integration.test.ts) runs the same job twice against simulated provider responses and checks the outgoing parameters. The connection tests also interrupt a mixed-media sequence and verify the resumed parent. The browser composer tests cover validation, account settings and clearing fields.
 
+### Pinterest submission and verification · 2026-12-14
+
+A scheduled review accepted a Pin without media. The post service now checks the target group for exactly one ready workspace image or video, the title and description limits, and the board before submission. Incomplete drafts remain editable. PV08 covers opt-in board and section verification, including the saved Pin URL and account identity.
+
+Local tests passed 281 service, 160 worker and 121 API integrations against disposable PostgreSQL, four type checks, the Workers boundary and 23 offline verification cases. The production case remained disabled. See `.context/pin-validation-*`. Live collaborator permissions and final presentation still need separately authorized checks.
+
+The composer now edits Pin titles on standard and video layouts. A shared Pinterest and YouTube video uses one title. The generic preview and the readiness checks use the selected account's version. Saving the draft keeps the scheduled revision intact. Missing boards, invalid media and overlong imported titles appear before submission.
+
+Local checks in `.context/pin-validation-preview-*` passed 279 app tests, 16 desktop and mobile browser cases, app typechecking and the worker import check. Screenshots in `.context/pin-preview-*.png` show the edited title. These checks use fixtures.
+
 ### Pinterest board and section discovery
 
 The [Pinterest publishing guide](../features/pinterest-publishing.md) covers the editor, CLI, HTTP, SDKs and MCP. Destination pages require an active Pinterest account and workspace account-read access. Board changes reset the section. Approval shows the selected revision’s destination. Delivery rejects mismatched and ad-only board lookups before upload. A conflicting creation receipt requires reconciliation. Verify live boards, sections and permissions separately.
@@ -299,6 +333,25 @@ The [publishing guide](../features/bluesky-publishing.md) covers the composer, C
 ### Bluesky hashtags and link cards
 
 The publisher marks tags with UTF-8 byte offsets and leaves URL fragments intact. The first segment accepts an authored link card alongside a quote or outbound reply. The approved revision carries its URL, title and optional description. Delulu never looks up the destination for metadata. Submission and delivery reject a first-segment attachment conflict. Confirm live rendering during PV09.
+
+### Advertising conversion reporting · 2026-12-14
+
+In a saved advertising account, choose **View report**, select a level and dates, then **Run report**. Continue using the same customer, grant and date range for subsequent pages. Start a new report if an older cursor is rejected after rollout.
+
+- The private Google Ads report returns [conversions](https://developers.google.com/google-ads/api/fields/v26/metrics#metrics.conversions) and [conversionsValue](https://developers.google.com/google-ads/api/fields/v26/metrics#metrics.conversions_value) for account, campaign, ad group and ad rows. These numbers include conversion actions selected for reporting. Preserve fractional credit and zero. Missing metrics are null. Spend keeps its existing exact micros representation.
+- For Meta, expand **Actions by type**. The private report pairs [actions and action values](https://github.com/facebook/facebook-python-business-sdk/blob/main/facebook_business/adobjects/adsinsights.py) by [action type](https://github.com/facebook/facebook-python-business-sdk/blob/main/facebook_business/adobjects/adsactionstats.py). Each entry carries a type and decimal strings for count and value. An absent side is null. A missing breakdown is null and an explicitly empty list stays empty. Repeated types in one list invalidate the page. Compare overlapping action categories separately under the displayed attribution setting.
+
+At `95014f54` the new tests exposed missing Google metrics and unchecked Meta action records. After the change, local verification passed 1,319 backend unit tests with one skip, 570 disposable database tests, 51 client tests, 258 app tests and 38 desktop and mobile advertising cases. Fixtures cover reordered action types, missing and empty lists, duplicate rejection, fractional credit, exact decimal values, zero, invalid data and account boundaries.
+
+The private reports read provider metrics. Sending conversion events requires separate consent and delivery work. For live acceptance, compare the same dates, time zone, currency and attribution settings in each provider console. Recheck the period after late conversions arrive. Record the comparison privately before claiming accuracy.
+
+### Private advertising CSV exports
+
+Run a Google Ads or Meta metrics report and choose **Export**. The count includes every row in the current provider response, even across local groups of 25. If more results are available, save each batch separately. The file records the account, currency, time zone, inclusive dates, retrieval timestamp and whether another batch exists. Import IDs and decimal strings as text when checking precision in a spreadsheet.
+
+Compare Google cost in micros and conversions against the same direct or manager route and account type. Compare Meta actions by type and attribution setting. Each Meta entity occupies one row with its actions in a JSON cell so summing spend counts each entity once. Blank metrics indicate unavailable data. Exports use the validated response already in the browser and omit grants and pagination tokens.
+
+The fixture first reproduced a missing download action. Local verification passed 52 client tests, 270 app tests and 68 desktop and mobile browser cases across advertising and analytics. Checks included rejected accounts and dates, empty results, keyboard downloads, formula handling, large decimal strings and a 26-row batch. See `.context/ads-export-*` for local logs and screenshots. Provider comparisons remain outstanding.
 
 ### Google Ads account selection and reporting · local verification
 
@@ -398,6 +451,14 @@ At `692c90af`, published welcome pages lead to `/b/{slug}/sign-in` and `/b/{slug
 
 Local verification passed 241 app tests, 284 browser cases with eight skips, app type checking, the connection boundary and a production Next build. With Next bound to `localhost` and a loopback API fixture, HTTP checks covered two brands, a nested factor step, no-store responses, disabled and unavailable registration, unknown routes and revocation. The browser fixtures replace Clerk. The example Clerk development handshake was observed without following it. Real sessions, custom domains, DNS, TLS and provider callbacks still require separate verification.
 
+### Branded review recovery and optional scripts · 2026-12-14
+
+An open sign-in or registration page now checks its 15-minute review return at expiry and on tab restoration. If the return is unavailable the page retains the current published brand and its support links. Only consumption returns the destination. The dashboard and advertising approval screens share the same timer cleanup behavior.
+
+Direct visits to `/share/` and `/b/` skip the optional analytics, feedback, affiliate and browser replay initializers. Keep review entry as a full document navigation. Unmounting a React component cannot unload a tracker already initialized by a previous page. Check infrastructure logs and live identity-provider behavior separately.
+
+Two browser cases and four layout assertions reproduced the gaps. Local verification passed 277 app tests, type checking, lint, the Workers boundary and a production build with local workerd connection warnings. The sharing, branding and advertising fixtures passed 73 browser cases with one existing skip. Chromium hydrated anonymous HTML from the compiled loopback server with external requests intercepted. The ordinary sign-in control requested optional scripts. The share page and two agency pages did not. A synthetic Clerk handshake could not complete on localhost. See `.context/brand-review-*`.
+
 ### Central-host review links · 2026-12-13
 
 At `cdaa1e03`, public and member previews use the published brand of the workspace that owns the link. A query parameter cannot select another agency. Successful responses disallow caching. The browser scopes saved guest names to the brand and post, ignores the previous global name and clears drafts when the link or session changes. The SDK contract accepts older servers that omit the brand.
@@ -419,6 +480,12 @@ Local verification passed 413 provider tests, five worker unit tests with one sk
 At `7f076453`, the worker checks the saved YouTube video ID against the selected post, connection and channel. Expired leases resume outstanding thumbnail work. A missing cover, disconnected account or exhausted retry cannot erase a confirmed video. An upload session or thumbnail flag alone cannot establish publication. Older receipts without identity bindings still require reconciliation at exhaustion. The provider fixture interrupted the first run after saving the video, observed one thumbnail request on restart and no HTTP requests on a subsequent replay. Local verification passed 416 provider tests, 72 worker database tests, five worker unit tests with one skip, both package type checks and the Workers boundary.
 
 At `fc6c55bf`, the [Python delivery helper](../../packages/python-sdk/README.md#follow-a-scheduled-delivery) matches the selected revision, target and provider ID to seven-day insights. Both externally installed SDKs exercised separate author, approver and reader credentials, submission replay, stale approval rejection, one captured delivery run twice, and synthetic metrics including zero and unavailable values. The Python verification command checks that the approval scenario actually ran. Local results include 12 installed Python tests, 107 HTTP integration tests on disposable PostgreSQL, 184 API unit tests and the installed JavaScript and TypeScript checks. Neither package was released. No live provider or production environment participated.
+
+### Installed SDK webhook verification · 2026-12-14
+
+The [receiver guide](../../apps/docs/content/docs/getting-started/webhooks.mdx) shows how to verify raw completion requests in server-side JavaScript, TypeScript and Python. Both SDKs validate the signature, delivery time, workspace and versioned payload before returning the event. The caller opts into analytics separately and must store a unique workspace and event ID before acknowledging a delivery.
+
+Shared fixtures signed by the installed Svix library reproduced acceptance of a duplicated header in JavaScript and a malformed event ID in both clients before the fixes. External npm and wheel installations verified 85 operations each, including separate reviewed scheduling journeys with disposable PostgreSQL. Local runs passed 47 JavaScript SDK tests, 22 Python tests, the signed loopback receiver test, 121 HTTP integration cases and a TypeScript consumer check. All 45 documentation pages built and passed link checks. No registry publication, live endpoint or production key rotation was attempted.
 
 ### Workspace webhook delivery history and replay · 2026-12-13
 
@@ -704,6 +771,12 @@ Local evidence under `.context/insights-*` covers 426 package tests, 78 passing 
 
 The account API reads the rows and total in a single PostgreSQL statement per page. Concurrent edits between pages can still change the list. Disposable database checks cover tied creation times, inactive and foreign accounts, authorization filters and empty offsets. A warm analytics report hides an ambiguous receipt and restores the unique match after soft deletion without refetching provider metrics. Local evidence under `.context/accounts-snapshot-*` includes 308 service unit tests and 500 database tests across worker, services and HTTP API.
 
+### Workspace post pagination and credential boundaries · 2026-12-14
+
+The PostgreSQL test reproduced unstable pages for equal creation times. The listing now uses ascending post IDs to break ties and reads the filtered page and count together. Target hydration still happens separately. The JavaScript and Python iterators in the [API guide](../../apps/docs/content/docs/api-reference/index.mdx) reject a malformed batch before yielding any of its posts. They track IDs across pages and allow an early exit. Concurrent edits across requests can still preserve totals and evade detection.
+
+Both installed clients listed a simulated publication with a viewer credential restricted to `posts:read`. A separate test reproduced four unnecessary credential lookups on public brand and guest review calls. JavaScript now omits those credentials like Python. Verification under `.context/post-pages-*` includes 51 JavaScript SDK tests, 25 installed Python tests, 52 shared client tests, the installed JavaScript approval scenario, 122 API and 280 service integration tests with disposable PostgreSQL, and 45 generated documentation pages with valid internal links.
+
 ### SDK destination selection · 2026-12-14
 
 Both installed SDKs now select the only Threads account after 100 other accounts before uploading media, submitting for review, approving, executing twice with a single simulated publish and matching analytics. The JavaScript package generates its traversal from the same source as the app, CLI and MCP. Both helpers keep an optional authorization filter across requests and fail on inconsistent pages. Account changes between requests that preserve the count can still escape detection.
@@ -756,6 +829,8 @@ Local evidence under `.context/li-mention-*` covers 54 browser checks, 508 datab
 
 ### TikTok publishing controls · 2026-12-14
 
+A worker recovering a TikTok creator handoff after lease expiry or job exhaustion now preserves the instruction to finish or discard it in TikTok. The target remains failed with retries disabled and no published ID, even after media removal. If an older handoff or rejection conflicts with a saved success, the worker requires reconciliation. A matching completed receipt still recovers. Local evidence in `.context/tiktok-handoff-*` includes four reproduced failures, 156 passing worker integration tests on disposable PostgreSQL, 606 provider tests and 19 offline manifest checks. Real publishing stayed disabled.
+
 New TikTok targets require an explicit audience. Bulk uploads use one set of settings per creator across the selected videos. The CLI and MCP expose creator restrictions and preserve omitted settings on edit. Approval shows the selected audience, interaction choices and commercial and AI disclosures. Existing saved audiences remain unchanged.
 
 Local evidence in `.context/tiktok-*` includes the original public fallback, opt-in regressions, 60 desktop and mobile checks, 531 provider tests, 508 database tests, 51 client tests, 118 CLI tests, 27 MCP tests, 253 app tests and a link check across 45 generated pages. Live publishing stayed disabled. See [PV05](launch-provider-acceptance.md) for outstanding provider checks.
@@ -785,6 +860,114 @@ Local fixtures under `.context/pin-*` cover missing sections, permission loss, r
 New Bluesky checkpoints include the post, connection, author DID and segment count. Reclaiming an expired job requires a matching partial sequence with no in-flight create. The worker checks a saved execution result against the root receipt. Imports stop on malformed explicit references or language settings. Complete legacy sequences remain readable. Remove legacy handling after older jobs are reconciled.
 
 A competing-worker regression reproduced a deadlock between the workspace stats trigger and the worker’s billing lock. Lease acquisition now skips locked posts and targets and requests a fresh read after one second. It does not increment the target attempt counter while waiting. The local worker suite covers both lock conflicts, concurrent recovery, changed identity and conflicting outcomes. Evidence is in `.context/bs-deadlock-red.log` and `.context/bs-ownership-*`. No deployed database or live Bluesky account was used.
+
+### Worker and provider receipt consistency · 2026-12-14
+
+**Combined verification.** Local tree `91ebb6d0` joined #283 at `6102a05f`, the full channel stack through #315 at `18f649f7` and #320 at `b2b7d30c`. A new disposable database applied migrations through 0048 and reported zero pending on rerun. All 39 typecheck tasks and 21 test tasks passed. Both installed SDKs verified 101 operations. Two API scheduler fixtures used placeholder LinkedIn successes missing a valid URN or connection. They now supply the publisher’s post and connection IDs and a valid share URN. A separate test verifies a different connection cannot produce a success webhook. With the corrected fixtures, 124 combined API integration cases passed alongside 17 database, 315 service, 169 worker and six importer integration tests. Evidence is in the local verification worktree `/tmp/delulu-stack-6102a05f/.context/`. No deployed journal was inspected.
+
+The fresh 0048 database and a second disposable database upgraded from 0044 after a rerun produced identical journal, column, constraint and index reports. Their SHA-256 was `32293f3d2cac88f5b4f3b1eca4e320c9ccaee58ee81e0c9a0e117c1db7db58e0`. Combined desktop and mobile fixtures passed 378 cases with eight existing skips. The subsequent routing patch passed 274 combined app tests and a production build with synthetic self-host settings. See `upgrade.log`, `browser.log`, `combined-app.log`, `next-discovery.log` and `mcp-discovery-final.log` in the same evidence directory.
+
+Recovery now checks legacy X and Threads segment IDs and X Article publication IDs even when a worker saved a success. LinkedIn and Farcaster results must match the selected post, connection and any existing provider receipt. A missing final receipt can still recover from a matching worker result with a valid remote ID. A saved LinkedIn video create also needs matching owner and audience settings. A platform mismatch blocks recovery.
+
+Four unit regressions initially failed. Disposable PostgreSQL checks cover repeated delivery of matched and contradictory LinkedIn and Farcaster jobs, including the remote ID and a single completion event without another provider call. See `.context/publication-consistency-*` for offline evidence. These tests do not validate live provider permissions.
+
+### Thread recovery after media removal · 2026-12-14
+
+Threads previously accepted a scheduled reply with 21 attachments. The composer and submission service now check every segment for text, empty replies, ready workspace media and the 20-item limit. The publisher shares those limits. Incomplete drafts remain editable.
+
+Threads, X and Bluesky previously failed to resume when an accepted root lost its media. The worker now resolves attachments for pending segments only when receipts identify the same post, account, connection and segment count. Missing media on a pending reply still stops delivery. A partial checkpoint without ownership evidence cannot reclaim an expired lease.
+
+With simulated providers, 1,315 backend and 258 app unit tests passed, along with 569 disposable PostgreSQL tests, 36 browser checks and links across 45 documentation pages. The live account test stayed skipped. See `.context/thread-sub-*.log` and `.context/prefix-red-*.log`.
+
+### Facebook Page formats and verification · 2026-12-14
+
+The scheduler previously accepted a photo mixed with a Reel, and the composer missed an incompatible document. Submission now checks the ready media in the workspace against the same album and video rules as the composer and publisher. Drafts remain editable. Seven [Page verification cases](launch-provider-acceptance.md#social-status-notes-audited-2026-12-10) require explicit selection. They check the Page ID before publication and the saved receipt after delivery. Reusing a Page run with changed input fails closed.
+
+Local checks passed 1,314 backend and 257 app unit tests, 564 disposable database tests and 58 desktop and dark mobile browser cases. The production-account test stayed skipped. The manifest and simulated worker tests cover separate parts of the verification flow. See `.context/fb-media-*.log` and `.context/fb-case-*.log`. Actual Page permissions, delivery and rendering remain unverified.
+
+### Instagram Trial Reel media changes · 2026-12-14
+
+An image scheduled with Trial Reel enabled previously reached the regular feed container request. The composer, submission service and publisher now require exactly one video. Drafts can retain the setting after a media change, and the switch lets the author turn it off. The service checks ready media in the target workspace. The opt-in verification runner also rejects a Story or Trial Reel configured as an ordinary Reel.
+
+Local checks passed 1,309 backend and 256 app unit tests, 563 disposable PostgreSQL tests and 32 desktop and dark mobile browser cases. The production-account test remained skipped. See `.context/ig-trial-*.log` and `.context/ig-case-*.log`. Provider eligibility and visibility remain unverified.
+
+### Migration lint from package scripts · 2026-12-14
+
+The package script previously asked Git for a repository-relative path from inside the database package. It missed all four new migrations on the channel stack. Lint now reads the diff relative to the SQL directory and checks untracked additions too. A temporary Git fixture reproduced missed edits and destructive additions, and now also checks deletion.
+
+Lint passed for 44 migrations here and 48 at `3afee6c9`. Database typechecking, the Workers boundary, 16 database unit tests and 16 disposable PostgreSQL tests passed. See `.context/migration-path-*.log`. The deployed journal still needs reconciliation before the channel migrations can ship.
+
+### Webhook access during provider lookups · 2026-12-14
+
+Revoking a key during a simulated Svix lookup previously allowed replay to return 200. The API now verifies credentials and workspace access again before releasing event or attempt logs or submitting a resend. All three revoked-key cases return 401 and no additional resend occurs. A revocation after submission cannot cancel a provider request.
+
+Five backend typechecks, boundary and lint checks, 1,306 unit tests and 563 disposable PostgreSQL tests passed with one existing worker skip. See `.context/hook-replay-red.log`, `.context/hook-replay-fixed.log` and `.context/hook-replay-verified-*`. Live delivery remains unverified.
+
+### Branded connection recovery · 2026-12-14
+
+A denied browser connection previously returned to the central error page at `ae170b91`. After the fix, a provider error on a signed branded attempt leads to [connection help](../features/brand-domains.md#provider-connection-returns) on the verified host. The API consumes the attempt before returning and ignores any accompanying code. The Worker rechecks the binding and offers workspace and configured support links. Invalid states and revoked domains cannot select a custom return.
+
+The HTTP and Worker regression covers provider mismatch, denied access, replay, conflicting input, revocation and private details. Local checks passed 1,319 backend unit tests with one skip, 571 disposable database tests, 258 app tests and 23 browser cases with one existing mobile skip. Keyboard and mobile checks included the help page. The isolated Worker bundled with Wrangler in dry-run mode. Live sessions, provider callbacks, DNS and TLS verification remain pending.
+
+### Branded agency billing returns · 2026-12-14
+
+Agency checkout still returns to the central billing page. Its private funding response reads the published brand, usage, payment state and current billing membership in one query. The plan panel checks both account and agency IDs before showing the identity, support and legal links or financial controls. Saving a brand invalidates the agency’s funding data. Switching agencies clears the processing message. The payment provider continues to own checkout and the server verifies payment independently of the return URL.
+
+The original service assertion and six browser cases failed. With disposable PostgreSQL and local fixtures, 563 database tests and 1,612 unit tests passed with one worker skip. The agency billing, settings and branding suites passed 47 desktop and dark mobile cases with one existing mobile skip. See `.context/billing-return-final-*`, `.context/billing-brand-*` and `.context/funding-brand-*.png`. No live payment or custom-domain checkout was attempted.
+
+### Advertising approval deadlines · private verification
+
+Meta and Google review panels and audit entries update at the approval deadline and on tab restoration. Google also checks the deadline on activation. A contradictory revocation response clears the decision and asks for a fresh review. The display uses the device clock, so clock skew can affect when controls disappear. The server independently checks permission and expiry.
+
+Four browser cases failed before the fix. App typechecking, 255 unit tests and all 38 desktop and dark mobile checks passed after the change. See `.context/ads-deadline-*.log` and `.context/approval-deadline-expired-*.png`. Tests use the local fixture and exercise the 15-minute boundary without live accounts or spend.
+
+### Advertising approvals on disconnect · private verification
+
+Disconnecting a Google Ads or Meta account now withdraws its unexpired, unused approvals in the same transaction. Replacing a Meta grant withdraws approvals for the accounts that move. The audit records the acting user and time. Stale disconnects leave replacement grants untouched. This operation does not pause ads already running at the provider.
+
+Three API cases originally left pending approvals active. With simulated providers and disposable PostgreSQL, reconnecting two of three Meta accounts withdrew those two approvals and preserved the third. The Google test checked used and expired records. Evidence in `.context/ads-withdraw-*` includes five backend typechecks, 1,306 unit passes with one skip and 562 database passes. No provider calls, campaign changes or spend occurred outside fixtures.
+
+### Analytics freshness and provider corrections · 2026-12-14
+
+The API fallback previously returned expired entries. A retryable provider failure could also return a day-old report from a cache that retained it. Period metrics and recent media now accept samples less than one hour old as fresh. During a retryable failure they accept samples less than 24 hours old and mark the report stale. Future and malformed timestamps require a new fetch. The in-memory fallback observes per-entry expiry and keeps at most 256 keys, evicting the oldest write first.
+
+The failures reproduced at `d6665ed0`. Local tests cover replacement deadlines, capacity, rate limits, invalid timestamps, credential rejection and a corrected report that produces one completion event before warm reads resume. Backend checks passed 1,317 unit tests with one skipped and 569 disposable database tests. App checks passed 258 tests and 30 analytics browser cases. Browser fixtures cover report presentation and exports. They cannot measure API cache latency or establish live provider accuracy.
+
+### Analytics account identity during renewal · 2026-12-14
+
+The report originally succeeded after a different profile replaced the selected one during token renewal. The service now checks the original profile, LinkedIn target type and Google Business manager after renewal. Disposable PostgreSQL tests verify all three changes stop metric retrieval, cache writes and completion events. Rotating only the token still produces a fresh report. See `.context/report-grant-red.log` and `.context/reports-verified-*` for the failing case and the passing backend suites. Provider totals still require authorized comparison.
+
+### CMS access between provider requests · 2026-12-14
+
+WordPress, Shopify, Webflow and Wix recheck publishing permissions, billing access, the running claim and the exact destination before creating or updating content. Wix rechecks after saving a draft ID. A disconnect at that point preserves the draft for an explicit retry without sending a publish request. A lost lease leaves the outcome uncertain.
+
+The failing Wix fixture previously sent an extra draft after a reconnect during token exchange. The updated PostgreSQL test covers both boundaries and duplicate worker delivery. Eight client tests cover denied creates and updates. Local evidence in `.context/cms-verified-*` includes five backend typechecks, 1,306 unit passes with one skip and 561 database passes using disposable PostgreSQL. No live CMS requests were made.
+
+### Social publishing after destination changes · 2026-12-14
+
+Six worker regressions reproduced a public write after a Pinterest board section or video lookup, LinkedIn video processing, Farcaster signer verification or a Google Business manager change. All six now stop before dispatch. The worker checks the LinkedIn target type and Google Business manager alongside the profile. Bluesky checks each record before saving its create intent. Token refresh refuses to switch accounts under the lock.
+
+Local verification on the #283 branch used mocked providers and disposable PostgreSQL. All 146 worker integration cases passed within 561 database tests. Five backend packages passed typechecks and 1,298 unit tests with one skip. Biome and the connections boundary passed. A disconnect after dispatch cannot retract a request already sent.
+
+### Video uploads and creator authorization · 2026-12-14
+
+The worker reads the same active connection, profile, workspace, selected revision and attempt used for submission checkpoints before TikTok initialization, YouTube session creation, each video chunk and thumbnail upload. These reads do not rewrite progress or renew a lease. TikTok checks the selected creator again under the token refresh lock. A request already made cannot be recalled.
+
+A lost YouTube response still triggers a probe of the original upload. A conflicting worker result cannot override the saved video ID, channel or job. A thumbnail disconnect leaves the confirmed video intact. Local evidence in .context/video-grant-red.log, .context/video-receipt-red.log and .context/video-final-* uses mocked providers and disposable PostgreSQL. Live grants and provider visibility remain unverified.
+
+### Instagram and Facebook publishing authorization · 2026-12-14
+
+The worker checks the selected revision, attempt, active connection and profile immediately before Instagram publication, Facebook feed creation, Story submission and Reel finalization. A disconnect during upload or processing stops the public write. A request already sent can still produce a receipt. An interrupted Facebook feed request without a confirmed ID requires reconciliation.
+
+Recovery compares the worker result with the original post, connection, profile and provider receipt. Older Instagram jobs with only a worker result require a valid media ID and matching post and connection. Older Facebook feed results require a Page-qualified post ID. Remove these compatibility paths once jobs from workers without those checkpoints have drained.
+
+All four disconnect regressions reproduced with local PostgreSQL and mocked provider calls. See .context/meta-guard-red.log and .context/meta-verified-* for the worker and provider checks. Live permissions, account eligibility and delivery remain unverified.
+
+### Threads and X authorization during delivery · 2026-12-14
+
+The worker now checks the active connection, workspace, profile, selected revision and attempt when recording the intent to publish each Threads or X segment, including single posts and the public step of X Articles. Receipts can still be saved after disconnect. A disconnect cannot recall a request already sent. X also checks that a token refresh still belongs to the selected profile.
+
+Local regressions reproduced a Threads disconnect or profile change during processing and a disconnect after an accepted root. The worker now leaves the root receipt intact and stops before sending the reply. The X refresh regression stopped a replacement account’s credential from reaching the client. Evidence is in .context/threads-grant-*, .context/x-token-*, .context/thread-final-* and .context/threads-guard-*. Provider calls were mocked. Live acceptance remains open.
 
 ### Google Business Profile processing and refresh · 2026-12-14
 

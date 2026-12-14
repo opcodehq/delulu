@@ -48,7 +48,12 @@ const manager = {
 };
 const hierarchy = { results: [{ customerClient: child }] };
 const range = { since: "2024-02-29", until: "2024-03-12" };
-const metrics = { costMicros: "900719925474099301", clicks: "0" };
+const metrics = {
+  costMicros: "900719925474099301",
+  clicks: "0",
+  conversions: 1.25,
+  conversionsValue: 13.875,
+};
 const campaign = { id: "55" };
 const adGroup = { id: "66" };
 const adGroupAd = { ad: { id: "77", type: "VIDEO_AD" } };
@@ -174,6 +179,8 @@ it.each([
     {
       spend: "900719925474.099301",
       costMicros: metrics.costMicros,
+      conversions: 1.25,
+      conversionsValue: 13.875,
       clicks: "0",
       impressions: null,
     },
@@ -186,6 +193,9 @@ it.each([
   }
   expect(String(fetch.mock.calls[2]?.[1]?.body)).toContain(
     "customer_client.id = 22"
+  );
+  expect(String(fetch.mock.calls[4]?.[1]?.body)).toContain(
+    "metrics.conversions, metrics.conversions_value"
   );
   expect(String(fetch.mock.calls[4]?.[1]?.body)).toContain(
     " FROM " +
@@ -232,6 +242,8 @@ it.each([
   { customer: { ...customer, id: "88" } },
   { customer: { ...customer, currencyCode: "EUR" } },
   { metrics: { clicks: 0 } },
+  { metrics: { conversions: "oops" } },
+  { metrics: { conversionsValue: "Infinity" } },
   { metrics: { costMicros: "1.0" } },
   { campaign },
 ])("rejects invalid account report data %j", async (patch) => {
@@ -250,12 +262,20 @@ it("distinguishes unavailable spend from zero on direct accounts", async () => {
   fixture(roots, profile, {
     results: [
       { customer, campaign },
-      { customer, campaign: { id: "12" }, metrics: { costMicros: "0" } },
+      {
+        customer,
+        campaign: { id: "12" },
+        metrics: { costMicros: "0", conversions: 0, conversionsValue: 0 },
+      },
     ],
   });
   const result = await run(
     googleAdsReport(credentials, direct, { ...range, level: "campaign" })
   );
+  expect(result.rows).toMatchObject([
+    { conversions: null, conversionsValue: null },
+    { conversions: 0, conversionsValue: 0 },
+  ]);
   expect(result.rows.map((row) => row.spend)).toEqual([null, "0.000000"]);
 });
 it("rejects duplicate rows and repeated cursors", async () => {

@@ -1,8 +1,9 @@
 import { expect, type Page, test } from "@playwright/test";
-import { guardFixtureRequests } from "./fixture-guards";
+import { guardFixtureRequests, records } from "./fixture-guards";
 
 const ADD_VIDEO = /^Add a video\./;
 const GOES_OUT = /^Goes out /;
+const CUSTOM_THREAD = /Custom announcement|Follow-up details/;
 const CUSTOMIZE = /Customize/;
 
 guardFixtureRequests();
@@ -124,6 +125,78 @@ test("customizing a channel opens its own clearly labelled version", async ({
   await expect(
     page.getByRole("tabpanel").getByRole("textbox", { name: "Post content" })
   ).toHaveValue("Shared announcement");
+});
+
+test("preview follows the selected account and its ordered thread", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = { pagedAccounts: true };
+  });
+  await page.goto("/post");
+  await chip(page, "X profile 0").click();
+  await chip(page, "X profile 1").click();
+  await page
+    .getByRole("textbox", { name: "Post content" })
+    .fill("Shared announcement");
+  await page.getByRole("button", { name: CUSTOMIZE }).click();
+  await page
+    .getByRole("menuitemcheckbox", { name: "X profile 1", exact: true })
+    .click();
+  await page.keyboard.press("Escape");
+  await page.getByRole("tab", { name: "X profile 1", exact: true }).click();
+  const editor = page.getByRole("tabpanel");
+  await editor
+    .getByRole("textbox", { name: "Post content" })
+    .fill("Custom announcement");
+  await editor
+    .getByRole("button", { name: "Add another post to thread" })
+    .click();
+  await editor.getByLabel("Post 2", { exact: true }).fill("Follow-up details");
+  const settings = await postSettings(page);
+  const open = settings.getByRole("button", { name: "Preview post" });
+  const mobile = await open.isVisible();
+  if (mobile) {
+    await open.click();
+  }
+  const preview = mobile
+    ? page.getByRole("dialog", { name: "Post preview" })
+    : settings;
+  const connectionReads = async () =>
+    (await records(page)).filter((r) => r.url.includes("/connections?")).length;
+  const select = async (name: string) => {
+    const button = preview.getByRole("button", { name, exact: true });
+    if (mobile) {
+      expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    }
+    await button.focus();
+    await button.press("Enter");
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    await expect(button).toBeFocused();
+  };
+  await expect(
+    preview.getByText("Shared announcement", { exact: true })
+  ).toBeVisible();
+  const before = await connectionReads();
+  await select("X profile 1");
+  await expect(
+    preview.getByText("Shared announcement", { exact: true })
+  ).toHaveCount(0);
+  await expect(
+    preview.getByText("@account1 · 2h", { exact: true })
+  ).toHaveCount(2);
+  await expect(
+    preview.locator("p").filter({ hasText: CUSTOM_THREAD })
+  ).toHaveText(["Custom announcement", "Follow-up details"]);
+  await page.screenshot({ path: test.info().outputPath("account-thread.png") });
+  await select("X profile 0");
+  await expect(
+    preview.getByText("Shared announcement", { exact: true })
+  ).toBeVisible();
+  await expect(
+    preview.getByText("Follow-up details", { exact: true })
+  ).toHaveCount(0);
+  expect(await connectionReads()).toBe(before);
 });
 
 test("media uploads declare their exact size and forward the single-write capability", async ({
@@ -263,6 +336,27 @@ test("Facebook Story mode persists on reopening and never silently discards a Pa
   ).toBeVisible();
   await story.click();
   await expect(link).toBeVisible();
+});
+
+test("Bluesky counts visible characters and reports the separate byte limit", async ({
+  page,
+}) => {
+  await page.goto("/post?accounts&bluesky");
+  await chip(page, "Example Sky").click();
+  const input = page.getByRole("textbox", { name: "Post content" });
+  const counter = page.getByLabel("Characters used");
+  await input.fill("🌱".repeat(300));
+  await expect(counter).toHaveText("300 / 300");
+  await input.fill("🌱".repeat(301));
+  await expect(counter).toHaveText("301 / 300");
+  await input.fill("a" + "\u0301".repeat(1500));
+  await expect(counter).toHaveText("1 / 300");
+  const settings = await postSettings(page);
+  await expect(
+    settings.getByText("Example Sky: Bluesky text exceeds 3000 UTF-8 bytes", {
+      exact: true,
+    })
+  ).toBeVisible();
 });
 
 test("Bluesky languages validate duplicates, survive reopening and clear", async ({
@@ -444,3 +538,54 @@ test("Bluesky link cards validate, reopen and clear", async ({ page }) => {
   await expect(field).toHaveCount(0);
   await expect(page.getByRole("link", { name: url })).toHaveCount(0);
 });
+
+test("a saved Trial Reel without its video can be corrected explicitly", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = {
+      connections: true,
+      revisionPost: "scheduled",
+      trialReelDraft: true,
+    };
+  });
+  await page.goto("/post/post_fixture0001");
+  await expect(page.getByRole("textbox", { name: "Post content" })).toHaveValue(
+    "New draft caption"
+  );
+  const settings = await postSettings(page);
+  const options = settings.getByRole("button", { name: "Swaraj options" });
+  await options.click();
+  const trial = page.getByRole("switch", { name: "Trial Reel" });
+  await expect(trial).toBeChecked();
+  await expect(trial).toBeEnabled();
+  await trial.click();
+  await expect(trial).not.toBeChecked();
+  await expect(trial).toBeDisabled();
+});
+
+for (const [account, message] of [
+  ["Example Page", "Each Facebook attachment must be an image or video"],
+  ["Example Threads", "Threads does not support documents"],
+] as const) {
+  test(`${account} cannot publish a LinkedIn document`, async ({ page }) => {
+    await page.addInitScript((account) => {
+      window.fixtureConfig = {
+        connections: true,
+        facebookPage: account === "Example Page",
+        threadsPost: account === "Example Threads",
+        linkedinPost: "member",
+        revisionPost: "scheduled",
+      };
+    }, account);
+    await page.goto("/post/post_fixture0001");
+    await expect(
+      page.getByRole("textbox", { name: "Post content" })
+    ).toHaveValue("New draft caption");
+    await chip(page, account).click();
+    const settings = await postSettings(page);
+    await expect(
+      settings.getByText(account + ": " + message, { exact: true })
+    ).toBeVisible();
+  });
+}

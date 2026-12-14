@@ -459,6 +459,7 @@ const videoTarget = {
 };
 const publishVideo = (
   options: {
+    store?: ReturnType<typeof creatorStore>;
     text?: string;
     providerState?: Record<string, unknown>;
     persistProviderState?: (state: Record<string, unknown>) => Promise<void>;
@@ -491,7 +492,7 @@ const publishVideo = (
           },
         },
       })
-      .pipe(Effect.provide(creatorStore()))
+      .pipe(Effect.provide(options.store ?? creatorStore()))
   );
 
 describe("TikTok video request contract", () => {
@@ -908,4 +909,33 @@ it("requires a creator-selected audience and keeps every interaction opt-in", ()
     allowStitch: false,
     promotionContent: "NONE",
   });
+});
+
+it("stops before creator lookup when a TikTok token refresh reads another profile", async () => {
+  let reads = 0;
+  const fetcher = vi
+    .fn()
+    .mockRejectedValue(new Error("unexpected creator lookup"));
+  vi.stubGlobal("fetch", fetcher);
+  const store = Layer.succeed(ConnectionStore, {
+    getSocialProviderWithDecryptedTokens: () =>
+      Effect.sync(() => {
+        const first = ++reads === 1;
+        return {
+          _id: "connection_tiktok",
+          socialType: "TIKTOK" as const,
+          profileId: first ? "creator_1" : "creator_2",
+          accessToken: first ? "expired" : "other",
+          refreshToken: "refresh",
+          expiresIn: Date.now() + (first ? 0 : 12 * 3_600_000),
+        };
+      }),
+    updateSocialProvider: () => Effect.void,
+    withTokenRefreshLock: (_id, refresh) => refresh,
+  });
+  await expect(publishVideo({ store })).rejects.toMatchObject({
+    code: "PROFILE_NOT_FOUND",
+  });
+  expect(reads).toBe(2);
+  expect(fetcher).not.toHaveBeenCalled();
 });

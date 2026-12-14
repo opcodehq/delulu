@@ -276,9 +276,10 @@ export const listCompletionAttempts = Effect.fn("listCompletionAttempts")(
   }
 );
 
-export const replayCompletion = Effect.fn("replayCompletion")(function* (
+export const replayCompletion = Effect.fn("replayCompletion")(function* <E, R>(
   input: Event,
-  attemptId: string
+  attemptId: string,
+  reauthorize: Effect.Effect<void, E, R>
 ) {
   const { app, item, payload } = yield* lookup(input);
   const path = "/msg/" + item.id;
@@ -316,6 +317,7 @@ export const replayCompletion = Effect.fn("replayCompletion")(function* (
       JSON.stringify([input.workspaceId, item.id, source.id, source.endpointId])
     )
   );
+  yield* reauthorize;
   yield* app.resend(
     path + "/endpoint/" + source.endpointId + "/resend",
     "replay-" + key

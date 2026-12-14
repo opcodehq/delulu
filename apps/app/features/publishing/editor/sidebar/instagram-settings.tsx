@@ -247,7 +247,7 @@ export function InstagramSettingsDisplay({
           </div>
           <Switch
             checked={settings.trialReels}
-            disabled={!reelEnabled}
+            disabled={!(reelEnabled || settings.trialReels)}
             id="trial-reels"
             onCheckedChange={(checked) =>
               updateSettings({ trialReels: checked })
@@ -257,7 +257,9 @@ export function InstagramSettingsDisplay({
 
         {!(isReel || settings.shareToStory) && (
           <p className="text-muted-foreground text-xs italic">
-            Attach a single video to use Reel settings.
+            {settings.trialReels
+              ? "Attach a single video or turn off Trial Reel."
+              : "Attach a single video to use Reel settings."}
           </p>
         )}
 

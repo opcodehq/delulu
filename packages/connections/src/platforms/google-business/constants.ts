@@ -15,4 +15,4 @@ export const BUSINESS_MANAGE_SCOPE =
   "https://www.googleapis.com/auth/business.manage";
 export const SCOPES = [BUSINESS_MANAGE_SCOPE];
 
-export const MAX_IMAGES = 1;
+export { GOOGLE_BUSINESS_MAX_IMAGES as MAX_IMAGES } from "@delulu/core/publishing/google-business";

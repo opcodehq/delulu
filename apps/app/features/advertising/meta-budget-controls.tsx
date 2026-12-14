@@ -8,6 +8,7 @@ import {
 } from "@delulu/client";
 import { Button } from "@delulu/design-system/components/ui/button";
 import { useState } from "react";
+import { useApprovalStatus, validApproval } from "./approval-status";
 import type { SavedAccount } from "./linked-accounts";
 import { MetaBudgetAudit } from "./meta-budget-audit";
 import { categories, objectives } from "./meta-campaign-labels";
@@ -65,9 +66,7 @@ export function MetaBudgetControls({
   }
   function validDecision(value: Decision) {
     return (
-      matchesCampaign(value) &&
-      matchesTerms(value) &&
-      Number.isFinite(Date.parse(value.expiresAt))
+      matchesCampaign(value) && matchesTerms(value) && validApproval(value)
     );
   }
   async function decide(action: "review" | "approve" | "revoke") {
@@ -137,6 +136,7 @@ export function MetaBudgetControls({
     }
   }
   const latest = review?.latest;
+  const status = useApprovalStatus(latest);
   return (
     <div className="mt-2 space-y-2">
       <Button
@@ -174,17 +174,17 @@ export function MetaBudgetControls({
             or start spending.
           </p>
           <output className="block">
-            {latest?.status === "approved"
+            {latest && status === "approved"
               ? "Approved until " +
                 new Date(latest.expiresAt).toLocaleString() +
                 "."
-              : latest?.status === "revoked"
+              : status === "revoked"
                 ? "Approval revoked."
-                : latest?.status === "expired"
+                : status === "expired"
                   ? "Approval expired."
                   : "No approval recorded."}
           </output>
-          {latest?.status === "approved" ? (
+          {latest && status === "approved" ? (
             <Button
               className="min-h-11"
               disabled={disabled}

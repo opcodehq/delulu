@@ -84,6 +84,7 @@ export const makeWordPressDestination = (
   publish: Effect.fnUntraced(function* (input: DestinationPublishInput) {
     const options = yield* wordpressOptions(input.options);
     const { authorId, featuredMediaId, ...postOptions } = options;
+    yield* input.beforeWrite;
     const receipt = yield* http
       .request({
         siteUrl: input.connection.siteUrl,

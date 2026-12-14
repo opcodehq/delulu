@@ -11,7 +11,11 @@ import {
   type GoogleBusinessTargetInput,
   pendingPost,
 } from "./platforms/google-business/checkpoint";
-import { instagramCheckpoint } from "./platforms/instagram/checkpoint";
+import {
+  instagramCheckpoint,
+  instagramId,
+  instagramReceipt,
+} from "./platforms/instagram/checkpoint";
 import { linkedInUpload } from "./platforms/linkedin/checkpoint";
 import {
   confirmedPin,
@@ -28,9 +32,45 @@ import {
   canResumeYouTube,
   confirmedYouTubePublication,
 } from "./platforms/youtube/checkpoint";
-import { googlePostLink, recoverPublication } from "./post-receipt";
+import {
+  facebookExecutionReceipt,
+  googlePostLink,
+  recoverPublication,
+  recoverSocialExecution,
+} from "./post-receipt";
 import { type ThreadTarget, threadCheckpoint } from "./thread-checkpoint";
 import type { PostResult, PublishableSocialType } from "./types";
+
+/** Only a partial sequence bound to this account and post may skip media
+ * preparation on recovery. Unbound legacy receipts cannot reclaim a lease. */
+export function resumableSegmentCount(
+  platform: PublishableSocialType,
+  state: Record<string, unknown> | undefined,
+  target: ThreadTarget & { format?: unknown }
+): number {
+  if (!state) {
+    return 0;
+  }
+  if (platform === "BLUESKY") {
+    const saved = blueskyCheckpoint(state, target);
+    return saved?.blueskyTarget &&
+      saved.blueskyReceipts.length < saved.blueskyTarget.segmentCount
+      ? saved.blueskyReceipts.length
+      : 0;
+  }
+  if (
+    (platform !== "THREADS" && platform !== "TWITTER") ||
+    (target.format !== undefined &&
+      !(platform === "TWITTER" && target.format === "post"))
+  ) {
+    return 0;
+  }
+  const saved = threadCheckpoint(platform, state, target);
+  return saved?.threadTarget &&
+    saved.publishedSegmentIds.length < saved.threadTarget.segmentCount
+    ? saved.publishedSegmentIds.length
+    : 0;
+}
 
 export function canResumePublish(
   platform: PublishableSocialType,
@@ -52,33 +92,18 @@ export function canResumePublish(
       !saved.articlePostId
     );
   }
-  if (platform === "THREADS" || platform === "TWITTER") {
-    if (
-      !target ||
-      (target.format !== undefined &&
-        !(platform === "TWITTER" && target.format === "post"))
-    ) {
-      return false;
-    }
-    const saved = threadCheckpoint(platform, state, target);
-    return Boolean(
-      saved?.threadTarget &&
-        saved.publishedSegmentIds.length < saved.threadTarget.segmentCount
-    );
+  if (
+    platform === "THREADS" ||
+    platform === "TWITTER" ||
+    platform === "BLUESKY"
+  ) {
+    return !!target && resumableSegmentCount(platform, state, target) > 0;
   }
   if (platform === "FACEBOOK") {
     return Boolean(reelCheckpoint(state) || storyCheckpoint(state));
   }
   if (platform === "GOOGLE_BUSINESS") {
     return Boolean(target && pendingPost(state, target));
-  }
-  if (platform === "BLUESKY") {
-    // Legacy prefixes lack the ownership evidence required for an automatic retry.
-    const saved = target && blueskyCheckpoint(state, target);
-    return Boolean(
-      saved?.blueskyTarget &&
-        saved.blueskyReceipts.length < saved.blueskyTarget.segmentCount
-    );
   }
   if (platform === "INSTAGRAM") {
     return Boolean(instagramCheckpoint(state));
@@ -127,6 +152,16 @@ export function confirmedPublication(
   },
   execution?: PostResult
 ) {
+  if (state && "platform" in state && state.platform !== platform) {
+    return;
+  }
+  const metaState =
+    state &&
+    (state.platform === "FACEBOOK" ||
+      "facebookPageId" in state ||
+      state.stage === "facebook_feed_publishing" ||
+      (typeof state.stage === "string" &&
+        state.stage.startsWith("instagram_")));
   // The worker appends its result to the checkpoint. A bound
   // receipt must still agree with it before either can confirm delivery.
   if (
@@ -170,13 +205,68 @@ export function confirmedPublication(
     ) {
       return;
     }
+  } else if (
+    execution &&
+    (platform === "YOUTUBE" ||
+      (state &&
+        ("youtubeBinding" in state ||
+          "youtubeVideoId" in state ||
+          "youtubeUploadUrl" in state)))
+  ) {
+    if (
+      platform !== "YOUTUBE" ||
+      !target ||
+      execution.postId !== target.postId ||
+      execution.platformId !== target.connectionId ||
+      execution.platformPostId !== state?.youtubeVideoId
+    ) {
+      return;
+    }
+  } else if (
+    execution &&
+    (platform === "FACEBOOK" || platform === "INSTAGRAM" || metaState)
+  ) {
+    if (
+      (platform !== "FACEBOOK" && platform !== "INSTAGRAM") ||
+      !target ||
+      execution.postId !== target.postId ||
+      execution.platformId !== target.connectionId ||
+      typeof execution.platformPostId !== "string"
+    ) {
+      return;
+    }
+  } else if (
+    execution &&
+    (platform === "LINKEDIN" ||
+      platform === "FARCASTER" ||
+      state?.stage === "linkedin_creating" ||
+      state?.stage === "linkedin_processing")
+  ) {
+    if (
+      (platform !== "LINKEDIN" && platform !== "FARCASTER") ||
+      !target ||
+      execution.postId !== target.postId ||
+      execution.platformId !== target.connectionId
+    ) {
+      return;
+    }
   } else if (execution) {
+    // Older TikTok checkpoints predate account binding but still record
+    // terminal handoffs and rejections that cannot confirm a publication.
+    const tikTokState =
+      state &&
+      ("tiktokTarget" in state ||
+        "tiktokStatus" in state ||
+        "tiktokPublishId" in state);
     if (
       !(
         state &&
-        ("articleTarget" in state ||
+        ("publishedSegmentIds" in state ||
+          "articleId" in state ||
+          "articlePostId" in state ||
+          "articleTarget" in state ||
           "publishingArticle" in state ||
-          "tiktokTarget" in state ||
+          tikTokState ||
           "threadTarget" in state ||
           "creatingSegment" in state)
       )
@@ -184,7 +274,7 @@ export function confirmedPublication(
       return execution;
     }
     if (
-      ("tiktokTarget" in state
+      (tikTokState
         ? platform !== "TIKTOK"
         : platform !== "TWITTER" && platform !== "THREADS") ||
       execution.postId !== target?.postId ||
@@ -220,12 +310,34 @@ export function confirmedPublication(
       execution?.platformPostId
     );
   }
-  if (platform === "GOOGLE_BUSINESS") {
+  if (
+    platform === "GOOGLE_BUSINESS" ||
+    platform === "LINKEDIN" ||
+    platform === "FARCASTER"
+  ) {
     const { executionOutcome, ...receipt } = state;
     if (segmentCount !== 1 || (executionOutcome && !execution)) {
       return;
     }
-    if (execution && "googleBusinessPost" in receipt) {
+    if (
+      execution &&
+      target &&
+      platform !== "GOOGLE_BUSINESS" &&
+      !("platform" in receipt)
+    ) {
+      return recoverSocialExecution(
+        platform,
+        receipt,
+        settings.values,
+        target,
+        execution
+      );
+    }
+    if (
+      execution &&
+      platform === "GOOGLE_BUSINESS" &&
+      "googleBusinessPost" in receipt
+    ) {
       // A successful poll can leave the prior checkpoint if saving the
       // final receipt failed but the worker committed its fenced outcome.
       const pending = pendingPost(receipt, {
@@ -258,25 +370,48 @@ export function confirmedPublication(
   if (platform === "INSTAGRAM") {
     // Keep the optional permalink lookup on ordinary resume. Once retries
     // end the bound media ID is enough to confirm the original publication.
-    if (segmentCount !== 1 || !target?.terminal) {
+    if (segmentCount !== 1 || !target || !(target.terminal || execution)) {
       return;
     }
-    const saved = instagramCheckpoint(state);
+    const { executionOutcome, ...progress } = state;
+    if (executionOutcome && !execution) {
+      return;
+    }
+    // Before Instagram container checkpoints, a worker could persist just
+    // the confirmed result. Remove once pre-checkpoint jobs have drained.
     if (
-      saved?.stage === "instagram_published" &&
+      execution &&
+      Object.keys(progress).length === 0 &&
+      instagramId.safeParse(execution.platformPostId).success
+    ) {
+      return execution;
+    }
+    const saved = instagramReceipt(progress, execution?.platformPostId);
+    if (
+      saved &&
       saved.profileId === target.profileId &&
       saved.connectionId === target.connectionId &&
       saved.postId === target.postId
     ) {
-      return { platformPostId: saved.mediaId, platformPostUrl: "" };
+      return {
+        platformPostId: saved.mediaId,
+        platformPostUrl: execution?.platformPostUrl ?? "",
+      };
     }
     return;
   }
-  if (
-    platform === "FACEBOOK" ||
-    platform === "LINKEDIN" ||
-    platform === "FARCASTER"
-  ) {
+  if (platform === "FACEBOOK" && execution) {
+    const { executionOutcome, ...progress } = state;
+    const receipt = facebookExecutionReceipt(progress, execution);
+    const saved =
+      receipt && segmentCount === 1
+        ? recoverPublication(platform, receipt, settings.values, target)
+        : undefined;
+    return saved?.platformPostId === execution.platformPostId
+      ? execution
+      : undefined;
+  }
+  if (platform === "FACEBOOK") {
     return segmentCount === 1
       ? recoverPublication(platform, state, settings.values, target)
       : undefined;
@@ -290,8 +425,12 @@ export function confirmedPublication(
     ) {
       return;
     }
+    const { executionOutcome, ...progress } = state;
+    if (executionOutcome !== undefined && !execution) {
+      return;
+    }
     return confirmedYouTubePublication(
-      state,
+      progress,
       {
         channelId: target.profileId,
         postId: target.postId,

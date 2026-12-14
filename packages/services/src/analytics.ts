@@ -26,6 +26,21 @@ const EDGE_STATS_TTL_SECONDS = 30;
 const INSIGHTS_FRESH_SECONDS = 60 * 60;
 const INSIGHTS_STALE_RETENTION_SECONDS = 24 * 60 * 60;
 
+// Validate the serialized sample time independently of the storage TTL.
+function withinInsightAge(
+  timestamp: string,
+  now: DateTime.Utc,
+  seconds: number
+) {
+  const sampled = Date.parse(timestamp);
+  const age = DateTime.toEpochMillis(now) - sampled;
+  return (
+    age >= 0 &&
+    age < seconds * 1000 &&
+    new Date(sampled).toISOString() === timestamp
+  );
+}
+
 const CachedStats = Schema.Struct({ value: WorkspaceOperationalStats });
 const rankMedia = (items: readonly InsightMedia[]) =>
   [...items]
@@ -394,15 +409,10 @@ export class AnalyticsService extends Context.Service<
           ? decodeJson(CachedInsightPeriod, cachedRaw)
           : null;
         const now = yield* DateTime.now;
-        const cachedAt = cached
-          ? Option.getOrNull(DateTime.make(cached.cachedAt))
-          : null;
-        const fresh =
-          cached !== null &&
-          cachedAt !== null &&
-          DateTime.toEpochMillis(now) - DateTime.toEpochMillis(cachedAt) <
-            INSIGHTS_FRESH_SECONDS * 1000;
-        if (fresh) {
+        if (
+          cached &&
+          withinInsightAge(cached.cachedAt, now, INSIGHTS_FRESH_SECONDS)
+        ) {
           return { ...cached, stale: false, write: undefined };
         }
 
@@ -427,7 +437,15 @@ export class AnalyticsService extends Context.Service<
               .pipe(Effect.ignore),
           };
         }
-        if (cached && fetched.failure.retryable) {
+        if (
+          cached &&
+          fetched.failure.retryable &&
+          withinInsightAge(
+            cached.cachedAt,
+            yield* DateTime.now,
+            INSIGHTS_STALE_RETENTION_SECONDS
+          )
+        ) {
           return { ...cached, stale: true, write: undefined };
         }
         return yield* fetched.failure;
@@ -460,14 +478,9 @@ export class AnalyticsService extends Context.Service<
             ? decodeJson(CachedRecentMedia, cachedRaw)
             : null;
           const now = yield* DateTime.now;
-          const cachedAt = cached
-            ? Option.getOrNull(DateTime.make(cached.cachedAt))
-            : null;
           if (
-            cached !== null &&
-            cachedAt !== null &&
-            DateTime.toEpochMillis(now) - DateTime.toEpochMillis(cachedAt) <
-              INSIGHTS_FRESH_SECONDS * 1000
+            cached &&
+            withinInsightAge(cached.cachedAt, now, INSIGHTS_FRESH_SECONDS)
           ) {
             return { ...cached, stale: false, write: undefined };
           }
@@ -491,7 +504,15 @@ export class AnalyticsService extends Context.Service<
                 .pipe(Effect.ignore),
             };
           }
-          if (cached && fetched.failure.retryable) {
+          if (
+            cached &&
+            fetched.failure.retryable &&
+            withinInsightAge(
+              cached.cachedAt,
+              yield* DateTime.now,
+              INSIGHTS_STALE_RETENTION_SECONDS
+            )
+          ) {
             return { ...cached, stale: true, write: undefined };
           }
           return yield* fetched.failure;
@@ -508,9 +529,14 @@ export class AnalyticsService extends Context.Service<
           const currentRevision = sql<{
             revision: string;
             platform: string;
+            profileId: string;
+            targetType: string | null;
+            manager: string | null;
             canRefresh: boolean;
             needsRefresh: boolean;
-          }>`SELECT xmin::text AS revision, platform,
+          }>`SELECT xmin::text AS revision, platform, profile_id,
+            metadata->>'linkedinTargetType' AS target_type,
+            metadata->>'googleBusinessAccount' AS manager,
             ${insightRefreshGrant(sql)} AS can_refresh,
             expires_at <= now() + interval '2 minutes' AS needs_refresh
             FROM connections
@@ -518,8 +544,9 @@ export class AnalyticsService extends Context.Service<
             AND disconnected_at IS NULL AND (expires_at IS NULL OR expires_at>now() OR platform IN ${sql.in(Object.keys(reconnectMessages))})`.pipe(
             Effect.orDie
           );
-          let connection = (yield* currentRevision)[0];
-          const platform = connection?.platform;
+          const selected = (yield* currentRevision)[0];
+          let connection = selected;
+          const platform = selected?.platform;
           if (platform === "TWITTER" && !provider.xAnalyticsEnabled) {
             return yield* new AnalyticsProviderError({
               message: "X reporting is disabled for this deployment.",
@@ -534,7 +561,14 @@ export class AnalyticsService extends Context.Service<
             );
             connection = (yield* currentRevision)[0];
           }
-          if (!connection || connection.platform !== platform) {
+          // A concurrent renewal can replace the token, but must not switch the report's subject.
+          if (
+            !(selected && connection) ||
+            connection.platform !== platform ||
+            connection.profileId !== selected.profileId ||
+            connection.targetType !== selected.targetType ||
+            connection.manager !== selected.manager
+          ) {
             return yield* new NotFoundError({
               message: "Connection not found",
               resource: "connection",

@@ -71,7 +71,10 @@ export function pendingReview(
     if (consume) {
       sessionStorage.removeItem(key);
     }
-    return "/share/" + record.token;
+    return {
+      destination: consume ? "/share/" + record.token : null,
+      expiresAt: record.started + ttl,
+    };
   } catch {
     return null;
   }

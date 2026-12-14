@@ -35,10 +35,7 @@ export const ensureFreshCredentials = (
       store.getSocialProviderWithDecryptedTokens(socialProviderId);
     const provider = selected ?? (yield* loadProvider());
 
-    if (
-      !provider?.accessToken ||
-      (selected && selected._id !== socialProviderId)
-    ) {
+    if (!provider?.accessToken || provider._id !== socialProviderId) {
       return yield* Effect.fail(profileNotFound("token-service"));
     }
 
@@ -67,11 +64,11 @@ export const ensureFreshCredentials = (
       const current = yield* loadProvider();
       if (
         !current?.accessToken ||
-        (selected &&
-          (current._id !== selected._id ||
-            current.socialType !== selected.socialType ||
-            current.profileId !== selected.profileId ||
-            current.googleBusinessAccount !== selected.googleBusinessAccount))
+        current._id !== provider._id ||
+        current.socialType !== provider.socialType ||
+        current.profileId !== provider.profileId ||
+        current.googleBusinessAccount !== provider.googleBusinessAccount ||
+        current.linkedinTargetType !== provider.linkedinTargetType
       ) {
         return yield* Effect.fail(profileNotFound("token-service"));
       }

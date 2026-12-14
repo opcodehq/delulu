@@ -1533,13 +1533,33 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
       const unavailable = await get(attempts, reader);
       expect(unavailable.status).toBe(503);
       expect(await unavailable.text()).not.toContain("sensitive");
+      const original = calls.getMockImplementation()!;
+      const revokeDuringLookup = () =>
+        calls.mockImplementationOnce(async (input, init) => {
+          const response = await original(input, init);
+          await Effect.runPromise(
+            Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient;
+              yield* sql`UPDATE api_keys SET revoked_at=now() WHERE workspace_id=${workspaceId}`;
+            }).pipe(Effect.provide(TestPg))
+          );
+          return response;
+        });
+      revokeDuringLookup();
+      expect((await send()).status).toBe(401);
+      expect(keys).toHaveLength(2);
+      for (const path of [root + "?cursor=next%2Bcursor", attempts]) {
+        const fresh = await issue(["webhooks:read"]);
+        revokeDuringLookup();
+        expect((await get(path, fresh)).status).toBe(401);
+      }
       await Effect.runPromise(
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           yield* sql`UPDATE connections SET disconnected_at=now() WHERE id=${connectionId}`;
         }).pipe(Effect.provide(TestPg))
       );
-      expect((await send()).status).toBe(404);
+      expect((await send(session)).status).toBe(404);
       expect(keys).toHaveLength(2);
     } finally {
       calls.mockRestore();
@@ -1604,8 +1624,14 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
       const recovered = JSON.parse(await client(author, "recover"));
       expect(recovered.status).toBe("ready");
       const submission = await client(author, "submit");
-      const { postId, targetId, scheduledAt, connectionId, mediaId } =
-        JSON.parse(submission);
+      const {
+        postId,
+        targetId,
+        revisionId,
+        scheduledAt,
+        connectionId,
+        mediaId,
+      } = JSON.parse(submission);
       expect(mediaId).toEqual(expect.any(String));
       expect(mediaId).not.toBe(recovered.mediaId);
       const deliveries = () =>
@@ -1621,7 +1647,7 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
       }
       expect(job).toMatchObject({
         workspaceId,
-        payload: { _tag: "PublishTarget", targetId },
+        payload: { _tag: "PublishTarget", targetId, revisionId },
         runAt: Date.parse(scheduledAt),
       });
       let calls = 0;
@@ -1655,8 +1681,17 @@ SELECT ${postId},${workspaceId},'published',${JSON.stringify({ groups: [{ id: ma
             },
           };
         });
-      await execute();
-      await execute();
+      expect(await execute()).toBe(Date.parse(scheduledAt));
+      expect(calls).toBe(0);
+      const clock = vi
+        .spyOn(Date, "now")
+        .mockReturnValue(Date.parse(scheduledAt));
+      try {
+        await execute();
+        await execute();
+      } finally {
+        clock.mockRestore();
+      }
       expect(calls).toBe(1);
       const provider = threadsInsightsFixture(profile, remoteId);
       try {

@@ -23,6 +23,8 @@ const { pg, create, drop } = proposalDatabase("brand-domains");
 const base = advertisingBase(pg);
 const brandedLocation =
   /^https:\/\/login\.agency\.test\/connection\/[a-f0-9]{64}$/;
+const helpLocation =
+  /^https:\/\/help\.agency\.test\/connection-help\/[a-f0-9]{64}$/;
 const signInPattern = /href="(\/sign-in\/[a-f0-9]+)"/;
 const hostname = "app.studio.test";
 const hostnameId = crypto.randomUUID();
@@ -503,6 +505,97 @@ it("binds one browser OAuth attempt to the workspace and fresh domain without di
       expect((yield* Effect.result(complete(revoked)))._tag).toBe("Failure");
       expect(send).toHaveBeenCalledTimes(6);
     }).pipe(Effect.provide(advertisingBase(pg, subjects, settings)))
+  );
+});
+
+it("returns denied browser connections to verified help without forwarding provider details", async () => {
+  const host = "help.agency.test";
+  const { workspace, settings, setup } = browserSetup(host);
+  const config = { ...settings, APP_BASE_URL: "https://app.platform.test" };
+  const send = vi
+    .spyOn(globalThis, "fetch")
+    .mockRejectedValue(new Error("unexpected request"));
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const { connections, sql, user } = yield* setup;
+      const web = buildWebHandler(advertisingBase(pg, subjects, settings));
+      yield* Effect.addFinalizer(() => Effect.promise(() => web.dispose()));
+      const mint = Effect.fnUntraced(function* () {
+        const grant = yield* connections.mint(workspace, "THREADS", {
+          userId: user.id,
+          credential: "session",
+          scopes: "full",
+        });
+        return new URL(grant.url).searchParams.get("state")!;
+      });
+      const callback = (state: string, query: string, platform = "threads") =>
+        Effect.promise(() =>
+          (web.handler as (request: Request) => Promise<Response>)(
+            new Request(
+              "https://api.test/v1/connections/callback/" +
+                platform +
+                "?state=" +
+                encodeURIComponent(state) +
+                "&" +
+                query
+            )
+          )
+        );
+      const visit = (url: string) =>
+        Effect.promise(() => serveBrandDomain(new Request(url), config, pg));
+      const state = yield* mint();
+      const denied =
+        "error=access_denied&error_reason=user_denied&error_description=private-user";
+      expect(
+        (yield* callback(state, denied, "facebook")).headers.get("location")
+      ).not.toContain(host);
+      const response = yield* callback(state, denied);
+      expect(response.status).toBe(303);
+      expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      const location = response.headers.get("location")!;
+      expect(location).toMatch(helpLocation);
+      const page = yield* visit(location);
+      expect(page.status).toBe(200);
+      expect(page.headers.has("set-cookie")).toBe(false);
+      const body = yield* Effect.promise(() => page.text());
+      expect(body).toContain("Return Studio");
+      expect(body).toContain("Connected Accounts");
+      expect(body).toMatch(signInPattern);
+      for (const value of [
+        state,
+        workspace,
+        "private-user",
+        "access_denied",
+        "user_denied",
+      ]) {
+        expect(body).not.toContain(value);
+      }
+      expect(
+        (yield* visit(location + "?returnTo=https://other.test")).status
+      ).toBe(404);
+      expect(
+        (yield* callback(state, "code=private")).headers.get("location")
+      ).not.toContain(host);
+      const mixed = yield* callback(
+        yield* mint(),
+        "code=private&error=server_error"
+      );
+      expect(mixed.headers.get("location")).toBe(location);
+      const pending = yield* mint();
+      yield* sql`UPDATE brand_domain_claims SET revoked_at=now(),verified_until=NULL WHERE hostname=${host}`;
+      expect((yield* visit(location)).status).toBe(404);
+      expect(
+        (yield* callback(pending, denied)).headers.get("location")
+      ).not.toContain(host);
+      expect(send).not.toHaveBeenCalled();
+      expect(
+        yield* sql`SELECT id FROM connections WHERE workspace_id=${workspace}`
+      ).toHaveLength(0);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(advertisingBase(pg, subjects, settings))
+    )
   );
 });
 

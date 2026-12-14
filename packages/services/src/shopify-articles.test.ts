@@ -77,11 +77,33 @@ const publishInput = (
     tags: ["news", "launch"],
   },
   content,
+  beforeWrite: Effect.void,
   checkpoint: () => Effect.void,
   ...overrides,
 });
 
 describe("Shopify article client", () => {
+  it.each([
+    "create",
+    "update",
+  ] as const)("stops %s if access changed before the write", async (operation) => {
+    const http = fakeCmsHttp();
+    const result = await run(
+      makeShopifyDestination(http.service).publish(
+        publishInput({
+          operation,
+          remoteId: operation === "update" ? article(true).id : null,
+          beforeWrite: Effect.fail(unknownReply()),
+        })
+      )
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { outcome: "unknown" },
+    });
+    expect(http.requests).toHaveLength(0);
+  });
+
   it("builds the install URL on the shop host and verifies the signed callback", async () => {
     const url = new URL(
       shopifyAuthorizeUrl(config, "store.myshopify.com", "s1")

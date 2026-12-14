@@ -25,7 +25,7 @@ const headers = {
 const missing = () => new Response("Page not found", { status: 404, headers });
 const unavailable = () =>
   new Response("Page temporarily unavailable", { status: 503, headers });
-const loginPath = /^\/(?:sign-in|connection)\/[a-f0-9]{64}$/;
+const entryPath = /^\/(?:sign-in|connection|connection-help)\/[a-f0-9]{64}$/;
 
 export async function serveBrandDomain(
   request: Request,
@@ -45,7 +45,7 @@ export async function serveBrandDomain(
     url.search ||
     (url.pathname !== "/" &&
       !reviewAliasPattern.test(alias) &&
-      !loginPath.test(url.pathname))
+      !entryPath.test(url.pathname))
   ) {
     return missing();
   }
@@ -94,11 +94,7 @@ export async function serveBrandDomain(
       });
     }
     const signIn = "/sign-in/" + snapshot;
-    const returning = url.pathname === "/connection/" + snapshot;
-    if (url.pathname !== "/" && !returning) {
-      if (url.pathname !== signIn) {
-        return missing();
-      }
+    if (url.pathname === signIn) {
       return new Response(null, {
         status: 303,
         headers: {
@@ -107,8 +103,19 @@ export async function serveBrandDomain(
         },
       });
     }
+    const screen =
+      url.pathname === "/"
+        ? "welcome"
+        : url.pathname === "/connection/" + snapshot
+          ? "connection"
+          : url.pathname === "/connection-help/" + snapshot
+            ? "connection-help"
+            : null;
+    if (!screen) {
+      return missing();
+    }
     return new Response(
-      request.method === "HEAD" ? null : welcomePage(brand, signIn, returning),
+      request.method === "HEAD" ? null : welcomePage(brand, signIn, screen),
       { headers: { ...headers, "content-type": "text/html; charset=utf-8" } }
     );
   } catch {

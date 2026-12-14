@@ -1,11 +1,11 @@
 "use client";
 
 import type { SupportedSocialPlatform } from "@delulu/design-system/lib/social-config";
+import { contentForAccount } from "@/features/publishing/custom-content";
 import {
   usePost,
   useSelectedSocialProviders,
 } from "@/features/publishing/store";
-import { useMediaUrl } from "@/features/publishing/use-media-url";
 import { useApiClient } from "@/shell/providers/api-client";
 import { useWorkspace } from "@/shell/providers/workspace";
 import { useResourceAtom } from "@/shell/state/resources";
@@ -22,8 +22,7 @@ export function formatNumber(num: number) {
 
 /**
  * Preview data hook. When `postData` is provided, derives preview data from the
- * post object (used in review flow). Otherwise reads from the Zustand store
- * (used in the post editor).
+ * supplied revision. The editor uses the selected connection and its own draft.
  */
 export function usePreviewData(
   socialType: SupportedSocialPlatform,
@@ -44,7 +43,8 @@ export function usePreviewData(
       fullName?: string;
       profileImage?: string;
     }>;
-  }
+  },
+  socialId?: string
 ) {
   const storePost = usePost();
   const selectedProviders = useSelectedSocialProviders();
@@ -52,66 +52,34 @@ export function usePreviewData(
   const { resources } = useApiClient();
   const connections = useResourceAtom({
     ...resources.connections.all(workspaceId ?? ""),
-    enabled: Boolean(workspaceId),
+    enabled: !postData && Boolean(workspaceId),
   });
-  const connectedAccounts = (connections.data?.data ?? []).map(
-    (connection) => ({
-      ...connection,
-      _id: connection.id,
-      fullName:
-        connection.displayName ?? connection.username ?? connection.profileId,
-      profileImage: undefined as string | undefined,
-    })
-  );
-
-  // When post data is passed, derive from it instead of the store
   if (postData) {
-    const content = postData.content[0];
-    const media = content?.media?.[0];
-    const mediaUrl = useMediaUrl(media?.bucketKey, media?.url);
-    const hasVideo = media?.mediaType === "VIDEO";
-    const hasImage = media?.mediaType === "IMAGE";
-    const allMedia = content?.media ?? [];
-
-    const provider = postData.socialProviders?.find(
-      (p) => p.socialType === socialType
-    );
-
     return {
-      content,
-      media,
-      mediaUrl,
-      hasVideo,
-      hasImage,
-      allMedia,
-      provider: provider
-        ? (connectedAccounts.find((a) => a.id === provider._id) ?? provider)
-        : undefined,
+      segments: postData.content,
+      provider: postData.socialProviders?.find(
+        (p) => p.socialType === socialType
+      ),
     };
   }
 
-  const selectedProvider = selectedProviders.find(
-    (provider) => provider.socialType === socialType
+  const selected = selectedProviders.find(
+    (item) =>
+      item.socialType === socialType &&
+      (socialId === undefined || item.socialId === socialId)
   );
-
-  const provider = connectedAccounts.find(
-    (account) => account.id === selectedProvider?.socialId
+  if (!selected) {
+    return { segments: [], provider: undefined };
+  }
+  const account = connections.data?.data.find(
+    (item) => item.id === selected.socialId
   );
-
-  const content = storePost.content[0];
-  const media = content?.media?.[0];
-  const mediaUrl = useMediaUrl(media?.bucketKey, media?.url);
-  const hasVideo = media?.mediaType === "VIDEO";
-  const hasImage = media?.mediaType === "IMAGE";
-  const allMedia = content?.media ?? [];
-
   return {
-    content,
-    media,
-    mediaUrl,
-    hasVideo,
-    hasImage,
-    allMedia,
-    provider,
+    segments: contentForAccount(storePost, selected.socialId),
+    provider: {
+      fullName: account?.displayName ?? selected.name,
+      username: account?.username ?? undefined,
+      profileImage: undefined,
+    },
   };
 }

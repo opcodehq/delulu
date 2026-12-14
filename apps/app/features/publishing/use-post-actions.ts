@@ -4,7 +4,7 @@ import {
 } from "@delulu/client";
 import {
   DEFAULT_GOOGLE_BUSINESS_SETTINGS,
-  validateGoogleBusinessContent,
+  googleBusinessSubmissionIssues,
 } from "@delulu/core/publishing/google-business";
 import { validateTwitterContent } from "@delulu/core/publishing/twitter";
 import { useParams } from "next/navigation";
@@ -157,11 +157,12 @@ export function usePostActions() {
         }
       }
       if (!isDraft && connection.platform === "GOOGLE_BUSINESS") {
-        const errors = validateGoogleBusinessContent(
+        const errors = googleBusinessSubmissionIssues(
           configured?.type === "GOOGLE_BUSINESS"
             ? configured.settings
             : DEFAULT_GOOGLE_BUSINESS_SETTINGS,
-          alternative?.content ?? post.content
+          alternative?.content ?? post.content,
+          (item) => item.mediaType
         );
         if (errors.length) {
           throw new Error(`${item.name}: ${errors.join("; ")}`);

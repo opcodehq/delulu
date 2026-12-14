@@ -68,7 +68,14 @@ describe("exhausted publish jobs", () => {
         yield* sql`INSERT INTO post_targets (id, post_id, connection_id, group_id, settings, status, superseded_at)
           VALUES (${activeTargetId}, ${postId}, ${connections[0]!}, ${groupId}, ${settings}::jsonb, 'publishing', NULL),
                  (${supersededTargetId}, ${postId}, ${connections[1]!}, ${groupId}, ${settings}::jsonb, 'pending', now())`;
-        return { workspaceId, postId, activeTargetId, supersededTargetId };
+        return {
+          workspaceId,
+          postId,
+          activeTargetId,
+          supersededTargetId,
+          activeConnectionId: connections[0]!,
+          secondConnectionId: connections[1]!,
+        };
       })
     );
     const job = (targetId: typeof PostTargetId.Type) => ({
@@ -375,6 +382,23 @@ describe("exhausted publish jobs", () => {
     expect(await seeded.readState()).toEqual(before);
   });
 
+  function linkedInReceipt(postId: string, connectionId: string) {
+    const platformPostId = "urn:li:share:12345";
+    return {
+      executionOutcome: {
+        status: "PUBLISHED",
+        result: {
+          platformPostId,
+          platformPostUrl:
+            "https://www.linkedin.com/feed/update/" + platformPostId,
+          platformId: connectionId,
+          postId,
+          postedAt: new Date(),
+        },
+      },
+    };
+  }
+
   it("waits for the last target before emitting a partial result", async () => {
     const seeded = await setup();
     const { intents, layer } = webhooks([seeded.workspaceId]);
@@ -390,15 +414,10 @@ describe("exhausted publish jobs", () => {
     await run(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        const receipt = {
-          executionOutcome: {
-            status: "PUBLISHED",
-            result: {
-              platformPostId: "partial",
-              platformPostUrl: "https://example.test/partial",
-            },
-          },
-        };
+        const receipt = linkedInReceipt(
+          seeded.postId,
+          seeded.secondConnectionId
+        );
         yield* sql`UPDATE post_targets SET provider_state = ${JSON.stringify(receipt)}::jsonb WHERE id = ${seeded.supersededTargetId}`;
       })
     );
@@ -418,18 +437,7 @@ describe("exhausted publish jobs", () => {
 
   it("reconciles an acknowledged publication once across concurrent failure callbacks", async () => {
     const seeded = await setup();
-    const receipt = {
-      executionOutcome: {
-        status: "PUBLISHED",
-        result: {
-          platformPostId: "confirmed",
-          platformPostUrl: "https://example.test/confirmed",
-          platformId: "LINKEDIN",
-          postId: seeded.postId,
-          postedAt: new Date(),
-        },
-      },
-    };
+    const receipt = linkedInReceipt(seeded.postId, seeded.activeConnectionId);
     await run(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -454,6 +462,35 @@ describe("exhausted publish jobs", () => {
       active: "published",
       superseded: "pending",
     });
+  });
+
+  it("rejects a saved LinkedIn success from a different connection on exhaustion", async () => {
+    const seeded = await setup();
+    const { intents, layer } = webhooks([seeded.workspaceId]);
+    const receipt = linkedInReceipt(seeded.postId, seeded.secondConnectionId);
+    await run(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE post_targets SET provider_state=${JSON.stringify(receipt)}::jsonb WHERE id=${seeded.activeTargetId}`;
+      })
+    );
+    await failJob(
+      seeded.job(seeded.activeTargetId),
+      "Attempts exhausted",
+      layer
+    );
+    expect(await seeded.readState()).toEqual({
+      post: "failed",
+      active: "failed",
+      superseded: "pending",
+    });
+    expect(intents).toHaveLength(1);
+    expect(intents[0]?.job?.payload).toMatchObject({
+      status: "failed",
+      published: 0,
+      failed: 1,
+    });
+    await scheduler.removeReceipt(intents[0]!.receiptId);
   });
 
   it("excludes pending targets from another revision even without a supersession timestamp", async () => {

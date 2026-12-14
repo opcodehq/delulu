@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from "vitest";
 import { resource as audience } from "../app/mcp/config";
-import { POST } from "../app/mcp/route";
+import { DELETE, GET, POST } from "../app/mcp/route";
 
 const call = async (
   token: string,
@@ -76,6 +76,85 @@ it("isolates concurrent tokens, enforces grants and checks revocation on reconne
   active = false;
   expect((await call("one")).status).toBe(401);
   expect(calls).toHaveLength(2);
+});
+
+it("rejects stale session IDs before tool dispatch and accepts fresh initialization", async () => {
+  const calls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (path === "/oauth/introspect") {
+        return Response.json({
+          active: true,
+          sub: "user",
+          aud: audience,
+          workspaceId: "workspace_bound",
+          scopes: ["accounts:read"],
+        });
+      }
+      calls.push(path);
+      return Response.json({ data: [], total: 0, limit: 50, offset: 0 });
+    }
+  );
+  const url = "https://app.test/mcp";
+  const headers = {
+    accept: "application/json, text/event-stream",
+    "content-type": "application/json",
+    authorization: "Bearer current",
+  };
+  const stale = { ...headers, "Mcp-Session-Id": "expired-session" };
+  const body = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: "list_accounts", arguments: {} },
+  });
+  const result = await POST(
+    new Request(url, { method: "POST", headers: stale, body })
+  );
+  expect(result.status).toBe(404);
+  expect(await result.text()).not.toContain("expired-session");
+  expect((await GET(new Request(url, { headers: stale }))).status).toBe(404);
+  expect(
+    (await DELETE(new Request(url, { method: "DELETE", headers: stale })))
+      .status
+  ).toBe(404);
+  expect(
+    (
+      await POST(
+        new Request(url, {
+          method: "POST",
+          headers: { ...stale, authorization: "" },
+          body,
+        })
+      )
+    ).status
+  ).toBe(401);
+  expect(calls).toEqual([]);
+
+  const fresh = await POST(
+    new Request(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "test", version: "1.0" },
+        },
+      }),
+    })
+  );
+  expect(fresh.status).toBe(200);
+  expect(fresh.headers.has("Mcp-Session-Id")).toBe(false);
+  expect(await fresh.text()).toContain("serverInfo");
+  expect((await call("current")).body).not.toContain('"isError":true');
+  expect(calls).toEqual(["/v1/workspaces/workspace_bound/connections"]);
 });
 
 it("checks delivery scopes and workspace on every hosted webhook call", async () => {

@@ -1,17 +1,19 @@
-import type { BudgetReview } from "@delulu/client";
+import { type ApprovalState, useApprovalStatus } from "./approval-status";
 
-type RecordFields = Pick<
-  NonNullable<BudgetReview["latest"]>,
-  | "approvedBy"
-  | "approvedAt"
-  | "revokedAt"
-  | "revokedBy"
-  | "expiresAt"
-  | "approvalId"
-> & { usedAt?: string | null };
-export function ApprovalRecord({ row }: { row: RecordFields }) {
+type RecordFields = ApprovalState & { approvedBy: string; approvalId: string };
+export function ApprovalRecord({
+  row,
+  amount,
+}: {
+  row: RecordFields;
+  amount: string;
+}) {
+  const status = useApprovalStatus(row);
   return (
     <>
+      <p>
+        {amount} · {status}
+      </p>
       <p>
         Approved by {row.approvedBy} on{" "}
         {new Date(row.approvedAt).toLocaleString()}

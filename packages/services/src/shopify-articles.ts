@@ -458,6 +458,7 @@ export const makeShopifyDestination = (
     const shop = yield* shopOf(input.connection);
     const credential = yield* decodeCredential(input.connection.credential);
     const article = articleInput(input.content, options, settings);
+    yield* input.beforeWrite;
     const data =
       input.operation === "update"
         ? yield* graphql(

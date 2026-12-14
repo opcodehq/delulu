@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { FIXTURE_NOW } from "../fixture-time";
 import { guardFixtureRequests, records } from "./fixture-guards";
 
 const SCHEDULED = /^Scheduled for /;
@@ -342,9 +343,7 @@ test("guests are told when they are sending feedback too quickly", async ({
   await expect(page.getByLabel("Your feedback")).toHaveValue("One more thing");
 });
 
-test("branded sign-in returns once to a private review without exposing its alias to auth", async ({
-  page,
-}) => {
+async function openBrandedReview(page: import("@playwright/test").Page) {
   const token = "r1.share_link_123456789012." + "a".repeat(64);
   await page.addInitScript((alias) => {
     const brand = {
@@ -382,6 +381,40 @@ test("branded sign-in returns once to a private review without exposing its alia
   await expect(
     page.getByRole("heading", { name: "Sign in to North Studio" })
   ).toBeVisible();
+  return token;
+}
+
+test("branded review stops offering sign-in at the deadline on tab restore", async ({
+  page,
+}) => {
+  const token = await openBrandedReview(page);
+  await page.clock.setFixedTime(
+    new Date(Date.parse(FIXTURE_NOW) + 15 * 60 * 1000)
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
+  await expect(page.getByRole("alert")).toContainText("original review link");
+  await expect(page.getByRole("link", { name: "Create account" })).toHaveCount(
+    0
+  );
+  await expect(page.getByRole("img", { name: "North Studio" })).toBeVisible();
+  const support = page.getByRole("link", { name: "Support" });
+  await expect(support).toHaveAttribute("href", "https://support.example.test");
+  await support.focus();
+  await expect(support).toBeFocused();
+  expect((await support.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  expect(
+    await page.evaluate(() => JSON.stringify(sessionStorage))
+  ).not.toContain(token);
+  await page.screenshot({
+    path: test.info().outputPath("expired-review.png"),
+    fullPage: true,
+  });
+});
+
+test("branded sign-in returns once to a private review without exposing its alias to auth", async ({
+  page,
+}) => {
+  const token = await openBrandedReview(page);
   const auth = page.url();
   expect(auth).not.toContain(token);
   expect(auth).not.toContain("unexpected");
@@ -395,6 +428,8 @@ test("branded sign-in returns once to a private review without exposing its alia
     auth.replace("111111111111111111111111", "222222222222222222222222")
   );
   await expect(page.getByRole("alert")).toContainText("original review link");
+  await expect(page.getByRole("img", { name: "South Studio" })).toBeVisible();
+  await expect(page.getByText("North Studio")).toHaveCount(0);
   await page.evaluate(() => sessionStorage.setItem("review-signed-in", "yes"));
   await page.goto(auth);
   await expect(

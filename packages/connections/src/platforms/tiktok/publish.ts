@@ -1,7 +1,6 @@
 import {
   getValidMediaUrls,
   promotionContentTypes,
-  type SocialPublishInputType,
   type TikTokSettings,
 } from "@delulu/core/publishing/post";
 import axios from "axios";
@@ -19,8 +18,12 @@ import {
   publishRejected,
   tokenExpired,
 } from "../../errors";
-import { ConnectionStore } from "../../services/connection-store";
-import { ensureFreshToken } from "../../services/token-service";
+import { requirePublishAccess } from "../../publish-progress";
+import {
+  ConnectionStore,
+  type SocialProviderTokens,
+} from "../../services/connection-store";
+import { ensureFreshCredentials } from "../../services/token-service";
 import type {
   PlatformPublisher,
   PostResult,
@@ -30,6 +33,7 @@ import {
   isTikTokPostId,
   isTikTokPublishId,
   tikTokCheckpoint,
+  tikTokHandoffInstructions,
   tikTokPublication,
   tikTokTarget,
 } from "./checkpoint";
@@ -185,11 +189,6 @@ export const classifyTikTokFailReason = (
  * TikTok makes one available.
  */
 
-interface TikTokProfile {
-  id: string;
-  username: string;
-  profileId: string;
-}
 interface TikTokResponse {
   error?: { code?: string };
 }
@@ -208,7 +207,7 @@ interface TikTokStatusResponse extends TikTokResponse {
 }
 const getProfile = (
   socialProviderId: string
-): Effect.Effect<TikTokProfile, ConnectionError, ConnectionStore> =>
+): Effect.Effect<SocialProviderTokens, ConnectionError, ConnectionStore> =>
   Effect.gen(function* () {
     const store = yield* ConnectionStore;
     const profile =
@@ -220,11 +219,7 @@ const getProfile = (
     ) {
       return yield* Effect.fail(profileNotFound(PROVIDER));
     }
-    return {
-      id: profile._id,
-      username: profile.username ?? "",
-      profileId: profile.profileId ?? "",
-    } satisfies TikTokProfile;
+    return profile;
   });
 
 /** Send one init request; only TikTok's returned publish_id is progress. */
@@ -381,12 +376,11 @@ const pollPublish = (
   });
 
 const publishContent = (
-  content: SocialPublishInputType,
-  profile: TikTokProfile,
-  providerState?: Record<string, unknown>,
-  persistProviderState?: (state: Record<string, unknown>) => Promise<void>
+  ctx: PublishContext,
+  profile: SocialProviderTokens
 ): Effect.Effect<PostResult, ConnectionError, ConnectionStore> =>
   Effect.gen(function* () {
+    const { content, providerState, persistProviderState } = ctx;
     const firstContent = content.content[0];
     if (!firstContent) {
       return yield* Effect.fail(
@@ -428,7 +422,7 @@ const publishContent = (
 
     const target = tikTokTarget.safeParse({
       postId: content.postId,
-      connectionId: profile.id,
+      connectionId: profile._id,
       profileId: profile.profileId,
       privacy: tiktokSettings.privacy,
     }).data;
@@ -466,11 +460,14 @@ const publishContent = (
           profile.username
         ),
         postId: content.postId,
-        platformId: profile.id,
+        platformId: profile._id,
         postedAt: new Date(),
       } satisfies PostResult;
     }
-    const freshAccessToken = yield* ensureFreshToken(profile.id);
+    const { accessToken: freshAccessToken } = yield* ensureFreshCredentials(
+      profile._id,
+      profile
+    );
     if (!storedPublishId) {
       const creator = yield* getTikTokCreatorInfo({
         accessToken: freshAccessToken,
@@ -526,6 +523,7 @@ const publishContent = (
     if (storedPublishId) {
       publishId = storedPublishId;
     } else {
+      yield* requirePublishAccess(ctx, PROVIDER, target.profileId);
       publishId = videoMedia?.url
         ? yield* initPublish(
             freshAccessToken,
@@ -607,7 +605,7 @@ const publishContent = (
     return {
       ...tikTokPublication(publishId, publicPostId, profile.username),
       postId: content.postId,
-      platformId: profile.id,
+      platformId: profile._id,
       postedAt: new Date(),
     } satisfies PostResult;
   });
@@ -617,22 +615,12 @@ const publishContent = (
  * TikTok inbox, so this is neither published nor safe to send again.
  */
 const sentToInbox = () =>
-  mediaProcessingError(
-    PROVIDER,
-    "TikTok delivered the content to the creator's inbox instead of publishing it. Finish or discard it in the TikTok app."
-  );
+  mediaProcessingError(PROVIDER, tikTokHandoffInstructions);
 
 export const tiktokPublisher: PlatformPublisher = {
   id: "TIKTOK",
   publish: (ctx: PublishContext) =>
     getProfile(ctx.socialProviderId).pipe(
-      Effect.flatMap((profile) =>
-        publishContent(
-          ctx.content,
-          profile,
-          ctx.providerState,
-          ctx.persistProviderState
-        )
-      )
+      Effect.flatMap((profile) => publishContent(ctx, profile))
     ),
 };

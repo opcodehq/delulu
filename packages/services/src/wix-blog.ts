@@ -370,6 +370,7 @@ export const makeWixDestination = (
     );
     const headers = { authorization: token };
     if (input.operation === "update") {
+      yield* input.beforeWrite;
       const draft = yield* http
         .request({
           url: `${api}/blog/v3/draft-posts/${encodeURIComponent(input.remoteId!)}`,
@@ -398,6 +399,7 @@ export const makeWixDestination = (
     let draftId = input.remoteId;
     let url: string | null = null;
     if (draftId === null) {
+      yield* input.beforeWrite;
       const draft = yield* http
         .request({
           url: `${api}/blog/v3/draft-posts`,
@@ -428,6 +430,7 @@ export const makeWixDestination = (
         statusMatches: true,
       };
     }
+    yield* input.beforeWrite;
     const published = yield* http
       .request({
         url: `${api}/blog/v3/draft-posts/${encodeURIComponent(draftId)}/publish`,

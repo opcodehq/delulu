@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { fixtureOrigin } from "../fixture-origin";
+import { downloadAdReport } from "./download-ad-report";
 import { guardFixtureRequests } from "./fixture-guards";
 
 guardFixtureRequests();
@@ -454,13 +455,21 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
           : [
               {
                 id: "22",
-                name: "Launch",
+                name: "=Launch",
                 campaignId: "22",
                 adSetId: null,
                 spend: "123456789012345678.90",
                 clicks: null,
                 impressions: "0",
                 attributionSetting: "7d_click",
+                actions: [
+                  {
+                    type: "purchase",
+                    count: "1.25",
+                    value: "9007199254740993.55",
+                  },
+                  { type: "lead", count: "0", value: null },
+                ],
               },
             ],
         nextCursor: payload.cursor ? null : "opaque",
@@ -489,15 +498,35 @@ test("reports preserve spend precision, real zeros, missing clicks and the accou
   await run.click();
   await expect(report.getByRole("alert")).toBeVisible();
   await expect(report.getByText("USD 123456789012345678.90")).toHaveCount(0);
+  await expect(report.getByRole("button", { name: "Export " })).toHaveCount(0);
   await run.click();
   await expect(report.getByText("USD 123456789012345678.90")).toBeVisible();
+  const csv = await downloadAdReport(report);
+  expect(csv).toContain(
+    "meta,act_42,,,USD,Asia/Kolkata,campaign,2026-02-01,2026-02-28,"
+  );
+  expect(csv).toContain("123456789012345678.90,0,,7d_click");
+  expect(csv).toContain("9007199254740993.55");
+  expect(csv).toContain("'=Launch");
+  expect(csv).not.toContain("opaque");
   await expect(report.getByText("0", { exact: true })).toBeVisible();
   await expect(report.getByText("Unavailable", { exact: true })).toBeVisible();
   await expect(report.getByText("7d_click")).toBeVisible();
+  await report.getByText("Actions by type").click();
+  await expect(report.getByText("purchase", { exact: true })).toBeVisible();
+  await expect(report.getByText("Count 1.25", { exact: true })).toBeVisible();
+  await expect(
+    report.getByText("Value USD 9007199254740993.55", { exact: true })
+  ).toBeVisible();
+  await expect(report.getByText("Count 0", { exact: true })).toBeVisible();
+  await expect(
+    report.getByText("Value unavailable", { exact: true })
+  ).toBeVisible();
   await report.getByRole("button", { name: "Next results" }).click();
   await expect(
     report.getByText("Meta returned no rows for these dates.")
   ).toBeVisible();
+  await expect(report.getByRole("button", { name: "Export " })).toHaveCount(0);
   expect(requests).toEqual([query, query, { ...query, cursor: "opaque" }]);
   await report.getByRole("combobox", { name: "Report level" }).click();
   await page.getByRole("option", { name: "Creative library" }).click();
@@ -784,6 +813,8 @@ test("reviewing a paused Meta budget recovers a lost decision without repeating 
     })
   );
   const budget = origin + "campaigns/budget/";
+  let approvalTime = "2026-12-13T04:32:00Z";
+  await page.clock.setFixedTime(new Date(approvalTime));
   let reads = 0;
   let writes = 0;
   let approvalId = "";
@@ -794,8 +825,8 @@ test("reviewing a paused Meta budget recovers a lost decision without repeating 
       ? {
           ...terms,
           approvalId,
-          approvedAt: new Date().toISOString(),
-          expiresAt: new Date(Date.now() + 900_000).toISOString(),
+          approvedAt: approvalTime,
+          expiresAt: new Date(Date.parse(approvalTime) + 900_000).toISOString(),
           approvedBy: "owner",
           revokedAt: null,
           revokedBy: null,
@@ -812,6 +843,7 @@ test("reviewing a paused Meta budget recovers a lost decision without repeating 
   });
   await page.route(budget + "approve", (route) => {
     const payload = route.request().postDataJSON();
+    expect(payload.approvalId).not.toBe(approvalId);
     approvalId = payload.approvalId;
     expect(payload).toEqual({
       ...terms,
@@ -819,6 +851,20 @@ test("reviewing a paused Meta budget recovers a lost decision without repeating 
       action: "APPROVE_BUDGET",
     });
     writes++;
+    if (writes === 2) {
+      return route.fulfill({
+        json: {
+          ...terms,
+          approvalId,
+          approvedAt: approvalTime,
+          expiresAt: new Date(Date.parse(approvalTime) + 900_000).toISOString(),
+          approvedBy: "owner",
+          revokedAt: null,
+          revokedBy: null,
+          status: "approved",
+        },
+      });
+    }
     return route.fulfill({ status: 503, json: {} });
   });
   await page.route(budget + "revoke", (route) => {
@@ -831,8 +877,8 @@ test("reviewing a paused Meta budget recovers a lost decision without repeating 
       json: {
         ...terms,
         approvalId,
-        approvedAt: new Date().toISOString(),
-        expiresAt: new Date(Date.now() + 900_000).toISOString(),
+        approvedAt: approvalTime,
+        expiresAt: new Date(Date.parse(approvalTime) + 900_000).toISOString(),
         approvedBy: "owner",
         revokedAt: new Date().toISOString(),
         revokedBy: "owner",
@@ -883,6 +929,26 @@ test("reviewing a paused Meta budget recovers a lost decision without repeating 
   await open.click();
   await expect(page.getByText("Approved until")).toBeVisible();
   await expect(approve).toHaveCount(0);
+  approvalTime = "2026-12-13T04:47:00Z";
+  await page.clock.setFixedTime(new Date(approvalTime));
+  await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
+  await expect(page.getByText("Approval expired.")).toBeVisible();
+  await approve.focus();
+  await expect(approve).toBeFocused();
+  if (process.env.DELULU_BUDGET_SCREENSHOT) {
+    await page.screenshot({
+      path:
+        process.env.DELULU_BUDGET_SCREENSHOT +
+        "-expired-" +
+        testInfo.project.name +
+        ".png",
+      fullPage: true,
+    });
+  }
+  await expect(button("Revoke approval")).toHaveCount(0);
+  await expect(approve).toBeVisible();
+  expect(writes).toBe(1);
+  await approve.click();
   await button("Revoke approval").click();
   await expect(page.getByText("Approval revoked.")).toBeVisible();
   await expect(approve).toBeVisible();
@@ -932,5 +998,5 @@ test("reviewing a paused Meta budget recovers a lost decision without repeating 
   await expect(button("Older approvals")).toHaveCount(0);
   await button("Hide history").click();
   await expect(page.getByText("minor units · expired")).toHaveCount(0);
-  expect(writes).toBe(1);
+  expect(writes).toBe(2);
 });

@@ -13,7 +13,8 @@ import os
 from delulu_sdk import Client
 
 client = Client(os.environ["DELULU_API_URL"], token=lambda: os.environ["DELULU_TOKEN"])
-page = client.posts_list(workspace_id=os.environ["DELULU_WORKSPACE_ID"], limit="20")
+workspace = os.environ["DELULU_WORKSPACE_ID"]
+page = client.posts_list(workspace_id=workspace, limit="20")
 for post in page["data"]:
     print(post["id"])
 ```
@@ -23,6 +24,20 @@ Use an HTTPS API origin. Plain HTTP works only on loopback for local development
 Methods use snake case and keyword-only arguments. JSON bodies and responses retain the wire field names. `Client.operations` maps public operation IDs to Python methods. Generated annotations describe the contract for editors and static type checkers. The server validates payloads. Signed media uploads go directly to the upload URL with the supplied upload headers, without the API credential.
 
 The default socket timeout is 30 seconds and the response limit is 8 MiB. Configure `timeout` in seconds and `max_response_bytes` in bytes. There are no automatic retries or redirects. Inspect `ApiError.status`, `code`, `request_id` and `retry_after` on rejection. When `ProtocolError.may_have_succeeded` is true, check the remote state before repeating a write.
+
+## Iterate through workspace posts
+
+Use `posts:read`. Pages are ordered by creation time, newest first, then by ascending post ID for ties. A page holds 20 posts by default. Choose 1 through 100 and optionally filter by comma-separated statuses.
+
+```python
+from delulu_sdk import iter_workspace_posts
+
+for post in iter_workspace_posts(client, workspace_id=workspace,
+                                 status="failed,partially_failed", page_size=50):
+    print(post["id"], post["status"])
+```
+
+Breaking out of the loop stops further reads. The iterator keeps one batch and the IDs seen so far. If totals change, IDs repeat, or a page fails validation, earlier posts may already have been processed. Restart the listing and deduplicate by ID. Each request reads its own page and count together. Concurrent changes that preserve the total can still go undetected.
 
 ## Choose a publishing account
 
@@ -101,6 +116,35 @@ if result.metrics is not None:
 ```
 
 Both helpers raise `ValueError` for a different workspace, post, selected revision or target. The report requests seven-day insights only for a published target with a provider ID. It does not poll. A missing or ambiguous match in the provider ranking yields `metrics=None`. An individual count can be zero or unavailable. An insights request can fail after successful publication. Use `get_delivery_target` to check the receipt before considering another write.
+
+## Verify completion webhooks
+
+Use the endpoint signing secret and expected workspace ID from server
+configuration. Keep both independent of the request. Limit the incoming
+body to 64 KiB before buffering it. Preserve the original bytes and the
+`svix-id`, `svix-timestamp` and `svix-signature` headers.
+Post completions are enabled by default. Enable analytics only for an
+endpoint enrolled for both event types.
+
+Pass raw `bytes` and a mapping of header names to strings. Invalid requests raise `ValueError`.
+
+```python
+from delulu_sdk import verify_completion_webhook
+
+def receive(raw_body, headers, workspace_id, endpoint_secret):
+    return verify_completion_webhook(
+        body=raw_body, headers=headers, workspace_id=workspace_id,
+        secret=endpoint_secret, analytics=True,
+    )
+```
+
+The helper checks the [Svix signature](https://docs.svix.com/receiving/verifying-payloads/how-manual),
+allows five minutes of clock skew on the delivery timestamp, and validates
+the workspace, version and event data. An older event can be delivered again
+with a fresh signature. Reject verification failures without logging the
+request. Store a unique receipt for each pair of workspace ID and event
+`id` before acknowledging delivery. Acknowledge an already recorded event
+without processing it again.
 
 ## Development
 

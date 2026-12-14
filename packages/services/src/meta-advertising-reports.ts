@@ -37,7 +37,7 @@ const openReport = Effect.fnUntraced(function* (
       grantId,
       grant.encryptedToken,
       ...("level" in query
-        ? [query.level, query.since, query.until]
+        ? ["actions", query.level, query.since, query.until]
         : [inventory]),
     ])
   );
@@ -193,6 +193,28 @@ export const metaAdSets = Effect.fn("MetaAds.adSets")(function* (
   };
 });
 
+type ActionStats =
+  | readonly { action_type: string; value: string }[]
+  | null
+  | undefined;
+function pairActions(actions: ActionStats, values: ActionStats) {
+  if (!(actions || values)) {
+    return null;
+  }
+  const counts = new Map(
+    actions?.map((item) => [item.action_type, item.value])
+  );
+  const amounts = new Map(
+    values?.map((item) => [item.action_type, item.value])
+  );
+  // These lists can differ in order and membership. Never sum overlapping action types.
+  return Array.from(new Set([...counts.keys(), ...amounts.keys()]), (type) => ({
+    type,
+    count: counts.get(type) ?? null,
+    value: amounts.get(type) ?? null,
+  }));
+}
+
 export const metaAdsReport = Effect.fn("MetaAds.report")(function* (
   input: MetaSession,
   query: typeof MetaReportRequest.Type
@@ -239,6 +261,7 @@ export const metaAdsReport = Effect.fn("MetaAds.report")(function* (
       impressions: item.impressions ?? null,
       clicks: item.clicks ?? null,
       attributionSetting: item.attribution_setting ?? null,
+      actions: pairActions(item.actions, item.action_values),
     });
   }
   const nextCursor = next ? yield* seal({ key, after: next }) : null;

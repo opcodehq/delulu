@@ -1,4 +1,28 @@
 // Generated from packages/client/src/account-pages.ts. Run pnpm --filter @delulu/sdk generate.
+// Validate an entire batch before exposing any of its rows to the caller.
+export function validOffsetPage(page, seen, total, limit) {
+    const offset = seen.size;
+    if (!Array.isArray(page?.data) ||
+        page.data.length > limit ||
+        page.offset !== offset ||
+        !Number.isSafeInteger(page.total) ||
+        (total !== undefined && page.total !== total) ||
+        offset + page.data.length > page.total ||
+        (!page.data.length && offset < page.total)) {
+        return false;
+    }
+    const ids = new Set();
+    for (const item of page.data) {
+        if (typeof item?.id !== "string" ||
+            !item.id ||
+            seen.has(item.id) ||
+            ids.has(item.id)) {
+            return false;
+        }
+        ids.add(item.id);
+    }
+    return true;
+}
 const changed = () => new Error("Account list changed during pagination. Retry the request.");
 // Keep each traversal local to one request, including retries after a failed page.
 export function accountPages() {
@@ -14,22 +38,11 @@ export function accountPages() {
             return accounts.size === total;
         },
         append(page) {
-            const offset = accounts.size;
-            if (!Array.isArray(page?.data) || page.data.length > 100) {
+            if (!validOffsetPage(page, accounts, total, 100)) {
                 return changed();
             }
             total ??= page.total;
-            if (page.offset !== offset ||
-                page.total !== total ||
-                !Number.isSafeInteger(total) ||
-                offset + page.data.length > total ||
-                (!page.data.length && offset < total)) {
-                return changed();
-            }
             for (const item of page.data) {
-                if (typeof item?.id !== "string" || !item.id || accounts.has(item.id)) {
-                    return changed();
-                }
                 accounts.set(item.id, item);
             }
         },

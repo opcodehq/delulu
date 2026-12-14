@@ -97,18 +97,35 @@ const revisionPost = (
   platform?: "PINTEREST" | "LINKEDIN" | "BLUESKY"
 ) => {
   const groupId = "post_group_123456789012";
+  const business = window.fixtureConfig?.businessReview;
   const target = {
     id: "post_target_123456789012",
     revisionId: "post_revision_000000000002",
-    connectionId:
-      platform === "BLUESKY"
+    connectionId: business
+      ? "connection_bakery"
+      : platform === "BLUESKY"
         ? "connection_bluesky"
         : platform === "LINKEDIN"
           ? "connection_linkedin"
           : "connection_x",
     groupId,
-    settings:
-      platform === "BLUESKY"
+    settings: business
+      ? {
+          platform: "GOOGLE_BUSINESS",
+          values: {
+            topicType: business,
+            languageCode: "en-GB",
+            eventTitle: "Open day",
+            eventStart: "2027-05-01T10:00",
+            eventEnd: "2027-05-01T16:00",
+            callToActionType: "SIGN_UP",
+            callToActionUrl: "https://bakery.example.test/rsvp",
+            offerCouponCode: "BREAD",
+            offerRedeemUrl: "https://bakery.example.test/redeem",
+            offerTerms: "One per customer",
+          },
+        }
+      : platform === "BLUESKY"
         ? {
             platform,
             values: {
@@ -166,7 +183,13 @@ const revisionPost = (
                 },
               }
             : { platform: "TWITTER", values: { replyRestriction: "everyone" } },
-    scheduledAt: "2026-10-09T12:00:00.000Z",
+    scheduledAt: window.fixtureConfig?.pendingReview
+      ? window.fixtureConfig.reviewTiming === "immediate"
+        ? null
+        : window.fixtureConfig.reviewTiming === "missed"
+          ? "2020-01-01T12:00:00.000Z"
+          : "2099-01-01T12:00:00.000Z"
+      : "2026-10-09T12:00:00.000Z",
     status: status === "published" ? "published" : "pending",
     attempts: status === "published" ? 1 : 0,
     platformPostId: status === "published" ? "remote_post_1" : null,
@@ -201,7 +224,14 @@ const revisionPost = (
                     { id: "media_deck12345678", altText: "Report cover" },
                   ],
                 }
-              : { media: [] }),
+              : platform === "PINTEREST"
+                ? {
+                    title: "Blue vase",
+                    media: window.fixtureConfig?.pinterestVideo
+                      ? [{ id: "media_pin123456789" }]
+                      : [],
+                  }
+                : { media: [] }),
           },
         ],
       },
@@ -240,13 +270,30 @@ const revisionPost = (
         : target,
     ],
     draftTargets: [
-      {
-        connectionId: target.connectionId,
-        groupId,
-        settings:
-          platform === "BLUESKY" ? { platform, values: {} } : target.settings,
-        scheduledAt: target.scheduledAt,
-      },
+      window.fixtureConfig?.trialReelDraft
+        ? {
+            connectionId: "connection_insta0000001",
+            groupId,
+            scheduledAt: target.scheduledAt,
+            settings: {
+              platform: "INSTAGRAM",
+              values: {
+                shareToFeed: true,
+                shareToStory: false,
+                trialReels: true,
+                graduationStrategy: "MANUAL",
+              },
+            },
+          }
+        : {
+            connectionId: target.connectionId,
+            groupId,
+            settings:
+              platform === "BLUESKY"
+                ? { platform, values: {} }
+                : target.settings,
+            scheduledAt: target.scheduledAt,
+          },
     ],
   };
 };
@@ -408,6 +455,7 @@ export interface FixtureConfig
     ChannelMessageFixtureConfig,
     MediaUploadFixtureConfig,
     CancellationFixtureConfig {
+  pinterestVideo?: boolean;
   threadsPost?: boolean;
   blueskyPost?: boolean;
   facebookPage?: boolean;
@@ -418,9 +466,11 @@ export interface FixtureConfig
   linkedinMentions?: boolean;
   linkedinPoll?: boolean;
   linkedinReshare?: string;
+  trialReelDraft?: boolean;
   revisionPost?: "scheduled" | "published";
   revisionWrites?: unknown[];
   pendingReview?: boolean;
+  reviewTiming?: "missed" | "immediate";
   reviewSelectionChanged?: boolean;
   reviewWrites?: unknown[];
   holdPostList?: boolean;
@@ -454,6 +504,7 @@ export interface FixtureConfig
   shareConflict?: boolean;
   reviewUrl?: string;
   reviewMemberToken?: string;
+  businessReview?: "EVENT" | "OFFER" | "STANDARD";
   googleBusinessTargets?: {
     id: string;
     title: string;
@@ -681,16 +732,31 @@ export function installFixtures() {
         unhandled.push(`${method} ${url.pathname}`);
       }
     } else if (
-      config.linkedinPost &&
       method === "GET" &&
-      url.pathname === "/v1/workspaces/workspace_a/media/media_deck12345678"
+      ((config.linkedinPost &&
+        url.pathname ===
+          "/v1/workspaces/workspace_a/media/media_deck12345678") ||
+        (config.pinterestVideo &&
+          url.pathname ===
+            "/v1/workspaces/workspace_a/media/media_pin123456789"))
     ) {
+      const video = url.pathname.endsWith("/media_pin123456789");
       body = {
-        id: "media_deck12345678",
-        bucketKey: "sealed/report.pdf",
-        url: "/report.pdf",
-        mediaType: "document",
-        mimeType: "application/pdf",
+        ...(video
+          ? {
+              id: "media_pin123456789",
+              bucketKey: "sealed/market.mp4",
+              url: "/market.mp4",
+              mediaType: "video",
+              mimeType: "video/mp4",
+            }
+          : {
+              id: "media_deck12345678",
+              bucketKey: "sealed/report.pdf",
+              url: "/report.pdf",
+              mediaType: "document",
+              mimeType: "application/pdf",
+            }),
         sizeBytes: "2048",
         width: null,
         height: null,
@@ -1289,6 +1355,16 @@ export function installFixtures() {
               ],
         nextCursor: null,
       };
+    } else if (config.businessReview && url.pathname.endsWith("/connections")) {
+      body = list([
+        {
+          ...fixtureConnections[0],
+          id: "connection_bakery",
+          platform: "GOOGLE_BUSINESS",
+          displayName: "Main Bakery",
+          profileId: "locations/123",
+        },
+      ]);
     } else if (config.pagedAccounts && url.pathname.endsWith("/connections")) {
       const offset = Number(url.searchParams.get("offset") ?? 0);
       if (

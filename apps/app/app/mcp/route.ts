@@ -86,10 +86,30 @@ const mcpHandler = createMcpHandler(
   }
 );
 
-const handler = withMcpAuth(mcpHandler, validatedAuthInfo, {
-  required: true,
-  resourceMetadataPath: "/.well-known/oauth-protected-resource/mcp",
-  resourceUrl: process.env.NEXT_PUBLIC_APP_URL,
-});
+const handler = withMcpAuth(
+  async (request) => {
+    // Each hosted request gets a fresh transport. No session ID can be resumed.
+    if (request.headers.has("Mcp-Session-Id")) {
+      return Response.json(
+        {
+          jsonrpc: "2.0",
+          id: null,
+          error: {
+            code: -32_001,
+            message: "Session not found. Initialize without a session ID.",
+          },
+        },
+        { status: 404, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+    return mcpHandler(request);
+  },
+  validatedAuthInfo,
+  {
+    required: true,
+    resourceMetadataPath: "/.well-known/oauth-protected-resource/mcp",
+    resourceUrl: process.env.NEXT_PUBLIC_APP_URL,
+  }
+);
 
 export { handler as DELETE, handler as GET, handler as POST };

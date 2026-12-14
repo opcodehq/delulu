@@ -43,3 +43,42 @@ export function threadsPreviewIssue(link?: string, hasMedia = false) {
     return "A Threads preview link requires a text-only first post. Remove the link or the media.";
   }
 }
+
+export const THREADS_CAPTION_LIMIT = 500;
+export const THREADS_CAROUSEL_LIMIT = 20;
+
+export function threadsSegmentIssue(
+  text: string,
+  mediaTypes: readonly (string | undefined)[]
+) {
+  if (text.length > THREADS_CAPTION_LIMIT) {
+    return `Text exceeds Threads' ${THREADS_CAPTION_LIMIT} character limit`;
+  }
+  if (!(text.trim() || mediaTypes.length)) {
+    return "A Threads post needs text or media";
+  }
+  if (mediaTypes.length > THREADS_CAROUSEL_LIMIT) {
+    return `Threads supports at most ${THREADS_CAROUSEL_LIMIT} media items`;
+  }
+  for (const mediaType of mediaTypes) {
+    const kind = mediaType?.toUpperCase();
+    if (kind === "DOCUMENT") {
+      return "Threads does not support documents";
+    }
+    if (kind !== "IMAGE" && kind !== "VIDEO") {
+      return "Choose ready Threads images or videos from this workspace";
+    }
+  }
+}
+
+export function threadsSequenceIssue<T>(
+  segments: readonly { readonly text: string; readonly media: readonly T[] }[],
+  typeOf: (item: T) => string | undefined
+) {
+  for (const [index, segment] of segments.entries()) {
+    const issue = threadsSegmentIssue(segment.text, segment.media.map(typeOf));
+    if (issue) {
+      return segments.length === 1 ? issue : `Post ${index + 1}: ${issue}`;
+    }
+  }
+}

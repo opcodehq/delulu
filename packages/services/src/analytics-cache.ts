@@ -71,11 +71,33 @@ export const makeAnalyticsCacheLayer = (binding: KeyValueCacheBinding) =>
   );
 
 export const makeMemoryAnalyticsCacheLayer = () => {
-  const values = new Map<string, string>();
+  // Bound the fallback even when versioned keys are never read again.
+  const values = new Map<string, { value: string; expiresAt: number }>();
+  const capacity = 256;
   return makeAnalyticsCacheLayer({
-    get: async (key) => values.get(key) ?? null,
-    put: async (key, value) => {
-      values.set(key, value);
+    get: async (key) => {
+      const entry = values.get(key);
+      if (!entry) {
+        return null;
+      }
+      if (Date.now() >= entry.expiresAt) {
+        values.delete(key);
+        return null;
+      }
+      return entry.value;
+    },
+    put: async (key, value, options) => {
+      values.delete(key);
+      if (values.size >= capacity) {
+        const oldest = values.keys().next();
+        if (!oldest.done) {
+          values.delete(oldest.value);
+        }
+      }
+      values.set(key, {
+        value,
+        expiresAt: Date.now() + (options?.expirationTtl ?? 0) * 1000,
+      });
     },
     delete: async (key) => {
       values.delete(key);
