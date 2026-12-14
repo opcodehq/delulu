@@ -42,6 +42,7 @@ import {
   threadsPreviewIssue,
   threadsSequenceIssue,
 } from "@delulu/core/publishing/threads";
+import { tikTokSubmissionIssue } from "@delulu/core/publishing/tiktok";
 import {
   parseTwitterPostId,
   validateTwitterContent,
@@ -1112,6 +1113,15 @@ function assertPrivateTikTok(
   }
   if (provider.settings.privacy !== "SELF_ONLY") {
     throw new Error("TikTok verification requires SELF_ONLY");
+  }
+  const segment = entry.content.content[0];
+  const issue = tikTokSubmissionIssue(
+    segment,
+    segment?.media.map((item) => item.mediaType) ?? [],
+    provider.settings
+  );
+  if (issue) {
+    throw new Error(issue);
   }
 }
 
@@ -2497,6 +2507,17 @@ describe("live publishing case selection", () => {
     const provider = entry.content.providerSettings;
     if (provider?.type !== "TIKTOK") {
       throw new Error("Missing TikTok fixture");
+    }
+    const disclosure = provider.settings.promotionContent;
+    provider.settings.promotionContent = "PAID";
+    expect(() => assertCaseShape(entry)).toThrow("Paid partnerships");
+    provider.settings.promotionContent = disclosure;
+    if (name === "tiktok-photo-carousel") {
+      const segment = entry.content.content[0]!;
+      const title = segment.title;
+      segment.title = "x".repeat(91);
+      expect(() => assertCaseShape(entry)).toThrow("90");
+      segment.title = title;
     }
     const original = provider.settings.privacy;
     provider.settings.privacy = "PUBLIC_TO_EVERYONE";
