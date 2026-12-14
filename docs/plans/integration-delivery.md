@@ -829,6 +829,12 @@ Revoking a key during a simulated Svix lookup previously allowed replay to retur
 
 Five backend typechecks, boundary and lint checks, 1,306 unit tests and 563 disposable PostgreSQL tests passed with one existing worker skip. See `.context/hook-replay-red.log`, `.context/hook-replay-fixed.log` and `.context/hook-replay-verified-*`. Live delivery remains unverified.
 
+### Branded connection recovery · 2026-12-14
+
+A denied browser connection previously returned to the central error page at `ae170b91`. After the fix, a provider error on a signed branded attempt leads to [connection help](../features/brand-domains.md#provider-connection-returns) on the verified host. The API consumes the attempt before returning and ignores any accompanying code. The Worker rechecks the binding and offers workspace and configured support links. Invalid states and revoked domains cannot select a custom return.
+
+The HTTP and Worker regression covers provider mismatch, denied access, replay, conflicting input, revocation and private details. Local checks passed 1,319 backend unit tests with one skip, 571 disposable database tests, 258 app tests and 23 browser cases with one existing mobile skip. Keyboard and mobile checks included the help page. The isolated Worker bundled with Wrangler in dry-run mode. Live sessions, provider callbacks, DNS and TLS verification remain pending.
+
 ### Branded agency billing returns · 2026-12-14
 
 Agency checkout still returns to the central billing page. Its private funding response reads the published brand, usage, payment state and current billing membership in one query. The plan panel checks both account and agency IDs before showing the identity, support and legal links or financial controls. Saving a brand invalidates the agency’s funding data. Switching agencies clears the processing message. The payment provider continues to own checkout and the server verifies payment independently of the return URL.

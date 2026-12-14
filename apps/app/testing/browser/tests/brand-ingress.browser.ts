@@ -3,9 +3,9 @@ import { guardFixtureRequests } from "./fixture-guards";
 
 guardFixtureRequests();
 
-for (const returning of [false, true]) {
+for (const screen of ["welcome", "connection", "connection-help"] as const) {
   test(
-    (returning ? "Return" : "Entry") +
+    screen +
       " customer welcome pages contain long names, escape markup and support keyboard sign-in",
     async ({ page }) => {
       const title = "Studio <script>unsafe()</script> " + "W".repeat(44);
@@ -15,7 +15,7 @@ for (const returning of [false, true]) {
         () => typeof Reflect.get(window, "welcomePage") === "function"
       );
       const markup = await page.evaluate(
-        ({ title, href, returning }) =>
+        ({ title, href, screen }) =>
           Reflect.get(window, "welcomePage")(
             {
               displayName: title,
@@ -31,9 +31,9 @@ for (const returning of [false, true]) {
               supportUrl: "https://help.example.test",
             },
             href,
-            returning
+            screen
           ),
-        { title, href, returning }
+        { title, href, screen }
       );
       const requests: string[] = [];
       await page.route("**/*", (route) => {
@@ -42,9 +42,15 @@ for (const returning of [false, true]) {
       });
       await page.setContent(markup);
       await expect(page.getByRole("heading")).toHaveText("Welcome to " + title);
+      if (screen === "connection-help") {
+        await expect(page.getByText("open Connected Accounts")).toBeVisible();
+        await expect(
+          page.getByRole("link", { name: "Support" })
+        ).toHaveAttribute("href", "https://help.example.test");
+      }
       await expect(page.locator("script")).toHaveCount(0);
       const link = page.getByRole("link", {
-        name: returning ? "Open workspace" : "Sign in",
+        name: screen === "welcome" ? "Sign in" : "Open workspace",
       });
       await expect(link).toHaveAttribute("href", href);
       await expect(link).toHaveCSS("color", "rgb(0, 0, 0)");
@@ -64,7 +70,7 @@ for (const returning of [false, true]) {
       ).toBe(true);
       expect(requests).toEqual([]);
       await page.screenshot({
-        path: test.info().outputPath(returning ? "return.png" : "welcome.png"),
+        path: test.info().outputPath(screen + ".png"),
         fullPage: true,
         scale: "css",
       });
