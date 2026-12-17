@@ -7,6 +7,7 @@ export type PostStatus =
   | "FAILED"
   | "PROCESSING";
 export type SocialType =
+  | "SNAPCHAT"
   | "BLUESKY"
   | "FACEBOOK"
   | "FARCASTER"

@@ -96,7 +96,7 @@ const skyRecord = {
 };
 const revisionPost = (
   status: "scheduled" | "published",
-  platform?: "PINTEREST" | "LINKEDIN" | "BLUESKY"
+  platform?: "PINTEREST" | "LINKEDIN" | "BLUESKY" | "SNAPCHAT"
 ) => {
   const groupId = "post_group_123456789012";
   const publication = window.fixtureConfig?.reviewPublication;
@@ -129,67 +129,69 @@ const revisionPost = (
             offerTerms: "One per customer",
           },
         }
-      : platform === "BLUESKY"
-        ? {
-            platform,
-            values: {
-              card: {
-                uri: "https://example.test/story",
-                title: "Selected link card",
-              },
-              reference: { kind: "quote", post: skyRecord, root: skyRecord },
-            },
-          }
-        : platform === "LINKEDIN"
+      : platform === "SNAPCHAT"
+        ? { platform, values: { locale: "fr_CA" } }
+        : platform === "BLUESKY"
           ? {
               platform,
               values: {
-                visibility:
-                  window.fixtureConfig?.linkedinAudience ?? "CONNECTIONS",
-                ...(window.fixtureConfig?.linkedinMentions
-                  ? {
-                      mentions: [
-                        { start: 0, name: "Jane", urn: "urn:li:person:ABC" },
-                      ],
-                    }
-                  : {}),
-                ...(window.fixtureConfig?.linkedinReshare
-                  ? { reshareOf: window.fixtureConfig.linkedinReshare }
-                  : {}),
-                ...(window.fixtureConfig?.linkedinPoll
-                  ? {
-                      poll: {
-                        question: "Which day?",
-                        options: ["Monday", "Tuesday"],
-                        duration: "THREE_DAYS",
-                      },
-                    }
-                  : {}),
-                ...(window.fixtureConfig?.linkedinCard
-                  ? {
-                      card: {
-                        uri: "https://example.test/story",
-                        title: "Selected article",
-                      },
-                    }
-                  : {}),
-                disableResharing:
-                  window.fixtureConfig?.linkedinPost === "member",
+                card: {
+                  uri: "https://example.test/story",
+                  title: "Selected link card",
+                },
+                reference: { kind: "quote", post: skyRecord, root: skyRecord },
               },
             }
-          : platform === "PINTEREST"
+          : platform === "LINKEDIN"
             ? {
-                platform: "PINTEREST",
+                platform,
                 values: {
-                  boardId: "222",
-                  boardSectionId: "333",
-                  destinationLink: "https://shop.example.test/vase",
+                  visibility:
+                    window.fixtureConfig?.linkedinAudience ?? "CONNECTIONS",
+                  ...(window.fixtureConfig?.linkedinMentions
+                    ? {
+                        mentions: [
+                          { start: 0, name: "Jane", urn: "urn:li:person:ABC" },
+                        ],
+                      }
+                    : {}),
+                  ...(window.fixtureConfig?.linkedinReshare
+                    ? { reshareOf: window.fixtureConfig.linkedinReshare }
+                    : {}),
+                  ...(window.fixtureConfig?.linkedinPoll
+                    ? {
+                        poll: {
+                          question: "Which day?",
+                          options: ["Monday", "Tuesday"],
+                          duration: "THREE_DAYS",
+                        },
+                      }
+                    : {}),
+                  ...(window.fixtureConfig?.linkedinCard
+                    ? {
+                        card: {
+                          uri: "https://example.test/story",
+                          title: "Selected article",
+                        },
+                      }
+                    : {}),
+                  disableResharing:
+                    window.fixtureConfig?.linkedinPost === "member",
                 },
               }
-            : {
-                platform: "TWITTER",
-                values: { replyRestriction: "everyone" },
-              },
+            : platform === "PINTEREST"
+              ? {
+                  platform: "PINTEREST",
+                  values: {
+                    boardId: "222",
+                    boardSectionId: "333",
+                    destinationLink: "https://shop.example.test/vase",
+                  },
+                }
+              : {
+                  platform: "TWITTER",
+                  values: { replyRestriction: "everyone" },
+                },
     scheduledAt: window.fixtureConfig?.pendingReview
       ? window.fixtureConfig.reviewTiming === "immediate"
         ? null
@@ -526,6 +528,7 @@ export interface FixtureConfig
   blueskyPost?: boolean;
   facebookPage?: boolean;
   pinterestPost?: boolean;
+  snapchatPost?: boolean;
   linkedinPost?: "member" | "organization";
   linkedinMixedMedia?: boolean;
   linkedinCard?: boolean;
@@ -631,13 +634,15 @@ export function installFixtures() {
   let selectedPost = config.revisionPost
     ? revisionPost(
         config.revisionPost,
-        config.blueskyPost
-          ? "BLUESKY"
-          : config.pinterestPost
-            ? "PINTEREST"
-            : config.linkedinPost
-              ? "LINKEDIN"
-              : undefined
+        config.snapchatPost
+          ? "SNAPCHAT"
+          : config.blueskyPost
+            ? "BLUESKY"
+            : config.pinterestPost
+              ? "PINTEREST"
+              : config.linkedinPost
+                ? "LINKEDIN"
+                : undefined
       )
     : null;
   let selectedReview = {
@@ -1680,10 +1685,15 @@ export function installFixtures() {
                       ? { ...account, accountType: config.linkedinPost }
                       : account
                   )
-                : config.pinterestPost
+                : config.pinterestPost || config.snapchatPost
                   ? fixtureConnections.map((connection) =>
                       connection.id === "connection_x"
-                        ? { ...connection, platform: "PINTEREST" }
+                        ? {
+                            ...connection,
+                            platform: config.snapchatPost
+                              ? "SNAPCHAT"
+                              : "PINTEREST",
+                          }
                         : connection
                     )
                   : fixtureConnections

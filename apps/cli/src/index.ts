@@ -1448,6 +1448,10 @@ function linkedinOptions({
 const withPublishingOptions = (command: Command) =>
   withVideoOptions(withTikTokOptions(command))
     .option(
+      "--snapchat-locale <locale>",
+      "Spotlight language and region, such as fr_CA"
+    )
+    .option(
       "--farcaster-channel <id>",
       "Publish the cast to this Farcaster channel"
     )
@@ -1650,6 +1654,9 @@ withThreadOptions(withPublishingOptions(program.command("post [caption]")))
         ...(blueskyCard === undefined ? {} : { blueskyCard }),
         ...(linkedin ? { linkedin } : {}),
         ...(pinterest ? { pinterest } : {}),
+        ...(command.snapchatLocale === undefined
+          ? {}
+          : { snapchatLocale: command.snapchatLocale }),
         ...(blueskyLanguages ? { blueskyLanguages } : {}),
         content: content ?? "",
         ...(command.story ? { story: true } : {}),
@@ -1760,6 +1767,7 @@ withThreadOptions(withPublishingOptions(program.command("post [caption]")))
             threads,
             linkedin,
             pinterest,
+            snapchatLocale: command.snapchatLocale,
             blueskyCard,
             farcasterChannel,
             blueskyLanguages,
@@ -2013,6 +2021,9 @@ withThreadOptions(
           ...(blueskyCard === undefined ? {} : { blueskyCard }),
           ...(linkedin ? { linkedin } : {}),
           ...(pinterest ? { pinterest } : {}),
+          ...(command.snapchatLocale === undefined
+            ? {}
+            : { snapchatLocale: command.snapchatLocale }),
           to: splitValues(command.to).sort(),
           media: splitValues(command.media),
           privacy: command.privacy,
@@ -2064,6 +2075,7 @@ withThreadOptions(
         validateThreadTargets(selected);
       }
       const edit = {
+        snapchatLocale: command.snapchatLocale,
         pinterest,
         threads,
         x: twitter,

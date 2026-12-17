@@ -234,7 +234,10 @@ test("connection choices contain their icons and descriptions", async ({
   const choices = dialog
     .getByRole("button")
     .filter({ hasText: "Connect your" });
-  await expect(choices).toHaveCount(9);
+  await expect(choices).toHaveCount(10);
+  await expect(
+    dialog.getByRole("button", { name: "Connect your Snapchat Public Profile" })
+  ).toBeEnabled();
   await expect(
     dialog.getByRole("button", { name: "Connect a verified business location" })
   ).toBeEnabled();

@@ -248,6 +248,38 @@
       }
     },
     {
+      "name": "snapchat-spotlight",
+      "platform": "SNAPCHAT",
+      "connectionId": "connection_snapchat",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_snapchat",
+        "content": [
+          {
+            "order": 0,
+            "name": "Post",
+            "text": "Spotlight verification",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "VIDEO",
+                "url": "https://media.example.test/spotlight.mp4",
+                "durationSeconds": 15
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "SNAPCHAT",
+          "socialProviderId": "connection_snapchat",
+          "settings": {
+            "locale": "fr_CA"
+          }
+        }
+      },
+      "snapchatProfileId": "11111111-1111-4111-8111-111111111111"
+    },
+    {
       "name": "bluesky-video",
       "platform": "BLUESKY",
       "connectionId": "connection_bluesky",

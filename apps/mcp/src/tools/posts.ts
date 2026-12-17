@@ -12,6 +12,12 @@ import {
 } from "../api-client.ts";
 import { type ClientSource, resolveClient } from "../tool-client.ts";
 
+const snapchatLocale = z
+  .string()
+  .describe(
+    "Language and region for selected Snapchat Spotlight targets, such as fr_CA"
+  )
+  .optional();
 const pinterest = z
   .object({
     boardId: z.string().optional(),
@@ -418,6 +424,7 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
       .describe(
         "Story only on Facebook Pages or Instagram. Use one image or video with empty text. Facebook Stories are public."
       ),
+    snapchatLocale,
     pinterest,
     linkedin,
     tiktok,
@@ -505,6 +512,7 @@ export function registerPostTools(server: McpServer, client: ClientSource) {
         .optional()
         .describe("Updated schedule time (Unix timestamp)"),
       workspaceId: z.string().optional().describe("Workspace ID"),
+      snapchatLocale,
       pinterest,
       linkedin,
       tiktok,

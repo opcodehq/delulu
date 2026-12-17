@@ -53,6 +53,12 @@ import {
 import { pinterestContentIssue } from "@delulu/core/publishing/pin-content";
 import { PinterestTargetValues } from "@delulu/core/publishing/pinterest";
 import {
+  spotlightDurationValid,
+  spotlightFileValid,
+  spotlightLength,
+  spotlightLimits,
+} from "@delulu/core/publishing/snapchat";
+import {
   threadsPreviewIssue,
   threadsSequenceIssue,
 } from "@delulu/core/publishing/threads";
@@ -494,14 +500,20 @@ export class PostService extends Context.Service<
         const isSubmitting = (scheduledAt: string | null) =>
           value.intent !== "draft" &&
           (value.intent !== undefined || scheduledAt !== null);
+        const checkSpotlight =
+          value.intent !== "draft" || value.submitForReview;
         const mediaToCheck = new Set<string>();
         const submittedGroups = new Set<string>();
         for (const target of value.targets) {
-          if (!(isSubmitting(target.scheduledAt) || value.submitForReview)) {
+          if (isSubmitting(target.scheduledAt) || value.submitForReview) {
+            submittedGroups.add(target.groupId);
+          } else if (
+            !(target.settings.platform === "SNAPCHAT" && checkSpotlight)
+          ) {
             continue;
           }
-          submittedGroups.add(target.groupId);
           if (
+            target.settings.platform === "SNAPCHAT" ||
             target.settings.platform === "FARCASTER" ||
             target.settings.platform === "BLUESKY" ||
             target.settings.platform === "GOOGLE_BUSINESS" ||
@@ -738,6 +750,26 @@ export class PostService extends Context.Service<
               issues.push({
                 path: `targets[${index}].settings.values.privacy`,
                 message,
+              });
+            }
+          }
+          if (target.settings.platform === "SNAPCHAT" && checkSpotlight) {
+            const first = segments[0];
+            const reference = first?.media[0];
+            const video = reference && mediaById.get(reference.id);
+            if (
+              segments.length !== 1 ||
+              first?.media.length !== 1 ||
+              video?.mediaType !== "video" ||
+              !spotlightFileValid(video.mimeType, Number(video.sizeBytes)) ||
+              (video.durationSeconds !== null &&
+                !spotlightDurationValid(Number(video.durationSeconds))) ||
+              spotlightLength(first.text) > spotlightLimits.maxDescription
+            ) {
+              issues.push({
+                path: `targets[${index}].settings`,
+                message:
+                  "Spotlight requires one ready MP4 video (5–300 seconds, up to 280 MiB) and a description of at most 160 characters",
               });
             }
           }

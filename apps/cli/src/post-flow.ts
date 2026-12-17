@@ -3,6 +3,7 @@ import {
   applyFarcasterChannel,
   applyLinkedInOptions,
   applyPinterestOptions,
+  applySnapchatLocale,
   applyThreadsOptions,
   applyTikTokOptions,
   applyTwitterPostOptions,
@@ -145,6 +146,7 @@ export interface SubmitPostInput {
   readonly idempotencyKey?: string;
   readonly scheduledAt?: string;
   readonly privacy?: string;
+  readonly snapchatLocale?: string;
   readonly pinterest?: PinterestPostOptions;
   readonly linkedin?: LinkedInPostOptions;
   readonly tiktok?: TikTokPostOptions;
@@ -454,6 +456,7 @@ export const submitPost = async (
     (input.caption.trim() ||
       input.altTexts?.length ||
       trialReel ||
+      input.snapchatLocale !== undefined ||
       input.threads ||
       input.farcasterChannel !== undefined ||
       input.twitter ||
@@ -608,6 +611,17 @@ export const submitPost = async (
       message: cause instanceof Error ? cause.message : String(cause),
       exitCode: 2,
     });
+  }
+  if (input.snapchatLocale !== undefined) {
+    try {
+      connections = applySnapchatLocale(connections, input.snapchatLocale);
+    } catch (cause) {
+      throw new CliError({
+        code: "INVALID_SNAPCHAT_OPTIONS",
+        message: cause instanceof Error ? cause.message : String(cause),
+        exitCode: 2,
+      });
+    }
   }
   if (input.pinterest) {
     try {

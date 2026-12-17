@@ -16,6 +16,7 @@ import { BlueskySettingsDisplay } from "./bluesky-settings";
 import { FacebookSettingsDisplay } from "./facebook-settings";
 import { FarcasterSettingsDisplay } from "./farcaster-settings";
 import { LinkedInSettingsDisplay } from "./linkedin-settings";
+import { SnapchatSettingsDisplay } from "./snapchat-settings";
 import { ThreadsSettingsDisplay } from "./threads-settings";
 
 interface PlatformSettingsDialogProps {
@@ -65,6 +66,8 @@ export function PlatformSettingsDialog({
         );
       case "YOUTUBE":
         return <YouTubeSettingsDisplay providerId={socialId} />;
+      case "SNAPCHAT":
+        return <SnapchatSettingsDisplay providerId={socialId} />;
       case "PINTEREST":
         return <PinterestSettingsDisplay providerId={socialId} />;
       case "GOOGLE_BUSINESS":

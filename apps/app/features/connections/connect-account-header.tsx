@@ -35,15 +35,18 @@ const ALL_SOCIAL_PLATFORMS: SupportedSocialPlatform[] = [
   ...publishingOAuthPlatforms,
   "FARCASTER",
   "GOOGLE_BUSINESS",
+  "SNAPCHAT",
 ];
 
 function useSocialPlatforms() {
   const twitterEnabled = useFeatureFlag("twitter");
+  const snapchatEnabled = useFeatureFlag("snapchat");
   const googleBusinessEnabled = useFeatureFlag("googleBusiness");
   return ALL_SOCIAL_PLATFORMS.filter(
     (p) =>
       (p !== "TWITTER" || twitterEnabled) &&
-      (p !== "GOOGLE_BUSINESS" || googleBusinessEnabled)
+      (p !== "GOOGLE_BUSINESS" || googleBusinessEnabled) &&
+      (p !== "SNAPCHAT" || snapchatEnabled)
   );
 }
 

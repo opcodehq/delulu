@@ -18,6 +18,7 @@ import {
   linkedInPostUrn,
 } from "../publishing/linkedin";
 import { PinterestTargetValues } from "../publishing/pinterest";
+import { spotlightLocale } from "../publishing/snapchat";
 import {
   threadsPreviewIssue,
   threadsReplyChoices,
@@ -62,6 +63,12 @@ const linkCard = Schema.Struct({
   description: Schema.optional(Schema.String),
 });
 export const PlatformSettings = Schema.Union([
+  settings(
+    "SNAPCHAT",
+    Schema.Struct({
+      locale: Schema.String.check(Schema.isPattern(spotlightLocale)),
+    })
+  ),
   settings(
     "BLUESKY",
     Schema.Struct({

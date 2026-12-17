@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { runPublish } from "@delulu/connections/worker";
 import {
   AgencyId,
@@ -216,7 +217,270 @@ const disconnectDuringUpload = (connectionId: string) =>
     }).pipe(Effect.provide(Pg))
   );
 
+const seedSpotlight = async () => {
+  const seeded = await seed("Spotlight", true);
+  const profileId = crypto.randomUUID();
+
+  const token = await Effect.runPromise(
+    makeTokenCipher("integration-key").encrypt("test-snap-token")
+  );
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE connections SET platform='SNAPCHAT',profile_id=${profileId},access_token=${token.ciphertext},expires_at=now()+interval '1 day' WHERE id=${seeded.connectionId}`;
+    }).pipe(Effect.provide(Pg))
+  );
+  return { seeded, profileId };
+};
+
+it("stops a Spotlight upload when the connection is revoked during a video read", async () => {
+  const { seeded, profileId } = await seedSpotlight();
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
+      yield* sql`INSERT INTO post_targets (id,post_id,connection_id,group_id,settings,status)
+      VALUES (${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.groupId},
+      '{"platform":"SNAPCHAT","values":{"locale":"fr_CA"}}'::jsonb,'pending')`;
+    }).pipe(Effect.provide(Pg))
+  );
+  const mediaId = crypto.randomUUID();
+  const path =
+    "/us/v1/public_profiles/" +
+    profileId +
+    "/media/" +
+    mediaId +
+    "/multipart-upload";
+  const ok = { request_status: "SUCCESS" };
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({
+        ...ok,
+        public_profile: { id: profileId, display_name: "Test" },
+      })
+    )
+    .mockResolvedValueOnce(
+      new Response(null, {
+        headers: { "content-type": "video/mp4", "content-length": "100" },
+      })
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        ...ok,
+        media_id: mediaId,
+        add_path: path,
+        finalize_path: path,
+      })
+    )
+    .mockImplementationOnce(async () => {
+      await disconnectDuringUpload(seeded.connectionId);
+      return new Response(new Uint8Array(100), {
+        status: 206,
+        headers: { "content-range": "bytes 0-99/100" },
+      });
+    });
+  vi.stubGlobal("fetch", request);
+  try {
+    await execute(seeded, runPublish);
+    expect(request).toHaveBeenCalledTimes(4);
+    expect(await deliveryState(seeded.targetId)).toMatchObject({
+      status: "failed",
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 describe("Durable publish outcomes", () => {
+  it.each([
+    "ready",
+    "renewed",
+    "disconnect before submission",
+    "disconnect after acceptance",
+    "wrong profile",
+    "conflicting receipt",
+    "attempted",
+    "confirmed",
+  ] as const)("recovers a Spotlight checkpoint at %s", async (stage) => {
+    const blocked = [
+      "attempted",
+      "wrong profile",
+      "conflicting receipt",
+    ].includes(stage);
+    const renewed = stage === "renewed";
+    const { seeded, profileId } = await seedSpotlight();
+    const mediaId = crypto.randomUUID();
+    const fingerprint = createHash("sha256")
+      .update(
+        JSON.stringify([
+          seeded.connectionId,
+          seeded.postId,
+          "video.mp4",
+          renewed ? null : "https://example.test/video.mp4",
+          "Spotlight",
+          "fr_CA",
+        ])
+      )
+      .digest("hex");
+    const checkpoint =
+      stage === "conflicting receipt"
+        ? {
+            stage: "spotlight_published",
+            postId: seeded.postId,
+            connectionId: seeded.connectionId,
+            profileId,
+            locale: "fr_CA",
+            spotlightId: "original",
+            executionOutcome: {
+              status: "PUBLISHED",
+              result: {
+                postId: seeded.postId,
+                platformId: seeded.connectionId,
+                platformPostId: "conflict",
+                platformPostUrl: "https://www.snapchat.com/spotlight/conflict",
+                postedAt: new Date(),
+              },
+            },
+          }
+        : stage === "attempted"
+          ? { snapchatAttempt: { profileId, mediaId } }
+          : {
+              snapchatReady: {
+                profileId:
+                  stage === "wrong profile" ? crypto.randomUUID() : profileId,
+                mediaId,
+                fingerprint,
+                finalizedAt: Date.now() - 20 * 60 * 1000,
+              },
+            };
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        if (renewed) {
+          yield* sql`UPDATE media SET url='https://media.delulu.social/video.mp4' WHERE id=${seeded.mediaId}`;
+        }
+        yield* sql`DELETE FROM post_targets WHERE id=${seeded.targetId}`;
+        yield* sql`INSERT INTO post_targets (id,post_id,connection_id,group_id,settings,status,attempts,retry_safe,updated_at,provider_state)
+ VALUES (${seeded.targetId},${seeded.postId},${seeded.connectionId},${seeded.groupId},
+ '{"platform":"SNAPCHAT","values":{"locale":"fr_CA"}}'::jsonb,'publishing',1,false,now()-interval '20 minutes',${JSON.stringify(checkpoint)}::jsonb)`;
+      }).pipe(Effect.provide(Pg))
+    );
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          request_status: "SUCCESS",
+          public_profile: { id: profileId, display_name: "Test" },
+        })
+      )
+      .mockResolvedValueOnce(
+        Response.json({ request_status: "SUCCESS", spotlight_id: "posted" })
+      );
+    vi.stubGlobal("fetch", request);
+    const runner = vi.fn<typeof runPublish>(async (type, ctx, store) =>
+      runPublish(
+        type,
+        {
+          ...ctx,
+          persistProviderState: async (state, ...args) => {
+            if (
+              (stage === "disconnect before submission" &&
+                "snapchatAttempt" in state) ||
+              (stage === "disconnect after acceptance" &&
+                state.stage === "spotlight_published")
+            ) {
+              await Effect.runPromise(
+                Effect.gen(function* () {
+                  const sql = yield* SqlClient.SqlClient;
+                  yield* sql`UPDATE connections SET disconnected_at=now() WHERE id=${seeded.connectionId}`;
+                }).pipe(Effect.provide(Pg))
+              );
+            }
+            await ctx.persistProviderState!(state, ...args);
+          },
+        },
+        store
+      )
+    );
+    try {
+      if (renewed) {
+        for (const key of [
+          "R2_ACCESS_KEY_ID",
+          "R2_SECRET_ACCESS_KEY",
+          "R2_BUCKET_NAME",
+          "R2_ACCOUNT_ID",
+        ]) {
+          vi.stubEnv(key, "fixture");
+        }
+      }
+      if (stage === "confirmed") {
+        await expect(
+          execute(seeded, async (type, ctx, store) => {
+            const outcome = await runPublish(type, ctx, store);
+            expect(outcome.status).toBe("PUBLISHED");
+            throw new Error("Stopped after Spotlight acceptance");
+          })
+        ).rejects.toThrow("Stopped after Spotlight acceptance");
+        await Effect.runPromise(
+          exhaustPublishTarget(
+            seeded.workspaceId,
+            seeded.targetId,
+            "Attempts exhausted"
+          ).pipe(Effect.provide(workerLayer(seeded.workspaceId, false)))
+        );
+      } else {
+        await execute(seeded, runner);
+      }
+      await execute(seeded, runner);
+      const [target] = await Effect.runPromise(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          return yield* sql`SELECT status,retry_safe,platform_post_id,error,provider_state FROM post_targets WHERE id=${seeded.targetId}`;
+        }).pipe(Effect.provide(Pg))
+      );
+      if (stage === "disconnect before submission") {
+        expect(request).toHaveBeenCalledTimes(1);
+        expect(target).toMatchObject({
+          status: "failed",
+          platformPostId: null,
+          providerState: { snapchatReady: { mediaId } },
+        });
+        return;
+      }
+      if (stage === "disconnect after acceptance") {
+        expect(target?.providerState).toMatchObject({
+          stage: "spotlight_published",
+          spotlightId: "posted",
+        });
+      }
+      expect(target).toMatchObject(
+        blocked
+          ? { status: "failed", retrySafe: false, platformPostId: null }
+          : { status: "published", platformPostId: "posted" }
+      );
+      expect(request).toHaveBeenCalledTimes(blocked ? 0 : 2);
+      if (blocked) {
+        expect(runner).not.toHaveBeenCalled();
+      }
+      if (renewed) {
+        const video = runner.mock.calls[0]?.[1].content.content[0]?.media[0];
+        expect(video?.url).toContain("X-Amz-Signature=");
+        expect(video?.bucketUrl).toContain("X-Amz-Signature=");
+      }
+      if (!blocked) {
+        expect(JSON.parse(request.mock.calls[1]?.[1].body)).toEqual({
+          media_id: mediaId,
+          description: "Spotlight",
+          locale: "fr_CA",
+        });
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it.each([
     "dispatch",
     "exhaust",

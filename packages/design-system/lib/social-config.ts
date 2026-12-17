@@ -6,6 +6,7 @@ import {
   FaInstagram,
   FaLinkedin,
   FaLinkedinIn,
+  FaSnapchatGhost,
   FaPinterest,
   FaTiktok,
   FaTwitter,
@@ -25,6 +26,7 @@ export type SupportedSocialPlatform =
   | 'THREADS'
   | 'FARCASTER'
   | 'PINTEREST'
+  | 'SNAPCHAT'
   | 'BLUESKY'
   | 'GOOGLE_BUSINESS';
 
@@ -38,6 +40,7 @@ export const socialIcons = {
   THREADS: FaThreads,
   FARCASTER: SiFarcaster,
   PINTEREST: FaPinterest,
+  SNAPCHAT: FaSnapchatGhost,
   BLUESKY: TbSocial,
   GOOGLE_BUSINESS: FaGoogle,
 } as const;
@@ -52,6 +55,7 @@ export const socialColors = {
   THREADS: 'text-black dark:text-white',
   FARCASTER: 'text-purple-600',
   PINTEREST: 'text-red-600',
+  SNAPCHAT: 'text-yellow-500',
   BLUESKY: 'text-sky-500',
   GOOGLE_BUSINESS: 'text-[#4285F4]',
 } as const;
@@ -66,6 +70,7 @@ export const socialBackgroundColors = {
   THREADS: 'bg-black',
   FARCASTER: 'bg-purple-600',
   PINTEREST: 'bg-red-600',
+  SNAPCHAT: 'bg-yellow-500',
   BLUESKY: 'bg-sky-500',
   GOOGLE_BUSINESS: 'bg-[#4285F4]',
 } as const;
@@ -80,6 +85,7 @@ export const socialDisplayNames = {
   THREADS: 'Threads',
   FARCASTER: 'Farcaster',
   PINTEREST: 'Pinterest',
+  SNAPCHAT: 'Snapchat Spotlight',
   BLUESKY: 'Bluesky',
   GOOGLE_BUSINESS: 'Google Business Profile',
 } as const;
@@ -94,6 +100,7 @@ export const socialDescriptions = {
   THREADS: 'Connect your Threads profile',
   FARCASTER: 'Connect your Farcaster account',
   PINTEREST: 'Connect your Pinterest account',
+  SNAPCHAT: 'Connect your Snapchat Public Profile',
   BLUESKY: 'Connect your Bluesky account',
   GOOGLE_BUSINESS: 'Connect a verified business location',
 } as const;

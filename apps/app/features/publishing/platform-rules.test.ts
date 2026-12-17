@@ -198,3 +198,15 @@ it("allows twenty LinkedIn images without mixing in a video or document", () => 
     remainingImages: 0,
   });
 });
+
+it("limits Snapchat Spotlight to one video", () => {
+  expect(shouldDefaultUseVideoLayout([SocialTypes.SNAPCHAT])).toBe(true);
+  expect(getDynamicMediaLimits(SocialTypes.SNAPCHAT, [])).toMatchObject({
+    acceptedMimeTypes: ["video/mp4"],
+    canAddImages: false,
+    canAddVideos: true,
+  });
+  expect(
+    getDynamicMediaLimits(SocialTypes.SNAPCHAT, [{ mediaType: "VIDEO" }])
+  ).toMatchObject({ canAddVideos: false, remainingVideos: 0 });
+});

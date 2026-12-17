@@ -18466,6 +18466,34 @@
                                             "platform": {
                                               "type": "string",
                                               "enum": [
+                                                "SNAPCHAT"
+                                              ]
+                                            },
+                                            "values": {
+                                              "type": "object",
+                                              "properties": {
+                                                "locale": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "locale"
+                                              ],
+                                              "additionalProperties": false
+                                            }
+                                          },
+                                          "required": [
+                                            "platform",
+                                            "values"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "platform": {
+                                              "type": "string",
+                                              "enum": [
                                                 "BLUESKY"
                                               ]
                                             },
@@ -19593,6 +19621,34 @@
                                 },
                                 "settings": {
                                   "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "platform": {
+                                          "type": "string",
+                                          "enum": [
+                                            "SNAPCHAT"
+                                          ]
+                                        },
+                                        "values": {
+                                          "type": "object",
+                                          "properties": {
+                                            "locale": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "locale"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      },
+                                      "required": [
+                                        "platform",
+                                        "values"
+                                      ],
+                                      "additionalProperties": false
+                                    },
                                     {
                                       "type": "object",
                                       "properties": {
@@ -21022,6 +21078,34 @@
                                       "platform": {
                                         "type": "string",
                                         "enum": [
+                                          "SNAPCHAT"
+                                        ]
+                                      },
+                                      "values": {
+                                        "type": "object",
+                                        "properties": {
+                                          "locale": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "locale"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    },
+                                    "required": [
+                                      "platform",
+                                      "values"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "platform": {
+                                        "type": "string",
+                                        "enum": [
                                           "BLUESKY"
                                         ]
                                       },
@@ -22149,6 +22233,34 @@
                           },
                           "settings": {
                             "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "platform": {
+                                    "type": "string",
+                                    "enum": [
+                                      "SNAPCHAT"
+                                    ]
+                                  },
+                                  "values": {
+                                    "type": "object",
+                                    "properties": {
+                                      "locale": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "locale"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "platform",
+                                  "values"
+                                ],
+                                "additionalProperties": false
+                              },
                               {
                                 "type": "object",
                                 "properties": {
@@ -23465,6 +23577,34 @@
                                 "platform": {
                                   "type": "string",
                                   "enum": [
+                                    "SNAPCHAT"
+                                  ]
+                                },
+                                "values": {
+                                  "type": "object",
+                                  "properties": {
+                                    "locale": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "locale"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "platform",
+                                "values"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "platform": {
+                                  "type": "string",
+                                  "enum": [
                                     "BLUESKY"
                                   ]
                                 },
@@ -24721,6 +24861,34 @@
                                       "platform": {
                                         "type": "string",
                                         "enum": [
+                                          "SNAPCHAT"
+                                        ]
+                                      },
+                                      "values": {
+                                        "type": "object",
+                                        "properties": {
+                                          "locale": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "locale"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    },
+                                    "required": [
+                                      "platform",
+                                      "values"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "platform": {
+                                        "type": "string",
+                                        "enum": [
                                           "BLUESKY"
                                         ]
                                       },
@@ -25848,6 +26016,34 @@
                           },
                           "settings": {
                             "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "platform": {
+                                    "type": "string",
+                                    "enum": [
+                                      "SNAPCHAT"
+                                    ]
+                                  },
+                                  "values": {
+                                    "type": "object",
+                                    "properties": {
+                                      "locale": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "locale"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "platform",
+                                  "values"
+                                ],
+                                "additionalProperties": false
+                              },
                               {
                                 "type": "object",
                                 "properties": {
@@ -27252,6 +27448,34 @@
                                                 "platform": {
                                                   "type": "string",
                                                   "enum": [
+                                                    "SNAPCHAT"
+                                                  ]
+                                                },
+                                                "values": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "locale": {
+                                                      "type": "string"
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "locale"
+                                                  ],
+                                                  "additionalProperties": false
+                                                }
+                                              },
+                                              "required": [
+                                                "platform",
+                                                "values"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "platform": {
+                                                  "type": "string",
+                                                  "enum": [
                                                     "BLUESKY"
                                                   ]
                                                 },
@@ -28379,6 +28603,34 @@
                                     },
                                     "settings": {
                                       "anyOf": [
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "platform": {
+                                              "type": "string",
+                                              "enum": [
+                                                "SNAPCHAT"
+                                              ]
+                                            },
+                                            "values": {
+                                              "type": "object",
+                                              "properties": {
+                                                "locale": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "locale"
+                                              ],
+                                              "additionalProperties": false
+                                            }
+                                          },
+                                          "required": [
+                                            "platform",
+                                            "values"
+                                          ],
+                                          "additionalProperties": false
+                                        },
                                         {
                                           "type": "object",
                                           "properties": {
@@ -29756,6 +30008,34 @@
                                   "platform": {
                                     "type": "string",
                                     "enum": [
+                                      "SNAPCHAT"
+                                    ]
+                                  },
+                                  "values": {
+                                    "type": "object",
+                                    "properties": {
+                                      "locale": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "locale"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "platform",
+                                  "values"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "platform": {
+                                    "type": "string",
+                                    "enum": [
                                       "BLUESKY"
                                     ]
                                   },
@@ -31013,6 +31293,34 @@
                                       "platform": {
                                         "type": "string",
                                         "enum": [
+                                          "SNAPCHAT"
+                                        ]
+                                      },
+                                      "values": {
+                                        "type": "object",
+                                        "properties": {
+                                          "locale": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "locale"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    },
+                                    "required": [
+                                      "platform",
+                                      "values"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "platform": {
+                                        "type": "string",
+                                        "enum": [
                                           "BLUESKY"
                                         ]
                                       },
@@ -32140,6 +32448,34 @@
                           },
                           "settings": {
                             "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "platform": {
+                                    "type": "string",
+                                    "enum": [
+                                      "SNAPCHAT"
+                                    ]
+                                  },
+                                  "values": {
+                                    "type": "object",
+                                    "properties": {
+                                      "locale": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "locale"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "platform",
+                                  "values"
+                                ],
+                                "additionalProperties": false
+                              },
                               {
                                 "type": "object",
                                 "properties": {
@@ -33522,6 +33858,34 @@
                                       "platform": {
                                         "type": "string",
                                         "enum": [
+                                          "SNAPCHAT"
+                                        ]
+                                      },
+                                      "values": {
+                                        "type": "object",
+                                        "properties": {
+                                          "locale": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "locale"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    },
+                                    "required": [
+                                      "platform",
+                                      "values"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "platform": {
+                                        "type": "string",
+                                        "enum": [
                                           "BLUESKY"
                                         ]
                                       },
@@ -34649,6 +35013,34 @@
                           },
                           "settings": {
                             "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "platform": {
+                                    "type": "string",
+                                    "enum": [
+                                      "SNAPCHAT"
+                                    ]
+                                  },
+                                  "values": {
+                                    "type": "object",
+                                    "properties": {
+                                      "locale": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "locale"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "platform",
+                                  "values"
+                                ],
+                                "additionalProperties": false
+                              },
                               {
                                 "type": "object",
                                 "properties": {
@@ -35965,6 +36357,34 @@
                                 "platform": {
                                   "type": "string",
                                   "enum": [
+                                    "SNAPCHAT"
+                                  ]
+                                },
+                                "values": {
+                                  "type": "object",
+                                  "properties": {
+                                    "locale": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "locale"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "platform",
+                                "values"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "platform": {
+                                  "type": "string",
+                                  "enum": [
                                     "BLUESKY"
                                   ]
                                 },
@@ -37161,6 +37581,34 @@
                               "platform": {
                                 "type": "string",
                                 "enum": [
+                                  "SNAPCHAT"
+                                ]
+                              },
+                              "values": {
+                                "type": "object",
+                                "properties": {
+                                  "locale": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "locale"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "platform",
+                              "values"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "platform": {
+                                "type": "string",
+                                "enum": [
                                   "BLUESKY"
                                 ]
                               },
@@ -38327,6 +38775,34 @@
                             "platform": {
                               "type": "string",
                               "enum": [
+                                "SNAPCHAT"
+                              ]
+                            },
+                            "values": {
+                              "type": "object",
+                              "properties": {
+                                "locale": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "locale"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "platform",
+                            "values"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "platform": {
+                              "type": "string",
+                              "enum": [
                                 "BLUESKY"
                               ]
                             },
@@ -39439,6 +39915,34 @@
                           "platform": {
                             "type": "string",
                             "enum": [
+                              "SNAPCHAT"
+                            ]
+                          },
+                          "values": {
+                            "type": "object",
+                            "properties": {
+                              "locale": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "locale"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "platform",
+                          "values"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "platform": {
+                            "type": "string",
+                            "enum": [
                               "BLUESKY"
                             ]
                           },
@@ -40457,6 +40961,34 @@
                     },
                     "settings": {
                       "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "platform": {
+                              "type": "string",
+                              "enum": [
+                                "SNAPCHAT"
+                              ]
+                            },
+                            "values": {
+                              "type": "object",
+                              "properties": {
+                                "locale": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "locale"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "platform",
+                            "values"
+                          ],
+                          "additionalProperties": false
+                        },
                         {
                           "type": "object",
                           "properties": {

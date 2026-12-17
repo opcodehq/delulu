@@ -277,6 +277,8 @@ const settingsFor = (
 ) => {
   const { privacy } = input;
   switch (platform.toUpperCase()) {
+    case "SNAPCHAT":
+      return { platform: "SNAPCHAT", values: { locale: "en_US" } } as const;
     case "BLUESKY":
       return { platform: "BLUESKY", values: {} } as const;
     case "FACEBOOK": {

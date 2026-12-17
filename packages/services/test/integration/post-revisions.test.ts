@@ -632,6 +632,98 @@ VALUES (${id},${setup.workspaceId},'vase.jpg','https://example.test/vase.jpg','i
     );
   });
 
+  it("preserves the Spotlight locale on a draft and rejects scheduling without video", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const setup = yield* fixture;
+        const sql = yield* SqlClient.SqlClient;
+        const posts = yield* PostService;
+        const target = setup.value.targets[0]!;
+        yield* sql`UPDATE connections SET platform='SNAPCHAT' WHERE id=${target.connectionId}`;
+        const settings = {
+          platform: "SNAPCHAT" as const,
+          values: { locale: "fr_CA" },
+        };
+        const value = { ...setup.value, targets: [{ ...target, settings }] };
+        const draft = yield* posts.create({
+          ...setup,
+          value: { ...value, intent: "draft" },
+        });
+        expect(draft.targets[0]?.settings).toEqual(settings);
+        const result = yield* posts
+          .create({ ...setup, value })
+          .pipe(Effect.result);
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag: "ValidationError",
+            issues: [{ path: "targets[0].settings" }],
+          },
+        });
+        const mediaId = makeId(MediaId);
+        yield* sql`INSERT INTO media(id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,duration_seconds,status)
+          VALUES(${mediaId},${setup.workspaceId},${mediaId},'https://cdn.example.test/movie.mp4','video','video/mp4',1500,301,'ready')`;
+        const withVideo = {
+          ...value,
+          groups: value.groups.map((group) => ({
+            ...group,
+            segments: [{ text: "video", media: [{ id: mediaId }] }],
+          })),
+        };
+        expect(
+          yield* posts
+            .create({ ...setup, value: withVideo })
+            .pipe(Effect.result)
+        ).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "ValidationError" },
+        });
+        for (const [mime, size] of [
+          ["video/webm", 1500],
+          ["video/mp4", 293_601_281],
+        ] as const) {
+          yield* sql`UPDATE media SET duration_seconds=15, mime_type=${mime},size_bytes=${size} WHERE id=${mediaId}`;
+          expect(
+            yield* posts
+              .create({ ...setup, value: withVideo })
+              .pipe(Effect.result)
+          ).toMatchObject({
+            _tag: "Failure",
+            failure: {
+              _tag: "ValidationError",
+              issues: [{ path: "targets[0].settings" }],
+            },
+          });
+        }
+        yield* sql`UPDATE media SET size_bytes=293601280 WHERE id=${mediaId}`;
+        const caption = (length: number) => ({
+          ...withVideo,
+          groups: withVideo.groups.map((group) => ({
+            ...group,
+            segments: [{ text: "🌱".repeat(length), media: [{ id: mediaId }] }],
+          })),
+        });
+        expect(
+          yield* posts
+            .create({ ...setup, value: caption(161) })
+            .pipe(Effect.result)
+        ).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag: "ValidationError",
+            issues: [{ path: "targets[0].settings" }],
+          },
+        });
+        const scheduled = yield* posts.create({
+          ...setup,
+          value: caption(160),
+        });
+        expect(scheduled.status).toBe("scheduled");
+        expect(scheduled.targets[0]?.settings).toEqual(settings);
+      }).pipe(Effect.provide(App))
+    );
+  });
+
   it("allows an incomplete Pinterest draft but rejects scheduling without an explicit board", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {

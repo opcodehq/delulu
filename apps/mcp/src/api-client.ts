@@ -286,6 +286,7 @@ export class DeluluApiClient {
         data.tiktok ||
         data.youtube ||
         data.privacyStatus ||
+        data.snapchatLocale !== undefined ||
         data.pinterest ||
         data.blueskyCard ||
         data.blueskyReference ||
@@ -379,6 +380,7 @@ export class DeluluApiClient {
       ),
       content: data.content,
       privacy: data.privacyStatus,
+      snapchatLocale: data.snapchatLocale,
       pinterest: data.pinterest,
       linkedin: data.linkedin,
       tiktok: data.tiktok,
@@ -661,6 +663,7 @@ export class DeluluApiClient {
 
 interface McpPostInput {
   readonly content: readonly SimplePostSegment[];
+  readonly snapchatLocale?: string;
   readonly pinterest?: PinterestPostOptions;
   readonly linkedin?: LinkedInPostOptions;
   readonly tiktok?: TikTokPostOptions;

@@ -565,56 +565,65 @@ PostsListResponseDataItemSelectedGroupsOption0Item = TypedDict("PostsListRespons
     'segments': list[PostsListResponseDataItemSelectedGroupsOption0ItemSegmentsItem],
 })
 
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesCardOption0 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesCardOption0", {
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0Values", {
+    'locale': str,
+})
+
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0", {
+    'platform': Literal['SNAPCHAT'],
+    'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0Values,
+})
+
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1ValuesCardOption0 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1ValuesCardOption0", {
     'uri': str,
     'title': str,
     'description': NotRequired[str | None],
 })
 
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesReferenceOption0Post = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesReferenceOption0Post", {
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1ValuesReferenceOption0Post = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1ValuesReferenceOption0Post", {
     'uri': str,
     'cid': str,
 })
 
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesReferenceOption0 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesReferenceOption0", {
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1ValuesReferenceOption0 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1ValuesReferenceOption0", {
     'kind': Literal['quote', 'reply'],
-    'post': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesReferenceOption0Post,
-    'root': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesReferenceOption0Post,
-})
-
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0Values", {
-    'card': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesCardOption0 | None],
-    'replyDisabled': NotRequired[bool | None],
-    'reference': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesReferenceOption0 | None],
-    'languages': NotRequired[list[str] | None],
-})
-
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0", {
-    'platform': Literal['BLUESKY'],
-    'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0Values,
+    'post': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1ValuesReferenceOption0Post,
+    'root': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1ValuesReferenceOption0Post,
 })
 
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1Values", {
+    'card': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1ValuesCardOption0 | None],
+    'replyDisabled': NotRequired[bool | None],
+    'reference': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1ValuesReferenceOption0 | None],
+    'languages': NotRequired[list[str] | None],
+})
+
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1", {
+    'platform': Literal['BLUESKY'],
+    'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1Values,
+})
+
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption2Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption2Values", {
     'privacy': Literal['PUBLIC', 'FRIENDS', 'ONLY_ME'],
     'shareToStory': NotRequired[bool | None],
     'destinationLink': NotRequired[str | None],
 })
 
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1", {
-    'platform': Literal['FACEBOOK'],
-    'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1Values,
-})
-
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption2Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption2Values", {
-    'channelId': NotRequired[str | None],
-})
-
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption2 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption2", {
-    'platform': Literal['FARCASTER'],
+    'platform': Literal['FACEBOOK'],
     'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption2Values,
 })
 
 PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption3Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption3Values", {
+    'channelId': NotRequired[str | None],
+})
+
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption3 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption3", {
+    'platform': Literal['FARCASTER'],
+    'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption3Values,
+})
+
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption4Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption4Values", {
     'topicType': Literal['STANDARD', 'EVENT', 'OFFER'],
     'languageCode': NotRequired[str | None],
     'callToActionType': NotRequired[Literal['BOOK', 'ORDER', 'SHOP', 'LEARN_MORE', 'SIGN_UP', 'CALL'] | None],
@@ -627,72 +636,72 @@ PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption3Values = TypedDic
     'offerTerms': NotRequired[str | None],
 })
 
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption3 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption3", {
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption4 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption4", {
     'platform': Literal['GOOGLE_BUSINESS'],
-    'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption3Values,
+    'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption4Values,
 })
 
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption4Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption4Values", {
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5Values", {
     'shareToFeed': bool,
     'shareToStory': bool,
     'trialReels': bool,
     'graduationStrategy': Literal['MANUAL', 'SS_PERFORMANCE'],
 })
 
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption4 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption4", {
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5", {
     'platform': Literal['INSTAGRAM'],
-    'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption4Values,
+    'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5Values,
 })
 
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5ValuesMentionsOption0Item = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5ValuesMentionsOption0Item", {
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6ValuesMentionsOption0Item = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6ValuesMentionsOption0Item", {
     'start': int,
     'name': str,
     'urn': str,
 })
 
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5ValuesPollOption0 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5ValuesPollOption0", {
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6ValuesPollOption0 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6ValuesPollOption0", {
     'question': str,
     'options': list[str],
     'duration': Literal['ONE_DAY', 'THREE_DAYS', 'SEVEN_DAYS', 'FOURTEEN_DAYS'],
 })
 
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5Values", {
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6Values", {
     'visibility': Literal['PUBLIC', 'LOGGED_IN', 'CONNECTIONS'],
     'disableResharing': NotRequired[bool | None],
-    'card': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesCardOption0 | None],
-    'mentions': NotRequired[list[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5ValuesMentionsOption0Item] | None],
+    'card': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1ValuesCardOption0 | None],
+    'mentions': NotRequired[list[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6ValuesMentionsOption0Item] | None],
     'reshareOf': NotRequired[str | None],
-    'poll': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5ValuesPollOption0 | None],
+    'poll': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6ValuesPollOption0 | None],
 })
 
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5", {
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6", {
     'platform': Literal['LINKEDIN'],
-    'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5Values,
+    'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6Values,
 })
 
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6Values", {
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption7Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption7Values", {
     'boardId': NotRequired[str | None],
     'boardSectionId': NotRequired[str | None],
     'destinationLink': NotRequired[str | None],
 })
 
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6", {
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption7 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption7", {
     'platform': Literal['PINTEREST'],
-    'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6Values,
+    'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption7Values,
 })
 
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption7Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption7Values", {
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption8Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption8Values", {
     'replyControl': Literal['everyone', 'following', 'mentioned', 'followers'],
     'topicTag': NotRequired[str | None],
     'previewLink': NotRequired[str | None],
 })
 
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption7 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption7", {
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption8 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption8", {
     'platform': Literal['THREADS'],
-    'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption7Values,
+    'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption8Values,
 })
 
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption8Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption8Values", {
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9Values", {
     'privacy': Literal['PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'FOLLOWER_OF_CREATOR', 'SELF_ONLY'],
     'allowComments': bool,
     'allowDuet': bool,
@@ -701,53 +710,53 @@ PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption8Values = TypedDic
     'isAigc': NotRequired[bool | None],
 })
 
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption8 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption8", {
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9", {
     'platform': Literal['TIKTOK'],
-    'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption8Values,
+    'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9Values,
 })
 
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9ValuesPollOption0 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9ValuesPollOption0", {
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10ValuesPollOption0 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10ValuesPollOption0", {
     'options': list[str],
     'durationMinutes': int,
 })
 
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9Values", {
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10Values", {
     'replyRestriction': Literal['everyone', 'following', 'mentioned', 'verified', 'subscribers'],
-    'poll': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9ValuesPollOption0 | None],
+    'poll': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10ValuesPollOption0 | None],
     'format': NotRequired[Literal['post', 'article'] | None],
     'replyToTweetId': NotRequired[str | None],
     'quoteTweetId': NotRequired[str | None],
     'articleTitle': NotRequired[str | None],
 })
 
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9", {
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10", {
     'platform': Literal['TWITTER'],
-    'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9Values,
+    'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10Values,
 })
 
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10ValuesCategoryOption0 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10ValuesCategoryOption0", {
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption11ValuesCategoryOption0 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption11ValuesCategoryOption0", {
     'id': str,
     'regionCode': str,
 })
 
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10Values", {
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption11Values = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption11Values", {
     'privacy': Literal['PUBLIC', 'PRIVATE', 'UNLISTED'],
     'madeForKids': bool,
     'ageRestriction': NotRequired[bool | None],
     'containsSyntheticMedia': NotRequired[bool | None],
     'hasPaidProductPlacement': NotRequired[bool | None],
-    'category': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10ValuesCategoryOption0 | None],
+    'category': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption11ValuesCategoryOption0 | None],
 })
 
-PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10", {
+PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption11 = TypedDict("PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption11", {
     'platform': Literal['YOUTUBE'],
-    'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10Values,
+    'values': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption11Values,
 })
 
 PostsListResponseDataItemDraftTargetsOption0Item = TypedDict("PostsListResponseDataItemDraftTargetsOption0Item", {
     'connectionId': str,
     'groupId': str,
-    'settings': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption2 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption3 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption4 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption7 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption8 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10,
+    'settings': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption2 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption3 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption4 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption7 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption8 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption11,
     'scheduledAt': str | None,
 })
 
@@ -756,7 +765,7 @@ PostsListResponseDataItemTargetsItem = TypedDict("PostsListResponseDataItemTarge
     'id': str,
     'connectionId': str,
     'groupId': str,
-    'settings': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption2 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption3 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption4 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption7 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption8 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10,
+    'settings': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption2 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption3 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption4 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption7 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption8 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption11,
     'scheduledAt': str | None,
     'status': Literal['pending', 'publishing', 'published', 'failed'],
     'platformPostId': str | None,
@@ -825,7 +834,7 @@ PostsRemoveResponse = TypedDict("PostsRemoveResponse", {
 
 PostsUpdateTargetBody = TypedDict("PostsUpdateTargetBody", {
     'groupId': NotRequired[str | None],
-    'settings': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption2 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption3 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption4 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption7 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption8 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10 | None],
+    'settings': NotRequired[PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption2 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption3 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption4 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption5 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption6 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption7 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption8 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption9 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption10 | PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption11 | None],
     'scheduledAt': NotRequired[str | None],
 })
 
@@ -1064,8 +1073,8 @@ ConnectionsMediaResponse = TypedDict("ConnectionsMediaResponse", {
 })
 
 ConnectionsBlueskyPostResponse = TypedDict("ConnectionsBlueskyPostResponse", {
-    'post': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesReferenceOption0Post,
-    'root': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption0ValuesReferenceOption0Post,
+    'post': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1ValuesReferenceOption0Post,
+    'root': PostsListResponseDataItemDraftTargetsOption0ItemSettingsOption1ValuesReferenceOption0Post,
     'handle': str,
     'text': str,
 })

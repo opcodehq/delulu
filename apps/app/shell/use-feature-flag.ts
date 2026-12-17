@@ -13,6 +13,7 @@ type FeatureFlag = keyof typeof FLAG_CONFIG;
 
 const FLAG_CONFIG = {
   affiliates: { adminOnly: true },
+  snapchat: { adminOnly: true },
   twitter: { adminOnly: false },
   // The server also gates channel messages (DELULU_CHANNEL_MESSAGES_ENABLED).
   channelMessages: { adminOnly: true },

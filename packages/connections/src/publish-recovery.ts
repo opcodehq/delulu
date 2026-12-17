@@ -23,6 +23,10 @@ import {
   pinterestCheckpoint,
 } from "./platforms/pinterest/checkpoint";
 import {
+  confirmedSpotlight,
+  spotlightCheckpoint,
+} from "./platforms/snapchat/checkpoint";
+import {
   type TikTokTargetInput,
   tikTokCheckpoint,
   tikTokPublication,
@@ -124,6 +128,14 @@ export function canResumePublish(
       target?.segmentCount === 1 && Boolean(pinterestCheckpoint(state, target))
     );
   }
+  if (platform === "SNAPCHAT") {
+    const ready = spotlightCheckpoint(state);
+    return (
+      !!ready &&
+      target?.segmentCount === 1 &&
+      ready.profileId === target.profileId
+    );
+  }
   if (platform === "YOUTUBE") {
     return canResumeYouTube(state);
   }
@@ -172,6 +184,14 @@ export function confirmedPublication(
         state.stage.startsWith("instagram_")));
   // The worker appends its result to the checkpoint. A bound
   // receipt must still agree with it before either can confirm delivery.
+  const pin =
+    state &&
+    (state.stage === "pinterest_published" || "pinterestTarget" in state);
+  const spotlight =
+    state &&
+    (state.stage === "spotlight_published" ||
+      "snapchatAttempt" in state ||
+      "snapchatReady" in state);
   if (
     execution &&
     state &&
@@ -186,13 +206,10 @@ export function confirmedPublication(
     ) {
       return;
     }
-  } else if (
-    execution &&
-    state &&
-    (state.stage === "pinterest_published" || "pinterestTarget" in state)
-  ) {
+  } else if (execution && (pin || spotlight || platform === "SNAPCHAT")) {
     if (
-      platform !== "PINTEREST" ||
+      (pin && platform !== "PINTEREST") ||
+      (spotlight && platform !== "SNAPCHAT") ||
       execution.postId !== target?.postId ||
       execution.platformId !== target?.connectionId ||
       typeof execution.platformPostId !== "string"
@@ -303,7 +320,7 @@ export function confirmedPublication(
   ) {
     return;
   }
-  if (platform === "PINTEREST") {
+  if (platform === "SNAPCHAT" || platform === "PINTEREST") {
     if (segmentCount !== 1) {
       return;
     }
@@ -311,12 +328,8 @@ export function confirmedPublication(
     if (executionOutcome && !execution) {
       return;
     }
-    return confirmedPin(
-      receipt,
-      settings.values,
-      target,
-      execution?.platformPostId
-    );
+    const confirm = platform === "SNAPCHAT" ? confirmedSpotlight : confirmedPin;
+    return confirm(receipt, settings.values, target, execution?.platformPostId);
   }
   if (
     platform === "GOOGLE_BUSINESS" ||

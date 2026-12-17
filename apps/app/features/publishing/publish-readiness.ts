@@ -29,6 +29,10 @@ import type {
   SocialType,
 } from "@delulu/core/publishing/post";
 import {
+  spotlightErrors,
+  spotlightLocale,
+} from "@delulu/core/publishing/snapchat";
+import {
   threadsPreviewIssue,
   threadsSequenceIssue,
   threadsTopicIssue,
@@ -122,6 +126,20 @@ export function getPublishIssues(
       continue;
     }
     const target = settings[socialId];
+    if (socialType === "SNAPCHAT") {
+      if (
+        target?.type === "SNAPCHAT" &&
+        !spotlightLocale.test(target.settings.locale)
+      ) {
+        push("locale", "Enter a Spotlight locale such as fr_CA");
+      }
+      const first = segments[0];
+      const [issue] = spotlightErrors(first?.text ?? "", first?.media ?? []);
+      if (issue) {
+        push("spotlight", issue);
+      }
+      continue;
+    }
     if (socialType === "GOOGLE_BUSINESS") {
       const issues = googleBusinessSubmissionIssues(
         target?.type === "GOOGLE_BUSINESS"
