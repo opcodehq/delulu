@@ -234,7 +234,7 @@ export const OAuthRoutes = HttpRouter.use((router) =>
       Effect.gen(function* () {
         const body = yield* readBody(request);
         const token = body.token ?? bearerFromHeaders(request) ?? "";
-        const verified = yield* tokens
+        const verified = yield* flow
           .verifyAccessToken(token)
           .pipe(Effect.result);
         return HttpServerResponse.jsonUnsafe(

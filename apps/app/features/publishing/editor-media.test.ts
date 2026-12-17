@@ -11,7 +11,7 @@ describe("hydrateEditorMedia", () => {
       url: "https://media.test/video.mp4",
       bucketKey: "workspace/video.mp4",
       mediaType: "video",
-      thumbnails: [],
+      thumbnails: ["https://media.test/generated.jpg"],
       altText: null,
     };
     const thumbnail: EditorMediaDetail = {
@@ -23,8 +23,22 @@ describe("hydrateEditorMedia", () => {
       altText: null,
     };
 
+    const details = new Map([[video.id, video]]);
+    const [automatic, frame] = hydrateEditorMedia(
+      [{ id: video.id }, { id: video.id, thumbnailTimestamp: 0 }],
+      details
+    );
+    expect(automatic?.thumbnailBucketUrl).toBe(video.thumbnails[0]);
+    expect(frame?.thumbnailBucketUrl).toBeUndefined();
+    expect(frame?.thumbnailTimestamp).toBe(0);
     const result = hydrateEditorMedia(
-      [{ id: video.id, thumbnailMediaId: thumbnail.id }],
+      [
+        {
+          id: video.id,
+          thumbnailMediaId: thumbnail.id,
+          thumbnailTimestamp: 0.75,
+        },
+      ],
       new Map([
         [video.id, video],
         [thumbnail.id, thumbnail],

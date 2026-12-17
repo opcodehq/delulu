@@ -1,0 +1,9 @@
+{
+	"workspaceId": "workspace_test",
+	"externalSubmissionId": "submission_test",
+	"groupId": "post_group_test",
+	"connectionId": "connection_test",
+	"mediaId": "media_test",
+	"text": "Release notes",
+	"scheduledAt": "2030-01-01T00:00:00.000Z"
+}

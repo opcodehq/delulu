@@ -27,6 +27,7 @@ import {
   PostsGroup,
   ReviewsGroup,
 } from "./workspace";
+import { WorkspaceWebhooksGroup } from "./workspace-webhooks";
 
 export * from "./agency";
 export * from "./agency-cancellations";
@@ -50,6 +51,7 @@ export * from "./sharing";
 export * from "./transcriptions";
 export * from "./webhooks";
 export * from "./workspace";
+export * from "./workspace-webhooks";
 
 /**
  * The single typed API contract shared by every backend consumer (#142/#148).
@@ -88,6 +90,7 @@ export const Api = HttpApi.make("deluluApi")
   .add(AgentChannelsGroup)
   .add(AgentComputerGroup)
   .add(WorkspaceFilesGroup)
+  .add(WorkspaceWebhooksGroup)
   .annotate(OpenApi.Title, "Delulu API")
   .annotate(OpenApi.Version, "1.0.0")
   .annotate(

@@ -86,6 +86,69 @@ and a local-only `ENCRYPTION_SECRET`. See `apps/api/ENVIRONMENTS.md` for API con
 If Docker/Postgres is unavailable, report that limitation; fixture tests are not
 a replacement for this layer.
 
+### CLI review against local HTTP handlers
+
+The API integration suite runs the review CLI with temporary credentials against
+a loopback server. Read-only credentials can inspect the selection. Stale or
+unauthorized decisions must leave the queue empty. A repeated valid approval
+must create exactly one scheduled job. To check the compiled entry point with
+the same disposable PostgreSQL setup, run from the repository root.
+
+```sh
+pnpm --filter @delulu/client build
+pnpm --filter delulu-cli build
+DELULU_TEST_CLI="$PWD/apps/cli/dist/index.js" pnpm --filter @delulu/http-api test:integration e2e.test.ts -t "pins CLI approval"
+```
+
+### Media in both installed SDK scenarios
+
+Both `--api` runs exercise the local signing, quota, media, review, publishing
+and reporting paths. A loopback storage fixture translates only the signed
+origin and checks the path, query, conditional headers and PNG bytes. It
+rejects API credentials on the PUT. The API must seal the same bytes and
+retire the staging object. The fixture simulates storage and does not prove
+live signature acceptance or browser CORS.
+
+One upload receives truncated JSON after completion commits. The consumer
+must recover the ready record by its saved ID with a single PUT. A separate
+upload goes through review and scheduling. The reviewer checks the image ID
+on the selected revision and receives 403 when requesting a new upload.
+The worker must receive the expected media URL and alt text.
+
+### JavaScript SDK
+
+Run `pnpm --filter @delulu/sdk test:package` for the offline package check.
+It runs the [Threads preview](../packages/sdk/README.md#try-a-threads-image-post)
+from the installed archive with no credentials and checks that extra input
+fields cannot bypass review. With a migrated disposable database, add `--api` to schedule a synthetic Threads
+post through the installed SDK and local HTTP handlers. The author, reviewer
+and reader run in separate Node processes with distinct workspace keys. The
+check covers identical replay, a changed submission, a denied approval, a stale
+revision and the approved schedule. It checks that the job carries the selected
+revision, runs the worker early and expects the scheduled time back without a
+provider call. It advances the worker clock to that time and delivers the same
+job twice to an injected publisher, which must receive exactly one call. The reader
+uses the packaged delivery report example to link the receipt to synthetic
+Threads metrics. The CLI checks the same delivery with and without reporting
+access. Set `DELULU_TEST_CLI="$PWD/apps/cli/dist/index.js"` after building the
+client and CLI to exercise the compiled executable. Otherwise the fixture uses
+the local CLI source. The external consumer also invokes the hosted MCP route
+over loopback with a workspace-bound token from the disposable issuer. It
+checks a foreign workspace, reads the same cached metrics and verifies HTTP
+401 after revocation. The route runs inside the fixture without a Next.js
+server. No live provider or real alarm is involved.
+
+### Python SDK
+
+With Python 3.11+, pip, setuptools 68+ and wheel installed, run
+`python3 packages/python-sdk/verify.py` from the root. It checks generation
+against the public OpenAPI document and tests a temporary wheel installation
+outside the checkout. With the disposable database configured and migrated,
+add `--api` to run the full HTTP API integration suite. CI uses this mode to
+check that a workspace key with only accounts read access can list connections
+and gets a 403 for posts through the installed client. It also runs the reviewed
+Threads scenario with the wheel and separate author, reviewer and reader keys.
+
 ## Evidence and performance
 
 Open the local HTML report with

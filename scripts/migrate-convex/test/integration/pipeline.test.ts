@@ -16,7 +16,13 @@ import { runVerify } from "../../src/verify/run";
 import { checkInvariants } from "../../src/verify/structural";
 import { buildSnapshotZip } from "../fixtures/builder";
 import { withEncryptedTokens } from "../fixtures/encrypt";
-import { legacyTables } from "../fixtures/legacy-data";
+import {
+  channelSettingsSnapshot,
+  legacyTables,
+  linkedInSnapshot,
+  tikTokSnapshot,
+  titledPostSnapshot,
+} from "../fixtures/legacy-data";
 
 const SECRET = "integration-secret";
 
@@ -130,6 +136,81 @@ describe("migrate-convex integration", () => {
     }
   });
 
+  it("preserves a restricted scheduled target on disk after rejecting an unsupported audience", async () => {
+    const importAudience = async (visibility: string) => {
+      const path = join(outDir, "linkedin.zip");
+      const tables = await withEncryptedTokens(
+        linkedInSnapshot(visibility),
+        SECRET
+      );
+      writeFileSync(path, buildSnapshotZip(tables));
+      await run(runMigration({ snapshotPath: path, outputDir: outDir }));
+    };
+    const readPending = () =>
+      run(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          return yield* sql<{
+            id: string;
+            visibility: string;
+          }>`SELECT t.id, t.settings->'values'->>'visibility' AS visibility
+          FROM post_targets t JOIN posts p ON t.post_id=p.id
+          WHERE p.legacy_convex_id='post_alice_scheduled'
+            AND t.status='pending' AND t.settings->>'platform'='LINKEDIN'`;
+        })
+      );
+    try {
+      await importAudience("LOGGED_IN");
+      const pending = await readPending();
+      expect(pending).toEqual([
+        { id: expect.any(String), visibility: "LOGGED_IN" },
+      ]);
+      const missing = join(outDir, "missing-tiktok.zip");
+      writeFileSync(
+        missing,
+        buildSnapshotZip(await withEncryptedTokens(tikTokSnapshot(), SECRET))
+      );
+      await expect(
+        run(runMigration({ snapshotPath: missing, outputDir: outDir }))
+      ).rejects.toThrow("TikTok");
+      expect(await readPending()).toEqual(pending);
+      const unsafe = join(outDir, "bad-youtube.zip");
+      writeFileSync(
+        unsafe,
+        buildSnapshotZip(
+          await withEncryptedTokens(
+            titledPostSnapshot("YOUTUBE", { privacy: "PRIVATE" }),
+            SECRET
+          )
+        )
+      );
+      await expect(
+        run(runMigration({ snapshotPath: unsafe, outputDir: outDir }))
+      ).rejects.toThrow("YouTube");
+      expect(await readPending()).toEqual(pending);
+      const badThreads = join(outDir, "bad-threads.zip");
+      writeFileSync(
+        badThreads,
+        buildSnapshotZip(
+          await withEncryptedTokens(
+            channelSettingsSnapshot("THREADS", {
+              replyControl: "mentioned",
+              topicTag: "bad.",
+            }),
+            SECRET
+          )
+        )
+      );
+      await expect(
+        run(runMigration({ snapshotPath: badThreads, outputDir: outDir }))
+      ).rejects.toThrow("Threads");
+      expect(await readPending()).toEqual(pending);
+      await expect(importAudience("UNKNOWN")).rejects.toThrow("LinkedIn");
+      expect(await readPending()).toEqual(pending);
+    } finally {
+      await run(runMigration({ snapshotPath, outputDir: outDir }));
+    }
+  });
   it("passes all 8 verification checks", async () => {
     const results = await runWithToken(
       runVerify({ snapshotPath, sampleSize: 50, allow: {}, outputDir: outDir })

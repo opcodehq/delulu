@@ -8,6 +8,8 @@ import {
   contentFingerprint,
   makeId,
   PostReviewId,
+  type PostRevisionId,
+  type PostTargetId,
   ReviewActivityId,
   rolePermissions,
   type WorkspaceId,
@@ -16,6 +18,7 @@ import {
 import { Context, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import { JobService } from "./jobs";
+import { PostService } from "./posts";
 
 type ReviewOutput = typeof ReviewView.Type;
 type ReviewActionInput = typeof ReviewAction.Type;
@@ -86,6 +89,7 @@ export class ReviewService extends Context.Service<
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const jobs = yield* JobService;
+      const publications = yield* PostService;
       const getForPost = Effect.fn("ReviewService.getForPost")(function* (
         workspaceId: WorkspaceId,
         postId: string
@@ -178,23 +182,63 @@ export class ReviewService extends Context.Service<
             });
           }
           const existing = yield* getForPost(input.workspaceId, input.postId);
-          const planRows = yield* sql<
-            Record<string, unknown>
-          >`SELECT connection_id, group_id, settings,
-          scheduled_at FROM post_targets WHERE post_id = ${input.postId} AND superseded_at IS NULL ORDER BY created_at, id`;
-          const selectedSnapshot = {
-            groups: (post.content as { groups: unknown }).groups,
-            targets:
+          // The worker dispatches live targets. Check them under the parent
+          // lock before fingerprinting the immutable plan or accepting a review.
+          const lockSelection = Effect.gen(function* () {
+            const rows = yield* sql<{
+              connectionId: string;
+              groupId: string;
+              settings: unknown;
+              scheduledAt: Date | null;
+              isMissed: boolean;
+              matchesPlan: boolean;
+            }>`SELECT t.connection_id, t.group_id, t.settings, t.scheduled_at,
+                (t.scheduled_at IS NOT NULL AND t.scheduled_at <= now()) AS is_missed,
+                (t.revision_id = r.id AND (r.target_plan IS NULL OR (
+                  t.group_id = plan."groupId" AND t.settings = plan.settings
+                  AND (t.scheduled_at IS NOT DISTINCT FROM plan."scheduledAt"
+                    OR t.scheduled_at = date_trunc('milliseconds', plan."scheduledAt"))
+                ))) AS matches_plan
+              FROM post_targets t
+              JOIN post_revisions r ON r.post_id = t.post_id AND r.id = ${post.selectedRevisionId}
+              LEFT JOIN LATERAL jsonb_to_recordset(r.target_plan) AS plan(
+                "connectionId" text, "groupId" text, settings jsonb, "scheduledAt" timestamptz
+              ) ON plan."connectionId" = t.connection_id
+              WHERE t.post_id = ${input.postId} AND t.superseded_at IS NULL
+              ORDER BY t.created_at, t.id FOR UPDATE OF t`;
+            if (
+              !rows.length ||
+              rows.some((row) => !row.matchesPlan) ||
+              (Array.isArray(post.targetPlan) &&
+                post.targetPlan.length !== rows.length)
+            ) {
+              return yield* new ConflictError({
+                message:
+                  "Delivery targets no longer match the selected revision. Submit the publication for review again.",
+                resource: "review",
+              });
+            }
+            // Older revisions without a plan use the locked targets in the fingerprint.
+            const targets =
               post.targetPlan ??
-              planRows.map((target) => ({
-                connectionId: target.connectionId,
-                groupId: target.groupId,
-                settings: target.settings,
-                scheduledAt: target.scheduledAt
-                  ? new Date(target.scheduledAt as Date).toISOString()
-                  : null,
-              })),
-          };
+              rows.map(({ connectionId, groupId, settings, scheduledAt }) => ({
+                connectionId,
+                groupId,
+                settings,
+                scheduledAt: scheduledAt?.toISOString() ?? null,
+              }));
+            const fingerprint = yield* Effect.promise(() =>
+              contentFingerprint({
+                groups: (post.content as { groups: unknown }).groups,
+                targets,
+              })
+            );
+            return {
+              fingerprint,
+              missed: rows.some((row) => row.isMissed),
+              immediate: rows.some((row) => row.scheduledAt === null),
+            };
+          });
 
           if (input.action.action === "comment") {
             if (input.role === "viewer" || !existing) {
@@ -223,6 +267,16 @@ export class ReviewService extends Context.Service<
                 resource: "review",
               });
             }
+            if (
+              post.status !== "draft" &&
+              post.status !== "changes_requested"
+            ) {
+              return yield* new ConflictError({
+                message:
+                  "Only a draft or a requested revision can be submitted for review",
+                resource: "review",
+              });
+            }
             if (post.draftRevisionId !== post.selectedRevisionId) {
               return yield* new ConflictError({
                 message:
@@ -230,8 +284,11 @@ export class ReviewService extends Context.Service<
                 resource: "review",
               });
             }
-            const fingerprint = yield* Effect.promise(() =>
-              contentFingerprint(selectedSnapshot)
+            const { fingerprint } = yield* lockSelection;
+            yield* publications.validateSelected(
+              input.workspaceId,
+              input.postId,
+              "schedule"
             );
             const id = existing?.id ?? makeId(PostReviewId);
             yield* sql
@@ -322,7 +379,10 @@ export class ReviewService extends Context.Service<
                 )
               )
               .pipe(Effect.catchTag("SqlError", Effect.die));
-            return existing;
+            return (yield* getForPost(
+              input.workspaceId,
+              input.postId
+            )) as ReviewOutput;
           }
           if (!rolePermissions[input.role].approve) {
             return yield* new ConflictError({
@@ -368,9 +428,7 @@ export class ReviewService extends Context.Service<
             });
           }
           const approve = input.action;
-          const fingerprint = yield* Effect.promise(() =>
-            contentFingerprint(selectedSnapshot)
-          );
+          const { fingerprint, missed, immediate } = yield* lockSelection;
           const legacyFingerprint = yield* Effect.promise(() =>
             contentFingerprint(post.content)
           );
@@ -384,22 +442,19 @@ export class ReviewService extends Context.Service<
               resource: "review",
             });
           }
-          const targets = yield* sql<{
-            id: string;
-            scheduledAt: Date | null;
-            isMissed: boolean;
-          }>`SELECT id, scheduled_at,
-            (scheduled_at IS NOT NULL AND scheduled_at <= now()) AS is_missed
-          FROM post_targets WHERE post_id = ${input.postId} AND superseded_at IS NULL`.pipe(
-            Effect.catchTag("SqlError", Effect.die)
-          );
-          const missed = targets.some((target) => target.isMissed);
           if (missed && !approve.missedSlot) {
             return yield* new ConflictError({
               message: "Choose whether to reschedule or publish now",
               resource: "schedule",
             });
           }
+          // A matching revision can still refer to a removed connection or
+          // unavailable media. Check it before changing times or queuing jobs.
+          yield* publications.validateSelected(
+            input.workspaceId,
+            input.postId,
+            immediate ? "publish_now" : "schedule"
+          );
           yield* sql
             .withTransaction(
               Effect.gen(function* () {
@@ -410,9 +465,14 @@ export class ReviewService extends Context.Service<
                       : approve.scheduledAt
                         ? new Date(approve.scheduledAt)
                         : null;
-                  if (!at || Number.isNaN(at.getTime())) {
+                  if (
+                    !at ||
+                    Number.isNaN(at.getTime()) ||
+                    (approve.missedSlot === "reschedule" &&
+                      at.getTime() <= Date.now())
+                  ) {
                     return yield* new ConflictError({
-                      message: "A valid replacement schedule is required",
+                      message: "A future replacement schedule is required",
                       resource: "schedule",
                     });
                   }
@@ -439,15 +499,17 @@ export class ReviewService extends Context.Service<
                   approve.comment ?? null
                 );
                 const due = yield* sql<{
-                  id: string;
+                  id: PostTargetId;
+                  revisionId: PostRevisionId;
                   scheduledAt: Date | null;
-                }>`SELECT id, scheduled_at FROM post_targets WHERE post_id = ${input.postId} AND superseded_at IS NULL`;
+                }>`SELECT id, revision_id, scheduled_at FROM post_targets WHERE post_id = ${input.postId} AND superseded_at IS NULL`;
                 for (const target of due) {
                   yield* jobs.enqueue({
                     workspaceId: input.workspaceId,
                     payload: {
                       _tag: "PublishTarget",
-                      targetId: target.id as never,
+                      targetId: target.id,
+                      revisionId: target.revisionId,
                     },
                     runAt: target.scheduledAt ?? new Date(),
                     idempotencyKey: `publish-target:${target.id}`,

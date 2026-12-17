@@ -31,11 +31,11 @@ export const WorkspaceOperationalStats = Schema.Struct({
 export type WorkspaceOperationalStats = typeof WorkspaceOperationalStats.Type;
 
 export const InsightTotals = Schema.Struct({
-  impressions: Schema.Number,
-  reach: Schema.Number,
-  engagements: Schema.Number,
-  followersGained: Schema.Number,
-  profileViews: Schema.Number,
+  impressions: Schema.NullOr(Schema.Number),
+  reach: Schema.NullOr(Schema.Number),
+  engagements: Schema.NullOr(Schema.Number),
+  followersGained: Schema.NullOr(Schema.Number),
+  profileViews: Schema.NullOr(Schema.Number),
 });
 export type InsightTotals = typeof InsightTotals.Type;
 
@@ -43,14 +43,25 @@ export const InsightPeriod = Schema.Struct({
   since: Schema.String,
   until: Schema.String,
   totals: InsightTotals,
+  missing: Schema.optional(
+    Schema.Record(
+      Schema.String,
+      Schema.Literals([
+        "not_reported",
+        "incomplete_period",
+        "unique_reach_unavailable",
+        "outside_history",
+      ])
+    )
+  ),
   points: Schema.Array(
     Schema.Struct({
       date: Schema.String,
-      impressions: Schema.Number,
-      reach: Schema.Number,
-      engagements: Schema.Number,
-      followersGained: Schema.Number,
-      profileViews: Schema.Number,
+      impressions: Schema.NullOr(Schema.Number),
+      reach: Schema.NullOr(Schema.Number),
+      engagements: Schema.NullOr(Schema.Number),
+      followersGained: Schema.NullOr(Schema.Number),
+      profileViews: Schema.NullOr(Schema.Number),
     })
   ),
 });
@@ -62,17 +73,46 @@ export const InsightMedia = Schema.Struct({
   mediaType: Schema.String,
   permalink: Schema.NullOr(Schema.String),
   publishedAt: Schema.String,
-  impressions: Schema.Number,
-  reach: Schema.Number,
-  engagements: Schema.Number,
+  impressions: Schema.NullOr(Schema.Number),
+  reach: Schema.NullOr(Schema.Number),
+  engagements: Schema.NullOr(Schema.Number),
 });
 export type InsightMedia = typeof InsightMedia.Type;
 
+/** Earliest completed UTC day supported by the Instagram and Pinterest readers. */
+export const accountHistoryStart = (now: DateTime.DateTime) =>
+  DateTime.formatIsoDateUtc(DateTime.subtract(now, { days: 90 }));
+
 export const LiveInsights = Schema.Struct({
+  reporting: Schema.Struct({
+    workspaceId: Schema.String,
+    connectionId: Schema.String,
+    windowDays: Schema.Int.check(
+      Schema.isGreaterThanOrEqualTo(1),
+      Schema.isLessThanOrEqualTo(90)
+    ),
+    platform: Schema.String,
+    timeZone: Schema.String,
+    interval: Schema.Literal("day"),
+    unit: Schema.Literal("count"),
+    endExclusive: Schema.Literal(true),
+    maxWindowDays: Schema.Number,
+    historyStart: Schema.NullOr(Schema.String),
+    freshSeconds: Schema.Number,
+    definitions: Schema.Record(Schema.String, Schema.String),
+    ranking: Schema.String,
+  }),
   current: InsightPeriod,
   previous: InsightPeriod,
   percentageChange: InsightTotals,
-  topPosts: Schema.Array(InsightMedia),
+  topPosts: Schema.Array(
+    Schema.Struct({
+      ...InsightMedia.fields,
+      receipt: Schema.NullOr(
+        Schema.Struct({ postId: Schema.String, targetId: Schema.String })
+      ),
+    })
+  ),
   stale: Schema.Boolean,
   cachedAt: Schema.String,
 });
@@ -140,11 +180,12 @@ export const calculatePublishingStreak = (
   };
 };
 
-export const percentageChange = (current: number, previous: number): number =>
-  previous === 0
-    ? current === 0
-      ? 0
-      : 100
+export const percentageChange = (
+  current: number | null,
+  previous: number | null
+): number | null =>
+  current === null || previous === null || previous === 0
+    ? null
     : ((current - previous) / previous) * 100;
 
 export const compareInsightTotals = (

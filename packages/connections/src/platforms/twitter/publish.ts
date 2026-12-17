@@ -1,11 +1,11 @@
-import {
-  getValidMediaUrls,
-  type MediaType,
-  type SocialPublishInputType,
-  type TwitterSettings,
+import type {
+  MediaType,
+  SocialPublishInputType,
+  TwitterSettings,
 } from "@delulu/core/publishing/post";
 import {
   parseTwitterPostId,
+  twitterMediaErrors,
   validateTwitterContent,
 } from "@delulu/core/publishing/twitter";
 import { Client } from "@xdevplatform/xdk";
@@ -17,20 +17,31 @@ import {
   fromUnknownCreate,
   fromUnknownHttp,
   invalidMedia,
+  isDefinitePublishFailure,
   mediaProcessingError,
   mediaProcessingTimeout,
   networkError,
   profileNotFound,
   publishRejected,
 } from "../../errors";
-import { inspectMedia, readMediaRange } from "../../remote-media";
+import {
+  requirePublishAccess,
+  savePublishProgress,
+} from "../../publish-progress";
+import {
+  inspectMedia,
+  type MediaSource,
+  readMediaRange,
+} from "../../remote-media";
 import { ConnectionStore } from "../../services/connection-store";
-import { ensureFreshToken } from "../../services/token-service";
+import { ensureFreshCredentials } from "../../services/token-service";
+import { isPostId, publishThread } from "../../thread-checkpoint";
 import type {
   PlatformPublisher,
   PostResult,
   PublishContext,
 } from "../../types";
+import { articleCheckpoint, articleOwner } from "./article-checkpoint";
 import { PROVIDER } from "./constants";
 
 const PARAGRAPH_BREAK = /\r?\n/;
@@ -38,6 +49,7 @@ const POLL_MAX_ATTEMPTS = 30;
 const CHUNK_SIZE = 5 * 1024 * 1024; // 5MB
 
 interface TwitterProfile {
+  profileId: string;
   id: string;
   accessToken: string;
   username?: string;
@@ -65,16 +77,15 @@ type MediaCategory = "tweet_image" | "tweet_gif" | "tweet_video";
 
 // ── MIME helpers (ported verbatim) ────────────────────────────────────────────
 
+const URL_SUFFIX = /[?#]/;
 const getMimeType = (url: string): string => {
-  const ext = url.split(".").pop()?.split("?")[0]?.toLowerCase();
+  const ext = url.split(URL_SUFFIX, 1)[0].split(".").pop()?.toLowerCase();
   const mimeMap: Record<string, string> = {
     jpg: "image/jpeg",
     jpeg: "image/jpeg",
     png: "image/png",
     gif: "image/gif",
     webp: "image/webp",
-    bmp: "image/bmp",
-    tiff: "image/tiff",
     mp4: "video/mp4",
     mov: "video/quicktime",
     webm: "video/webm",
@@ -104,12 +115,21 @@ const getProfile = (
     const store = yield* ConnectionStore;
     const profile =
       yield* store.getSocialProviderWithDecryptedTokens(socialProviderId);
-    if (!profile?.accessToken) {
+    if (
+      !(profile?.accessToken && profile.profileId) ||
+      profile._id !== socialProviderId ||
+      profile.socialType !== "TWITTER"
+    ) {
       return yield* Effect.fail(profileNotFound(PROVIDER));
     }
+    const { accessToken } = yield* ensureFreshCredentials(
+      socialProviderId,
+      profile
+    );
     return {
       id: profile._id,
-      accessToken: profile.accessToken,
+      profileId: profile.profileId,
+      accessToken,
       username: profile.username ?? undefined,
     };
   });
@@ -168,31 +188,41 @@ const initializeChunkedUpload = (
     return response.data.id as string;
   });
 
+interface UploadTarget {
+  client: Client;
+  beforeWrite: Effect.Effect<void, ConnectionError>;
+}
+
 const uploadChunks = (
-  client: Client,
+  { client, beforeWrite }: UploadTarget,
   mediaId: string,
-  fileUrl: string,
-  fileSize: number,
-  mimeType: string
+  source: MediaSource
 ): Effect.Effect<void, ConnectionError> => {
+  const fileSize = source.size;
   const totalChunks = Math.ceil(fileSize / CHUNK_SIZE);
 
-  const uploadAllChunks = async (): Promise<void> => {
+  return Effect.gen(function* () {
     for (let i = 0; i < totalChunks; i++) {
       const start = i * CHUNK_SIZE;
       const end = Math.min(start + CHUNK_SIZE, fileSize);
-      const chunk = Buffer.from(await readMediaRange(fileUrl, start, end - 1));
-
-      await client.media.appendUpload(mediaId, {
-        media: chunk.toString("base64"),
-        segmentIndex: i,
+      const bytes = yield* Effect.tryPromise({
+        try: () => readMediaRange(source, start, end - 1),
+        catch: (error) => fromUnknownHttp(PROVIDER, error),
+      });
+      yield* beforeWrite;
+      yield* Effect.tryPromise({
+        try: () =>
+          client.media.appendUpload(mediaId, {
+            media: Buffer.from(
+              bytes.buffer,
+              bytes.byteOffset,
+              bytes.byteLength
+            ).toString("base64"),
+            segmentIndex: i,
+          }),
+        catch: (error) => fromUnknownHttp(PROVIDER, error),
       });
     }
-  };
-
-  return Effect.tryPromise({
-    try: () => uploadAllChunks(),
-    catch: () => networkError(PROVIDER, "chunk upload"),
   });
 };
 
@@ -248,15 +278,40 @@ const waitForProcessing = (
   });
 
 const uploadMediaToTwitter = (
-  fileUrl: string,
-  client: Client
+  item: MediaType,
+  target: UploadTarget,
+  count: number
 ): Effect.Effect<string, ConnectionError> =>
   Effect.gen(function* () {
-    const { size } = yield* Effect.tryPromise({
+    const { client, beforeWrite } = target;
+    const fileUrl = item.url;
+    if (!fileUrl) {
+      return yield* invalidMedia(PROVIDER, "Missing media URL");
+    }
+    const source = yield* Effect.tryPromise({
       try: () => inspectMedia(fileUrl),
       catch: (e) => fromUnknownHttp(PROVIDER, e),
     });
-    const mimeType = getMimeType(fileUrl);
+    const { size, mimeType: declared } = source;
+    const type = declared.split(";")[0].trim().toLowerCase();
+    const mimeType =
+      type === "application/octet-stream" ? getMimeType(fileUrl) : type;
+    if (mimeType === "image/gif" && count !== 1) {
+      return yield* invalidMedia(PROVIDER, "GIFs must be uploaded alone");
+    }
+    const video = item.mediaType === "VIDEO";
+    if (
+      !(
+        video
+          ? ["video/mp4", "video/webm", "video/quicktime"]
+          : ["image/jpeg", "image/png", "image/gif", "image/webp"]
+      ).includes(mimeType)
+    ) {
+      return yield* invalidMedia(
+        PROVIDER,
+        "Unsupported or mismatched X media type"
+      );
+    }
     const mediaCategory = getMediaCategory(mimeType);
     const isSmallImage =
       mimeType.startsWith("image/") &&
@@ -265,19 +320,22 @@ const uploadMediaToTwitter = (
 
     if (isSmallImage) {
       const bytes = yield* Effect.tryPromise({
-        try: () => readMediaRange(fileUrl, 0, size - 1),
+        try: () => readMediaRange(source, 0, size - 1),
         catch: (e) => fromUnknownHttp(PROVIDER, e),
       });
+      yield* beforeWrite;
       return yield* oneShotUpload(client, Buffer.from(bytes), mediaCategory);
     }
 
+    yield* beforeWrite;
     const mediaId = yield* initializeChunkedUpload(
       client,
       size,
       mimeType,
       mediaCategory
     );
-    yield* uploadChunks(client, mediaId, fileUrl, size, mimeType);
+    yield* uploadChunks(target, mediaId, source);
+    yield* beforeWrite;
     const { processingRequired } = yield* finalizeUpload(client, mediaId);
     if (processingRequired) {
       yield* waitForProcessing(client, mediaId);
@@ -287,20 +345,37 @@ const uploadMediaToTwitter = (
 
 const uploadTweetMedia = (
   media: MediaType[],
-  client: Client
+  target: UploadTarget
 ): Effect.Effect<string[], ConnectionError> => {
   if (!media.length) {
     return Effect.succeed([]);
   }
 
-  const validMediaUrls = getValidMediaUrls(media.slice(0, 4)).filter(
-    (item) => item.url
-  );
-
-  return Effect.all(
-    validMediaUrls.map((item) =>
-      uploadMediaToTwitter(item.url as string, client)
-    ),
+  return Effect.forEach(
+    media,
+    (item) =>
+      Effect.gen(function* () {
+        const id = yield* uploadMediaToTwitter(item, target, media.length);
+        const text = item.altText?.trim();
+        if (text) {
+          yield* target.beforeWrite;
+          const result = yield* Effect.tryPromise({
+            try: () =>
+              target.client.media.createMetadata({
+                id,
+                metadata: { altText: { text } },
+              }),
+            catch: (error) => fromUnknownHttp(PROVIDER, error),
+          });
+          if (result.data?.id !== id || result.errors?.length) {
+            return yield* mediaProcessingError(
+              PROVIDER,
+              "X did not confirm the media description"
+            );
+          }
+        }
+        return id;
+      }),
     { concurrency: 1 }
   );
 };
@@ -327,36 +402,50 @@ const validateAndSortTweets = (
 
 const postTweet = (
   tweet: Tweet,
-  client: Client,
+  target: UploadTarget,
+  beforeCreate: Effect.Effect<void, ConnectionError>,
   replyToTweetId?: string,
   settings?: TwitterSettings
 ): Effect.Effect<string, ConnectionError> =>
   Effect.gen(function* () {
-    const mediaIds = yield* uploadTweetMedia(tweet.media, client);
+    const mediaIds = yield* uploadTweetMedia(tweet.media, target);
+    const parent =
+      replyToTweetId ??
+      (settings?.replyToTweetId
+        ? parseTwitterPostId(settings.replyToTweetId)
+        : undefined);
     const tweetData = {
       text: tweet.text,
       ...(!replyToTweetId && settings?.quoteTweetId?.trim()
         ? { quoteTweetId: parseTwitterPostId(settings.quoteTweetId) }
         : {}),
-      ...(settings?.replyRestriction === "following"
-        ? { replySettings: "following" as const }
-        : settings?.replyRestriction === "mentioned"
-          ? { replySettings: "mentionedUsers" as const }
-          : {}),
-      ...(replyToTweetId
-        ? { reply: { inReplyToTweetId: replyToTweetId } }
+      ...(!replyToTweetId && settings?.poll
+        ? {
+            poll: {
+              options: [...settings.poll.options],
+              durationMinutes: settings.poll.durationMinutes,
+            },
+          }
         : {}),
+      ...(settings && settings.replyRestriction !== "everyone"
+        ? {
+            replySettings:
+              settings.replyRestriction === "mentioned"
+                ? ("mentionedUsers" as const)
+                : settings.replyRestriction,
+          }
+        : {}),
+      ...(parent ? { reply: { inReplyToTweetId: parent } } : {}),
       ...(mediaIds.length > 0 && { media: { mediaIds } }),
     };
 
+    yield* beforeCreate;
     const response = yield* Effect.tryPromise({
-      try: () => client.posts.create(tweetData),
+      try: () => target.client.posts.create(tweetData),
       catch: (e) => fromUnknownCreate(PROVIDER, e),
     });
-    if (!response.data?.id) {
-      return yield* Effect.fail(
-        publishRejected(PROVIDER, "post creation failed")
-      );
+    if (!response?.data?.id || response.errors?.length) {
+      return yield* ambiguousPublish(PROVIDER);
     }
     return response.data.id;
   });
@@ -364,54 +453,36 @@ const postTweet = (
 const publishTwitterThread = (
   tweets: Tweet[],
   profile: TwitterProfile,
-  postId: string,
   settings: TwitterSettings,
-  providerState?: Record<string, unknown>,
-  persistProviderState?: (state: Record<string, unknown>) => Promise<void>
+  ctx: PublishContext,
+  target: UploadTarget
 ): Effect.Effect<PostResult, ConnectionError> =>
   Effect.gen(function* () {
-    const client = new Client({ accessToken: profile.accessToken });
-    const storedIds = providerState?.publishedSegmentIds;
-    const publishedSegmentIds = Array.isArray(storedIds)
-      ? storedIds.filter((id): id is string => typeof id === "string")
-      : [];
-    if (
-      publishedSegmentIds.length > tweets.length ||
-      (Array.isArray(storedIds) &&
-        publishedSegmentIds.length !== storedIds.length)
-    ) {
-      return yield* Effect.fail(
-        publishRejected(PROVIDER, "Stored thread progress is invalid")
-      );
-    }
-    if (tweets.length > 1 && !persistProviderState) {
-      return yield* Effect.fail(
-        publishRejected(PROVIDER, "Durable thread progress is unavailable")
-      );
-    }
-
-    for (
-      let index = publishedSegmentIds.length;
-      index < tweets.length;
-      index++
-    ) {
-      const tweet = tweets[index];
-      if (!tweet) {
-        break;
-      }
-      const previousId = publishedSegmentIds[index - 1];
-      const tweetId = yield* postTweet(tweet, client, previousId, settings);
-      publishedSegmentIds.push(tweetId);
-      if (persistProviderState) {
-        yield* Effect.tryPromise({
-          try: () =>
-            persistProviderState({
-              publishedSegmentIds: [...publishedSegmentIds],
-            }),
-          catch: () => ambiguousPublish(PROVIDER),
-        });
-      }
-    }
+    const {
+      content: { postId },
+      providerState,
+      persistProviderState,
+    } = ctx;
+    const publishedSegmentIds = yield* publishThread({
+      provider: PROVIDER,
+      segments: tweets,
+      state: providerState,
+      persist: persistProviderState,
+      target: {
+        platform: "TWITTER",
+        postId,
+        connectionId: profile.id,
+        profileId: profile.profileId,
+      },
+      publish: (tweet, parent, beforeCreate) =>
+        postTweet(
+          tweet,
+          target,
+          persistProviderState ? beforeCreate : target.beforeWrite,
+          parent,
+          settings
+        ),
+    });
 
     const firstTweetId = publishedSegmentIds[0];
     if (!firstTweetId) {
@@ -426,12 +497,12 @@ const publishTwitterThread = (
 // ── Orchestration ────────────────────────────────────────────────────────────
 
 const publishTwitterArticle = Effect.fn("publishTwitterArticle")(function* (
-  content: SocialPublishInputType,
+  ctx: PublishContext,
   settings: TwitterSettings,
   profile: TwitterProfile,
-  providerState?: Record<string, unknown>,
-  persistProviderState?: (state: Record<string, unknown>) => Promise<void>
+  target: UploadTarget
 ): Effect.fn.Return<PostResult, ConnectionError> {
+  const { content, providerState, persistProviderState } = ctx;
   if (!persistProviderState) {
     return yield* publishRejected(
       PROVIDER,
@@ -442,31 +513,29 @@ const publishTwitterArticle = Effect.fn("publishTwitterArticle")(function* (
   if (!segment) {
     return yield* publishRejected(PROVIDER, "No Article body to publish");
   }
-  const client = new Client({ accessToken: profile.accessToken });
-  const storedArticleId = providerState?.articleId;
-  if (
-    storedArticleId !== undefined &&
-    (typeof storedArticleId !== "string" || !storedArticleId)
-  ) {
-    return yield* publishRejected(
-      PROVIDER,
-      "Stored Article progress is invalid"
-    );
+  const { client } = target;
+  const articleTarget = articleOwner.safeParse({
+    postId: content.postId,
+    connectionId: profile.id,
+    profileId: profile.profileId,
+  }).data;
+  if (!articleTarget) {
+    return yield* ambiguousPublish(PROVIDER);
   }
-  const storedPostId = providerState?.articlePostId;
-  if (storedPostId !== undefined) {
-    if (typeof storedPostId !== "string" || !storedPostId || !storedArticleId) {
-      return yield* publishRejected(
-        PROVIDER,
-        "Stored Article result is invalid"
-      );
-    }
-    return twitterResult(profile, content.postId, storedPostId);
+  const saved =
+    providerState && articleCheckpoint(providerState, articleTarget);
+  if (!saved && providerState && Object.keys(providerState).length) {
+    return yield* ambiguousPublish(PROVIDER);
   }
-  let articleId =
-    typeof storedArticleId === "string" ? storedArticleId : undefined;
+  if (saved?.articlePostId) {
+    return twitterResult(profile, content.postId, saved.articlePostId);
+  }
+  const save = (state: Record<string, unknown>, beforePublishTo?: string) =>
+    savePublishProgress(PROVIDER, persistProviderState, state, beforePublishTo);
+  let articleId = saved?.articleId;
   if (!articleId) {
-    const mediaIds = yield* uploadTweetMedia(segment.media, client);
+    const mediaIds = yield* uploadTweetMedia(segment.media, target);
+    yield* target.beforeWrite;
     const draft = yield* Effect.tryPromise({
       try: () =>
         client.articles.articleCreateDraft({
@@ -488,42 +557,51 @@ const publishTwitterArticle = Effect.fn("publishTwitterArticle")(function* (
         }),
       catch: (error) => fromUnknownCreate(PROVIDER, error),
     });
-    if (!draft.data?.id) {
-      return yield* publishRejected(
-        PROVIDER,
-        "Article draft creation returned no ID"
-      );
+    if (!isPostId(draft?.data?.id) || draft.errors?.length) {
+      return yield* ambiguousPublish(PROVIDER);
     }
     articleId = draft.data.id;
-    const draftId = articleId;
-    yield* Effect.tryPromise({
-      try: () => persistProviderState({ ...providerState, articleId: draftId }),
-      catch: () => ambiguousPublish(PROVIDER),
-    });
+    yield* save({ articleTarget, articleId });
   }
-  const publishId = articleId;
+  const progress = { articleTarget, articleId };
+  yield* save(
+    { ...progress, publishingArticle: true },
+    articleTarget.profileId
+  );
   const published = yield* Effect.tryPromise({
-    try: () => client.articles.articlePublish(publishId),
+    try: () => client.articles.articlePublish(progress.articleId),
     catch: (error) => fromUnknownCreate(PROVIDER, error),
-  });
-  if (!published.data?.postId) {
+  }).pipe(Effect.result);
+  if (published._tag === "Failure") {
+    if (isDefinitePublishFailure(published.failure)) {
+      yield* save(progress);
+    }
+    return yield* published.failure;
+  }
+  const articlePostId = published.success?.data?.postId;
+  if (!isPostId(articlePostId) || published.success.errors?.length) {
     return yield* ambiguousPublish(PROVIDER);
   }
-  const articlePostId = published.data.postId;
-  yield* Effect.tryPromise({
-    try: () =>
-      persistProviderState({ ...providerState, articleId, articlePostId }),
-    catch: () => ambiguousPublish(PROVIDER),
-  });
+  yield* save({ ...progress, articlePostId });
   return twitterResult(profile, content.postId, articlePostId);
 });
 
 const publishContent = Effect.fn("publishTwitterContent")(function* (
-  content: SocialPublishInputType,
-  profile: TwitterProfile,
-  providerState?: Record<string, unknown>,
-  persistProviderState?: (state: Record<string, unknown>) => Promise<void>
+  ctx: PublishContext,
+  profile: TwitterProfile
 ): Effect.fn.Return<PostResult, ConnectionError> {
+  const { content } = ctx;
+  if (
+    content.socialProviderId !== profile.id ||
+    (content.providerSettings &&
+      (content.providerSettings.type !== "TWITTER" ||
+        content.providerSettings.socialProviderId !== profile.id))
+  ) {
+    return yield* publishRejected(
+      PROVIDER,
+      "Invalid X settings for this account"
+    );
+  }
   const settings =
     content.providerSettings?.type === "TWITTER"
       ? content.providerSettings.settings
@@ -532,41 +610,32 @@ const publishContent = Effect.fn("publishTwitterContent")(function* (
   if (errors.length) {
     return yield* publishRejected(PROVIDER, errors.join("; "));
   }
+  for (const segment of content.content) {
+    const { media } = segment;
+    const issues = twitterMediaErrors(media);
+    if (issues.length || media.some((item) => !item.url?.trim())) {
+      return yield* invalidMedia(
+        PROVIDER,
+        issues.join(". ") || "Missing media URL"
+      );
+    }
+  }
+  const target = {
+    client: new Client({ accessToken: profile.accessToken }),
+    beforeWrite: requirePublishAccess(ctx, PROVIDER, profile.profileId),
+  };
   if (settings.format === "article") {
-    return yield* publishTwitterArticle(
-      content,
-      settings,
-      profile,
-      providerState,
-      persistProviderState
-    );
+    return yield* publishTwitterArticle(ctx, settings, profile, target);
   }
   const tweets = yield* validateAndSortTweets(content.content);
-  return yield* publishTwitterThread(
-    tweets,
-    profile,
-    content.postId,
-    settings,
-    providerState,
-    persistProviderState
-  );
+  return yield* publishTwitterThread(tweets, profile, settings, ctx, target);
 });
 
 export const twitterPublisher: PlatformPublisher = {
   id: "TWITTER",
+  checkpointsSegments: true,
   publish: (ctx: PublishContext) =>
     getProfile(ctx.socialProviderId).pipe(
-      Effect.flatMap((profile) =>
-        ensureFreshToken(ctx.socialProviderId).pipe(
-          Effect.flatMap((accessToken) =>
-            publishContent(
-              ctx.content,
-              { ...profile, accessToken },
-              ctx.providerState,
-              ctx.persistProviderState
-            )
-          )
-        )
-      )
+      Effect.flatMap((profile) => publishContent(ctx, profile))
     ),
 };

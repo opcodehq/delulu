@@ -58,6 +58,7 @@ import {
   ReviewService,
   SetupService,
   ShareLinkService,
+  ShareReviewConfig,
   SignedIngress,
   TranscriptionCheckoutConfig,
   TranscriptionCheckoutService,
@@ -70,6 +71,7 @@ import {
   WordPressOAuthConfig,
   WorkspaceAccessService,
   WorkspaceFileService,
+  WorkspaceWebhookConfig,
 } from "@delulu/services";
 import { PgClient } from "@effect/sql-pg";
 import { String as EffectString, Layer, Redacted } from "effect";
@@ -97,6 +99,7 @@ import { messagingProvidersLayer } from "./messaging-providers";
  * dev / `wrangler dev`). Postgres comes via Hyperdrive in production.
  */
 export interface BaseLayerOverrides {
+  readonly pg?: ReturnType<typeof makePgLayer>;
   readonly clerk?: Layer.Layer<ClerkTokenVerifier>;
   readonly clerkAdmin?: Layer.Layer<ClerkAdminService>;
   readonly rateLimiter?: Layer.Layer<RateLimiterService>;
@@ -118,7 +121,7 @@ export const makeBaseLayer = (
 ): Layer.Layer<AppServices> => {
   // Transform column names only, NOT keys inside jsonb values. Content graphs
   // contain data-derived ids that recursive key transforms can corrupt.
-  const Pg = makePgLayer(env);
+  const Pg = overrides.pg ?? makePgLayer(env);
   const Config = authConfigLayer(env);
   const Deployment = DeploymentConfig.layer({
     mode:
@@ -207,9 +210,21 @@ export const makeBaseLayer = (
       }),
     ])
   );
-  const Reviews = ReviewService.layer.pipe(Layer.provide(Jobs));
+  const Reviews = ReviewService.layer.pipe(Layer.provide([Jobs, Posts]));
   const ShareLinks = ShareLinkService.layer.pipe(
-    Layer.provide([Posts, Cipher])
+    Layer.provide([
+      Posts,
+      Cipher,
+      Layer.succeed(
+        ShareReviewConfig,
+        env.BRAND_REVIEW_HOSTS && env.BRAND_DOMAIN_RECHECKS
+          ? {
+              hosts: env.BRAND_REVIEW_HOSTS,
+              bindings: env.BRAND_DOMAIN_RECHECKS,
+            }
+          : null
+      ),
+    ])
   );
   const Media = MediaService.layer.pipe(Layer.provide([Jobs, R2, Quota]));
   const AutomationKvBinding = env.AUTOMATION_KV
@@ -239,7 +254,7 @@ export const makeBaseLayer = (
     : makeMemoryAnalyticsCacheLayer();
   const LiveInsights = LiveInsightsProviderLive.pipe(Layer.provide(Cipher));
   const Analytics = AnalyticsService.layer.pipe(
-    Layer.provide([AnalyticsCache, LiveInsights])
+    Layer.provide([AnalyticsCache, LiveInsights, Jobs])
   );
   const Billing = BillingService.layer;
   const BillingTransfers = BillingOwnerTransfers.layer;
@@ -396,6 +411,23 @@ export const makeBaseLayer = (
     Config,
     Authorization,
     Jobs,
+    Layer.succeed(WorkspaceWebhookConfig, {
+      analyticsWorkspaceIds: new Set(
+        (env.DELULU_ANALYTICS_WEBHOOK_WORKSPACES ?? "")
+          .split(",")
+          .map((id) => id.trim())
+          .filter(Boolean)
+      ),
+      workspaceIds: new Set(
+        (env.DELULU_WEBHOOK_WORKSPACES ?? "")
+          .split(",")
+          .map((id) => id.trim())
+          .filter(Boolean)
+      ),
+      token: env.DELULU_WEBHOOK_SVIX_TOKEN
+        ? Redacted.make(env.DELULU_WEBHOOK_SVIX_TOKEN)
+        : undefined,
+    }),
     ClerkAdmin,
     ClerkAdminConfig,
     ConnectionState,

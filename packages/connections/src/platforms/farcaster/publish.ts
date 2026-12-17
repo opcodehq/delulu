@@ -1,123 +1,154 @@
-import {
-  getValidMediaUrls,
-  type SocialPublishInputType,
-} from "@delulu/core/publishing/post";
-import axios from "axios";
 import { Effect } from "effect";
+import { z } from "zod";
 import {
-  type ConnectionError,
-  fromUnknownHttp,
+  ambiguousPublish,
   invalidMedia,
+  networkError,
   profileNotFound,
+  publishRejected,
+  tokenExpired,
 } from "../../errors";
+import { recordPublication } from "../../post-receipt";
+import { requirePublishAccess } from "../../publish-progress";
 import { ConnectionStore } from "../../services/connection-store";
-import type {
-  PlatformPublisher,
-  PostResult,
-  PublishContext,
-} from "../../types";
+import type { PlatformPublisher, PublishContext } from "../../types";
+import { signerCredentials, verifyFarcasterSigner } from "./auth";
+import { castHash } from "./cast";
 import { API_BASE, PROVIDER } from "./constants";
+import { farcasterRules } from "./rules";
 
-interface FarcasterProfile {
-  id: string;
-  /** Farcaster ID — stored as the profile's `profileId`. */
-  fid: string;
-  /** Signer UUID — stored as the profile's `accessToken`. */
-  signerUuid: string;
+const receipt = z.object({
+  success: z.literal(true),
+  cast: z.object({
+    hash: castHash,
+    author: z.object({ fid: z.number().int().positive().safe() }),
+  }),
+});
+
+async function castKey(postId: string, target: string) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify([postId, target]))
+  );
+  return Array.from(new Uint8Array(digest, 0, 8), (byte) =>
+    byte.toString(16).padStart(2, "0")
+  ).join("");
 }
 
-interface FarcasterCastRequest {
-  text: string;
-  embeds?: Array<{ url: string }>;
-  channelId?: string;
-  parent?: string;
-}
-
-interface FarcasterCastResponse {
-  hash: string;
-  timestamp: number;
-  fid: number;
-  text: string;
-}
-
-const getProfile = (
-  socialProviderId: string
-): Effect.Effect<FarcasterProfile, ConnectionError, ConnectionStore> =>
-  Effect.gen(function* () {
-    const store = yield* ConnectionStore;
-    const profile =
-      yield* store.getSocialProviderWithDecryptedTokens(socialProviderId);
-    if (!(profile?.accessToken && profile.profileId)) {
-      return yield* Effect.fail(profileNotFound(PROVIDER));
-    }
-    return {
-      id: profile._id,
-      fid: profile.profileId, // Farcaster uses FID as profileId
-      signerUuid: profile.accessToken, // Signer UUID stored as accessToken
-    };
+const publish = Effect.fn("Farcaster.publish")(function* (ctx: PublishContext) {
+  const { content, socialProviderId } = ctx;
+  if (Object.keys(ctx.providerState ?? {}).length) {
+    return yield* ambiguousPublish(PROVIDER);
+  }
+  const settings = content.providerSettings;
+  if (
+    content.socialProviderId !== socialProviderId ||
+    (settings &&
+      (settings.type !== "FARCASTER" ||
+        settings.socialProviderId !== socialProviderId))
+  ) {
+    return yield* publishRejected(
+      PROVIDER,
+      "Select the matching Farcaster account"
+    );
+  }
+  const [cast] = content.content;
+  if (!cast || content.content.length !== 1) {
+    return yield* invalidMedia(PROVIDER, "Provide one cast");
+  }
+  const validation = farcasterRules.validate(cast);
+  if (!validation.valid) {
+    return yield* invalidMedia(PROVIDER, validation.errors.join(". "));
+  }
+  const store = yield* ConnectionStore;
+  const profile =
+    yield* store.getSocialProviderWithDecryptedTokens(socialProviderId);
+  if (
+    !profile?.profileId ||
+    profile.socialType !== "FARCASTER" ||
+    profile._id !== socialProviderId
+  ) {
+    return yield* profileNotFound(PROVIDER);
+  }
+  const credentials = yield* Effect.try({
+    try: () => signerCredentials.parse(JSON.parse(profile.accessToken)),
+    catch: () =>
+      tokenExpired(PROVIDER, "Reconnect with an approved Farcaster signer"),
   });
-
-const submitCast = (
-  profile: FarcasterProfile,
-  castData: FarcasterCastRequest
-): Effect.Effect<FarcasterCastResponse, ConnectionError> =>
-  Effect.tryPromise({
+  const fid = yield* Effect.tryPromise({
+    try: () => verifyFarcasterSigner(credentials),
+    catch: () => networkError(PROVIDER, "signer verification"),
+  });
+  if (fid !== profile.profileId) {
+    return yield* tokenExpired(
+      PROVIDER,
+      "Reconnect the approved signer for this Farcaster account"
+    );
+  }
+  const channel =
+    settings?.type === "FARCASTER"
+      ? settings.settings.channelId?.trim()
+      : undefined;
+  const idem = yield* Effect.promise(() =>
+    castKey(content.postId, socialProviderId)
+  );
+  yield* requirePublishAccess(ctx, PROVIDER, fid);
+  const response = yield* Effect.tryPromise({
     try: () =>
-      axios
-        .post(`${API_BASE}/casts`, castData, {
-          headers: {
-            Authorization: `Bearer ${profile.signerUuid}`,
-            "Content-Type": "application/json",
-          },
-        })
-        .then((r) => r.data.result.cast as FarcasterCastResponse),
-    catch: (e) => fromUnknownHttp(PROVIDER, e),
+      fetch(API_BASE + "/cast/", {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
+        headers: {
+          "x-api-key": credentials.apiKey,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          signer_uuid: credentials.signerUuid,
+          text: cast.text,
+          idem,
+          ...(channel && { channel_id: channel }),
+          ...(cast.media.length && {
+            embeds: cast.media.map(({ url }) => ({ url })),
+          }),
+        }),
+      }),
+    catch: () => ambiguousPublish(PROVIDER),
   });
-
-const publishContent = (
-  content: SocialPublishInputType,
-  profile: FarcasterProfile
-): Effect.Effect<PostResult, ConnectionError> =>
-  Effect.gen(function* () {
-    const firstContent = content.content[0];
-    if (!firstContent) {
-      return yield* Effect.fail(
-        invalidMedia(PROVIDER, "No content to publish")
-      );
-    }
-
-    // Farcaster doesn't upload media directly, but can embed URLs.
-    const validMedia = getValidMediaUrls(firstContent.media);
-    const embeds = validMedia
-      .filter((media): media is typeof media & { url: string } => !!media.url)
-      .map((media) => ({ url: media.url }));
-
-    // channelId comes from the FARCASTER provider settings (discriminated union).
-    const settings = content.providerSettings;
-    const channelId =
-      settings?.type === "FARCASTER" ? settings.settings.channelId : undefined;
-
-    const castData: FarcasterCastRequest = {
-      text: firstContent.text,
-      ...(embeds.length > 0 && { embeds }),
-      ...(channelId && { channelId }),
-    };
-
-    const cast = yield* submitCast(profile, castData);
-
-    return {
-      platformPostId: cast.hash,
+  if ([401, 403].includes(response.status)) {
+    return yield* tokenExpired(PROVIDER);
+  }
+  if ([400, 422].includes(response.status)) {
+    return yield* publishRejected(
+      PROVIDER,
+      "Check cast content and channel access"
+    );
+  }
+  if (!response.ok) {
+    return yield* ambiguousPublish(PROVIDER);
+  }
+  const result = yield* Effect.tryPromise({
+    try: async () => receipt.parse(await response.json()),
+    catch: () => ambiguousPublish(PROVIDER),
+  });
+  if (String(result.cast.author.fid) !== fid) {
+    return yield* ambiguousPublish(PROVIDER);
+  }
+  return {
+    ...(yield* recordPublication(ctx, {
+      platform: "FARCASTER",
       postId: content.postId,
-      platformId: profile.id,
-      platformPostUrl: `https://warpcast.com/${profile.fid}/${cast.hash}`,
-      postedAt: new Date(),
-    } satisfies PostResult;
-  });
-
+      connectionId: socialProviderId,
+      profileId: fid,
+      channelId: channel || null,
+      remoteId: result.cast.hash,
+    })),
+    postId: content.postId,
+    platformId: profile._id,
+    postedAt: new Date(),
+  };
+});
 export const farcasterPublisher: PlatformPublisher = {
   id: "FARCASTER",
-  publish: (ctx: PublishContext) =>
-    getProfile(ctx.socialProviderId).pipe(
-      Effect.flatMap((profile) => publishContent(ctx.content, profile))
-    ),
+  publish,
 };

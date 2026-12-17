@@ -5,6 +5,7 @@ import {
   applyTwitterPostOptions,
   makeComposerPostWrite,
   makeSimplePostWrite,
+  submissionGroupId,
 } from "./post-write.js";
 
 describe("makeSimplePostWrite", () => {
@@ -164,6 +165,39 @@ describe("applyTwitterPostOptions", () => {
   const x = { id: "connection_aaaaaaaaaaaa", platform: "TWITTER" };
   const threads = { id: "connection_bbbbbbbbbbbb", platform: "THREADS" };
 
+  it("preserves a saved reply target on edits and clears it only when requested", () => {
+    const saved = {
+      ...x,
+      settings: {
+        platform: "TWITTER" as const,
+        values: {
+          replyRestriction: "everyone" as const,
+          replyToTweetId: "123",
+        },
+      },
+    };
+    expect(
+      applyTwitterPostOptions([saved], { replyRestriction: "following" })[0]
+        ?.settings.values
+    ).toEqual({ replyRestriction: "following", replyToTweetId: "123" });
+    expect(
+      applyTwitterPostOptions([saved], { replyToPost: null })[0]?.settings
+        .values.replyToTweetId
+    ).toBeUndefined();
+    expect(() =>
+      applyTwitterPostOptions([saved], { quotePost: "456" })
+    ).toThrow("reply");
+    expect(() => applyTwitterPostOptions([x], { replyToPost: " " })).toThrow(
+      "reply"
+    );
+    expect(() =>
+      applyTwitterPostOptions([x], {
+        replyToPost: "123",
+        articleTitle: "Article",
+      })
+    ).toThrow("reply");
+  });
+
   it("sets quote and reply audience on X targets only", () => {
     const post = makeSimplePostWrite({
       caption: "Hot take",
@@ -224,5 +258,75 @@ describe("applyTwitterPostOptions", () => {
     expect(() => applyTwitterPostOptions(connections, options)).toThrow(
       message
     );
+  });
+});
+
+it.each([
+  "ONLY_ME",
+  "FRIENDS",
+  "private",
+])("never downgrades %s to a public Page post", (privacy) => {
+  expect(() =>
+    makeSimplePostWrite({
+      caption: "Private",
+      intent: "publish_now",
+      connections: [{ id: "connection_aaaaaaaaaaaa", platform: "FACEBOOK" }],
+      privacy,
+    })
+  ).toThrow("public");
+});
+
+it.each([
+  "FRIENDS",
+  "ONLY_ME",
+] as const)("preserves %s on explicit and implicit drafts", (privacy) => {
+  const input = {
+    caption: "Private",
+    connections: [{ id: "connection_aaaaaaaaaaaa", platform: "FACEBOOK" }],
+    privacy,
+  };
+  for (const intent of ["draft", undefined] as const) {
+    expect(
+      makeSimplePostWrite({ ...input, intent }).targets[0]?.settings
+    ).toEqual({ platform: "FACEBOOK", values: { privacy } });
+  }
+  expect(() =>
+    makeSimplePostWrite({ ...input, scheduledAt: "2027-01-01T00:00:00.000Z" })
+  ).toThrow("public");
+});
+
+it("retains the CLI group ID across runtimes and separates workspaces and keys", async () => {
+  const id = await submissionGroupId("workspace_a", "operation");
+  expect(id).toBe("post_group_uh5paqfXCUSq");
+  expect(Schema.is(PostGroupId)(id)).toBe(true);
+  expect(await submissionGroupId("workspace_a", "other")).not.toBe(id);
+  expect(await submissionGroupId("workspace_b", "operation")).not.toBe(id);
+});
+
+describe("TikTok consent", () => {
+  const post = {
+    caption: "Film",
+    connections: [{ id: "creator", platform: "TIKTOK" }],
+  };
+  it.each([
+    undefined,
+    "PUBLIC",
+    "SELF_ONLy",
+  ])("rejects unselected or invalid audience %s", (privacy) => {
+    expect(() => makeSimplePostWrite({ ...post, privacy })).toThrow(
+      "TikTok privacy"
+    );
+  });
+  it("starts with interactions off for an explicitly chosen audience", () => {
+    expect(
+      makeSimplePostWrite({ ...post, privacy: "SELF_ONLY" }).targets[0]
+        ?.settings.values
+    ).toEqual({
+      privacy: "SELF_ONLY",
+      allowComments: false,
+      allowDuet: false,
+      allowStitch: false,
+      promotionContent: "NONE",
+    });
   });
 });

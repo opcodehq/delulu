@@ -45,6 +45,19 @@ When hosted MCP tools are unavailable and `delulu` is not on `PATH`:
    target accounts, content, media, intent, schedule/timezone, privacy, or
    billing selection.
 
+## CMS articles
+
+Use `delulu article sites` or `list_cms_connections` to check the destination and its permissions.
+For Shopify, Wix or Webflow setup use `article choices <connection-id>` or `list_cms_destination_choices` with `accounts:write`. For Webflow, repeat with `--collection-id` or `collectionId` to inspect fields.
+With authorization for the exact destination, use `article configure <connection-id> --file destination.json` or `configure_cms_destination` with `connectionId` and `destination`. Select Shopify `blogId` and `authorName`, Wix `memberId`, or Webflow `collectionId` and `bodyField` with optional `summaryField` and `imageField`. Include the lowercase `provider` in the destination. Verify readiness before scheduling.
+Use `article list` or `list_articles` with the returned cursor for older drafts.
+Read `article get <id>` or `get_article` before changing a revision or checking delivery.
+
+- `article create --file draft.json` and `create_article` require content and an idempotency key.
+- `article save <id> --file edit.json` and `save_article` take content and the saved draft version as `expectedVersion`. A conflict requires a fresh read.
+- Only with authorization for the exact site, revision, visibility and time, use `article publish <id> --file command.json` or `publish_article`. Pass `expectedVersion`, `connectionId`, `operation` (create or update), provider `options`, `idempotencyKey` and optional `scheduledAt` with a time zone. Omission sends immediately. Keep the same key and payload after a lost response.
+- Inspect receipts before another action. Use `article cancel` for queued work or `article retry` for confirmed failures, each with article and publication IDs. For unknown outcomes verify the existing post using `article reconcile <id> <publication-id> <remote-id>`. The MCP equivalents are `cancel_article_publication`, `retry_article_publication` and `reconcile_article_publication`. Never replace an uncertain send with another create.
+
 ## Authorize and complete setup
 
 1. For MCP, call a tool and follow the host OAuth flow if requested. For CLI,
@@ -90,6 +103,7 @@ Prefer the CLI's atomic flow:
 delulu post "Caption" --to linkedin:connection_123 --media video.mp4 --draft
 delulu post "Caption" --to linkedin:connection_123 --at "2026-07-18T10:00:00Z"
 delulu post "Caption" --to linkedin:connection_123 --to x:connection_456 --now
+delulu post --to instagram:connection_789 --media story.jpg --story --draft
 delulu post "Caption" --to instagram:connection_789 --media video.mp4 --trial-reel --now
 delulu post "Take" --to x:connection_456 --quote https://x.com/user/status/123 --replies following --draft
 delulu post --file article.md --to x:connection_456 --article "Title" --media cover.png --draft
@@ -103,6 +117,7 @@ delulu post --file article.md --to x:connection_456 --article "Title" --media co
 - Use an absolute schedule timestamp. Confirm the timezone when it is not clear
   from the request or established context, and restate the resolved local time
   and timezone in the result.
+- For a Story, use `--story` with an Instagram business account and one image or video. Omit caption, alt text and Reel options. This publishes only to Stories.
 - For an Instagram Trial Reel, provide exactly one video and add `--trial-reel`.
   Manual graduation is the default; add
   `--graduation-strategy performance` only when the user wants Instagram to
@@ -125,16 +140,23 @@ delulu post --file article.md --to x:connection_456 --article "Title" --media co
 ## Operate the lifecycle
 
 - List and inspect: use `delulu posts [--status ...]`, `delulu show <post-id>`,
-  `list_posts`, or `get_post`. Paginate rather than assuming the first page is
-  complete.
+  `list_posts`, or `get_post`. Pass `nextCursor` to `list_posts` as `cursor`
+  until null. Keep the workspace and status filter unchanged.
+- For a pending review, use `preview_post_review` with the saved
+  `expectedRevisionId` and both `posts:read` and `reviews:read`. If the
+  revision changed, inspect the new selection before any decision.
 - Edit: use `delulu edit <post-id>` for drafts or scheduled posts, or
   `update_post` with only intended changes. Supplied CLI targets or media
   replace existing values, so inspect the post first.
 - Publish an existing draft: use `delulu publish <post-id> --now` or
   `publish_post_now` only after the user has authorized immediate delivery.
-- Review: use `delulu reviews`, then perform exactly one explicit action with
-  `delulu review <post-id> --approve|--reject|--comment|--submit|--withdraw`.
-  Never approve or reject without the user's requested decision.
+- Use `delulu reviews` and `delulu review <post-id> --preview` to inspect the
+  selected revision. Review login modes are `--reviews-only read` and
+  `--reviews-only decide`. Show the user the destinations, content and timing.
+  For an explicit decision, use `--approve` or `--reject <reason>` with
+  `--revision <inspected-id>`. On a mismatch, review again. Use `--missed-now`
+  or `--missed-at <timestamp>` only with explicit instructions for overdue
+  targets. Use `--comment <text>`, `--submit` or `--withdraw` as separate actions.
 - Delete or disconnect: inspect the exact resource first. Add required `--yes`
   only when the user explicitly authorized that deletion or disconnection.
 - Usage: use `delulu usage`, `get_usage`, or `get_subscription`; distinguish

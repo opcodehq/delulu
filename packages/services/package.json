@@ -4,9 +4,21 @@
   "version": "0.0.0",
   "type": "module",
   "exports": {
+    "./private-brand-domains": {
+      "import": "./src/brand-domains.ts",
+      "types": "./src/brand-domains.ts"
+    },
     ".": {
       "import": "./src/index.ts",
       "types": "./src/index.ts"
+    },
+    "./private-google-advertising": {
+      "import": "./src/google-advertising.ts",
+      "types": "./src/google-advertising.ts"
+    },
+    "./private-meta-advertising": {
+      "import": "./src/meta-advertising-oauth.ts",
+      "types": "./src/meta-advertising-oauth.ts"
     }
   },
   "scripts": {
@@ -22,7 +34,8 @@
     "@delulu/db": "workspace:*",
     "@delulu/payments": "workspace:*",
     "dodopayments": "2.4.3",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "parse5": "7.3.0"
   },
   "devDependencies": {
     "@delulu/typescript-config": "workspace:*",

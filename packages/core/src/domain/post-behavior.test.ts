@@ -62,6 +62,9 @@ describe("post domain behavior", () => {
     expect(rollupPostStatus(["published", "failed"])).toBe("partially_failed");
     expect(rollupPostStatus(["failed", "failed"])).toBe("failed");
     expect(rollupPostStatus(["publishing", "pending"])).toBe("publishing");
+    expect(rollupPostStatus(["published", "failed", "pending"])).toBe(
+      "scheduled"
+    );
     expect(rollupPostStatus(["pending", "pending"])).toBe("scheduled");
   });
 

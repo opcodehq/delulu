@@ -56,7 +56,7 @@ export function PostCreator({ postId }: PostCreatorProps = {}) {
   const setDateAlongWithTime = useStore((state) => state.setDateAlongWithTime);
   const setTime = useStore((state) => state.setTime);
   const appliedDraftRef = useRef<string | null>(null);
-  const loadedPostRef = useRef<string | null>(null);
+  const [loadedPostKey, setLoadedPostKey] = useState<string | null>(null);
   const { workspaceId } = useWorkspace();
   const { resources } = useApiClient();
 
@@ -72,7 +72,7 @@ export function PostCreator({ postId }: PostCreatorProps = {}) {
     enabled: Boolean(workspaceId && postId),
   });
   const connectionData = useResourceAtom({
-    ...resources.connections.list(workspaceId ?? "", { limit: 100 }),
+    ...resources.connections.all(workspaceId ?? ""),
     enabled: Boolean(workspaceId && postId),
   });
   const mediaIds = useMemo(
@@ -120,30 +120,36 @@ export function PostCreator({ postId }: PostCreatorProps = {}) {
     [mediaResults.data]
   );
 
-  // Load post data into store when fetched
+  const loadKey = workspaceId && postId ? `${workspaceId}:${postId}` : null;
+  const loadError =
+    postData.isError || mediaResults.isError || connectionData.isError;
+  // The media picker initializes its editable list on mount. Keep the editor
+  // closed until the matching workspace and draft have populated the store.
   useEffect(() => {
-    const loadKey = `${workspaceId}:${postId}`;
+    if (!loadKey) {
+      setLoadedPostKey(null);
+      return;
+    }
     if (
       postData.data &&
-      postId &&
-      loadedPostRef.current !== loadKey &&
-      !(mediaResults.isPending || mediaResults.isError) &&
-      !(connectionData.isPending || connectionData.isError)
+      loadedPostKey !== loadKey &&
+      !loadError &&
+      !mediaResults.isPending &&
+      !connectionData.isPending
     ) {
       loadPost(postData.data, mediaById, connectionData.data?.data ?? []);
-      loadedPostRef.current = loadKey;
+      setLoadedPostKey(loadKey);
     }
   }, [
     postData.data,
-    postId,
+    loadKey,
+    loadedPostKey,
+    loadError,
     loadPost,
     mediaById,
     mediaResults.isPending,
-    mediaResults.isError,
     connectionData.data,
     connectionData.isPending,
-    connectionData.isError,
-    workspaceId,
   ]);
 
   // Start a clean, editable post from a public tool handoff.
@@ -226,10 +232,7 @@ export function PostCreator({ postId }: PostCreatorProps = {}) {
   }, [alternativeContent, activeModuleId]);
 
   // Show loading state while fetching post data
-  if (
-    postId &&
-    (postData.isPending || mediaResults.isPending || connectionData.isPending)
-  ) {
+  if (postId && !loadError && (!loadKey || loadedPostKey !== loadKey)) {
     return (
       <div className="flex h-full flex-col">
         <ComposerToolbar actionsDisabled postId={postId} />
@@ -240,10 +243,7 @@ export function PostCreator({ postId }: PostCreatorProps = {}) {
     );
   }
 
-  if (
-    postId &&
-    (postData.isError || mediaResults.isError || connectionData.isError)
-  ) {
+  if (postId && loadError) {
     return (
       <div className="flex h-full flex-col">
         <ComposerToolbar actionsDisabled postId={postId} />

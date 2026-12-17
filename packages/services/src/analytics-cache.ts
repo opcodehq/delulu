@@ -71,11 +71,33 @@ export const makeAnalyticsCacheLayer = (binding: KeyValueCacheBinding) =>
   );
 
 export const makeMemoryAnalyticsCacheLayer = () => {
-  const values = new Map<string, string>();
+  // Bound the fallback even when versioned keys are never read again.
+  const values = new Map<string, { value: string; expiresAt: number }>();
+  const capacity = 256;
   return makeAnalyticsCacheLayer({
-    get: async (key) => values.get(key) ?? null,
-    put: async (key, value) => {
-      values.set(key, value);
+    get: async (key) => {
+      const entry = values.get(key);
+      if (!entry) {
+        return null;
+      }
+      if (Date.now() >= entry.expiresAt) {
+        values.delete(key);
+        return null;
+      }
+      return entry.value;
+    },
+    put: async (key, value, options) => {
+      values.delete(key);
+      if (values.size >= capacity) {
+        const oldest = values.keys().next();
+        if (!oldest.done) {
+          values.delete(oldest.value);
+        }
+      }
+      values.set(key, {
+        value,
+        expiresAt: Date.now() + (options?.expirationTtl ?? 0) * 1000,
+      });
     },
     delete: async (key) => {
       values.delete(key);
@@ -92,15 +114,38 @@ export const operationalStatsVersionKey = (workspaceId: string): string =>
   `analytics:operational:${workspaceId}:current-version`;
 
 export const insightPeriodCacheKey = (input: {
+  readonly historyStart?: string | null;
   readonly workspaceId: string;
   readonly connectionId: string;
+  readonly revision: string;
   readonly since: string;
   readonly until: string;
-}): string =>
-  `analytics:insights:${input.workspaceId}:${input.connectionId}:${input.since}:${input.until}`;
+}): string => {
+  const key = `analytics:insights:v4:${input.workspaceId}:${input.connectionId}:${input.revision}:${input.since}:${input.until}`;
+  return input.historyStart && input.since < input.historyStart
+    ? `${key}:retained:${input.historyStart}`
+    : key;
+};
 
 export const recentMediaCacheKey = (input: {
+  readonly platform: string;
+  readonly since: string;
+  readonly until: string;
   readonly workspaceId: string;
   readonly connectionId: string;
-}): string =>
-  `analytics:insights:${input.workspaceId}:${input.connectionId}:recent-media`;
+  readonly revision: string;
+}): string => {
+  // v4 allowed partial Meta pages and ambiguous YouTube metadata.
+  const version =
+    input.platform === "INSTAGRAM" ||
+    input.platform === "THREADS" ||
+    input.platform === "FACEBOOK" ||
+    input.platform === "YOUTUBE"
+      ? "v5"
+      : "v4";
+  const period =
+    input.platform === "YOUTUBE" || input.platform === "PINTEREST"
+      ? `${input.since}:${input.until}`
+      : "lifetime";
+  return `analytics:insights:${version}:${input.workspaceId}:${input.connectionId}:${input.revision}:recent-media:${period}`;
+};

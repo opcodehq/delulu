@@ -1,3 +1,6 @@
+import { FACEBOOK_MAX_IMAGES } from "@delulu/core/publishing/facebook";
+import { CAST_IMAGE_LIMIT } from "@delulu/core/publishing/farcaster";
+import { LINKEDIN_MAX_IMAGES } from "@delulu/core/publishing/linkedin";
 /**
  * Consolidated platform rules and validation utilities
  * Combines media requirements, character limits, layout rules, and video validation
@@ -6,6 +9,7 @@
 import {
   getAllCharacterLimits,
   getAllMediaRules,
+  supportsThread,
 } from "@delulu/connections/catalog";
 import type {
   FullPostType,
@@ -13,6 +17,7 @@ import type {
   SocialType,
 } from "@delulu/core/publishing/post";
 import { SocialTypes } from "@delulu/core/publishing/post";
+import { TWITTER_MAX_IMAGES } from "@delulu/core/publishing/twitter";
 
 // Document MIME types supported by LinkedIn
 export const LINKEDIN_DOCUMENT_MIME_TYPES = [
@@ -70,15 +75,17 @@ export const PLATFORM_CHARACTER_LIMITS: Record<SocialType, number | undefined> =
 // ============================================================================
 
 export const PLATFORM_IMAGE_LIMITS: Record<SocialType, number> = {
-  [SocialTypes.TWITTER]: 4,
-  [SocialTypes.LINKEDIN]: 4,
-  [SocialTypes.FACEBOOK]: 10,
-  [SocialTypes.INSTAGRAM]: 10,
+  [SocialTypes.TWITTER]: TWITTER_MAX_IMAGES,
+  [SocialTypes.LINKEDIN]: LINKEDIN_MAX_IMAGES,
+  [SocialTypes.FACEBOOK]: FACEBOOK_MAX_IMAGES,
+  [SocialTypes.INSTAGRAM]: getAllMediaRules().INSTAGRAM?.maxImages ?? 20,
   [SocialTypes.PINTEREST]: getAllMediaRules().PINTEREST?.maxImages ?? 1,
+  [SocialTypes.GOOGLE_BUSINESS]:
+    getAllMediaRules().GOOGLE_BUSINESS?.maxImages ?? 1,
   [SocialTypes.TIKTOK]: 35,
-  [SocialTypes.YOUTUBE]: 1, // Thumbnail only
-  [SocialTypes.THREADS]: 10,
-  [SocialTypes.FARCASTER]: 2,
+  [SocialTypes.YOUTUBE]: 0, // A thumbnail belongs to the video.
+  [SocialTypes.THREADS]: getAllMediaRules().THREADS?.maxImages ?? 20,
+  [SocialTypes.FARCASTER]: CAST_IMAGE_LIMIT,
   [SocialTypes.BLUESKY]: 4,
   [SocialTypes.LENS]: 4,
   [SocialTypes.DEFAULT]: 4,
@@ -90,8 +97,8 @@ export const PLATFORM_IMAGE_LIMITS: Record<SocialType, number> = {
 
 const PLATFORM_DISPLAY_NAMES: Record<SocialType, string> = {
   [SocialTypes.TIKTOK]: "TikTok",
-  [SocialTypes.YOUTUBE]: "YouTube Shorts",
-  [SocialTypes.INSTAGRAM]: "Instagram Reels",
+  [SocialTypes.YOUTUBE]: "YouTube",
+  [SocialTypes.INSTAGRAM]: "Instagram",
   [SocialTypes.THREADS]: "Threads",
   [SocialTypes.TWITTER]: "X (Twitter)",
   [SocialTypes.LINKEDIN]: "LinkedIn",
@@ -99,6 +106,7 @@ const PLATFORM_DISPLAY_NAMES: Record<SocialType, string> = {
   [SocialTypes.PINTEREST]: "Pinterest",
   [SocialTypes.FARCASTER]: "Farcaster",
   [SocialTypes.BLUESKY]: "Bluesky",
+  [SocialTypes.GOOGLE_BUSINESS]: "Google Business Profile",
   [SocialTypes.LENS]: "Lens",
   [SocialTypes.DEFAULT]: "Default",
 };
@@ -168,43 +176,21 @@ export function shouldDefaultUseVideoLayout(
   );
 }
 
-/**
- * Determines if Default should use multi-post layout (threads)
- * True if ONLY multi-post platforms (Twitter, Threads) are in default
- */
 export function shouldDefaultUseMultiPostLayout(
   platformsInDefault: SocialType[]
 ): boolean {
-  if (platformsInDefault.length === 0) {
-    return false;
-  }
-
-  const multiPostPlatforms = [
-    SocialTypes.TWITTER,
-    SocialTypes.THREADS,
-  ] as const;
-
-  return platformsInDefault.every((platform) =>
-    (multiPostPlatforms as readonly SocialType[]).includes(platform)
+  return (
+    platformsInDefault.length > 0 && platformsInDefault.every(supportsThread)
   );
 }
 
-/**
- * Determines whether the active composer can safely create an ordered thread.
- * Platform-specific editors support threads directly. Shared content only does
- * when every destination still using it supports multiple ordered posts.
- */
 export function shouldUseMultiPostLayout(
   socialType: SocialType,
   platformsInDefault: SocialType[]
 ): boolean {
-  if (
-    socialType === SocialTypes.TWITTER ||
-    socialType === SocialTypes.THREADS
-  ) {
+  if (supportsThread(socialType)) {
     return true;
   }
-
   return (
     socialType === SocialTypes.DEFAULT &&
     shouldDefaultUseMultiPostLayout(platformsInDefault)
@@ -275,6 +261,7 @@ export function getDefaultPlaceholder(
     [SocialTypes.PINTEREST]: "Describe your pin...",
     [SocialTypes.FARCASTER]: "Share your thoughts...",
     [SocialTypes.BLUESKY]: "What's up?",
+    [SocialTypes.GOOGLE_BUSINESS]: "Share an update with local customers...",
     [SocialTypes.LENS]: "Share with your community...",
     [SocialTypes.DEFAULT]: "What's on your mind?",
   };
@@ -632,6 +619,38 @@ export function getMediaState(
   };
 }
 
+/** Destinations that publish exactly one attachment. */
+const SINGLE_MEDIA_PLATFORMS: Partial<
+  Record<
+    SocialType,
+    {
+      readonly mimeTypes: readonly string[];
+      readonly add: string;
+      readonly full: string;
+      readonly hint: string;
+    }
+  >
+> = {
+  [SocialTypes.YOUTUBE]: {
+    mimeTypes: PLATFORM_VIDEO_RULES.YOUTUBE.allowedFormats,
+    add: "YouTube: Add one video. Choose its thumbnail after uploading.",
+    full: "YouTube: One video per post",
+    hint: "Video required",
+  },
+  [SocialTypes.PINTEREST]: {
+    mimeTypes: ["image/*", "video/*"],
+    add: "Pinterest: Add one image or video per Pin",
+    full: "Pinterest: One image or video per Pin",
+    hint: "Image or video Pin",
+  },
+  [SocialTypes.GOOGLE_BUSINESS]: {
+    mimeTypes: ["image/jpeg", "image/png"],
+    add: "Google Business Profile: Add one JPG or PNG photo",
+    full: "Google Business Profile: One photo per post",
+    hint: "Photo post",
+  },
+};
+
 /**
  * Get dynamic media limits adjusted for platform and current media state
  * This is the single source of truth for all media validation rules
@@ -644,22 +663,24 @@ export function getDynamicMediaLimits(
   const platformName = getPlatformDisplayName(socialType);
   const baseMaxImages = PLATFORM_IMAGE_LIMITS[socialType];
 
-  if (socialType === SocialTypes.PINTEREST) {
+  const singleMedia = SINGLE_MEDIA_PLATFORMS[socialType];
+  if (singleMedia) {
+    const supportsVideo = singleMedia.mimeTypes.some((type) =>
+      type.startsWith("video/")
+    );
     const canAdd = state.totalCount === 0;
     return {
       maxImages: baseMaxImages,
-      maxVideos: 0,
+      maxVideos: Number(supportsVideo),
       remainingImages: canAdd ? baseMaxImages : 0,
-      remainingVideos: 0,
-      canAddImages: canAdd,
-      canAddVideos: false,
+      remainingVideos: Number(canAdd && supportsVideo),
+      canAddImages: canAdd && baseMaxImages > 0,
+      canAddVideos: canAdd && supportsVideo,
       canAddDocuments: false,
       canMixTypes: false,
-      acceptedMimeTypes: canAdd ? ["image/*"] : [],
-      instruction: canAdd
-        ? "Pinterest: Add one image per Pin"
-        : "Pinterest: One image per Pin",
-      platformHint: "Image Pin",
+      acceptedMimeTypes: canAdd ? [...singleMedia.mimeTypes] : [],
+      instruction: canAdd ? singleMedia.add : singleMedia.full,
+      platformHint: singleMedia.hint,
     };
   }
 
@@ -717,121 +738,6 @@ export function getDynamicMediaLimits(
         "video/webm",
       ],
       instruction: `${platformName}: Upload up to 35 photos or 1 video`,
-      platformHint: "Choose format",
-    };
-  }
-
-  // YouTube uses one video plus an optional thumbnail.
-  if (socialType === SocialTypes.YOUTUBE) {
-    if (state.videos > 0) {
-      return {
-        maxImages: 1,
-        maxVideos: 1,
-        remainingImages: Math.max(0, 1 - state.images),
-        remainingVideos: 0,
-        canAddImages: state.images < 1,
-        canAddVideos: false,
-        canAddDocuments: false,
-        canMixTypes: true,
-        acceptedMimeTypes: ["image/jpeg", "image/png", "image/webp"],
-        instruction:
-          state.images > 0
-            ? `${platformName}: Video and thumbnail complete`
-            : `${platformName}: Add 1 optional thumbnail image`,
-        platformHint: "Video uploaded",
-      };
-    }
-    if (state.images > 0) {
-      return {
-        maxImages: 1,
-        maxVideos: 1,
-        remainingImages: 0,
-        remainingVideos: Math.max(0, 1 - state.videos),
-        canAddImages: false,
-        canAddVideos: state.videos < 1,
-        canAddDocuments: false,
-        canMixTypes: true,
-        acceptedMimeTypes: ["video/mp4", "video/quicktime", "video/webm"],
-        instruction:
-          state.videos > 0
-            ? `${platformName}: Video and thumbnail complete`
-            : `${platformName}: Add 1 vertical video (9:16)`,
-        platformHint: "Thumbnail uploaded",
-      };
-    }
-    return {
-      maxImages: 1,
-      maxVideos: 1,
-      remainingImages: 1,
-      remainingVideos: 1,
-      canAddImages: true,
-      canAddVideos: true,
-      canAddDocuments: false,
-      canMixTypes: true,
-      acceptedMimeTypes: [
-        "image/*",
-        "video/mp4",
-        "video/quicktime",
-        "video/webm",
-      ],
-      instruction: `${platformName}: Upload 1 vertical video (9:16) and 1 optional thumbnail`,
-      platformHint: "Video required",
-    };
-  }
-
-  // Instagram: Carousel (10 images) OR Reels (1 video)
-  if (socialType === SocialTypes.INSTAGRAM) {
-    if (state.videos > 0) {
-      // Reels mode - no more media allowed
-      return {
-        maxImages: 0,
-        maxVideos: 1,
-        remainingImages: 0,
-        remainingVideos: 0,
-        canAddImages: false,
-        canAddVideos: false,
-        canAddDocuments: false,
-        canMixTypes: false,
-        acceptedMimeTypes: [],
-        instruction: "Instagram Reels: 1 video only",
-        platformHint: "Reels mode",
-      };
-    }
-
-    if (state.images > 0) {
-      // Carousel mode - can add more images, no videos
-      const remaining = Math.max(0, 10 - state.images);
-      return {
-        maxImages: 10,
-        maxVideos: 0,
-        remainingImages: remaining,
-        remainingVideos: 0,
-        canAddImages: remaining > 0,
-        canAddVideos: false,
-        canAddDocuments: false,
-        canMixTypes: false,
-        acceptedMimeTypes: remaining > 0 ? ["image/*"] : [],
-        instruction:
-          remaining > 0
-            ? `Instagram Carousel: Add up to ${remaining} more ${remaining === 1 ? "image" : "images"}`
-            : "Instagram Carousel: Maximum 10 images reached",
-        platformHint: "Carousel mode",
-      };
-    }
-
-    // Empty state - allow either
-    return {
-      maxImages: 10,
-      maxVideos: 1,
-      remainingImages: 10,
-      remainingVideos: 1,
-      canAddImages: true,
-      canAddVideos: true,
-      canAddDocuments: false,
-      canMixTypes: false,
-      acceptedMimeTypes: ["image/*", "video/mp4", "video/quicktime"],
-      instruction:
-        "Instagram: Up to 10 images (Carousel) OR 1 video (Reels, 9:16 vertical)",
       platformHint: "Choose format",
     };
   }
@@ -911,6 +817,31 @@ export function getDynamicMediaLimits(
     };
   }
 
+  if (
+    socialType === SocialTypes.THREADS ||
+    socialType === SocialTypes.INSTAGRAM
+  ) {
+    const formats =
+      socialType === SocialTypes.INSTAGRAM
+        ? ["image/jpeg", "video/mp4", "video/quicktime"]
+        : ["image/*", "video/*"];
+    const remaining = Math.max(0, baseMaxImages - state.totalCount);
+    const canAdd = remaining > 0 && state.documents === 0;
+    return {
+      maxImages: baseMaxImages,
+      maxVideos: baseMaxImages,
+      remainingImages: remaining,
+      remainingVideos: remaining,
+      canAddImages: canAdd,
+      canAddVideos: canAdd,
+      canAddDocuments: false,
+      canMixTypes: true,
+      acceptedMimeTypes: canAdd ? formats : [],
+      instruction: `${platformName}: ${remaining} media slots remaining`,
+      platformHint: "Image and video carousel",
+    };
+  }
+
   // Other platforms: Multiple images OR single video (can't mix)
   // Twitter (4), Facebook (10), etc.
   if (state.videos > 0) {
@@ -979,6 +910,12 @@ export function canAddMediaType(
   const platformName = getPlatformDisplayName(socialType);
 
   if (mediaTypeToAdd === "IMAGE") {
+    if (socialType === SocialTypes.YOUTUBE) {
+      return {
+        canAdd: false,
+        reason: "Add a YouTube video and choose its thumbnail separately.",
+      };
+    }
     if (!limits.canAddImages) {
       // Generate specific error message based on platform
       const state = getMediaState(currentMedia);

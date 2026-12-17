@@ -7,9 +7,12 @@ import type {
   CmsConnectionView,
   CmsDestinationChoices,
   CmsProvider,
+  WixTermPage,
 } from "@delulu/core/domain/article";
+import { wixTermFields, wixTermIssue } from "@delulu/core/publishing/wix";
 import { Button } from "@delulu/design-system/components/ui/button";
 import { Input } from "@delulu/design-system/components/ui/input";
+import { Textarea } from "@delulu/design-system/components/ui/textarea";
 import { useEffect, useId, useRef, useState } from "react";
 import { useApiClient } from "@/shell/providers/api-client";
 import { useResourceRegistry } from "@/shell/state/resources";
@@ -34,8 +37,31 @@ export const remoteIdLabel: Record<CmsProvider, string> = {
   wix: "Wix draft post ID",
   webflow: "Webflow item ID",
 };
-const oauthKey = "cms.oauth";
-const authorizationProviders = ["shopify", "wix", "webflow"] as const;
+const callbackProviders = ["wordpress", "shopify", "wix", "webflow"] as const;
+type CallbackProvider = (typeof callbackProviders)[number];
+const oauthKey = (provider: CallbackProvider) => "cms.oauth." + provider;
+
+export function redirectToCms(
+  provider: CallbackProvider,
+  workspaceId: string,
+  url: string
+) {
+  const params = new URL(url).searchParams;
+  const state =
+    provider === "wix"
+      ? new URL(params.get("postInstallationUrl") ?? "").searchParams.get(
+          "state"
+        )
+      : params.get("state");
+  if (!state) {
+    throw new Error("Could not start the connection. Try again.");
+  }
+  sessionStorage.setItem(
+    oauthKey(provider),
+    JSON.stringify({ workspaceId, state })
+  );
+  location.assign(url);
+}
 
 const useInvalidateConnections = (workspaceId: string) => {
   const registry = useResourceRegistry();
@@ -68,11 +94,7 @@ export function ConnectProviders({
           payload: provider === "shopify" ? { shop } : {},
         })
       );
-      sessionStorage.setItem(
-        oauthKey,
-        JSON.stringify({ workspaceId, provider })
-      );
-      location.assign(result.url);
+      redirectToCms(provider, workspaceId, result.url);
     } catch (cause) {
       setError(errorMessage(cause));
       setBusy(false);
@@ -127,7 +149,7 @@ export function ConnectProviders({
           Connect Webflow
         </Button>
       </div>
-      {authorizationProviders.some((provider) => !available[provider]) && (
+      {Object.values(available).some((configured) => !configured) && (
         <p className="text-muted-foreground text-sm">
           Unavailable providers are not configured on this installation.
         </p>
@@ -138,7 +160,7 @@ export function ConnectProviders({
 }
 
 /**
- * Completes a Shopify, Wix or Webflow callback on this page. A Webflow grant
+ * Completes a callback only on the matching provider route. A Webflow grant
  * covering several sites asks which site to connect.
  */
 export function AuthorizationCallback({
@@ -157,21 +179,47 @@ export function AuthorizationCallback({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const complete = async (
-    provider: CmsAuthorizationProvider,
+    provider: CallbackProvider,
     query: string,
     siteId?: string
   ) => {
     setBusy(true);
     setError(null);
     try {
+      if (provider === "wordpress") {
+        const params = new URLSearchParams(query);
+        const code = params.get("code");
+        const state = params.get("state");
+        if (!(code && state) || params.getAll("code").length !== 1) {
+          throw new Error(
+            "WordPress.com authorization was incomplete. Reconnect to continue."
+          );
+        }
+        await runEffect(
+          client.cmsConnections.completeWordPressCom({
+            params: { workspaceId },
+            payload: { state, code },
+          })
+        );
+        await invalidate();
+        return;
+      }
       const result = await runEffect(
         client.cmsConnections.completeAuthorization({
           params: { workspaceId, provider },
           payload: siteId === undefined ? { query } : { query, siteId },
         })
       );
+      // Site selection needs only the single-use grant reference. Drop the authorization code.
+      const state = new URLSearchParams(query).get("state");
       setPending(
-        result.connection ? null : { provider, query, sites: result.sites }
+        result.connection || !state
+          ? null
+          : {
+              provider,
+              query: new URLSearchParams({ state }).toString(),
+              sites: result.sites,
+            }
       );
       await invalidate();
     } catch (cause) {
@@ -182,26 +230,34 @@ export function AuthorizationCallback({
     }
   };
   useEffect(() => {
-    const raw = sessionStorage.getItem(oauthKey);
-    const query = location.search.slice(1);
-    if (!(raw && query) || handled.current) {
-      return;
-    }
-    let context: { workspaceId?: string; provider?: string } = {};
-    try {
-      context = JSON.parse(raw);
-    } catch {
-      return;
-    }
-    const provider = authorizationProviders.find(
-      (candidate) => candidate === context.provider
+    const provider = callbackProviders.find(
+      (candidate) =>
+        location.pathname === "/articles/" + candidate + "-callback"
     );
-    if (!provider || context.workspaceId !== workspaceId) {
+    const query = location.search.slice(1);
+    if (!(provider && query) || handled.current) {
       return;
     }
     handled.current = true;
-    sessionStorage.removeItem(oauthKey);
     history.replaceState(null, "", location.pathname);
+    const params = new URLSearchParams(query);
+    const state = params.get("state");
+    const key = oauthKey(provider);
+    if (
+      !state ||
+      params.getAll("state").length !== 1 ||
+      sessionStorage.getItem(key) !== JSON.stringify({ workspaceId, state })
+    ) {
+      setError(
+        "This callback does not match a pending connection in this workspace. Start again."
+      );
+      return;
+    }
+    sessionStorage.removeItem(key);
+    if (params.has("error")) {
+      setError("Authorization was not completed. Reconnect to continue.");
+      return;
+    }
     complete(provider, query);
   }, [workspaceId]);
   if (!(pending || error || busy)) {
@@ -463,13 +519,148 @@ export const defaultOptions = (
     : { provider: family, status: "draft" };
 };
 
-/** Provider-specific publication settings for the selected destination. */
+interface WixSite {
+  workspaceId: string;
+  id: string;
+}
+
+function WixTermPicker({
+  spec,
+  site,
+  ids,
+  onChange,
+  prefix,
+}: {
+  spec: (typeof wixTermFields)[number];
+  site?: WixSite;
+  ids: readonly string[];
+  onChange: (ids: string[] | undefined) => void;
+  prefix: string;
+}) {
+  const { client } = useApiClient();
+  const { field, label, name, limit } = spec;
+  const input = useRef<HTMLTextAreaElement>(null);
+  const [page, setPage] = useState<WixTermPage>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const invalid = ids.length > 0 && !!wixTermIssue(ids, limit);
+  const change = (raw: string) => {
+    const values = raw.trim()
+      ? raw.split(",").map((id) => id.trim().toLowerCase())
+      : undefined;
+    if (input.current) {
+      input.current.value = raw;
+      input.current.setCustomValidity(
+        values ? (wixTermIssue(values, limit) ?? "") : ""
+      );
+    }
+    onChange(values);
+  };
+  async function browse() {
+    if (!site || busy || page?.nextOffset === null) {
+      return;
+    }
+    const offset = page?.nextOffset ?? 0;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await runEffect(
+        client.cmsConnections.destinationChoices({
+          params: site,
+          query: { wixTerms: name, offset },
+        })
+      );
+      const next = result.provider === "wix" ? result.terms : undefined;
+      if (
+        !next ||
+        next.kind !== name ||
+        next.offset !== offset ||
+        (next.nextOffset !== null && next.nextOffset <= offset)
+      ) {
+        throw new Error("Unexpected Wix response.");
+      }
+      const items = new Map(
+        [...(page?.items ?? []), ...next.items].map((item) => [item.id, item])
+      );
+      setPage({ ...next, items: Array.from(items.values()) });
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="space-y-1">
+      <label className="text-sm" htmlFor={prefix + field}>
+        {label} <span className="text-muted-foreground">(up to {limit})</span>
+      </label>
+      <Textarea
+        aria-describedby={prefix + "-terms"}
+        aria-label={label}
+        className="max-h-48 font-mono"
+        defaultValue={ids.join(", ")}
+        id={prefix + field}
+        onChange={(event) => change(event.currentTarget.value)}
+        ref={input}
+        spellCheck={false}
+      />
+      {site && (
+        <>
+          {page && (
+            <div className="max-h-48 overflow-y-auto text-sm">
+              {page.items.length === 0 && <p>No {name} on this site.</p>}
+              {page.items.map((item) => {
+                const checked = ids.includes(item.id);
+                return (
+                  <label
+                    className="wrap-anywhere flex min-h-11 items-center gap-2"
+                    key={item.id}
+                  >
+                    <input
+                      checked={checked}
+                      disabled={invalid || (!checked && ids.length >= limit)}
+                      onChange={() =>
+                        change(
+                          (checked
+                            ? ids.filter((id) => id !== item.id)
+                            : [...ids, item.id]
+                          ).join(", ")
+                        )
+                      }
+                      type="checkbox"
+                    />
+                    {item.name}
+                  </label>
+                );
+              })}
+            </div>
+          )}
+          {page?.nextOffset !== null && (
+            <Button
+              className="min-h-11"
+              disabled={busy}
+              onClick={browse}
+              type="button"
+              variant="outline"
+            >
+              {busy ? "Loading" : page ? "More" : "Browse"} {name}
+            </Button>
+          )}
+          {error && <p role="alert">{error}</p>}
+        </>
+      )}
+    </div>
+  );
+}
+
 export function PublicationOptionsFields({
+  wixSite,
   provider,
   value,
   onChange,
   images,
 }: {
+  wixSite?: WixSite;
   provider: CmsProvider | undefined;
   value: ArticlePublicationOptions;
   onChange: (value: ArticlePublicationOptions) => void;
@@ -519,6 +710,74 @@ export function PublicationOptionsFields({
           )}
         </select>
       </label>
+      {!("provider" in value) && (
+        <details className="space-y-3">
+          <summary className="cursor-pointer py-3 text-sm">
+            WordPress post details
+          </summary>
+          <p className="text-muted-foreground text-sm">
+            Use IDs from the selected WordPress site. Leave fields blank to keep
+            the site's defaults or existing values.
+          </p>
+          <label className="block space-y-1" htmlFor={prefix + "-wp-slug"}>
+            <span className="text-sm">Post slug</span>
+            <Input
+              id={prefix + "-wp-slug"}
+              maxLength={200}
+              onChange={(event) => update({ slug: event.target.value })}
+              value={value.slug ?? ""}
+            />
+          </label>
+          {(["authorId", "featuredMediaId"] as const).map((field) => (
+            <label
+              className="block space-y-1"
+              htmlFor={prefix + field}
+              key={field}
+            >
+              <span className="text-sm">
+                {field === "authorId" ? "Author ID" : "Featured media ID"}
+              </span>
+              <Input
+                defaultValue={value[field]}
+                id={prefix + field}
+                inputMode="numeric"
+                onChange={(event) =>
+                  update({
+                    [field]: event.target.value
+                      ? Number(event.target.value)
+                      : undefined,
+                  })
+                }
+                pattern="[1-9][0-9]{0,14}"
+              />
+            </label>
+          ))}
+          {(["categories", "tags"] as const).map((field) => (
+            <label
+              className="block space-y-1"
+              htmlFor={prefix + field}
+              key={field}
+            >
+              <span className="text-sm">
+                {field === "categories" ? "Category IDs" : "Tag IDs"}, separated
+                by commas
+              </span>
+              <Input
+                defaultValue={value[field]?.join(", ")}
+                id={prefix + field}
+                onChange={(event) =>
+                  update({
+                    [field]: event.target.value
+                      ? event.target.value.split(",").map(Number)
+                      : undefined,
+                  })
+                }
+                pattern="[1-9][0-9]{0,14}(, *[1-9][0-9]{0,14})*"
+              />
+            </label>
+          ))}
+        </details>
+      )}
       {tagged && (
         <label className="block space-y-1" htmlFor={`${prefix}-slug`}>
           <span className="text-sm">
@@ -541,6 +800,23 @@ export function PublicationOptionsFields({
             }
           />
         </label>
+      )}
+      {tagged?.provider === "wix" && (
+        <div className="space-y-3">
+          <p className="text-muted-foreground text-sm" id={prefix + "-terms"}>
+            Optional. Use IDs from this Wix blog, separated by commas.
+          </p>
+          {wixTermFields.map((spec) => (
+            <WixTermPicker
+              ids={tagged[spec.field] ?? []}
+              key={spec.field}
+              onChange={(ids) => update({ [spec.field]: ids })}
+              prefix={prefix}
+              site={wixSite}
+              spec={spec}
+            />
+          ))}
+        </div>
       )}
       {tagged?.provider === "shopify" && (
         <>

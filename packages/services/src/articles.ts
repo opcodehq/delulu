@@ -21,6 +21,7 @@ import {
   CmsAuthorizationCallback,
   type CmsAuthorizationProvider,
   CmsAuthorizationStart,
+  type CmsChoicesQuery,
   type CmsConnectionView,
   type CmsDestinationChoices,
   CmsDestinationInput,
@@ -75,6 +76,7 @@ import {
   wixInstance,
   wixMember,
   wixMembers,
+  wixTermPage,
 } from "./wix-blog";
 import { makeWordPressDestination } from "./wordpress-articles";
 import {
@@ -123,9 +125,15 @@ type PublicationRow = Omit<ArticlePublicationView, "scheduledAt"> & {
 const UserCapabilities = Schema.Struct({
   capabilities: Schema.Record(Schema.String, Schema.Boolean),
 });
+const wordpressScopes = ["posts", "media", "users"] as const;
 const OAuthToken = Schema.Struct({
-  access_token: Schema.String,
-  blog_id: Schema.Union([Schema.String, Schema.Number]),
+  access_token: Schema.String.check(Schema.isPattern(/^[!-~]+$/)),
+  token_type: Schema.String.check(Schema.isPattern(/^bearer$/i)),
+  scope: Schema.String,
+  blog_id: Schema.Union([
+    Schema.String.check(Schema.isPattern(/^[1-9][0-9]*$/)),
+    Schema.Int.check(Schema.isGreaterThan(0)),
+  ]),
   blog_url: ContentUrl,
 });
 const trailingSlashPattern = /\/$/;
@@ -287,13 +295,21 @@ export const WordPressOAuthConfig = Context.Reference<{
   defaultValue: () => ({ clientId: "", clientSecret: "", redirectUri: "" }),
 });
 
+const articlePageSize = 100;
+const articleCursorPattern =
+  /^(\d{1,16}):([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/;
+
 export class ArticleService extends Context.Service<
   ArticleService,
   {
     readonly list: (
       auth: AuthContext,
-      workspaceId: string
-    ) => Effect.Effect<{ data: readonly ArticleView[] }, ArticleQuotaError>;
+      workspaceId: string,
+      cursor?: string
+    ) => Effect.Effect<
+      { data: readonly ArticleView[]; nextCursor: string | null },
+      ArticleQuotaError
+    >;
     readonly get: (
       auth: AuthContext,
       workspaceId: string,
@@ -389,7 +405,7 @@ export class ArticleService extends Context.Service<
       auth: AuthContext,
       workspaceId: string,
       id: string,
-      query: { collectionId?: string | undefined }
+      query: CmsChoicesQuery
     ) => Effect.Effect<CmsDestinationChoices, ArticleQuotaError>;
     readonly configureDestination: (
       auth: AuthContext,
@@ -407,6 +423,7 @@ export class ArticleService extends Context.Service<
     ArticleService,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      const publicationLease = sql`interval '2 minutes'`;
       const access = yield* WorkspaceAccessService;
       const cipher = yield* TokenCipher;
       const http = yield* WordPressHttp;
@@ -527,7 +544,7 @@ export class ArticleService extends Context.Service<
       });
       const readPublications = Effect.fn("ArticleService.readPublications")(
         function* (workspaceId: string, articleId: string) {
-          yield* sql`UPDATE article_publications SET status = 'unknown', error = 'Execution stopped without a confirmed outcome. Check the site before taking further action.', updated_at = now() WHERE workspace_id = ${workspaceId} AND article_id = ${articleId} AND status = 'running' AND updated_at < now() - interval '2 minutes'`.pipe(
+          yield* sql`UPDATE article_publications SET status = 'unknown', error = 'Execution stopped without a confirmed outcome. Check the site before taking further action.', updated_at = now() WHERE workspace_id = ${workspaceId} AND article_id = ${articleId} AND status = 'running' AND updated_at + ${publicationLease} <= now()`.pipe(
             Effect.orDie
           );
           const rows =
@@ -567,10 +584,11 @@ export class ArticleService extends Context.Service<
         workspaceId: string,
         id: string
       ) {
-        const rows =
-          yield* sql<ConnectionRow>`SELECT * FROM cms_connections WHERE id = ${id} AND workspace_id = ${workspaceId} AND disconnected_at IS NULL`.pipe(
-            Effect.orDie
-          );
+        const rows = yield* sql<
+          ConnectionRow & { grantEpoch: string }
+        >`SELECT *, extract(epoch FROM connected_at)::text AS grant_epoch FROM cms_connections WHERE id = ${id} AND workspace_id = ${workspaceId} AND disconnected_at IS NULL`.pipe(
+          Effect.orDie
+        );
         if (!rows[0]) {
           return yield* new NotFoundError({
             resource: "cms_connection",
@@ -579,6 +597,19 @@ export class ArticleService extends Context.Service<
         }
         return rows[0];
       });
+      // A token refresh preserves connected_at. Reconnecting creates a new grant.
+      // Compare the original microsecond timestamp inside the statement that uses it.
+      const sameGrant = (
+        destination: ConnectionRow & { grantEpoch: string }
+      ) => sql`EXISTS (
+                SELECT 1 FROM cms_connections c
+                WHERE c.id=${destination.id} AND c.id=p.connection_id AND c.workspace_id=p.workspace_id
+                  AND c.disconnected_at IS NULL AND c.provider=${destination.provider}
+                  AND extract(epoch FROM c.connected_at)=${destination.grantEpoch}::numeric
+                  AND c.site_id IS NOT DISTINCT FROM ${destination.siteId}::text
+                  AND c.site_url=${destination.siteUrl} AND c.can_publish=${destination.canPublish}
+                  AND c.settings=${JSON.stringify(destination.settings)}::jsonb
+              )`;
       /** Decrypts a connection credential, rotating an expiring Shopify token under a row lock. */
       const credentialFor = Effect.fn("ArticleService.credentialFor")(
         function* (row: ConnectionRow) {
@@ -791,18 +822,41 @@ export class ArticleService extends Context.Service<
       });
       const list = Effect.fn("ArticleService.list")(function* (
         auth: AuthContext,
-        workspaceId: string
+        workspaceId: string,
+        cursor?: string
       ) {
         yield* authorize(auth, workspaceId, "posts:read");
-        const rows =
-          yield* sql<ArticleRow>`SELECT a.*, r.content FROM articles a JOIN article_revisions r ON r.id = a.draft_revision_id WHERE a.workspace_id = ${workspaceId} ORDER BY a.updated_at DESC, a.id LIMIT 100`.pipe(
-            Effect.orDie
-          );
-        if (rows.length === 0) {
-          return { data: [] };
+        const prefix = `articles:${workspaceId}:`;
+        const position = cursor?.startsWith(prefix)
+          ? articleCursorPattern.exec(cursor.slice(prefix.length))
+          : null;
+        if (
+          cursor !== undefined &&
+          !(position && Number.isSafeInteger(Number(position[1])))
+        ) {
+          return yield* invalid("Invalid article cursor", "cursor");
+        }
+        // Keep PostgreSQL microseconds even when two edits share a JS millisecond.
+        const boundary = position
+          ? sql`'epoch'::timestamptz + ${position[1]}::double precision * interval '1 microsecond'`
+          : sql``;
+        const before = position
+          ? sql`AND (a.updated_at < ${boundary} OR (a.updated_at = ${boundary} AND a.id > ${position[2]}))`
+          : sql``;
+        const page = yield* sql<ArticleRow & { micros: string }>`
+          SELECT a.*, r.content, (extract(epoch FROM a.updated_at)*1000000)::bigint::text AS micros
+          FROM articles a JOIN article_revisions r ON r.id = a.draft_revision_id
+          WHERE a.workspace_id = ${workspaceId} ${before}
+          ORDER BY a.updated_at DESC, a.id LIMIT ${articlePageSize + 1}`.pipe(
+          Effect.orDie
+        );
+        const rows = page.slice(0, articlePageSize);
+        const last = rows.at(-1);
+        if (!last) {
+          return { data: [], nextCursor: null };
         }
         const ids = rows.map((row) => row.id);
-        yield* sql`UPDATE article_publications SET status = 'unknown', error = 'Execution stopped without a confirmed outcome. Check the site before taking further action.', updated_at = now() WHERE workspace_id = ${workspaceId} AND article_id IN ${sql.in(ids)} AND status = 'running' AND updated_at < now() - interval '2 minutes'`.pipe(
+        yield* sql`UPDATE article_publications SET status = 'unknown', error = 'Execution stopped without a confirmed outcome. Check the site before taking further action.', updated_at = now() WHERE workspace_id = ${workspaceId} AND article_id IN ${sql.in(ids)} AND status = 'running' AND updated_at + ${publicationLease} <= now()`.pipe(
           Effect.orDie
         );
         const publications =
@@ -816,6 +870,10 @@ export class ArticleService extends Context.Service<
           grouped.set(publication.articleId, items);
         }
         return {
+          nextCursor:
+            page.length > articlePageSize
+              ? prefix + last.micros + ":" + last.id
+              : null,
           data: yield* Effect.forEach(rows, (row) =>
             Effect.gen(function* () {
               return {
@@ -932,21 +990,6 @@ export class ArticleService extends Context.Service<
         yield* authorize(auth, workspaceId, "posts:write", true);
         yield* requireCmsEnabled();
         const value = yield* decode(ArticlePublicationCommand, input);
-        const now = yield* DateTime.now;
-        const scheduledAt =
-          value.scheduledAt === undefined
-            ? DateTime.toDateUtc(now)
-            : new Date(value.scheduledAt);
-        if (
-          !Number.isFinite(scheduledAt.getTime()) ||
-          (value.scheduledAt !== undefined &&
-            scheduledAt.getTime() <= DateTime.toEpochMillis(now))
-        ) {
-          return yield* invalid(
-            "Choose a future publication time",
-            "scheduledAt"
-          );
-        }
         const fingerprint = yield* hash(
           stableJson({ articleId: id, ...value })
         );
@@ -968,6 +1011,22 @@ export class ArticleService extends Context.Service<
                   );
                 }
                 return publicPublication(existing[0]);
+              }
+              // Only new schedules must still be in the future. A lost receipt can be replayed later.
+              const now = yield* DateTime.now;
+              const scheduledAt =
+                value.scheduledAt === undefined
+                  ? DateTime.toDateUtc(now)
+                  : new Date(value.scheduledAt);
+              if (
+                !Number.isFinite(scheduledAt.getTime()) ||
+                (value.scheduledAt !== undefined &&
+                  scheduledAt.getTime() <= DateTime.toEpochMillis(now))
+              ) {
+                return yield* invalid(
+                  "Choose a future publication time",
+                  "scheduledAt"
+                );
               }
               const articles = yield* sql<{
                 draftRevisionId: string;
@@ -1244,6 +1303,7 @@ export class ArticleService extends Context.Service<
         );
         const remote = yield* provider
           .verify({
+            operation: publication.operation,
             connection: yield* destinationConnection(destination),
             remoteId,
             options: publication.options,
@@ -1255,12 +1315,28 @@ export class ArticleService extends Context.Service<
             "The remote post does not match this selected revision and publication status"
           );
         }
-        yield* sql`UPDATE article_publications SET status = 'succeeded', remote_id = ${remoteId}, remote_url = ${remote.remoteUrl}, remote_live_id = COALESCE(remote_live_id, ${remote.remoteLiveId}), error = NULL, updated_at = now() WHERE id = ${publicationId} AND status = 'unknown'`.pipe(
-          Effect.orDie
-        );
-        return (yield* readPublications(workspaceId, id)).find(
-          (item) => item.id === publicationId
-        )!;
+        yield* authorize(auth, workspaceId, "posts:write", true);
+        // Provider reads can overlap. Only the review that still owns the
+        // unknown outcome may confirm its chosen remote identity.
+        const [confirmed] = yield* sql<PublicationRow>`
+          UPDATE article_publications AS p
+          SET status = 'succeeded', remote_id = ${remoteId},
+              remote_url = ${remote.remoteUrl},
+              remote_live_id = COALESCE(p.remote_live_id, ${remote.remoteLiveId}),
+              error = NULL, updated_at = now()
+          FROM article_revisions AS r
+          WHERE p.id = ${publicationId} AND p.workspace_id = ${workspaceId}
+            AND p.article_id = ${id} AND p.status = 'unknown'
+            AND p.revision_id = ${publication.revisionId} AND r.id = p.revision_id
+            AND p.remote_id IS NOT DISTINCT FROM ${publication.remoteId}
+            AND ${sameGrant(destination)}
+          RETURNING p.*, r.revision_number`.pipe(Effect.orDie);
+        if (!confirmed) {
+          return yield* conflict(
+            "This publication or its connection changed during verification. Refresh its history before trying again."
+          );
+        }
+        return publicPublication(confirmed);
       });
       const connections = Effect.fn("ArticleService.connections")(function* (
         auth: AuthContext,
@@ -1342,6 +1418,28 @@ export class ArticleService extends Context.Service<
           )
           .pipe(Effect.catchTag("SqlError", Effect.die));
       });
+      const expiredState = () =>
+        invalid(
+          "This connection request expired or was already used. Start a new connection.",
+          "state"
+        );
+      const consumeAuthorization = Effect.fnUntraced(function* (
+        stateHash: string,
+        workspaceId: string,
+        userId: UserId,
+        provider: CmsAuthorizationProvider | "wordpress_com"
+      ) {
+        const states = yield* sql<{
+          shopDomain: string | null;
+        }>`UPDATE cms_oauth_states SET consumed_at = now()
+          WHERE state_hash = ${stateHash} AND workspace_id = ${workspaceId} AND user_id = ${userId}
+            AND provider = ${provider} AND expires_at > now() AND consumed_at IS NULL
+          RETURNING shop_domain`.pipe(Effect.orDie);
+        if (!states[0]) {
+          return yield* expiredState();
+        }
+        return states[0];
+      });
       const beginWordPressCom = Effect.fn("ArticleService.beginWordPressCom")(
         function* (auth: AuthContext, workspaceId: string) {
           yield* authorize(auth, workspaceId, "accounts:write");
@@ -1354,7 +1452,7 @@ export class ArticleService extends Context.Service<
           }
           const state = `${crypto.randomUUID()}${crypto.randomUUID()}`;
           const stateHash = yield* hash(state);
-          yield* sql`INSERT INTO cms_oauth_states (state_hash, workspace_id, user_id, expires_at) VALUES (${stateHash}, ${workspaceId}, ${auth.userId}, now() + interval '10 minutes')`.pipe(
+          yield* sql`INSERT INTO cms_oauth_states (state_hash, workspace_id, user_id, expires_at, provider) VALUES (${stateHash}, ${workspaceId}, ${auth.userId}, now() + interval '10 minutes', 'wordpress_com')`.pipe(
             Effect.orDie
           );
           const url = new URL(
@@ -1364,7 +1462,7 @@ export class ArticleService extends Context.Service<
             client_id: oauth.clientId,
             redirect_uri: oauth.redirectUri,
             response_type: "code",
-            scope: "posts media users",
+            scope: wordpressScopes.join(" "),
             state,
           })) {
             url.searchParams.set(key, value);
@@ -1388,17 +1486,12 @@ export class ArticleService extends Context.Service<
           );
         }
         const stateHash = yield* hash(input.state);
-        const states = yield* sql<{
-          workspaceId: string;
-        }>`UPDATE cms_oauth_states SET consumed_at = now() WHERE state_hash = ${stateHash} AND workspace_id = ${workspaceId} AND user_id = ${auth.userId} AND expires_at > now() AND consumed_at IS NULL RETURNING workspace_id`.pipe(
-          Effect.orDie
+        yield* consumeAuthorization(
+          stateHash,
+          workspaceId,
+          auth.userId,
+          "wordpress_com"
         );
-        if (!states[0]) {
-          return yield* invalid(
-            "This connection request expired or was already used. Start a new connection.",
-            "state"
-          );
-        }
         const token = yield* wordpressJson(
           "https://public-api.wordpress.com/oauth2/token",
           {
@@ -1415,6 +1508,13 @@ export class ArticleService extends Context.Service<
           Effect.mapError(() => unavailable()),
           Effect.flatMap((value) => decodeProvider(OAuthToken, value))
         );
+        const granted = new Set(token.scope.split(" "));
+        if (!wordpressScopes.every((scope) => granted.has(scope))) {
+          return yield* invalid(
+            "Reconnect WordPress.com and grant access to posts, media and users.",
+            "connection"
+          );
+        }
         return yield* storeConnection(auth, workspaceId, {
           provider: "wordpress_com",
           name: new URL(token.blog_url).hostname,
@@ -1427,11 +1527,6 @@ export class ArticleService extends Context.Service<
         providerAvailable[provider]
           ? Effect.void
           : Effect.fail(notConfigured(provider));
-      const expiredState = () =>
-        invalid(
-          "This connection request expired or was already used. Start a new connection.",
-          "state"
-        );
       const beginAuthorization = Effect.fn("ArticleService.beginAuthorization")(
         function* (
           auth: AuthContext,
@@ -1528,14 +1623,12 @@ export class ArticleService extends Context.Service<
             sites: [],
           };
         }
-        const states = yield* sql<{
-          shopDomain: string | null;
-        }>`UPDATE cms_oauth_states SET consumed_at = now() WHERE state_hash = ${stateHash} AND workspace_id = ${workspaceId} AND user_id = ${auth.userId} AND provider = ${provider} AND expires_at > now() AND consumed_at IS NULL RETURNING shop_domain`.pipe(
-          Effect.orDie
+        const callback = yield* consumeAuthorization(
+          stateHash,
+          workspaceId,
+          auth.userId,
+          provider
         );
-        if (!states[0]) {
-          return yield* expiredState();
-        }
         switch (provider) {
           case "shopify": {
             const shop = normalizeShopDomain(params.get("shop") ?? "");
@@ -1543,7 +1636,7 @@ export class ArticleService extends Context.Service<
             const verified = yield* Effect.promise(() =>
               verifyShopifyCallback(apps.shopify.clientSecret, params)
             );
-            if (!(shop && code && verified && shop === states[0].shopDomain)) {
+            if (!(shop && code && verified && shop === callback.shopDomain)) {
               return yield* invalid(
                 "The Shopify authorization could not be verified. Start a new connection.",
                 "state"
@@ -1664,12 +1757,22 @@ export class ArticleService extends Context.Service<
           auth: AuthContext,
           workspaceId: string,
           id: string,
-          query: { collectionId?: string | undefined }
+          query: CmsChoicesQuery
         ) {
           yield* authorize(auth, workspaceId, "accounts:write");
           yield* requireCmsEnabled();
           const row = yield* connection(workspaceId, id);
           const failed = () => unavailable(row.provider);
+          if (
+            (query.wixTerms !== undefined &&
+              (row.provider !== "wix" || query.collectionId !== undefined)) ||
+            (query.offset !== undefined && !query.wixTerms)
+          ) {
+            return yield* invalid(
+              "Use Wix categories or tags with a Wix site and no Webflow collection",
+              "wixTerms"
+            );
+          }
           switch (row.provider) {
             case "shopify": {
               const credential = parseShopifyCredential(
@@ -1693,6 +1796,30 @@ export class ArticleService extends Context.Service<
                 apps.wix,
                 yield* credentialFor(row)
               ).pipe(Effect.mapError(failed));
+              if (query.wixTerms) {
+                const ensureCurrent = Effect.gen(function* () {
+                  yield* authorize(auth, workspaceId, "accounts:write");
+                  const current = yield* connection(workspaceId, id);
+                  if (
+                    current.grantEpoch !== row.grantEpoch ||
+                    current.siteId !== row.siteId ||
+                    current.provider !== "wix"
+                  ) {
+                    return yield* conflict(
+                      "The Wix connection changed. Reload its options."
+                    );
+                  }
+                });
+                yield* ensureCurrent;
+                const terms = yield* wixTermPage(
+                  cmsHttp,
+                  token,
+                  query.wixTerms,
+                  query.offset ?? 0
+                ).pipe(Effect.mapError(failed));
+                yield* ensureCurrent;
+                return { provider: "wix" as const, members: [], terms };
+              }
               return {
                 provider: "wix" as const,
                 members: yield* wixMembers(cmsHttp, token).pipe(
@@ -1823,35 +1950,59 @@ export class ArticleService extends Context.Service<
             if (typeof mapped === "string") {
               return yield* invalid(mapped, "fields");
             }
-            const previous = decodeSettings(WebflowSettings, row.settings);
-            if (previous && previous.collectionId !== mapped.collectionId) {
-              // Item identities belong to a collection; moving would make
-              // explicit updates address the wrong collection.
-              const existing = yield* sql<{
-                id: string;
-              }>`SELECT id FROM article_publications WHERE workspace_id = ${workspaceId} AND connection_id = ${id} AND (remote_id IS NOT NULL OR status IN ('queued','running','unknown')) LIMIT 1`.pipe(
-                Effect.orDie
-              );
-              if (existing[0]) {
-                return yield* conflict(
-                  "Articles were already sent to this collection. Connect the site again in a new workspace destination to use another collection."
-                );
-              }
-            }
             settings = mapped;
           }
         }
-        const rows =
-          yield* sql<ConnectionRow>`UPDATE cms_connections SET settings = ${JSON.stringify(settings)}::jsonb WHERE id = ${id} AND workspace_id = ${workspaceId} AND disconnected_at IS NULL RETURNING *`.pipe(
-            Effect.orDie
-          );
-        if (!rows[0]) {
-          return yield* new NotFoundError({
-            resource: "cms_connection",
-            message: "CMS connection not found",
-          });
-        }
-        return publicConnection(rows[0]);
+        // Validate against the provider outside the lock. The same account
+        // lock used by publish and retry serializes selection with enqueue.
+        return yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              yield* quota.lock(workspaceId);
+              const current = yield* connection(workspaceId, id);
+              if (stableJson(current.settings) === stableJson(settings)) {
+                return publicConnection(current);
+              }
+              if (
+                stableJson(current.settings) !== stableJson(row.settings) ||
+                current.connectedAt.getTime() !== row.connectedAt.getTime()
+              ) {
+                return yield* conflict(
+                  "The CMS connection changed during setup. Refresh the destination before trying again."
+                );
+              }
+              const previous =
+                value.provider === "webflow"
+                  ? decodeSettings(WebflowSettings, current.settings)
+                  : undefined;
+              const movingCollection =
+                value.provider === "webflow" &&
+                !!previous &&
+                previous.collectionId !== value.collectionId;
+              const [existing] = yield* sql<{ id: string }>`
+            SELECT id FROM article_publications WHERE workspace_id=${workspaceId} AND connection_id=${id}
+              AND (status IN ('queued','running','unknown') OR (${movingCollection} AND remote_id IS NOT NULL))
+            LIMIT 1`;
+              if (existing) {
+                return yield* conflict(
+                  movingCollection
+                    ? "This collection has existing or pending publications. Use a separate destination for a different collection."
+                    : "Cancel or resolve pending publications before changing this destination."
+                );
+              }
+              const [updated] = yield* sql<ConnectionRow>`
+            UPDATE cms_connections SET settings=${JSON.stringify(settings)}::jsonb
+            WHERE id=${id} AND workspace_id=${workspaceId} AND disconnected_at IS NULL RETURNING *`;
+              if (!updated) {
+                return yield* new NotFoundError({
+                  resource: "cms_connection",
+                  message: "CMS connection not found",
+                });
+              }
+              return publicConnection(updated);
+            })
+          )
+          .pipe(Effect.catchTag("SqlError", Effect.die));
       });
       const executePublication = Effect.fn("ArticleService.executePublication")(
         function* (workspaceId: string, publicationId: string) {
@@ -1860,8 +2011,14 @@ export class ArticleService extends Context.Service<
             .withTransaction(
               Effect.gen(function* () {
                 yield* quota.lock(workspaceId);
-                const rows =
-                  yield* sql<PublicationRow>`SELECT p.*, r.revision_number FROM article_publications p JOIN article_revisions r ON r.id = p.revision_id WHERE p.id = ${publicationId} AND p.workspace_id = ${workspaceId} FOR UPDATE OF p`;
+                const rows = yield* sql<
+                  PublicationRow & { resumeAt: Date | null }
+                >`
+                    SELECT p.*, r.revision_number,
+                      CASE WHEN p.updated_at + ${publicationLease} > now()
+                        THEN p.updated_at + ${publicationLease} END AS resume_at
+                    FROM article_publications p JOIN article_revisions r ON r.id = p.revision_id
+                    WHERE p.id = ${publicationId} AND p.workspace_id = ${workspaceId} FOR UPDATE OF p`;
                 const publication = rows[0];
                 if (
                   !publication ||
@@ -1878,6 +2035,11 @@ export class ArticleService extends Context.Service<
                   return publication.scheduledAt.getTime();
                 }
                 if (publication.status === "running") {
+                  // A redelivered job can overlap an active provider request.
+                  // Recheck at expiry without extending the original lease.
+                  if (publication.resumeAt) {
+                    return publication.resumeAt.getTime();
+                  }
                   yield* sql`UPDATE article_publications SET status = 'unknown', error = 'The previous attempt did not return a confirmed outcome. Check the site before taking further action.', updated_at = now() WHERE id = ${publicationId}`;
                   return null;
                 }
@@ -1892,7 +2054,7 @@ export class ArticleService extends Context.Service<
           if (typeof claim === "number") {
             return claim;
           }
-          const prepared = yield* Effect.gen(function* () {
+          const requirePublisher = Effect.gen(function* () {
             yield* requireCmsEnabled();
             yield* authorize(
               {
@@ -1904,6 +2066,10 @@ export class ArticleService extends Context.Service<
               "posts:write",
               true
             );
+            yield* quota.requireActive(workspaceId);
+          });
+          const prepared = yield* Effect.gen(function* () {
+            yield* requirePublisher;
             const destination = yield* connection(
               workspaceId,
               claim.connectionId
@@ -1932,6 +2098,7 @@ export class ArticleService extends Context.Service<
             return {
               provider,
               label: providerLabels[destination.provider],
+              destination,
               connection: yield* destinationConnection(destination),
               content: yield* prepareContent(
                 workspaceId,
@@ -1950,8 +2117,34 @@ export class ArticleService extends Context.Service<
             provider,
             label,
             connection: target,
+            destination,
             content,
           } = prepared.success;
+          const beforeWrite = Effect.gen(function* () {
+            const eligible = yield* requirePublisher.pipe(Effect.result);
+            const [current] = yield* sql<{ active: boolean }>`
+              SELECT ${sameGrant(destination)} AS active
+              FROM article_publications p
+              WHERE p.id=${publicationId} AND p.workspace_id=${workspaceId}
+                AND p.connection_id=${claim.connectionId} AND p.revision_id=${claim.revisionId}
+                AND p.status='running' AND p.updated_at + ${publicationLease} > clock_timestamp()`.pipe(
+              Effect.orDie
+            );
+            if (!current) {
+              return yield* new CmsRequestError({
+                outcome: "unknown",
+                message:
+                  "The publication claim ended. Check the site before taking further action.",
+              });
+            }
+            if (eligible._tag === "Failure" || !current.active) {
+              return yield* new CmsRequestError({
+                outcome: "rejected",
+                message:
+                  "Publishing access or the CMS destination changed. Check the destination before retrying.",
+              });
+            }
+          });
           const result = yield* provider
             .publish({
               connection: target,
@@ -1960,11 +2153,27 @@ export class ArticleService extends Context.Service<
               remoteLiveId: claim.remoteLiveId ?? null,
               options: claim.options,
               content,
+              beforeWrite,
               checkpoint: (remoteId) =>
-                sql`UPDATE article_publications SET remote_id = ${remoteId}, updated_at = now() WHERE id = ${publicationId} AND status = 'running' AND remote_id IS NULL`.pipe(
-                  Effect.asVoid,
-                  Effect.orDie
-                ),
+                Effect.gen(function* () {
+                  // Keep a late draft ID for reconciliation, but never allow a
+                  // second write after the claim expired or a review won.
+                  const [saved] = yield* sql<{ status: string }>`
+                  UPDATE article_publications
+                  SET remote_id = ${remoteId}, updated_at = now(),
+                      status = CASE WHEN status = 'running' AND updated_at + ${publicationLease} > clock_timestamp()
+                        THEN 'running' ELSE 'unknown' END
+                  WHERE id = ${publicationId} AND workspace_id = ${workspaceId}
+                    AND status IN ('running','unknown') AND remote_id IS NULL
+                  RETURNING status`.pipe(Effect.orDie);
+                  if (saved?.status !== "running") {
+                    return yield* new CmsRequestError({
+                      outcome: "unknown",
+                      message:
+                        "Draft confirmation arrived after the publication claim ended. Check the site before publishing.",
+                    });
+                  }
+                }),
             })
             .pipe(Effect.result);
           if (result._tag === "Failure") {
@@ -1975,13 +2184,13 @@ export class ArticleService extends Context.Service<
           }
           const receipt = result.success;
           if (claim.remoteId !== null && claim.remoteId !== receipt.remoteId) {
-            yield* sql`UPDATE article_publications SET status = 'unknown', error = ${`${label} returned a different remote identity for this update`}, updated_at = now() WHERE id = ${publicationId}`.pipe(
+            yield* sql`UPDATE article_publications SET status = 'unknown', error = ${`${label} returned a different remote identity for this update`}, updated_at = now() WHERE id = ${publicationId} AND status IN ('running','unknown')`.pipe(
               Effect.orDie
             );
             return null;
           }
           if (!receipt.statusMatches) {
-            yield* sql`UPDATE article_publications SET status = 'unknown', remote_id = ${receipt.remoteId}, remote_url = ${receipt.remoteUrl}, remote_live_id = COALESCE(remote_live_id, ${receipt.remoteLiveId}), error = ${`${label} saved a different publication status than requested. Check the remote post.`}, updated_at = now() WHERE id = ${publicationId} AND status IN ('running','unknown')`.pipe(
+            yield* sql`UPDATE article_publications SET status = 'unknown', remote_id = ${receipt.remoteId}, remote_url = ${receipt.remoteUrl}, remote_live_id = COALESCE(remote_live_id, ${receipt.remoteLiveId}), error = ${`${label} did not confirm the selected content, publication status or options. Check the remote post.`}, updated_at = now() WHERE id = ${publicationId} AND status IN ('running','unknown')`.pipe(
               Effect.orDie
             );
             return null;

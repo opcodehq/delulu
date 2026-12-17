@@ -8,7 +8,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
   registry: { fetchResource: vi.fn() },
-  resources: { connections: { list: vi.fn(() => ({})) } },
+  resources: { connections: { all: vi.fn(() => ({})) } },
 }));
 vi.mock("@/shell/providers/api-client", () => ({
   useApiClient: () => ({ resources: mocks.resources }),

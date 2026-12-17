@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  matchesAuthorization,
   type PostFlowAdapter,
   type PostFlowResult,
   parseTwitterOptions,
@@ -29,6 +30,32 @@ const adapterFor = (
   sleep: async () => undefined,
   now: () => 0,
   ...overrides,
+});
+
+it("matches the current Instagram authorization even when the account ID is reused", () => {
+  const old = { id: "same", platform: "INSTAGRAM", authorizationId: "old" };
+  const before = [old];
+  expect(matchesAuthorization(old, before, "instagram", "current")).toBe(false);
+  expect(
+    matchesAuthorization(
+      { ...old, id: "different" },
+      before,
+      "instagram",
+      "current"
+    )
+  ).toBe(false);
+  expect(
+    matchesAuthorization(
+      { ...old, authorizationId: "current" },
+      before,
+      "instagram",
+      "current"
+    )
+  ).toBe(true);
+  expect(matchesAuthorization(old, before, "instagram")).toBe(false);
+  expect(matchesAuthorization({ ...old, id: "new" }, before, "instagram")).toBe(
+    true
+  );
 });
 
 describe("submitPost", () => {
@@ -143,6 +170,75 @@ describe("submitPost", () => {
     ).rejects.toMatchObject({ code: "ACCOUNT_REQUIRED", exitCode: 2 });
   });
 
+  it("creates an Instagram Story without a caption", async () => {
+    const create = vi.fn(async () => post("draft"));
+    await submitPost(
+      {
+        caption: "",
+        intent: "draft",
+        story: true,
+        mediaSources: ["reel.mp4"],
+        accountSelectors: ["instagram"],
+      },
+      adapterFor({
+        listAccounts: async () => [
+          { id: "connection_instagram1", platform: "INSTAGRAM" },
+        ],
+        create,
+      })
+    );
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        caption: "",
+        connections: [
+          expect.objectContaining({
+            settings: {
+              platform: "INSTAGRAM",
+              values: {
+                shareToStory: true,
+                shareToFeed: false,
+                trialReels: false,
+                graduationStrategy: "MANUAL",
+              },
+            },
+          }),
+        ],
+      })
+    );
+  });
+  it("rejects Story conflicts before upload", async () => {
+    const addMedia = vi.fn(async () => ({
+      id: "media_test",
+      mediaType: "VIDEO",
+    }));
+    for (const change of [
+      { caption: "drop me" },
+      { trialReel: true },
+      { mediaSources: [] },
+      { accountSelectors: ["linkedin"] },
+    ]) {
+      await expect(
+        submitPost(
+          {
+            caption: "",
+            intent: "draft",
+            story: true,
+            mediaSources: ["reel.mp4"],
+            accountSelectors: ["instagram"],
+            ...change,
+          },
+          adapterFor({
+            listAccounts: async () => [
+              { id: "connection_instagram1", platform: "INSTAGRAM" },
+              { id: "connection_linkedin1", platform: "LINKEDIN" },
+            ],
+            addMedia,
+          })
+        )
+      ).rejects.toMatchObject({ code: "INVALID_INSTAGRAM_STORY" });
+    }
+    expect(addMedia).not.toHaveBeenCalled();
+  });
   it("adds Trial Reel settings only to selected Instagram targets", async () => {
     const create = vi.fn(async () => post("draft"));
     await submitPost(
@@ -346,6 +442,9 @@ describe("X options", () => {
 
   it("parses quote, replies and Article flags", () => {
     expect(parseTwitterOptions({})).toBeUndefined();
+    expect(parseTwitterOptions({ replyTo: "1987654321098765432" })).toEqual({
+      replyToPost: "1987654321098765432",
+    });
     expect(parseTwitterOptions({ quote: "123", replies: "Following" })).toEqual(
       { quotePost: "123", replyRestriction: "following" }
     );
@@ -439,4 +538,181 @@ describe("X options", () => {
     expect(addMedia).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();
   });
+});
+
+it("sends a Story to the selected Facebook Page without a feed fallback", async () => {
+  const create = vi.fn(async () => post("draft"));
+  await submitPost(
+    {
+      caption: "",
+      intent: "draft",
+      story: true,
+      mediaSources: ["clip.mp4"],
+      accountSelectors: ["facebook"],
+    },
+    adapterFor({
+      listAccounts: async () => [
+        { id: "connection_facebook1", platform: "FACEBOOK" },
+      ],
+      create,
+    })
+  );
+  expect(create).toHaveBeenCalledWith(
+    expect.objectContaining({
+      connections: [
+        expect.objectContaining({
+          settings: {
+            platform: "FACEBOOK",
+            values: { privacy: "PUBLIC", shareToStory: true },
+          },
+        }),
+      ],
+    })
+  );
+});
+
+it("applies language tags only to Bluesky and validates them before uploads", async () => {
+  const create = vi.fn(async () => post("draft"));
+  const addMedia = vi.fn(async () => ({
+    id: "media_uploaded123",
+    mediaType: "IMAGE",
+  }));
+  const adapter = adapterFor({
+    create,
+    addMedia,
+    listAccounts: async () => [
+      { id: "connection_bluesky001", platform: "BLUESKY" },
+      { id: "connection_linkedin1", platform: "LINKEDIN" },
+    ],
+  });
+  const input = {
+    caption: "Hello",
+    intent: "draft" as const,
+    accountSelectors: ["bluesky", "linkedin"],
+    mediaSources: ["image.png"],
+    blueskyLanguages: ["en", "hi"],
+  };
+  await expect(
+    submitPost({ ...input, blueskyLanguages: ["en", "EN"] }, adapter)
+  ).rejects.toMatchObject({ code: "INVALID_BLUESKY_LANGUAGES" });
+  await expect(
+    submitPost({ ...input, accountSelectors: ["linkedin"] }, adapter)
+  ).rejects.toMatchObject({ code: "INVALID_BLUESKY_LANGUAGES" });
+  expect(addMedia).not.toHaveBeenCalled();
+  await submitPost(input, adapter);
+  expect(create).toHaveBeenCalledWith(
+    expect.objectContaining({
+      connections: [
+        {
+          id: "connection_bluesky001",
+          platform: "BLUESKY",
+          settings: {
+            platform: "BLUESKY",
+            values: { languages: ["en", "hi"] },
+          },
+        },
+        { id: "connection_linkedin1", platform: "LINKEDIN" },
+      ],
+    })
+  );
+});
+
+it.each([
+  "CONNECTIONS",
+  "LOGGED_IN",
+] as const)("keeps LinkedIn %s and resharing scoped and rejects accidental public fallback before upload", async (visibility) => {
+  const create = vi.fn(async () => post("draft"));
+  const addMedia = vi.fn(async () => ({
+    id: "media_aaaaaaaaaaaa",
+    mediaType: "IMAGE",
+  }));
+  const adapter = adapterFor({
+    create,
+    addMedia,
+    listAccounts: async () => [
+      { id: "connection_linkedin1", platform: "LINKEDIN" },
+      { id: "connection_twitter0001", platform: "TWITTER" },
+    ],
+  });
+  const input = {
+    caption: "News",
+    intent: "draft" as const,
+    mediaSources: ["image.jpg"],
+    accountSelectors: ["linkedin", "twitter"],
+    linkedin: { disableResharing: true },
+  };
+  await expect(
+    submitPost({ ...input, accountSelectors: ["twitter"] }, adapter)
+  ).rejects.toThrow("LinkedIn");
+  await expect(
+    submitPost({ ...input, privacy: "CONNECTION" }, adapter)
+  ).rejects.toThrow("LinkedIn");
+  expect(addMedia).not.toHaveBeenCalled();
+  await submitPost({ ...input, privacy: visibility }, adapter);
+  expect(create).toHaveBeenCalledWith(
+    expect.objectContaining({
+      connections: [
+        {
+          id: "connection_linkedin1",
+          platform: "LINKEDIN",
+          settings: {
+            platform: "LINKEDIN",
+            values: { visibility, disableResharing: true },
+          },
+        },
+        { id: "connection_twitter0001", platform: "TWITTER" },
+      ],
+    })
+  );
+});
+
+it("rejects invalid YouTube privacy before uploading and keeps disclosure scoped to YouTube", async () => {
+  const create = vi.fn(async () => post("draft"));
+  const addMedia = vi.fn(async () => ({
+    id: "media_aaaaaaaaaaaa",
+    mediaType: "VIDEO",
+  }));
+  const adapter = adapterFor({
+    create,
+    addMedia,
+    listAccounts: async () => [
+      { id: "connection_youtube0001", platform: "YOUTUBE" },
+      { id: "connection_twitter0001", platform: "TWITTER" },
+    ],
+  });
+  const youtube = {
+    madeForKids: true,
+    containsSyntheticMedia: false,
+    category: { id: "27", regionCode: "US" },
+  };
+  const input = {
+    caption: "Film",
+    intent: "draft" as const,
+    accountSelectors: ["youtube", "twitter"],
+    mediaSources: ["video.mp4"],
+    youtube,
+  };
+  await expect(
+    submitPost({ ...input, privacy: "PRIVTE" }, adapter)
+  ).rejects.toThrow("YouTube");
+  await expect(
+    submitPost({ ...input, accountSelectors: ["twitter"] }, adapter)
+  ).rejects.toThrow("YouTube");
+  expect(addMedia).not.toHaveBeenCalled();
+  await submitPost({ ...input, privacy: "PRIVATE" }, adapter);
+  expect(create).toHaveBeenCalledWith(
+    expect.objectContaining({
+      connections: [
+        {
+          id: "connection_youtube0001",
+          platform: "YOUTUBE",
+          settings: {
+            platform: "YOUTUBE",
+            values: { privacy: "PRIVATE", ...youtube },
+          },
+        },
+        { id: "connection_twitter0001", platform: "TWITTER" },
+      ],
+    })
+  );
 });

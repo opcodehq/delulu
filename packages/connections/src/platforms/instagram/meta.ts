@@ -6,7 +6,7 @@ export const instagramMeta: PlatformMeta = {
   editor: "normal",
   capabilities: {
     publish: true,
-    analytics: false,
+    analytics: true,
     supportsDM: true,
     multiStepConnect: false,
     supportsThreads: false,

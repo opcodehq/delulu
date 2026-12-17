@@ -1,10 +1,13 @@
-import { getValidMediaUrls } from "@delulu/core/publishing/post";
+import {
+  TWITTER_MAX_IMAGES,
+  twitterMediaErrors,
+} from "@delulu/core/publishing/twitter";
 import type {
   PlatformRules,
   ValidateInput,
   ValidationResult,
 } from "../../types";
-import { CHAR_LIMIT, MAX_IMAGES } from "./constants";
+import { CHAR_LIMIT } from "./constants";
 
 /**
  * Twitter/X rules — the TWITTER slice of the old `platform-rules.ts` (280-char
@@ -19,7 +22,7 @@ export const twitterRules: PlatformRules = {
     requiresEither: false,
     allowsMultipleImages: true,
     allowsMultipleVideos: false,
-    maxImages: MAX_IMAGES,
+    maxImages: TWITTER_MAX_IMAGES,
   },
   validate(input: ValidateInput): ValidationResult {
     const errors: string[] = [];
@@ -28,20 +31,7 @@ export const twitterRules: PlatformRules = {
       errors.push(`Tweet exceeds X's ${CHAR_LIMIT} character limit`);
     }
 
-    const valid = getValidMediaUrls(input.media);
-    const videos = valid.filter((m) => m.mediaType === "VIDEO");
-    const images = valid.filter((m) => m.mediaType === "IMAGE");
-
-    if (videos.length > 1) {
-      errors.push("X supports only one video per tweet");
-    }
-    if (videos.length > 0 && images.length > 0) {
-      errors.push("X does not support mixing videos and images");
-    }
-    if (images.length > MAX_IMAGES) {
-      errors.push(`X supports at most ${MAX_IMAGES} images per tweet`);
-    }
-
+    errors.push(...twitterMediaErrors(input.media));
     return { valid: errors.length === 0, errors };
   },
 };

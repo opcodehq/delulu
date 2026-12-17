@@ -50,19 +50,25 @@ export interface DestinationPublishInput {
   readonly remoteLiveId: string | null;
   readonly options: ArticlePublicationOptions;
   readonly content: DestinationContent;
+  /** Recheck the claim and grant immediately before each remote mutation. */
+  readonly beforeWrite: Effect.Effect<void, CmsRequestError>;
   /** Durably records an intermediate remote identity before a later provider write. */
-  readonly checkpoint: (remoteId: string) => Effect.Effect<void>;
+  readonly checkpoint: (
+    remoteId: string
+  ) => Effect.Effect<void, CmsRequestError>;
 }
 
 export interface DestinationReceipt {
   readonly remoteId: string;
   readonly remoteUrl: string | null;
   readonly remoteLiveId: string | null;
-  /** Whether the provider reported the requested draft/published state. */
+  /** Whether the receipt confirms the selected content, options and publication state. */
   readonly statusMatches: boolean;
 }
 
 export interface DestinationVerifyInput {
+  /** Only an update can target a draft attached to an existing live post. */
+  readonly operation?: DestinationPublishInput["operation"];
   readonly connection: DestinationConnection;
   readonly remoteId: string;
   readonly options: ArticlePublicationOptions;

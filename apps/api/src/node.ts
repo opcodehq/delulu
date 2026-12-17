@@ -3,7 +3,7 @@ import { Readable } from "node:stream";
 import { buildWebHandler } from "./app";
 import { makeBaseLayer } from "./base-layer";
 import { appOrigins, type Env } from "./env";
-import { runMaintenance } from "./maintenance";
+import { integrationMaintenance, runMaintenance } from "./maintenance";
 import { toRequest } from "./node-request";
 
 const required = [
@@ -59,7 +59,7 @@ const server = createServer(async (request, response) => {
 let maintenanceRun: Promise<void> | undefined;
 const maintenance = setInterval(() => {
   if (!maintenanceRun) {
-    maintenanceRun = runMaintenance(layer)
+    maintenanceRun = runMaintenance(layer, integrationMaintenance(env))
       .catch(console.error)
       .finally(() => {
         maintenanceRun = undefined;

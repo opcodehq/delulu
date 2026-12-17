@@ -1,5 +1,10 @@
 "use client";
 
+import { useAuth } from "@delulu/auth";
+import {
+  type BrandDomainClient,
+  createBrandDomainClient,
+} from "@delulu/client";
 import type { AgencyView, BrandView } from "@delulu/core/domain/agency";
 import { BrandUrl } from "@delulu/core/domain/brand";
 import { Button } from "@delulu/design-system/components/ui/button";
@@ -13,15 +18,18 @@ import {
 import { Input } from "@delulu/design-system/components/ui/input";
 import { Schema } from "effect";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { resolveAuthenticatedToken } from "@/shell/authenticated-token";
 import { PageShell } from "@/shell/navigation/page-shell";
 import { useApiClient } from "@/shell/providers/api-client";
 import { useWorkspace } from "@/shell/providers/workspace";
+import { resolveApiBaseUrl } from "@/shell/public-api-client";
 import {
   useMutationAtom,
   useResourceAtom,
   useResourceRegistry,
 } from "@/shell/state/resources";
+import { BrandDomains } from "./brand-domains";
 
 const accentColorPattern = /^#[0-9a-fA-F]{6}$/;
 
@@ -30,7 +38,20 @@ const message = (error: unknown) =>
     ? error.message
     : "The request failed. Please try again.";
 
-export function AgencyClient() {
+export function AgencyWithDomains() {
+  const { getToken } = useAuth();
+  const domains = useMemo(
+    () =>
+      createBrandDomainClient({
+        baseUrl: resolveApiBaseUrl(),
+        getToken: () => resolveAuthenticatedToken(getToken),
+      }),
+    [getToken]
+  );
+  return <AgencyClient domains={domains} />;
+}
+
+export function AgencyClient({ domains }: { domains?: BrandDomainClient }) {
   const { resources } = useApiClient();
   const registry = useResourceRegistry();
   const listResource = resources.agencies.list();
@@ -159,6 +180,13 @@ export function AgencyClient() {
                 ))}
               </select>
             </div>
+            {domains && selected?.role === "owner" && (
+              <BrandDomains
+                agencyId={selected.id}
+                client={domains}
+                key={"domains-" + selected.id}
+              />
+            )}
             {selected && <AgencyBrand agency={selected} key={selected.id} />}
           </>
         )
@@ -249,7 +277,12 @@ function BrandEditor({
         privacyUrl: links.privacyUrl || null,
         termsUrl: links.termsUrl || null,
       });
-      await registry.invalidateResources({ queryKey: ["agencies", "list"] });
+      await Promise.all([
+        registry.invalidateResources({ queryKey: ["agencies", "list"] }),
+        registry.invalidateResources({
+          queryKey: ["agencies", agency.id, "funding"],
+        }),
+      ]);
       await Promise.all(
         workspaces
           .filter((workspace) => workspace.agencyId === agency.id)

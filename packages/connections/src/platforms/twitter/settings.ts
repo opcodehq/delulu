@@ -15,6 +15,13 @@ export const twitterSettings: PlatformSettings = {
       ],
     },
     {
+      key: "replyToTweetId",
+      label: "Post to reply to",
+      type: "text",
+      description:
+        "X post ID or URL. Later segments reply to the preceding post.",
+    },
+    {
       key: "quoteTweetId",
       label: "Post to quote",
       type: "text",
@@ -30,6 +37,8 @@ export const twitterSettings: PlatformSettings = {
         { value: "everyone", label: "Everyone" },
         { value: "following", label: "Accounts you follow" },
         { value: "mentioned", label: "Only accounts you mention" },
+        { value: "verified", label: "Verified accounts" },
+        { value: "subscribers", label: "Subscribers" },
       ],
     },
   ],

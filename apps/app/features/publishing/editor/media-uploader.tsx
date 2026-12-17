@@ -42,6 +42,8 @@ import { useMediaUrl } from "@/features/publishing/use-media-url";
 
 interface MediaFile {
   id: string;
+  // Keep the optimistic preview mounted when the upload receives its server ID.
+  previewKey?: string;
   file?: File;
   mediaType: "IMAGE" | "VIDEO" | "DOCUMENT";
   previewUrl: string;
@@ -90,8 +92,9 @@ interface MediaUploaderProps {
    * `toolbar`: action row under a text editor, media grid above it.
    * `tile`: a single tall drop zone for video-first layouts.
    * `cover`: one wide image slot, used for Article covers.
+   * `actions`: add controls alongside an existing video preview.
    */
-  variant?: "toolbar" | "tile" | "cover";
+  variant?: "toolbar" | "tile" | "cover" | "actions";
   /** Overrides the tile's call to action, e.g. when a shared platform needs video. */
   tileLabel?: string;
   extraActions?: React.ReactNode;
@@ -204,10 +207,10 @@ export function MediaUploader({
   tileLabel: tileLabelOverride,
   extraActions,
 }: MediaUploaderProps) {
-  const { post, setPost, setIsMediaUploading } = useStore((state) => ({
+  const { post, setPost, withMediaUpload } = useStore((state) => ({
     post: state.post,
     setPost: state.setPost,
-    setIsMediaUploading: state.setIsMediaUploading,
+    withMediaUpload: state.withMediaUpload,
   }));
 
   const { uploadAndSaveMedia } = useMediaStorage();
@@ -386,8 +389,8 @@ export function MediaUploader({
   const limits = getDynamicMediaLimits(socialType, mediaFiles);
   const { acceptedMimeTypes, instruction, platformHint } = limits;
 
-  const handleFileProcessing = useCallback(
-    async (pickedFiles: File[]) => {
+  const processFiles = useCallback(
+    async (pickedFiles: File[], isCurrent: () => boolean) => {
       let newMediaFiles: MediaFile[] = [];
       let incomingFiles = pickedFiles;
       if (variant === "cover") {
@@ -463,6 +466,10 @@ export function MediaUploader({
         validatedFiles.push(file);
       }
 
+      if (!isCurrent() || validatedFiles.length === 0) {
+        return;
+      }
+
       // Create initial media files with uploading state
       newMediaFiles = validatedFiles.map((file) => {
         const extension = file.name.split(".").pop() || "";
@@ -494,11 +501,6 @@ export function MediaUploader({
         mediaCount: updatedMediaFiles.length,
       });
 
-      // Set upload state to true when starting uploads
-      if (newMediaFiles.length > 0) {
-        setIsMediaUploading(true);
-      }
-
       // Upload files immediately
       try {
         const uploadPromises = newMediaFiles.map(async (mediaFile) => {
@@ -508,6 +510,9 @@ export function MediaUploader({
 
           try {
             const uploadResult = await uploadAndSaveMedia(mediaFile.file);
+            if (!isCurrent()) {
+              return null;
+            }
 
             logVideoUploadLayout("upload success", {
               socialId,
@@ -533,6 +538,7 @@ export function MediaUploader({
                 item.id === mediaFile.id
                   ? {
                       ...item,
+                      previewKey: item.id,
                       id: uploadResult.mediaId ?? item.id,
                       bucketKey: uploadResult.bucketKey,
                       url: uploadResult.url,
@@ -554,7 +560,10 @@ export function MediaUploader({
               file: undefined,
             };
           } catch (error) {
-            // Upload failed - error will be handled by removal from list
+            if (!isCurrent()) {
+              return null;
+            }
+            toast.error("Media upload failed. Select the file again to retry.");
             logVideoUploadLayout("upload failed, removing local media", {
               socialId,
               socialType,
@@ -584,9 +593,6 @@ export function MediaUploader({
         }
       } catch (_error) {
         // Upload process failed - individual errors already handled
-      } finally {
-        // Clear upload state when all uploads are done
-        setIsMediaUploading(false);
       }
     },
     [
@@ -598,9 +604,14 @@ export function MediaUploader({
       isGlobal,
       uploadAndSaveMedia,
       appendPersistedMediaToStore,
-      setIsMediaUploading,
       analytics,
     ]
+  );
+
+  const handleFileProcessing = useCallback(
+    (files: File[]) =>
+      withMediaUpload((isCurrent) => processFiles(files, isCurrent)),
+    [processFiles, withMediaUpload]
   );
 
   const handleDrop = useCallback(
@@ -684,7 +695,7 @@ export function MediaUploader({
     onDrop: handleDrop,
   };
 
-  const mediaGrid = mediaFiles.length > 0 && (
+  const mediaGrid = variant !== "actions" && mediaFiles.length > 0 && (
     <motion.div
       animate={{ opacity: 1, height: "auto" }}
       className={cn(
@@ -700,7 +711,7 @@ export function MediaUploader({
         {mediaFiles.map((media) => (
           <MediaPreview
             getPreviewAspectRatio={getPreviewAspectRatio}
-            key={media.id}
+            key={media.previewKey ?? media.id}
             media={media}
             onRemove={removeFile}
           />
@@ -772,7 +783,7 @@ export function MediaUploader({
             {mediaFiles.map((media) => (
               <MediaPreview
                 getPreviewAspectRatio={() => "aspect-[5/2] w-full"}
-                key={media.id}
+                key={media.previewKey ?? media.id}
                 media={media}
                 onRemove={removeFile}
               />

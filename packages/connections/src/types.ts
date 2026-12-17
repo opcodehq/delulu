@@ -38,10 +38,12 @@ export interface PlatformMeta {
 // ── Auth ──────────────────────────────────────────────────────────────────
 
 export interface ConnectContext {
+  tokenCipher?: TokenCipher["Service"];
   /** M2 signs this centrally with the workspace and initiator principal. */
   state?: string;
-  /** Instagram-only: opt-in insights scope (admin feature). */
+  /** Request optional reporting permissions where available. */
   includeInsights?: boolean;
+  includeAutomations?: boolean;
   /** Short-lived storage for per-attempt OAuth material such as PKCE. */
   temporaryStore?: ConnectionTemporaryStore;
 }
@@ -62,6 +64,8 @@ export interface ConnectionTemporaryStore {
  * provides Postgres persistence while connections stay framework-independent.
  */
 export interface CallbackContext {
+  includeAutomations?: boolean;
+  issuer?: string | null;
   /** Shared runtime cipher for encrypted multi-step selections. */
   tokenCipher?: TokenCipher["Service"];
   /** Raw provider state, verified centrally by the M2 API before dispatch. */
@@ -226,8 +230,14 @@ export interface PublishContext {
   socialProviderId: string;
   /** Provider-owned resumable state persisted with the post target. */
   providerState?: Record<string, unknown>;
+  /** Check the worker attempt and active destination without changing the checkpoint. */
+  isPublishActive?: (profileId: string) => Promise<boolean>;
   /** Durably replace provider state after each externally visible step. */
-  persistProviderState?: (state: Record<string, unknown>) => Promise<void>;
+  persistProviderState?: (
+    state: Record<string, unknown>,
+    /** Require the selected, active profile when recording intent before a write. Omit for receipts. */
+    guard?: { beforePublishTo: string }
+  ) => Promise<void>;
 }
 
 // ── The connection objects ─────────────────────────────────────────────────
@@ -250,6 +260,9 @@ export interface PlatformConnection {
 /** Publishing execution requires connection token storage. */
 export interface PlatformPublisher {
   id: PublishableSocialType;
+  /** Every thread segment is checkpointed with `publishSegments`, so a
+   * definite failure of a later segment can be retried without duplicates. */
+  checkpointsSegments?: true;
   publish(
     ctx: PublishContext
   ): Effect.Effect<PostResult, ConnectionError, ConnectionStore>;

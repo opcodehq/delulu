@@ -1,9 +1,29 @@
 import {
+  applyBlueskyOptions,
+  applyFarcasterChannel,
+  applyLinkedInOptions,
+  applyPinterestOptions,
+  applyThreadsOptions,
+  applyTikTokOptions,
   applyTwitterPostOptions,
+  applyYouTubeOptions,
+  type BlueskyCard,
+  type BlueskyPostReference,
+  checkThreadsPreview,
+  type LinkedInPostOptions,
+  type PinterestPostOptions,
   type SimplePostConnection,
+  type SimplePostSegment,
+  storySettings,
+  type ThreadsPostOptions,
+  type TikTokPostOptions,
   type TwitterPostOptions,
+  twitterPollIssue,
+  twitterReplyChoices,
+  type YouTubePostOptions,
 } from "@delulu/client";
 import { CliError } from "./cli-error.js";
+import { validateThreadTargets } from "./thread.js";
 
 export type PostIntent = "draft" | "schedule" | "publish_now";
 
@@ -101,6 +121,7 @@ export interface PostFlowAdapter {
   ) => Promise<PostMediaInput>;
   readonly create: (input: {
     readonly caption: string;
+    readonly segments?: readonly SimplePostSegment[];
     readonly connections: readonly PostConnectionInput[];
     readonly mediaIds: readonly string[];
     readonly intent: PostIntent;
@@ -114,14 +135,25 @@ export interface PostFlowAdapter {
 }
 
 export interface SubmitPostInput {
+  readonly threads?: ThreadsPostOptions;
+  readonly segments?: readonly SimplePostSegment[];
   readonly caption: string;
   readonly accountSelectors?: readonly string[];
   readonly mediaSources?: readonly string[];
-  readonly altText?: string;
+  readonly altTexts?: readonly string[];
   readonly intent: PostIntent;
   readonly idempotencyKey?: string;
   readonly scheduledAt?: string;
   readonly privacy?: string;
+  readonly pinterest?: PinterestPostOptions;
+  readonly linkedin?: LinkedInPostOptions;
+  readonly tiktok?: TikTokPostOptions;
+  readonly youtube?: YouTubePostOptions;
+  readonly blueskyCard?: BlueskyCard | null;
+  readonly blueskyReference?: BlueskyPostReference | null;
+  readonly farcasterChannel?: string;
+  readonly blueskyLanguages?: readonly string[];
+  readonly story?: boolean;
   readonly trialReel?: boolean;
   readonly graduationStrategy?: string;
   readonly twitter?: TwitterPostOptions;
@@ -175,24 +207,61 @@ export const validateTrialReelOptions = (input: {
   });
 };
 
-const replyRestrictions = ["everyone", "following", "mentioned"] as const;
-
 /** Parses the X flags of `delulu post` without network access. */
 export const parseTwitterOptions = (input: {
   readonly quote?: string;
+  readonly replyTo?: string;
+  readonly clearReplyTo?: boolean;
   readonly replies?: string;
   readonly article?: string;
+  readonly pollOption?: readonly string[];
+  readonly pollMinutes?: string;
+  readonly clearPoll?: boolean;
 }): TwitterPostOptions | undefined => {
   const replies = input.replies?.trim().toLowerCase();
-  const replyRestriction = replyRestrictions.find((value) => value === replies);
+  const replyRestriction = twitterReplyChoices.find(
+    (value) => value === replies
+  );
   if (replies !== undefined && replyRestriction === undefined) {
     throw new CliError({
       code: "INVALID_X_OPTIONS",
-      message: "--replies must be everyone, following, or mentioned",
+      message: "--replies must be one of " + twitterReplyChoices.join(", "),
+      exitCode: 2,
+    });
+  }
+  const hasPoll =
+    Boolean(input.pollOption?.length) || input.pollMinutes !== undefined;
+  if (hasPoll && input.clearPoll) {
+    throw new CliError({
+      code: "INVALID_X_OPTIONS",
+      message: "Choose a new X poll or --clear-poll",
+      exitCode: 2,
+    });
+  }
+  const poll = hasPoll
+    ? {
+        options: input.pollOption ?? [],
+        durationMinutes: Number(input.pollMinutes),
+      }
+    : undefined;
+  const issue = twitterPollIssue({ poll }, false);
+  if (issue) {
+    throw new CliError({
+      code: "INVALID_X_OPTIONS",
+      message: issue,
+      exitCode: 2,
+    });
+  }
+  if (input.clearReplyTo && input.replyTo !== undefined) {
+    throw new CliError({
+      code: "INVALID_X_OPTIONS",
+      message: "Choose --reply-to or --clear-reply-to",
       exitCode: 2,
     });
   }
   const options: TwitterPostOptions = {
+    replyToPost: input.clearReplyTo ? null : input.replyTo,
+    ...(input.clearPoll ? { poll: null } : poll ? { poll } : {}),
     replyRestriction,
     quotePost: input.quote,
     articleTitle: input.article,
@@ -223,6 +292,48 @@ export const splitValues = (values: readonly string[] = []) =>
     .flatMap((value) => value.split(","))
     .map((value) => value.trim())
     .filter(Boolean);
+
+export function mediaDescriptions(
+  sources: readonly string[],
+  descriptions: readonly string[]
+) {
+  if (!descriptions.length) {
+    return undefined;
+  }
+  if (
+    !sources.length ||
+    (descriptions.length !== 1 && descriptions.length !== sources.length)
+  ) {
+    throw new CliError({
+      code: "INVALID_MEDIA_DESCRIPTIONS",
+      message: "Provide one --alt for all media or one per --media in order",
+      exitCode: 2,
+    });
+  }
+  return descriptions.length === 1
+    ? sources.map(() => descriptions[0]!)
+    : descriptions;
+}
+
+export function describeMedia<T extends { readonly id: string }>(
+  media: readonly T[],
+  descriptions?: readonly string[]
+) {
+  return media.map((item, index) =>
+    descriptions ? { ...item, altText: descriptions[index]! } : item
+  );
+}
+
+export const matchesAuthorization = (
+  account: PostAccount & { readonly authorizationId?: string },
+  before: readonly PostAccount[],
+  platform: string,
+  authorizationId?: string
+) =>
+  account.platform.toLowerCase() === platform.toLowerCase() &&
+  (authorizationId
+    ? account.authorizationId === authorizationId
+    : !before.some((previous) => previous.id === account.id));
 
 export const canonicalAccountSelector = (
   account: Pick<PostAccount, "id" | "platform">
@@ -337,8 +448,29 @@ export const submitPost = async (
   adapter: PostFlowAdapter
 ): Promise<PostFlowResult> => {
   const trialReel = input.trialReel === true;
+  const story = input.story === true;
+  if (
+    story &&
+    (input.caption.trim() ||
+      input.altTexts?.length ||
+      trialReel ||
+      input.threads ||
+      input.farcasterChannel !== undefined ||
+      input.twitter ||
+      input.tiktok ||
+      input.linkedin ||
+      input.privacy ||
+      splitValues(input.mediaSources).length !== 1)
+  ) {
+    throw new CliError({
+      code: "INVALID_INSTAGRAM_STORY",
+      message:
+        "--story requires one image or video without a caption, alt text or other platform options",
+      exitCode: 2,
+    });
+  }
   const resolvedGraduationStrategy = validateTrialReelOptions(input);
-  if (!input.caption.trim()) {
+  if (!(story || input.segments || input.caption.trim())) {
     throw new CliError({
       code: "CONTENT_REQUIRED",
       message: "Caption cannot be empty",
@@ -373,9 +505,28 @@ export const submitPost = async (
     await adapter.listAccounts(),
     input.accountSelectors ?? []
   );
+  if (
+    story &&
+    accounts.some(
+      (account) =>
+        !["INSTAGRAM", "FACEBOOK"].includes(account.platform.toUpperCase())
+    )
+  ) {
+    throw new CliError({
+      code: "INVALID_INSTAGRAM_STORY",
+      message: "--story requires Instagram or Facebook Page targets",
+      exitCode: 2,
+    });
+  }
+  if (input.segments) {
+    validateThreadTargets(accounts);
+  }
   validateTrialReelTargets(trialReel, accounts);
   const baseConnections = accounts.map((account): PostConnectionInput => {
     const connection = { id: account.id, platform: account.platform };
+    if (story) {
+      return { ...connection, settings: storySettings(account.platform) };
+    }
     if (!trialReel || account.platform.toUpperCase() !== "INSTAGRAM") {
       return connection;
     }
@@ -386,23 +537,128 @@ export const submitPost = async (
         values: {
           shareToFeed: true,
           shareToStory: false,
-          trialReels: true,
+          trialReels: trialReel,
           graduationStrategy: resolvedGraduationStrategy ?? "MANUAL",
         },
       },
     };
   });
-  const connections = withTwitterOptions(baseConnections, input.twitter);
+  const targets = withTwitterOptions(baseConnections, input.twitter);
+  if (
+    input.twitter?.poll &&
+    (splitValues(input.mediaSources).length ||
+      input.segments?.[0]?.media?.length)
+  ) {
+    throw new CliError({
+      code: "INVALID_X_OPTIONS",
+      message: "An X poll needs a first post without media",
+      exitCode: 2,
+    });
+  }
+  let connections: PostConnectionInput[];
+  try {
+    connections = applyFarcasterChannel(targets, input.farcasterChannel);
+  } catch (cause) {
+    throw new CliError({
+      code: "INVALID_FARCASTER_CHANNEL",
+      message: cause instanceof Error ? cause.message : String(cause),
+      exitCode: 2,
+    });
+  }
+  try {
+    connections = applyBlueskyOptions(connections, input);
+  } catch (cause) {
+    throw new CliError({
+      code: "INVALID_BLUESKY_LANGUAGES",
+      message: cause instanceof Error ? cause.message : String(cause),
+      exitCode: 2,
+    });
+  }
+  try {
+    connections = applyLinkedInOptions(
+      connections,
+      input.linkedin,
+      input.privacy
+    );
+  } catch (cause) {
+    throw new CliError({
+      code: "INVALID_LINKEDIN_OPTIONS",
+      message: cause instanceof Error ? cause.message : String(cause),
+      exitCode: 2,
+    });
+  }
+  try {
+    connections = applyTikTokOptions(connections, input.tiktok, input.privacy);
+  } catch (cause) {
+    throw new CliError({
+      code: "INVALID_TIKTOK_OPTIONS",
+      message: cause instanceof Error ? cause.message : String(cause),
+      exitCode: 2,
+    });
+  }
+  try {
+    connections = applyYouTubeOptions(
+      connections,
+      input.youtube,
+      input.privacy
+    );
+  } catch (cause) {
+    throw new CliError({
+      code: "INVALID_YOUTUBE_OPTIONS",
+      message: cause instanceof Error ? cause.message : String(cause),
+      exitCode: 2,
+    });
+  }
+  if (input.pinterest) {
+    try {
+      connections = applyPinterestOptions(connections, input.pinterest);
+    } catch (cause) {
+      throw new CliError({
+        code: "INVALID_PINTEREST_OPTIONS",
+        message: cause instanceof Error ? cause.message : String(cause),
+        exitCode: 2,
+      });
+    }
+  }
+  if (input.threads) {
+    try {
+      connections = applyThreadsOptions(connections, input.threads);
+      const hasMedia = Boolean(
+        input.segments?.[0]?.media?.length ||
+          splitValues(input.mediaSources).length
+      );
+      for (const connection of connections) {
+        checkThreadsPreview(connection, hasMedia);
+      }
+    } catch (cause) {
+      throw new CliError({
+        code: "INVALID_THREADS_OPTIONS",
+        message: cause instanceof Error ? cause.message : String(cause),
+        exitCode: 2,
+      });
+    }
+  }
   const media = await Promise.all(
-    splitValues(input.mediaSources).map((source) =>
-      adapter.addMedia(source, input.altText)
+    splitValues(input.mediaSources).map((source, index) =>
+      adapter.addMedia(source, input.altTexts?.[index])
     )
   );
   if (media[0]) {
+    if (
+      story &&
+      !["IMAGE", "VIDEO"].includes(media[0].mediaType.toUpperCase())
+    ) {
+      throw new CliError({
+        code: "INVALID_INSTAGRAM_STORY",
+        message: "Story media must be an image or video",
+        exitCode: 2,
+      });
+    }
     validateTrialReelMedia(trialReel, media[0]);
   }
   const result = await adapter.create({
     caption: input.caption,
+    segments: input.segments,
     connections,
     mediaIds: media.map((item) => item.id),
     intent: input.intent,

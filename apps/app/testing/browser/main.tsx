@@ -1,7 +1,10 @@
 /// <reference types="vite/client" />
 
+import { createBrandDomainClient } from "@delulu/client";
 import { lazy, Suspense } from "react";
 import ExtensionAuthSuccessPage from "@/app/extension-auth-success/page";
+import { FacebookPageSelect } from "@/app/facebook-page-select/facebook-page-select";
+import { GoogleBusinessLocationSelect } from "@/app/google-business-location-select/google-business-location-select";
 import { LinkedInAccountSelect } from "@/app/linkedin-account-select/linkedin-account-select";
 import "@/app/styles.css";
 import { DesignSystemProvider } from "@delulu/design-system";
@@ -18,6 +21,7 @@ import { CancellationFlow } from "@/features/billing/cancellation-flow";
 import ConnectedAccounts from "@/features/connections/connected-accounts";
 import { DashboardClient } from "@/features/dashboard/dashboard-client";
 import { OrganizationSettings } from "@/features/organization/organization-settings";
+import { BulkUploadPage } from "@/features/publishing/bulk-upload/bulk-upload-page";
 import { CalendarClient } from "@/features/publishing/calendar/calendar-client";
 import { PostCreator } from "@/features/publishing/editor/post-creator";
 import PostsClient from "@/features/publishing/posts/posts-client";
@@ -29,6 +33,8 @@ import { PublicBrandPreview } from "@/testing/browser/brand-preview";
 import { ControlPreview } from "@/testing/browser/control-preview";
 import { DmPreview } from "@/testing/browser/dm-preview";
 import { installFixtures, pending, requests } from "@/testing/browser/fixtures";
+import { GoogleAdsPreview } from "@/testing/browser/google-ads-preview";
+import { MetaPreview } from "@/testing/browser/meta-preview";
 import { navigate, usePathname } from "@/testing/browser/navigation";
 import { TwitterEditorFixture } from "@/testing/browser/twitter-preview";
 
@@ -47,7 +53,7 @@ const EngagementChart = lazy(() =>
 const chartPoints = Array.from({ length: 30 }, (_, i) => ({
   date: new Date(Date.UTC(2026, 8, i + 1)).toISOString(),
   impressions: 80 + i * 12 + (i % 3) * 40,
-  reach: 40 + i * 8,
+  reach: i === 8 ? null : 40 + i * 8,
   profileViews: 10 + i * 2,
   engagements: 12 + i,
   followersGained: i % 5,
@@ -62,6 +68,10 @@ function ChartPreview() {
     </main>
   );
 }
+const domains = createBrandDomainClient({
+  baseUrl: location.origin,
+  getToken: () => "fixture",
+});
 function App() {
   const route = usePathname();
   return (
@@ -75,10 +85,18 @@ function App() {
         }}
         searchParams={location.search}
       >
-        {route.startsWith("/b/") ? (
-          <PublicBrandPreview key={route} slug={route.slice(3)} />
+        {route === "/__google-ads" ? (
+          <GoogleAdsPreview />
+        ) : route === "/__meta" ? (
+          <MetaPreview />
+        ) : route.startsWith("/b/") ? (
+          <PublicBrandPreview key={route} path={route.slice(3)} />
         ) : route.startsWith("/share/") ? (
           <SharedPostPage token={route.slice("/share/".length)} />
+        ) : route === "/google-business-location-select" ? (
+          <GoogleBusinessLocationSelect />
+        ) : route === "/facebook-page-select" ? (
+          <FacebookPageSelect />
         ) : route === "/linkedin-account-select" ? (
           <LinkedInAccountSelect />
         ) : route === "/extension-auth-success" ? (
@@ -97,6 +115,8 @@ function App() {
               <ChartPreview />
             ) : route === "/socials" ? (
               <ConnectedAccounts />
+            ) : route === "/bulk-upload" ? (
+              <BulkUploadPage />
             ) : route === "/post" || route.startsWith("/post/") ? (
               <StoreProvider>
                 <PostCreator
@@ -114,10 +134,14 @@ function App() {
                 <h1>Account retention</h1>
                 <CancellationFlow agencyId={route.split("/").at(-1)} />
               </main>
+            ) : route === "/__domains" ? (
+              <AgencyClient domains={domains} />
             ) : route === "/agency" ? (
               <AgencyClient />
             ) : route === "/articles" ||
               route === "/articles/wordpress-callback" ||
+              route === "/articles/shopify-callback" ||
+              route === "/articles/wix-callback" ||
               route === "/articles/webflow-callback" ? (
               <ArticlesClient />
             ) : route === "/posts" ? (
@@ -146,7 +170,13 @@ function App() {
   );
 }
 const root = createRoot(document.getElementById("root")!);
-root.render(<App />);
+if (location.pathname === "/__brand-entry") {
+  import("../../../api/src/brand-welcome").then(({ welcomePage }) =>
+    Object.assign(window, { welcomePage })
+  );
+} else {
+  root.render(<App />);
+}
 const frame = () =>
   new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 async function settled(title: string) {

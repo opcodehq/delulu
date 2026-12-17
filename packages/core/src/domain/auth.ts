@@ -14,6 +14,7 @@ export const SCOPES = [
   "accounts:read",
   "accounts:write",
   "stats:read",
+  "webhooks:read",
   "billing:write",
   "media:write",
   "files:read",
@@ -25,6 +26,7 @@ export const SCOPES = [
   "members:read",
   "members:write",
   "apikeys:write",
+  "webhooks:write",
 ] as const;
 
 export const Scope = Schema.Literals(SCOPES);
@@ -49,6 +51,7 @@ const READ_SCOPES = [
   "posts:read",
   "accounts:read",
   "stats:read",
+  "webhooks:read",
   "reviews:read",
   "members:read",
   "files:read",
@@ -84,6 +87,7 @@ export const roleScopeCeiling: Record<WorkspaceRole, readonly Scope[]> = {
     "reviews:write",
     "members:write",
     "apikeys:write",
+    "webhooks:write",
   ],
   owner: [
     ...READ_SCOPES,
@@ -95,6 +99,7 @@ export const roleScopeCeiling: Record<WorkspaceRole, readonly Scope[]> = {
     "reviews:write",
     "members:write",
     "apikeys:write",
+    "webhooks:write",
     "billing:write",
   ],
 };

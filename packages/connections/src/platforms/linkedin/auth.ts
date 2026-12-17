@@ -48,7 +48,12 @@ export const linkedinAuth: PlatformAuth = {
   getConnectUrl(ctx?: ConnectContext): string {
     const clientId = process.env.LINKEDIN_CLIENT_ID ?? "";
     const callbackUrl = process.env.LINKEDIN_CALLBACK_URL ?? "";
-    const scopes = SCOPES.join("%20");
+    const scopes = (
+      ctx?.includeInsights &&
+      process.env.LINKEDIN_MEMBER_ANALYTICS_ENABLED === "true"
+        ? [...SCOPES, "r_member_postAnalytics"]
+        : SCOPES
+    ).join("%20");
 
     const state = ctx?.state ? `&state=${encodeURIComponent(ctx.state)}` : "";
     return `https://www.linkedin.com/oauth/v2/authorization?response_type=code&client_id=${clientId}&redirect_uri=${callbackUrl}&scope=${scopes}${state}`;
@@ -158,11 +163,12 @@ export const linkedinAuth: PlatformAuth = {
         metadata: { linkedinTargetType: "member" },
       } as const;
 
-      if (!ctx.tokenCipher) {
+      if (!(ctx.tokenCipher && ctx.state)) {
         throw new Error("LinkedIn target encryption is unavailable");
       }
       const selectionId = await storeLinkedInTargets({
         cipher: ctx.tokenCipher,
+        state: ctx.state,
         userId: ctx.userId,
         temporaryStore: ctx.temporaryStore,
         targets: [
@@ -187,7 +193,7 @@ export const linkedinAuth: PlatformAuth = {
       });
 
       return callbackRedirect(
-        `/linkedin-account-select?selection=${encodeURIComponent(selectionId)}&state=${encodeURIComponent(ctx.state ?? "")}${pageDiscoveryFailed ? "&pages=unavailable" : ""}`
+        `/linkedin-account-select?selection=${encodeURIComponent(selectionId)}&state=${encodeURIComponent(ctx.state)}${pageDiscoveryFailed ? "&pages=unavailable" : ""}`
       );
     } catch (error) {
       console.error("LinkedIn callback error:", error);

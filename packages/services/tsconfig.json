@@ -1,6 +1,5 @@
 {
   "extends": "@delulu/typescript-config/base.json",
-  "compilerOptions": { "baseUrl": ".", "paths": { "@delulu/*": ["../*"] } },
   "include": ["src/**/*.ts"],
   "exclude": ["node_modules", "dist"]
 }

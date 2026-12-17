@@ -1,6 +1,7 @@
 import {
   Connection,
   ConnectionId,
+  MediaId,
   makeConnectionRepository,
   makeId,
   makeTokenCipher,
@@ -31,6 +32,16 @@ import { JobService } from "../../src/jobs";
 import { communityProductQuota } from "./product-policy";
 
 const intents: JobIntent[] = [];
+
+function readyImage(workspaceId: string) {
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const id = makeId(MediaId);
+    yield* sql`INSERT INTO media(id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,status) VALUES
+       (${id},${workspaceId},${id},'https://example.test/photo.jpg','image','image/jpeg',10,'ready')`;
+    return { id };
+  });
+}
 let rejectCancellation = false;
 
 import { LifecycleService } from "../../src/lifecycle";
@@ -77,7 +88,7 @@ beforeAll(() => {
   const Posts = PostService.layer.pipe(
     Layer.provide([Jobs, communityProductQuota])
   );
-  const Reviews = ReviewService.layer.pipe(Layer.provide(Jobs));
+  const Reviews = ReviewService.layer.pipe(Layer.provide([Jobs, Posts]));
   const StateConfig = Layer.succeed(
     ConnectionStateConfig,
     ConnectionStateConfig.of({ secret: "integration-state-secret" })
@@ -230,6 +241,424 @@ describe("M2 PostService and JobService", () => {
     );
   });
 
+  it("checks every TikTok attachment, audience and photo title before review or delivery", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const identity = yield* IdentityService;
+        const connections = yield* ConnectionsService;
+        const memberships = yield* MembershipService;
+        const posts = yield* PostService;
+        const owner = yield* identity.resolve({ sub: crypto.randomUUID() });
+        const workspaceId = owner.personalWorkspace!.id;
+        const member = Option.getOrThrow(
+          yield* memberships.resolve({ workspaceId, userId: owner.user.id })
+        );
+        const actor = { memberId: member.memberId, role: member.role };
+        yield* connections.upsertFromOAuth(workspaceId, {
+          socialType: "TIKTOK",
+          profileId: crypto.randomUUID(),
+          accessToken: "access-secret",
+        });
+        const account = (yield* connections.list(workspaceId, 10, 0)).data[0]!;
+        const image = yield* readyImage(workspaceId);
+        const video = { id: makeId(MediaId) };
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO media(id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,status) VALUES
+       (${video.id},${workspaceId},${video.id},'https://example.test/video.mp4','video','video/mp4',10,'ready')`;
+        const submit = (
+          media: { id: string }[],
+          mode: "draft" | "review" | "schedule" | "publish_now",
+          title = "",
+          promotionContent: "NONE" | "PAID" | "BOTH" = "NONE"
+        ) => {
+          const groupId = makeId(PostGroupId);
+          return posts.create({
+            workspaceId,
+            actor,
+            value: {
+              intent: mode === "review" ? "schedule" : mode,
+              submitForReview: mode === "review",
+              groups: [
+                {
+                  id: groupId,
+                  isDefault: true,
+                  segments: [{ media, text: "Caption", title }],
+                },
+              ],
+              targets: [
+                {
+                  groupId,
+                  connectionId: account.id,
+                  scheduledAt:
+                    mode === "schedule" || mode === "review"
+                      ? new Date(Date.now() + 60_000).toISOString()
+                      : null,
+                  settings: {
+                    platform: "TIKTOK",
+                    values: {
+                      privacy: "SELF_ONLY",
+                      allowComments: false,
+                      allowStitch: false,
+                      allowDuet: false,
+                      promotionContent,
+                    },
+                  },
+                },
+              ],
+            },
+          });
+        };
+        yield* submit([], "draft");
+        for (const [attempt, reason] of [
+          [submit([image, video], "review"), "mixing"],
+          [submit([video, video], "schedule"), "only one video"],
+          [
+            submit([image, { id: makeId(MediaId) }], "publish_now"),
+            "available photo",
+          ],
+          [submit([image], "schedule", "x".repeat(91)), "90"],
+          [submit([image], "schedule", "", "PAID"), "Paid partnerships"],
+          [submit([video], "review", "", "BOTH"), "Paid partnerships"],
+        ] as const) {
+          expect(yield* attempt.pipe(Effect.flip)).toMatchObject({
+            _tag: "ValidationError",
+            issues: expect.arrayContaining([
+              expect.objectContaining({
+                message: expect.stringContaining(reason),
+              }),
+            ]),
+          });
+        }
+        yield* submit(
+          [image, yield* readyImage(workspaceId)],
+          "schedule",
+          "x".repeat(90)
+        );
+        yield* submit([video], "publish_now");
+      }).pipe(Effect.provide(AppLayer))
+    );
+  });
+
+  it("allows incomplete Instagram drafts but rejects invalid Stories and threads at scheduling", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const identity = yield* IdentityService;
+        const connections = yield* ConnectionsService;
+        const posts = yield* PostService;
+        const memberships = yield* MembershipService;
+        const owner = yield* identity.resolve({ sub: crypto.randomUUID() });
+        const workspaceId = owner.personalWorkspace!.id;
+        const member = Option.getOrThrow(
+          yield* memberships.resolve({ workspaceId, userId: owner.user.id })
+        );
+        const actor = { memberId: member.memberId, role: member.role };
+        yield* connections.upsertFromOAuth(workspaceId, {
+          socialType: "INSTAGRAM",
+          profileId: crypto.randomUUID(),
+          accessToken: "access-secret",
+        });
+        const account = (yield* connections.list(workspaceId, 10, 0)).data[0]!;
+        const groupId = makeId(PostGroupId);
+        const settings = {
+          platform: "INSTAGRAM",
+          values: {
+            shareToFeed: false,
+            shareToStory: true,
+            trialReels: false,
+            graduationStrategy: "MANUAL",
+          },
+        } as const;
+        const value = {
+          groups: [
+            {
+              id: groupId,
+              isDefault: true,
+              segments: [{ text: "Incomplete", media: [] }],
+            },
+          ],
+          targets: [
+            {
+              connectionId: account.id,
+              groupId,
+              settings,
+              scheduledAt: new Date(Date.now() + 60_000).toISOString(),
+            },
+          ],
+        };
+        const saved = yield* posts.create({
+          workspaceId,
+          actor,
+          value: { ...value, intent: "draft" },
+        });
+        expect(
+          (yield* posts.get(workspaceId, saved.id)).targets[0]?.settings
+        ).toEqual(settings);
+        const failure = yield* posts
+          .create({ workspaceId, actor, value })
+          .pipe(Effect.flip);
+        expect(failure).toMatchObject({
+          _tag: "ValidationError",
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              message: "Use one image or video for an Instagram Story",
+            }),
+          ]),
+        });
+        const image = makeId(MediaId);
+        const video = makeId(MediaId);
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO media(id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,status) VALUES
+        (${image},${workspaceId},${image},'https://example.test/a.jpg','image','image/jpeg',10,'ready'),
+        (${video},${workspaceId},${video},'https://example.test/a.mp4','video','video/mp4',10,'ready')`;
+        const feed = (
+          ids: string[],
+          text = "Caption",
+          mode: "draft" | "publish_now" | "schedule" | "review" = "schedule",
+          trialReels = false
+        ) => {
+          const id = makeId(PostGroupId);
+          return posts.create({
+            workspaceId,
+            actor,
+            value: {
+              intent: mode === "review" ? "schedule" : mode,
+              submitForReview: mode === "review",
+              groups: [
+                {
+                  id,
+                  isDefault: true,
+                  segments: [{ text, media: ids.map((id) => ({ id })) }],
+                },
+              ],
+              targets: [
+                {
+                  connectionId: account.id,
+                  groupId: id,
+                  scheduledAt:
+                    mode === "schedule" || mode === "review"
+                      ? value.targets[0]!.scheduledAt
+                      : null,
+                  settings: {
+                    ...settings,
+                    values: {
+                      ...settings.values,
+                      shareToStory: false,
+                      shareToFeed: !trialReels,
+                      trialReels,
+                    },
+                  },
+                },
+              ],
+            },
+          });
+        };
+        yield* feed([], "Incomplete", "draft");
+        for (const mode of ["schedule", "publish_now", "review"] as const) {
+          expect(
+            yield* feed([], "Missing image", mode).pipe(Effect.flip),
+            mode
+          ).toMatchObject({
+            _tag: "ValidationError",
+            issues: expect.arrayContaining([
+              expect.objectContaining({
+                message: "Instagram requires at least one image or video",
+              }),
+            ]),
+          });
+        }
+        const other = yield* identity.resolve({ sub: crypto.randomUUID() });
+        const foreign = yield* readyImage(other.personalWorkspace!.id);
+        const deleted = yield* readyImage(workspaceId);
+        yield* sql`UPDATE media SET deleted_at=now() WHERE id=${deleted.id}`;
+        const doc = makeId(MediaId);
+        yield* sql`INSERT INTO media(id,workspace_id,bucket_key,url,media_type,mime_type,size_bytes,status) VALUES
+        (${doc},${workspaceId},${doc},'https://example.test/a.pdf','document','application/pdf',10,'ready')`;
+        for (const unavailable of [
+          foreign.id,
+          deleted.id,
+          doc,
+          makeId(MediaId),
+        ]) {
+          expect(
+            yield* feed([image, unavailable]).pipe(Effect.flip)
+          ).toMatchObject({
+            _tag: "ValidationError",
+            issues: expect.arrayContaining([
+              expect.objectContaining({
+                message: expect.stringContaining("available image or video"),
+              }),
+            ]),
+          });
+        }
+        expect(
+          yield* feed([image], "x".repeat(2201)).pipe(Effect.flip)
+        ).toMatchObject({
+          _tag: "ValidationError",
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              message: expect.stringContaining("2200"),
+            }),
+          ]),
+        });
+        expect(
+          yield* feed(Array.from({ length: 21 }, () => image)).pipe(Effect.flip)
+        ).toMatchObject({
+          _tag: "ValidationError",
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              message: expect.stringContaining("at most 20"),
+            }),
+          ]),
+        });
+        yield* feed([image, video], "x".repeat(2200));
+        const submitTrial = (
+          ids: string[],
+          mode: "draft" | "schedule" | "publish_now"
+        ) => feed(ids, "Trial", mode, true);
+        yield* submitTrial([image], "draft");
+        for (const ids of [[image], [video, image], [makeId(MediaId)]]) {
+          expect(
+            yield* submitTrial(ids, "schedule").pipe(Effect.flip)
+          ).toMatchObject({
+            _tag: "ValidationError",
+            issues: expect.arrayContaining([
+              expect.objectContaining({
+                message: expect.stringContaining("Trial Reel"),
+              }),
+            ]),
+          });
+        }
+        expect(
+          yield* submitTrial([image], "publish_now").pipe(Effect.flip)
+        ).toMatchObject({ _tag: "ValidationError" });
+        yield* submitTrial([video], "schedule");
+        const thread = {
+          groups: [
+            {
+              id: groupId,
+              isDefault: true,
+              segments: [
+                { text: "First", media: [] },
+                { text: "Second", media: [] },
+              ],
+            },
+          ],
+          targets: value.targets.map((target) => ({
+            ...target,
+            settings: {
+              ...settings,
+              values: {
+                ...settings.values,
+                shareToStory: false,
+                shareToFeed: true,
+              },
+            },
+          })),
+        };
+        yield* posts.create({
+          workspaceId,
+          actor,
+          value: { ...thread, intent: "draft" },
+        });
+        const invalidThread = yield* posts
+          .create({ workspaceId, actor, value: thread })
+          .pipe(Effect.flip);
+        expect(invalidThread).toMatchObject({
+          _tag: "ValidationError",
+          issues: expect.arrayContaining([
+            {
+              path: "targets[0].groupId",
+              message: "Threads aren't supported. Keep a single post",
+            },
+          ]),
+        });
+      }).pipe(Effect.provide(AppLayer))
+    );
+  });
+
+  it("preserves private Facebook drafts and blocks public Page delivery", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const identity = yield* IdentityService;
+        const connections = yield* ConnectionsService;
+        const posts = yield* PostService;
+        const memberships = yield* MembershipService;
+        const owner = yield* identity.resolve({ sub: crypto.randomUUID() });
+        const workspaceId = owner.personalWorkspace!.id;
+        const member = Option.getOrThrow(
+          yield* memberships.resolve({ workspaceId, userId: owner.user.id })
+        );
+        const actor = { memberId: member.memberId, role: member.role };
+        yield* connections.upsertFromOAuth(workspaceId, {
+          socialType: "FACEBOOK",
+          profileId: crypto.randomUUID(),
+          accessToken: "access-secret",
+        });
+        const account = (yield* connections.list(workspaceId, 10, 0)).data[0]!;
+        const groupId = makeId(PostGroupId);
+        const settings = {
+          platform: "FACEBOOK",
+          values: {
+            privacy: "ONLY_ME",
+            destinationLink: "https://example.test/story",
+          },
+        } as const;
+        const value = {
+          groups: [
+            {
+              id: groupId,
+              isDefault: true,
+              segments: [{ text: "Private", media: [] }],
+            },
+          ],
+          targets: [
+            { connectionId: account.id, groupId, settings, scheduledAt: null },
+          ],
+        };
+        const saved = yield* posts.create({
+          workspaceId,
+          actor,
+          value: { ...value, intent: "draft" },
+        });
+        expect(
+          (yield* posts.get(workspaceId, saved.id)).targets[0]?.settings
+        ).toEqual(settings);
+        const implicit = yield* posts.create({ workspaceId, actor, value });
+        expect(implicit.status).toBe("draft");
+        expect(implicit.targets[0]?.settings).toEqual(settings);
+        const scheduled = yield* posts
+          .create({
+            workspaceId,
+            actor,
+            value: {
+              ...value,
+              targets: value.targets.map((target) => ({
+                ...target,
+                scheduledAt: new Date(Date.now() + 60_000).toISOString(),
+              })),
+            },
+          })
+          .pipe(Effect.flip);
+        expect(scheduled._tag).toBe("ValidationError");
+        const failure = yield* posts
+          .create({
+            workspaceId,
+            actor,
+            value: { ...value, intent: "publish_now" },
+          })
+          .pipe(Effect.flip);
+        expect(failure).toMatchObject({
+          _tag: "ValidationError",
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              path: "targets[0].settings.values.privacy",
+            }),
+          ]),
+        });
+      }).pipe(Effect.provide(AppLayer))
+    );
+  });
+
   it("atomically creates a scheduled post, target, and idempotent publish job", async () => {
     const externalSubmissionId = `submission-${crypto.randomUUID()}`;
     const program = Effect.gen(function* () {
@@ -269,7 +698,9 @@ describe("M2 PostService and JobService", () => {
           {
             id: groupId,
             isDefault: true,
-            segments: [{ text: "Scheduled", media: [] }],
+            segments: [
+              { text: "Scheduled", media: [yield* readyImage(workspaceId)] },
+            ],
           },
         ],
         targets: [
@@ -510,6 +941,7 @@ describe("M2 PostService and JobService", () => {
           graduationStrategy: "MANUAL" as const,
         },
       };
+      const photo = yield* readyImage(workspaceId);
       const post = yield* posts.create({
         workspaceId,
         actor: { memberId: member.memberId, role: "editor" },
@@ -518,7 +950,12 @@ describe("M2 PostService and JobService", () => {
             {
               id: groupId,
               isDefault: true,
-              segments: [{ text: "Mixed schedules", media: [] }],
+              segments: [
+                {
+                  text: "Mixed schedules",
+                  media: [photo],
+                },
+              ],
             },
           ],
           targets: [
@@ -538,13 +975,33 @@ describe("M2 PostService and JobService", () => {
           source: "api",
         },
       });
-      yield* reviews.act({
-        workspaceId,
-        postId: post.id,
-        memberId: member.memberId,
-        role: "owner",
-        action: { action: "approve", missedSlot: "publish_now" },
+      const approve = () =>
+        reviews.act({
+          workspaceId,
+          postId: post.id,
+          memberId: member.memberId,
+          role: "owner",
+          action: { action: "approve", missedSlot: "publish_now" },
+        });
+      yield* sql`UPDATE media SET deleted_at=now() WHERE id=${photo.id}`;
+      expect(yield* approve().pipe(Effect.flip)).toMatchObject({
+        _tag: "ConflictError",
+        message: expect.stringContaining("available image or video"),
       });
+      expect((yield* posts.get(workspaceId, post.id)).status).toBe(
+        "pending_review"
+      );
+      for (const target of post.targets) {
+        expect(
+          intents.some(
+            (intent) =>
+              intent.key === `publish-target:${target.id}` &&
+              intent.job !== null
+          )
+        ).toBe(false);
+      }
+      yield* sql`UPDATE media SET deleted_at=null WHERE id=${photo.id}`;
+      yield* approve();
       return yield* sql<{
         id: string;
         scheduledAt: Date | null;
@@ -601,7 +1058,12 @@ describe("M2 PostService and JobService", () => {
             {
               id: groupId,
               isDefault: true,
-              segments: [{ text: "Needs approval", media: [] }],
+              segments: [
+                {
+                  text: "Needs approval",
+                  media: [yield* readyImage(workspaceId)],
+                },
+              ],
             },
           ],
           targets: [
@@ -627,13 +1089,22 @@ describe("M2 PostService and JobService", () => {
         (i) =>
           i.key === `publish-target:${post.targets[0]?.id}` && i.job !== null
       ).length;
-      yield* posts.updateTarget({
-        workspaceId,
-        postId: post.id,
-        targetId: post.targets[0]?.id ?? "",
-        scheduledAt: null,
-        actor: { memberId: member.memberId, role: "editor" },
-      });
+      // Clearing the date must not turn approval into immediate publication.
+      const cleared = yield* posts
+        .updateTarget({
+          workspaceId,
+          postId: post.id,
+          targetId: post.targets[0]?.id ?? "",
+          scheduledAt: null,
+          actor: { memberId: member.memberId, role: "editor" },
+        })
+        .pipe(Effect.flip);
+      expect(cleared._tag).toBe("ConflictError");
+      const retained = yield* posts.get(workspaceId, post.id);
+      expect(retained.targets[0]?.scheduledAt).toBe(
+        post.targets[0]?.scheduledAt
+      );
+      expect(retained.selectedRevisionId).toBe(post.selectedRevisionId);
       const reviews = yield* sql<{
         status: string;
       }>`SELECT status FROM post_reviews WHERE post_id = ${post.id}`;
@@ -694,7 +1165,7 @@ describe("M2 PostService and JobService", () => {
     expect(result.total).toBe(1);
   });
 
-  it("moves a connection after the destination user proves provider ownership", async () => {
+  it("isolates OAuth transfer credentials until the destination user confirms ownership", async () => {
     const program = Effect.gen(function* () {
       const identity = yield* IdentityService;
       const connections = yield* ConnectionsService;
@@ -743,6 +1214,17 @@ describe("M2 PostService and JobService", () => {
       if (!(result.status === "transfer_required" && result.transferToken)) {
         return yield* Effect.die("missing OAuth transfer grant");
       }
+      const sql = yield* SqlClient.SqlClient;
+      const read = () =>
+        sql<{
+          accessToken: string;
+          workspaceId: string;
+        }>`SELECT access_token,workspace_id FROM connections WHERE id=${connection.id}`;
+      const original = {
+        accessToken: "old-opaque",
+        workspaceId: source.personalWorkspace.id,
+      };
+      expect((yield* read())[0]).toEqual(original);
       const unauthorized = yield* connections
         .confirmOAuthTransfer({
           connectionId: connection.id,
@@ -755,12 +1237,21 @@ describe("M2 PostService and JobService", () => {
           transferToken: result.transferToken,
         })
         .pipe(Effect.result);
+      expect((yield* read())[0]).toEqual(original);
       yield* connections.confirmOAuthTransfer({
         connectionId: connection.id,
         destinationWorkspaceId: destination.personalWorkspace.id,
         auth,
         transferToken: result.transferToken,
       });
+      const transferred = (yield* read())[0]!;
+      expect(transferred.workspaceId).toBe(destination.personalWorkspace.id);
+      expect(
+        yield* makeTokenCipher("integration-encryption-secret").decrypt({
+          ciphertext: transferred.accessToken,
+          cipherVersion: "v1",
+        })
+      ).toBe("fresh-provider-token");
       const list = yield* connections.list(
         destination.personalWorkspace.id,
         10,
@@ -848,8 +1339,16 @@ describe("X publishing settings persistence", () => {
         const groupId = makeId(PostGroupId);
         for (const values of [
           {
+            replyRestriction: "subscribers" as const,
+            poll: { options: ["Morning", "Evening"], durationMinutes: 120 },
+          },
+          {
             replyRestriction: "following" as const,
             quoteTweetId: "https://x.com/wiz/status/1234567890123456789",
+          },
+          {
+            replyRestriction: "everyone" as const,
+            replyToTweetId: "1987654321098765432",
           },
           {
             replyRestriction: "everyone" as const,
@@ -920,6 +1419,87 @@ describe("X publishing settings persistence", () => {
           })
           .pipe(Effect.flip);
         expect(rejected._tag).toBe("ValidationError");
+      }).pipe(Effect.provide(AppLayer))
+    );
+  });
+});
+
+describe("YouTube metadata", () => {
+  it("round trips disclosure and metadata and blocks unsupported restrictions at delivery", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const identity = yield* IdentityService;
+        const memberships = yield* MembershipService;
+        const posts = yield* PostService;
+        const connections = yield* makeConnectionRepository();
+        const resolved = yield* identity.resolve({
+          sub: `clerk_${crypto.randomUUID()}`,
+        });
+        const workspaceId = resolved.personalWorkspace!.id;
+        const member = Option.getOrThrow(
+          yield* memberships.resolve({ workspaceId, userId: resolved.user.id })
+        );
+        const actor = { memberId: member.memberId, role: member.role };
+        const connection = yield* connections.insert(
+          Connection.insert.make({
+            id: makeId(ConnectionId),
+            legacyConvexId: null,
+            workspaceId,
+            platform: "YOUTUBE",
+            profileId: crypto.randomUUID(),
+            username: "writer",
+            displayName: "Writer",
+            accessToken: "opaque",
+            refreshToken: null,
+            cipherVersion: "v1",
+            expiresAt: null,
+            metadata: {},
+          })
+        );
+        const groupId = makeId(PostGroupId);
+        const values = {
+          privacy: "UNLISTED" as const,
+          madeForKids: false,
+          containsSyntheticMedia: true,
+          hasPaidProductPlacement: true,
+          ageRestriction: true,
+        };
+        const segment = {
+          text: "Description",
+          title: "Title",
+          tags: ["one", "two words"],
+          media: [],
+        };
+        const value = {
+          groups: [{ id: groupId, isDefault: true, segments: [segment] }],
+          targets: [
+            {
+              connectionId: connection.id,
+              groupId,
+              settings: { platform: "YOUTUBE" as const, values },
+              scheduledAt: null,
+            },
+          ],
+        };
+        const draft = yield* posts.create({ workspaceId, actor, value });
+        const read = yield* posts.get(workspaceId, draft.id);
+        expect(read.targets[0]?.settings.values).toEqual(values);
+        expect(read.groups[0]?.segments[0]).toMatchObject(segment);
+        const error = yield* posts
+          .create({
+            workspaceId,
+            actor,
+            value: { ...value, intent: "publish_now" },
+          })
+          .pipe(Effect.flip);
+        expect(error).toMatchObject({
+          _tag: "ValidationError",
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              message: expect.stringContaining("age restriction"),
+            }),
+          ]),
+        });
       }).pipe(Effect.provide(AppLayer))
     );
   });

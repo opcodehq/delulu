@@ -13,11 +13,8 @@ import {
 import { Switch } from "@delulu/design-system/components/ui/switch";
 import { useStore } from "@/features/publishing/store";
 
-const VISIBILITY: { value: YouTubeSettings["privacy"]; label: string }[] = [
-  { value: "PUBLIC", label: "Public" },
-  { value: "UNLISTED", label: "Unlisted" },
-  { value: "PRIVATE", label: "Private" },
-];
+import { youtubeVisibility } from "@/features/publishing/youtube-visibility";
+import { YouTubeCategory } from "./youtube-category";
 
 export function YouTubeSettingsDisplay({ providerId }: { providerId: string }) {
   const setProviderSettings = useStore((state) => state.setProviderSettings);
@@ -49,9 +46,9 @@ export function YouTubeSettingsDisplay({ providerId }: { providerId: string }) {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {VISIBILITY.map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {option.label}
+            {Object.entries(youtubeVisibility).map(([value, label]) => (
+              <SelectItem key={value} value={value}>
+                {label}
               </SelectItem>
             ))}
           </SelectContent>
@@ -71,6 +68,60 @@ export function YouTubeSettingsDisplay({ providerId }: { providerId: string }) {
           onCheckedChange={(madeForKids) => update({ madeForKids })}
         />
       </div>
+      <div className="flex items-start justify-between gap-4">
+        <div className="space-y-1">
+          <Label htmlFor={`youtube-synthetic-${providerId}`}>
+            Altered or synthetic content
+          </Label>
+          <p className="text-muted-foreground text-xs">
+            Disclose realistic scenes or people created or changed digitally.
+          </p>
+        </div>
+        <Switch
+          checked={settings.containsSyntheticMedia ?? false}
+          id={`youtube-synthetic-${providerId}`}
+          onCheckedChange={(containsSyntheticMedia) =>
+            update({ containsSyntheticMedia })
+          }
+        />
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor={`youtube-placement-${providerId}`}>
+          Paid product placement
+        </Label>
+        <Select
+          onValueChange={(value) =>
+            update({
+              hasPaidProductPlacement:
+                value === "unset" ? undefined : value === "true",
+            })
+          }
+          value={String(settings.hasPaidProductPlacement ?? "unset")}
+        >
+          <SelectTrigger
+            className="w-full"
+            id={`youtube-placement-${providerId}`}
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="unset">Unspecified</SelectItem>
+            <SelectItem value="true">Yes</SelectItem>
+            <SelectItem value="false">No</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <YouTubeCategory
+        category={settings.category}
+        onChange={(category) => update({ category })}
+        providerId={providerId}
+      />
+      {settings.ageRestriction && (
+        <p role="alert">
+          YouTube cannot apply the saved age restriction through this upload.
+          Remove this target or publish directly on YouTube.
+        </p>
+      )}
     </div>
   );
 }

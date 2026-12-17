@@ -7,6 +7,7 @@ import type {
   CmsConnectionView,
 } from "@delulu/core/domain/article";
 import type { ArticleContent } from "@delulu/core/domain/content";
+import { wixTermFields } from "@delulu/core/publishing/wix";
 import { Button } from "@delulu/design-system/components/ui/button";
 import {
   Card,
@@ -16,7 +17,7 @@ import {
 } from "@delulu/design-system/components/ui/card";
 import { Input } from "@delulu/design-system/components/ui/input";
 import { Textarea } from "@delulu/design-system/components/ui/textarea";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { PageShell } from "@/shell/navigation/page-shell";
 import { useApiClient } from "@/shell/providers/api-client";
 import { useWorkspaceSelection } from "@/shell/providers/workspace";
@@ -31,6 +32,7 @@ import {
   errorMessage as message,
   PublicationOptionsFields,
   providerLabel,
+  redirectToCms,
   remoteIdLabel,
   selectClass,
 } from "./destinations";
@@ -56,8 +58,9 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
   const { client, resources } = useApiClient();
   const registry = useResourceRegistry();
   const permissions = usePermissions();
+  const [pages, setPages] = useState<string[]>([]);
   const articles = useResourceAtom({
-    ...resources.articles.list(workspaceId),
+    ...resources.articles.list(workspaceId, pages.at(-1)),
     suspense: false,
     throwOnError: false,
     retry: 0,
@@ -77,13 +80,12 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
     throwOnError: false,
     retry: 0,
   });
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<ArticleView>();
   const [isNew, setIsNew] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [remoteId, setRemoteId] = useState("");
+  const [remoteIds, setRemoteIds] = useState<Record<string, string>>({});
   const [settingUp, setSettingUp] = useState<string | null>(null);
-  const oauthHandled = useRef(false);
   const refresh = () =>
     registry.invalidateResources({
       queryKey: workspaceKeys.resource(workspaceId, "articles"),
@@ -100,32 +102,26 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
       setBusy(false);
     }
   };
-  useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    const state = params.get("state");
-    const code = params.get("code");
-    const context = sessionStorage.getItem("wordpress.oauth.workspace");
-    if (!(state && code) || context !== workspaceId || oauthHandled.current) {
-      return;
-    }
-    oauthHandled.current = true;
-    history.replaceState(null, "", location.pathname);
-    sessionStorage.removeItem("wordpress.oauth.workspace");
-    perform(async () => {
-      await runEffect(
-        client.cmsConnections.completeWordPressCom({
-          params: { workspaceId },
-          payload: { state, code },
-        })
-      );
-      await registry.invalidateResources({
-        queryKey: workspaceKeys.resource(workspaceId, "cms-connections"),
-      });
-    });
-  }, [workspaceId, client, registry]);
-  const selected = articles.data?.data.find(
-    (article) => article.id === selectedId
+  const listed = articles.data?.data.find(
+    (article) => article.id === draft?.id
   );
+  // Keep receipts current when the editor stays open on another page.
+  const detail = useResourceAtom({
+    ...resources.articles.get(workspaceId, draft?.id ?? ""),
+    enabled: Boolean(draft && articles.data && !listed),
+    suspense: false,
+    throwOnError: false,
+    retry: 0,
+    refetchInterval: 10_000,
+  });
+  const latest = listed ?? detail.data;
+  const selected =
+    draft &&
+    latest?.id === draft.id &&
+    latest.draftVersion >= draft.draftVersion
+      ? { ...draft, publications: latest.publications }
+      : draft;
+  const next = articles.data?.nextCursor;
   const images =
     media.data?.data.filter(
       (item) => item.mediaType === "image" && item.status === "ready"
@@ -167,12 +163,21 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
               aria-label="Article"
               className={selectClass}
               onChange={(event) => {
-                setSelectedId(event.target.value);
+                setDraft(
+                  articles.data?.data.find(
+                    (item) => item.id === event.target.value
+                  )
+                );
                 setIsNew(false);
               }}
-              value={selectedId ?? ""}
+              value={selected?.id ?? ""}
             >
               <option value="">Choose an article</option>
+              {selected && !listed && (
+                <option value={selected.id}>
+                  {selected.content.title} (selected)
+                </option>
+              )}
               {articles.data?.data.map((article) => (
                 <option key={article.id} value={article.id}>
                   {article.content.title}
@@ -188,7 +193,7 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
                 !connections.data || Boolean(connections.data.unavailableReason)
               }
               onClick={() => {
-                setSelectedId(null);
+                setDraft(undefined);
                 setIsNew(true);
               }}
               variant="outline"
@@ -198,6 +203,28 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
           )}
         </div>
       )}
+      {(pages.length > 0 || next) && (
+        <nav aria-label="Article pages" className="flex flex-wrap gap-2">
+          {pages.length > 0 && (
+            <Button
+              className="min-h-11"
+              onClick={() => setPages((current) => current.slice(0, -1))}
+              variant="outline"
+            >
+              Newer articles
+            </Button>
+          )}
+          {next && (
+            <Button
+              className="min-h-11"
+              onClick={() => setPages((current) => [...current, next])}
+              variant="outline"
+            >
+              Older articles
+            </Button>
+          )}
+        </nav>
+      )}
       {(isNew || selected) &&
         (permissions.canCreate ? (
           <ArticleEditor
@@ -206,9 +233,10 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
             images={images}
             key={selected ? `${selected.id}:${selected.draftVersion}` : "new"}
             onSaved={async (article) => {
-              await refresh();
-              setSelectedId(article.id);
+              setDraft(article);
               setIsNew(false);
+              setPages([]);
+              await refresh();
             }}
             workspaceId={workspaceId}
           />
@@ -249,6 +277,21 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
                   {publication.options.status} ·{" "}
                   {new Date(publication.scheduledAt).toLocaleString()}
                 </p>
+                {wixTermFields.map(({ field, label }) => {
+                  const options = publication.options;
+                  if (
+                    !("provider" in options) ||
+                    options.provider !== "wix" ||
+                    !options[field]
+                  ) {
+                    return null;
+                  }
+                  return (
+                    <p className="break-words text-sm" key={field}>
+                      {label} · {options[field].join(", ")}
+                    </p>
+                  );
+                })}
                 {publication.remoteUrl && (
                   <a
                     className="inline-flex min-h-11 items-center underline"
@@ -335,14 +378,17 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
                                 : "text"
                             }
                             onChange={(event) =>
-                              setRemoteId(event.target.value)
+                              setRemoteIds({
+                                ...remoteIds,
+                                [publication.id]: event.target.value,
+                              })
                             }
-                            value={remoteId}
+                            value={remoteIds[publication.id] ?? ""}
                           />
                         </label>
                         <Button
                           className="min-h-11"
-                          disabled={busy || !remoteId}
+                          disabled={busy || !remoteIds[publication.id]?.trim()}
                           onClick={() =>
                             perform(() =>
                               runEffect(
@@ -352,7 +398,11 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
                                     id: selected.id,
                                     publicationId: publication.id,
                                   },
-                                  payload: { remoteId },
+                                  payload: {
+                                    remoteId: (
+                                      remoteIds[publication.id] ?? ""
+                                    ).trim(),
+                                  },
                                 })
                               )
                             )
@@ -476,11 +526,7 @@ function WorkspaceArticles({ workspaceId }: { workspaceId: string }) {
                           params: { workspaceId },
                         })
                       );
-                      sessionStorage.setItem(
-                        "wordpress.oauth.workspace",
-                        workspaceId
-                      );
-                      location.assign(result.url);
+                      redirectToCms("wordpress", workspaceId, result.url);
                     })
                   }
                   variant="outline"
@@ -529,7 +575,7 @@ function ArticleEditor({
   const { client } = useApiClient();
   const prefix = useId();
   const registry = useResourceRegistry();
-  const { canPublish } = usePermissions();
+  const { canPublish, canManageSocials } = usePermissions();
   const [content, setContent] = useState<typeof ArticleContent.Type>(
     article?.content ?? {
       title: "",
@@ -662,89 +708,108 @@ function ArticleEditor({
           stay unchanged.
         </p>
         {article && canPublish && (
-          <fieldset className="space-y-3 rounded-md border p-4" disabled={busy}>
-            <legend className="px-1 font-medium text-sm">
-              Select saved revision for publishing
-            </legend>
-            <label className="block space-y-1">
-              <span className="text-sm">Destination site</span>
-              <select
-                aria-label="Destination site"
-                className={selectClass}
-                onChange={(event) => {
-                  setDestination(event.target.value);
-                  setOptions(
-                    defaultOptions(
-                      connections.find(
-                        (connection) => connection.id === event.target.value
-                      )?.provider
-                    )
-                  );
-                  publicationKey.current = crypto.randomUUID();
-                }}
-                value={destination}
-              >
-                <option value="">Choose a site</option>
-                {connections.map((connection) => (
-                  <option
-                    disabled={!connection.ready}
-                    key={connection.id}
-                    value={connection.id}
-                  >
-                    {providerLabel[connection.provider]} · {connection.name}
-                    {connection.ready ? "" : " (needs setup)"}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block space-y-1">
-              <span className="text-sm">Remote operation</span>
-              <select
-                aria-label="Remote operation"
-                className={selectClass}
-                onChange={(event) => {
-                  setOperation(event.target.value as typeof operation);
-                  publicationKey.current = crypto.randomUUID();
-                }}
-                value={operation}
-              >
-                <option value="create">Create post</option>
-                <option value="update">Update existing post</option>
-              </select>
-            </label>
-            <PublicationOptionsFields
-              images={images}
-              onChange={(next) => {
-                setOptions(next);
-                publicationKey.current = crypto.randomUUID();
-              }}
-              provider={destinationProvider}
-              value={options}
-            />
-            <label className="block space-y-1" htmlFor={`${prefix}-schedule`}>
-              <span className="text-sm">Schedule (optional)</span>
-              <Input
-                id={`${prefix}-schedule`}
-                onChange={(event) => {
-                  setSchedule(event.target.value);
-                  publicationKey.current = crypto.randomUUID();
-                }}
-                type="datetime-local"
-                value={schedule}
-              />
-            </label>
-            {dirty && <p>Save your changes before selecting a revision.</p>}
-            <Button
-              className="min-h-11"
-              disabled={dirty || !destination}
-              onClick={publish}
-              type="button"
+          <form onSubmit={(event) => event.preventDefault()}>
+            <fieldset
+              className="space-y-3 rounded-md border p-4"
+              disabled={busy}
             >
-              {schedule
-                ? "Schedule selected revision"
-                : "Send selected revision"}
-            </Button>
-          </fieldset>
+              <legend className="px-1 font-medium text-sm">
+                Select saved revision for publishing
+              </legend>
+              <label className="block space-y-1">
+                <span className="text-sm">Destination site</span>
+                <select
+                  aria-label="Destination site"
+                  className={selectClass}
+                  onChange={(event) => {
+                    setDestination(event.target.value);
+                    setOptions(
+                      defaultOptions(
+                        connections.find(
+                          (connection) => connection.id === event.target.value
+                        )?.provider
+                      )
+                    );
+                    publicationKey.current = crypto.randomUUID();
+                  }}
+                  value={destination}
+                >
+                  <option value="">Choose a site</option>
+                  {connections.map((connection) => (
+                    <option
+                      disabled={!connection.ready}
+                      key={connection.id}
+                      value={connection.id}
+                    >
+                      {providerLabel[connection.provider]} · {connection.name}
+                      {connection.ready ? "" : " (needs setup)"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block space-y-1">
+                <span className="text-sm">Remote operation</span>
+                <select
+                  aria-label="Remote operation"
+                  className={selectClass}
+                  onChange={(event) => {
+                    setOperation(event.target.value as typeof operation);
+                    publicationKey.current = crypto.randomUUID();
+                  }}
+                  value={operation}
+                >
+                  <option value="create">Create post</option>
+                  <option value="update">Update existing post</option>
+                </select>
+              </label>
+              <PublicationOptionsFields
+                images={images}
+                key={JSON.stringify([
+                  workspaceId,
+                  destination,
+                  canManageSocials,
+                ])}
+                onChange={(next) => {
+                  setOptions(next);
+                  publicationKey.current = crypto.randomUUID();
+                }}
+                provider={destinationProvider}
+                value={options}
+                wixSite={
+                  canManageSocials
+                    ? { workspaceId, id: destination }
+                    : undefined
+                }
+              />
+              <label className="block space-y-1" htmlFor={`${prefix}-schedule`}>
+                <span className="text-sm">Schedule (optional)</span>
+                <Input
+                  id={`${prefix}-schedule`}
+                  onChange={(event) => {
+                    setSchedule(event.target.value);
+                    publicationKey.current = crypto.randomUUID();
+                  }}
+                  type="datetime-local"
+                  value={schedule}
+                />
+              </label>
+              {dirty && <p>Save your changes before selecting a revision.</p>}
+              <Button
+                className="min-h-11"
+                disabled={dirty || !destination}
+                onClick={async (event) => {
+                  if (event.currentTarget.form?.reportValidity()) {
+                    await publish();
+                  }
+                }}
+                type="button"
+              >
+                {schedule
+                  ? "Schedule selected revision"
+                  : "Send selected revision"}
+              </Button>
+            </fieldset>
+          </form>
         )}
       </CardContent>
     </Card>

@@ -12,7 +12,6 @@ import {
 } from "@delulu/core";
 import {
   ApiKeyVerifier,
-  AsTokenService,
   AuthConfig,
   AuthorizationService,
   ClerkTokenVerifier,
@@ -20,6 +19,7 @@ import {
   EntitlementPolicy,
   IdentityService,
   MembershipService,
+  OAuthFlowService,
   QuotaGuard,
   RateLimiterService,
   type RateTier,
@@ -30,6 +30,63 @@ import { SqlClient, SqlSchema } from "effect/sql";
 
 const workspacePathPattern = /^\/v1\/workspaces\/([^/]+)(?:\/|$)/;
 
+// Verify the bearer independently of admission so a second check never bills twice.
+export const makeBearerVerifier = Effect.gen(function* () {
+  const clerk = yield* ClerkTokenVerifier;
+  const oauthFlow = yield* OAuthFlowService;
+  const apiKeys = yield* ApiKeyVerifier;
+  const identity = yield* IdentityService;
+  const config = yield* AuthConfig;
+  return Effect.fnUntraced(function* (token: string) {
+    const kind = classifyBearer(token, config.asIssuer);
+
+    let auth: AuthContext;
+
+    if (kind === "apiKey") {
+      const verified = yield* apiKeys.verify(token);
+      if (Option.isNone(verified)) {
+        return yield* Effect.fail(
+          new UnauthorizedError({ message: "Invalid API key" })
+        );
+      }
+      const key = verified.value;
+      auth = {
+        userId: key.userId,
+        credential: "apiKey",
+        scopes: key.scopes,
+        frozenRole: key.role,
+        boundWorkspaceId: key.workspaceId,
+        apiKeyId: key.apiKeyId,
+      };
+      return { auth, key };
+    }
+    if (kind === "oauth") {
+      // Our AS tokens carry OUR internal user id as `sub` (we are the
+      // issuer), so resolve by id — not by Clerk external id.
+      const claims = yield* oauthFlow.verifyAccessToken(token);
+      const resolved = yield* identity.resolveById(claims.sub);
+      auth = {
+        userId: resolved.user.id,
+        credential: "oauth",
+        scopes: claims.scopes,
+        ...(claims.workspaceId
+          ? { boundWorkspaceId: claims.workspaceId as WorkspaceId }
+          : {}),
+      };
+    } else {
+      const clerkId = yield* clerk.verify(token);
+      const resolved = yield* identity.resolve({ sub: clerkId.sub });
+      auth = {
+        userId: resolved.user.id,
+        credential: "session",
+        scopes: "full",
+      };
+    }
+
+    return { auth, key: undefined };
+  });
+});
+
 /**
  * The Authentication middleware implementation: bearer dispatch → the matching
  * verifier → identity resolution → per-credential rate limit → provide
@@ -39,12 +96,9 @@ export const AuthenticationLive = Layer.effect(
   Authentication,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const clerk = yield* ClerkTokenVerifier;
-    const asTokens = yield* AsTokenService;
     const apiKeys = yield* ApiKeyVerifier;
-    const identity = yield* IdentityService;
+    const verify = yield* makeBearerVerifier;
     const limiter = yield* RateLimiterService;
-    const config = yield* AuthConfig;
     const entitlements = yield* EntitlementPolicy;
     const memberships = yield* MembershipService;
     const authorization = yield* AuthorizationService;
@@ -75,59 +129,14 @@ export const AuthenticationLive = Layer.effect(
     return Authentication.of({
       bearer: Effect.fnUntraced(function* (httpEffect, { credential }) {
         const token = Redacted.value(credential);
-        const kind = classifyBearer(token, config.asIssuer);
-
-        let auth: AuthContext;
-        let rateKey: string;
-        let tier: RateTier;
-
-        if (kind === "apiKey") {
-          const verified = yield* apiKeys.verify(token);
-          if (Option.isNone(verified)) {
-            return yield* Effect.fail(
-              new UnauthorizedError({ message: "Invalid API key" })
-            );
-          }
-          const key = verified.value;
-          auth = {
-            userId: key.userId,
-            credential: "apiKey",
-            scopes: key.scopes,
-            frozenRole: key.role,
-            boundWorkspaceId: key.workspaceId,
-            apiKeyId: key.apiKeyId,
-          };
-          rateKey = `apikey:${key.apiKeyId}`;
-          tier = yield* apiTierFor(key.workspaceId);
-          // Best-effort last_used_at touch (already error-swallowed).
+        const { auth, key } = yield* verify(token);
+        const rateKey = key ? `apikey:${key.apiKeyId}` : `user:${auth.userId}`;
+        const tier: RateTier = key
+          ? yield* apiTierFor(key.workspaceId)
+          : { kind: "session" };
+        if (key) {
           yield* apiKeys.touch(key.apiKeyId);
-        } else if (kind === "oauth") {
-          // Our AS tokens carry OUR internal user id as `sub` (we are the
-          // issuer), so resolve by id — not by Clerk external id.
-          const claims = yield* asTokens.verifyAccessToken(token);
-          const resolved = yield* identity.resolveById(claims.sub);
-          auth = {
-            userId: resolved.user.id,
-            credential: "oauth",
-            scopes: claims.scopes,
-            ...(claims.workspaceId
-              ? { boundWorkspaceId: claims.workspaceId as WorkspaceId }
-              : {}),
-          };
-          rateKey = `user:${resolved.user.id}`;
-          tier = { kind: "session" };
-        } else {
-          const clerkId = yield* clerk.verify(token);
-          const resolved = yield* identity.resolve({ sub: clerkId.sub });
-          auth = {
-            userId: resolved.user.id,
-            credential: "session",
-            scopes: "full",
-          };
-          rateKey = `user:${resolved.user.id}`;
-          tier = { kind: "session" };
         }
-
         yield* limiter.limit(rateKey, tier);
         if (
           auth.credential !== "session" &&

@@ -23,6 +23,7 @@ import {
 } from "@/features/publishing/video-frames";
 
 interface VideoThumbnailSelectorProps {
+  coverMode: "frame" | "mixed" | "image";
   videoUrl: string;
   videoFile?: File;
   currentThumbnail?: {
@@ -32,8 +33,6 @@ interface VideoThumbnailSelectorProps {
     thumbnailTimestamp?: number; // Existing timestamp if set
   };
   onThumbnailUpdate: (thumbnail: {
-    // For video frame selection: only thumbnailTimestamp (platforms extract the frame)
-    // For custom image upload: thumbnailBucketUrl + thumbnailBucketKey
     thumbnailBucketUrl?: string;
     thumbnailBucketKey?: string;
     thumbnailMediaId?: string;
@@ -46,6 +45,7 @@ interface VideoThumbnailSelectorProps {
 
 export function VideoThumbnailSelector({
   videoUrl,
+  coverMode,
   videoFile,
   currentThumbnail,
   onThumbnailUpdate,
@@ -53,6 +53,7 @@ export function VideoThumbnailSelector({
   onClose,
   isVertical = true, // Default to vertical for shorts/reels/tiktok
 }: VideoThumbnailSelectorProps) {
+  const [ready, setReady] = useState(false);
   const [isCapturing, setIsCapturing] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [customThumbnail, setCustomThumbnail] = useState<string | null>(null);
@@ -68,6 +69,7 @@ export function VideoThumbnailSelector({
   // Reset state when dialog closes
   useEffect(() => {
     if (!isOpen) {
+      setReady(false);
       setCustomThumbnail(null);
       setIsCapturing(false);
     }
@@ -76,15 +78,32 @@ export function VideoThumbnailSelector({
   // Get the video source (prefer videoFile for local files)
   const videoSource = videoFile || videoUrl;
 
-  // Extract frame, upload to R2, and save — all in one action
+  // TikTok consumes a timestamp. Other destinations can use the captured image.
   const handleExtractCurrentFrame = useCallback(async () => {
-    if (!(videoRef.current && videoSource)) {
+    if (!(videoRef.current && videoSource && ready)) {
       return;
     }
 
     setIsCapturing(true);
     try {
-      const currentTime = videoRef.current.currentTime;
+      const video = videoRef.current;
+      video.pause();
+      const currentTime = video.currentTime;
+      if (
+        !Number.isFinite(currentTime) ||
+        currentTime < 0 ||
+        currentTime >= video.duration ||
+        video.seeking
+      ) {
+        toast.error("Choose a frame before the end of the video");
+        return;
+      }
+      if (coverMode === "frame") {
+        onThumbnailUpdate({ thumbnailTimestamp: currentTime });
+        toast.success(`Thumbnail set to ${formatTimestamp(currentTime)}`);
+        onClose();
+        return;
+      }
       const frame = await extractVideoFrame(videoSource, currentTime);
       const thumbnailToUpload = blobToFile(
         frame.blob,
@@ -98,6 +117,7 @@ export function VideoThumbnailSelector({
         thumbnailBucketUrl: result.url,
         thumbnailBucketKey: result.bucketKey,
         thumbnailMediaId: result.mediaId,
+        thumbnailTimestamp: coverMode === "mixed" ? currentTime : undefined,
       });
       toast.success(`Thumbnail set to ${formatTimestamp(currentTime)}`);
       onClose();
@@ -107,7 +127,14 @@ export function VideoThumbnailSelector({
     } finally {
       setIsCapturing(false);
     }
-  }, [videoSource, uploadAndSaveMedia, onThumbnailUpdate, onClose]);
+  }, [
+    coverMode,
+    ready,
+    videoSource,
+    uploadAndSaveMedia,
+    onThumbnailUpdate,
+    onClose,
+  ]);
 
   // Handle custom thumbnail upload
   const handleCustomThumbnail = useCallback(
@@ -178,7 +205,11 @@ export function VideoThumbnailSelector({
         <DialogHeader>
           <DialogTitle>Select Thumbnail</DialogTitle>
           <DialogDescription>
-            Scrub to a frame and capture it, or upload an image
+            {coverMode === "frame"
+              ? "Choose a video frame for TikTok."
+              : coverMode === "mixed"
+                ? "Capture a frame for all channels. If you upload an image, TikTok will use the first frame instead."
+                : "Scrub to a frame and capture it, or upload an image."}
           </DialogDescription>
         </DialogHeader>
 
@@ -193,6 +224,19 @@ export function VideoThumbnailSelector({
             <video
               className="h-full w-full object-contain"
               controls
+              onCanPlay={() => setReady(true)}
+              onError={() => setReady(false)}
+              onLoadedMetadata={(event) => {
+                const timestamp = currentThumbnail?.thumbnailTimestamp;
+                if (
+                  timestamp !== undefined &&
+                  timestamp < event.currentTarget.duration
+                ) {
+                  event.currentTarget.currentTime = timestamp;
+                }
+              }}
+              onSeeked={() => setReady(true)}
+              onSeeking={() => setReady(false)}
               playsInline
               ref={videoRef}
               src={resolvedVideoUrl}
@@ -204,8 +248,8 @@ export function VideoThumbnailSelector({
           {/* Action Buttons */}
           <div className="flex gap-2">
             <Button
-              className="flex-1"
-              disabled={!videoSource || isCapturing}
+              className="min-h-11 flex-1"
+              disabled={!(videoSource && ready) || isCapturing || isUploading}
               onClick={handleExtractCurrentFrame}
               type="button"
               variant="outline"
@@ -227,27 +271,32 @@ export function VideoThumbnailSelector({
               )}
             </Button>
 
-            <input
-              accept="image/*"
-              className="hidden"
-              onChange={handleCustomThumbnail}
-              ref={fileInputRef}
-              type="file"
-            />
+            {coverMode !== "frame" && (
+              <>
+                <input
+                  accept="image/*"
+                  className="hidden"
+                  onChange={handleCustomThumbnail}
+                  ref={fileInputRef}
+                  type="file"
+                />
 
-            <Button
-              className="flex-1"
-              onClick={() => fileInputRef.current?.click()}
-              type="button"
-              variant="outline"
-            >
-              <Icon className="mr-2" icon={Upload01Icon} size={16} />
-              Upload Image
-            </Button>
+                <Button
+                  className="min-h-11 flex-1"
+                  disabled={isCapturing || isUploading}
+                  onClick={() => fileInputRef.current?.click()}
+                  type="button"
+                  variant="outline"
+                >
+                  <Icon className="mr-2" icon={Upload01Icon} size={16} />
+                  Upload Image
+                </Button>
+              </>
+            )}
           </div>
 
           {/* Custom Image Preview + Save */}
-          {customThumbnail && (
+          {coverMode !== "frame" && customThumbnail && (
             <div className="space-y-3 rounded-lg border border-border bg-muted/50 p-3">
               <p className="font-medium text-sm">Preview</p>
               <div
@@ -264,8 +313,8 @@ export function VideoThumbnailSelector({
               </div>
 
               <Button
-                className="w-full"
-                disabled={isUploading}
+                className="min-h-11 w-full"
+                disabled={isUploading || isCapturing}
                 onClick={handleSaveThumbnail}
                 type="button"
               >
@@ -286,7 +335,7 @@ export function VideoThumbnailSelector({
           )}
 
           {/* Current Thumbnail Display */}
-          {hasCustomImage && !customThumbnail && (
+          {coverMode !== "frame" && hasCustomImage && !customThumbnail && (
             <div className="flex items-center gap-3 rounded-lg border border-border bg-muted/50 p-3">
               <div
                 className={cn(

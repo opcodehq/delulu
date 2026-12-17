@@ -98,7 +98,7 @@ vi.mock("@/shell/providers/api-client", () => ({
           mutationKey: ["confirmTransfer"],
           effect: vi.fn(),
         }),
-        list: () => ({ queryKey: ["connections"], effect: vi.fn() }),
+        all: () => ({ queryKey: ["connections"], effect: vi.fn() }),
         mint: () => ({ mutationKey: ["mint"], effect: vi.fn() }),
         remove: () => ({ mutationKey: ["remove"], effect: vi.fn() }),
       },
@@ -405,15 +405,15 @@ describe("OnboardingStepper", () => {
     ).toBe(true);
   });
 
-  it("shows direct supported networks and excludes unavailable networks", () => {
+  it("offers publishing networks directly during onboarding", () => {
     mocks.setupData.goal = "publish";
     mocks.setupData.webStep = "connect";
 
     render(<OnboardingStepper />);
 
     expect(screen.queryByText(MORE_NETWORKS)).toBeNull();
-    expect(screen.queryByText(PINTEREST)).toBeNull();
-    expect(screen.queryByText(BLUESKY)).toBeNull();
+    expect(screen.getByRole("button", { name: PINTEREST })).toBeTruthy();
+    expect(screen.getByRole("button", { name: BLUESKY })).toBeTruthy();
     expect(
       screen.getByRole("button", { name: CONNECT_INSTAGRAM })
     ).toBeTruthy();

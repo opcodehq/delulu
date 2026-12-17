@@ -34,13 +34,14 @@ delulu
 Authorize with device login.
 
 ```bash
-delulu login [--client-id <id>] [--issuer <url>] [--loopback]
+delulu login [--client-id <id>] [--issuer <url>] [--loopback] [--webhooks-only read|replay]
 ```
 
 | Option | Effect |
 | --- | --- |
 | `--client-id <id>` | Override the OAuth public client ID. Default: `delulu-cli`. |
 | `--issuer <url>` | Override the authorization issuer. |
+| `--webhooks-only <access>` | Request just `webhooks:read` with `read`, or both `webhooks:read` and `webhooks:write` with `replay`. A successful login replaces the saved CLI credentials. |
 | `--loopback` | Use authorization code with PKCE and `127.0.0.1:32123` instead of device login. |
 
 ## `delulu logout`
@@ -66,7 +67,7 @@ delulu workspace use <selector>
 
 ## `delulu accounts`
 
-List up to 100 connected social accounts.
+List all connected social accounts in the workspace. The CLI reads successive pages and checks every account when resolving a platform or username. Use a canonical selector when several accounts match.
 
 ```bash
 delulu accounts [--full]
@@ -75,6 +76,8 @@ delulu accounts [--full]
 Default rows include `selector`, `platform`, `name`, and `expires`.
 
 ## `delulu connect`
+
+By default, the CLI waits for and matches the signed authorization attempt even when you reconnect an existing account. For Facebook, choose a Page in the browser to complete the connection. The browser only shows Page names and available tasks.
 
 Start social-provider authorization and wait for the callback.
 
@@ -113,6 +116,61 @@ delulu subscribe \
 
 Currency defaults to `USD`.
 
+## `delulu webhooks`
+
+For an enrolled workspace, sign in with `delulu login --webhooks-only read`.
+Default login omits webhook scopes. Use the event ID from the first command
+to inspect its attempts. Both commands support `--cursor` with the returned
+`nextCursor`. Use `analytics.completed` for refresh notifications.
+
+```bash
+delulu --json --workspace WORKSPACE_ID webhooks events post.completed
+delulu --json --workspace WORKSPACE_ID webhooks attempts post.completed EVENT_ID
+```
+
+To replay, an admin or owner can sign in with `delulu login --webhooks-only replay`.
+Check the full history for later successes at the same endpoint. Fix the receiver
+before confirming a failed attempt with its original ID.
+
+```bash
+delulu --workspace WORKSPACE_ID webhooks replay post.completed EVENT_ID ATTEMPT_ID --yes
+```
+
+Check `attempts` again after acceptance or an interrupted response.
+Receivers should [deduplicate by event ID](/getting-started/webhooks/).
+
+## `delulu tiktok-creator`
+
+Read the available audiences, interaction restrictions and maximum video duration for one connected account with `accounts:read`.
+
+```bash
+delulu tiktok-creator connection_abc123
+```
+
+## `delulu delivery`
+
+Save the post ID, selected revision ID and target ID from submission. Use the first command to check that delivery with `posts:read`. The second also needs `stats:read` to read the seven-day report for a published target.
+
+```bash
+delulu --json delivery POST_ID --revision REVISION_ID --target TARGET_ID
+delulu --json delivery POST_ID --revision REVISION_ID --target TARGET_ID --metrics
+```
+
+Read `data.target.status` and `data.target.platformPostId` before retrying publication. A replaced selection fails the command. Missing or conflicting links leave `data.metrics` null. If analytics access fails, run the first command to check delivery separately.
+
+## `delulu insights`
+
+Read [connection insights](/api-reference/#connection-insights) with `stats:read`. Use a Facebook Page, Google Business Profile, Instagram, LinkedIn, Pinterest, Threads, TikTok, X or YouTube connection ID from `delulu accounts`. Set `--days` to 1 through 90 completed days. The default is 30.
+
+```bash
+delulu --json insights CONNECTION_ID --days 7
+delulu insights CONNECTION_ID --days 7 --csv report.csv
+```
+
+Use `--csv` with a new file path. The dashboard’s **Export CSV** button uses the same format. Rows include both periods, daily points, percentage changes, ranked posts and available publishing receipts. Blank metrics indicate missing data. Reported zeros remain numeric. Text that could execute as a spreadsheet formula receives a leading apostrophe.
+
+Use `data.reporting` for metric definitions and the reporting time zone. Check `data.stale` before exporting results.
+
 ## `delulu usage`
 
 Show subscription and pooled workspace usage.
@@ -133,6 +191,16 @@ delulu upload <source> \
 ```
 
 An existing media ID is not uploaded again when passed to `post` or `edit`.
+The CLI reports `MEDIA_NOT_READY` when it cannot confirm a ready record.
+
+After a successful local file transfer, the CLI saves the media ID before
+asking the API to complete the upload. If the completion response is lost,
+repeat the same command from the same CLI profile within 24 hours. A retained
+journal entry lets the CLI complete that ID without transferring the file
+again. This applies to post attachments and cover images too. A failed or
+interrupted transfer before the checkpoint can require another upload.
+Use `--new` for an intentional new operation, including a replacement file
+at the same path.
 
 ## `delulu post`
 
@@ -143,15 +211,99 @@ delulu post [caption] \
   --to <account> [--to <account> ...] \
   [--file <path>] \
   [--media <source> ...] \
-  [--alt <text>] \
+  [--cover-frame <seconds>] [--cover-image <source>] \
+  [--alt <text> ...] \
   [--draft | --now | --at <timestamp>] \
-  [--privacy <status>] \
+  [--privacy <status>] [--linkedin-resharing <allow|disable>] \
   [--trial-reel [--graduation-strategy <manual|performance>]] \
   [--idempotency-key <key>] \
   [--new] [--no-wait] [--timeout <seconds>]
 ```
 
 Content accepts exactly one source: positional caption, `--file`, or stdin. At least one target is required. Intent defaults to draft. Publish wait defaults to 360 seconds.
+
+On `post` and `edit`, supply one `--alt` for all supplied media or one per
+`--media` in the same order. Commas inside descriptions are preserved.
+[Describe a Facebook Page album](/guides/publishing/#describe-facebook-page-photos)
+shows how to reuse workspace images. For a thread, put `altText` on each
+media reference in the thread file.
+
+For Farcaster, use `--farcaster-channel garden` on `post` or `edit`. Omit the flag to keep a saved channel. Use `edit POST_ID --clear-farcaster-channel` to return to the home feed. A cast accepts up to 320 UTF-8 bytes of text and two publicly readable HTTPS images. Keep the images available for the lifetime of the cast.
+
+For YouTube, pass `--youtube-paid-placement true` or `--youtube-paid-placement false`
+on `post` or `edit`. Omit the flag to preserve a saved declaration. Use
+`--youtube-paid-placement default` to clear it before upload.
+
+LinkedIn accepts `--privacy PUBLIC`, `--privacy LOGGED_IN` or `--privacy CONNECTIONS`
+for members. [Signed-in members](/guides/publishing/#choose-a-linkedin-audience)
+include people outside your network.
+Pages require `PUBLIC`. Use `--linkedin-resharing disable` to prevent reposts
+or `--linkedin-resharing allow` to remove that restriction. Both options work
+on `post` and `edit`. Omitting the resharing flag on an edit preserves the
+saved choice.
+
+To [mention LinkedIn recipients](/guides/publishing/#mention-a-linkedin-member-or-page),
+repeat `--linkedin-mention` in caption order. Each argument uses
+`offset:urn=name`. Supply the complete replacement list on edit or use
+`--clear-linkedin-mentions` to remove all mentions.
+
+```bash
+delulu post "Jane at Acme" --to linkedin:connection_abc123 --draft \
+  --linkedin-mention '0:urn:li:person:ABC=Jane' \
+  --linkedin-mention '8:urn:li:organization:42=Acme'
+```
+
+To [reshare a LinkedIn post](/guides/publishing/#reshare-a-linkedin-post),
+supply `--linkedin-reshare <urn>` with commentary. On edit, omit it to keep
+the original source or use `--clear-linkedin-reshare` to remove it.
+`--linkedin-resharing disable` independently prevents reposts of your new post.
+
+For a [LinkedIn poll](/guides/publishing/#publish-a-linkedin-poll), repeat the option
+flag in display order. Use `--clear-linkedin-poll` to remove a poll on edit.
+
+```bash
+delulu post "Help us schedule our workshop" --to linkedin:connection_abc123 --draft \
+  --linkedin-poll-question "Which day works for you?" \
+  --linkedin-poll-option Monday --linkedin-poll-option Tuesday \
+  --linkedin-poll-duration THREE_DAYS
+```
+
+For a [LinkedIn article card](/guides/publishing/#attach-a-linkedin-article-card),
+supply `--linkedin-card <url>` and `--linkedin-card-title <title>`. Optionally
+add `--linkedin-card-description <text>` and one image via `--media`.
+On edit, omit these flags to preserve the saved card, supply a complete
+replacement or use `--clear-linkedin-card` to remove it. Removing a card
+leaves attached media on the post.
+
+For an [X poll](/guides/publishing/#run-an-x-poll), repeat `--poll-option <text>`
+two to four times and include `--poll-minutes <minutes>`. The order of the
+flags sets the order of the choices. Use `--replies` with `everyone`,
+`following`, `mentioned`, `verified` or `subscribers`. On `edit`, supply the
+whole poll to replace it or use `--clear-poll` to remove it.
+
+Use `--thread-file <path>` or `--thread-file -` with `post` and `edit`
+for an [ordered thread](/guides/publishing/#publish-an-ordered-thread).
+Supply the text and media in the JSON document. For Threads accounts,
+`--threads-replies` accepts `everyone`, `following`, `mentioned` or `followers`.
+Use `--threads-topic <topic>` and `--threads-preview <url>` on the first
+segment. On edits, omit settings to keep them, or use
+`--clear-threads-topic` and `--clear-threads-preview` to remove them.
+
+For each new TikTok target, ask the creator to [choose an available audience](/guides/publishing/#choose-tiktok-settings).
+Use `--tiktok-privacy` to keep this choice separate from other platforms.
+
+```bash
+delulu post "Studio tour" --to connection_abc123 --media media_abc123 --draft --tiktok-privacy SELF_ONLY --tiktok-comments true
+```
+
+On `post` and `edit`, `--tiktok-comments`, `--tiktok-duet`, `--tiktok-stitch` and
+`--tiktok-aigc` accept `true` or `false`. Use `--tiktok-promotion` with `NONE`,
+`SELF`, `PAID` or `BOTH`. Omit a flag on edit to keep its saved value.
+
+For a single video, use `--cover-frame` for TikTok, Instagram Reels or Pinterest.
+Use `--cover-image` with a file, HTTPS URL or workspace media ID for LinkedIn, YouTube,
+Instagram Reels or Pinterest. You can supply both when sharing to TikTok
+and a destination that accepts an image. Stories do not accept covers.
 
 `--trial-reel` requires exactly one video and at least one Instagram target. It applies
 Trial Reel settings only to Instagram targets when the post also targets other
@@ -185,13 +337,20 @@ delulu edit <post-id> [caption] \
   [--file <path>] \
   [--to <account> ...] \
   [--media <source> ...] \
-  [--alt <text>] \
-  [--privacy <status>] \
+  [--alt <text> ...] \
+  [--cover-frame <seconds>] [--cover-image <source>] \
+  [--clear-cover] \
+  [--privacy <status>] [--linkedin-resharing <allow|disable>] \
   [--at <timestamp> | --draft] \
   [--new]
 ```
 
 Supplied targets or media replace the existing values. Complex multi-segment posts must be edited in the web editor.
+
+To change the cover of an existing video, omit `--media` and use the cover
+options from `delulu post`. A new selection replaces the entire previous
+selection. Use `--clear-cover` alone to remove both settings. Use `--new`
+to repeat an earlier edit after an intervening change.
 
 ## `delulu publish`
 

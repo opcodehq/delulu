@@ -1,6 +1,8 @@
 import type { WorkspaceRole } from "@delulu/core";
 import type { AgencyView } from "@delulu/core/domain/agency";
 import type { BrandPresentation } from "@delulu/core/domain/brand";
+import type { TwitterSettings } from "@delulu/core/publishing/post";
+import type { PostView, TargetView } from "@/shared/workspace-views";
 import {
   type AgencyCustomerFixtureConfig,
   agencyCustomerFixture,
@@ -9,6 +11,7 @@ import {
   type AgencyFundingFixtureConfig,
   agencyFundingFixture,
 } from "./agency-funding-fixtures";
+import { analyticsFixture, reportPath } from "./analytics-fixtures";
 import {
   type ArticleFixtureConfig,
   createArticleFixtures,
@@ -83,24 +86,113 @@ const samplePost = (workspaceId: string) => ({
   ],
   targets: [],
 });
-const revisionPost = (status: "scheduled" | "published", pinterest = false) => {
+const skyRecord = {
+  uri: "at://did:plc:u5cwb2mwiv2bfq53cjufe6yn/app.bsky.feed.post/test",
+  cid: "bafyreig2fjxi3rptqdgylg7e5hmjl6mcke7rn2b6cugzlqq3i4zu6rq52q",
+};
+const revisionPost = (
+  status: "scheduled" | "published",
+  platform?: "PINTEREST" | "LINKEDIN" | "BLUESKY"
+) => {
   const groupId = "post_group_123456789012";
-  const target = {
+  const publication = window.fixtureConfig?.reviewPublication;
+  const cast = window.fixtureConfig?.farcasterPost;
+  const business = window.fixtureConfig?.businessReview;
+  const baseTarget = {
     id: "post_target_123456789012",
     revisionId: "post_revision_000000000002",
-    connectionId: "connection_x",
+    connectionId: business
+      ? "connection_bakery"
+      : platform === "BLUESKY"
+        ? "connection_bluesky"
+        : platform === "LINKEDIN"
+          ? "connection_linkedin"
+          : "connection_x",
     groupId,
-    settings: pinterest
+    settings: business
       ? {
-          platform: "PINTEREST",
+          platform: "GOOGLE_BUSINESS",
           values: {
-            boardId: "222",
-            boardSectionId: "333",
-            destinationLink: "https://shop.example.test/vase",
+            topicType: business,
+            languageCode: "en-GB",
+            eventTitle: "Open day",
+            eventStart: "2027-05-01T10:00",
+            eventEnd: "2027-05-01T16:00",
+            callToActionType: "SIGN_UP",
+            callToActionUrl: "https://bakery.example.test/rsvp",
+            offerCouponCode: "BREAD",
+            offerRedeemUrl: "https://bakery.example.test/redeem",
+            offerTerms: "One per customer",
           },
         }
-      : { platform: "TWITTER", values: { replyRestriction: "everyone" } },
-    scheduledAt: "2026-10-09T12:00:00.000Z",
+      : platform === "BLUESKY"
+        ? {
+            platform,
+            values: {
+              card: {
+                uri: "https://example.test/story",
+                title: "Selected link card",
+              },
+              reference: { kind: "quote", post: skyRecord, root: skyRecord },
+            },
+          }
+        : platform === "LINKEDIN"
+          ? {
+              platform,
+              values: {
+                visibility:
+                  window.fixtureConfig?.linkedinAudience ?? "CONNECTIONS",
+                ...(window.fixtureConfig?.linkedinMentions
+                  ? {
+                      mentions: [
+                        { start: 0, name: "Jane", urn: "urn:li:person:ABC" },
+                      ],
+                    }
+                  : {}),
+                ...(window.fixtureConfig?.linkedinReshare
+                  ? { reshareOf: window.fixtureConfig.linkedinReshare }
+                  : {}),
+                ...(window.fixtureConfig?.linkedinPoll
+                  ? {
+                      poll: {
+                        question: "Which day?",
+                        options: ["Monday", "Tuesday"],
+                        duration: "THREE_DAYS",
+                      },
+                    }
+                  : {}),
+                ...(window.fixtureConfig?.linkedinCard
+                  ? {
+                      card: {
+                        uri: "https://example.test/story",
+                        title: "Selected article",
+                      },
+                    }
+                  : {}),
+                disableResharing:
+                  window.fixtureConfig?.linkedinPost === "member",
+              },
+            }
+          : platform === "PINTEREST"
+            ? {
+                platform: "PINTEREST",
+                values: {
+                  boardId: "222",
+                  boardSectionId: "333",
+                  destinationLink: "https://shop.example.test/vase",
+                },
+              }
+            : {
+                platform: "TWITTER",
+                values: { replyRestriction: "everyone" },
+              },
+    scheduledAt: window.fixtureConfig?.pendingReview
+      ? window.fixtureConfig.reviewTiming === "immediate"
+        ? null
+        : window.fixtureConfig.reviewTiming === "missed"
+          ? "2020-01-01T12:00:00.000Z"
+          : "2099-01-01T12:00:00.000Z"
+      : "2026-10-09T12:00:00.000Z",
     status: status === "published" ? "published" : "pending",
     attempts: status === "published" ? 1 : 0,
     platformPostId: status === "published" ? "remote_post_1" : null,
@@ -109,6 +201,13 @@ const revisionPost = (status: "scheduled" | "published", pinterest = false) => {
     postedAt: status === "published" ? now : null,
     error: null,
   };
+  const target = publication
+    ? {
+        ...baseTarget,
+        settings: publication.settings,
+        connectionId: publication.connectionId,
+      }
+    : baseTarget;
   return {
     ...samplePost("workspace_a"),
     status,
@@ -120,24 +219,142 @@ const revisionPost = (status: "scheduled" | "published", pinterest = false) => {
       {
         id: groupId,
         isDefault: true,
-        segments: [{ text: "New draft caption", media: [] }],
+        segments: [
+          {
+            text: window.fixtureConfig?.linkedinMentions
+              ? "Jane and Jane at Acme"
+              : "New draft caption",
+            ...(publication?.settings.platform === "YOUTUBE" && {
+              tags: ["new draft", "studio"],
+            }),
+            ...(platform === "LINKEDIN" &&
+            !window.fixtureConfig?.linkedinCard &&
+            !window.fixtureConfig?.linkedinPoll &&
+            !window.fixtureConfig?.linkedinReshare
+              ? {
+                  title: "Quarterly results",
+                  media: [
+                    { id: "media_deck12345678", altText: "Report cover" },
+                    ...(window.fixtureConfig?.linkedinMixedMedia
+                      ? [{ id: "media_pin123456789" }]
+                      : []),
+                  ],
+                }
+              : platform === "PINTEREST"
+                ? {
+                    title: "Blue vase",
+                    media: window.fixtureConfig?.pinterestVideo
+                      ? [{ id: "media_pin123456789" }]
+                      : [],
+                  }
+                : { media: [] }),
+          },
+        ],
       },
     ],
     selectedGroups: [
+      ...(window.fixtureConfig?.reviewGroups === "multiple"
+        ? [
+            {
+              id: "post_group_234567890123",
+              isDefault: false,
+              segments: [{ text: "Company announcement", media: [] }],
+            },
+            {
+              id: "post_group_345678901234",
+              isDefault: false,
+              segments: [{ text: "Unused caption", media: [] }],
+            },
+          ]
+        : []),
       {
         id: groupId,
         isDefault: true,
-        segments: [{ text: "Scheduled caption", media: [] }],
+        segments: publication?.segments ?? [
+          {
+            text: window.fixtureConfig?.linkedinMentions
+              ? "Jane at launch"
+              : "Scheduled caption",
+            media: [],
+          },
+        ],
       },
     ],
-    targets: [target],
+    targets: [
+      window.fixtureConfig?.tiktokCreator
+        ? {
+            ...target,
+            connectionId: "connection_tiktok",
+            settings: {
+              platform: "TIKTOK",
+              values: {
+                privacy: "MUTUAL_FOLLOW_FRIENDS",
+                allowComments: true,
+                allowDuet: false,
+                allowStitch: true,
+                isAigc: true,
+                promotionContent: "BOTH",
+              },
+            },
+          }
+        : cast
+          ? {
+              ...target,
+              connectionId: "connection_farcaster",
+              settings: {
+                platform: "FARCASTER",
+                values: { channelId: "garden" },
+              },
+            }
+          : window.fixtureConfig?.twitterReview
+            ? {
+                ...target,
+                settings: {
+                  platform: "TWITTER",
+                  values: window.fixtureConfig.twitterReview,
+                },
+              }
+            : target,
+      ...(window.fixtureConfig?.reviewGroups
+        ? [
+            {
+              ...target,
+              id: "post_target_234567890123",
+              connectionId: "connection_linkedin",
+              groupId: "post_group_234567890123",
+              settings: {
+                platform: "LINKEDIN",
+                values: { visibility: "PUBLIC" },
+              },
+            },
+          ]
+        : []),
+    ],
     draftTargets: [
-      {
-        connectionId: target.connectionId,
-        groupId,
-        settings: target.settings,
-        scheduledAt: target.scheduledAt,
-      },
+      window.fixtureConfig?.trialReelDraft
+        ? {
+            connectionId: "connection_insta0000001",
+            groupId,
+            scheduledAt: target.scheduledAt,
+            settings: {
+              platform: "INSTAGRAM",
+              values: {
+                shareToFeed: true,
+                shareToStory: false,
+                trialReels: true,
+                graduationStrategy: "MANUAL",
+              },
+            },
+          }
+        : {
+            connectionId: target.connectionId,
+            groupId,
+            settings:
+              platform === "BLUESKY"
+                ? { platform, values: {} }
+                : target.settings,
+            scheduledAt: target.scheduledAt,
+          },
     ],
   };
 };
@@ -285,6 +502,7 @@ const sampleAutomation = (workspaceId: string, pendingTarget = false) => ({
   createdAt: now,
   updatedAt: now,
 });
+const reviewBrandPath = /^\/v1\/public\/shares\/([^/]+)\/brand$/;
 const shareViewPath = /^\/v1\/(public\/)?shares\/([^/]+)(\/comments)?$/;
 const shareLinkPath =
   /^\/v1\/workspaces\/workspace_[ab]\/posts\/([^/]+)\/share$/;
@@ -297,20 +515,49 @@ export interface FixtureConfig
     ArticleFixtureConfig,
     MediaUploadFixtureConfig,
     CancellationFixtureConfig {
+  pinterestVideo?: boolean;
+  threadsPost?: boolean;
+  farcasterPost?: boolean;
+  blueskyPost?: boolean;
+  facebookPage?: boolean;
   pinterestPost?: boolean;
+  linkedinPost?: "member" | "organization";
+  linkedinMixedMedia?: boolean;
+  linkedinCard?: boolean;
+  linkedinAudience?: "CONNECTIONS" | "LOGGED_IN";
+  linkedinMentions?: boolean;
+  reviewPublication?: Pick<TargetView, "settings" | "connectionId"> & {
+    segments: PostView["groups"][number]["segments"];
+  };
+  twitterReview?: TwitterSettings;
+  reviewGroups?: "multiple" | "missing";
+  linkedinPoll?: boolean;
+  linkedinReshare?: string;
+  trialReelDraft?: boolean;
   revisionPost?: "scheduled" | "published";
   revisionWrites?: unknown[];
   pendingReview?: boolean;
-  reviewSelectionChanged?: boolean;
+  reviewTiming?: "missed" | "immediate";
+  reviewSelectionChanged?: boolean | "workspace" | "post" | "unversioned";
   reviewWrites?: unknown[];
   holdPostList?: boolean;
   agencies?: AgencyView[];
   workspaceBrands?: Record<string, BrandPresentation | null>;
   publicBrands?: BrandPresentation[];
+  destinationBrand?: {
+    brand: BrandPresentation;
+    brandReturn: string;
+    completion?: string;
+  };
+  shareBrands?: Record<string, BrandPresentation | null>;
   /** Simulate another administrator committing before the first brand save. */
   agencyConflict?: boolean;
   agencyWrites?: { method: string; body: unknown }[];
+  tiktokCreator?: "private" | "public";
   connections?: boolean;
+  reportingAccounts?: boolean;
+  mismatchedReport?: "workspaceId" | "connectionId" | "windowDays";
+  pagedAccounts?: boolean;
   /** Make workspace A a team workspace with this role and sharing policy. */
   team?: {
     role: WorkspaceRole;
@@ -323,6 +570,15 @@ export interface FixtureConfig
   holdOrgSwitch?: boolean;
   /** A teammate already shared the post with anyone; creating conflicts. */
   shareConflict?: boolean;
+  reviewUrl?: string;
+  reviewMemberToken?: string;
+  businessReview?: "EVENT" | "OFFER" | "STANDARD";
+  googleBusinessTargets?: {
+    id: string;
+    title: string;
+    address?: string;
+    eligible: boolean;
+  }[];
   linkedInTargets?: {
     id: string;
     name: string;
@@ -352,6 +608,10 @@ export function installFixtures() {
   window.fixtureConfig ??= {
     dashboardWarnings: new URLSearchParams(location.search).has("warnings"),
     connections: new URLSearchParams(location.search).has("accounts"),
+    threadsPost: new URLSearchParams(location.search).has("threads"),
+    farcasterPost: new URLSearchParams(location.search).has("farcaster"),
+    blueskyPost: new URLSearchParams(location.search).has("bluesky"),
+    facebookPage: new URLSearchParams(location.search).has("facebook"),
     signedOut: new URLSearchParams(location.search).has("signed-out"),
   };
   const config = window.fixtureConfig;
@@ -361,12 +621,24 @@ export function installFixtures() {
   const agencies = config.agencies ?? [];
   const creationKeys = new Map<string, AgencyView>();
   let selectedPost = config.revisionPost
-    ? revisionPost(config.revisionPost, config.pinterestPost)
+    ? revisionPost(
+        config.revisionPost,
+        config.blueskyPost
+          ? "BLUESKY"
+          : config.pinterestPost
+            ? "PINTEREST"
+            : config.linkedinPost
+              ? "LINKEDIN"
+              : undefined
+      )
     : null;
   let selectedReview = {
     id: "post_review_123456789012",
     postId: "post_fixture0001",
-    revisionId: "post_revision_000000000002",
+    revisionId:
+      config.reviewSelectionChanged === "unversioned"
+        ? null
+        : "post_revision_000000000002",
     status: "pending",
     contentFingerprint: "fixture-fingerprint",
     submittedByMemberId: "member_123456789012",
@@ -430,6 +702,7 @@ export function installFixtures() {
         };
       });
     }
+    const reviewBrand = reviewBrandPath.exec(url.pathname);
     const shareView = shareViewPath.exec(url.pathname);
     const automation = automationPath.exec(url.pathname);
     const shareManage = shareLinkPath.exec(url.pathname);
@@ -442,10 +715,24 @@ export function installFixtures() {
       method,
       jsonBody(init?.body)
     );
+    if (
+      config.holdArticleList &&
+      method === "GET" &&
+      url.pathname.endsWith("/articles")
+    ) {
+      await new Promise<void>((resolve) =>
+        window.addEventListener(
+          "fixture:release-article-list",
+          () => resolve(),
+          { once: true }
+        )
+      );
+    }
     const articleResponse = articleFixture(
       url.pathname,
       method,
-      jsonBody(init?.body)
+      jsonBody(init?.body),
+      url.searchParams
     );
     const agencyFunding = agencyFundingFixture(
       config,
@@ -473,6 +760,41 @@ export function installFixtures() {
       if (status === 501) {
         unhandled.push(`${method} ${url.pathname}`);
       }
+    } else if (
+      method === "GET" &&
+      ((config.linkedinPost &&
+        url.pathname ===
+          "/v1/workspaces/workspace_a/media/media_deck12345678") ||
+        ((config.pinterestVideo || config.linkedinMixedMedia) &&
+          url.pathname ===
+            "/v1/workspaces/workspace_a/media/media_pin123456789"))
+    ) {
+      const video = url.pathname.endsWith("/media_pin123456789");
+      body = {
+        ...(video
+          ? {
+              id: "media_pin123456789",
+              bucketKey: "sealed/market.mp4",
+              url: "/market.mp4",
+              mediaType: "video",
+              mimeType: "video/mp4",
+            }
+          : {
+              id: "media_deck12345678",
+              bucketKey: "sealed/report.pdf",
+              url: "/report.pdf",
+              mediaType: "document",
+              mimeType: "application/pdf",
+            }),
+        sizeBytes: "2048",
+        width: null,
+        height: null,
+        durationSeconds: null,
+        thumbnails: [],
+        altText: null,
+        status: "ready",
+        createdAt: now,
+      };
     } else if (mediaUploadResponse) {
       body = mediaUploadResponse.body;
       status = mediaUploadResponse.status;
@@ -571,12 +893,17 @@ export function installFixtures() {
           body = selectedPost;
         }
       } else {
-        body = config.reviewSelectionChanged
-          ? {
-              ...selectedPost,
-              selectedRevisionId: "post_revision_000000000004",
-            }
-          : selectedPost;
+        body =
+          config.reviewSelectionChanged === "workspace"
+            ? { ...selectedPost, workspaceId: "workspace_b" }
+            : config.reviewSelectionChanged === "post"
+              ? { ...selectedPost, id: "post_other000001" }
+              : config.reviewSelectionChanged === true
+                ? {
+                    ...selectedPost,
+                    selectedRevisionId: "post_revision_000000000004",
+                  }
+                : selectedPost;
       }
     } else if (
       selectedPost &&
@@ -682,13 +1009,28 @@ export function installFixtures() {
           };
         }
       }
+    } else if (
+      reviewBrand &&
+      method === "GET" &&
+      reviewBrand[1] === config.reviewMemberToken
+    ) {
+      body = config.shareBrands?.[reviewBrand[1]!];
+      if (!body) {
+        status = 404;
+        body = errorBody("NotFoundError", "Link not found", {
+          resource: "share_link",
+        });
+      }
     } else if (shareView) {
       const [, isPublic, token, comments] = shareView;
       const failure = shareFailures[token];
       if (failure) {
         status = failure.status;
         body = failure.body;
-      } else if (token === "members" && isPublic) {
+      } else if (
+        (token === "members" || token === config.reviewMemberToken) &&
+        isPublic
+      ) {
         status = 401;
         body = errorBody("UnauthorizedError", "Sign in to view");
       } else if (token === "busy" && comments && method === "POST") {
@@ -705,7 +1047,14 @@ export function installFixtures() {
           createdAt: now,
         };
       } else if (!comments && method === "GET") {
-        body = sharedPost(token === "members" ? "workspace" : "anyone");
+        body = {
+          ...sharedPost(
+            token === "members" || token === config.reviewMemberToken
+              ? "workspace"
+              : "anyone"
+          ),
+          brand: config.shareBrands?.[token] ?? null,
+        };
       } else {
         unhandled.push(`${method} ${url.pathname}`);
         status = 501;
@@ -736,6 +1085,7 @@ export function installFixtures() {
           id: "share_link_fixture",
           postId: shareManage[1],
           token: "fixture-share-token",
+          ...(config.reviewUrl ? { reviewUrl: config.reviewUrl } : {}),
           access: payload.access ?? shareLink?.access ?? "anyone",
           expiresAt: "2026-10-09T12:00:00.000Z",
           expired: false,
@@ -826,12 +1176,99 @@ export function installFixtures() {
       (url.searchParams.get("status") ?? "draft").split(",").includes("draft")
     ) {
       body = list([samplePost(workspaceId)]);
+    } else if (
+      method === "POST" &&
+      config.connections &&
+      url.pathname.toLowerCase().endsWith("/connections/connect/instagram")
+    ) {
+      const choice = jsonBody(init?.body);
+      body = {
+        url: `${location.origin}/socials?accounts#${choice.includeAutomations ? "automation" : "publishing"}`,
+        expiresIn: 600,
+      };
+    } else if (
+      method === "POST" &&
+      url.pathname === "/v1/workspaces/workspace_a/connections/farcaster"
+    ) {
+      const payload = jsonBody(init?.body);
+      if (
+        payload.apiKey === "fixture-key" &&
+        payload.signerUuid === "19d0c5fd-9b33-4a48-a0e2-bc7b0555baec"
+      ) {
+        sessionStorage.setItem("fixtureFarcaster", "42");
+        body = { fid: "42" };
+      } else {
+        status = 409;
+        body = errorBody("ConflictError", "An approved signer is required", {
+          resource: "connection",
+        });
+      }
+      912;
+    } else if (
+      url.pathname === "/v1/connections/facebook-page/targets" &&
+      method === "GET"
+    ) {
+      body = {
+        brand: config.destinationBrand?.brand,
+        brandReturn: config.destinationBrand?.brandReturn,
+        targets: [
+          { id: "101", name: "Read only", canPublish: false, canAnalyze: true },
+          { id: "102", name: "Cafe", canPublish: true, canAnalyze: false },
+          { id: "103", name: "Bakery", canPublish: true, canAnalyze: true },
+        ],
+      };
+    } else if (
+      url.pathname === "/v1/connections/facebook-page/complete" &&
+      method === "POST"
+    ) {
+      const payload = jsonBody(init?.body);
+      if (
+        payload.selectionId === "test" &&
+        payload.state === "signed" &&
+        payload.targetId === "103" &&
+        Object.keys(payload).length === 3
+      ) {
+        body = {
+          status: "created",
+          name: "Bakery",
+          profileId: "103",
+          ...(config.destinationBrand
+            ? {
+                brandReturn:
+                  config.destinationBrand.completion ??
+                  config.destinationBrand.brandReturn,
+              }
+            : { returnTarget: "onboarding-connect" }),
+        };
+      } else {
+        status = 400;
+        body = { error: { message: "Invalid Facebook destination" } };
+      }
     } else if (method !== "GET") {
       unhandled.push(`${method} ${url.pathname}`);
       status = 501;
       body = { message: `Missing fixture: ${method} ${url.pathname}` };
+    } else if (
+      url.pathname === "/v1/connections/google-business/targets" &&
+      method === "GET"
+    ) {
+      body = {
+        brand: config.destinationBrand?.brand,
+        brandReturn: config.destinationBrand?.brandReturn,
+        targets: config.googleBusinessTargets ?? [
+          {
+            id: "locations/verified",
+            title: "Main Bakery",
+            address: "1 Main St",
+            eligible: true,
+          },
+          { id: "locations/pending", title: "Pending Cafe", eligible: false },
+        ],
+      };
     } else if (url.pathname === "/v1/connections/linkedin/targets") {
       body = {
+        brand: config.destinationBrand?.brand,
+        brandReturn: config.destinationBrand?.brandReturn,
         targets: config.linkedInTargets ?? [
           { id: "member", name: "Alex Morgan", type: "member" },
           {
@@ -845,6 +1282,29 @@ export function installFixtures() {
       body = memberships(config.team, config.workspaceBrands);
     } else if (url.pathname === "/v1/me/email-preferences") {
       body = { productLifecycleEnabled: true, marketingEnabled: false };
+    } else if (
+      config.connections &&
+      method === "GET" &&
+      reportPath.test(url.pathname)
+    ) {
+      const report = analyticsFixture(
+        url.pathname.split("/").at(-2)!,
+        now,
+        Number(url.searchParams.get("windowDays") ?? 30)
+      );
+      const mismatch =
+        report.reporting.platform === "LINKEDIN"
+          ? config.mismatchedReport
+          : undefined;
+      body = mismatch
+        ? {
+            ...report,
+            reporting: {
+              ...report.reporting,
+              [mismatch]: mismatch === "windowDays" ? 7 : "another",
+            },
+          }
+        : report;
     } else if (url.pathname.endsWith("/analytics/operational")) {
       body = {
         workspaceId: url.pathname.split("/")[3],
@@ -943,15 +1403,237 @@ export function installFixtures() {
               ],
         nextCursor: null,
       };
+    } else if (config.businessReview && url.pathname.endsWith("/connections")) {
+      body = list([
+        {
+          ...fixtureConnections[0],
+          id: "connection_bakery",
+          platform: "GOOGLE_BUSINESS",
+          displayName: "Main Bakery",
+          profileId: "locations/123",
+        },
+      ]);
+    } else if (config.pagedAccounts && url.pathname.endsWith("/connections")) {
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      if (
+        ![0, 100].includes(offset) ||
+        url.searchParams.get("limit") !== "100"
+      ) {
+        throw new Error("Unexpected account page");
+      }
+      const data =
+        offset === 0
+          ? Array.from({ length: 100 }, (_, index) => ({
+              ...fixtureConnections[0],
+              id: index ? "connection_x_" + index : "connection_x",
+              profileId: "profile_" + index,
+              displayName: "X profile " + index,
+              username: "account" + index,
+            }))
+          : [fixtureConnections[2], fixtureConnections[3]];
+      body = { ...list(data), offset, total: 102 };
+    } else if (
+      sessionStorage.getItem("fixtureFarcaster") === "42" &&
+      url.pathname.endsWith("/connections")
+    ) {
+      body = list([
+        ...fixtureConnections,
+        {
+          ...fixtureConnections[0],
+          platform: "FARCASTER",
+          id: "connection_farcaster",
+          profileId: "42",
+          displayName: "Farcaster #42",
+          username: null,
+        },
+      ]);
+    } else if (
+      config.reportingAccounts &&
+      url.pathname.endsWith("/connections")
+    ) {
+      body = list([
+        ...fixtureConnections,
+        {
+          ...fixtureConnections[0],
+          platform: "GOOGLE_BUSINESS",
+          id: "connection_googlebusiness",
+          profileId: "locations/123",
+          username: "bakery",
+        },
+        {
+          ...fixtureConnections[0],
+          platform: "THREADS",
+          id: "connection_threads",
+          profileId: "4321",
+        },
+        {
+          ...fixtureConnections[0],
+          platform: "PINTEREST",
+          id: "connection_pinterest",
+          profileId: "creator",
+        },
+        {
+          ...fixtureConnections[0],
+          platform: "FACEBOOK",
+          id: "connection_facebook",
+          profileId: "103",
+          username: "bakery",
+        },
+      ]);
+    } else if (
+      config.blueskyPost &&
+      url.pathname ===
+        "/v1/workspaces/workspace_a/connections/connection_bluesky/bluesky-post"
+    ) {
+      const link = url.searchParams.get("link");
+      if (link === "https://bsky.app/profile/author.example/post/test") {
+        const post = skyRecord;
+        body = {
+          handle: "author.example",
+          text: "Summer in the mountains",
+          post,
+          root: post,
+        };
+      } else if (
+        link === "https://bsky.app/profile/author.example/post/missing"
+      ) {
+        status = 503;
+        body = { message: "Unavailable" };
+      } else {
+        throw new Error("Unexpected Bluesky reference");
+      }
+    } else if (
+      config.pinterestPost &&
+      url.pathname ===
+        "/v1/workspaces/workspace_a/connections/connection_x/pinterest-destinations"
+    ) {
+      const board = url.searchParams.get("boardId");
+      const bookmark = url.searchParams.get("bookmark");
+      if (!(board || bookmark)) {
+        body = { items: [{ id: "222", name: "Home" }], bookmark: "a+/=" };
+      } else if (!board && bookmark === "a+/=") {
+        body = { items: [{ id: "999", name: "Travel" }], bookmark: null };
+      } else if (board === "999" && !bookmark) {
+        body = { items: [{ id: "888", name: "Markets" }], bookmark: null };
+      } else if (board === "222" && !bookmark) {
+        body = { items: [], bookmark: null };
+      } else if (board === "777" && !bookmark) {
+        status = 503;
+        body = { message: "Unavailable" };
+      } else {
+        throw new Error("Unexpected Pinterest destination query");
+      }
+    } else if (
+      config.connections &&
+      url.pathname ===
+        "/v1/workspaces/workspace_a/connections/connection_youtube/youtube-categories"
+    ) {
+      const region = url.searchParams.get("regionCode");
+      if (region === "US") {
+        body = [
+          { id: "27", title: "Education" },
+          { id: "10", title: "Music" },
+        ];
+      } else if (region === "IN") {
+        body = [];
+      } else if (region === "ZZ") {
+        status = 503;
+        body = { message: "Unavailable" };
+      } else {
+        throw new Error("Unexpected YouTube category country");
+      }
+    } else if (
+      config.tiktokCreator &&
+      url.pathname ===
+        "/v1/workspaces/workspace_a/connections/connection_tiktok/tiktok-creator-info"
+    ) {
+      body = {
+        creator_username: "film",
+        creator_nickname: "Studio Films",
+        privacy_level_options:
+          config.tiktokCreator === "public"
+            ? ["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS"]
+            : ["SELF_ONLY", "MUTUAL_FOLLOW_FRIENDS"],
+        comment_disabled: false,
+        duet_disabled: true,
+        stitch_disabled: false,
+        max_video_post_duration_sec: 60,
+      };
+    } else if (
+      config.tiktokCreator &&
+      url.pathname === "/v1/workspaces/workspace_a/connections"
+    ) {
+      body = list(
+        fixtureConnections
+          .filter((c) => c.platform === "TIKTOK")
+          .map((c) => ({ ...c, displayName: "Studio Films" }))
+      );
+    } else if (
+      config.farcasterPost &&
+      url.pathname === "/v1/workspaces/workspace_a/connections"
+    ) {
+      body = list([
+        ...fixtureConnections,
+        {
+          ...fixtureConnections[0],
+          id: "connection_farcaster",
+          platform: "FARCASTER",
+          profileId: "42",
+          displayName: "Example Cast",
+          username: "garden",
+        },
+      ]);
     } else if (config.connections && url.pathname.endsWith("/connections")) {
       body = list(
-        config.pinterestPost
-          ? fixtureConnections.map((connection) =>
-              connection.id === "connection_x"
-                ? { ...connection, platform: "PINTEREST" }
-                : connection
-            )
-          : fixtureConnections
+        config.threadsPost
+          ? [
+              ...fixtureConnections,
+              {
+                ...fixtureConnections[0],
+                id: "connection_threads",
+                profileId: "4321",
+                platform: "THREADS",
+                displayName: "Example Threads",
+                username: "examplethreads",
+              },
+            ]
+          : config.blueskyPost
+            ? [
+                ...fixtureConnections,
+                {
+                  ...fixtureConnections[0],
+                  id: "connection_bluesky",
+                  profileId: "did:plc:abcdefghijklmnopqrstuvwx",
+                  platform: "BLUESKY",
+                  displayName: "Example Sky",
+                  username: "example.bsky.social",
+                },
+              ]
+            : config.facebookPage
+              ? [
+                  ...fixtureConnections,
+                  {
+                    ...fixtureConnections[0],
+                    id: "connection_facebook",
+                    profileId: "page",
+                    platform: "FACEBOOK",
+                    displayName: "Example Page",
+                    username: "examplepage",
+                  },
+                ]
+              : config.linkedinPost
+                ? fixtureConnections.map((account) =>
+                    account.platform === "LINKEDIN"
+                      ? { ...account, accountType: config.linkedinPost }
+                      : account
+                  )
+                : config.pinterestPost
+                  ? fixtureConnections.map((connection) =>
+                      connection.id === "connection_x"
+                        ? { ...connection, platform: "PINTEREST" }
+                        : connection
+                    )
+                  : fixtureConnections
       );
     } else if (listEndpoint.test(url.pathname)) {
       body = list();

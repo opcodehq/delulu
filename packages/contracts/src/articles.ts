@@ -8,6 +8,7 @@ import {
   CmsAuthorizationProvider,
   CmsAuthorizationResult,
   CmsAuthorizationStart,
+  CmsChoicesQuery,
   CmsConnectionView,
   CmsDestinationChoices,
   CmsDestinationInput,
@@ -37,7 +38,13 @@ export const ArticlesGroup = HttpApiGroup.make("articles")
   .add(
     HttpApiEndpoint.get("list", "/", {
       params: workspace,
-      success: Schema.Struct({ data: Schema.Array(ArticleView) }),
+      query: {
+        cursor: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+      },
+      success: Schema.Struct({
+        data: Schema.Array(ArticleView),
+        nextCursor: Schema.NullOr(Schema.String),
+      }),
       error: errors,
     }),
     HttpApiEndpoint.post("create", "/", {
@@ -146,7 +153,7 @@ export const CmsConnectionsGroup = HttpApiGroup.make("cmsConnections")
     }),
     HttpApiEndpoint.get("destinationChoices", "/:id/destination-choices", {
       params: resource,
-      query: { collectionId: Schema.optional(Schema.String) },
+      query: CmsChoicesQuery.fields,
       success: CmsDestinationChoices,
       error: errors,
     }),

@@ -1,10 +1,13 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { DeluluApiClient } from "./api-client.js";
-import { registerAccountTools } from "./tools/accounts.js";
-import { registerMediaTools } from "./tools/media.js";
-import { registerPostTools } from "./tools/posts.js";
-import { registerSetupTools } from "./tools/setup.js";
-import { registerStatsTools } from "./tools/stats.js";
+import { DeluluApiClient } from "./api-client.ts";
+import type { ClientSource } from "./tool-client.ts";
+import { registerAccountTools } from "./tools/accounts.ts";
+import { registerArticleTools } from "./tools/articles.ts";
+import { registerMediaTools } from "./tools/media.ts";
+import { registerPostTools } from "./tools/posts.ts";
+import { registerSetupTools } from "./tools/setup.ts";
+import { registerStatsTools } from "./tools/stats.ts";
+import { registerWebhookTools } from "./tools/webhooks.ts";
 
 export function createServer(apiUrl: string, apiKey: string) {
   const server = new McpServer({
@@ -12,19 +15,20 @@ export function createServer(apiUrl: string, apiKey: string) {
     version: "1.0.0",
   });
 
-  const client = new DeluluApiClient(apiUrl, apiKey);
-  registerDeluluTools(server, client);
+  registerDeluluTools(
+    server,
+    ({ signal }) => new DeluluApiClient(apiUrl, apiKey, { signal })
+  );
 
   return server;
 }
 
-export function registerDeluluTools(
-  server: McpServer,
-  client: DeluluApiClient | ((extra: unknown) => DeluluApiClient)
-) {
+export function registerDeluluTools(server: McpServer, client: ClientSource) {
   registerPostTools(server, client);
+  registerArticleTools(server, client);
   registerAccountTools(server, client);
   registerStatsTools(server, client);
   registerSetupTools(server, client);
   registerMediaTools(server, client);
+  registerWebhookTools(server, client);
 }

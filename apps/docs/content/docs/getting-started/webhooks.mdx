@@ -1,0 +1,184 @@
+---
+title: Receive post and analytics completion events
+description: Verify a signed event and deduplicate deliveries in a local Node.js receiver.
+---
+
+This preview requires operator enrollment for each workspace. Social post
+publishing and analytics refreshes have separate subscriptions. Article publication and analytics
+exports have separate lifecycles.
+
+## Event contract
+
+A `post.completed` event describes a selected revision after its last target
+finishes. A scheduled retry or a provider that is still processing keeps the
+post open. A later retry requested by a user can produce a new completion.
+Use the event ID to identify a delivery across retries and replays.
+
+```json
+{
+  "id": "evt_job_example",
+  "type": "post.completed",
+  "version": 1,
+  "workspaceId": "workspace_example",
+  "occurredAt": "2026-12-12T12:00:00.000Z",
+  "data": {
+    "postId": "post_example",
+    "revisionId": "post_revision_example",
+    "status": "partially_failed",
+    "published": 2,
+    "failed": 1
+  }
+}
+```
+
+The counts refer to targets of this revision. The status is `published` when
+all succeeded, `failed` when all failed, and `partially_failed` for mixed results.
+The event omits post content, media, credentials and provider errors. Read the
+post using a scoped credential before acting on an older event. Delivery order
+can differ from publication order.
+
+## Analytics refreshes
+
+An `analytics.completed` event means a request refreshed provider insights.
+The report includes fresh data for both periods and the recent media list.
+Fully cached reads, stale fallbacks and failed requests produce no event.
+Multiple concurrent refreshes can produce distinct event IDs for the same
+date range.
+
+```json
+{
+  "id": "evt_job_report",
+  "type": "analytics.completed",
+  "version": 1,
+  "workspaceId": "workspace_example",
+  "occurredAt": "2026-12-12T12:00:00.000Z",
+  "data": {
+    "connectionId": "connection_example",
+    "windowDays": 7,
+    "since": "2026-12-05",
+    "until": "2026-12-12"
+  }
+}
+```
+
+The dates use the report time zone. The range includes `since` and excludes
+`until`. Use an authorized insights request to retrieve metrics. The event
+contains no metric values. Delivery can be skipped if the connection changes
+before dispatch.
+
+## Verify completion webhooks
+
+Use the endpoint signing secret and expected workspace ID from server
+configuration. Keep both independent of the request. Limit the incoming
+body to 64 KiB before buffering it. Preserve the original bytes and the
+`svix-id`, `svix-timestamp` and `svix-signature` headers.
+Post completions are enabled by default. Enable analytics only for an
+endpoint enrolled for both event types.
+
+Use a Fetch `Request` on a server with Web Crypto. Invalid requests reject the promise.
+
+```js
+import { verifyCompletionWebhook } from "@delulu/sdk"
+
+export async function receive(request, workspaceId, endpointSecret) {
+  return verifyCompletionWebhook({
+    body: new Uint8Array(await request.arrayBuffer()),
+    headers: request.headers,
+    workspaceId,
+    secret: endpointSecret,
+    analytics: true,
+  })
+}
+```
+
+Pass raw `bytes` and a mapping of header names to strings. Invalid requests raise `ValueError`.
+
+```python
+from delulu_sdk import verify_completion_webhook
+
+def receive(raw_body, headers, workspace_id, endpoint_secret):
+    return verify_completion_webhook(
+        body=raw_body, headers=headers, workspace_id=workspace_id,
+        secret=endpoint_secret, analytics=True,
+    )
+```
+
+The helper checks the [Svix signature](https://docs.svix.com/receiving/verifying-payloads/how-manual),
+allows five minutes of clock skew on the delivery timestamp, and validates
+the workspace, version and event data. An older event can be delivered again
+with a fresh signature. Reject verification failures without logging the
+request. Store a unique receipt for each pair of workspace ID and event
+`id` before acknowledging delivery. Acknowledge an already recorded event
+without processing it again.
+
+## Try the receiver locally
+
+From the repository root with workspace dependencies installed and Node.js
+22.13+ or 24, run the signed fixture test.
+
+```sh
+pnpm --filter @delulu/webhooks test
+```
+
+The test generates a temporary secret, signs requests locally and checks the
+SQLite receipt after replay and restart. It needs no provider credentials.
+
+For the example listener, set `DELULU_WORKSPACE_ID` to the enrolled workspace,
+`DELULU_ENDPOINT_SECRET` to its endpoint signing secret and
+`DELULU_RECEIPT_DB` to a private writable SQLite path outside the checkout.
+Set `DELULU_ACCEPT_ANALYTICS=true` to also accept analytics events.
+Keep the delivery service's API token on the sending server.
+
+```sh
+node packages/webhooks/examples/post-completed.mjs
+```
+
+The listener accepts `POST /events` at `127.0.0.1:8789`. A hosted receiver
+needs HTTPS. Verify the original request bytes, signature and timestamp before
+checking workspace identity, type and version. Persist the event using a
+unique workspace and event ID before returning a 2xx response. If processing
+continues asynchronously, track completion separately from receipt.
+
+## Inspect and replay a failed delivery
+
+Use a token scoped to the enrolled workspace. Request `webhooks:read` to list
+events and attempts. Replay also needs a workspace with write access and an
+admin or owner grant with `webhooks:write`. Request both scopes if one client
+does both jobs.
+
+```ts
+const params = { workspaceId, eventType: "post.completed" } as const
+const page = await client.request("workspaceWebhooks.events", { params })
+for (const event of page.data) {
+  const log = await client.request("workspaceWebhooks.attempts", {
+    params: { ...params, eventId: event.id },
+  })
+  console.log(event.id, log.data)
+}
+```
+
+Use `analytics.completed` for refresh events. Both lists return up to 25 items.
+Pass `query: { cursor: page.nextCursor }` on the same operation until
+`nextCursor` is null. The log omits URLs, message bodies and endpoint responses.
+Only events accepted by the delivery service appear here.
+
+Check for a later successful attempt at the same endpoint before replaying.
+After correcting the receiver, choose the failed attempt ID from the log.
+
+```ts
+const receipt = await client.request("workspaceWebhooks.replay", {
+  params: { ...params, eventId },
+  body: { attemptId },
+})
+```
+
+The Python methods are `workspace_webhooks_events`, `workspace_webhooks_attempts`
+and `workspace_webhooks_replay`. Use `workspace_id`, `event_type` and
+`event_id` as keyword arguments and `body={"attemptId": attempt_id}` for replay.
+
+An accepted replay queues another delivery of the original event. Check the
+attempts again to confirm success. Continue deduplicating by event ID even
+when a manual replay overlaps an automatic retry. A missing original payload
+or deleted source can return 404. A successful attempt, disabled endpoint or
+changed destination returns 409. After a timeout, inspect the log before
+retrying the same attempt ID.

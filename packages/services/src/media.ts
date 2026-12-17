@@ -1,5 +1,6 @@
 import {
   ConflictError,
+  MAX_MEDIA_BYTES,
   type MediaView,
   NotFoundError,
   ValidationError,
@@ -39,7 +40,6 @@ const mediaRow = (row: Record<string, unknown>): MediaOutput => ({
   createdAt: new Date(row.createdAt as string | Date).toISOString(),
 });
 
-const MAX_IMPORT_BYTES = 250 * 1024 * 1024;
 const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 const PRIVATE_IPV4 =
   /^(?:0\.|10\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|127\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.(?:0\.|0\.2\.|168\.)|198\.(?:1[89]\.|51\.100\.)|203\.0\.113\.|(?:22[4-9]|2[3-5]\d)\.)/;
@@ -206,7 +206,7 @@ export class MediaService extends Context.Service<
           Record<string, unknown>
         >`SELECT id, bucket_key, url, media_type, mime_type,
           size_bytes::text, width, height, duration_seconds, thumbnails, alt_text, status, created_at
-          FROM media WHERE workspace_id = ${workspaceId} AND deleted_at IS NULL ORDER BY created_at DESC
+          FROM media WHERE workspace_id = ${workspaceId} AND deleted_at IS NULL ORDER BY created_at DESC, id COLLATE "C" DESC
           LIMIT ${limit} OFFSET ${offset}`.pipe(Effect.orDie);
         const totals = yield* sql<{
           count: string;
@@ -231,7 +231,7 @@ export class MediaService extends Context.Service<
               (file.sizeBytes !== undefined &&
                 (!Number.isSafeInteger(file.sizeBytes) ||
                   file.sizeBytes < 0 ||
-                  file.sizeBytes > MAX_IMPORT_BYTES))
+                  file.sizeBytes > MAX_MEDIA_BYTES))
             ) {
               return yield* new ValidationError({
                 message:
@@ -265,7 +265,7 @@ export class MediaService extends Context.Service<
                     : "";
                   const bucketKey = `${input.workspaceId}/${mediaId}${extension}`;
                   const stagingKey = `uploads/${crypto.randomUUID()}`;
-                  const declaredSize = file.sizeBytes ?? MAX_IMPORT_BYTES;
+                  const declaredSize = file.sizeBytes ?? MAX_MEDIA_BYTES;
                   const reservationId = yield* quota.reserveUpload({
                     workspaceId: input.workspaceId,
                     sizeBytes: declaredSize,
@@ -631,7 +631,7 @@ export class MediaService extends Context.Service<
           const contentLength = Number(
             source.headers.get("content-length") ?? 0
           );
-          if (contentLength > MAX_IMPORT_BYTES) {
+          if (contentLength > MAX_MEDIA_BYTES) {
             return yield* new ConflictError({
               message: "Imported media exceeds the 250 MB limit",
               resource: "media",
@@ -677,7 +677,7 @@ export class MediaService extends Context.Service<
                 return;
               }
               received += next.value.byteLength;
-              if (received > MAX_IMPORT_BYTES) {
+              if (received > MAX_MEDIA_BYTES) {
                 controller.error(new Error("Imported media exceeds 250 MB"));
                 await reader.cancel();
                 return;

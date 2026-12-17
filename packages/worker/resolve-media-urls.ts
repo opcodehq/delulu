@@ -1,4 +1,8 @@
-import type { SocialPublishInputType } from "@delulu/core/publishing/post";
+import { castIssue } from "@delulu/core/publishing/farcaster";
+import type {
+  SocialPublishInputType,
+  SocialType,
+} from "@delulu/core/publishing/post";
 import { keys } from "./key";
 import { generatePresignedDownloadUrl } from "./r2-presign";
 
@@ -27,12 +31,50 @@ function keyFromUrl(url: string): string | undefined {
 
 /**
  * Replace private media.delulu.social URLs with time-limited presigned R2 URLs.
- * Mutates `input.content[].media[]` in place so every provider transparently
- * receives publicly-fetchable URLs.
+ * Mutates `input.content[].media[]` in place so upload providers
+ * receive publicly fetchable URLs.
  */
 export async function resolveMediaUrls(
-  input: SocialPublishInputType
+  input: SocialPublishInputType,
+  platform: SocialType | undefined = input.providerSettings?.type
 ): Promise<void> {
+  // Casts embed the URL itself. A signed upload URL would expire on the public post.
+  if (platform === "FARCASTER") {
+    const cast = input.content[0];
+    if (!cast || input.content.length !== 1) {
+      throw new Error("Expected one Farcaster cast");
+    }
+    const issue = castIssue(cast.text, cast.media);
+    if (issue) {
+      throw new Error(issue);
+    }
+    await Promise.all(
+      cast.media.map(async ({ url }) => {
+        if (!(url && isPrivateUrl(url))) {
+          return;
+        }
+        const response = await fetch(url, {
+          credentials: "omit",
+          redirect: "error",
+          headers: { Range: "bytes=0-0" },
+          signal: AbortSignal.timeout(10_000),
+        });
+        await response.body?.cancel();
+        if (
+          !(
+            response.ok &&
+            response.headers
+              .get("content-type")
+              ?.toLowerCase()
+              .startsWith("image/")
+          )
+        ) {
+          throw new Error("Farcaster needs a publicly readable image");
+        }
+      })
+    );
+    return;
+  }
   const env = keys();
   const {
     R2_ACCESS_KEY_ID,

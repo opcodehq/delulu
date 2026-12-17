@@ -56,6 +56,8 @@ const item = (isDraft: boolean, lastPublished: string | null = null) => ({
     name: "Launch Notes: Día 1",
     slug: "launch-notes-dia-1",
     "post-body": '<p id="x">Body</p>',
+    "post-summary": "<p>A &lt;summary&gt;</p>",
+    "main-image": { url: content.featuredImage.url, alt: "Cover" },
   },
 });
 const input = (
@@ -67,6 +69,7 @@ const input = (
   remoteLiveId: null,
   options: { provider: "webflow", status: "draft" },
   content,
+  beforeWrite: Effect.void,
   checkpoint: () => Effect.void,
   ...overrides,
 });
@@ -85,6 +88,27 @@ const collection = {
 };
 
 describe("Webflow CMS client", () => {
+  it.each([
+    "create",
+    "update",
+  ] as const)("stops %s if access changed before the write", async (operation) => {
+    const http = fakeCmsHttp();
+    const result = await run(
+      makeWebflowDestination(http.service).publish(
+        input({
+          operation,
+          remoteId: operation === "update" ? itemId : null,
+          beforeWrite: Effect.fail(unknownReply()),
+        })
+      )
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { outcome: "unknown" },
+    });
+    expect(http.requests).toHaveLength(0);
+  });
+
   it("requests CMS and site scopes and exchanges the code on the fixed API host", async () => {
     const url = new URL(webflowAuthorizeUrl(config, "s1"));
     expect(url.origin + url.pathname).toBe(
@@ -206,7 +230,10 @@ describe("Webflow CMS client", () => {
 
   it("publishes live and updates by identity on the staged or live endpoint", async () => {
     const http = fakeCmsHttp(
-      item(false, "2026-12-09T00:00:00Z"),
+      {
+        ...item(false, "2026-12-09T00:00:00Z"),
+        fieldData: { ...item(false).fieldData, slug: "custom" },
+      },
       { items: [item(false, "2026-12-09T00:00:00Z")] },
       { items: [item(true)] }
     );
@@ -227,7 +254,7 @@ describe("Webflow CMS client", () => {
     });
     expect(live).toEqual({
       remoteId: itemId,
-      remoteUrl: "https://www.example.com/posts/launch-notes-dia-1",
+      remoteUrl: "https://www.example.com/posts/custom",
       remoteLiveId: null,
       statusMatches: true,
     });
@@ -301,6 +328,31 @@ describe("Webflow CMS client", () => {
     expect(destination.normalizeRemoteId("not-an-id")).toBeNull();
   });
 
+  it("requires current live state on both publication and recovery", async () => {
+    const live = item(false, "2026-12-09T00:00:00Z");
+    for (const remote of [
+      { ...live, isDraft: true },
+      { ...live, isArchived: true },
+      { ...live, isDraft: undefined },
+      item(false),
+    ]) {
+      const destination = makeWebflowDestination(
+        fakeCmsHttp(remote, remote).service
+      );
+      const request = input({
+        options: { provider: "webflow", status: "published" },
+      });
+      expect(
+        await Effect.runPromise(destination.publish(request))
+      ).toMatchObject({ statusMatches: false });
+      expect(
+        await Effect.runPromise(
+          destination.verify({ ...request, remoteId: itemId })
+        )
+      ).toMatchObject({ matches: false });
+    }
+  });
+
   it("verifies the staged or live item by name, visible body and state", async () => {
     const http = fakeCmsHttp(item(true), item(false, "2026-12-09T00:00:00Z"));
     const destination = makeWebflowDestination(http.service);
@@ -334,4 +386,41 @@ describe("Webflow CMS client", () => {
       `https://api.webflow.com/v2/collections/${collectionId}/items/${itemId}/live`
     );
   });
+});
+
+it("rejects changed mapped Webflow fields and inline media on writes and recovery", async () => {
+  const original = item(true);
+  for (const change of [
+    { "post-body": '<p>Body<img src="https://wrong.example/x"></p>' },
+    { name: "Wrong title" },
+    { "post-summary": "<p>Other</p>" },
+    { slug: "different" },
+    { "main-image": { url: "https://wrong.example/x", alt: "Cover" } },
+  ]) {
+    const remote = {
+      ...original,
+      fieldData: { ...original.fieldData, ...change },
+    };
+    for (const operation of ["create", "update"] as const) {
+      const http = fakeCmsHttp(
+        operation === "create" ? remote : { items: [remote] }
+      );
+      const receipt = await Effect.runPromise(
+        makeWebflowDestination(http.service).publish(
+          input({ operation, remoteId: operation === "create" ? null : itemId })
+        )
+      );
+      expect(receipt, JSON.stringify(change)).toMatchObject({
+        remoteId: itemId,
+        statusMatches: false,
+      });
+      expect(http.requests).toHaveLength(1);
+    }
+    const dest = makeWebflowDestination(fakeCmsHttp(remote).service);
+    expect(
+      (await Effect.runPromise(dest.verify({ ...input(), remoteId: itemId })))
+        .matches,
+      JSON.stringify(change)
+    ).toBe(false);
+  }
 });

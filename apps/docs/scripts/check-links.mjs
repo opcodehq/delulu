@@ -1,8 +1,18 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 const root = resolve(import.meta.dirname, "../dist");
 const pages = [];
+const docs = JSON.parse(readFileSync(join(root, "openapi.json"), "utf8"));
+const sdk = JSON.parse(
+  readFileSync(resolve(root, "../../../packages/sdk/openapi.json"), "utf8")
+);
+for (const field of ["paths", "components", "tags"]) {
+  if (!isDeepStrictEqual(docs[field], sdk[field])) {
+    throw new Error("Public OpenAPI drift in " + field);
+  }
+}
 
 const walk = (directory) => {
   for (const name of readdirSync(directory)) {

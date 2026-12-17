@@ -11,7 +11,7 @@ vi.mock("@/shell/providers/workspace", () => ({
 vi.mock("@/shell/providers/api-client", () => ({
   useApiClient: () => ({
     resources: {
-      connections: { list: () => ({ queryKey: ["connections"] }) },
+      connections: { all: () => ({ queryKey: ["connections"] }) },
       analytics: {
         insights: (_: string, id: string) => ({ queryKey: ["insights", id] }),
       },
@@ -23,7 +23,13 @@ vi.mock("@/shell/state/resources", () => ({
     if (options.queryKey[0] === "connections") {
       return {
         data: {
-          data: [{ id: `account_${state.workspaceId}`, platform: "instagram" }],
+          data: [
+            {
+              id: `account_${state.workspaceId}`,
+              platform:
+                state.workspaceId === "youtube" ? "YOUTUBE" : "instagram",
+            },
+          ],
         },
       };
     }
@@ -53,4 +59,11 @@ it("never requests the previous workspace's connection after switching", async (
   view.rerender(<AnalyticsClient />);
   await waitFor(() => expect(state.reads).toContain("account_b"));
   expect(state.reads).not.toContain("account_a");
+});
+
+it("reads a YouTube channel when no Instagram account exists", async () => {
+  state.workspaceId = "youtube";
+  state.reads = [];
+  render(<AnalyticsClient />);
+  expect(state.reads).toEqual(["account_youtube"]);
 });

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { useStore } from "@/features/publishing/store";
+import { draftStorageKey, useStore } from "@/features/publishing/store";
 
+const key = draftStorageKey("author", "workspace_a");
 const values = new Map<string, string>();
 const storage: Storage = {
   get length() {
@@ -20,15 +21,62 @@ Object.defineProperty(globalThis, "localStorage", {
 
 describe("post draft persistence", () => {
   beforeEach(() => {
-    localStorage.clear();
     useStore.getState().reset();
+    localStorage.clear();
+  });
+
+  it("never adopts an unowned browser draft or shares a draft with another user", () => {
+    const unowned = JSON.stringify({
+      version: 1,
+      draft: { ...useStore.getState(), time: "02:00" },
+    });
+    localStorage.setItem("post-storage", unowned);
+    useStore.persist.rehydrate(key);
+    expect(useStore.getState().time).toBe("00:00");
+    useStore.setState({
+      time: "03:00",
+      draftVersion: 3,
+      selectedPublicationStatus: "scheduled",
+    });
+    useStore.persist.rehydrate(draftStorageKey("another", "workspace_a"));
+    expect(useStore.getState().time).toBe("00:00");
+    expect(useStore.getState().draftVersion).toBeUndefined();
+    expect(useStore.getState().selectedPublicationStatus).toBeUndefined();
+    useStore.persist.rehydrate(key);
+    expect(useStore.getState().time).toBe("03:00");
+    expect(localStorage.getItem("post-storage")).toBe(unowned);
+  });
+
+  it("isolates late upload results and unlocks after the current batch fails", async () => {
+    const { withMediaUpload, reset } = useStore.getState();
+    let resume!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const stale = withMediaUpload(async (isCurrent) => {
+      await wait;
+      expect(isCurrent()).toBe(false);
+    });
+    expect(useStore.getState().isMediaUploading).toBe(true);
+    reset();
+    expect(useStore.getState().isMediaUploading).toBe(false);
+    await expect(
+      withMediaUpload(async (isCurrent) => {
+        resume();
+        await stale;
+        expect(isCurrent()).toBe(true);
+        expect(useStore.getState().isMediaUploading).toBe(true);
+        throw new Error("upload failed");
+      })
+    ).rejects.toThrow("upload failed");
+    expect(useStore.getState().isMediaUploading).toBe(false);
   });
 
   it("migrates a legacy draft and resets transient upload state", async () => {
     const scheduledTime = "2026-07-15T08:30:00.000Z";
     const state = useStore.getState();
     localStorage.setItem(
-      "post-storage",
+      key,
       JSON.stringify({
         version: 0,
         state: {
@@ -40,27 +88,25 @@ describe("post draft persistence", () => {
       })
     );
 
-    await useStore.persist.rehydrate();
+    useStore.persist.rehydrate(key);
 
     const restored = useStore.getState();
     expect(restored.date).toBeInstanceOf(Date);
     expect(restored.post.scheduledTime).toBeInstanceOf(Date);
     expect(restored.isMediaUploading).toBe(false);
-    expect(
-      JSON.parse(localStorage.getItem("post-storage") ?? "{}").version
-    ).toBe(1);
+    expect(JSON.parse(localStorage.getItem(key) ?? "{}").version).toBe(1);
   });
 
   it("falls back to a clean draft for malformed storage", async () => {
-    localStorage.setItem("post-storage", "not-json");
-    await useStore.persist.rehydrate();
+    localStorage.setItem(key, "not-json");
+    useStore.persist.rehydrate(key);
     expect(useStore.getState().post.content[0]?.text).toBe("");
     expect(useStore.getState().isMediaUploading).toBe(false);
   });
 
   it("discards incompatible nested editor data and invalid dates", async () => {
     localStorage.setItem(
-      "post-storage",
+      key,
       JSON.stringify({
         version: 1,
         draft: {
@@ -70,7 +116,7 @@ describe("post draft persistence", () => {
       })
     );
 
-    await useStore.persist.rehydrate();
+    useStore.persist.rehydrate(key);
 
     expect(useStore.getState().date).toBeUndefined();
     expect(useStore.getState().post.content[0]?.text).toBe("");

@@ -44,6 +44,18 @@ describe("roleScopeCeiling", () => {
     }
   });
 
+  it("limits webhook replay to delegated admins and owners", () => {
+    for (const role of ROLES) {
+      const permissions = effectivePermissions(role, [
+        "webhooks:read",
+        "webhooks:write",
+      ]);
+      expect(permissions.includes("webhooks:read")).toBe(role !== "approver");
+      expect(permissions.includes("webhooks:write")).toBe(
+        role === "owner" || role === "admin"
+      );
+    }
+  });
   it("owner and admin may mint API keys", () => {
     expect(roleScopeCeiling.owner).toContain("apikeys:write");
     expect(roleScopeCeiling.admin).toContain("apikeys:write");

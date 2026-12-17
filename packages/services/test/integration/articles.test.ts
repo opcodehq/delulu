@@ -14,6 +14,7 @@ import { makePostgresTypes } from "@delulu/db/postgres-types";
 import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Layer, Redacted } from "effect";
 import { SqlClient } from "effect/sql";
+import { TestClock } from "effect/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgencyService } from "../../src/agency";
 import {
@@ -214,8 +215,9 @@ const harness = (
               id: 101,
               link: "https://example.com/blog/story",
               status: "publish",
-              content: { rendered: "<p>Post</p>" },
-              title: { rendered: "Post" },
+              content: { raw: (input.body as { content: string }).content },
+              title: { raw: (input.body as { title: string }).title },
+              excerpt: { raw: (input.body as { excerpt: string }).excerpt },
               _links: {},
             });
       },
@@ -484,6 +486,235 @@ describe("article revision and CMS publishing", () => {
     );
   });
 
+  it("preserves WordPress site IDs and reconciles only the selected author, media and terms", async () => {
+    let author = 9;
+    let excerpt = "Old summary";
+    const h = harness((request) =>
+      Effect.succeed({
+        id: 101,
+        status: "publish",
+        author,
+        featured_media: 91,
+        categories: [7, 4],
+        tags: [9],
+        slug: "launch",
+        link: "https://example.com/launch",
+        title: { raw: "First selected title" },
+        excerpt: { raw: excerpt },
+        content: {
+          raw:
+            request.method === "POST"
+              ? ""
+              : '<h2><strong>Heading</strong></h2>\n<p>A &lt;safe&gt; article<a href="https://example.com/story">Read more</a></p>',
+        },
+      })
+    );
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const service = yield* ArticleService;
+        const article = yield* service.create(f.auth, f.workspaceId, {
+          content: content(),
+          idempotencyKey: crypto.randomUUID(),
+        });
+        const publication = yield* service.publish(
+          f.auth,
+          f.workspaceId,
+          article.id,
+          command(f.connection.id, {
+            options: {
+              status: "publish",
+              authorId: 8,
+              featuredMediaId: 91,
+              categories: [4, 7],
+              tags: [9],
+              slug: "launch",
+            },
+          })
+        );
+        yield* service.executePublication(f.workspaceId, publication.id);
+        const writes = h.requests.filter((r) => r.method === "POST");
+        expect(writes).toHaveLength(1);
+        expect(writes[0]?.body).toMatchObject({
+          author: 8,
+          featured_media: 91,
+          categories: [4, 7],
+          tags: [9],
+          slug: "launch",
+        });
+        expect(writes[0]?.body).not.toHaveProperty("authorId");
+        expect(
+          (yield* service.get(f.auth, f.workspaceId, article.id))
+            .publications[0]
+        ).toMatchObject({ status: "unknown", remoteId: "101" });
+        const reconcile = () =>
+          service.reconcile(
+            f.auth,
+            f.workspaceId,
+            article.id,
+            publication.id,
+            "101"
+          );
+        expect((yield* reconcile().pipe(Effect.flip))._tag).toBe(
+          "ConflictError"
+        );
+        author = 8;
+        expect((yield* reconcile().pipe(Effect.flip))._tag).toBe(
+          "ConflictError"
+        );
+        excerpt = "An article summary";
+        expect(yield* reconcile()).toMatchObject({
+          status: "succeeded",
+          remoteId: "101",
+        });
+        expect(h.requests.filter((r) => r.method === "POST")).toHaveLength(1);
+      })
+    );
+  });
+
+  it.each([
+    "reconnect",
+    "demotion",
+  ] as const)("discards a matching read after %s during reconciliation", async (change) => {
+    let duringRead: Effect.Effect<void> = Effect.void;
+    const h = harness((request) =>
+      request.method === "POST"
+        ? Effect.fail(
+            new WordPressRequestError({
+              message: "Lost response",
+              outcome: "unknown",
+            })
+          )
+        : duringRead.pipe(
+            Effect.andThen(
+              Effect.succeed({
+                id: 101,
+                link: "https://example.com/story",
+                status: "publish",
+                title: { raw: "First selected title" },
+                excerpt: { raw: "An article summary" },
+                content: {
+                  raw: '<h2><strong>Heading</strong></h2>\n<p>A &lt;safe&gt; article<a href="https://example.com/story">Read more</a></p>',
+                },
+              })
+            )
+          )
+    );
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const service = yield* ArticleService;
+        const sql = yield* SqlClient.SqlClient;
+        const article = yield* createArticle(f.auth, f.workspaceId);
+        const publication = yield* service.publish(
+          f.auth,
+          f.workspaceId,
+          article.id,
+          command(f.connection.id)
+        );
+        yield* service.executePublication(f.workspaceId, publication.id);
+        duringRead = (
+          change === "reconnect"
+            ? sql`UPDATE cms_connections SET connected_at=connected_at+interval '1 microsecond' WHERE id=${f.connection.id}`
+            : sql`UPDATE workspace_members SET role='viewer' WHERE workspace_id=${f.workspaceId} AND user_id=${f.auth.userId}`
+        ).pipe(Effect.asVoid, Effect.orDie);
+        const reconcile = () =>
+          service.reconcile(
+            f.auth,
+            f.workspaceId,
+            article.id,
+            publication.id,
+            "101"
+          );
+        expect(yield* reconcile().pipe(Effect.result)).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag: change === "reconnect" ? "ConflictError" : "ForbiddenError",
+          },
+        });
+        expect(
+          (yield* sql`SELECT status,remote_id FROM article_publications WHERE id=${publication.id}`)[0]
+        ).toMatchObject({ status: "unknown", remoteId: null });
+        duringRead = Effect.void;
+        if (change === "demotion") {
+          yield* sql`UPDATE workspace_members SET role='admin' WHERE workspace_id=${f.workspaceId} AND user_id=${f.auth.userId}`;
+        }
+        expect(yield* reconcile()).toMatchObject({
+          status: "succeeded",
+          remoteId: "101",
+        });
+        expect(h.requests.filter((r) => r.method === "POST")).toHaveLength(1);
+      })
+    );
+  });
+
+  it("does not report a second remote identity as reconciled when another review wins", async () => {
+    const both = Promise.withResolvers<void>();
+    let reads = 0;
+    const h = harness((request) => {
+      if (request.method === "POST") {
+        return Effect.fail(
+          new WordPressRequestError({
+            message: "Response lost",
+            outcome: "unknown",
+          })
+        );
+      }
+      return Effect.promise(async () => {
+        if (++reads === 2) {
+          both.resolve();
+        }
+        await both.promise;
+        return {
+          id: request.path.startsWith("posts/101?") ? 101 : 202,
+          link: "https://example.com/story",
+          status: "publish",
+          title: { raw: "First selected title" },
+          excerpt: { raw: "An article summary" },
+          content: {
+            raw: '<h2><strong>Heading</strong></h2>\n<p>A &lt;safe&gt; article<a href="https://example.com/story">Read more</a></p>',
+          },
+        };
+      });
+    });
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const service = yield* ArticleService;
+        const article = yield* service.create(f.auth, f.workspaceId, {
+          content: content(),
+          idempotencyKey: crypto.randomUUID(),
+        });
+        const publication = yield* service.publish(
+          f.auth,
+          f.workspaceId,
+          article.id,
+          command(f.connection.id)
+        );
+        yield* service.executePublication(f.workspaceId, publication.id);
+        const ids = ["101", "202"];
+        const results = yield* Effect.forEach(
+          ids,
+          (id) =>
+            service
+              .reconcile(f.auth, f.workspaceId, article.id, publication.id, id)
+              .pipe(Effect.result),
+          { concurrency: 2 }
+        );
+        const saved = (yield* service.get(f.auth, f.workspaceId, article.id))
+          .publications[0]!;
+        expect(saved.status).toBe("succeeded");
+        expect(ids).toContain(saved.remoteId);
+        results.forEach((result, index) => {
+          expect(result).toMatchObject(
+            ids[index] === saved.remoteId
+              ? { success: { remoteId: saved.remoteId } }
+              : { failure: { _tag: "ConflictError" } }
+          );
+        });
+      })
+    );
+  });
   it("never resends an unknown outcome and reconciles only a matching provider post", async () => {
     const html =
       '<h2><strong>Heading</strong></h2>\n<p>A &lt;safe&gt; article<a href="https://example.com/story">Read more</a></p>';
@@ -503,6 +734,7 @@ describe("article revision and CMS publishing", () => {
               rendered: "First selected title",
             },
             content: { raw: html, rendered: html },
+            excerpt: { raw: "An article summary" },
             status: "publish",
             author: 7,
             date: "2026-12-08T00:00:00",
@@ -641,6 +873,80 @@ describe("article revision and CMS publishing", () => {
     ).toHaveLength(3);
   });
 
+  it.each([
+    "changed",
+    "denied",
+    "other identity",
+    "matching",
+    "revoked",
+  ] as const)("preserves the WordPress ID without repeating a write after a %s verification read", async (scenario) => {
+    let afterWrite: Effect.Effect<void> = Effect.void;
+    const h = harness((request) => {
+      if (request.method === "POST") {
+        return afterWrite.pipe(
+          Effect.andThen(Effect.succeed({ id: 101, status: "publish" }))
+        );
+      }
+      if (scenario === "denied") {
+        return Effect.fail(
+          new WordPressRequestError({
+            message: "No read access",
+            outcome: "rejected",
+          })
+        );
+      }
+      return Effect.succeed({
+        id: scenario === "other identity" ? 202 : 101,
+        status: "publish",
+        link: "https://example.com/story",
+        title: { raw: "First selected title" },
+        content: {
+          raw:
+            scenario === "changed"
+              ? "<p>Different</p>"
+              : '<h2><strong>Heading</strong></h2>\n<p>A &lt;safe&gt; article<a href="https://example.com/story">Read more</a></p>',
+        },
+        excerpt: { raw: "An article summary" },
+      });
+    });
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const articles = yield* ArticleService;
+        const article = yield* createArticle(f.auth, f.workspaceId);
+        const publication = yield* articles.publish(
+          f.auth,
+          f.workspaceId,
+          article.id,
+          command(f.connection.id)
+        );
+        if (scenario === "revoked") {
+          afterWrite = articles
+            .disconnect(f.auth, f.workspaceId, f.connection.id)
+            .pipe(Effect.asVoid, Effect.orDie);
+        }
+        yield* articles.executePublication(f.workspaceId, publication.id);
+        yield* articles.executePublication(f.workspaceId, publication.id);
+        expect(
+          (yield* articles.get(f.auth, f.workspaceId, article.id))
+            .publications[0]
+        ).toMatchObject({
+          status: scenario === "matching" ? "succeeded" : "unknown",
+          remoteId: "101",
+        });
+        expect(
+          h.requests
+            .filter((r) => r.path.startsWith("posts"))
+            .map((r) => r.path)
+        ).toEqual(
+          scenario === "revoked"
+            ? ["posts"]
+            : ["posts", "posts/101?context=edit"]
+        );
+      })
+    );
+  });
+
   it("retries only a confirmed failed operation using its original snapshot", async () => {
     let rejected = true;
     const h = harness(() =>
@@ -772,6 +1078,43 @@ describe("article revision and CMS publishing", () => {
     );
   });
 
+  it("keeps a fresh CMS claim running on redelivery and expires it without a second write", async () => {
+    const h = harness();
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const articles = yield* ArticleService;
+        const sql = yield* SqlClient.SqlClient;
+        const article = yield* articles.create(f.auth, f.workspaceId, {
+          content: content(),
+          idempotencyKey: crypto.randomUUID(),
+        });
+        const publication = yield* articles.publish(
+          f.auth,
+          f.workspaceId,
+          article.id,
+          command(f.connection.id)
+        );
+        const [claim] = yield* sql<{
+          expires: Date;
+        }>`UPDATE article_publications SET status='running', updated_at=now()-interval '30 seconds' WHERE id=${publication.id} RETURNING updated_at+interval '2 minutes' AS expires`;
+        const run = () =>
+          articles.executePublication(f.workspaceId, publication.id);
+        expect(yield* run()).toBe(claim.expires.getTime());
+        expect(
+          (yield* articles.get(f.auth, f.workspaceId, article.id))
+            .publications[0]?.status
+        ).toBe("running");
+        yield* sql`UPDATE article_publications SET updated_at=now()-interval '3 minutes' WHERE id=${publication.id}`;
+        expect(yield* run()).toBeNull();
+        const [row] =
+          yield* sql`SELECT status FROM article_publications WHERE id=${publication.id}`;
+        expect(row.status).toBe("unknown");
+        expect(h.requests.filter((r) => r.method === "POST")).toHaveLength(0);
+      })
+    );
+  });
+
   it("recovers stale running claims as unknown and preserves a mismatched remote status receipt", async () => {
     const h = harness(() =>
       Effect.succeed({
@@ -818,6 +1161,47 @@ describe("article revision and CMS publishing", () => {
         expect(
           (yield* articles.get(f.auth, f.workspaceId, other.id)).publications[0]
         ).toMatchObject({ status: "unknown", remoteId: "101" });
+      })
+    );
+  });
+
+  it("recovers a lost schedule receipt after its due time without accepting a new past schedule", async () => {
+    const h = harness();
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const articles = yield* ArticleService;
+        const draft = yield* articles.create(f.auth, f.workspaceId, {
+          content: content(),
+          idempotencyKey: crypto.randomUUID(),
+        });
+        const due = Date.now() + 3_600_000;
+        const input = command(f.connection.id, {
+          scheduledAt: new Date(due).toISOString(),
+        });
+        const publish = (value: typeof input) =>
+          articles.publish(f.auth, f.workspaceId, draft.id, value);
+        const saved = yield* publish(input);
+        yield* Effect.gen(function* () {
+          yield* TestClock.setTime(due + 1);
+          expect(yield* publish(input)).toEqual(saved);
+          expect(
+            (yield* publish({ ...input, expectedVersion: 2 }).pipe(Effect.flip))
+              ._tag
+          ).toBe("ConflictError");
+          expect(
+            (yield* publish({
+              ...input,
+              idempotencyKey: crypto.randomUUID(),
+            }).pipe(Effect.flip))._tag
+          ).toBe("ValidationError");
+        }).pipe(Effect.provide(TestClock.layer()));
+        expect(
+          (yield* articles.get(f.auth, f.workspaceId, draft.id)).publications
+        ).toHaveLength(1);
+        expect(
+          h.requests.filter((request) => request.method === "POST")
+        ).toHaveLength(0);
       })
     );
   });
@@ -869,6 +1253,95 @@ describe("article revision and CMS publishing", () => {
             article.id
           )).publications.find((p) => p.id === immediate.id)?.status
         ).toBe("succeeded");
+      })
+    );
+  });
+
+  it("does not consume a Shopify state or exchange it at WordPress.com", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(Response.json({}));
+    const h = harness();
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const articles = yield* ArticleService;
+        const start = yield* articles.beginAuthorization(
+          f.auth,
+          f.workspaceId,
+          "shopify",
+          { shop: "store" }
+        );
+        const state = new URL(start.url).searchParams.get("state")!;
+        const error = yield* articles
+          .completeWordPressCom(f.auth, f.workspaceId, {
+            state,
+            code: "example",
+          })
+          .pipe(Effect.flip);
+        expect(error._tag).toBe("ValidationError");
+        expect(fetchMock).not.toHaveBeenCalled();
+        const sql = yield* SqlClient.SqlClient;
+        const rows =
+          yield* sql`SELECT 1 FROM cms_oauth_states WHERE workspace_id=${f.workspaceId} AND provider='shopify' AND consumed_at IS NULL`;
+        expect(rows).toHaveLength(1);
+      })
+    );
+  });
+
+  it("keeps the connected WordPress site when a reconnect returns incomplete grants or an invalid identity", async () => {
+    const success = {
+      access_token: "fixture",
+      blog_id: "42",
+      blog_url: "https://example.com/",
+      token_type: "Bearer",
+      scope: "users posts media",
+    };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json(success));
+    const h = harness();
+    await h.run(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const articles = yield* ArticleService;
+        const connect = Effect.fnUntraced(function* () {
+          const start = yield* articles.beginWordPressCom(
+            f.auth,
+            f.workspaceId
+          );
+          return yield* articles.completeWordPressCom(f.auth, f.workspaceId, {
+            state: new URL(start.url).searchParams.get("state")!,
+            code: "test-code",
+          });
+        });
+        const connected = yield* connect();
+        const sql = yield* SqlClient.SqlClient;
+        const read = sql`SELECT id, site_id, encrypted_credentials FROM cms_connections WHERE workspace_id = ${f.workspaceId} AND provider='wordpress_com'`;
+        const before = yield* read;
+        expect(before).toMatchObject([{ id: connected.id, siteId: "42" }]);
+        for (const override of [
+          { scope: "posts users" },
+          { scope: "media users" },
+          { scope: "media posts" },
+          { scope: undefined },
+          { access_token: " " },
+          { blog_id: 0 },
+          { blog_id: "../site" },
+          { token_type: "basic" },
+        ]) {
+          fetchMock.mockResolvedValueOnce(
+            Response.json({ ...success, ...override })
+          );
+          const error = yield* connect().pipe(Effect.flip);
+          expect(["ValidationError", "ProviderUnavailableError"]).toContain(
+            error._tag
+          );
+        }
+        expect(
+          h.requests.filter((request) => request.siteId !== null)
+        ).toHaveLength(1);
+        expect(yield* read).toEqual(before);
       })
     );
   });
@@ -1005,6 +1478,7 @@ const storedCredential = (connectionId: string) =>
 describe("Shopify, Wix and Webflow article destinations", () => {
   it("installs a Shopify store with a verified signed callback, requires blog setup and rotates an expiring token once", async () => {
     let refreshes = 0;
+    let creates = 0;
     const h = harness(undefined, "self_hosted", false, (input) => {
       if (input.url.endsWith("/admin/oauth/access_token")) {
         if (input.form?.grant_type === "refresh_token") {
@@ -1051,7 +1525,24 @@ describe("Shopify, Wix and Webflow article destinations", () => {
           },
         });
       }
+      if (query.includes("query DeluluArticle(")) {
+        return ok({
+          data: {
+            article: {
+              id: "gid://shopify/Article/42",
+              title: "First selected title",
+              body: '<h2><strong>Heading</strong></h2>\n<p>A &lt;safe&gt; article<a href="https://example.com/story">Read more</a></p>',
+              summary: "<p>An article summary</p>",
+              author: { name: "Editorial" },
+              isPublished: true,
+              handle: "first-selected-title",
+              blog: { id: "gid://shopify/Blog/7", handle: "news" },
+            },
+          },
+        });
+      }
       if (query.includes("articleCreate")) {
+        creates += 1;
         expect(input.headers?.["x-shopify-access-token"]).toBe("shpat-rotated");
         return ok({
           data: {
@@ -1060,9 +1551,11 @@ describe("Shopify, Wix and Webflow article destinations", () => {
                 id: "gid://shopify/Article/42",
                 title: "First selected title",
                 body: "<p>x</p>",
+                author: { name: "Editorial" },
+                summary: "<p>An article summary</p>",
                 isPublished: true,
                 handle: "first-selected-title",
-                blog: { handle: "news" },
+                blog: { id: "gid://shopify/Blog/7", handle: "news" },
               },
               userErrors: [],
             },
@@ -1232,9 +1725,36 @@ describe("Shopify, Wix and Webflow article destinations", () => {
           article.id,
           command(connection!.id, { options })
         );
+        const selectAuthor = (authorName: string) =>
+          articles.configureDestination(f.auth, f.workspaceId, connection!.id, {
+            provider: "shopify",
+            blogId: "gid://shopify/Blog/7",
+            authorName,
+          });
+        expect((yield* selectAuthor("Editorial")).ready).toBe(true);
+        expect((yield* selectAuthor("Other").pipe(Effect.flip))._tag).toBe(
+          "ConflictError"
+        );
         yield* articles.executePublication(f.workspaceId, publication.id);
-        const done = (yield* articles.get(f.auth, f.workspaceId, article.id))
-          .publications[0]!;
+        const uncertain = (yield* articles.get(
+          f.auth,
+          f.workspaceId,
+          article.id
+        )).publications[0]!;
+        expect(uncertain).toMatchObject({
+          status: "unknown",
+          error: expect.stringContaining("content"),
+          remoteId: "gid://shopify/Article/42",
+        });
+        yield* articles.executePublication(f.workspaceId, publication.id);
+        expect(creates).toBe(1);
+        const done = yield* articles.reconcile(
+          f.auth,
+          f.workspaceId,
+          article.id,
+          publication.id,
+          "42"
+        );
         expect(done).toMatchObject({
           status: "succeeded",
           remoteId: "gid://shopify/Article/42",
@@ -1249,13 +1769,28 @@ describe("Shopify, Wix and Webflow article destinations", () => {
     );
   });
 
-  it("keeps Wix draft and live identities, never recreates a checkpointed draft and reconciles a lost publish", async () => {
+  const wixCases = ["lost reply", "changed draft"] as const;
+  it.each(wixCases)("recovers a Wix publish after a %s", async (scenario) => {
+    const categoryId = crypto.randomUUID();
+    const tagId = crypto.randomUUID();
+    const terms =
+      scenario === "changed draft"
+        ? { categoryIds: [categoryId], tagIds: [tagId] }
+        : {};
+    let dropTag = false;
+    let beforeTokenResponse: Effect.Effect<void> = Effect.void;
+    let beforeDraftResponse: Effect.Effect<void> = Effect.void;
+    let lateDraft = crypto.randomUUID();
     let creates = 0;
+    let changedLink = true;
+    let hasUnpublishedChanges: boolean | undefined = false;
     let publishAttempt = 0;
     const h = harness(undefined, "self_hosted", false, (input) => {
       if (input.url.endsWith("/oauth2/token")) {
         expect(input.json).toMatchObject({ instance_id: wixInstance });
-        return ok({ access_token: "wix-access-token" });
+        return beforeTokenResponse.pipe(
+          Effect.andThen(ok({ access_token: "wix-access-token" }))
+        );
       }
       if (input.url.endsWith("/apps/v1/instance")) {
         return ok({
@@ -1277,21 +1812,56 @@ describe("Shopify, Wix and Webflow article destinations", () => {
           member: { id: wixMemberId, profile: { nickname: "Ada" } },
         });
       }
+      if (input.url.endsWith("/blog/v3/categories/query")) {
+        if (!("filter" in (input.json as { query: object }).query)) {
+          expect(input.json).toEqual({
+            query: {
+              paging: { offset: 50, limit: 50 },
+              sort: [
+                { fieldName: "label", order: "ASC" },
+                { fieldName: "id", order: "ASC" },
+              ],
+            },
+          });
+          return ok({
+            categories: [{ id: categoryId, label: "Art" }],
+            pagingMetadata: { offset: 50, total: 52, count: 1 },
+          });
+        }
+        expect(input.json).toMatchObject({
+          query: { filter: { id: { $in: [categoryId] } } },
+        });
+        return ok({ categories: [{ id: categoryId }] });
+      }
+      if (input.url.endsWith("/blog/v3/tags/query")) {
+        expect(input.json).toMatchObject({
+          query: { filter: { id: { $in: [tagId] } } },
+        });
+        return ok({ tags: [{ id: tagId }] });
+      }
       if (
         input.url.endsWith("/blog/v3/draft-posts") &&
         input.method === "POST"
       ) {
+        expect(input.json).toMatchObject({ draftPost: terms });
         creates += 1;
-        return ok({
-          draftPost: {
-            id: wixDraft,
-            status: "UNPUBLISHED",
-            url: {
-              base: "https://example.wixsite.com/journal",
-              path: "/post/x",
-            },
-          },
-        });
+        return beforeDraftResponse.pipe(
+          Effect.andThen(
+            ok({
+              draftPost: {
+                id: creates === 1 ? wixDraft : lateDraft,
+                status: "UNPUBLISHED",
+                url: {
+                  base: "https://example.wixsite.com/journal",
+                  path: "/post/x",
+                },
+              },
+            })
+          )
+        );
+      }
+      if (input.url.endsWith(`/draft-posts/${lateDraft}/publish`)) {
+        return ok({ postId: wixPost });
       }
       if (input.url.endsWith(`/draft-posts/${wixDraft}/publish`)) {
         publishAttempt += 1;
@@ -1302,7 +1872,7 @@ describe("Shopify, Wix and Webflow article destinations", () => {
                 outcome: "rejected",
               })
             )
-          : publishAttempt === 2
+          : publishAttempt === 2 && scenario === "lost reply"
             ? lost()
             : ok({ postId: wixPost });
       }
@@ -1310,23 +1880,56 @@ describe("Shopify, Wix and Webflow article destinations", () => {
         return ok({
           draftPost: {
             id: wixDraft,
+            ...terms,
+            ...(dropTag ? { tagIds: [] } : {}),
             title: "First selected title",
-            status: "PUBLISHED",
+            hasUnpublishedChanges,
+            status: publishAttempt < 2 ? "UNPUBLISHED" : "PUBLISHED",
             url: {
               base: "https://example.wixsite.com/journal",
               path: "/post/x",
             },
+            memberId: wixMemberId,
+            excerpt: "An article summary",
             richContent: {
               nodes: [
                 {
                   type: "HEADING",
-                  nodes: [{ type: "TEXT", textData: { text: "Heading" } }],
+                  headingData: { level: 2 },
+                  nodes: [
+                    {
+                      type: "TEXT",
+                      textData: {
+                        text: "Heading",
+                        decorations: [{ type: "BOLD", fontWeightValue: 700 }],
+                      },
+                    },
+                  ],
                 },
                 {
                   type: "PARAGRAPH",
                   nodes: [
                     { type: "TEXT", textData: { text: "A <safe> article" } },
-                    { type: "TEXT", textData: { text: "Read more" } },
+                    {
+                      type: "TEXT",
+                      textData: {
+                        text: "Read more",
+                        decorations: [
+                          {
+                            type: "LINK",
+                            linkData: {
+                              link: {
+                                target: "BLANK",
+                                url:
+                                  changedLink && publishAttempt >= 2
+                                    ? "https://wrong.example"
+                                    : "https://example.com/story",
+                              },
+                            },
+                          },
+                        ],
+                      },
+                    },
                   ],
                 },
               ],
@@ -1388,6 +1991,28 @@ describe("Shopify, Wix and Webflow article destinations", () => {
           provider: "wix",
           members: [{ id: wixMemberId, name: "Ada" }],
         });
+        const lookup = () =>
+          articles.destinationChoices(f.auth, f.workspaceId, connection!.id, {
+            wixTerms: "categories",
+            offset: 50,
+          });
+        expect(yield* lookup()).toEqual({
+          provider: "wix",
+          members: [],
+          terms: {
+            kind: "categories",
+            items: [{ id: categoryId, name: "Art" }],
+            offset: 50,
+            nextOffset: 51,
+          },
+        });
+        expect(
+          (yield* articles
+            .destinationChoices(f.auth, f.workspaceId, connection!.id, {
+              offset: 50,
+            })
+            .pipe(Effect.flip))._tag
+        ).toBe("ValidationError");
         yield* articles.configureDestination(
           f.auth,
           f.workspaceId,
@@ -1411,6 +2036,7 @@ describe("Shopify, Wix and Webflow article destinations", () => {
         });
         const options = {
           provider: "wix" as const,
+          ...terms,
           status: "published" as const,
         };
         expect(
@@ -1435,6 +2061,7 @@ describe("Shopify, Wix and Webflow article destinations", () => {
           .publications[0]!;
         expect(current).toMatchObject({
           status: "failed",
+          options,
           remoteId: wixDraft,
           remoteLiveId: null,
         });
@@ -1451,6 +2078,8 @@ describe("Shopify, Wix and Webflow article destinations", () => {
         expect(current).toMatchObject({
           status: "unknown",
           remoteId: wixDraft,
+          remoteLiveId: scenario === "lost reply" ? null : wixPost,
+          remoteUrl: null,
         });
         expect(creates).toBe(1);
         // Unknown outcomes are never resent; reconciliation reads the draft post.
@@ -1461,6 +2090,49 @@ describe("Shopify, Wix and Webflow article destinations", () => {
             .reconcile(f.auth, f.workspaceId, article.id, publication.id, "123")
             .pipe(Effect.flip)).message
         ).toContain("Wix draft post ID");
+        expect(
+          (yield* articles
+            .reconcile(
+              f.auth,
+              f.workspaceId,
+              article.id,
+              publication.id,
+              wixDraft
+            )
+            .pipe(Effect.flip))._tag
+        ).toBe("ConflictError");
+        changedLink = false;
+        for (hasUnpublishedChanges of [true, undefined]) {
+          expect(
+            (yield* articles
+              .reconcile(
+                f.auth,
+                f.workspaceId,
+                article.id,
+                publication.id,
+                wixDraft
+              )
+              .pipe(Effect.flip))._tag
+          ).toBe("ConflictError");
+          yield* articles.executePublication(f.workspaceId, publication.id);
+          expect(publishAttempt).toBe(2);
+        }
+        hasUnpublishedChanges = false;
+        if (scenario === "changed draft") {
+          dropTag = true;
+          expect(
+            (yield* articles
+              .reconcile(
+                f.auth,
+                f.workspaceId,
+                article.id,
+                publication.id,
+                wixDraft
+              )
+              .pipe(Effect.flip))._tag
+          ).toBe("ConflictError");
+          dropTag = false;
+        }
         const reconciled = yield* articles.reconcile(
           f.auth,
           f.workspaceId,
@@ -1470,10 +2142,98 @@ describe("Shopify, Wix and Webflow article destinations", () => {
         );
         expect(reconciled).toMatchObject({
           status: "succeeded",
+          options,
           remoteId: wixDraft,
+          remoteLiveId: scenario === "lost reply" ? null : wixPost,
           remoteUrl: "https://example.wixsite.com/journal/post/x",
         });
         expect(creates).toBe(1);
+        // A reader may have expired the claim or an operator may already
+        // have reconciled the post by the time the draft response arrives.
+        const sql = yield* SqlClient.SqlClient;
+        for (const status of ["running", "unknown", "succeeded"] as const) {
+          lateDraft = crypto.randomUUID();
+          const reviewedId =
+            status === "succeeded" ? crypto.randomUUID() : null;
+          const other = yield* createArticle(f.auth, f.workspaceId);
+          const late = yield* articles.publish(
+            f.auth,
+            f.workspaceId,
+            other.id,
+            command(connection!.id, { options })
+          );
+          beforeDraftResponse =
+            sql`UPDATE article_publications SET status=${status},remote_id=${reviewedId},updated_at=now()-interval '3 minutes' WHERE id=${late.id}`.pipe(
+              Effect.asVoid,
+              Effect.orDie
+            );
+          yield* articles.executePublication(f.workspaceId, late.id);
+          yield* articles.executePublication(f.workspaceId, late.id);
+          expect(
+            (yield* articles.get(f.auth, f.workspaceId, other.id))
+              .publications[0]
+          ).toMatchObject({
+            status: reviewedId ? "succeeded" : "unknown",
+            remoteId: reviewedId ?? lateDraft,
+            remoteLiveId: null,
+          });
+          expect(
+            h.cmsRequests.some((request) =>
+              request.url.endsWith(`/draft-posts/${lateDraft}/publish`)
+            )
+          ).toBe(false);
+        }
+        expect(creates).toBe(4);
+        // Reconnecting during token exchange invalidates the prepared grant.
+        beforeDraftResponse = Effect.void;
+        beforeTokenResponse =
+          sql`UPDATE cms_connections SET connected_at=clock_timestamp() WHERE id=${connection!.id}`.pipe(
+            Effect.asVoid,
+            Effect.orDie
+          );
+        expect((yield* lookup().pipe(Effect.flip))._tag).toBe("ConflictError");
+        const switched = yield* createArticle(f.auth, f.workspaceId);
+        const first = yield* articles.publish(
+          f.auth,
+          f.workspaceId,
+          switched.id,
+          command(connection!.id, { options })
+        );
+        yield* articles.executePublication(f.workspaceId, first.id);
+        expect(creates).toBe(4);
+        expect(
+          (yield* articles.get(f.auth, f.workspaceId, switched.id))
+            .publications[0]
+        ).toMatchObject({ status: "failed", remoteId: null });
+        // Keep a confirmed draft but do not make it public after revocation.
+        beforeTokenResponse = Effect.void;
+        lateDraft = crypto.randomUUID();
+        beforeDraftResponse = articles
+          .disconnect(f.auth, f.workspaceId, connection!.id)
+          .pipe(Effect.asVoid, Effect.orDie);
+        const revoked = yield* createArticle(f.auth, f.workspaceId);
+        const last = yield* articles.publish(
+          f.auth,
+          f.workspaceId,
+          revoked.id,
+          command(connection!.id, { options })
+        );
+        yield* articles.executePublication(f.workspaceId, last.id);
+        yield* articles.executePublication(f.workspaceId, last.id);
+        expect(creates).toBe(5);
+        expect(
+          h.cmsRequests.some((request) =>
+            request.url.endsWith("/draft-posts/" + lateDraft + "/publish")
+          )
+        ).toBe(false);
+        expect(
+          (yield* articles.get(f.auth, f.workspaceId, revoked.id))
+            .publications[0]
+        ).toMatchObject({
+          status: "failed",
+          remoteId: lateDraft,
+          remoteLiveId: null,
+        });
       })
     );
   });
@@ -1561,7 +2321,7 @@ describe("Shopify, Wix and Webflow article destinations", () => {
           id: "580e64008c9a982ac9b8b754",
           isDraft: true,
           lastPublished: null,
-          fieldData: {},
+          fieldData: (input.json as { fieldData: unknown }).fieldData,
         });
       }
       return Effect.die(
@@ -1635,7 +2395,10 @@ describe("Shopify, Wix and Webflow article destinations", () => {
           f.auth,
           f.workspaceId,
           "webflow",
-          { query: againQuery, siteId: "site-b" }
+          {
+            query: new URLSearchParams({ state: again }).toString(),
+            siteId: "site-b",
+          }
         );
         expect(connection).toMatchObject({
           provider: "webflow",
@@ -1691,6 +2454,15 @@ describe("Shopify, Wix and Webflow article destinations", () => {
             options: { provider: "webflow", status: "draft" },
           })
         );
+        expect(
+          (yield* articles
+            .configureDestination(f.auth, f.workspaceId, connection!.id, {
+              provider: "webflow",
+              collectionId: "c0000000000000000000000a",
+              bodyField: "body",
+            })
+            .pipe(Effect.flip))._tag
+        ).toBe("ConflictError");
         yield* articles.executePublication(f.workspaceId, publication.id);
         expect(
           (yield* articles.get(f.auth, f.workspaceId, article.id))
@@ -1877,4 +2649,50 @@ describe("hosted article and CMS account quotas", () => {
       })
     );
   });
+});
+
+it("lists every article once across tied timestamps, boundary edits and workspace changes", async () => {
+  const h = harness();
+  await h.run(
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      const articles = yield* ArticleService;
+      const sql = yield* SqlClient.SqlClient;
+      expect(yield* articles.list(f.auth, f.workspaceId)).toEqual({
+        data: [],
+        nextCursor: null,
+      });
+      yield* sql`WITH created AS (
+   INSERT INTO articles(id,workspace_id,draft_revision_id,draft_version,creation_key,created_by_user_id,updated_at)
+   SELECT gen_random_uuid()::text,${f.workspaceId},gen_random_uuid()::text,1,n::text,${f.auth.userId},
+   '2026-01-01T00:00:00.123456Z'::timestamptz - CASE WHEN n=102 THEN interval '1 microsecond' ELSE interval '0 seconds' END
+   FROM generate_series(1,102) n RETURNING *)
+   INSERT INTO article_revisions(id,article_id,revision_number,content,created_by_user_id)
+   SELECT draft_revision_id,id,1,${JSON.stringify(content())}::jsonb,created_by_user_id FROM created`;
+      const first = yield* articles.list(f.auth, f.workspaceId);
+      expect(first.data).toHaveLength(100);
+      expect(first.nextCursor).toBeTruthy();
+      const cursor = first.nextCursor!;
+      yield* articles.save(f.auth, f.workspaceId, first.data[99]!.id, {
+        expectedVersion: 1,
+        content: content("Moved to front"),
+      });
+      const second = yield* articles.list(f.auth, f.workspaceId, cursor);
+      expect(second.nextCursor).toBeNull();
+      expect(second.data).toHaveLength(2);
+      expect(
+        new Set([...first.data, ...second.data].map((row) => row.id)).size
+      ).toBe(102);
+      expect(
+        (yield* articles
+          .list(f.strangerAuth, f.workspaceId, cursor)
+          .pipe(Effect.flip))._tag
+      ).toBe("ForbiddenError");
+      expect(
+        (yield* articles
+          .list(f.strangerAuth, f.strangerWorkspaceId, cursor)
+          .pipe(Effect.flip))._tag
+      ).toBe("ValidationError");
+    })
+  );
 });

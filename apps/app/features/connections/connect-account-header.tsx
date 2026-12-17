@@ -17,8 +17,10 @@ import {
 } from "@delulu/design-system/lib/social-config";
 import { Icon } from "@delulu/design-system/providers/icon";
 import { Loading03Icon, Plus } from "@delulu/icons";
+import { toast } from "sonner";
 import { InlineUpgradePrompt } from "@/features/billing/upgrade-prompt";
 import { useUsageLimit } from "@/features/billing/use-usage-limits";
+import { publishingOAuthPlatforms } from "@/features/connections/publishing-platforms";
 import { useApiClient } from "@/shell/providers/api-client";
 import { useWorkspaceSelection } from "@/shell/providers/workspace";
 import {
@@ -27,22 +29,22 @@ import {
   useResourceAtom,
 } from "@/shell/state/resources";
 import { useFeatureFlag } from "@/shell/use-feature-flag";
+import { FarcasterConnect } from "./farcaster-connect";
 
 const ALL_SOCIAL_PLATFORMS: SupportedSocialPlatform[] = [
-  "TWITTER",
-  "LINKEDIN",
-  "TIKTOK",
-  "INSTAGRAM",
-  "THREADS",
-  "FACEBOOK",
-  // 'PINTEREST',
-  // 'FARCASTER',
-  "YOUTUBE",
+  ...publishingOAuthPlatforms,
+  "FARCASTER",
+  "GOOGLE_BUSINESS",
 ];
 
 function useSocialPlatforms() {
   const twitterEnabled = useFeatureFlag("twitter");
-  return ALL_SOCIAL_PLATFORMS.filter((p) => p !== "TWITTER" || twitterEnabled);
+  const googleBusinessEnabled = useFeatureFlag("googleBusiness");
+  return ALL_SOCIAL_PLATFORMS.filter(
+    (p) =>
+      (p !== "TWITTER" || twitterEnabled) &&
+      (p !== "GOOGLE_BUSINESS" || googleBusinessEnabled)
+  );
 }
 
 function ConnectPlatformButton({
@@ -59,10 +61,18 @@ function ConnectPlatformButton({
   return (
     <Button
       className="justify-start gap-3"
-      disabled={!workspaceId || platform === "FARCASTER" || connect.isPending}
+      disabled={!workspaceId || connect.isPending}
       onClick={async () => {
-        const result = await connect.mutateAsync({ includeInsights: true });
-        window.location.assign(result.url);
+        try {
+          const result = await connect.mutateAsync({ includeInsights: true });
+          window.location.assign(result.url);
+        } catch {
+          toast.error(
+            "Could not start the " +
+              socialDisplayNames[platform] +
+              " connection. Check provider setup and try again."
+          );
+        }
       }}
       size="content"
       variant="outline"
@@ -111,7 +121,7 @@ function ConnectAccountDialogContent() {
   const { workspaceId } = useWorkspaceSelection();
   const { resources } = useApiClient();
   const accounts = useResourceAtom({
-    ...resources.connections.list(workspaceId ?? "", { limit: 100 }),
+    ...resources.connections.all(workspaceId ?? ""),
     enabled: Boolean(workspaceId),
   });
   const limitCheck = useUsageLimit("socialAccounts", accounts.data?.total ?? 0);
@@ -139,9 +149,13 @@ function ConnectAccountDialogContent() {
           {isAtLimit ? (
             <InlineUpgradePrompt feature="socialAccounts" />
           ) : (
-            platforms.map((platform) => (
-              <ConnectPlatformButton key={platform} platform={platform} />
-            ))
+            platforms.map((platform) =>
+              platform === "FARCASTER" ? (
+                <FarcasterConnect key={platform} />
+              ) : (
+                <ConnectPlatformButton key={platform} platform={platform} />
+              )
+            )
           )}
         </div>
       </DialogContent>

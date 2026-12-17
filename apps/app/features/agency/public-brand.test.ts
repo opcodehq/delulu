@@ -43,6 +43,20 @@ describe("central-host brand resolution", () => {
       "Could not load brand page"
     );
   });
+  it("rejects a valid response belonging to another public page", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        Response.json({
+          ...presentation,
+          publicSlug: "brand-222222222222222222222222",
+        })
+      )
+    );
+    await expect(loadPublicBrand(slug)).rejects.toThrow(
+      "Could not load brand page"
+    );
+  });
   it("rejects a malformed public response", async () => {
     vi.stubGlobal(
       "fetch",

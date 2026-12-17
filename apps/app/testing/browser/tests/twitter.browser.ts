@@ -162,6 +162,47 @@ test("an Article keeps the thread other channels still publish", async ({
   await twitterSettings(page).toMatchObject({ format: "article" });
 });
 
+test("X replies keep the explicit parent separate from the reply audience", async ({
+  page,
+}, info) => {
+  await openComposer(page);
+  const add = page.getByRole("button", { name: "Reply to a post" });
+  await add.focus();
+  await add.press("Enter");
+  const field = page.getByLabel("Post to reply to");
+  await expect(field).toBeFocused();
+  await twitterSettings(page).toMatchObject({ replyToTweetId: "" });
+  await field.fill("https://evil.test/wiz/status/123");
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  const url = "https://x.com/wiz/status/1987654321098765432";
+  await field.fill(url);
+  await expect(
+    page.getByText("Replying to post 1987654321098765432")
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Quote a post" })).toHaveCount(
+    0
+  );
+  await twitterSettings(page).toMatchObject({
+    replyToTweetId: url,
+    replyRestriction: "everyone",
+  });
+  await page.screenshot({
+    path: `../../.context/x-parent-${info.project.name}.png`,
+  });
+  const remove = page.getByRole("button", { name: "Remove reply target" });
+  if (info.project.name === "mobile-dark") {
+    expect((await remove.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  }
+  await remove.click();
+  await expect(field).toHaveCount(0);
+  await twitterSettings(page).not.toHaveProperty("replyToTweetId", url);
+  await add.click();
+  await field.fill("123");
+  await page.getByRole("radio", { name: "Article" }).click();
+  await twitterSettings(page).not.toHaveProperty("replyToTweetId", "123");
+  await expect(field).toHaveCount(0);
+});
+
 test("X quotes and reply audience are edited inline in the composer", async ({
   page,
 }, info) => {
@@ -265,4 +306,61 @@ test("switching X to Article folds the thread into one titled body", async ({
   await twitterSettings(page).toMatchObject({ format: "post" });
   await expect(page.getByRole("button", { name: "Add cover" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: ADD_MEDIA })).toBeVisible();
+});
+
+test("X poll edits preserve the audience and only commit valid choices", async ({
+  page,
+}, info) => {
+  await openComposer(page);
+  await page.getByRole("button", { name: WHO_CAN_REPLY }).click();
+  await page
+    .getByRole("menuitemradio", { name: "Verified accounts can reply" })
+    .click();
+  const add = page.getByRole("button", { name: "Add poll" });
+  await add.focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "X poll" });
+  await dialog.getByLabel("Choice 1").fill("North");
+  await dialog.getByLabel("Choice 2").fill("South");
+  await dialog.getByRole("button", { name: "Add choice" }).click();
+  const save = dialog.getByRole("button", { name: "Save poll" });
+  await expect(save).toBeDisabled();
+  await dialog.getByLabel("Choice 3").fill("East");
+  const minutes = dialog.getByLabel("Duration in minutes");
+  await minutes.fill("4");
+  await expect(save).toBeDisabled();
+  await minutes.fill("60");
+  await expect(save).toBeEnabled();
+  if (info.project.name === "mobile-dark") {
+    expect((await save.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  }
+  await page.screenshot({
+    path: `../../.context/xpoll-${info.project.name}.png`,
+  });
+  await save.click();
+  const poll = { options: ["North", "South", "East"], durationMinutes: 60 };
+  await twitterSettings(page).toMatchObject({
+    poll,
+    replyRestriction: "verified",
+  });
+  await expect(page.getByRole("radio", { name: "Article" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Quote a post" })).toHaveCount(
+    0
+  );
+  const edit = page.getByRole("button", { name: "Edit poll (3)" });
+  await edit.click();
+  await dialog.getByLabel("Choice 1").fill("Changed");
+  await page.keyboard.press("Escape");
+  await twitterSettings(page).toMatchObject({ poll });
+  await edit.click();
+  await dialog.getByRole("button", { name: "Remove poll" }).click();
+  await expect(add).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Article" })).toBeEnabled();
+  await page.getByRole("button", { name: WHO_CAN_REPLY }).click();
+  await page
+    .getByRole("menuitemradio", { name: "Only subscribers can reply" })
+    .click();
+  await twitterSettings(page).toMatchObject({
+    replyRestriction: "subscribers",
+  });
 });

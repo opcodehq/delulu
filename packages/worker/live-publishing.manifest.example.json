@@ -1,12 +1,1053 @@
 {
   "cases": [
     {
+      "name": "google_business-update",
+      "platform": "GOOGLE_BUSINESS",
+      "connectionId": "connection_google_business",
+      "googleBusinessAccount": "accounts/example",
+      "googleBusinessLocation": "locations/example",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_google_business",
+        "content": [
+          {
+            "order": 0,
+            "name": "Post",
+            "text": "Business update verification",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/bakery.jpg"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "GOOGLE_BUSINESS",
+          "socialProviderId": "connection_google_business",
+          "settings": {
+            "topicType": "STANDARD",
+            "languageCode": "en-GB",
+            "callToActionType": "CALL"
+          }
+        }
+      }
+    },
+    {
+      "name": "google_business-event",
+      "platform": "GOOGLE_BUSINESS",
+      "connectionId": "connection_google_business",
+      "googleBusinessAccount": "accounts/example",
+      "googleBusinessLocation": "locations/example",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_google_business",
+        "content": [
+          {
+            "order": 0,
+            "name": "Post",
+            "text": "Business event verification",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "GOOGLE_BUSINESS",
+          "socialProviderId": "connection_google_business",
+          "settings": {
+            "topicType": "EVENT",
+            "languageCode": "en-GB",
+            "eventTitle": "Open day",
+            "eventStart": "2027-05-01T10:00",
+            "eventEnd": "2027-05-01T16:00",
+            "callToActionType": "SIGN_UP",
+            "callToActionUrl": "https://example.test/rsvp"
+          }
+        }
+      }
+    },
+    {
+      "name": "google_business-offer",
+      "platform": "GOOGLE_BUSINESS",
+      "connectionId": "connection_google_business",
+      "googleBusinessAccount": "accounts/example",
+      "googleBusinessLocation": "locations/example",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_google_business",
+        "content": [
+          {
+            "order": 0,
+            "name": "Post",
+            "text": "Business offer verification",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "GOOGLE_BUSINESS",
+          "socialProviderId": "connection_google_business",
+          "settings": {
+            "topicType": "OFFER",
+            "languageCode": "en-GB",
+            "eventTitle": "Open day",
+            "eventStart": "2027-05-01T10:00",
+            "eventEnd": "2027-05-01T16:00",
+            "offerCouponCode": "EXAMPLE",
+            "offerTerms": "One per customer",
+            "offerRedeemUrl": "https://example.test/redeem"
+          }
+        }
+      }
+    },
+    {
+      "name": "farcaster-text",
+      "platform": "FARCASTER",
+      "connectionId": "connection_farcaster",
+      "farcasterFid": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_farcaster",
+        "content": [
+          {
+            "order": 0,
+            "name": "Cast",
+            "text": "Farcaster text verification",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "FARCASTER",
+          "socialProviderId": "connection_farcaster",
+          "settings": {}
+        }
+      }
+    },
+    {
+      "name": "farcaster-images",
+      "platform": "FARCASTER",
+      "connectionId": "connection_farcaster",
+      "farcasterFid": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_farcaster",
+        "content": [
+          {
+            "order": 0,
+            "name": "Cast",
+            "text": "Farcaster images verification",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/green.jpg"
+              },
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/blue.jpg"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "FARCASTER",
+          "socialProviderId": "connection_farcaster",
+          "settings": {}
+        }
+      }
+    },
+    {
+      "name": "farcaster-channel",
+      "platform": "FARCASTER",
+      "connectionId": "connection_farcaster",
+      "farcasterFid": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_farcaster",
+        "content": [
+          {
+            "order": 0,
+            "name": "Cast",
+            "text": "Farcaster channel verification",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "FARCASTER",
+          "socialProviderId": "connection_farcaster",
+          "settings": {
+            "channelId": "example-channel"
+          }
+        }
+      }
+    },
+    {
+      "name": "bluesky-text",
+      "platform": "BLUESKY",
+      "connectionId": "connection_bluesky",
+      "blueskyDid": "did:plc:abcdefghijklmnopqrstuvwx",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_bluesky",
+        "content": [
+          {
+            "order": 0,
+            "name": "Post",
+            "text": "Bluesky text verification 1 #studio",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "BLUESKY",
+          "socialProviderId": "connection_bluesky",
+          "settings": {
+            "languages": ["en"]
+          }
+        }
+      }
+    },
+    {
+      "name": "bluesky-images",
+      "platform": "BLUESKY",
+      "connectionId": "connection_bluesky",
+      "blueskyDid": "did:plc:abcdefghijklmnopqrstuvwx",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_bluesky",
+        "content": [
+          {
+            "order": 0,
+            "name": "Post",
+            "text": "Bluesky images verification 1 #studio",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/green.jpg",
+                "altText": "A green vase"
+              },
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/blue.jpg",
+                "altText": "A blue vase"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "BLUESKY",
+          "socialProviderId": "connection_bluesky",
+          "settings": {
+            "languages": ["en"]
+          }
+        }
+      }
+    },
+    {
+      "name": "bluesky-video",
+      "platform": "BLUESKY",
+      "connectionId": "connection_bluesky",
+      "blueskyDid": "did:plc:abcdefghijklmnopqrstuvwx",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_bluesky",
+        "content": [
+          {
+            "order": 0,
+            "name": "Post",
+            "text": "Bluesky video verification 1 #studio",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "VIDEO",
+                "url": "https://media.example.test/studio.mp4",
+                "altText": "Tour of the studio"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "BLUESKY",
+          "socialProviderId": "connection_bluesky",
+          "settings": {
+            "languages": ["en"]
+          }
+        }
+      }
+    },
+    {
+      "name": "bluesky-thread",
+      "platform": "BLUESKY",
+      "connectionId": "connection_bluesky",
+      "blueskyDid": "did:plc:abcdefghijklmnopqrstuvwx",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_bluesky",
+        "content": [
+          {
+            "order": 0,
+            "name": "Post",
+            "text": "Bluesky thread verification 1 #studio",
+            "tags": [],
+            "media": []
+          },
+          {
+            "order": 1,
+            "name": "Post",
+            "text": "Bluesky thread verification 2 #studio",
+            "tags": [],
+            "media": []
+          },
+          {
+            "order": 2,
+            "name": "Post",
+            "text": "Bluesky thread verification 3 #studio",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "BLUESKY",
+          "socialProviderId": "connection_bluesky",
+          "settings": {
+            "languages": ["en"]
+          }
+        }
+      }
+    },
+    {
+      "name": "bluesky-card",
+      "platform": "BLUESKY",
+      "connectionId": "connection_bluesky",
+      "blueskyDid": "did:plc:abcdefghijklmnopqrstuvwx",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_bluesky",
+        "content": [
+          {
+            "order": 0,
+            "name": "Post",
+            "text": "Bluesky card verification 1 #studio",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "BLUESKY",
+          "socialProviderId": "connection_bluesky",
+          "settings": {
+            "languages": ["en"],
+            "card": {
+              "uri": "https://example.test/launch",
+              "title": "Studio launch"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "bluesky-reply",
+      "platform": "BLUESKY",
+      "connectionId": "connection_bluesky",
+      "blueskyDid": "did:plc:abcdefghijklmnopqrstuvwx",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_bluesky",
+        "content": [
+          {
+            "order": 0,
+            "name": "Post",
+            "text": "Bluesky reply verification 1 #studio",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "BLUESKY",
+          "socialProviderId": "connection_bluesky",
+          "settings": {
+            "languages": ["en"],
+            "reference": {
+              "kind": "reply",
+              "post": {
+                "uri": "at://did:plc:abcdefghijklmnopqrstuvwx/app.bsky.feed.post/example",
+                "cid": "bafyreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "root": {
+                "uri": "at://did:plc:abcdefghijklmnopqrstuvwx/app.bsky.feed.post/example",
+                "cid": "bafyreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "bluesky-quote",
+      "platform": "BLUESKY",
+      "connectionId": "connection_bluesky",
+      "blueskyDid": "did:plc:abcdefghijklmnopqrstuvwx",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_bluesky",
+        "content": [
+          {
+            "order": 0,
+            "name": "Post",
+            "text": "Bluesky quote verification 1 #studio",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "BLUESKY",
+          "socialProviderId": "connection_bluesky",
+          "settings": {
+            "languages": ["en"],
+            "reference": {
+              "kind": "quote",
+              "post": {
+                "uri": "at://did:plc:abcdefghijklmnopqrstuvwx/app.bsky.feed.post/example",
+                "cid": "bafyreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "root": {
+                "uri": "at://did:plc:abcdefghijklmnopqrstuvwx/app.bsky.feed.post/example",
+                "cid": "bafyreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "pinterest-image",
+      "platform": "PINTEREST",
+      "connectionId": "connection_pinterest",
+      "pinterestUsername": "example_pinner",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_pinterest",
+        "content": [
+          {
+            "order": 0,
+            "name": "Pin",
+            "title": "Studio vase",
+            "text": "Pin image verification",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/pin.jpg",
+                "altText": "A vase on a shelf"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "PINTEREST",
+          "socialProviderId": "connection_pinterest",
+          "settings": {
+            "boardId": "1",
+            "destinationLink": "https://example.test/product"
+          }
+        }
+      }
+    },
+    {
+      "name": "pinterest-video",
+      "platform": "PINTEREST",
+      "connectionId": "connection_pinterest",
+      "pinterestUsername": "example_pinner",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_pinterest",
+        "content": [
+          {
+            "order": 0,
+            "name": "Pin",
+            "title": "Studio vase",
+            "text": "Pin video verification",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "VIDEO",
+                "url": "https://media.example.test/pin.mp4",
+                "altText": "A vase on a shelf",
+                "thumbnailBucketUrl": "https://media.example.test/pin-cover.jpg"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "PINTEREST",
+          "socialProviderId": "connection_pinterest",
+          "settings": {
+            "boardId": "1",
+            "destinationLink": "https://example.test/product",
+            "boardSectionId": "2"
+          }
+        }
+      }
+    },
+    {
+      "name": "threads-text",
+      "platform": "THREADS",
+      "connectionId": "connection_threads",
+      "threadsProfileId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_threads",
+        "content": [
+          {
+            "order": 0,
+            "name": "Segment 1",
+            "text": "Threads text verification 1",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "THREADS",
+          "socialProviderId": "connection_threads",
+          "settings": {
+            "replyControl": "following",
+            "topicTag": "Launch",
+            "previewLink": "https://example.test/release"
+          }
+        }
+      }
+    },
+    {
+      "name": "threads-image",
+      "platform": "THREADS",
+      "connectionId": "connection_threads",
+      "threadsProfileId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_threads",
+        "content": [
+          {
+            "order": 0,
+            "name": "Segment 1",
+            "text": "Threads image verification 1",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/photo.jpg",
+                "altText": "Verification image"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "THREADS",
+          "socialProviderId": "connection_threads",
+          "settings": {
+            "replyControl": "following",
+            "topicTag": "Launch"
+          }
+        }
+      }
+    },
+    {
+      "name": "threads-video",
+      "platform": "THREADS",
+      "connectionId": "connection_threads",
+      "threadsProfileId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_threads",
+        "content": [
+          {
+            "order": 0,
+            "name": "Segment 1",
+            "text": "Threads video verification 1",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "VIDEO",
+                "url": "https://media.example.test/clip.mp4",
+                "altText": "Verification video"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "THREADS",
+          "socialProviderId": "connection_threads",
+          "settings": {
+            "replyControl": "following",
+            "topicTag": "Launch"
+          }
+        }
+      }
+    },
+    {
+      "name": "threads-mixed-carousel",
+      "platform": "THREADS",
+      "connectionId": "connection_threads",
+      "threadsProfileId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_threads",
+        "content": [
+          {
+            "order": 0,
+            "name": "Segment 1",
+            "text": "Threads mixed-carousel verification 1",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/photo.jpg",
+                "altText": "Verification image"
+              },
+              {
+                "mediaType": "VIDEO",
+                "url": "https://media.example.test/clip.mp4",
+                "altText": "Verification video"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "THREADS",
+          "socialProviderId": "connection_threads",
+          "settings": {
+            "replyControl": "following",
+            "topicTag": "Launch"
+          }
+        }
+      }
+    },
+    {
+      "name": "threads-sequence",
+      "platform": "THREADS",
+      "connectionId": "connection_threads",
+      "threadsProfileId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_threads",
+        "content": [
+          {
+            "order": 0,
+            "name": "Segment 1",
+            "text": "Threads sequence verification 1",
+            "tags": [],
+            "media": []
+          },
+          {
+            "order": 1,
+            "name": "Segment 2",
+            "text": "Threads sequence verification 2",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/photo.jpg",
+                "altText": "Verification image"
+              }
+            ]
+          },
+          {
+            "order": 2,
+            "name": "Segment 3",
+            "text": "Threads sequence verification 3",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "VIDEO",
+                "url": "https://media.example.test/clip.mp4",
+                "altText": "Verification video"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "THREADS",
+          "socialProviderId": "connection_threads",
+          "settings": {
+            "replyControl": "following",
+            "topicTag": "Launch"
+          }
+        }
+      }
+    },
+    {
+      "name": "facebook-text",
+      "platform": "FACEBOOK",
+      "connectionId": "connection_facebook",
+      "pageId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_facebook",
+        "content": [
+          {
+            "order": 0,
+            "name": "text",
+            "text": "Facebook Page text verification",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "FACEBOOK",
+          "socialProviderId": "connection_facebook",
+          "settings": {
+            "privacy": "PUBLIC",
+            "shareToStory": false
+          }
+        }
+      }
+    },
+    {
+      "name": "facebook-link",
+      "platform": "FACEBOOK",
+      "connectionId": "connection_facebook",
+      "pageId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_facebook",
+        "content": [
+          {
+            "order": 0,
+            "name": "link",
+            "text": "Facebook Page link verification",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "FACEBOOK",
+          "socialProviderId": "connection_facebook",
+          "settings": {
+            "privacy": "PUBLIC",
+            "shareToStory": false,
+            "destinationLink": "https://example.test/page"
+          }
+        }
+      }
+    },
+    {
+      "name": "facebook-photo",
+      "platform": "FACEBOOK",
+      "connectionId": "connection_facebook",
+      "pageId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_facebook",
+        "content": [
+          {
+            "order": 0,
+            "name": "photo",
+            "text": "Facebook Page photo verification",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/1.jpg",
+                "altText": "A blue vase on a shelf"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "FACEBOOK",
+          "socialProviderId": "connection_facebook",
+          "settings": {
+            "privacy": "PUBLIC",
+            "shareToStory": false
+          }
+        }
+      }
+    },
+    {
+      "name": "facebook-album",
+      "platform": "FACEBOOK",
+      "connectionId": "connection_facebook",
+      "pageId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_facebook",
+        "content": [
+          {
+            "order": 0,
+            "name": "album",
+            "text": "Facebook Page album verification",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/1.jpg",
+                "altText": "A blue vase on a shelf"
+              },
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/2.jpg",
+                "altText": "A close-up of the glaze"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "FACEBOOK",
+          "socialProviderId": "connection_facebook",
+          "settings": {
+            "privacy": "PUBLIC",
+            "shareToStory": false
+          }
+        }
+      }
+    },
+    {
+      "name": "facebook-reel",
+      "platform": "FACEBOOK",
+      "connectionId": "connection_facebook",
+      "pageId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_facebook",
+        "content": [
+          {
+            "order": 0,
+            "name": "reel",
+            "text": "Facebook Page reel verification",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "VIDEO",
+                "url": "https://media.example.test/vertical.mp4",
+                "durationSeconds": 10
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "FACEBOOK",
+          "socialProviderId": "connection_facebook",
+          "settings": {
+            "privacy": "PUBLIC",
+            "shareToStory": false
+          }
+        }
+      }
+    },
+    {
+      "name": "facebook-photo-story",
+      "platform": "FACEBOOK",
+      "connectionId": "connection_facebook",
+      "pageId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_facebook",
+        "content": [
+          {
+            "order": 0,
+            "name": "photo-story",
+            "text": "",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/1.jpg"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "FACEBOOK",
+          "socialProviderId": "connection_facebook",
+          "settings": {
+            "privacy": "PUBLIC",
+            "shareToStory": true
+          }
+        }
+      }
+    },
+    {
+      "name": "facebook-video-story",
+      "platform": "FACEBOOK",
+      "connectionId": "connection_facebook",
+      "pageId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_facebook",
+        "content": [
+          {
+            "order": 0,
+            "name": "video-story",
+            "text": "",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "VIDEO",
+                "url": "https://media.example.test/vertical.mp4",
+                "durationSeconds": 10
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "FACEBOOK",
+          "socialProviderId": "connection_facebook",
+          "settings": {
+            "privacy": "PUBLIC",
+            "shareToStory": true
+          }
+        }
+      }
+    },
+    {
+      "name": "youtube-private",
+      "platform": "YOUTUBE",
+      "connectionId": "connection_youtube",
+      "youtubeChannelId": "UCexample",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_youtube",
+        "content": [
+          {
+            "order": 0,
+            "name": "Video",
+            "title": "Private upload check",
+            "text": "Processing verification",
+            "tags": ["verification"],
+            "media": [
+              {
+                "mediaType": "VIDEO",
+                "url": "https://media.example.test/video.mp4",
+                "thumbnailBucketUrl": "https://media.example.test/cover.jpg"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "YOUTUBE",
+          "socialProviderId": "connection_youtube",
+          "settings": {
+            "privacy": "PRIVATE",
+            "madeForKids": false,
+            "containsSyntheticMedia": false,
+            "hasPaidProductPlacement": false,
+            "category": {
+              "id": "27",
+              "regionCode": "US"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "instagram-story",
+      "platform": "INSTAGRAM",
+      "connectionId": "connection_instagram",
+      "instagramProfileId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_instagram",
+        "content": [
+          {
+            "order": 0,
+            "name": "Story",
+            "text": "",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/one.jpg"
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "INSTAGRAM",
+          "socialProviderId": "connection_instagram",
+          "settings": {
+            "shareToStory": true,
+            "shareToFeed": false,
+            "trialReels": false,
+            "graduationStrategy": "MANUAL"
+          }
+        }
+      }
+    },
+    {
+      "name": "instagram-mixed-carousel",
+      "platform": "INSTAGRAM",
+      "connectionId": "connection_instagram",
+      "instagramProfileId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_instagram",
+        "content": [
+          {
+            "order": 0,
+            "name": "Carousel",
+            "text": "Live carousel verification",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/one.jpg"
+              },
+              {
+                "mediaType": "VIDEO",
+                "url": "https://media.example.test/reel.mp4",
+                "durationSeconds": 10
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "instagram-trial-reel",
+      "platform": "INSTAGRAM",
+      "connectionId": "connection_instagram",
+      "instagramProfileId": "1",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_instagram",
+        "content": [
+          {
+            "order": 0,
+            "name": "Trial Reel",
+            "text": "Trial Reel verification",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "VIDEO",
+                "url": "https://media.example.test/reel.mp4",
+                "durationSeconds": 10
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "INSTAGRAM",
+          "socialProviderId": "connection_instagram",
+          "settings": {
+            "shareToStory": false,
+            "shareToFeed": false,
+            "trialReels": true,
+            "graduationStrategy": "MANUAL"
+          }
+        }
+      }
+    },
+    {
       "name": "instagram-reel",
       "platform": "INSTAGRAM",
       "connectionId": "connection_instagram",
+      "instagramProfileId": "1",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_instagram",
         "content": [
           {
             "order": 0,
@@ -28,9 +1069,10 @@
       "name": "instagram-carousel",
       "platform": "INSTAGRAM",
       "connectionId": "connection_instagram",
+      "instagramProfileId": "1",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_instagram",
         "content": [
           {
             "order": 0,
@@ -55,9 +1097,10 @@
       "name": "instagram-single-image",
       "platform": "INSTAGRAM",
       "connectionId": "connection_instagram",
+      "instagramProfileId": "1",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_instagram",
         "content": [
           {
             "order": 0,
@@ -78,9 +1121,10 @@
       "name": "instagram-multi-image",
       "platform": "INSTAGRAM",
       "connectionId": "connection_instagram",
+      "instagramProfileId": "1",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_instagram",
         "content": [
           {
             "order": 0,
@@ -102,12 +1146,160 @@
       }
     },
     {
+      "name": "twitter-poll",
+      "platform": "TWITTER",
+      "connectionId": "connection_twitter",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_twitter",
+        "content": [
+          {
+            "order": 0,
+            "name": "Poll",
+            "text": "Which workshop should we run next?",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "TWITTER",
+          "socialProviderId": "connection_twitter",
+          "settings": {
+            "replyRestriction": "everyone",
+            "format": "post",
+            "poll": {
+              "options": ["Photography", "Illustration"],
+              "durationMinutes": 60
+            }
+          }
+        }
+      },
+      "twitterProfileId": "1"
+    },
+    {
+      "name": "twitter-quote",
+      "platform": "TWITTER",
+      "connectionId": "connection_twitter",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_twitter",
+        "content": [
+          {
+            "order": 0,
+            "name": "Quote",
+            "text": "A useful reference for our next workshop.",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "TWITTER",
+          "socialProviderId": "connection_twitter",
+          "settings": {
+            "replyRestriction": "everyone",
+            "format": "post",
+            "quoteTweetId": "1"
+          }
+        }
+      },
+      "twitterProfileId": "1"
+    },
+    {
+      "name": "twitter-reply",
+      "platform": "TWITTER",
+      "connectionId": "connection_twitter",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_twitter",
+        "content": [
+          {
+            "order": 0,
+            "name": "Reply",
+            "text": "Thanks for inviting us to share the workshop details.",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "TWITTER",
+          "socialProviderId": "connection_twitter",
+          "settings": {
+            "replyRestriction": "everyone",
+            "format": "post",
+            "replyToTweetId": "1"
+          }
+        }
+      },
+      "twitterProfileId": "1"
+    },
+    {
+      "name": "twitter-article",
+      "platform": "TWITTER",
+      "connectionId": "connection_twitter",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_twitter",
+        "content": [
+          {
+            "order": 0,
+            "name": "Article",
+            "text": "Our first workshop brought photographers and illustrators together.\n\nWe paired a photograph with a sketch and compared how each artist used light.",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "TWITTER",
+          "socialProviderId": "connection_twitter",
+          "settings": {
+            "replyRestriction": "everyone",
+            "format": "article",
+            "articleTitle": "What we learned at the first workshop"
+          }
+        }
+      },
+      "twitterProfileId": "1"
+    },
+    {
+      "name": "twitter-gif",
+      "platform": "TWITTER",
+      "connectionId": "connection_twitter",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_twitter",
+        "content": [
+          {
+            "order": 0,
+            "name": "GIF",
+            "text": "A short animation from the workshop.",
+            "tags": [],
+            "media": [
+              {
+                "mediaType": "IMAGE",
+                "url": "https://media.example.test/loop.gif",
+                "altText": "A pencil drawing of a sun rises over the hills."
+              }
+            ]
+          }
+        ],
+        "providerSettings": {
+          "type": "TWITTER",
+          "socialProviderId": "connection_twitter",
+          "settings": {
+            "replyRestriction": "everyone",
+            "format": "post"
+          }
+        }
+      },
+      "twitterProfileId": "1"
+    },
+    {
       "name": "twitter-single-text",
       "platform": "TWITTER",
       "connectionId": "connection_twitter",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_twitter",
         "content": [
           {
             "order": 0,
@@ -116,8 +1308,17 @@
             "tags": [],
             "media": []
           }
-        ]
-      }
+        ],
+        "providerSettings": {
+          "type": "TWITTER",
+          "socialProviderId": "connection_twitter",
+          "settings": {
+            "replyRestriction": "everyone",
+            "format": "post"
+          }
+        }
+      },
+      "twitterProfileId": "1"
     },
     {
       "name": "twitter-thread",
@@ -125,7 +1326,7 @@
       "connectionId": "connection_twitter",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_twitter",
         "content": [
           {
             "order": 0,
@@ -141,8 +1342,17 @@
             "tags": [],
             "media": []
           }
-        ]
-      }
+        ],
+        "providerSettings": {
+          "type": "TWITTER",
+          "socialProviderId": "connection_twitter",
+          "settings": {
+            "replyRestriction": "following",
+            "format": "post"
+          }
+        }
+      },
+      "twitterProfileId": "1"
     },
     {
       "name": "twitter-video",
@@ -150,7 +1360,7 @@
       "connectionId": "connection_twitter",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_twitter",
         "content": [
           {
             "order": 0,
@@ -164,8 +1374,17 @@
               }
             ]
           }
-        ]
-      }
+        ],
+        "providerSettings": {
+          "type": "TWITTER",
+          "socialProviderId": "connection_twitter",
+          "settings": {
+            "replyRestriction": "everyone",
+            "format": "post"
+          }
+        }
+      },
+      "twitterProfileId": "1"
     },
     {
       "name": "twitter-multiple-images",
@@ -173,7 +1392,7 @@
       "connectionId": "connection_twitter",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_twitter",
         "content": [
           {
             "order": 0,
@@ -183,16 +1402,27 @@
             "media": [
               {
                 "mediaType": "IMAGE",
-                "url": "https://media.example.test/one.jpg"
+                "url": "https://media.example.test/one.jpg",
+                "altText": "A pencil sketch of the hills."
               },
               {
                 "mediaType": "IMAGE",
-                "url": "https://media.example.test/two.jpg"
+                "url": "https://media.example.test/two.jpg",
+                "altText": "The same landscape at sunset."
               }
             ]
           }
-        ]
-      }
+        ],
+        "providerSettings": {
+          "type": "TWITTER",
+          "socialProviderId": "connection_twitter",
+          "settings": {
+            "replyRestriction": "everyone",
+            "format": "post"
+          }
+        }
+      },
+      "twitterProfileId": "1"
     },
     {
       "name": "twitter-single-image",
@@ -200,7 +1430,7 @@
       "connectionId": "connection_twitter",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_twitter",
         "content": [
           {
             "order": 0,
@@ -210,20 +1440,32 @@
             "media": [
               {
                 "mediaType": "IMAGE",
-                "url": "https://media.example.test/one.jpg"
+                "url": "https://media.example.test/one.jpg",
+                "altText": "A pencil sketch of the hills."
               }
             ]
           }
-        ]
-      }
+        ],
+        "providerSettings": {
+          "type": "TWITTER",
+          "socialProviderId": "connection_twitter",
+          "settings": {
+            "replyRestriction": "everyone",
+            "format": "post"
+          }
+        }
+      },
+      "twitterProfileId": "1"
     },
     {
       "name": "linkedin-video",
       "platform": "LINKEDIN",
       "connectionId": "connection_linkedin",
+      "linkedinProfileId": "example-member",
+      "linkedinTargetType": "member",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_linkedin",
         "content": [
           {
             "order": 0,
@@ -238,16 +1480,25 @@
               }
             ]
           }
-        ]
+        ],
+        "providerSettings": {
+          "type": "LINKEDIN",
+          "settings": {
+            "visibility": "PUBLIC"
+          },
+          "socialProviderId": "connection_linkedin"
+        }
       }
     },
     {
       "name": "linkedin-pdf",
       "platform": "LINKEDIN",
       "connectionId": "connection_linkedin",
+      "linkedinProfileId": "example-member",
+      "linkedinTargetType": "member",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_linkedin",
         "content": [
           {
             "order": 0,
@@ -261,16 +1512,25 @@
               }
             ]
           }
-        ]
+        ],
+        "providerSettings": {
+          "type": "LINKEDIN",
+          "settings": {
+            "visibility": "PUBLIC"
+          },
+          "socialProviderId": "connection_linkedin"
+        }
       }
     },
     {
       "name": "linkedin-ppt",
       "platform": "LINKEDIN",
       "connectionId": "connection_linkedin",
+      "linkedinProfileId": "example-member",
+      "linkedinTargetType": "member",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_linkedin",
         "content": [
           {
             "order": 0,
@@ -284,16 +1544,177 @@
               }
             ]
           }
-        ]
+        ],
+        "providerSettings": {
+          "type": "LINKEDIN",
+          "settings": {
+            "visibility": "PUBLIC"
+          },
+          "socialProviderId": "connection_linkedin"
+        }
+      }
+    },
+    {
+      "name": "linkedin-text",
+      "platform": "LINKEDIN",
+      "connectionId": "connection_linkedin",
+      "linkedinProfileId": "example-member",
+      "linkedinTargetType": "member",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_linkedin",
+        "content": [
+          {
+            "order": 0,
+            "name": "Text",
+            "text": "Release notes #Release #Café_2026\nReference #123 and C#",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "LINKEDIN",
+          "settings": {
+            "visibility": "PUBLIC"
+          },
+          "socialProviderId": "connection_linkedin"
+        }
+      }
+    },
+    {
+      "name": "linkedin-mentions",
+      "platform": "LINKEDIN",
+      "connectionId": "connection_linkedin",
+      "linkedinProfileId": "example-member",
+      "linkedinTargetType": "member",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_linkedin",
+        "content": [
+          {
+            "order": 0,
+            "name": "Mentions",
+            "text": "Hello Example Page",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "LINKEDIN",
+          "socialProviderId": "connection_linkedin",
+          "settings": {
+            "visibility": "PUBLIC",
+            "mentions": [
+              {
+                "start": 6,
+                "name": "Example Page",
+                "urn": "urn:li:organization:1"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "linkedin-reshare",
+      "platform": "LINKEDIN",
+      "connectionId": "connection_linkedin",
+      "linkedinProfileId": "example-member",
+      "linkedinTargetType": "member",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_linkedin",
+        "content": [
+          {
+            "order": 0,
+            "name": "Reshare",
+            "text": "LinkedIn reshare verification",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "LINKEDIN",
+          "socialProviderId": "connection_linkedin",
+          "settings": {
+            "visibility": "PUBLIC",
+            "reshareOf": "urn:li:share:1"
+          }
+        }
+      }
+    },
+    {
+      "name": "linkedin-poll",
+      "platform": "LINKEDIN",
+      "connectionId": "connection_linkedin",
+      "linkedinProfileId": "example-member",
+      "linkedinTargetType": "member",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_linkedin",
+        "content": [
+          {
+            "order": 0,
+            "name": "Poll",
+            "text": "LinkedIn poll verification",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "LINKEDIN",
+          "socialProviderId": "connection_linkedin",
+          "settings": {
+            "visibility": "PUBLIC",
+            "poll": {
+              "question": "Which workshop format would you choose?",
+              "options": ["Demo", "Q&A"],
+              "duration": "ONE_DAY"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "linkedin-article",
+      "platform": "LINKEDIN",
+      "connectionId": "connection_linkedin",
+      "linkedinProfileId": "example-member",
+      "linkedinTargetType": "member",
+      "content": {
+        "postId": "replaced-by-live-run",
+        "socialProviderId": "connection_linkedin",
+        "content": [
+          {
+            "order": 0,
+            "name": "Article",
+            "text": "LinkedIn article verification",
+            "tags": [],
+            "media": []
+          }
+        ],
+        "providerSettings": {
+          "type": "LINKEDIN",
+          "socialProviderId": "connection_linkedin",
+          "settings": {
+            "visibility": "PUBLIC",
+            "card": {
+              "title": "Release notes",
+              "uri": "https://example.test/release"
+            }
+          }
+        }
       }
     },
     {
       "name": "linkedin-image",
       "platform": "LINKEDIN",
       "connectionId": "connection_linkedin",
+      "linkedinProfileId": "example-member",
+      "linkedinTargetType": "member",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_linkedin",
         "content": [
           {
             "order": 0,
@@ -307,16 +1728,24 @@
               }
             ]
           }
-        ]
+        ],
+        "providerSettings": {
+          "type": "LINKEDIN",
+          "settings": {
+            "visibility": "PUBLIC"
+          },
+          "socialProviderId": "connection_linkedin"
+        }
       }
     },
     {
       "name": "tiktok-video",
       "platform": "TIKTOK",
+      "tiktokOpenId": "example-creator",
       "connectionId": "connection_tiktok",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_tiktok",
         "content": [
           {
             "order": 0,
@@ -333,7 +1762,7 @@
           }
         ],
         "providerSettings": {
-          "socialProviderId": "replaced-by-live-run",
+          "socialProviderId": "connection_tiktok",
           "type": "TIKTOK",
           "settings": {
             "privacy": "SELF_ONLY",
@@ -348,10 +1777,11 @@
     {
       "name": "tiktok-photo-carousel",
       "platform": "TIKTOK",
+      "tiktokOpenId": "example-creator",
       "connectionId": "connection_tiktok",
       "content": {
         "postId": "replaced-by-live-run",
-        "socialProviderId": "replaced-by-live-run",
+        "socialProviderId": "connection_tiktok",
         "content": [
           {
             "order": 0,
@@ -371,7 +1801,7 @@
           }
         ],
         "providerSettings": {
-          "socialProviderId": "replaced-by-live-run",
+          "socialProviderId": "connection_tiktok",
           "type": "TIKTOK",
           "settings": {
             "privacy": "SELF_ONLY",

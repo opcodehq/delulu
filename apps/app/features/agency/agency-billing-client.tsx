@@ -7,8 +7,10 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { CancellationFlow } from "@/features/billing/cancellation-flow";
+import { BrandIdentity, BrandLinks } from "@/shell/brand-identity";
 import { PageShell } from "@/shell/navigation/page-shell";
 import { useApiClient } from "@/shell/providers/api-client";
+import { BrandScope } from "@/shell/providers/brand";
 import {
   useMutationAtom,
   useResourceAtom,
@@ -85,6 +87,7 @@ export function AgencyBillingClient() {
             </label>
             {selected ? (
               <FundingStatus
+                accountId={selected.accountId}
                 agencyId={selected.agencyId}
                 key={selected.accountId}
               />
@@ -108,7 +111,13 @@ export function AgencyBillingClient() {
   );
 }
 
-function FundingStatus({ agencyId }: { readonly agencyId: string }) {
+function FundingStatus({
+  agencyId,
+  accountId,
+}: {
+  readonly agencyId: string;
+  readonly accountId: string;
+}) {
   const { resources } = useApiClient();
   const funding = useResourceAtom({
     ...resources.agencyFunding.get(agencyId),
@@ -116,7 +125,12 @@ function FundingStatus({ agencyId }: { readonly agencyId: string }) {
     throwOnError: false,
     retry: 0,
   });
-  if (funding.error) {
+  if (
+    funding.error ||
+    (funding.data &&
+      (funding.data.accountId !== accountId ||
+        funding.data.agencyId !== agencyId))
+  ) {
     return (
       <section role="alert">
         <p>Could not load the agency plan.</p>
@@ -232,6 +246,14 @@ function BillingControls({
     snapshot.reconciliationPending;
   return (
     <section className="space-y-5 rounded-lg border p-6">
+      {snapshot.brand && (
+        <BrandScope brand={snapshot.brand}>
+          <header className="flex flex-wrap items-center justify-between gap-x-4 border-b pb-3">
+            <BrandIdentity />
+            <BrandLinks />
+          </header>
+        </BrandScope>
+      )}
       <div className="space-y-2">
         <h2 className="font-semibold text-lg">
           {snapshot.status === "active"

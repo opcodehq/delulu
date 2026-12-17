@@ -1,7 +1,15 @@
 "use client";
 
+import {
+  BLUESKY_CHARACTER_LIMIT,
+  graphemeCount,
+} from "@delulu/core/publishing/bluesky";
+import { CAST_BYTE_LIMIT, castBytes } from "@delulu/core/publishing/farcaster";
+import { PINTEREST_TITLE_LIMIT } from "@delulu/core/publishing/pin-content";
 import { type SocialType, SocialTypes } from "@delulu/core/publishing/post";
 import { Button } from "@delulu/design-system/components/ui/button";
+import { Input } from "@delulu/design-system/components/ui/input";
+import { Label } from "@delulu/design-system/components/ui/label";
 import { Textarea } from "@delulu/design-system/components/ui/textarea";
 import {
   Tooltip,
@@ -20,8 +28,8 @@ import { MediaUploader } from "@/features/publishing/editor/media-uploader";
 import {
   TwitterArticleTitle,
   TwitterComposerBar,
-  TwitterQuoteButton,
-  TwitterQuoteCard,
+  TwitterReferenceButtons,
+  TwitterReferenceCard,
   useTwitterComposer,
 } from "@/features/publishing/editor/twitter-composer";
 import { VideoContentLayout } from "@/features/publishing/editor/video-content-layout";
@@ -75,10 +83,12 @@ export function ContentModule({
   const isGlobal = socialType === SocialTypes.DEFAULT;
   const twitter = useTwitterComposer(socialId, isGlobal);
   const [quoteOpen, setQuoteOpen] = useState(false);
-  const showQuote =
-    !twitter.isArticle &&
-    twitter.providerIds.length > 0 &&
-    (quoteOpen || Boolean(twitter.settings.quoteTweetId));
+  const reference =
+    twitter.settings.replyToTweetId !== undefined
+      ? "reply"
+      : quoteOpen || twitter.settings.quoteTweetId
+        ? "quote"
+        : undefined;
 
   // Determine which platforms are in default (for intelligent defaults) - memoized
   const platformsInDefault = useMemo(
@@ -117,19 +127,32 @@ export function ContentModule({
     : usesMultiPostLayout
       ? PLATFORM_CHARACTER_LIMITS[socialType]
       : undefined;
+  const includesCast = isGlobal
+    ? platformsInDefault.includes(SocialTypes.FARCASTER)
+    : socialType === SocialTypes.FARCASTER;
+  const captionLength =
+    characterLimit === BLUESKY_CHARACTER_LIMIT &&
+    (isGlobal
+      ? platformsInDefault.includes(SocialTypes.BLUESKY)
+      : socialType === SocialTypes.BLUESKY)
+      ? graphemeCount
+      : codeUnitLength;
   const content = isGlobal
     ? post.content
     : post.alternativeContent.find(
         (item) => item.socialProvider.socialId === socialId
       )?.content || [];
 
-  const handleTextChange = useCallback(
-    (text: string, order: number) => {
+  const updateSegment = useCallback(
+    (
+      order: number,
+      fields: { text: string } | { title: string } | { tags: string[] }
+    ) => {
       if (isGlobal) {
         setPost((currentPost) => ({
           ...currentPost,
           content: currentPost.content.map((item) =>
-            item.order === order ? { ...item, text } : item
+            item.order === order ? { ...item, ...fields } : item
           ),
         }));
       } else if (socialId) {
@@ -141,7 +164,7 @@ export function ContentModule({
                   ...item,
                   content: item.content.map((contentItem) =>
                     contentItem.order === order
-                      ? { ...contentItem, text }
+                      ? { ...contentItem, ...fields }
                       : contentItem
                   ),
                 }
@@ -255,20 +278,12 @@ export function ContentModule({
         thumbnailTimestamp?: number;
       }
     ) => {
-      const isCustomImage = !!thumbnail.thumbnailMediaId;
-      const thumbnailFields = isCustomImage
-        ? {
-            thumbnailBucketUrl: thumbnail.thumbnailBucketUrl,
-            thumbnailBucketKey: thumbnail.thumbnailBucketKey,
-            thumbnailMediaId: thumbnail.thumbnailMediaId,
-            thumbnailTimestamp: undefined,
-          }
-        : {
-            thumbnailBucketUrl: undefined,
-            thumbnailBucketKey: undefined,
-            thumbnailMediaId: undefined,
-            thumbnailTimestamp: thumbnail.thumbnailTimestamp,
-          };
+      const thumbnailFields = {
+        thumbnailBucketUrl: thumbnail.thumbnailBucketUrl,
+        thumbnailBucketKey: thumbnail.thumbnailBucketKey,
+        thumbnailMediaId: thumbnail.thumbnailMediaId,
+        thumbnailTimestamp: thumbnail.thumbnailTimestamp,
+      };
 
       const applyThumbnail = <T extends { mediaType: string }>(media: T[]) =>
         media.map((m) =>
@@ -346,6 +361,7 @@ export function ContentModule({
     twitter.update({
       format: "article",
       quoteTweetId: "",
+      replyToTweetId: undefined,
       replyRestriction: "everyone",
     });
     setQuoteOpen(false);
@@ -390,21 +406,63 @@ export function ContentModule({
       onOpenChannel?.(xProviders[0].socialId);
     }
   };
-  const hasTwitter = twitter.providerIds.length > 0;
-  const quoteButton =
-    hasTwitter && !twitter.isArticle && !showQuote ? (
-      <TwitterQuoteButton onClick={() => setQuoteOpen(true)} />
+  const hasLinkedIn = isGlobal
+    ? platformsInDefault.includes(SocialTypes.LINKEDIN)
+    : socialType === SocialTypes.LINKEDIN;
+  const hasPinterest = isGlobal
+    ? platformsInDefault.includes(SocialTypes.PINTEREST)
+    : socialType === SocialTypes.PINTEREST;
+  const pinTitle =
+    hasPinterest && content[0] ? (
+      <div className="space-y-2">
+        <Label htmlFor={`pin-title-${socialId}`}>
+          {platformsInDefault.includes(SocialTypes.YOUTUBE)
+            ? "Pinterest and YouTube title"
+            : "Pin title"}
+        </Label>
+        <Input
+          className="[--control-height:2.75rem]"
+          id={`pin-title-${socialId}`}
+          maxLength={PINTEREST_TITLE_LIMIT}
+          onChange={(event) =>
+            updateSegment(content[0].order, { title: event.target.value })
+          }
+          value={content[0].title ?? ""}
+        />
+      </div>
     ) : null;
-  const quoteCard = showQuote ? (
-    <TwitterQuoteCard
-      inputId={`twitter-quote-${socialId}`}
-      onRemove={() => {
-        twitter.update({ quoteTweetId: "" });
-        setQuoteOpen(false);
-      }}
-      twitter={twitter}
-    />
-  ) : null;
+  const hasTwitter = twitter.providerIds.length > 0;
+  const canAddPoll = !(reference === "quote" || content[0]?.media.length);
+  const referenceButtons =
+    hasTwitter && !twitter.isArticle && !reference ? (
+      <TwitterReferenceButtons
+        canQuote={!twitter.settings.poll}
+        onSelect={(kind) => {
+          if (kind === "reply") {
+            // An unfinished reply must never publish as a standalone post.
+            twitter.update({ replyToTweetId: "" });
+          } else {
+            setQuoteOpen(true);
+          }
+        }}
+      />
+    ) : null;
+  const referenceCard =
+    hasTwitter && !twitter.isArticle && reference ? (
+      <TwitterReferenceCard
+        inputId={`twitter-${reference}-${socialId}`}
+        kind={reference}
+        onRemove={() => {
+          twitter.update(
+            reference === "reply"
+              ? { replyToTweetId: undefined }
+              : { quoteTweetId: "" }
+          );
+          setQuoteOpen(false);
+        }}
+        twitter={twitter}
+      />
+    ) : null;
   const articleTitle = twitter.isArticle ? (
     <TwitterArticleTitle
       inputId={`twitter-article-title-${socialId}`}
@@ -429,7 +487,24 @@ export function ContentModule({
 
     // Compute what the layout WOULD be based on platform type or uploaded video
     const computedLayout = (() => {
-      if (articleOwnsLayout) {
+      // The single-video editor only renders the first segment and attachment.
+      if (
+        articleOwnsLayout ||
+        usesMultiPostLayout ||
+        content.length > 1 ||
+        (content[0]?.media.length ?? 0) > 1
+      ) {
+        return false;
+      }
+      // Keep an incompatible attachment visible so it can be removed after
+      // changing the selected channels or opening an older draft.
+      if (
+        firstMedia &&
+        !hasVideoInContent &&
+        (isGlobal
+          ? platformsInDefault.includes(SocialTypes.YOUTUBE)
+          : socialType === SocialTypes.YOUTUBE)
+      ) {
         return false;
       }
       if (hasReadyVideoInContent) {
@@ -509,46 +584,22 @@ export function ContentModule({
 
     const videoLayout = (
       <VideoContentLayout
+        captionLength={captionLength}
         characterLimit={characterLimit}
         onRemoveVideo={() => handleRemoveVideo(0)}
-        onTextChange={(text) => handleTextChange(text, 0)}
+        onTagsChange={(tags) => updateSegment(0, { tags })}
+        onTextChange={(text) => updateSegment(0, { text })}
         onThumbnailUpdate={(thumbnail) => handleThumbnailUpdate(0, thumbnail)}
         onTitleChange={
-          showYouTubeTitle
-            ? (title) => {
-                if (isGlobal) {
-                  setPost((currentPost) => ({
-                    ...currentPost,
-                    content: currentPost.content.map((item) =>
-                      item.order === 0 ? { ...item, title } : item
-                    ),
-                  }));
-                } else {
-                  setPost((currentPost) => ({
-                    ...currentPost,
-                    alternativeContent: currentPost.alternativeContent.map(
-                      (item) =>
-                        item.socialProvider.socialId === socialId
-                          ? {
-                              ...item,
-                              content: item.content.map((contentItem) =>
-                                contentItem.order === 0
-                                  ? { ...contentItem, title }
-                                  : contentItem
-                              ),
-                            }
-                          : item
-                    ),
-                  }));
-                }
-              }
-            : undefined
+          showYouTubeTitle ? (title) => updateSegment(0, { title }) : undefined
         }
         orderId={0}
-        platformsInDefault={platformsInDefault}
+        pinTitle={pinTitle}
+        platformsInDefault={isGlobal ? platformsInDefault : undefined}
         showYouTubeTitle={showYouTubeTitle}
         socialId={socialId}
         socialType={effectiveSocialType}
+        tags={content[0]?.tags}
         text={content[0]?.text || ""}
         title={content[0]?.title}
         videoMedia={
@@ -572,12 +623,13 @@ export function ContentModule({
       <>
         <div className="mx-auto w-full max-w-[780px]">
           <TwitterComposerBar
-            actions={quoteButton}
+            actions={referenceButtons}
+            canAddPoll={canAddPoll}
             onFormatChange={changeTwitterFormat}
             twitter={twitter}
           />
           {articleTitle && <div className="px-1 sm:px-2">{articleTitle}</div>}
-          {quoteCard}
+          {referenceCard}
         </div>
         {videoLayout}
       </>
@@ -590,6 +642,7 @@ export function ContentModule({
     <div className="mx-auto w-full max-w-[780px]">
       {hasTwitter && (
         <TwitterComposerBar
+          canAddPoll={canAddPoll}
           onFormatChange={changeTwitterFormat}
           twitter={twitter}
         />
@@ -605,6 +658,25 @@ export function ContentModule({
             key={item.order}
           >
             <div className="px-1 pt-2 sm:px-2">
+              {index === 0 && pinTitle && (
+                <div className="mb-4">{pinTitle}</div>
+              )}
+              {hasLinkedIn &&
+                index === 0 &&
+                item.media[0]?.mediaType === "DOCUMENT" && (
+                  <div className="mb-4 space-y-2">
+                    <Label htmlFor={`linkedin-document-title-${socialId}`}>
+                      Document title
+                    </Label>
+                    <Input
+                      id={`linkedin-document-title-${socialId}`}
+                      onChange={(event) =>
+                        updateSegment(item.order, { title: event.target.value })
+                      }
+                      value={item.title ?? ""}
+                    />
+                  </div>
+                )}
               {twitter.isArticle && index === 0 && (
                 <>
                   <div className="mb-4">
@@ -635,7 +707,9 @@ export function ContentModule({
                       : "min-h-28"
                   )}
                   id={`post-content-${socialId}-${item.order}`}
-                  onChange={(e) => handleTextChange(e.target.value, item.order)}
+                  onChange={(e) =>
+                    updateSegment(item.order, { text: e.target.value })
+                  }
                   placeholder={
                     twitter.isArticle
                       ? "Start writing…"
@@ -650,31 +724,34 @@ export function ContentModule({
                   value={item.text}
                 />
 
-                {characterLimit && (
-                  <output
-                    aria-label="Characters used"
-                    className={cn(
-                      "absolute right-0 bottom-3 font-medium text-xs tabular-nums",
-                      characterLimit - item.text.length < 0
-                        ? "text-destructive"
-                        : "text-muted-foreground"
+                {(characterLimit || includesCast) && (
+                  <div className="absolute right-0 bottom-3 flex gap-3">
+                    {includesCast && (
+                      <CaptionCount
+                        bytes
+                        count={castBytes(item.text)}
+                        limit={CAST_BYTE_LIMIT}
+                      />
                     )}
-                  >
-                    {item.text.length.toLocaleString()} /{" "}
-                    {characterLimit.toLocaleString()}
-                  </output>
+                    {characterLimit && (
+                      <CaptionCount
+                        count={captionLength(item.text)}
+                        limit={characterLimit}
+                      />
+                    )}
+                  </div>
                 )}
               </div>
             </div>
-            {index === 0 && quoteCard}
+            {index === 0 && referenceCard}
             {!twitter.isArticle && (
               <MediaUploader
                 extraActions={
                   usesMultiPostLayout ||
                   content.length > 1 ||
-                  (index === 0 && quoteButton) ? (
+                  (index === 0 && referenceButtons) ? (
                     <>
-                      {index === 0 && quoteButton}
+                      {index === 0 && referenceButtons}
                       {usesMultiPostLayout && (
                         <Button
                           aria-label="Add another post to thread"
@@ -718,5 +795,30 @@ export function ContentModule({
         ))}
       </div>
     </div>
+  );
+}
+
+const codeUnitLength = (text: string) => text.length;
+
+function CaptionCount({
+  count,
+  limit,
+  bytes,
+}: {
+  count: number;
+  limit: number;
+  bytes?: boolean;
+}) {
+  return (
+    <output
+      aria-label={bytes ? "Farcaster bytes used" : "Characters used"}
+      className={cn(
+        "font-medium text-xs tabular-nums",
+        count > limit ? "text-destructive" : "text-muted-foreground"
+      )}
+    >
+      {count.toLocaleString()} / {limit.toLocaleString()}
+      {bytes && " bytes"}
+    </output>
   );
 }

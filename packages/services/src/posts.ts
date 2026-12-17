@@ -1,6 +1,8 @@
 import { connectionRegistry } from "@delulu/connections";
+import { threadIssue } from "@delulu/connections/catalog";
 import {
   ConflictError,
+  type MediaRefInput,
   NotFoundError,
   PostGroupInput,
   PostTargetInput,
@@ -13,14 +15,57 @@ import {
   makeId,
   PlatformSettings,
   PostId,
+  type PostRevisionId,
   PostTargetId,
   rolePermissions,
   validateContentGraph,
   type WorkspaceId,
   type WorkspaceRole,
 } from "@delulu/core";
+import {
+  blueskyCardIssue,
+  blueskySequenceIssue,
+} from "@delulu/core/publishing/bluesky";
+import {
+  type FacebookStoryMedia,
+  facebookFeedMediaIssue,
+  facebookLinkIssue,
+  facebookPageAudienceIssue,
+  facebookStoryIssue,
+  facebookStoryMediaIssue,
+} from "@delulu/core/publishing/facebook";
+import { castIssue } from "@delulu/core/publishing/farcaster";
+import {
+  GoogleBusinessTargetValues,
+  googleBusinessSubmissionIssues,
+} from "@delulu/core/publishing/google-business";
+import {
+  instagramContentIssue,
+  instagramPostIssues,
+} from "@delulu/core/publishing/instagram";
+import {
+  isLinkedInPage,
+  linkedInAudienceIssue,
+  linkedInCommentaryIssue,
+  linkedInContentIssue,
+  linkedInMediaIssue,
+} from "@delulu/core/publishing/linkedin";
+import { pinterestContentIssue } from "@delulu/core/publishing/pin-content";
 import { PinterestTargetValues } from "@delulu/core/publishing/pinterest";
-import { validateTwitterContent } from "@delulu/core/publishing/twitter";
+import {
+  threadsPreviewIssue,
+  threadsSequenceIssue,
+} from "@delulu/core/publishing/threads";
+import { tikTokSubmissionIssue } from "@delulu/core/publishing/tiktok";
+import {
+  twitterMediaErrors,
+  validateTwitterContent,
+} from "@delulu/core/publishing/twitter";
+import {
+  hasVideoCover,
+  videoCoverIssue,
+} from "@delulu/core/publishing/video-cover";
+import { youtubeContentIssue } from "@delulu/core/publishing/youtube";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { JobService } from "./jobs";
@@ -42,24 +87,58 @@ const decodePlatformSettings = Schema.decodeUnknownSync(PlatformSettings);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const isValidPinterestValue = Object.fromEntries(
-  Object.entries(PinterestTargetValues.fields).map(([key, field]) => [
-    key,
-    Schema.is(Schema.Struct({ [key]: field })),
-  ])
-);
-// Older Pinterest targets stored free-text board names. Drop values the
-// publisher cannot use so the user reselects them; writes stay strict.
-const viewablePinterestValues = (values: Record<string, unknown>) => {
-  const isValid = (key: string) =>
-    isValidPinterestValue[key]?.({ [key]: values[key] }) === true;
+/** Per-field validity so one bad stored value cannot hide the whole post. */
+const fieldValidators = (
+  fields: Readonly<Record<string, Schema.Top>>
+): Readonly<Record<string, (values: Record<string, unknown>) => boolean>> =>
+  Object.fromEntries(
+    Object.entries(fields).map(([key, field]) => {
+      const is = Schema.is(Schema.Struct({ [key]: field }) as never);
+      return [
+        key,
+        (values: Record<string, unknown>) => is({ [key]: values[key] }),
+      ];
+    })
+  );
+
+/**
+ * Platforms whose stored values are dropped field-by-field when invalid so the
+ * user re-enters them; write and publish validation stay strict. Older
+ * Pinterest targets stored free-text board names.
+ */
+const viewableFieldRules: Partial<
+  Record<
+    string,
+    {
+      readonly isValid: ReturnType<typeof fieldValidators>;
+      readonly dependsOn?: Readonly<Record<string, string>>;
+    }
+  >
+> = {
+  PINTEREST: {
+    isValid: fieldValidators(PinterestTargetValues.fields),
+    // A section belongs to the board being replaced.
+    dependsOn: { boardSectionId: "boardId" },
+  },
+  GOOGLE_BUSINESS: {
+    isValid: fieldValidators(GoogleBusinessTargetValues.fields),
+  },
+};
+
+const viewableValues = (
+  platform: string,
+  values: Record<string, unknown>
+): Record<string, unknown> => {
+  const rules = viewableFieldRules[platform];
+  if (!rules) {
+    return values;
+  }
+  const isValid = (key: string) => rules.isValid[key]?.(values) === true;
   return Object.fromEntries(
-    Object.entries(values).filter(
-      ([key]) =>
-        isValid(key) &&
-        // A section belongs to the board being replaced.
-        (key !== "boardSectionId" || isValid("boardId"))
-    )
+    Object.entries(values).filter(([key]) => {
+      const parent = rules.dependsOn?.[key];
+      return isValid(key) && (parent === undefined || isValid(parent));
+    })
   );
 };
 
@@ -82,9 +161,7 @@ export const decodePostTargetSettingsForView = (
       ...value,
       values: {
         ...definition.settings.defaults,
-        ...(value.platform === "PINTEREST"
-          ? viewablePinterestValues(values)
-          : values),
+        ...viewableValues(value.platform, values),
       },
     });
   }
@@ -146,6 +223,8 @@ const TargetRow = Schema.Struct({
   attempts: Schema.Number,
 });
 const ConnectionPlatform = Schema.Struct({
+  profileId: Schema.String,
+  accountType: Schema.NullOr(Schema.String),
   id: Schema.String,
   platform: Schema.String,
 });
@@ -225,6 +304,11 @@ export class PostService extends Context.Service<
       PostOutput["targets"][number],
       NotFoundError | ConflictError
     >;
+    readonly validateSelected: (
+      workspaceId: WorkspaceId,
+      postId: string,
+      intent: "schedule" | "publish_now"
+    ) => Effect.Effect<void, ConflictError | NotFoundError>;
     readonly updateTarget: (input: {
       readonly workspaceId: WorkspaceId;
       readonly postId: string;
@@ -297,31 +381,7 @@ export class PostService extends Context.Service<
         });
       };
 
-      const findPosts = SqlSchema.findAll({
-        Request: Schema.Struct({
-          workspaceId: Schema.String,
-          limit: Schema.Number,
-          offset: Schema.Number,
-          status: Schema.optional(Schema.String),
-        }),
-        Result: PostRow,
-        execute: ({ workspaceId, limit, offset, status }) => {
-          const statuses = parseStatuses(status);
-          return statuses
-            ? sql`SELECT id, workspace_id, status, content, source, external_submission_id, created_at, updated_at,
-                  draft_version, draft_revision_id, selected_revision_id,
-                  (SELECT r.content FROM post_revisions r WHERE r.id = posts.selected_revision_id) AS selected_content,
-                  (SELECT r.target_plan FROM post_revisions r WHERE r.id = posts.draft_revision_id) AS draft_targets
-                  FROM posts WHERE workspace_id = ${workspaceId} AND deleted_at IS NULL AND status IN ${sql.in(statuses)}
-                  ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`
-            : sql`SELECT id, workspace_id, status, content, source, external_submission_id, created_at, updated_at,
-                  draft_version, draft_revision_id, selected_revision_id,
-                  (SELECT r.content FROM post_revisions r WHERE r.id = posts.selected_revision_id) AS selected_content,
-                  (SELECT r.target_plan FROM post_revisions r WHERE r.id = posts.draft_revision_id) AS draft_targets
-                  FROM posts WHERE workspace_id = ${workspaceId} AND deleted_at IS NULL
-                  ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`;
-        },
-      });
+      const decodePosts = Schema.decodeUnknownSync(Schema.Array(PostRow));
       const findPost = SqlSchema.findOneOption({
         Request: Schema.Struct({
           workspaceId: Schema.String,
@@ -369,25 +429,33 @@ export class PostService extends Context.Service<
         readonly offset: number;
         readonly status?: string;
       }) {
-        const posts = yield* findPosts(input).pipe(Effect.orDie);
-        const targets = yield* findTargets(posts.map((post) => post.id)).pipe(
+        const { workspaceId, limit, offset } = input;
+        const statuses = parseStatuses(input.status);
+        const active = sql`workspace_id = ${workspaceId} AND deleted_at IS NULL`;
+        const where = statuses
+          ? sql`${active} AND status IN ${sql.in(statuses)}`
+          : active;
+        // Use a single snapshot even when the requested page is empty.
+        const rows = yield* sql<Record<string, unknown>>`
+          SELECT page.*, totals.total FROM
+          (SELECT count(*)::text AS total FROM posts WHERE ${where}) totals
+          LEFT JOIN (
+            SELECT id, workspace_id, status, content, source, external_submission_id, created_at, updated_at,
+              draft_version, draft_revision_id, selected_revision_id,
+              (SELECT r.content FROM post_revisions r WHERE r.id = posts.selected_revision_id) AS selected_content,
+              (SELECT r.target_plan FROM post_revisions r WHERE r.id = posts.draft_revision_id) AS draft_targets
+            FROM posts WHERE ${where}
+            ORDER BY created_at DESC, id COLLATE "C" LIMIT ${limit} OFFSET ${offset}
+          ) page ON true ORDER BY page.created_at DESC, page.id COLLATE "C"`.pipe(
           Effect.orDie
         );
-        const statuses = parseStatuses(input.status);
-        const totals = yield* (
-          statuses
-            ? sql<{
-                count: string;
-              }>`SELECT count(*)::text AS count FROM posts
-                WHERE workspace_id = ${input.workspaceId} AND deleted_at IS NULL AND status IN ${sql.in(statuses)}`
-            : sql<{
-                count: string;
-              }>`SELECT count(*)::text AS count FROM posts
-                WHERE workspace_id = ${input.workspaceId} AND deleted_at IS NULL`
-        ).pipe(Effect.orDie);
+        const posts = rows[0]?.id == null ? [] : decodePosts(rows);
+        const targets = posts.length
+          ? yield* findTargets(posts.map((post) => post.id)).pipe(Effect.orDie)
+          : [];
         return {
           data: hydrate(posts, targets),
-          total: Number(totals[0]?.count ?? 0),
+          total: Number(rows[0]?.total ?? 0),
           limit: input.limit,
           offset: input.offset,
         };
@@ -415,12 +483,167 @@ export class PostService extends Context.Service<
             : yield* SqlSchema.findAll({
                 Request: Schema.Void,
                 Result: ConnectionPlatform,
-                execute: () => sql`SELECT id, platform FROM active_connections
+                execute:
+                  () => sql`SELECT id, platform, profile_id, metadata->>'linkedinTargetType' AS account_type FROM active_connections
                 WHERE workspace_id = ${workspaceId} AND id IN ${sql.in(connectionIds)}`,
               })(undefined).pipe(Effect.orDie);
-        const platformById = new Map(rows.map((row) => [row.id, row.platform]));
+        const connectionsById = new Map(rows.map((row) => [row.id, row]));
+        const segmentsByGroup = new Map(
+          value.groups.map((group) => [group.id, group.segments])
+        );
+        const isSubmitting = (scheduledAt: string | null) =>
+          value.intent !== "draft" &&
+          (value.intent !== undefined || scheduledAt !== null);
+        const mediaToCheck = new Set<string>();
+        const submittedGroups = new Set<string>();
+        for (const target of value.targets) {
+          if (!(isSubmitting(target.scheduledAt) || value.submitForReview)) {
+            continue;
+          }
+          submittedGroups.add(target.groupId);
+          if (
+            target.settings.platform === "FARCASTER" ||
+            target.settings.platform === "BLUESKY" ||
+            target.settings.platform === "GOOGLE_BUSINESS" ||
+            target.settings.platform === "FACEBOOK" ||
+            target.settings.platform === "TIKTOK" ||
+            target.settings.platform === "INSTAGRAM" ||
+            target.settings.platform === "PINTEREST" ||
+            target.settings.platform === "LINKEDIN" ||
+            target.settings.platform === "TWITTER" ||
+            target.settings.platform === "THREADS"
+          ) {
+            for (const segment of segmentsByGroup.get(target.groupId) ?? []) {
+              for (const ref of segment.media) {
+                mediaToCheck.add(ref.id);
+              }
+            }
+          } else if (target.settings.platform === "YOUTUBE") {
+            const media = segmentsByGroup.get(target.groupId)?.[0]?.media[0];
+            if (media) {
+              mediaToCheck.add(media.id);
+            }
+          }
+        }
+        const covers: {
+          path: string;
+          reference: typeof MediaRefInput.Type;
+        }[] = [];
+        value.groups.forEach((group, g) => {
+          if (!submittedGroups.has(group.id)) {
+            return;
+          }
+          group.segments.forEach((segment, s) => {
+            segment.media.forEach((reference, m) => {
+              if (!hasVideoCover(reference)) {
+                return;
+              }
+              mediaToCheck.add(reference.id);
+              if (reference.thumbnailMediaId) {
+                mediaToCheck.add(reference.thumbnailMediaId);
+              }
+              covers.push({
+                reference,
+                path: `groups[${g}].segments[${s}].media[${m}]`,
+              });
+            });
+          });
+        });
+        const mediaRows = mediaToCheck.size
+          ? yield* sql<
+              FacebookStoryMedia & { id: string; url: string }
+            >`SELECT id,url,media_type,mime_type,size_bytes,width,height,duration_seconds,alt_text
+          FROM media WHERE workspace_id=${workspaceId} AND id IN ${sql.in([...mediaToCheck])} AND status='ready' AND deleted_at IS NULL`.pipe(
+              Effect.orDie
+            )
+          : [];
+        const mediaById = new Map(mediaRows.map((item) => [item.id, item]));
+        const mediaType = (ref: { id: string }) =>
+          mediaById.get(ref.id)?.mediaType.toUpperCase();
+        for (const { reference, path } of covers) {
+          const message = videoCoverIssue(reference, mediaById);
+          if (message) {
+            issues.push({ path, message });
+          }
+        }
         value.targets.forEach((target, index) => {
-          const platform = platformById.get(target.connectionId);
+          const segments = segmentsByGroup.get(target.groupId) ?? [];
+          const submitting = isSubmitting(target.scheduledAt);
+          if (
+            (submitting || value.submitForReview) &&
+            target.settings.platform === "THREADS"
+          ) {
+            const issue = threadsSequenceIssue(
+              segments,
+              (ref) => mediaById.get(ref.id)?.mediaType
+            );
+            if (issue) {
+              issues.push({
+                path: `targets[${index}].groupId`,
+                message: issue,
+              });
+            }
+            const message = threadsPreviewIssue(
+              target.settings.values.previewLink,
+              Boolean(segments[0]?.media.length)
+            );
+            if (message) {
+              issues.push({
+                path: `targets[${index}].settings.values.previewLink`,
+                message,
+              });
+            }
+          }
+          if (
+            (submitting || value.submitForReview) &&
+            target.settings.platform === "LINKEDIN"
+          ) {
+            const attachments = (segments[0]?.media ?? []).map((ref) => {
+              const row = mediaById.get(ref.id);
+              return {
+                mediaType: row?.mediaType,
+                sizeBytes: row?.sizeBytes,
+                altText: ref.altText ?? row?.altText,
+              };
+            });
+            const issue = linkedInContentIssue(
+              target.settings.values,
+              attachments,
+              segments[0]?.text ?? ""
+            );
+            if (issue) {
+              issues.push({
+                path: "targets[" + index + "].settings.values." + issue.field,
+                message: issue.message,
+              });
+            } else {
+              const message =
+                linkedInMediaIssue(attachments) ??
+                linkedInCommentaryIssue(segments[0]?.text ?? "");
+              if (message) {
+                issues.push({ path: `targets[${index}].groupId`, message });
+              }
+            }
+          }
+          const thread = threadIssue(target.settings.platform, segments.length);
+          if ((submitting || value.submitForReview) && thread) {
+            issues.push({ path: `targets[${index}].groupId`, message: thread });
+          }
+          if (
+            (submitting || value.submitForReview) &&
+            target.settings.platform === "FARCASTER"
+          ) {
+            const cast = segments[0];
+            const message = castIssue(
+              cast?.text ?? "",
+              cast?.media.map((ref) => mediaById.get(ref.id)) ?? []
+            );
+            if (message) {
+              issues.push({ path: "targets[" + index + "].groupId", message });
+            }
+          }
+          const connection = connectionsById.get(target.connectionId);
+          const platform = connection?.platform;
           if (!platform) {
             issues.push({
               path: `targets[${index}].connectionId`,
@@ -433,6 +656,92 @@ export class PostService extends Context.Service<
             });
           }
           if (
+            (submitting || value.submitForReview) &&
+            target.settings.platform === "BLUESKY"
+          ) {
+            const issue = blueskySequenceIssue(
+              segments,
+              (ref) => mediaById.get(ref.id)?.mediaType
+            );
+            if (issue) {
+              issues.push({
+                path: `targets[${index}].groupId`,
+                message: issue,
+              });
+            }
+            const message = blueskyCardIssue(
+              target.settings.values.card,
+              Boolean(segments[0]?.media.length)
+            );
+            if (message) {
+              issues.push({
+                path: `targets[${index}].settings.values.card`,
+                message,
+              });
+            }
+            if (target.settings.values.replyDisabled) {
+              issues.push({
+                path: `targets[${index}].settings.values.replyDisabled`,
+                message: "Bluesky reply restrictions are unavailable",
+              });
+            }
+          }
+          if (
+            (submitting || value.submitForReview) &&
+            connection?.platform === "LINKEDIN" &&
+            target.settings.platform === "LINKEDIN"
+          ) {
+            const message = linkedInAudienceIssue(
+              target.settings.values.visibility,
+              isLinkedInPage(connection.profileId, connection.accountType)
+            );
+            if (message) {
+              issues.push({
+                path: `targets[${index}].settings.values.visibility`,
+                message,
+              });
+            }
+          }
+          if (target.settings.platform === "FACEBOOK") {
+            if (submitting) {
+              const values = target.settings.values;
+              const issue = values.shareToStory
+                ? (facebookStoryIssue(values, segments) ??
+                  facebookStoryMediaIssue(
+                    mediaById.get(segments[0].media[0].id)
+                  ))
+                : facebookLinkIssue(values.destinationLink, segments);
+              if (issue) {
+                const field = values.shareToStory
+                  ? "shareToStory"
+                  : "destinationLink";
+                issues.push({
+                  path: `targets[${index}].settings.values.${field}`,
+                  message: issue,
+                });
+              } else if (!values.shareToStory) {
+                const message = facebookFeedMediaIssue(
+                  (segments[0]?.media ?? []).map(
+                    (ref) => mediaById.get(ref.id)?.mediaType
+                  )
+                );
+                if (message) {
+                  issues.push({ path: `targets[${index}].groupId`, message });
+                }
+              }
+            }
+            const message = facebookPageAudienceIssue(
+              target.settings.values.privacy,
+              { intent: value.intent, scheduledAt: target.scheduledAt }
+            );
+            if (message) {
+              issues.push({
+                path: `targets[${index}].settings.values.privacy`,
+                message,
+              });
+            }
+          }
+          if (
             target.settings.platform === "PINTEREST" &&
             value.intent !== "draft" &&
             !target.settings.values.boardId
@@ -442,17 +751,108 @@ export class PostService extends Context.Service<
               message:
                 "Select a Pinterest board before scheduling or publishing",
             });
+          } else if (
+            target.settings.platform === "PINTEREST" &&
+            (submitting || value.submitForReview)
+          ) {
+            const message = pinterestContentIssue(
+              segments,
+              (ref) => mediaById.get(ref.id)?.mediaType
+            );
+            if (message) {
+              issues.push({ path: `targets[${index}].groupId`, message });
+            }
+          }
+          if (
+            target.settings.platform === "GOOGLE_BUSINESS" &&
+            (submitting || value.submitForReview)
+          ) {
+            for (const message of googleBusinessSubmissionIssues(
+              target.settings.values,
+              segments,
+              (ref) => mediaById.get(ref.id)?.mediaType
+            )) {
+              issues.push({ path: `targets[${index}].settings`, message });
+            }
+          }
+          if (
+            target.settings.platform === "TIKTOK" &&
+            (submitting || value.submitForReview)
+          ) {
+            const segment = segments[0];
+            const message = tikTokSubmissionIssue(
+              segment,
+              segment?.media.map(mediaType) ?? [],
+              target.settings.values
+            );
+            if (message) {
+              issues.push({ path: `targets[${index}].settings`, message });
+            }
+          }
+          if (
+            target.settings.platform === "INSTAGRAM" &&
+            (submitting ||
+              value.submitForReview ||
+              (value.intent !== "draft" && target.settings.values.shareToStory))
+          ) {
+            const segment = segments[0];
+            const types = segment?.media.map(mediaType) ?? [];
+            const message =
+              instagramContentIssue(
+                target.settings.values,
+                segments,
+                types[0] ?? null
+              ) ??
+              (submitting || value.submitForReview
+                ? instagramPostIssues(segment?.text ?? "", types)[0]
+                : undefined);
+            if (message) {
+              issues.push({ path: `targets[${index}].settings`, message });
+            }
+          }
+          if (
+            target.settings.platform === "YOUTUBE" &&
+            (submitting || value.submitForReview)
+          ) {
+            const message = youtubeContentIssue(
+              segments,
+              mediaType,
+              target.settings.values.ageRestriction
+            );
+            if (message) {
+              issues.push({ path: `targets[${index}].settings`, message });
+            }
           }
           if (
             target.settings.platform === "TWITTER" &&
             value.intent !== "draft"
           ) {
-            const segments =
-              value.groups.find((group) => group.id === target.groupId)
-                ?.segments ?? [];
+            const content =
+              submitting || value.submitForReview
+                ? segments.map((segment, position) => {
+                    const media = segment.media.map((ref) => {
+                      const row = mediaById.get(ref.id);
+                      return {
+                        mediaType: row?.mediaType.toUpperCase() ?? "",
+                        mimeType: row?.mimeType,
+                        url: row?.url,
+                      };
+                    });
+                    const errors = media.some((item) => !item.mediaType)
+                      ? ["Every X attachment must be ready in this workspace"]
+                      : twitterMediaErrors(media);
+                    for (const message of errors) {
+                      issues.push({
+                        path: `targets[${index}].groupId`,
+                        message: `Post ${position + 1}: ${message}`,
+                      });
+                    }
+                    return { text: segment.text, media };
+                  })
+                : segments;
             for (const message of validateTwitterContent(
               target.settings.values,
-              segments
+              content
             )) {
               issues.push({ path: `targets[${index}].settings`, message });
             }
@@ -491,7 +891,16 @@ export class PostService extends Context.Service<
         const postId = input.postId ?? makeId(PostId);
         const fingerprint = yield* requestFingerprint({
           ...input.value,
-          intent: input.value.intent ?? "draft",
+          // Legacy hashes collapsed dated drafts and implicit schedules. Neither
+          // can safely replay an ambiguous legacy key, even after later edits.
+          intent:
+            (input.value.intent === undefined ||
+              input.value.intent === "draft") &&
+            input.value.targets.some((target) => target.scheduledAt !== null)
+              ? input.value.intent === "draft"
+                ? "dated_draft"
+                : "implicit_schedule"
+              : (input.value.intent ?? "draft"),
           source: input.value.source ?? "api",
           submitForReview: input.value.submitForReview ?? false,
           replaceSelectedRevision: input.value.replaceSelectedRevision ?? false,
@@ -531,7 +940,7 @@ export class PostService extends Context.Service<
                     return yield* new ConflictError({
                       resource: "post",
                       message:
-                        "This submission ID was already used with a different or legacy request. Use a new submission ID.",
+                        "This submission ID was already used with a different or legacy request. Check the existing post before using a new submission ID.",
                     });
                   }
                   return duplicates[0].id;
@@ -571,11 +980,59 @@ export class PostService extends Context.Service<
                   resource: "post",
                 });
               }
+              const reviews = yield* sql<{
+                id: string;
+              }>`SELECT id FROM post_reviews WHERE post_id = ${postId}`;
+              const { intent, targets } = input.value;
+              const savingDraft =
+                intent === "draft" ||
+                (intent === undefined &&
+                  targets.every((target) => target.scheduledAt === null));
               const select =
                 !input.postId ||
                 input.value.replaceSelectedRevision === true ||
-                previous.status === "draft" ||
-                previous.status === "changes_requested";
+                ((!savingDraft || reviews.length === 0) &&
+                  (previous.status === "draft" ||
+                    previous.status === "changes_requested"));
+              if (!select && input.value.submitForReview) {
+                return yield* new ConflictError({
+                  resource: "review",
+                  message:
+                    "Replace the selected publication explicitly before submitting the newer draft for approval.",
+                });
+              }
+              // A draft save never resubmits a withdrawn or rejected revision.
+              // Explicit replacement of a reviewed plan still needs fresh approval.
+              const requiresReview =
+                select &&
+                (input.value.submitForReview === true ||
+                  (input.actor.role === "editor" && !savingDraft) ||
+                  reviews.length > 0);
+              // Approval enqueues undated targets immediately. A draft or an
+              // incomplete schedule must never acquire that delivery intent.
+              if (requiresReview) {
+                if (
+                  (intent === "draft" && input.value.submitForReview) ||
+                  targets.some((target) =>
+                    intent === "publish_now"
+                      ? target.scheduledAt !== null
+                      : target.scheduledAt === null
+                  )
+                ) {
+                  return yield* new ConflictError({
+                    resource: "review",
+                    message:
+                      "Choose publish_now without a schedule or supply a schedule for every target before requesting approval.",
+                  });
+                }
+                if (savingDraft) {
+                  yield* validate(input.workspaceId, {
+                    ...input.value,
+                    intent: "schedule",
+                    submitForReview: true,
+                  });
+                }
+              }
               const oldTargets = select
                 ? yield* assertReplaceablePlan(postId).pipe(
                     Effect.provideService(SqlClient.SqlClient, sql)
@@ -595,12 +1052,6 @@ export class PostService extends Context.Service<
               }
               yield* sql`UPDATE post_targets SET superseded_at = now()
             WHERE post_id = ${postId} AND superseded_at IS NULL`;
-              const reviews = yield* sql<{
-                id: string;
-              }>`SELECT id FROM post_reviews WHERE post_id = ${postId}`;
-              // A previously required review remains required when its selected plan changes.
-              const requiresReview =
-                input.actor.role === "editor" || reviews.length > 0;
               const publishImmediately =
                 input.value.intent === "publish_now" && !requiresReview;
               const status = requiresReview
@@ -649,6 +1100,7 @@ export class PostService extends Context.Service<
                     payload: {
                       _tag: "PublishTarget",
                       targetId: persisted[0].id,
+                      revisionId,
                     },
                     runAt: publishImmediately
                       ? new Date()
@@ -743,11 +1195,11 @@ export class PostService extends Context.Service<
                   });
                 }
                 const rows = yield* sql<{
-                  id: string;
+                  revisionId: PostRevisionId;
                 }>`UPDATE post_targets SET status = 'pending', error = NULL
             WHERE id = ${input.targetId} AND post_id = ${input.postId} AND status = 'failed'
               AND superseded_at IS NULL AND ((attempts = 0 AND provider_state = '{}'::jsonb AND platform_post_id IS NULL AND posted_at IS NULL) OR retry_safe)
-            RETURNING id`;
+            RETURNING revision_id`;
                 if (!rows[0]) {
                   return yield* new ConflictError({
                     message:
@@ -760,6 +1212,7 @@ export class PostService extends Context.Service<
                   payload: {
                     _tag: "PublishTarget",
                     targetId: input.targetId as typeof PostTargetId.Type,
+                    revisionId: rows[0].revisionId,
                   },
                   runAt: new Date(),
                   idempotencyKey: `publish-target:${input.targetId}`,
@@ -852,6 +1305,47 @@ export class PostService extends Context.Service<
           )!;
         }
       );
+      // The caller locks the post and checks the selected revision first.
+      // Saved drafts can contain incomplete settings and unavailable media.
+      const validateSelected = Effect.fn("PostService.validateSelected")(
+        function* (
+          workspaceId: WorkspaceId,
+          postId: string,
+          intent: "schedule" | "publish_now"
+        ) {
+          const post = yield* get(workspaceId, postId);
+          if (
+            intent === "schedule" &&
+            post.targets.some((target) => target.scheduledAt === null)
+          ) {
+            return yield* new ConflictError({
+              resource: "review",
+              message:
+                "Schedule every target or explicitly request immediate publication with the post write.",
+            });
+          }
+          yield* validate(workspaceId, {
+            groups: post.selectedGroups ?? post.groups,
+            intent,
+            targets: post.targets.map(
+              ({ connectionId, groupId, settings, scheduledAt }) => ({
+                connectionId,
+                groupId,
+                settings,
+                scheduledAt: intent === "schedule" ? scheduledAt : null,
+              })
+            ),
+          }).pipe(
+            Effect.mapError(
+              (error) =>
+                new ConflictError({
+                  resource: "post",
+                  message: error.issues[0]?.message ?? error.message,
+                })
+            )
+          );
+        }
+      );
       const publishNow = Effect.fn("PostService.publishNow")(function* (input: {
         workspaceId: WorkspaceId;
         postId: string;
@@ -869,7 +1363,7 @@ export class PostService extends Context.Service<
               const posts = yield* sql<{
                 status: PostOutput["status"];
                 draftRevisionId: string | null;
-                selectedRevisionId: string | null;
+                selectedRevisionId: PostRevisionId | null;
               }>`SELECT status, draft_revision_id, selected_revision_id FROM posts
                 WHERE id = ${input.postId} AND workspace_id = ${input.workspaceId}
                   AND deleted_at IS NULL FOR UPDATE`;
@@ -911,6 +1405,11 @@ export class PostService extends Context.Service<
                   resource: "post",
                 });
               }
+              yield* validateSelected(
+                input.workspaceId,
+                input.postId,
+                "publish_now"
+              );
               yield* sql`UPDATE posts SET status = 'publishing'
                 WHERE id = ${input.postId}`;
               yield* sql`UPDATE post_targets SET scheduled_at = NULL,
@@ -921,6 +1420,7 @@ export class PostService extends Context.Service<
                   payload: {
                     _tag: "PublishTarget",
                     targetId: target.id as typeof PostTargetId.Type,
+                    revisionId: posts[0].selectedRevisionId ?? undefined,
                   },
                   runAt: new Date(),
                   idempotencyKey: `publish-target:${target.id}`,
@@ -942,6 +1442,7 @@ export class PostService extends Context.Service<
         update,
         remove,
         retryTarget,
+        validateSelected,
         updateTarget,
         publishNow,
       });

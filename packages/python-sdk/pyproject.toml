@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "delulu-sdk"
+version = "0.1.0"
+description = "Python client for the Delulu public API"
+requires-python = ">=3.11"
+readme = "README.md"
+license = {file = "LICENSE"}
+dependencies = []
+
+[tool.setuptools]
+packages = ["delulu_sdk", "delulu_sdk.examples"]
+
+[tool.setuptools.package-data]
+delulu_sdk = ["py.typed"]

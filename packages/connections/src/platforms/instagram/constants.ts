@@ -16,5 +16,7 @@ export const PUBLISH_GRAPH_VERSION = "v26.0";
 export const WEBHOOK_VERSION = "v24.0";
 
 export const PROVIDER = "Instagram";
-export const CAPTION_LIMIT = 2200;
-export const MAX_CAROUSEL_IMAGES = 10;
+export {
+  INSTAGRAM_CAPTION_LIMIT as CAPTION_LIMIT,
+  INSTAGRAM_MAX_ITEMS as MAX_CAROUSEL_ITEMS,
+} from "@delulu/core/publishing/instagram";

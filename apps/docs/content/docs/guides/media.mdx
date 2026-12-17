@@ -30,7 +30,59 @@ delulu post "Watch this" \
   --draft
 ```
 
-Repeat `--media` for multiple items. The post command prepares all media and creates the post atomically with one operation journal entry.
+Repeat `--media` for multiple items. The CLI prepares the media before submitting the post.
+
+If the connection drops while submitting a post, repeat the same command on
+the same machine. While the operation remains in the local journal, the CLI
+reuses completed local uploads, including the cover, and the same submission
+key. The journal keeps up to 100 operations for up to 24 hours. Check the
+workspace before starting over if the record has expired.
+
+Use `--new` only for a distinct submission, including when you replace a file
+at the same path. If you supplied an explicit idempotency key, choose a new
+key for that submission too.
+
+## Choose a video cover
+
+Choose a frame for a Reel, then replace it with an image or remove the cover.
+
+```bash
+delulu post "Launch" --to instagram --media ./launch.mp4 --cover-frame 0.75 --draft
+delulu edit <post-id> --cover-image ./cover.jpg
+delulu edit <post-id> --clear-cover
+```
+
+In an API or MCP post segment, set cover options on the video attachment.
+For a video shared between TikTok and YouTube, include the frame time and a
+separately uploaded image.
+
+```json
+{
+  "id": "media_aaaaaaaaaaaa",
+  "thumbnailTimestamp": 0.75,
+  "thumbnailMediaId": "media_bbbbbbbbbbbb"
+}
+```
+
+`thumbnailTimestamp` is measured in seconds from the start of the video.
+Zero selects the first frame. When the duration is known, select a time
+strictly before the end. Both files must be ready in the same workspace.
+
+TikTok uses the frame time. LinkedIn and YouTube use the uploaded image.
+For LinkedIn, choose an image up to 8 MiB. Delulu leaves automatic previews
+out of the upload. If LinkedIn rejects your chosen cover, publishing stops
+for that destination.
+
+Instagram Reels
+and video Pins prefer an explicit image over a frame time. Omit the image ID
+to request a frame on those destinations. An automatically generated preview
+does not override an explicit frame. Leave both fields out for Stories.
+
+When editing the same attachment with MCP, omit both fields to keep its cover.
+Supplying either field replaces the entire selection. To remove the cover,
+send `{"id":"media_aaaaaaaaaaaa","clearCover":true}` in the media list
+of `update_post`. The MCP tool removes the cover fields before submitting
+the edit to the API.
 
 ## Verification
 

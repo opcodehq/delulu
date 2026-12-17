@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 
 # One install job caches the workspace; parallel check jobs restore it and
-# only run their step (no second pnpm install).
+# reinstall from the lockfile if the cache expires while jobs are queued.
 env:
   PNPM_VERSION: 10.8.0
   NODE_VERSION: "22"
@@ -53,22 +53,7 @@ jobs:
       NODE_OPTIONS: --max-old-space-size=6144
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: ${{ env.PNPM_VERSION }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: Restore install
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            node_modules
-            packages/*/node_modules
-            apps/*/node_modules
-            scripts/*/node_modules
-          key: ci-install-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
-          fail-on-cache-miss: true
+      - uses: ./.github/actions/restore-install
       - run: pnpm --filter=@delulu/infra exec sst install
       - run: pnpm typecheck
 
@@ -77,22 +62,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: ${{ env.PNPM_VERSION }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: Restore install
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            node_modules
-            packages/*/node_modules
-            apps/*/node_modules
-            scripts/*/node_modules
-          key: ci-install-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
-          fail-on-cache-miss: true
+      - uses: ./.github/actions/restore-install
       - run: pnpm test
       - name: Check browser connection bundle boundary
         run: pnpm exec tsx --test scripts/check-browser-connections.test.ts
@@ -100,25 +70,10 @@ jobs:
   browser:
     needs: setup
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: ${{ env.PNPM_VERSION }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: Restore install
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            node_modules
-            packages/*/node_modules
-            apps/*/node_modules
-            scripts/*/node_modules
-          key: ci-install-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
-          fail-on-cache-miss: true
+      - uses: ./.github/actions/restore-install
       - run: pnpm --filter app exec playwright install --with-deps chromium
       - run: pnpm verify:browser
       - name: Browser report and failure traces
@@ -152,26 +107,27 @@ jobs:
       ENCRYPTION_SECRET: ci-test-encryption-secret
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: ${{ env.PNPM_VERSION }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: Restore install
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            node_modules
-            packages/*/node_modules
-            apps/*/node_modules
-            scripts/*/node_modules
-          key: ci-install-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
-          fail-on-cache-miss: true
+      - uses: ./.github/actions/restore-install
       - run: pnpm pg:migrate
       - run: pnpm --filter=@delulu/db test:integration
       - run: pnpm --filter=@delulu/services test:integration
-      - run: pnpm --filter=@delulu/http-api test:integration
+      - name: Build the review CLI for API integration tests
+        run: |
+          pnpm --filter @delulu/client build
+          pnpm --filter delulu-cli build
+      - name: Verify the installed JavaScript SDK, CLI and hosted MCP delivery reads
+        env:
+          DELULU_TEST_CLI: ${{ github.workspace }}/apps/cli/dist/index.js
+        run: pnpm --filter @delulu/sdk test:package --api
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify the installed Python SDK and run HTTP API integration tests
+        env:
+          DELULU_TEST_CLI: ${{ github.workspace }}/apps/cli/dist/index.js
+        run: |
+          python3 -m pip install 'setuptools>=68' wheel
+          python3 packages/python-sdk/verify.py --api
       - run: pnpm --filter=@delulu/worker test:integration
       - run: pnpm --filter=@delulu/migrate-convex test:integration
 
@@ -182,22 +138,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: pnpm/action-setup@v4
-        with:
-          version: ${{ env.PNPM_VERSION }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: Restore install
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            node_modules
-            packages/*/node_modules
-            apps/*/node_modules
-            scripts/*/node_modules
-          key: ci-install-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
-          fail-on-cache-miss: true
+      - uses: ./.github/actions/restore-install
       - run: pnpm pg:migration-lint
       - run: >-
           node --test

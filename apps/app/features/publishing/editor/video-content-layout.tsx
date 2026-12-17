@@ -2,6 +2,13 @@
 
 import type { SocialType } from "@delulu/core/publishing/post";
 import { SocialTypes } from "@delulu/core/publishing/post";
+import {
+  YOUTUBE_DESCRIPTION_LIMIT,
+  YOUTUBE_TAG_LIMIT,
+  YOUTUBE_TITLE_LIMIT,
+  youtubeLength,
+  youtubeTagLength,
+} from "@delulu/core/publishing/youtube";
 import { Badge } from "@delulu/design-system/components/ui/badge";
 import { Button } from "@delulu/design-system/components/ui/button";
 import { Input } from "@delulu/design-system/components/ui/input";
@@ -32,12 +39,13 @@ interface VideoContentLayoutProps {
   socialType: SocialType;
   videoMedia?: VideoMedia; // Optional for TikTok/YouTube when no video uploaded yet
   text: string;
+  pinTitle?: React.ReactNode;
   title?: string;
+  tags?: readonly string[];
+  onTagsChange: (tags: string[]) => void;
   onTextChange: (text: string) => void;
   onTitleChange?: (title: string) => void;
   onThumbnailUpdate: (thumbnail: {
-    // For video frame selection: only thumbnailTimestamp (platforms extract the frame)
-    // For custom image upload: thumbnailBucketUrl + thumbnailBucketKey
     thumbnailBucketUrl?: string;
     thumbnailBucketKey?: string;
     thumbnailMediaId?: string;
@@ -50,6 +58,7 @@ interface VideoContentLayoutProps {
   platformsInDefault?: SocialType[]; // For default tab context
   /** Most restrictive caption limit across the platforms sharing this text. */
   characterLimit?: number;
+  captionLength: (text: string) => number;
 }
 
 function getPlatformConfig(socialType: SocialType) {
@@ -67,10 +76,10 @@ function getPlatformConfig(socialType: SocialType) {
       return {
         captionLabel: "Description",
         captionPlaceholder: "Describe your video...",
-        maxLength: 5000,
+        maxLength: YOUTUBE_DESCRIPTION_LIMIT,
         showTitle: true,
-        titleMaxLength: 100,
-        requirements: "Shorts: vertical 9:16 video, max 60 seconds",
+        requirements:
+          "Shorts can be square or vertical and up to 3 minutes long.",
         isVertical: true,
       };
     case SocialTypes.THREADS:
@@ -107,7 +116,10 @@ export function VideoContentLayout({
   socialType,
   videoMedia,
   text,
+  pinTitle,
   title = "",
+  tags = [],
+  onTagsChange,
   onTextChange,
   onTitleChange,
   onThumbnailUpdate,
@@ -117,54 +129,72 @@ export function VideoContentLayout({
   showYouTubeTitle = false,
   platformsInDefault = [],
   characterLimit,
+  captionLength: defaultCaptionLength,
 }: VideoContentLayoutProps) {
+  const platforms =
+    platformsInDefault.length > 0 ? platformsInDefault : [socialType];
+  const captionLength = platforms.every(
+    (platform) => platform === SocialTypes.YOUTUBE
+  )
+    ? youtubeLength
+    : defaultCaptionLength;
   const config = getPlatformConfig(socialType);
   const maxLength = characterLimit ?? config.maxLength;
+  const used = captionLength(text);
   const [isThumbnailDialogOpen, setIsThumbnailDialogOpen] = useState(false);
 
   const handleTextChange = useCallback(
     (e: React.ChangeEvent<HTMLTextAreaElement>) => {
       const newText = e.target.value;
-      if (maxLength && newText.length > maxLength) {
+      if (maxLength && captionLength(newText) > Math.max(maxLength, used)) {
         return;
       }
       onTextChange(newText);
     },
-    [maxLength, onTextChange]
+    [maxLength, onTextChange, captionLength, used]
   );
 
+  const tagLength = youtubeTagLength(tags);
+  const titleLength = youtubeLength(title);
   const handleTitleChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const newTitle = e.target.value;
-      if (config.titleMaxLength && newTitle.length > config.titleMaxLength) {
+      if (
+        youtubeLength(newTitle) > Math.max(YOUTUBE_TITLE_LIMIT, titleLength)
+      ) {
         return;
       }
       onTitleChange?.(newTitle);
     },
-    [config.titleMaxLength, onTitleChange]
+    [titleLength, onTitleChange]
   );
 
-  const titleCharsRemaining = config.titleMaxLength
-    ? config.titleMaxLength - title.length
-    : 0;
+  const titleCharsRemaining = YOUTUBE_TITLE_LIMIT - titleLength;
 
   const videoUrl = useMediaUrl(videoMedia?.bucketKey, videoMedia?.url);
-  const hasCustomThumbnailImage = !!(
-    videoMedia?.thumbnailBucketUrl || videoMedia?.thumbnailBucketKey
-  );
   const thumbnailUrl = useMediaUrl(
     videoMedia?.thumbnailBucketKey,
     videoMedia?.thumbnailBucketUrl
   );
 
   const videoAspectClass = config.isVertical ? "aspect-[9/16]" : "aspect-video";
-  const platforms =
-    platformsInDefault.length > 0 ? platformsInDefault : [socialType];
+  const hasTikTok = platforms.includes(SocialTypes.TIKTOK);
+  const coverMode = hasTikTok
+    ? platforms.every((platform) => platform === SocialTypes.TIKTOK)
+      ? "frame"
+      : "mixed"
+    : "image";
+  const hasCustomThumbnailImage =
+    coverMode !== "frame" &&
+    !!(videoMedia?.thumbnailBucketUrl || videoMedia?.thumbnailBucketKey);
+  const hasCover =
+    hasCustomThumbnailImage || videoMedia?.thumbnailTimestamp !== undefined;
   const requirements = platforms.flatMap((platform) => {
     const text = getPlatformConfig(platform).requirements;
     return text ? [{ platform, text }] : [];
   });
   const showTitle = config.showTitle || showYouTubeTitle;
+  const uploadType = showTitle ? SocialTypes.YOUTUBE : socialType;
   const captionPlaceholder =
     platforms.length > 1 ? "Write a caption…" : config.captionPlaceholder;
 
@@ -175,11 +205,7 @@ export function VideoContentLayout({
           {videoUrl ? (
             <div className="mx-auto w-full max-w-[240px] space-y-2">
               <button
-                aria-label={
-                  hasCustomThumbnailImage
-                    ? "Change thumbnail"
-                    : "Select thumbnail"
-                }
+                aria-label={hasCover ? "Change thumbnail" : "Select thumbnail"}
                 className={cn(
                   "group relative block w-full overflow-hidden rounded-xl bg-black outline-none ring-1 ring-border transition-shadow hover:ring-foreground/30 focus-visible:ring-2 focus-visible:ring-ring",
                   videoAspectClass
@@ -196,7 +222,14 @@ export function VideoContentLayout({
                 ) : (
                   <video
                     className="h-full w-full object-cover"
+                    key={videoMedia?.thumbnailTimestamp}
                     muted
+                    onLoadedMetadata={(event) => {
+                      if (videoMedia?.thumbnailTimestamp !== undefined) {
+                        event.currentTarget.currentTime =
+                          videoMedia.thumbnailTimestamp;
+                      }
+                    }}
                     playsInline
                     src={videoUrl}
                   >
@@ -205,11 +238,16 @@ export function VideoContentLayout({
                 )}
                 <span className="absolute inset-x-2 bottom-2 flex items-center justify-center gap-1.5 rounded-md bg-black/60 px-2 py-1.5 font-medium text-white text-xs backdrop-blur-sm transition-opacity group-hover:opacity-100 sm:opacity-0">
                   <Icon icon={Image01Icon} size={14} />
-                  {hasCustomThumbnailImage
-                    ? "Change thumbnail"
-                    : "Pick thumbnail"}
+                  {hasCover ? "Change thumbnail" : "Pick thumbnail"}
                 </span>
               </button>
+              {hasTikTok && (
+                <p className="text-muted-foreground text-sm">
+                  {videoMedia?.thumbnailTimestamp === undefined
+                    ? "TikTok uses the first frame."
+                    : `TikTok cover · ${Math.floor(videoMedia.thumbnailTimestamp * 1000)} ms`}
+                </p>
+              )}
               <div className="grid grid-cols-2 gap-2">
                 <Button
                   className="[@media(pointer:coarse)]:h-11"
@@ -230,12 +268,20 @@ export function VideoContentLayout({
                   Remove
                 </Button>
               </div>
+              {PLATFORM_MEDIA_RULES[uploadType].allowsMultipleVideos && (
+                <MediaUploader
+                  orderId={orderId}
+                  socialId={socialId}
+                  socialType={uploadType}
+                  variant="actions"
+                />
+              )}
             </div>
           ) : (
             <MediaUploader
               orderId={orderId}
               socialId={socialId}
-              socialType={socialType}
+              socialType={uploadType}
               tileLabel={
                 platforms.some(
                   (platform) => PLATFORM_MEDIA_RULES[platform].requiresVideo
@@ -266,7 +312,8 @@ export function VideoContentLayout({
         </div>
 
         <div className="min-w-0 space-y-5">
-          {showTitle && (
+          {pinTitle}
+          {!pinTitle && showTitle && (
             <div className="space-y-2">
               <div className="flex items-center gap-2">
                 <Label className="text-sm" htmlFor={`video-title-${socialId}`}>
@@ -284,21 +331,19 @@ export function VideoContentLayout({
                   className="h-11 pr-14 text-base"
                   id={`video-title-${socialId}`}
                   onChange={handleTitleChange}
-                  placeholder="Defaults to the start of your caption"
+                  placeholder="Uses caption if blank"
                   value={title}
                 />
-                {config.titleMaxLength && (
-                  <span
-                    className={cn(
-                      "pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs tabular-nums",
-                      titleCharsRemaining < 0
-                        ? "text-destructive"
-                        : "text-muted-foreground"
-                    )}
-                  >
-                    {titleCharsRemaining}
-                  </span>
-                )}
+                <span
+                  className={cn(
+                    "pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs tabular-nums",
+                    titleCharsRemaining < 0
+                      ? "text-destructive"
+                      : "text-muted-foreground"
+                  )}
+                >
+                  {titleCharsRemaining}
+                </span>
               </div>
             </div>
           )}
@@ -312,12 +357,12 @@ export function VideoContentLayout({
                 <span
                   className={cn(
                     "text-xs tabular-nums",
-                    text.length > maxLength
+                    used > maxLength
                       ? "text-destructive"
                       : "text-muted-foreground"
                   )}
                 >
-                  {text.length.toLocaleString()} / {maxLength.toLocaleString()}
+                  {used.toLocaleString()} / {maxLength.toLocaleString()}
                 </span>
               )}
             </div>
@@ -329,11 +374,57 @@ export function VideoContentLayout({
               value={text}
             />
           </div>
+          {showTitle && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor={`youtube-tags-${socialId}`}>YouTube tags</Label>
+                <span
+                  className={cn(
+                    "text-xs tabular-nums",
+                    tagLength > YOUTUBE_TAG_LIMIT
+                      ? "text-destructive"
+                      : "text-muted-foreground"
+                  )}
+                >
+                  {tagLength} / {YOUTUBE_TAG_LIMIT}
+                </span>
+              </div>
+              <Textarea
+                aria-describedby={`youtube-tags-help-${socialId}`}
+                aria-invalid={tagLength > YOUTUBE_TAG_LIMIT}
+                id={`youtube-tags-${socialId}`}
+                onBlur={() => {
+                  const cleaned = tags.map((tag) => tag.trim()).filter(Boolean);
+                  if (
+                    cleaned.length !== tags.length ||
+                    cleaned.some((tag, i) => tag !== tags[i])
+                  ) {
+                    onTagsChange(cleaned);
+                  }
+                }}
+                onChange={(event) =>
+                  onTagsChange(
+                    event.target.value ? event.target.value.split("\n") : []
+                  )
+                }
+                rows={3}
+                value={tags.join("\n")}
+              />
+              <p
+                className="text-muted-foreground text-xs"
+                id={`youtube-tags-help-${socialId}`}
+              >
+                Enter one tag per line. Separators and quotes around tags with
+                spaces count toward the limit.
+              </p>
+            </div>
+          )}
         </div>
       </div>
 
       {videoUrl && (
         <VideoThumbnailSelector
+          coverMode={coverMode}
           currentThumbnail={{
             url: videoMedia?.thumbnailBucketUrl,
             bucketKey: videoMedia?.thumbnailBucketKey,

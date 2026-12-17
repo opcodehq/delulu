@@ -4,6 +4,7 @@ import type {
   createAnalyticsEffects,
   ResourceEffectSuccess,
 } from "@delulu/client";
+import { insightsCsv, matchesInsightSelection } from "@delulu/client";
 import { Badge } from "@delulu/design-system/components/ui/badge";
 import { Button } from "@delulu/design-system/components/ui/button";
 import { EmptyState } from "@delulu/design-system/components/ui/dither";
@@ -14,6 +15,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@delulu/design-system/components/ui/select";
+import { socialDisplayNames } from "@delulu/design-system/lib/social-config";
 import { Icon } from "@delulu/design-system/providers/icon";
 import {
   Analytics01Icon,
@@ -23,8 +25,11 @@ import {
 import { lazy, Suspense } from "react";
 import { AnalyticsStatCards } from "@/features/analytics/analytics-stat-cards";
 import { OperationsError } from "@/features/workspace/query-state";
+import { downloadCsv } from "@/shared/download-csv";
 import { PageLoading } from "@/shell/loading";
+import { AppLink as Link } from "@/shell/navigation/app-link";
 import { PageSection, PageShell } from "@/shell/navigation/page-shell";
+import { ReportDetails } from "./report-details";
 
 const EngagementChart = lazy(() =>
   import("@/features/analytics/engagement-chart").then((module) => ({
@@ -41,8 +46,10 @@ export type InsightPoint = Insights["current"]["points"][number];
 export type InsightPost = Insights["topPosts"][number];
 
 interface AnalyticsContentProps {
+  workspaceId: string;
   accounts: readonly {
     id: string;
+    platform: string;
     username: string | null;
     displayName: string | null;
   }[];
@@ -71,15 +78,16 @@ function formatSyncTime(timestamp: string | undefined): string {
 }
 
 export function AnalyticsContent({
+  workspaceId,
   accounts,
   selectedProviderId,
   onSelectProvider,
   days,
   onChangeDays,
-  insights,
+  insights: report,
   isLoading,
   isRefreshing,
-  error,
+  error: loadError,
   onSync,
 }: AnalyticsContentProps) {
   if (isLoading && accounts.length === 0) {
@@ -95,16 +103,44 @@ export function AnalyticsContent({
         pages={[]}
       >
         <EmptyState
-          description="Connect an Instagram account to start tracking analytics."
+          description="Connect Facebook Pages, Google Business Profile, Instagram, LinkedIn, Pinterest, Threads, TikTok, X or YouTube to start tracking analytics."
           title="No accounts connected"
         />
       </PageShell>
     );
   }
 
-  if (error && !insights) {
-    return <OperationsError error={error} onRetry={onSync} />;
-  }
+  const platform =
+    accounts
+      .find((account) => account.id === selectedProviderId)
+      ?.platform.toUpperCase() ?? "INSTAGRAM";
+  const mismatch =
+    report &&
+    (report.reporting.platform !== platform ||
+      !matchesInsightSelection(report, workspaceId, selectedProviderId, days));
+  const insights = mismatch ? null : report;
+  const error =
+    loadError ??
+    (mismatch
+      ? Object.assign(new Error("Analytics report selection mismatch"), {
+          _tag: "AnalyticsSelectionError",
+        })
+      : null);
+  const youtube = platform === "YOUTUBE";
+  const threads = platform === "THREADS";
+  const reconnect =
+    (youtube ||
+      threads ||
+      platform === "GOOGLE_BUSINESS" ||
+      platform === "TIKTOK" ||
+      platform === "LINKEDIN" ||
+      platform === "PINTEREST" ||
+      platform === "FACEBOOK") &&
+    error &&
+    "_tag" in error &&
+    error._tag === "AnalyticsProviderError" &&
+    "retryable" in error &&
+    !error.retryable;
 
   return (
     <PageShell
@@ -113,11 +149,35 @@ export function AnalyticsContent({
           <span className="hidden text-muted-foreground text-xs sm:inline">
             {formatSyncTime(insights?.cachedAt)}
           </span>
-          {(insights?.stale || error) && (
+          {insights?.stale && (
             <Badge className="text-xs" variant="secondary">
               Cached data
             </Badge>
           )}
+          <Button
+            disabled={
+              !insights ||
+              !!error ||
+              isRefreshing ||
+              isLoading ||
+              !selectedProviderId
+            }
+            onClick={() => {
+              if (!insights) {
+                return;
+              }
+              downloadCsv(
+                platform.toLowerCase() +
+                  "-insights-" +
+                  insights.current.since +
+                  ".csv",
+                insightsCsv(workspaceId, selectedProviderId, insights)
+              );
+            }}
+            variant="outline"
+          >
+            Export CSV
+          </Button>
           <Button
             disabled={isRefreshing || !selectedProviderId}
             onClick={onSync}
@@ -140,16 +200,22 @@ export function AnalyticsContent({
       pages={[]}
     >
       {/* Account + period controls */}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {/* Account selector */}
         <Select onValueChange={onSelectProvider} value={selectedProviderId}>
-          <SelectTrigger className="w-48">
+          <SelectTrigger
+            aria-label="Reporting account"
+            className="w-full sm:w-64"
+          >
             <SelectValue placeholder="Select account" />
           </SelectTrigger>
           <SelectContent>
             {accounts.map((account) => (
               <SelectItem key={account.id} value={account.id}>
-                @{account.username || account.displayName || "account"}
+                {socialDisplayNames[
+                  account.platform.toUpperCase() as keyof typeof socialDisplayNames
+                ] ?? account.platform}{" "}
+                · @{account.username || account.displayName || "account"}
               </SelectItem>
             ))}
           </SelectContent>
@@ -160,7 +226,10 @@ export function AnalyticsContent({
           onValueChange={(v) => onChangeDays(Number(v))}
           value={String(days)}
         >
-          <SelectTrigger className="w-36">
+          <SelectTrigger
+            aria-label="Reporting period"
+            className="w-full sm:w-36"
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -171,28 +240,93 @@ export function AnalyticsContent({
         </Select>
       </div>
 
-      {/* Stat cards */}
-      <AnalyticsStatCards
-        currentTotals={insights?.current.totals}
-        isLoading={isLoading}
-        percentageChange={insights?.percentageChange}
-        postsTracked={insights?.topPosts.length ?? 0}
-      />
-
-      {/* Engagement chart */}
-      <PageSection>
-        <Suspense fallback={<PageLoading label="Loading chart" />}>
-          <EngagementChart
-            insights={insights?.current.points ?? []}
+      {error ? (
+        <div className="space-y-3">
+          <OperationsError error={error} onRetry={onSync} />
+          {reconnect && (
+            <p className="text-sm">
+              Check this channel’s reporting permissions in{" "}
+              <Link className="underline" href="/socials">
+                Connected accounts
+              </Link>
+              . Reconnect {socialDisplayNames[platform]} with analytics access
+              if needed.
+            </p>
+          )}
+        </div>
+      ) : (
+        <>
+          {/* Stat cards */}
+          <AnalyticsStatCards
+            currentTotals={insights?.current.totals}
             isLoading={isLoading}
+            percentageChange={insights?.percentageChange}
+            platform={platform}
           />
-        </Suspense>
-      </PageSection>
 
-      {/* Top posts */}
-      <PageSection>
-        <TopPostsList isLoading={isLoading} posts={insights?.topPosts ?? []} />
-      </PageSection>
+          {insights && (
+            <p className="text-muted-foreground text-sm">
+              {insights.current.since} to {insights.current.until} (exclusive),{" "}
+              {insights.reporting.timeZone === "America/Los_Angeles"
+                ? "Pacific time"
+                : insights.reporting.timeZone}
+              .
+              {platform === "FACEBOOK" &&
+                " Page content views include Stories and ads. Individual Story metrics are unavailable here. Interactions cover post engagements. Recent posts are ranked by lifetime reactions."}
+              {platform === "GOOGLE_BUSINESS" &&
+                " Impressions combine Maps and Search across desktop and mobile. Engagements count website clicks, call clicks and direction requests. Google does not provide post rankings."}
+              {platform === "TIKTOK" &&
+                " Lifetime views, likes, comments and shares are grouped by video publication date. Older videos have had longer to accumulate interactions. The report covers up to 100 public videos per period."}
+              {platform === "TWITTER" &&
+                " Each period covers up to 100 recent posts as of its end. Reposts are excluded. The two periods may cover different posts."}
+              {platform === "FARCASTER" &&
+                " Lifetime likes, replies and recasts are grouped by workspace delivery date. Each period covers up to 25 recent casts."}
+              {platform === "BLUESKY" &&
+                " Lifetime likes, replies, reposts and quotes are grouped by workspace delivery date. Each period covers up to 25 recent public posts. Threads count only their first post."}
+              {platform === "LINKEDIN" &&
+                " Interactions include reactions or Page likes, comments and shares. Rankings only include posts published through this workspace."}
+              {platform === "PINTEREST" &&
+                " Organic impressions and engagements include only your Pins. Estimates and processing days are excluded."}
+              {threads &&
+                " Threads reports daily profile views and period totals for likes, top-level replies, reposts and quotes."}
+              {youtube &&
+                " Interactions count likes, comments and shares. YouTube may delay recent days."}{" "}
+              A dash means the provider did not return a complete value. Changes
+              require a nonzero previous value.
+              {insights.current.missing?.reach === "unique_reach_unavailable" &&
+                " Unique reach cannot be added across reporting periods."}
+              {insights.previous.missing?.reach === "outside_history" &&
+                " The previous period falls outside the available history."}
+            </p>
+          )}
+          {insights && (
+            <ReportDetails key={selectedProviderId} report={insights} />
+          )}
+          {/* Engagement chart */}
+          <PageSection>
+            <Suspense fallback={<PageLoading label="Loading chart" />}>
+              <EngagementChart
+                insights={insights?.current.points ?? []}
+                isLoading={isLoading}
+                platform={platform}
+              />
+            </Suspense>
+          </PageSection>
+
+          {platform !== "GOOGLE_BUSINESS" && (
+            <PageSection>
+              <TopPostsList
+                isLoading={isLoading}
+                key={selectedProviderId}
+                platform={platform}
+                posts={insights?.topPosts ?? []}
+                ranking={insights?.reporting.ranking}
+                timeZone={insights?.reporting.timeZone ?? "UTC"}
+              />
+            </PageSection>
+          )}
+        </>
+      )}
     </PageShell>
   );
 }

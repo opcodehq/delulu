@@ -13,6 +13,351 @@ delulu post "Draft caption" --to linkedin:connection_abc123
 
 `--draft` is equivalent and can be useful in scripts for readability.
 
+## Describe Facebook Page photos
+
+Choose a connected Page and up to ten ready images from its workspace.
+Use one `--alt` per photo in attachment order. This example saves a draft.
+
+```bash
+delulu post "Two views of the new glaze" --draft --to connection_eeeeeeeeeeee \
+  --media media_bbbbbbbbbbbb --alt "Blue vase on a wooden shelf" \
+  --media media_dddddddddddd --alt "Close-up of the speckled glaze"
+```
+
+Replace the example IDs with your own. Check the photo order and captions
+before publishing to the public Page. The descriptions travel with this
+post. Reusing an existing media ID leaves its library description unchanged.
+For a Page Story, omit the caption and alt text.
+
+If a request is interrupted, retry it with the same descriptions. When the
+CLI cannot verify a match, check the earlier post before starting a new
+operation with `--new`. To correct a draft, use `delulu edit` and include the
+full list of media IDs and descriptions in the desired order.
+
+## Choose TikTok settings
+
+Before creating a TikTok target, read `GET /v1/workspaces/{workspaceId}/connections/{id}/tiktok-creator-info`
+with `accounts:read`. Show the creator only the returned `privacy_level_options`.
+Ask for an explicit choice, even if the list contains one item. Check the video
+duration against `max_video_post_duration_sec` and leave interactions off unless
+the creator opts in and the account permits them. See [TikTok’s sharing guidelines](https://developers.tiktok.com/docs/en/content-sharing-guidelines).
+
+Attach one video or 1–35 photos. Delulu checks every attachment before
+submission. Keep captions within 2,200 UTF-16 code units and photo titles
+within 90. Paid partnerships require an audience other than Only me.
+You can save an incomplete draft while preparing the media.
+
+If a delivery is still processing, check its status before creating another
+post. Delulu polls the existing operation when it has a matching TikTok
+publish ID. A creator handoff requires action in the TikTok app.
+
+For example, if the creator chooses Only me, the target's `settings` can be
+
+```json
+{
+  "platform": "TIKTOK",
+  "values": {
+    "privacy": "SELF_ONLY",
+    "allowComments": false,
+    "allowDuet": false,
+    "allowStitch": false,
+    "promotionContent": "NONE",
+    "isAigc": false
+  }
+}
+```
+
+Use `SELF` for the creator’s own brand, `PAID` for another brand and `BOTH` for both.
+Paid partnerships cannot use `SELF_ONLY`. Set `isAigc` to label AI-generated content.
+Delulu checks eligibility again before starting a new delivery. If an account restriction
+changes, get the creator's updated choice and review the changed revision before publishing.
+
+## Edit and review YouTube tags
+
+Enter one tag per line under **YouTube tags**. A comma inside a line stays in
+the tag. The counter includes separators and quotes around tags with spaces.
+Clear the field to remove all tags. In the API, set `tags` on the video segment
+to an array of strings, or use `[]` to clear it.
+
+Before approving a post, check the tags, visibility, audience, category and
+disclosures in the approval dialog. These belong to the submitted revision.
+Saving a newer draft leaves that revision unchanged.
+
+## Declare paid product placement on YouTube
+
+Open the channel settings in the composer and choose **Yes**, **No** or
+**Unspecified** under **Paid product placement**. This choice is independent
+of the audience and synthetic media settings.
+
+For the API and SDKs, set `hasPaidProductPlacement` inside the YouTube target's
+`settings.values`. Use `true` to disclose placement, `false` to declare none,
+or omit the field to leave it unspecified on a new upload.
+[YouTube records these choices separately](https://developers.google.com/youtube/data/reference/rest/v3/videos#paidProductPlacementDetails).
+A resumed upload keeps the metadata sent when the upload started.
+
+## Reshare a LinkedIn post
+
+Choose **Reshare a post** under the LinkedIn account. Paste a post URN or
+its `https://www.linkedin.com/feed/update/urn:li:share:…` link. Open the
+original from the composer or approval dialog to check the source. The post
+text supplies your commentary. Remove attachments, article cards and polls.
+
+For REST and the SDKs, set `reshareOf` to the original `urn:li:share:…` or
+`urn:li:ugcPost:…` ID. Keep the digits as a string. Activity IDs and profile
+URLs cannot identify a source here. `disableResharing` controls whether
+others can repost your new post. LinkedIn decides whether the original can
+be reshared. The resulting receipt identifies your new post.
+
+```json
+{
+  "platform": "LINKEDIN",
+  "values": {
+    "visibility": "PUBLIC",
+    "reshareOf": "urn:li:share:6957408550713184256",
+    "disableResharing": true
+  }
+}
+```
+
+## Publish a LinkedIn poll
+
+In LinkedIn account settings, choose **Add poll**. Write a question of up to
+140 characters and 2–4 choices of up to 30 characters each. Choose 1, 3, 7 or
+14 days. Leave out media and article cards. Reviewers see the question, choices
+in voting order and duration before approval.
+
+The author or Page admins can see how each person voted.
+[LinkedIn’s poll rules](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/poll-post-api?view=li-lms-2026-07)
+prohibit asking for political opinions, health status or other sensitive data.
+
+Use these target settings in the REST API or SDKs. The post text supplies the
+introduction. Duration accepts `ONE_DAY`, `THREE_DAYS`, `SEVEN_DAYS` or
+`FOURTEEN_DAYS`.
+
+```json
+{
+  "platform": "LINKEDIN",
+  "values": {
+    "visibility": "PUBLIC",
+    "poll": {
+      "question": "Which day works for the workshop?",
+      "options": ["Monday", "Tuesday"],
+      "duration": "THREE_DAYS"
+    }
+  }
+}
+```
+
+## Attach a LinkedIn article card
+
+In the LinkedIn account settings, choose **Add link card**. Supply a URL, title
+and optional description. Attach one image to the post to use it as a thumbnail.
+Its alt text becomes the thumbnail description. Videos, documents and multiple
+images cannot accompany a card on the same LinkedIn target.
+
+```bash
+delulu post "What changed this month" --to linkedin:connection_abc123 --draft \
+  --linkedin-card https://example.com/releases --linkedin-card-title "Release notes" \
+  --linkedin-card-description "June highlights"
+```
+
+For the REST API and SDKs, use these target settings.
+
+```json
+{
+  "platform": "LINKEDIN",
+  "values": {
+    "visibility": "PUBLIC",
+    "card": {
+      "uri": "https://example.com/releases",
+      "title": "Release notes",
+      "description": "June highlights"
+    }
+  }
+}
+```
+
+Use an HTTP or HTTPS URL without credentials, up to 2,048 characters.
+The title can contain up to 399 characters. The description and thumbnail
+alt text can each contain up to 4,085 characters.
+[LinkedIn uses authored article metadata](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api?view=li-lms-2026-07).
+Delulu leaves links in the caption alone and never fetches the destination to
+generate a preview. Review the card before approving the selected revision.
+
+## Mention a LinkedIn member or Page
+
+Write the name in the caption. In the LinkedIn account settings, choose
+**Add mention**, enter the exact name and paste the person or organization
+URN. If the same name occurs twice, choose which occurrence to link.
+Check the highlighted name and recipient ID before approving. A caption edit
+that shifts the name requires selecting it again before submission.
+
+For the caption `🌱 Jane at Acme`, these API and SDK settings mention Jane
+and Acme. Replace both example URNs with the intended recipients.
+
+```json
+{
+  "platform": "LINKEDIN",
+  "values": {
+    "visibility": "PUBLIC",
+    "mentions": [
+      { "start": 3, "name": "Jane", "urn": "urn:li:person:ABC" },
+      { "start": 11, "name": "Acme", "urn": "urn:li:organization:42" }
+    ]
+  }
+}
+```
+
+Use zero-based UTF-16 offsets in the original caption for this target. The
+seedling occupies two units and the space occupies one. JavaScript `indexOf`
+returns this offset. In Python, use `len(prefix.encode("utf-16-le")) // 2`
+for the text before the name. Order mentions by position without overlaps.
+Omit `mentions` for plain text.
+
+[LinkedIn matches the name against the recipient](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api?view=li-lms-2026-07#mentions-and-hashtags-using-posts-commentary).
+Use the full Page name or a matching member name with the same capitalization.
+A mismatch can appear as ordinary text. Delulu checks the caption and URN
+format locally. It does not look up the recipient.
+
+## Write LinkedIn hashtags
+
+Type tags directly in the post text. For example, `Release notes #Release #Café_2026`
+sends two hashtags to LinkedIn. Use a space or line break before each tag.
+A tag starts with a letter after `#` or `＃` and may include letters, combining marks,
+numbers and underscores. Sentence punctuation stays outside the tag.
+
+Delulu formats the text when publishing. The saved draft keeps your original text.
+URL fragments, `C#`, `#123`, and raw mention markup stay literal. Do not paste
+[LinkedIn formatting templates](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/little-text-format?view=li-lms-2026-07)
+into the caption.
+
+## Choose a LinkedIn audience
+
+In the LinkedIn account settings, select **LinkedIn audience**. Check the
+audience for each account in the approval dialog before approving a post.
+
+| Audience | API and SDK `visibility` | Who can see the post |
+| --- | --- | --- |
+| Anyone | `PUBLIC` | Anyone, including people signed out of LinkedIn |
+| Signed-in LinkedIn members | `LOGGED_IN` | All signed-in members, including people outside your network |
+| Connections only | `CONNECTIONS` | Your first-degree connections |
+
+These [LinkedIn visibility values](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/post-api-schema?view=li-lms-2026-07)
+apply to member posts in Delulu. Pages require **Anyone**. A restricted Page
+draft keeps its audience until you change it. To keep the restriction, choose a
+member account before requesting approval or scheduling.
+
+## Control LinkedIn resharing
+
+To limit a member post to connections and prevent reposts, run
+
+```bash
+delulu post "Member update" --to linkedin:connection_abc123 --privacy CONNECTIONS --linkedin-resharing disable
+```
+
+In the composer, open the LinkedIn account settings and turn on **Disable resharing**.
+Each LinkedIn target has its own choice. For the API and both SDKs, supply
+these target settings for a member post.
+
+```json
+{
+  "platform": "LINKEDIN",
+  "values": { "visibility": "CONNECTIONS", "disableResharing": true }
+}
+```
+
+Use `PUBLIC` for Pages. On new posts the flag defaults to false.
+[LinkedIn](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/post-api-schema?view=li-lms-2026-07)
+can still restrict resharing based on the audience or content.
+
+## Run an X poll
+
+Write the question in the first post. In the X composer choose **Add poll**,
+enter two to four choices and set the duration. **Save poll** attaches it to
+the draft. Reopen the poll to change or remove it.
+
+```bash
+delulu post "Which trail should we feature?" --to twitter --draft --poll-option "Forest" --poll-option "Coast" --poll-minutes 60 --replies verified
+```
+
+For the API or SDKs, set the X target's `settings` to
+
+```json
+{
+  "platform": "TWITTER",
+  "values": {
+    "replyRestriction": "verified",
+    "poll": { "options": ["Forest", "Coast"], "durationMinutes": 60 }
+  }
+}
+```
+
+Each choice needs 1–25 characters. Use a whole number from 5 to 10,080
+minutes. Delulu keeps the poll on the first post and applies the reply
+audience throughout the thread. Keep the first post free of media and
+quotes. Later posts can include media. Remove the poll to switch to an
+Article. Check eligibility for restricted audiences with your X account
+before scheduling. See the [X create-post reference](https://docs.x.com/x-api/posts/create-post).
+
+## Publish an ordered thread
+
+Threads, X and Bluesky accept multiple segments. Upload or import your media
+in the current workspace first. Save the following as `thread.json`, replacing
+the example ID with a ready media ID from that workspace.
+
+```json
+{
+  "segments": [
+    { "text": "Three tree species to look for this week" },
+    {
+      "text": "First up, the white oak.",
+      "media": [{ "id": "media_aaaaaaaaaaaa", "altText": "A white oak leaf with rounded lobes" }]
+    }
+  ]
+}
+```
+
+```bash
+delulu post --thread-file thread.json --to threads --draft --threads-replies followers --threads-topic Trees --threads-preview https://example.com/trees
+```
+
+The array sets delivery order. You can repeat `--to` for other accounts
+that support threads. Threads reply controls apply to every segment on Threads.
+The topic and custom preview apply to the first segment only. A preview
+requires a text-only first segment. Later segments can include media.
+
+For Threads, each segment can have up to 500 characters and 20 images or
+videos in any combination. A reply needs text or at least one attachment.
+Before review or scheduling, Delulu checks each segment independently.
+For example, an error mentioning `Post 2` refers to the first reply.
+
+For X, attach up to four images, one video or one animated GIF per post.
+Keep a GIF in its own post even when the file URL has no extension. Delulu
+checks every attachment against ready media in the current workspace before
+review or scheduling. An X Article takes one body, a title and at most one
+cover image. The short post character limit does not apply to the Article body.
+
+If delivery stops between posts on Threads, X or Bluesky, keep the original
+submission. When the saved receipts match the account and post, the worker
+can resume from the next reply even if an earlier attachment has expired.
+Keep all media for pending replies available. If the provider may have
+accepted a post without returning a receipt, check the account before
+attempting another submission.
+
+Supply `--thread-file -` to read JSON from stdin. The file requires at least
+two segments. Each needs a `text` field, which can be empty when media is
+present. Use workspace IDs for attachments. The file cannot trigger local
+uploads or URL imports.
+
+```bash
+delulu edit <post-id> --thread-file revised.json --clear-threads-preview
+```
+
+Keep the segment count unchanged when editing a single content group.
+Omitting `media` preserves attachments at that position. Use `"media": []`
+to remove them. Use the web editor to change the number of segments or
+replace content for multiple groups.
+
 ## Schedule a post
 
 ```bash
@@ -71,6 +416,40 @@ delulu retry post_abc123 --target target_xyz
 ```
 
 Retries only failed targets. It does not recreate the post or repeat successful targets.
+
+## Choose Wix Blog categories and tags
+
+In the article editor, select the Wix site and use **Browse categories** or
+**Browse tags**. Browsing requires permission to manage connections
+(`accounts:write`). You can also paste comma-separated IDs from the same site.
+
+```sh
+delulu --json article choices "$CONNECTION_ID" --wix-terms categories
+delulu --json article choices "$CONNECTION_ID" --wix-terms tags
+```
+
+Use IDs from `terms.items`. If `terms.nextOffset` is a number, repeat the
+same command with `--offset` and that number. For an existing article, a
+draft request body for `articles.publish` looks like this.
+
+```json
+{
+  "connectionId": "cms_wix",
+  "expectedVersion": 2,
+  "operation": "create",
+  "idempotencyKey": "wix-draft-123",
+  "options": {
+    "provider": "wix",
+    "status": "draft",
+    "categoryIds": ["713b0221-bbd2-4b1d-b881-8ef70d2afed0"],
+    "tagIds": ["ee1b1df3-14e3-4ae1-9e55-3f7cb93b5f1b"]
+  }
+}
+```
+
+Replace the IDs and version, and choose a fresh key for each new operation.
+Use up to 10 distinct categories and 30 distinct tags. Omit unused lists.
+If a selection has been deleted, refresh the choices before sending again.
 
 ## Verification
 

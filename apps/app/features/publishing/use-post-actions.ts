@@ -2,6 +2,10 @@ import {
   type ComposerPostConnection,
   makeComposerPostWrite,
 } from "@delulu/client";
+import {
+  DEFAULT_GOOGLE_BUSINESS_SETTINGS,
+  googleBusinessSubmissionIssues,
+} from "@delulu/core/publishing/google-business";
 import { validateTwitterContent } from "@delulu/core/publishing/twitter";
 import { useParams } from "next/navigation";
 import { useState } from "react";
@@ -50,7 +54,7 @@ export function usePostActions() {
   const { workspaceId } = useWorkspace();
   const { resources } = useApiClient();
   const connections = useResourceAtom({
-    ...resources.connections.list(workspaceId ?? "", { limit: 100 }),
+    ...resources.connections.all(workspaceId ?? ""),
     enabled: Boolean(workspaceId),
   });
   const usage = useResourceAtom({
@@ -94,7 +98,7 @@ export function usePostActions() {
       !shouldDefaultUseMultiPostLayout(platformsInDefault)
     ) {
       throw new Error(
-        "Shared thread content can only be published to X and Threads. Remove the extra posts or create platform-specific content."
+        "A selected account does not support threads. Remove the extra posts or create platform-specific content."
       );
     }
     const incompatibleAlternative = post.alternativeContent.find(
@@ -150,6 +154,18 @@ export function usePostActions() {
         const errors = validateTwitterContent(configured.settings, content);
         if (errors.length) {
           throw new Error(errors.join("; "));
+        }
+      }
+      if (!isDraft && connection.platform === "GOOGLE_BUSINESS") {
+        const errors = googleBusinessSubmissionIssues(
+          configured?.type === "GOOGLE_BUSINESS"
+            ? configured.settings
+            : DEFAULT_GOOGLE_BUSINESS_SETTINGS,
+          alternative?.content ?? post.content,
+          (item) => item.mediaType
+        );
+        if (errors.length) {
+          throw new Error(`${item.name}: ${errors.join("; ")}`);
         }
       }
       return {

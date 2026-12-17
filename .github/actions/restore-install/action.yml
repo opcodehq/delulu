@@ -1,0 +1,25 @@
+name: Restore workspace dependencies
+description: Restore this commit's installed workspace or reinstall from the frozen lockfile on a cache miss.
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@v4
+      with:
+        version: ${{ env.PNPM_VERSION }}
+    - uses: actions/setup-node@v4
+      with:
+        node-version: ${{ env.NODE_VERSION }}
+    - name: Restore install
+      id: install
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          node_modules
+          packages/*/node_modules
+          apps/*/node_modules
+          scripts/*/node_modules
+        key: ci-install-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+    - name: Install dependencies on cache miss
+      if: steps.install.outputs.cache-hit != 'true'
+      shell: bash
+      run: pnpm install --frozen-lockfile

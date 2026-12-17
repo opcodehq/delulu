@@ -1,7 +1,8 @@
 "use client";
 
+import { useAuth } from "@delulu/auth";
 import { type ReactNode, useEffect, useState } from "react";
-import { useStore } from "@/features/publishing/store";
+import { draftStorageKey, useStore } from "@/features/publishing/store";
 import { PageLoading } from "@/shell/loading";
 import { useApiClient } from "@/shell/providers/api-client";
 import { useWorkspace } from "@/shell/providers/workspace";
@@ -12,38 +13,37 @@ interface StoreProviderProps {
 }
 
 export function StoreProvider({ children }: StoreProviderProps) {
-  const [isHydrated, setIsHydrated] = useState(false);
+  const [hydratedKey, setHydratedKey] = useState<string | null>(null);
+  const { userId } = useAuth();
   const { resources } = useApiClient();
   const { workspaceId } = useWorkspace();
 
+  const key =
+    userId && workspaceId ? draftStorageKey(userId, workspaceId) : null;
   const connections = useResourceAtom({
-    ...resources.connections.list(workspaceId ?? "", { limit: 100 }),
+    ...resources.connections.all(workspaceId ?? ""),
     enabled: workspaceId !== null,
   });
 
+  // Refreshing the account list must not reset an in-flight upload.
   useEffect(() => {
-    const socialProviders = connections.data?.data;
-    if (!socialProviders) {
-      return;
+    if (key) {
+      useStore.persist.rehydrate(key);
     }
+    setHydratedKey(key);
+  }, [key]);
 
-    // Rehydrate from localStorage
-    useStore.persist.rehydrate();
+  useEffect(() => {
+    if (key && connections.data) {
+      useStore
+        .getState()
+        .cleanupDeletedProviders(
+          connections.data.data.map((provider) => provider.id)
+        );
+    }
+  }, [connections.data, key]);
 
-    // Force reset transient upload state — it may be stuck from a previous session
-    useStore.setState({ isMediaUploading: false });
-
-    // Get current state after rehydration
-    const state = useStore.getState();
-
-    state.cleanupDeletedProviders(
-      socialProviders.map((provider) => provider.id)
-    );
-
-    setIsHydrated(true);
-  }, [connections.data]);
-
-  if (!isHydrated) {
+  if (!key || hydratedKey !== key || !connections.data) {
     return <PageLoading label="Loading editor" />;
   }
 
