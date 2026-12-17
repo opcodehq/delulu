@@ -26,6 +26,7 @@ describe("recorded account communication audiences", () => {
         const cancellation = yield* CancellationService;
         const messaging = yield* MessagingService;
         const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE brands SET published = true, display_name = 'North Studio', support_email = 'help@north.example', logo_url = 'https://north.example/logo.png' WHERE agency_id = ${data.agencyA.id}`;
         const request = yield* cancellation.startAccount({
           billingAccountId: data.accountA,
           auth: session(data.owner.user.id),
@@ -40,7 +41,12 @@ describe("recorded account communication audiences", () => {
         const messages = yield* sql<{
           id: string;
           userId: string;
-          payload: { text: string };
+          payload: {
+            text: string;
+            html: string;
+            senderName: string;
+            replyTo: string;
+          };
         }>`SELECT id, user_id, payload FROM message_deliveries WHERE metadata->>'cancellationRequestId' = ${request.id}`;
         const clientA = messages.find(
           (row) => row.userId === data.clientA.user.id
@@ -51,6 +57,11 @@ describe("recorded account communication audiences", () => {
         const financial = messages.find(
           (row) => row.userId === data.owner.user.id
         )!;
+        expect(clientA.payload.senderName).toBe("North Studio");
+        expect(clientA.payload.replyTo).toBe("help@north.example");
+        expect(clientA.payload.html).toContain(
+          "https://north.example/logo.png"
+        );
         expect(clientA.payload.text).toContain("North Customer One");
         expect(clientA.payload.text).not.toContain("North Customer Two");
         expect(clientA.payload.text).not.toContain("South Customer");

@@ -38,12 +38,14 @@ interface BrandRow extends BrandPresentationRow {
   readonly agencyId: string;
   readonly published: boolean;
   readonly updatedAt: Date;
+  readonly supportEmail: string | null;
 }
 const publicBrand = (row: BrandRow): BrandView => ({
   ...toBrandPresentation(row),
   agencyId: row.agencyId,
   published: row.published,
   updatedAt: row.updatedAt.toISOString(),
+  supportEmail: row.supportEmail,
 });
 const decode = <S extends Schema.Decoder<unknown, never>>(
   schema: S,
@@ -58,7 +60,7 @@ const decode = <S extends Schema.Decoder<unknown, never>>(
             {
               path: "settings",
               message:
-                "Use a name up to 100 characters, a six-digit hex color and public HTTPS URLs",
+                "Use a name up to 100 characters, a six-digit hex color, public HTTPS URLs and a valid support email",
             },
           ],
         })
@@ -250,6 +252,9 @@ export class AgencyService extends Context.Service<
                 ...(valid.termsUrl === undefined
                   ? {}
                   : { termsUrl: valid.termsUrl }),
+                ...(valid.supportEmail === undefined
+                  ? {}
+                  : { supportEmail: valid.supportEmail }),
               };
               const rows =
                 yield* sql<BrandRow>`UPDATE brands SET ${sql.update(changes)}, revision = revision + 1, updated_at = clock_timestamp() WHERE agency_id = ${agencyId} AND revision = ${valid.expectedRevision} RETURNING *`.pipe(

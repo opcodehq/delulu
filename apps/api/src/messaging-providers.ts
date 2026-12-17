@@ -84,49 +84,41 @@ const transactionalEmailProviderLayer = (env: Env) =>
       supportsIdempotency: false,
       send: (input) =>
         env.EMAIL && env.CLOUDFLARE_EMAIL_FROM
-          ? input.from && input.from.email !== env.CLOUDFLARE_EMAIL_FROM
-            ? Effect.fail(
+          ? Effect.tryPromise({
+              try: () =>
+                env.EMAIL!.send({
+                  from: {
+                    email: env.CLOUDFLARE_EMAIL_FROM!,
+                    name: input.senderName ?? "Delulu Social",
+                  },
+                  to: input.to,
+                  subject: input.subject,
+                  html: input.html,
+                  text: input.text,
+                  headers: {
+                    // Correlation only; the transport does not promise deduplication.
+                    "x-idempotency-key": input.idempotencyKey,
+                    ...(input.replyTo ? { "reply-to": input.replyTo } : {}),
+                  },
+                }),
+              catch: () =>
                 new MessageDeliveryFailure({
-                  message:
-                    "Approved sender does not match the configured transactional sender",
-                  outcome: "rejected",
-                })
+                  message: "The email provider did not confirm delivery",
+                  outcome: "unknown",
+                }),
+            }).pipe(
+              Effect.flatMap((result) =>
+                result.messageId
+                  ? Effect.succeed(result)
+                  : Effect.fail(
+                      new MessageDeliveryFailure({
+                        message:
+                          "The email provider accepted the call without a delivery receipt",
+                        outcome: "unknown",
+                      })
+                    )
               )
-            : Effect.tryPromise({
-                try: () =>
-                  env.EMAIL!.send({
-                    from: {
-                      email: input.from?.email ?? env.CLOUDFLARE_EMAIL_FROM!,
-                      name: input.from?.name ?? "Delulu Social",
-                    },
-                    to: input.to,
-                    subject: input.subject,
-                    html: input.html,
-                    text: input.text,
-                    headers: {
-                      // Correlation only; the transport does not promise deduplication.
-                      "x-idempotency-key": input.idempotencyKey,
-                      ...(input.replyTo ? { "reply-to": input.replyTo } : {}),
-                    },
-                  }),
-                catch: () =>
-                  new MessageDeliveryFailure({
-                    message: "The email provider did not confirm delivery",
-                    outcome: "unknown",
-                  }),
-              }).pipe(
-                Effect.flatMap((result) =>
-                  result.messageId
-                    ? Effect.succeed(result)
-                    : Effect.fail(
-                        new MessageDeliveryFailure({
-                          message:
-                            "The email provider accepted the call without a delivery receipt",
-                          outcome: "unknown",
-                        })
-                      )
-                )
-              )
+            )
           : Effect.fail(
               new MessageDeliveryFailure({
                 message: "Transactional email is not configured",

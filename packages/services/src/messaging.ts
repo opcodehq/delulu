@@ -27,13 +27,13 @@ export const MessageAudience = Schema.Union([
     billingAccountId: Schema.String,
     requestId: Schema.String,
   }),
+  /** The invitee may not have an account; delivery requires a pending invite. */
+  Schema.Struct({
+    kind: Schema.Literal("agency_invitation"),
+    invitationId: Schema.String,
+  }),
 ]);
 export type MessageAudience = typeof MessageAudience.Type;
-
-export interface TransactionalEmailSender {
-  readonly email: string;
-  readonly name: string;
-}
 
 export interface LifecycleProviderApi {
   readonly name: "loops" | "noop";
@@ -60,7 +60,8 @@ export interface TransactionalEmailProviderApi {
   readonly name: "cloudflare-email" | "noop";
   readonly supportsIdempotency?: boolean;
   readonly send: (input: {
-    readonly from?: TransactionalEmailSender;
+    /** Display name only; the sending address is always the verified sender. */
+    readonly senderName?: string;
     readonly to: string;
     readonly subject: string;
     readonly html: string;
@@ -91,7 +92,7 @@ type DeliveryPayload =
     }
   | {
       readonly kind: "transactional";
-      readonly from?: TransactionalEmailSender;
+      readonly senderName?: string;
       readonly to: string;
       readonly subject: string;
       readonly html: string;
@@ -134,12 +135,14 @@ export class MessagingService extends Context.Service<
       readonly marketingEnabled?: boolean;
     }) => Effect.Effect<void>;
     readonly sendTransactional: (input: {
-      readonly userId: string;
+      /** Null only for an `agency_invitation` audience. */
+      readonly userId: string | null;
       readonly email: string;
       readonly messageType: string;
       readonly subject: string;
       readonly html: string;
       readonly text: string;
+      readonly senderName?: string;
       readonly replyTo?: string;
       readonly idempotencyKey: string;
       readonly metadata?: Readonly<Record<string, unknown>>;
@@ -170,7 +173,7 @@ export class MessagingService extends Context.Service<
             )
           : Effect.succeed(false);
       const enqueue = (input: {
-        userId: string;
+        userId: string | null;
         idempotencyKey: string;
         channel: MessageChannel;
         messageType: string;
@@ -197,7 +200,7 @@ export class MessagingService extends Context.Service<
           RETURNING id`;
               if (input.status !== "suppressed") {
                 yield* jobs.enqueue({
-                  workspaceId: input.userId,
+                  workspaceId: input.userId ?? input.idempotencyKey,
                   payload: { _tag: "DeliverMessage", messageId: rows[0].id },
                   runAt: new Date(),
                   idempotencyKey: `message:${rows[0].id}`,
@@ -342,17 +345,28 @@ export class MessagingService extends Context.Service<
       );
       const sendTransactional = Effect.fn("MessagingService.sendTransactional")(
         function* (input: {
-          readonly userId: string;
+          readonly userId: string | null;
           readonly email: string;
           readonly messageType: string;
           readonly subject: string;
           readonly html: string;
           readonly text: string;
+          readonly senderName?: string;
           readonly replyTo?: string;
           readonly idempotencyKey: string;
           readonly metadata?: Readonly<Record<string, unknown>>;
           readonly audience?: MessageAudience;
         }) {
+          if (
+            input.userId === null &&
+            input.audience?.kind !== "agency_invitation"
+          ) {
+            return yield* Effect.die(
+              new Error(
+                "A transactional recipient without a user needs an invitation audience"
+              )
+            );
+          }
           if (yield* deliveryExists(input.idempotencyKey)) {
             return { status: "queued" as const };
           }
@@ -364,6 +378,7 @@ export class MessagingService extends Context.Service<
             provider: transactionalEmailProvider.name,
             payload: {
               kind: "transactional",
+              senderName: input.senderName,
               to: input.email,
               subject: input.subject,
               html: input.html,
@@ -386,7 +401,7 @@ export class MessagingService extends Context.Service<
           idempotencyKey: string;
           payload: unknown;
           attempts: number;
-          userId: string;
+          userId: string | null;
           metadata: Record<string, unknown>;
           deliveryOutcome: string | null;
         }>`
@@ -403,21 +418,25 @@ export class MessagingService extends Context.Service<
             const audience = decoded._tag === "Some" ? decoded.value : null;
             const email =
               payload.kind === "transactional" ? payload.to : payload.email;
-            const financial = audience
-              ? sql`EXISTS (SELECT 1 FROM billing_accounts a WHERE a.id = ${audience.billingAccountId} AND (a.owner_user_id = ${row.userId} OR EXISTS (SELECT 1 FROM billing_account_members m WHERE m.billing_account_id = a.id AND m.user_id = ${row.userId} AND m.role IN ('owner','admin'))))`
-              : sql`false`;
             const scope = audience
               ? audience.kind === "billing_account"
-                ? financial
-                : audience.kind === "cancellation_receipt"
-                  ? sql`EXISTS (SELECT 1 FROM cancellation_recipients r JOIN cancellation_requests c ON c.id = r.cancellation_request_id WHERE c.id = ${audience.requestId} AND c.billing_account_id = ${audience.billingAccountId} AND c.status = 'deleted' AND r.user_id = ${row.userId} AND r.email = ${email} AND r.is_payer = false)`
-                  : audience.workspaceIds.length === 0
-                    ? sql`false`
-                    : sql`NOT EXISTS (SELECT 1 FROM unnest(${audience.workspaceIds}::text[]) requested(id) WHERE NOT EXISTS (SELECT 1 FROM live_workspace_members m JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = ${row.userId} AND w.id = requested.id AND w.billing_account_id = ${audience.billingAccountId} AND w.deleted_at IS NULL))`
+                ? sql`EXISTS (SELECT 1 FROM billing_accounts a WHERE a.id = ${audience.billingAccountId} AND (a.owner_user_id = ${row.userId} OR EXISTS (SELECT 1 FROM billing_account_members m WHERE m.billing_account_id = a.id AND m.user_id = ${row.userId} AND m.role IN ('owner','admin'))))`
+                : audience.kind === "agency_invitation"
+                  ? sql`EXISTS (SELECT 1 FROM agency_customer_invitations i WHERE i.id = ${audience.invitationId} AND i.email = ${email} AND i.revoked_at IS NULL AND i.accepted_at IS NULL AND i.expires_at > now())`
+                  : audience.kind === "cancellation_receipt"
+                    ? sql`EXISTS (SELECT 1 FROM cancellation_recipients r JOIN cancellation_requests c ON c.id = r.cancellation_request_id WHERE c.id = ${audience.requestId} AND c.billing_account_id = ${audience.billingAccountId} AND c.status = 'deleted' AND r.user_id = ${row.userId} AND r.email = ${email} AND r.is_payer = false)`
+                    : audience.workspaceIds.length === 0
+                      ? sql`false`
+                      : sql`NOT EXISTS (SELECT 1 FROM unnest(${audience.workspaceIds}::text[]) requested(id) WHERE NOT EXISTS (SELECT 1 FROM live_workspace_members m JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = ${row.userId} AND w.id = requested.id AND w.billing_account_id = ${audience.billingAccountId} AND w.deleted_at IS NULL))`
               : sql`false`;
+            // An invitation is addressed to an email, not an account.
+            const recipient =
+              audience?.kind === "agency_invitation"
+                ? sql`true`
+                : sql`EXISTS (SELECT 1 FROM users u WHERE u.id = ${row.userId} AND u.email = ${email})`;
             const allowed = yield* sql<{
               allowed: boolean;
-            }>`SELECT EXISTS (SELECT 1 FROM users u WHERE u.id = ${row.userId} AND u.email = ${email}) AND (${scope}) AS allowed`.pipe(
+            }>`SELECT ${recipient} AND (${scope}) AS allowed`.pipe(
               Effect.orDie
             );
             if (!allowed[0]?.allowed) {
@@ -428,14 +447,17 @@ export class MessagingService extends Context.Service<
             }
           }
           if (payload.kind === "track") {
-            const preference = yield* preferences(row.userId);
+            const preference = yield* preferences(payload.userId);
             const decoded = Schema.decodeUnknownOption(MessageAudience)(
               row.metadata.audience
             );
-            const audience = decoded._tag === "Some" ? decoded.value : null;
+            const audience =
+              decoded._tag === "Some" && "billingAccountId" in decoded.value
+                ? decoded.value
+                : null;
             const cancelled = yield* sql<{ pending: boolean }>`SELECT EXISTS (
               SELECT 1 FROM cancellation_requests c JOIN subscriptions s ON s.billing_account_id = c.billing_account_id AND s.provider_subscription_id = c.provider_subscription_id
-              WHERE ${audience ? sql`c.billing_account_id = ${audience.billingAccountId}` : sql`c.billing_owner_user_id = ${row.userId}`}
+              WHERE ${audience ? sql`c.billing_account_id = ${audience.billingAccountId}` : sql`c.billing_owner_user_id = ${payload.userId}`}
               AND c.status IN ('scheduled','effective','deleting','deleted')) AS pending`.pipe(
               Effect.orDie
             );
@@ -481,7 +503,7 @@ export class MessagingService extends Context.Service<
               : payload.kind === "track"
                 ? lifecycleProvider.track(payload)
                 : transactionalEmailProvider.send({
-                    from: payload.from,
+                    senderName: payload.senderName,
                     to: payload.to,
                     subject: payload.subject,
                     html: payload.html,

@@ -188,6 +188,7 @@ describe("agency branding isolation", () => {
       "publicSlug",
       "published",
       "revision",
+      "supportEmail",
       "supportUrl",
       "termsUrl",
       "updatedAt",

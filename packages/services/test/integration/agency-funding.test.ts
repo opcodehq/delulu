@@ -37,6 +37,7 @@ import { type JobIntent, JobTransport } from "../../src/job-transport";
 import { JobService } from "../../src/jobs";
 import { VerifiedRecipientService } from "../../src/verified-recipient";
 import { accountSubscriptionActive } from "../../src/workspace-billing";
+import { invitationMessaging } from "./invitation-messaging";
 
 const createCustomer = vi.fn((input: { accountId: string }) =>
   Effect.succeed({ customerId: `provider_customer_${input.accountId}` })
@@ -102,7 +103,9 @@ const Pg = PgClient.layer({
 const App = Layer.mergeAll(
   IdentityService.layer,
   AgencyService.layer,
-  AgencyCustomerService.layer.pipe(Layer.provide(Recipient)),
+  AgencyCustomerService.layer.pipe(
+    Layer.provide([Recipient, invitationMessaging])
+  ),
   AgencyFundingService.layer.pipe(Layer.provide([Provider, Entitlements])),
   AccountBillingWebhookService.layer.pipe(Layer.provide([ProviderConfig, Jobs]))
 ).pipe(Layer.provideMerge(Pg));

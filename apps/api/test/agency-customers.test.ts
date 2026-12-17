@@ -1,6 +1,10 @@
 import { generateKeyPairSync } from "node:crypto";
 import { UnauthorizedError } from "@delulu/contracts";
-import { ClerkTokenVerifier, RateLimiterService } from "@delulu/services";
+import {
+  ClerkTokenVerifier,
+  type JobIntent,
+  RateLimiterService,
+} from "@delulu/services";
 import { Effect, Layer } from "effect";
 import { afterAll, describe, expect, it } from "vitest";
 import { buildWebHandler } from "../src/app";
@@ -8,9 +12,19 @@ import { makeBaseLayer } from "../src/base-layer";
 import type { Env } from "../src/env";
 
 const subject = `agency_customer_http_${crypto.randomUUID()}`;
+const queued: JobIntent[] = [];
 const invitationTokenPattern = /^[a-f0-9]{64}$/;
 const base = makeBaseLayer(
   {
+    JOBS: {
+      idFromName: (name: string) => name,
+      get: () => ({
+        fetch: async (request: Request) => {
+          queued.push((await request.json()) as JobIntent);
+          return Response.json({});
+        },
+      }),
+    },
     DATABASE_URL:
       process.env.DATABASE_URL ??
       "postgres://delulu:delulu@localhost:5432/delulu",
@@ -123,6 +137,8 @@ describe("agency customer HTTP contracts", () => {
       invitation: { id: string };
     };
     expect(invitation.token).toMatch(invitationTokenPattern);
+    expect(queued).toHaveLength(1);
+    expect(queued[0]!.job?.payload._tag).toBe("DeliverMessage");
     const listed = await (await call(path)).json();
     expect(JSON.stringify(listed)).not.toContain(invitation.token);
     expect(JSON.stringify(listed)).not.toContain("tokenHash");

@@ -18,6 +18,7 @@ import {
 } from "../../src/agent-knowledge";
 import { IdentityService } from "../../src/identity";
 import { VerifiedRecipientService } from "../../src/verified-recipient";
+import { invitationMessaging } from "./invitation-messaging";
 
 const Pg = PgClient.layer({
   types: makePostgresTypes(),
@@ -44,7 +45,9 @@ const App = Layer.mergeAll(
   AgentChannelService.layer,
   IdentityService.layer,
   AgencyService.layer,
-  AgencyCustomerService.layer.pipe(Layer.provide(Recipient))
+  AgencyCustomerService.layer.pipe(
+    Layer.provide([Recipient, invitationMessaging])
+  )
 ).pipe(Layer.provideMerge(Pg));
 const session = (userId: AuthContext["userId"]): AuthContext => ({
   userId,

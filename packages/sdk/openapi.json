@@ -171,6 +171,20 @@
                                     "type": "null"
                                   }
                                 ]
+                              },
+                              "supportEmail": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "maxLength": 254
+                                  },
+                                  {
+                                    "type": "null"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
                               }
                             },
                             "required": [
@@ -425,6 +439,20 @@
                             {
                               "type": "string",
                               "maxLength": 2048
+                            },
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "supportEmail": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "maxLength": 254
                             },
                             {
                               "type": "null"
@@ -713,6 +741,20 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "supportEmail": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 254
+                        },
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -949,6 +991,20 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "supportEmail": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 254
+                        },
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -1125,6 +1181,20 @@
                       {
                         "type": "string",
                         "maxLength": 2048
+                      },
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "supportEmail": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 254
                       },
                       {
                         "type": "null"

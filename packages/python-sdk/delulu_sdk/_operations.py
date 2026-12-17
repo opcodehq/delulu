@@ -20,6 +20,7 @@ AgenciesListResponseDataItemBrand = TypedDict("AgenciesListResponseDataItemBrand
     'supportUrl': NotRequired[str | None],
     'privacyUrl': NotRequired[str | None],
     'termsUrl': NotRequired[str | None],
+    'supportEmail': NotRequired[str | None],
 })
 
 AgenciesListResponseDataItem = TypedDict("AgenciesListResponseDataItem", {
@@ -48,6 +49,7 @@ AgenciesPatchBrandBody = TypedDict("AgenciesPatchBrandBody", {
     'supportUrl': NotRequired[str | None],
     'privacyUrl': NotRequired[str | None],
     'termsUrl': NotRequired[str | None],
+    'supportEmail': NotRequired[str | None],
 })
 
 AgencyCustomersListResponseDataItem = TypedDict("AgencyCustomersListResponseDataItem", {
