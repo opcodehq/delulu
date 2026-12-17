@@ -1417,6 +1417,78 @@ WorkspaceWebhooksReplayResponse = TypedDict("WorkspaceWebhooksReplayResponse", {
     'attemptId': str,
 })
 
+SocialAdvertisingListAccountsResponseItemsItem = TypedDict("SocialAdvertisingListAccountsResponseItemsItem", {
+    'id': str,
+    'workspaceId': str,
+    'provider': Literal['tiktok_ads', 'linkedin_ads', 'pinterest_ads', 'x_ads', 'snapchat_ads'],
+    'externalAccountId': str,
+    'accountName': str,
+    'currency': str,
+    'timeZone': str,
+    'tokenExpiresAt': str | None,
+    'createdAt': str,
+    'updatedAt': str,
+})
+
+SocialAdvertisingListAccountsResponse = TypedDict("SocialAdvertisingListAccountsResponse", {
+    'items': list[SocialAdvertisingListAccountsResponseItemsItem],
+})
+
+SocialAdvertisingConnectAccountBody = TypedDict("SocialAdvertisingConnectAccountBody", {
+    'provider': Literal['tiktok_ads', 'linkedin_ads', 'pinterest_ads', 'x_ads', 'snapchat_ads'],
+    'externalAccountId': str,
+    'accountName': str,
+    'currency': str,
+    'timeZone': NotRequired[str | None],
+    'accessToken': str,
+    'tokenExpiresAt': NotRequired[str | None],
+})
+
+SocialAdvertisingDisconnectAccountResponse = TypedDict("SocialAdvertisingDisconnectAccountResponse", {
+    'disconnected': bool,
+    'accountId': str,
+})
+
+SocialAdvertisingListCampaignsResponseItemsItem = TypedDict("SocialAdvertisingListCampaignsResponseItemsItem", {
+    'id': str,
+    'name': str,
+    'status': str,
+    'objective': str | None,
+})
+
+SocialAdvertisingListCampaignsResponse = TypedDict("SocialAdvertisingListCampaignsResponse", {
+    'provider': Literal['tiktok_ads', 'linkedin_ads', 'pinterest_ads', 'x_ads', 'snapchat_ads'],
+    'accountId': str,
+    'items': list[SocialAdvertisingListCampaignsResponseItemsItem],
+    'nextCursor': str | None,
+})
+
+SocialAdvertisingGetReportBody = TypedDict("SocialAdvertisingGetReportBody", {
+    'since': str,
+    'until': str,
+    'level': NotRequired[Literal['account', 'campaign'] | None],
+    'campaignIds': NotRequired[list[str] | None],
+})
+
+SocialAdvertisingGetReportResponseRowsItem = TypedDict("SocialAdvertisingGetReportResponseRowsItem", {
+    'id': str,
+    'date': str,
+    'impressions': str,
+    'clicks': str,
+    'spend': str,
+    'spendUnit': Literal['major', 'micros'],
+})
+
+SocialAdvertisingGetReportResponse = TypedDict("SocialAdvertisingGetReportResponse", {
+    'provider': Literal['tiktok_ads', 'linkedin_ads', 'pinterest_ads', 'x_ads', 'snapchat_ads'],
+    'accountId': str,
+    'externalAccountId': str,
+    'currency': str,
+    'since': str,
+    'until': str,
+    'rows': list[SocialAdvertisingGetReportResponseRowsItem],
+})
+
 class Client(Transport):
     """Synchronous client for the public Delulu API."""
 
@@ -1522,6 +1594,11 @@ class Client(Transport):
         'workspaceWebhooks.events': 'workspace_webhooks_events',
         'workspaceWebhooks.attempts': 'workspace_webhooks_attempts',
         'workspaceWebhooks.replay': 'workspace_webhooks_replay',
+        'socialAdvertising.listAccounts': 'social_advertising_list_accounts',
+        'socialAdvertising.connectAccount': 'social_advertising_connect_account',
+        'socialAdvertising.disconnectAccount': 'social_advertising_disconnect_account',
+        'socialAdvertising.listCampaigns': 'social_advertising_list_campaigns',
+        'socialAdvertising.getReport': 'social_advertising_get_report',
     })
 
     def agencies_list(self) -> AgenciesListResponse:
@@ -2028,3 +2105,28 @@ class Client(Transport):
         """workspaceWebhooks.replay"""
         return self._request('POST', '/v1/workspaces/{workspaceId}/webhooks/{eventType}/events/{eventId}/replay', authenticated=True,
                              params={'workspaceId': workspace_id, 'eventType': event_type, 'eventId': event_id}, query={}, body=body)
+
+    def social_advertising_list_accounts(self, *, workspace_id: str) -> SocialAdvertisingListAccountsResponse:
+        """socialAdvertising.listAccounts"""
+        return self._request('GET', '/v1/workspaces/{workspaceId}/advertising/accounts', authenticated=True,
+                             params={'workspaceId': workspace_id}, query={})
+
+    def social_advertising_connect_account(self, *, workspace_id: str, body: SocialAdvertisingConnectAccountBody) -> SocialAdvertisingListAccountsResponseItemsItem:
+        """socialAdvertising.connectAccount"""
+        return self._request('POST', '/v1/workspaces/{workspaceId}/advertising/accounts', authenticated=True,
+                             params={'workspaceId': workspace_id}, query={}, body=body)
+
+    def social_advertising_disconnect_account(self, *, workspace_id: str, account_id: str) -> SocialAdvertisingDisconnectAccountResponse:
+        """socialAdvertising.disconnectAccount"""
+        return self._request('DELETE', '/v1/workspaces/{workspaceId}/advertising/accounts/{accountId}', authenticated=True,
+                             params={'workspaceId': workspace_id, 'accountId': account_id}, query={})
+
+    def social_advertising_list_campaigns(self, *, workspace_id: str, account_id: str, cursor: str | None = None) -> SocialAdvertisingListCampaignsResponse:
+        """socialAdvertising.listCampaigns"""
+        return self._request('GET', '/v1/workspaces/{workspaceId}/advertising/accounts/{accountId}/campaigns', authenticated=True,
+                             params={'workspaceId': workspace_id, 'accountId': account_id}, query={'cursor': cursor})
+
+    def social_advertising_get_report(self, *, workspace_id: str, account_id: str, body: SocialAdvertisingGetReportBody) -> SocialAdvertisingGetReportResponse:
+        """socialAdvertising.getReport"""
+        return self._request('POST', '/v1/workspaces/{workspaceId}/advertising/accounts/{accountId}/reports', authenticated=True,
+                             params={'workspaceId': workspace_id, 'accountId': account_id}, query={}, body=body)

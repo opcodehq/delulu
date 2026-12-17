@@ -1435,6 +1435,76 @@ const catalog = {
     "successResponses": {
       "200": "json"
     }
+  },
+  "socialAdvertising.listAccounts": {
+    "method": "GET",
+    "path": "/v1/workspaces/{workspaceId}/advertising/accounts",
+    "pathParams": [
+      "workspaceId"
+    ],
+    "queryParams": [],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
+  "socialAdvertising.connectAccount": {
+    "method": "POST",
+    "path": "/v1/workspaces/{workspaceId}/advertising/accounts",
+    "pathParams": [
+      "workspaceId"
+    ],
+    "queryParams": [],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
+  "socialAdvertising.disconnectAccount": {
+    "method": "DELETE",
+    "path": "/v1/workspaces/{workspaceId}/advertising/accounts/{accountId}",
+    "pathParams": [
+      "workspaceId",
+      "accountId"
+    ],
+    "queryParams": [],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
+  "socialAdvertising.listCampaigns": {
+    "method": "GET",
+    "path": "/v1/workspaces/{workspaceId}/advertising/accounts/{accountId}/campaigns",
+    "pathParams": [
+      "workspaceId",
+      "accountId"
+    ],
+    "queryParams": [
+      "cursor"
+    ],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
+  "socialAdvertising.getReport": {
+    "method": "POST",
+    "path": "/v1/workspaces/{workspaceId}/advertising/accounts/{accountId}/reports",
+    "pathParams": [
+      "workspaceId",
+      "accountId"
+    ],
+    "queryParams": [],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
   }
 };
 for (const operation of Object.values(catalog)) {

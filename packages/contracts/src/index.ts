@@ -23,6 +23,7 @@ import { HealthGroup } from "./health";
 import { InstanceGroup } from "./instance";
 import { MeGroup } from "./me";
 import { PublicSharesGroup, ShareLinksGroup } from "./sharing";
+import { SocialAdvertisingGroup } from "./social-advertising";
 import { TranscriptionsGroup } from "./transcriptions";
 import {
   AdminGroup,
@@ -53,6 +54,7 @@ export * from "./instance";
 export * from "./me";
 export * from "./middleware";
 export * from "./sharing";
+export * from "./social-advertising";
 export * from "./transcriptions";
 export * from "./webhooks";
 export * from "./workspace";
@@ -98,6 +100,7 @@ export const Api = HttpApi.make("deluluApi")
   .add(AgentComputerGroup)
   .add(WorkspaceFilesGroup)
   .add(WorkspaceWebhooksGroup)
+  .add(SocialAdvertisingGroup)
   .annotate(OpenApi.Title, "Delulu API")
   .annotate(OpenApi.Version, "1.0.0")
   .annotate(

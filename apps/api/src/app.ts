@@ -100,6 +100,7 @@ import {
   PublicSharesHandlers,
   ShareLinksHandlers,
 } from "./share-link-handlers";
+import { SocialAdvertisingHandlers } from "./social-advertising-handlers";
 import { TranscriptionHandlers } from "./transcription-handlers";
 import { WebhookRoutes } from "./webhook-routes";
 import { WorkspaceWebhookHandlers } from "./workspace-webhook-handlers";
@@ -208,6 +209,7 @@ export const buildWebHandler = (
       AgentComputerHandlers,
       WorkspaceFileHandlers,
       WorkspaceWebhookHandlers,
+      SocialAdvertisingHandlers,
     ])
   );
 

@@ -77,6 +77,7 @@ export const sdkGroupAudiences = Object.freeze({
   publicShares: { audience: "public" },
   reviews: { audience: "public" },
   shareLinks: { audience: "public" },
+  socialAdvertising: { audience: "public" },
   transcriptions: {
     audience: "private",
     reason:

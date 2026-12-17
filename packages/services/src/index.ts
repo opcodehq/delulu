@@ -69,6 +69,7 @@ export * from "./setup";
 export * from "./share-links";
 export * from "./shopify-articles";
 export * from "./signed-ingress";
+export * from "./social-advertising";
 export * from "./sql-errors";
 export * from "./transcription-checkout";
 export * from "./transcriptions";
