@@ -26,12 +26,15 @@ client = Client(os.environ["ORIGIN"], token=os.environ["KEY"])
 workspace = os.environ["WORKSPACE"]
 page = client.connections_list(workspace_id=workspace, limit="1")
 assert page["data"] == []
-try:
-    client.posts_list(workspace_id=workspace)
-except ApiError as error:
-    assert error.status == 403, error.status
-else:
-    raise AssertionError("The accounts-only key could read posts")
+sites = client.channel_destinations_list(workspace_id=workspace)
+assert sites["destinations"] == [] and sites["connections"] == []
+for read in [client.posts_list, client.channel_messages_list]:
+    try:
+        read(workspace_id=workspace)
+    except ApiError as error:
+        assert error.status == 403, error.status
+    else:
+        raise AssertionError(f"The accounts-only key could use {read.__name__}")
 print("verified")
 `,
     ],

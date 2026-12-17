@@ -74,10 +74,19 @@ export const ArticleContent = Schema.Struct({
   document: ArticleDocument,
 });
 
+/**
+ * Authored channel message. The body declares its formatting dialect; ordered
+ * attachments are media references; a reply names another channel message and
+ * is resolved per destination to that message's confirmed remote identity.
+ * Destination-specific limits are enforced when a send is requested.
+ */
 export const ChannelMessageContent = Schema.Struct({
-  text: Schema.String,
+  text: Schema.String.check(Schema.isMaxLength(40_000)),
   format: Schema.Literals(["plain_text", "markdown"]),
-  media: Schema.Array(MediaRef),
+  media: Schema.Array(MediaRef).check(Schema.isMaxLength(10)),
+  replyToMessageId: Schema.optional(
+    Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100))
+  ),
 });
 
 export const AdCreativeContent = Schema.Struct({

@@ -219,3 +219,21 @@ export async function nextArticles() {
 		});
 	}
 }
+
+export const scheduledChannel: Promise<
+	Operations["channelMessages.send"]["output"]
+> = client.request("channelMessages.send", {
+	params: { workspaceId: "workspace", id: "message" },
+	body: {
+		expectedVersion: 1,
+		destinationIds: ["destination"],
+		options: { silent: true },
+		idempotencyKey: "send-001",
+		scheduledAt: "2030-01-01T12:00:00Z",
+	},
+});
+client.request("channelMessages.resolve", {
+	params: { workspaceId: "workspace", id: "message", deliveryId: "delivery" },
+	// @ts-expect-error a confirmed delivery must include its remote message ID
+	body: { outcome: "sent" },
+});

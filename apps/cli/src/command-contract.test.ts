@@ -10,6 +10,7 @@ const commands = [
   "workspace",
   "accounts",
   "article",
+  "channel",
   "pinterest-destinations",
   "tiktok-creator",
   "youtube-categories",

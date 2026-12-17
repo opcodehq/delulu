@@ -175,3 +175,26 @@ const consent = await client.request("connections.mint", {
 ```
 
 The CLI requests insights by default. Use `delulu connect instagram --include-automations` for accounts that need the additional permissions. The dashboard offers both choices in the account's reconnect menu.
+
+## Channel publishing
+
+Use `channelDestinations.list` with `accounts:read` to discover verified destinations. Manage credentials only on a trusted server with `accounts:write`. The workspace must have channel publishing enabled. Keep bot tokens in request bodies and out of logs.
+
+```ts
+const params = { workspaceId };
+const { destinations, available } = await client.request("channelDestinations.list", { params });
+if (!available || !destinations.some(site => site.id === destinationId)) {
+  throw new Error("Select a verified destination");
+}
+const draft = await client.request("channelMessages.create", {
+  params,
+  body: {
+    content: { text: "Release notes", format: "plain_text", media: [] },
+    idempotencyKey: draftKey,
+  },
+});
+```
+
+With approval for the saved version and destination, use `channelMessages.send` with `params: { workspaceId, id: draft.id }` and body `{ expectedVersion: draft.draftVersion, destinationIds: [destinationId], options: {}, idempotencyKey: sendKey }`. Add a future ISO timestamp in `scheduledAt` for delayed delivery. Omission queues immediately.
+
+Persist each key and the exact request before sending. Replaying a send after its due time returns existing receipts. Inspect each destination with `channelMessages.get` before retrying. Verify unknown outcomes in the destination and reconcile with `channelMessages.resolve`. Use `channelMessages.edit` for a confirmed delivery. Reading drafts needs `posts:read`. Writes need `posts:write` and the corresponding workspace permissions.

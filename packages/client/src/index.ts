@@ -10,6 +10,7 @@ export type { AdvertisingBrowserContext } from "./advertising-session.js";
 export * from "./agency-domains.js";
 export * from "./article-commands.js";
 export * from "./automation-write.js";
+export * from "./channel-commands.js";
 export * from "./client.js";
 export * from "./delivery.js";
 export { matchesInsightSelection } from "./delivery-selection.js";

@@ -36,6 +36,13 @@ export const navigationItems = [
     dataTour: undefined,
   },
   {
+    title: "Channel messages",
+    url: "/channel-messages",
+    icon: Draft,
+    dataTour: undefined,
+    flag: "channelMessages" as const,
+  },
+  {
     title: "Connected Accounts",
     url: "/socials",
     icon: Network,

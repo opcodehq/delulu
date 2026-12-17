@@ -53,6 +53,7 @@ export const GlobalSidebar = ({ children }: GlobalSidebarProperties) => {
   const flagValues = {
     affiliates: useFeatureFlag("affiliates"),
     analytics: useFeatureFlag("analytics"),
+    channelMessages: useFeatureFlag("channelMessages"),
   };
   const visibleNavItems = useMemo(
     () =>
@@ -61,7 +62,12 @@ export const GlobalSidebar = ({ children }: GlobalSidebarProperties) => {
           canShowNavigation(workspace?.role, item.url) &&
           (!item.flag || flagValues[item.flag])
       ),
-    [flagValues.affiliates, flagValues.analytics, workspace?.role]
+    [
+      flagValues.affiliates,
+      flagValues.analytics,
+      flagValues.channelMessages,
+      workspace?.role,
+    ]
   );
 
   // Collapse only when entering the narrow layout; preserve a manual expansion.

@@ -1007,3 +1007,67 @@ it("lets hosted article readers page their workspace without granting publicatio
     "GET /v1/workspaces/workspace_bound/articles?cursor=articles%3Aworkspace_bound%3A123%3Aabc",
   ]);
 });
+
+it("isolates channel reads and stops a revoked publishing grant before any further sends", async () => {
+  const calls: { path: string; body: string }[] = [];
+  let active = true;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = new Request(input, init);
+      const url = new URL(req.url);
+      if (url.pathname === "/oauth/introspect") {
+        const token = new URLSearchParams(await req.text()).get("token");
+        return Response.json({
+          active,
+          sub: "user",
+          aud: audience,
+          workspaceId: "workspace_bound",
+          scopes: token === "editor" ? ["posts:write"] : ["accounts:read"],
+        });
+      }
+      calls.push({ path: url.pathname, body: await req.text() });
+      return Response.json(
+        url.pathname.endsWith("/channel-connections")
+          ? {
+              available: true,
+              unavailableReason: null,
+              connections: [],
+              destinations: [],
+            }
+          : { data: [] }
+      );
+    })
+  );
+  const sites = { name: "list_channel_destinations", arguments: {} };
+  const payload = {
+    destinationIds: ["dest"],
+    options: { silent: true },
+    expectedVersion: 1,
+    idempotencyKey: "launch",
+    scheduledAt: "2030-01-01T12:00:00Z",
+  };
+  const send = {
+    name: "send_channel_message",
+    arguments: { id: "draft", ...payload },
+  };
+  expect((await call("reader", undefined, undefined, sites)).body).toContain(
+    "destinations"
+  );
+  expect((await call("reader", undefined, undefined, send)).body).toContain(
+    "Missing required scope: posts:write"
+  );
+  expect(
+    (await call("editor", "workspace_other", undefined, send)).body
+  ).toContain('"isError":true');
+  expect((await call("editor", undefined, undefined, send)).body).not.toContain(
+    '"isError":true'
+  );
+  active = false;
+  expect((await call("editor", undefined, undefined, send)).status).toBe(401);
+  expect(calls.map((row) => row.path)).toEqual([
+    "/v1/workspaces/workspace_bound/channel-connections",
+    "/v1/workspaces/workspace_bound/channel-messages/draft/deliveries",
+  ]);
+  expect(JSON.parse(calls[1]!.body)).toEqual(payload);
+});

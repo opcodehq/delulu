@@ -14,6 +14,8 @@ type FeatureFlag = keyof typeof FLAG_CONFIG;
 const FLAG_CONFIG = {
   affiliates: { adminOnly: true },
   twitter: { adminOnly: false },
+  // The server also gates channel messages (DELULU_CHANNEL_MESSAGES_ENABLED).
+  channelMessages: { adminOnly: true },
   analytics: { adminOnly: true },
   // Admin-only until the production API project is approved for Business
   // Profile access (unapproved projects have a 0 QPM quota).

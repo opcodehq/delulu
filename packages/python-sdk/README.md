@@ -173,3 +173,20 @@ The transaction covers only the local log. For multiple hosts use a shared datab
 The local scenario uses separate author, reviewer and reader keys, replays a worker job and checks synthetic provider metrics.
 
 After regenerating the public OpenAPI contract, run `python3 packages/python-sdk/generate.py`. Run `python3 packages/python-sdk/verify.py` with pip, setuptools 68+ and wheel installed to check generation, build a wheel and run the tests against an isolated installation. Add `--api` with the disposable PostgreSQL setup from docs/TESTING.md to run the API integration suite against that installation.
+
+## Channel publishing
+
+Use `client.channel_destinations_list(workspace_id=workspace_id)` with `accounts:read` to inspect availability and verified destinations. Keep connection credentials on trusted servers. To page through drafts with `posts:read`, pass each opaque cursor to the same workspace.
+
+```python
+cursor = None
+while True:
+    page = client.channel_messages_list(workspace_id=workspace_id, cursor=cursor)
+    for draft in page["data"]:
+        print(draft["id"], draft["draftVersion"])
+    cursor = page["nextCursor"]
+    if cursor is None:
+        break
+```
+
+For an authorized send, use `client.channel_messages_send(workspace_id=workspace_id, id=message_id, body=selection)`. The [channel publishing guide](../sdk/README.md#channel-publishing) describes the wire fields and receipt recovery. Preserve the same request and idempotency key after an interruption. An unknown delivery requires verification at the destination before resolution.

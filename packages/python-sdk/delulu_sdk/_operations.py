@@ -405,6 +405,129 @@ CmsConnectionsConfigureDestinationBodyOption2 = TypedDict("CmsConnectionsConfigu
     'imageField': NotRequired[str | None],
 })
 
+ChannelMessagesListResponseDataItemContent = TypedDict("ChannelMessagesListResponseDataItemContent", {
+    'text': str,
+    'format': Literal['plain_text', 'markdown'],
+    'media': list[ArticlesListResponseDataItemContentDocumentBlocksItemOption5Media],
+    'replyToMessageId': NotRequired[str | None],
+})
+
+ChannelMessagesListResponseDataItemDeliveriesItemOptions = TypedDict("ChannelMessagesListResponseDataItemDeliveriesItemOptions", {
+    'disableLinkPreview': NotRequired[bool | None],
+    'silent': NotRequired[bool | None],
+})
+
+ChannelMessagesListResponseDataItemDeliveriesItem = TypedDict("ChannelMessagesListResponseDataItemDeliveriesItem", {
+    'id': str,
+    'messageId': str,
+    'destinationId': str,
+    'revisionId': str,
+    'revisionNumber': int,
+    'selectedContent': NotRequired[ChannelMessagesListResponseDataItemContent | None],
+    'operation': Literal['send', 'edit'],
+    'sendDeliveryId': str | None,
+    'options': ChannelMessagesListResponseDataItemDeliveriesItemOptions,
+    'status': Literal['queued', 'running', 'succeeded', 'failed', 'unknown', 'cancelled'],
+    'scheduledAt': str,
+    'remoteMessageIds': list[str],
+    'remoteUrl': str | None,
+    'error': str | None,
+    'updatedAt': str,
+})
+
+ChannelMessagesListResponseDataItem = TypedDict("ChannelMessagesListResponseDataItem", {
+    'id': str,
+    'workspaceId': str,
+    'draftVersion': int,
+    'draftRevisionId': str,
+    'content': ChannelMessagesListResponseDataItemContent,
+    'deliveries': list[ChannelMessagesListResponseDataItemDeliveriesItem],
+    'createdAt': str,
+    'updatedAt': str,
+})
+
+ChannelMessagesListResponse = TypedDict("ChannelMessagesListResponse", {
+    'data': list[ChannelMessagesListResponseDataItem],
+    'nextCursor': str | None,
+})
+
+ChannelMessagesCreateBody = TypedDict("ChannelMessagesCreateBody", {
+    'content': ChannelMessagesListResponseDataItemContent,
+    'idempotencyKey': str,
+})
+
+ChannelMessagesSaveBody = TypedDict("ChannelMessagesSaveBody", {
+    'content': ChannelMessagesListResponseDataItemContent,
+    'expectedVersion': int,
+})
+
+ChannelMessagesSendBody = TypedDict("ChannelMessagesSendBody", {
+    'expectedVersion': int,
+    'destinationIds': list[str],
+    'options': ChannelMessagesListResponseDataItemDeliveriesItemOptions,
+    'scheduledAt': NotRequired[str | None],
+    'idempotencyKey': str,
+})
+
+ChannelMessagesSendResponse = TypedDict("ChannelMessagesSendResponse", {
+    'data': list[ChannelMessagesListResponseDataItemDeliveriesItem],
+})
+
+ChannelMessagesEditBody = TypedDict("ChannelMessagesEditBody", {
+    'expectedVersion': int,
+    'destinationIds': list[str],
+    'idempotencyKey': str,
+})
+
+ChannelMessagesResolveBodyOption0 = TypedDict("ChannelMessagesResolveBodyOption0", {
+    'outcome': Literal['sent'],
+    'remoteMessageId': str,
+})
+
+ChannelMessagesResolveBodyOption1 = TypedDict("ChannelMessagesResolveBodyOption1", {
+    'outcome': Literal['not_sent'],
+})
+
+ChannelDestinationsListResponseConnectionsItem = TypedDict("ChannelDestinationsListResponseConnectionsItem", {
+    'id': str,
+    'workspaceId': str,
+    'provider': Literal['telegram'],
+    'name': str,
+    'connectedAt': str,
+})
+
+ChannelDestinationsListResponseDestinationsItem = TypedDict("ChannelDestinationsListResponseDestinationsItem", {
+    'id': str,
+    'connectionId': str,
+    'provider': Literal['telegram'],
+    'kind': Literal['channel', 'group', 'topic'],
+    'title': str,
+    'remoteChatId': str,
+    'remoteThreadId': str | None,
+    'canEdit': bool,
+    'verifiedAt': str,
+})
+
+ChannelDestinationsListResponse = TypedDict("ChannelDestinationsListResponse", {
+    'connections': list[ChannelDestinationsListResponseConnectionsItem],
+    'destinations': list[ChannelDestinationsListResponseDestinationsItem],
+    'available': bool,
+    'unavailableReason': str | None,
+})
+
+ChannelDestinationsConnectTelegramBody = TypedDict("ChannelDestinationsConnectTelegramBody", {
+    'botToken': str,
+})
+
+ChannelDestinationsAddDestinationBody = TypedDict("ChannelDestinationsAddDestinationBody", {
+    'chatId': str,
+    'threadId': NotRequired[int | None],
+})
+
+ChannelDestinationsRemoveDestinationResponse = TypedDict("ChannelDestinationsRemoveDestinationResponse", {
+    'removed': bool,
+})
+
 PublicBrandsGetResponse = TypedDict("PublicBrandsGetResponse", {
     'id': str,
     'publicSlug': str,
@@ -1309,6 +1432,20 @@ class Client(Transport):
         'cmsConnections.completeAuthorization': 'cms_connections_complete_authorization',
         'cmsConnections.destinationChoices': 'cms_connections_destination_choices',
         'cmsConnections.configureDestination': 'cms_connections_configure_destination',
+        'channelMessages.list': 'channel_messages_list',
+        'channelMessages.create': 'channel_messages_create',
+        'channelMessages.get': 'channel_messages_get',
+        'channelMessages.save': 'channel_messages_save',
+        'channelMessages.send': 'channel_messages_send',
+        'channelMessages.edit': 'channel_messages_edit',
+        'channelMessages.cancel': 'channel_messages_cancel',
+        'channelMessages.retry': 'channel_messages_retry',
+        'channelMessages.resolve': 'channel_messages_resolve',
+        'channelDestinations.list': 'channel_destinations_list',
+        'channelDestinations.connectTelegram': 'channel_destinations_connect_telegram',
+        'channelDestinations.disconnect': 'channel_destinations_disconnect',
+        'channelDestinations.addDestination': 'channel_destinations_add_destination',
+        'channelDestinations.removeDestination': 'channel_destinations_remove_destination',
         'publicBrands.get': 'public_brands_get',
         'workspaceBrands.get': 'workspace_brands_get',
         'posts.list': 'posts_list',
@@ -1515,6 +1652,76 @@ class Client(Transport):
         """cmsConnections.configureDestination"""
         return self._request('PUT', '/v1/workspaces/{workspaceId}/cms-connections/{id}/destination', authenticated=True,
                              params={'workspaceId': workspace_id, 'id': id}, query={}, body=body)
+
+    def channel_messages_list(self, *, workspace_id: str, cursor: str | None = None) -> ChannelMessagesListResponse:
+        """channelMessages.list"""
+        return self._request('GET', '/v1/workspaces/{workspaceId}/channel-messages', authenticated=True,
+                             params={'workspaceId': workspace_id}, query={'cursor': cursor})
+
+    def channel_messages_create(self, *, workspace_id: str, body: ChannelMessagesCreateBody) -> ChannelMessagesListResponseDataItem:
+        """channelMessages.create"""
+        return self._request('POST', '/v1/workspaces/{workspaceId}/channel-messages', authenticated=True,
+                             params={'workspaceId': workspace_id}, query={}, body=body)
+
+    def channel_messages_get(self, *, workspace_id: str, id: str) -> ChannelMessagesListResponseDataItem:
+        """channelMessages.get"""
+        return self._request('GET', '/v1/workspaces/{workspaceId}/channel-messages/{id}', authenticated=True,
+                             params={'workspaceId': workspace_id, 'id': id}, query={})
+
+    def channel_messages_save(self, *, workspace_id: str, id: str, body: ChannelMessagesSaveBody) -> ChannelMessagesListResponseDataItem:
+        """channelMessages.save"""
+        return self._request('PATCH', '/v1/workspaces/{workspaceId}/channel-messages/{id}', authenticated=True,
+                             params={'workspaceId': workspace_id, 'id': id}, query={}, body=body)
+
+    def channel_messages_send(self, *, workspace_id: str, id: str, body: ChannelMessagesSendBody) -> ChannelMessagesSendResponse:
+        """channelMessages.send"""
+        return self._request('POST', '/v1/workspaces/{workspaceId}/channel-messages/{id}/deliveries', authenticated=True,
+                             params={'workspaceId': workspace_id, 'id': id}, query={}, body=body)
+
+    def channel_messages_edit(self, *, workspace_id: str, id: str, body: ChannelMessagesEditBody) -> ChannelMessagesSendResponse:
+        """channelMessages.edit"""
+        return self._request('POST', '/v1/workspaces/{workspaceId}/channel-messages/{id}/edits', authenticated=True,
+                             params={'workspaceId': workspace_id, 'id': id}, query={}, body=body)
+
+    def channel_messages_cancel(self, *, workspace_id: str, id: str, delivery_id: str) -> ChannelMessagesListResponseDataItemDeliveriesItem:
+        """channelMessages.cancel"""
+        return self._request('POST', '/v1/workspaces/{workspaceId}/channel-messages/{id}/deliveries/{deliveryId}/cancel', authenticated=True,
+                             params={'workspaceId': workspace_id, 'id': id, 'deliveryId': delivery_id}, query={})
+
+    def channel_messages_retry(self, *, workspace_id: str, id: str, delivery_id: str) -> ChannelMessagesListResponseDataItemDeliveriesItem:
+        """channelMessages.retry"""
+        return self._request('POST', '/v1/workspaces/{workspaceId}/channel-messages/{id}/deliveries/{deliveryId}/retry', authenticated=True,
+                             params={'workspaceId': workspace_id, 'id': id, 'deliveryId': delivery_id}, query={})
+
+    def channel_messages_resolve(self, *, workspace_id: str, id: str, delivery_id: str, body: ChannelMessagesResolveBodyOption0 | ChannelMessagesResolveBodyOption1) -> ChannelMessagesListResponseDataItemDeliveriesItem:
+        """channelMessages.resolve"""
+        return self._request('POST', '/v1/workspaces/{workspaceId}/channel-messages/{id}/deliveries/{deliveryId}/resolve', authenticated=True,
+                             params={'workspaceId': workspace_id, 'id': id, 'deliveryId': delivery_id}, query={}, body=body)
+
+    def channel_destinations_list(self, *, workspace_id: str) -> ChannelDestinationsListResponse:
+        """channelDestinations.list"""
+        return self._request('GET', '/v1/workspaces/{workspaceId}/channel-connections', authenticated=True,
+                             params={'workspaceId': workspace_id}, query={})
+
+    def channel_destinations_connect_telegram(self, *, workspace_id: str, body: ChannelDestinationsConnectTelegramBody) -> ChannelDestinationsListResponseConnectionsItem:
+        """channelDestinations.connectTelegram"""
+        return self._request('POST', '/v1/workspaces/{workspaceId}/channel-connections/telegram', authenticated=True,
+                             params={'workspaceId': workspace_id}, query={}, body=body)
+
+    def channel_destinations_disconnect(self, *, workspace_id: str, id: str) -> CmsConnectionsDisconnectResponse:
+        """channelDestinations.disconnect"""
+        return self._request('DELETE', '/v1/workspaces/{workspaceId}/channel-connections/{id}', authenticated=True,
+                             params={'workspaceId': workspace_id, 'id': id}, query={})
+
+    def channel_destinations_add_destination(self, *, workspace_id: str, id: str, body: ChannelDestinationsAddDestinationBody) -> ChannelDestinationsListResponseDestinationsItem:
+        """channelDestinations.addDestination"""
+        return self._request('POST', '/v1/workspaces/{workspaceId}/channel-connections/{id}/destinations', authenticated=True,
+                             params={'workspaceId': workspace_id, 'id': id}, query={}, body=body)
+
+    def channel_destinations_remove_destination(self, *, workspace_id: str, destination_id: str) -> ChannelDestinationsRemoveDestinationResponse:
+        """channelDestinations.removeDestination"""
+        return self._request('DELETE', '/v1/workspaces/{workspaceId}/channel-connections/destinations/{destinationId}', authenticated=True,
+                             params={'workspaceId': workspace_id, 'destinationId': destination_id}, query={})
 
     def public_brands_get(self, *, slug: str) -> PublicBrandsGetResponse:
         """publicBrands.get"""

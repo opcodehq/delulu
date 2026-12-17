@@ -24,6 +24,13 @@ Use `/live` for process liveness; `/health` retains the existing database
 readiness probe and response contract in both environments.
 
 
+Hosted channel publishing defaults to off. After deploying the verified channel
+schema, set `DELULU_CHANNEL_MESSAGES_ENABLED=true` to enable the channel message
+and connection routes. Self-hosted deployments enable these routes by default.
+Customers supply their own bot token for Telegram channels, groups and forum
+topics. Delulu encrypts it with `ENCRYPTION_SECRET`. The agent's platform
+`TELEGRAM_BOT_TOKEN` stays separate from publishing credentials.
+
 Article publishing is opt-in on hosted deployments: `DELULU_ARTICLE_PUBLISHING_ENABLED=true`
 enables the article/CMS routes after account funding, quota and lifecycle migrations
 are deployed and verified together. It defaults to false. Self-hosted deployments

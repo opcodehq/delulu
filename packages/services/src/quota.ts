@@ -142,7 +142,8 @@ export class QuotaGuard extends Context.Service<
           const account = yield* lock(workspaceId);
           yield* sql`UPDATE subscriptions SET social_accounts = (
         (SELECT count(*) FROM active_connections c JOIN workspaces w ON w.id = c.workspace_id WHERE w.billing_account_id = ${account.accountId} AND w.deleted_at IS NULL) +
-        (SELECT count(*) FROM cms_connections c JOIN workspaces w ON w.id = c.workspace_id WHERE w.billing_account_id = ${account.accountId} AND w.deleted_at IS NULL AND c.disconnected_at IS NULL)
+        (SELECT count(*) FROM cms_connections c JOIN workspaces w ON w.id = c.workspace_id WHERE w.billing_account_id = ${account.accountId} AND w.deleted_at IS NULL AND c.disconnected_at IS NULL) +
+        (SELECT count(*) FROM active_channel_destinations d JOIN workspaces w ON w.id = d.workspace_id WHERE w.billing_account_id = ${account.accountId} AND w.deleted_at IS NULL)
       ) WHERE billing_account_id = ${account.accountId}`.pipe(Effect.orDie);
         }
       );

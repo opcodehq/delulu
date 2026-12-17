@@ -45,6 +45,15 @@ When hosted MCP tools are unavailable and `delulu` is not on `PATH`:
    target accounts, content, media, intent, schedule/timezone, privacy, or
    billing selection.
 
+## Channel publishing
+
+Use `channel destinations` or `list_channel_destinations` to discover existing connections and verified destinations. Account reads and changes require their respective account scopes. Keep bot tokens and webhook URLs out of conversations. Direct operators to the secure connection form or the CLI credential input on standard input.
+
+- Use `channel list` or `list_channel_messages` with the returned cursor for older drafts, then `channel get <id>` or `get_channel_message` for the current version and per-destination receipts.
+- Use `channel create --file draft.json` or `create_channel_message` to save locally. Use `channel save <id> --file revision.json` or `save_channel_message` with the expected version to make a new revision.
+- Confirm the exact revision, destinations, options and time before `channel send <id> --file selection.json` or `send_channel_message`. Omission of `scheduledAt` requests immediate delivery. `channel edit` or `edit_channel_message` changes confirmed remote messages.
+- Preserve the same request and key across a lost response. Check each receipt before any retry. Use `cancel_channel_delivery` for queued work and `retry_channel_delivery` for confirmed failures. Use `resolve_channel_delivery` only after a human checks the selected revision at the destination. Leave ambiguous outcomes unresolved.
+
 ## CMS articles
 
 Use `delulu article sites` or `list_cms_connections` to check the destination and its permissions.

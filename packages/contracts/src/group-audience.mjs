@@ -52,6 +52,8 @@ export const sdkGroupAudiences = Object.freeze({
     reason:
       "Pooled billing ownership and payment-account management are application billing controls.",
   },
+  channelDestinations: { audience: "public" },
+  channelMessages: { audience: "public" },
   cmsConnections: { audience: "public" },
   connections: { audience: "public" },
   health: {

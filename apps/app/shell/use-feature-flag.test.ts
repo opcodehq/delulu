@@ -11,6 +11,12 @@ vi.mock("@delulu/auth", () => ({
 afterEach(cleanup);
 
 describe("social connection availability", () => {
+  it("keeps channel publishing hidden for ordinary members", () => {
+    expect(
+      renderHook(() => useFeatureFlag("channelMessages")).result.current
+    ).toBe(false);
+  });
+
   it("enables Twitter for ordinary members", () => {
     expect(renderHook(() => useFeatureFlag("twitter")).result.current).toBe(
       true

@@ -26,6 +26,7 @@ import type {
   CalendarWebhookConfig,
   CancellationService,
   ChannelLinkGateway,
+  ChannelMessageService,
   ClerkAdminConfig,
   ClerkAdminService,
   ClerkTokenVerifier,
@@ -81,6 +82,10 @@ import { AutomationHandlers } from "./automation-handlers";
 import { BillingAccountHandlersLive } from "./billing-account-handlers";
 import { BillingHandlers } from "./billing-handlers";
 import { PublicBrandHandlers, WorkspaceBrandHandlers } from "./brand-handlers";
+import {
+  ChannelDestinationHandlers,
+  ChannelMessageHandlers,
+} from "./channel-message-handlers";
 import { ConnectionRoutes } from "./connection-routes";
 import {
   AdminHandlers,
@@ -134,6 +139,7 @@ export type AppServices =
   | AgencyFundingService
   | AccountBillingWebhookService
   | ArticleService
+  | ChannelMessageService
   | BillingAccountService
   | BrandService
   | AgentRuntimeProvider
@@ -181,6 +187,8 @@ export const buildWebHandler = (
       AgencyCancellationHandlersLive,
       ArticleHandlers,
       CmsConnectionHandlers,
+      ChannelMessageHandlers,
+      ChannelDestinationHandlers,
       BillingAccountHandlersLive,
       PublicBrandHandlers,
       WorkspaceBrandHandlers,

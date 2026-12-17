@@ -68,6 +68,22 @@ class ClientTests(LocalServer):
         self.assertIsNone(page["nextCursor"])
         self.assertEqual(self.server.calls[0][1], "/v1/workspaces/ws/articles?cursor=articles%3Aws%3A123%3Aabc")
 
+    def test_channel_publish_and_resolution(self):
+        selection = {"destinationIds": ["one", "two"], "expectedVersion": 2,
+                     "options": {"silent": True}, "idempotencyKey": "launch",
+                     "scheduledAt": "2030-01-01T12:00:00Z"}
+        resolution = {"outcome": "sent", "remoteMessageId": "1234567890123456789"}
+        self.client.channel_messages_send(workspace_id="ws", id="draft", body=selection)
+        self.client.channel_messages_resolve(workspace_id="ws", id="draft", delivery_id="receipt", body=resolution)
+        self.client.channel_messages_list(workspace_id="ws", cursor="ws:123:abc")
+        deliveries = "/v1/workspaces/ws/channel-messages/draft/deliveries"
+        self.assertEqual([(method, path, auth, json.loads(body) if body else None)
+                          for method, path, auth, body in self.server.calls], [
+            ("POST", deliveries, "Bearer fixture", selection),
+            ("POST", deliveries + "/receipt/resolve", "Bearer fixture", resolution),
+            ("GET", "/v1/workspaces/ws/channel-messages?cursor=ws%3A123%3Aabc", "Bearer fixture", None),
+        ])
+
     def test_public_contract(self):
         self.assertGreaterEqual(len(Client.operations), 78)
         for name, method in Client.operations.items():

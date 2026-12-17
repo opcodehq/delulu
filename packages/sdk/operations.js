@@ -407,6 +407,203 @@ const catalog = {
       "200": "json"
     }
   },
+  "channelMessages.list": {
+    "method": "GET",
+    "path": "/v1/workspaces/{workspaceId}/channel-messages",
+    "pathParams": [
+      "workspaceId"
+    ],
+    "queryParams": [
+      "cursor"
+    ],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
+  "channelMessages.create": {
+    "method": "POST",
+    "path": "/v1/workspaces/{workspaceId}/channel-messages",
+    "pathParams": [
+      "workspaceId"
+    ],
+    "queryParams": [],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
+  "channelMessages.get": {
+    "method": "GET",
+    "path": "/v1/workspaces/{workspaceId}/channel-messages/{id}",
+    "pathParams": [
+      "workspaceId",
+      "id"
+    ],
+    "queryParams": [],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
+  "channelMessages.save": {
+    "method": "PATCH",
+    "path": "/v1/workspaces/{workspaceId}/channel-messages/{id}",
+    "pathParams": [
+      "workspaceId",
+      "id"
+    ],
+    "queryParams": [],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
+  "channelMessages.send": {
+    "method": "POST",
+    "path": "/v1/workspaces/{workspaceId}/channel-messages/{id}/deliveries",
+    "pathParams": [
+      "workspaceId",
+      "id"
+    ],
+    "queryParams": [],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
+  "channelMessages.edit": {
+    "method": "POST",
+    "path": "/v1/workspaces/{workspaceId}/channel-messages/{id}/edits",
+    "pathParams": [
+      "workspaceId",
+      "id"
+    ],
+    "queryParams": [],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
+  "channelMessages.cancel": {
+    "method": "POST",
+    "path": "/v1/workspaces/{workspaceId}/channel-messages/{id}/deliveries/{deliveryId}/cancel",
+    "pathParams": [
+      "workspaceId",
+      "id",
+      "deliveryId"
+    ],
+    "queryParams": [],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
+  "channelMessages.retry": {
+    "method": "POST",
+    "path": "/v1/workspaces/{workspaceId}/channel-messages/{id}/deliveries/{deliveryId}/retry",
+    "pathParams": [
+      "workspaceId",
+      "id",
+      "deliveryId"
+    ],
+    "queryParams": [],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
+  "channelMessages.resolve": {
+    "method": "POST",
+    "path": "/v1/workspaces/{workspaceId}/channel-messages/{id}/deliveries/{deliveryId}/resolve",
+    "pathParams": [
+      "workspaceId",
+      "id",
+      "deliveryId"
+    ],
+    "queryParams": [],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
+  "channelDestinations.list": {
+    "method": "GET",
+    "path": "/v1/workspaces/{workspaceId}/channel-connections",
+    "pathParams": [
+      "workspaceId"
+    ],
+    "queryParams": [],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
+  "channelDestinations.connectTelegram": {
+    "method": "POST",
+    "path": "/v1/workspaces/{workspaceId}/channel-connections/telegram",
+    "pathParams": [
+      "workspaceId"
+    ],
+    "queryParams": [],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
+  "channelDestinations.disconnect": {
+    "method": "DELETE",
+    "path": "/v1/workspaces/{workspaceId}/channel-connections/{id}",
+    "pathParams": [
+      "workspaceId",
+      "id"
+    ],
+    "queryParams": [],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
+  "channelDestinations.addDestination": {
+    "method": "POST",
+    "path": "/v1/workspaces/{workspaceId}/channel-connections/{id}/destinations",
+    "pathParams": [
+      "workspaceId",
+      "id"
+    ],
+    "queryParams": [],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
+  "channelDestinations.removeDestination": {
+    "method": "DELETE",
+    "path": "/v1/workspaces/{workspaceId}/channel-connections/destinations/{destinationId}",
+    "pathParams": [
+      "workspaceId",
+      "destinationId"
+    ],
+    "queryParams": [],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
   "publicBrands.get": {
     "method": "GET",
     "path": "/v1/brands/{slug}",

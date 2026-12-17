@@ -236,16 +236,28 @@ test("ignores a late checkout response after switching financial accounts", asyn
         plan: "VIBE",
       }),
     },
-    workspaceLatency: { checkout: 1200 },
+    holdAgencyCheckout: true,
   });
   await page.goto("/agency/billing");
   await page
     .getByRole("button", { name: "Activate agency plan", exact: true })
     .click();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.fixtureRequests.some((request: { url: string }) =>
+          request.url.endsWith("/agency_north/checkout")
+        )
+      )
+    )
+    .toBe(true);
   await page.getByLabel("Agency", { exact: true }).selectOption("agency_south");
   await expect(
     page.getByRole("heading", { name: "Agency plan active" })
   ).toBeVisible();
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("fixture:release-checkout"))
+  );
   await expect
     .poll(() =>
       page.evaluate(() =>

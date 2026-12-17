@@ -10,6 +10,7 @@ export * from "./automations.js";
 export * from "./billing.js";
 export * from "./billing-accounts.js";
 export * from "./brands.js";
+export * from "./channel-messages.js";
 export * from "./connections.js";
 export * from "./health.js";
 export * from "./me.js";
@@ -34,6 +35,10 @@ import { createAutomationEffects } from "./automations.js";
 import { createBillingEffects } from "./billing.js";
 import { createBillingAccountEffects } from "./billing-accounts.js";
 import { createBrandEffects } from "./brands.js";
+import {
+  createChannelDestinationEffects,
+  createChannelMessageEffects,
+} from "./channel-messages.js";
 import { createConnectionEffects } from "./connections.js";
 import { createHealthEffects } from "./health.js";
 import { createMeEffects } from "./me.js";
@@ -50,6 +55,8 @@ export const createResourceEffects = defineResourceEffects((runtime) => ({
   agencyFunding: createAgencyFundingEffects(runtime),
   articles: createArticleEffects(runtime),
   cmsConnections: createCmsConnectionEffects(runtime),
+  channelMessages: createChannelMessageEffects(runtime),
+  channelDestinations: createChannelDestinationEffects(runtime),
   billingAccounts: createBillingAccountEffects(runtime),
   brands: createBrandEffects(runtime),
   health: createHealthEffects(runtime),

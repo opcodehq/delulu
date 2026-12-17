@@ -4,6 +4,7 @@ import {
   AutomationService,
   BillingReconciliation,
   CancellationService,
+  ChannelMessageService,
   ClerkAdminService,
   type DurableJob,
   deliverAnalyticsCompletion,
@@ -58,6 +59,11 @@ export const executeJob = (
         return yield* (yield* ArticleService).executePublication(
           job.workspaceId,
           job.payload.publicationId
+        );
+      case "PublishChannelMessage":
+        return yield* (yield* ChannelMessageService).executeDelivery(
+          job.workspaceId,
+          job.payload.deliveryId
         );
       case "PublishTarget": {
         return yield* Effect.promise(() => publishTarget(job, layer));
@@ -115,6 +121,14 @@ export const executeJob = (
             ) OR EXISTS (
               SELECT 1 FROM articles a JOIN article_revisions r ON r.article_id = a.id
               WHERE a.workspace_id = ${job.workspaceId} AND r.content::text LIKE ${`%${mediaId}%`}
+            ) OR EXISTS (
+              SELECT 1 FROM channel_messages m JOIN channel_message_revisions r ON r.message_id = m.id
+              WHERE m.workspace_id = ${job.workspaceId}
+                AND (r.id = m.draft_revision_id OR EXISTS (
+                  SELECT 1 FROM channel_message_deliveries d
+                  WHERE d.message_id = m.id AND d.revision_id = r.id
+                    AND d.status IN ('queued','running','unknown','failed')))
+                AND r.content->'media' @> ${JSON.stringify([{ id: mediaId }])}::jsonb
             ) AS exists`;
             if (referenced[0]?.exists) {
               return Date.now() + 24 * 60 * 60 * 1000;
@@ -240,6 +254,13 @@ export const failJob = (
         status = CASE WHEN status = 'running' THEN 'unknown' ELSE 'failed' END,
         error = 'Publication execution stopped without a confirmed result. Check the site before taking further action.', updated_at = now()
         WHERE id = ${job.payload.publicationId} AND workspace_id = ${job.workspaceId} AND status IN ('queued','running')`;
+    } else if (job.payload._tag === "PublishChannelMessage") {
+      yield* sql`UPDATE channel_message_deliveries SET
+        status = CASE WHEN status = 'running' THEN 'unknown' ELSE 'failed' END,
+        error = CASE WHEN status = 'running'
+          THEN 'Execution stopped without a confirmed result. Check the destination before taking further action.'
+          ELSE 'Execution stopped before sending. Nothing was sent.' END, updated_at = now()
+        WHERE id = ${job.payload.deliveryId} AND workspace_id = ${job.workspaceId} AND status IN ('queued','running')`;
     } else if (job.payload._tag === "DeliverMessage") {
       yield* sql`UPDATE message_deliveries SET status = 'dead', last_error = ${error}
         WHERE id = ${job.payload.messageId} AND status <> 'sent'`;

@@ -381,9 +381,11 @@ test("media uploads declare their exact size and forward the single-write capabi
   expect(await peakControls.evaluate((read) => read())).toBe(1);
   expect(writes[1]!.size).toBe(png.byteLength);
   expect(writes[2]!.payload).toEqual([{ mediaId: "media_123456789012" }]);
-  await expect(
-    page.getByRole("button", { name: "Remove media", exact: true })
-  ).toBeVisible();
+  const removeMedia = page
+    .getByRole("region", { name: "Post content", exact: true })
+    .getByRole("button", { name: "Remove media", exact: true });
+  await expect(removeMedia).toHaveCount(1);
+  await expect(removeMedia).toBeVisible();
 });
 
 test("Facebook Page link validates credentials and survives reopening", async ({

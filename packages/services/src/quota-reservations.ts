@@ -185,7 +185,7 @@ const sourceUsage = Effect.fn("quotaSourceUsage")(function* (
   if (resource === "socialAccounts") {
     const rows = yield* sql<{
       amount: string;
-    }>`SELECT ((SELECT count(*) FROM active_connections c JOIN workspaces w ON w.id=c.workspace_id WHERE w.billing_account_id=${accountId} AND w.deleted_at IS NULL) + (SELECT count(*) FROM cms_connections c JOIN workspaces w ON w.id=c.workspace_id WHERE w.billing_account_id=${accountId} AND w.deleted_at IS NULL AND c.disconnected_at IS NULL))::text AS amount`.pipe(
+    }>`SELECT ((SELECT count(*) FROM active_connections c JOIN workspaces w ON w.id=c.workspace_id WHERE w.billing_account_id=${accountId} AND w.deleted_at IS NULL) + (SELECT count(*) FROM cms_connections c JOIN workspaces w ON w.id=c.workspace_id WHERE w.billing_account_id=${accountId} AND w.deleted_at IS NULL AND c.disconnected_at IS NULL) + (SELECT count(*) FROM active_channel_destinations d JOIN workspaces w ON w.id=d.workspace_id WHERE w.billing_account_id=${accountId} AND w.deleted_at IS NULL))::text AS amount`.pipe(
       Effect.orDie
     );
     return Number(rows[0]?.amount ?? 0);
@@ -193,7 +193,7 @@ const sourceUsage = Effect.fn("quotaSourceUsage")(function* (
   if (resource === "monthlyPosts") {
     const rows = yield* sql<{
       amount: string;
-    }>`SELECT ((SELECT count(*) FROM posts p JOIN workspaces w ON w.id=p.workspace_id WHERE w.billing_account_id=${accountId} AND w.deleted_at IS NULL AND p.deleted_at IS NULL AND p.created_at >= COALESCE(${period}::timestamptz,date_trunc('month',now()))) + (SELECT count(*) FROM articles p JOIN workspaces w ON w.id=p.workspace_id WHERE w.billing_account_id=${accountId} AND w.deleted_at IS NULL AND p.created_at >= COALESCE(${period}::timestamptz,date_trunc('month',now()))))::text AS amount`.pipe(
+    }>`SELECT ((SELECT count(*) FROM posts p JOIN workspaces w ON w.id=p.workspace_id WHERE w.billing_account_id=${accountId} AND w.deleted_at IS NULL AND p.deleted_at IS NULL AND p.created_at >= COALESCE(${period}::timestamptz,date_trunc('month',now()))) + (SELECT count(*) FROM articles p JOIN workspaces w ON w.id=p.workspace_id WHERE w.billing_account_id=${accountId} AND w.deleted_at IS NULL AND p.created_at >= COALESCE(${period}::timestamptz,date_trunc('month',now()))) + (SELECT count(*) FROM channel_messages p JOIN workspaces w ON w.id=p.workspace_id WHERE w.billing_account_id=${accountId} AND w.deleted_at IS NULL AND p.created_at >= COALESCE(${period}::timestamptz,date_trunc('month',now()))))::text AS amount`.pipe(
       Effect.orDie
     );
     return Number(rows[0]?.amount ?? 0);
