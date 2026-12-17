@@ -23,6 +23,7 @@ test("channel publishing routes require workspace authentication", () => {
 		channelDestinations: [
 			"list",
 			"connectTelegram",
+			"connectSlack",
 			"connectDiscord",
 			"addDestination",
 			"removeDestination",
@@ -68,6 +69,11 @@ test("channel destinations send credentials in the body and preserve recovery ID
 		params,
 		body: discordAuth,
 	});
+	const slackAuth = { botToken: "fixture-bot-token" };
+	await api.request("channelDestinations.connectSlack", {
+		params,
+		body: slackAuth,
+	});
 	const selection = {
 		expectedVersion: 3,
 		destinationIds: ["one", "two"],
@@ -100,6 +106,13 @@ test("channel destinations send credentials in the body and preserve recovery ID
 			connections + "/discord",
 			"Bearer workspace-token",
 			discordAuth,
+			"error",
+		],
+		[
+			"POST",
+			connections + "/slack",
+			"Bearer workspace-token",
+			slackAuth,
 			"error",
 		],
 		[

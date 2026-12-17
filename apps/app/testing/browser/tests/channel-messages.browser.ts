@@ -201,6 +201,30 @@ test("connects a Discord webhook without exposing its secret or offering Telegra
   ).toBeVisible();
 });
 
+test("connects a Slack bot without exposing its secret or offering Telegram topics", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.fixtureConfig = {};
+  });
+  await page.goto("/channel-messages");
+  const field = page.getByLabel("Slack bot token");
+  await field.fill("xoxb-fixture-slack-token-only");
+  await page.getByRole("button", { name: "Connect Slack" }).click();
+  await expect(
+    page.getByText("Slack workspace Launch Slack", { exact: true })
+  ).toBeVisible();
+  await expect(field).toHaveValue("");
+  await expect(page.getByLabel("Topic ID (optional)")).toHaveCount(0);
+  await page
+    .getByLabel("Slack channel ID", { exact: true })
+    .fill("C0123456789");
+  await page.getByRole("button", { name: "Add destination" }).click();
+  await expect(
+    page.getByText("C0123456789 · channel", { exact: true })
+  ).toBeVisible();
+});
+
 test("opens page two and keeps typing after a save while the new first page is delayed", async ({
   page,
 }) => {
@@ -317,5 +341,78 @@ test("shows the selected revision and keeps recovery inputs separate across two 
   ).toMatchObject({
     path: "/v1/workspaces/workspace_a/channel-messages/message_test/deliveries/send_0/resolve",
     body: { outcome: "sent", remoteMessageId: "172" },
+  });
+});
+
+test("shows exact provider IDs in delivery order only for confirmed operations", async ({
+  page,
+}) => {
+  await page.addInitScript((value) => {
+    const time = value.verifiedAt;
+    window.fixtureConfig = {
+      channelDestinations: [
+        value,
+        { ...value, id: "chat", provider: "slack", title: "Team" },
+      ],
+      channelMessages: [
+        {
+          id: "message_history",
+          workspaceId: "workspace_a",
+          draftVersion: 1,
+          draftRevisionId: "rev1",
+          content: { text: "Release", format: "plain_text", media: [] },
+          createdAt: time,
+          updatedAt: time,
+          deliveries: [
+            ["983", "984"],
+            ["1734567890.123450"],
+            ["F023ABC", "F012XYZ"],
+            ["1392233720368547758"],
+            ["stale"],
+          ].map((remoteMessageIds, index) => ({
+            id: "delivery_" + index,
+            messageId: "message_history",
+            destinationId:
+              [value.id, "chat", "chat", "removed", "removed"][index] ??
+              value.id,
+            revisionId: "rev1",
+            revisionNumber: 1,
+            operation: index === 4 ? ("edit" as const) : ("send" as const),
+            sendDeliveryId: index === 4 ? "delivery_3" : null,
+            options: {},
+            status: index === 4 ? ("failed" as const) : ("succeeded" as const),
+            remoteMessageIds,
+            remoteUrl: null,
+            error: null,
+            scheduledAt: time,
+            updatedAt: time,
+          })),
+        },
+      ],
+    };
+  }, destination);
+  await page.goto("/channel-messages");
+  await page
+    .getByLabel("Message", { exact: true })
+    .selectOption("message_history");
+  const receipts = page.getByRole("list", { name: "Provider IDs" });
+  await expect(receipts).toHaveCount(4, { timeout: 4000 });
+  await expect(receipts.getByRole("listitem")).toHaveText([
+    "983",
+    "984",
+    "1734567890.123450",
+    "F023ABC",
+    "F012XYZ",
+    "1392233720368547758",
+  ]);
+  await expect(page.getByText("stale", { exact: true })).toHaveCount(0);
+  await receipts.last().scrollIntoViewIfNeeded();
+  expect(
+    await receipts.evaluateAll((lists) =>
+      lists.every((list) => list.scrollWidth <= list.clientWidth)
+    )
+  ).toBe(true);
+  await page.screenshot({
+    path: test.info().outputPath("channel-receipts.png"),
   });
 });

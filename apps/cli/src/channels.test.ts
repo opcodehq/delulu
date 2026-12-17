@@ -130,6 +130,7 @@ it("keeps the bot token out of output and passes exact channel selections and re
 }, 20_000);
 
 it.each([
+  { provider: "slack", credentials: { botToken: "private_fixture_bot_token" } },
   {
     provider: "discord",
     credentials: { webhookUrl: "https://fixture.invalid/hook/private_token" },

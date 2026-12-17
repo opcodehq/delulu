@@ -4,7 +4,7 @@ Use a bot that belongs to the destination. Connect the token in the workspace an
 
 ## Before sending
 
-Delulu checks [chat details](https://core.telegram.org/bots/api#getchat) and [bot membership](https://core.telegram.org/bots/api#getchatmember) again at delivery. A channel needs an administrator bot with permission to post. Group members need permission to send messages. For restricted accounts the bot must still be a member. Delulu checks permissions for each photo, video or document in an album against the group's defaults or the bot's individual restrictions.
+Delulu checks the token’s bot ID, [chat details](https://core.telegram.org/bots/api#getchat) and [bot membership](https://core.telegram.org/bots/api#getchatmember) before each send or edit. A channel needs an administrator bot with permission to post. Group members need permission to send messages. For restricted accounts the bot must still be a member. Delulu checks permissions for each photo, video or document in an album against the group's defaults or the bot's individual restrictions.
 
 If permission changes or a lookup fails, Delulu stops before sending. Restore access and retry the failed delivery. When Telegram gives a rate limit with a wait of at most 15 minutes, Delulu can schedule another attempt, up to three attempts in total. A disconnect or a superseding retry during verification prevents the old attempt from sending.
 

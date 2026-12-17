@@ -140,6 +140,23 @@ it("scopes channel tools by workspace and rejects malformed schedules before del
       params: { workspaceId: "ws", ...delivery },
       payload: { outcome: "sent", remoteMessageId: "1234567890123456789" },
     });
+    await success("add_channel_destination", "accounts:write", {
+      connectionId: "slack",
+      chatId: "C0123456789",
+    });
+    expect(destinations.addDestination).toHaveBeenLastCalledWith({
+      params: { workspaceId: "ws", id: "slack" },
+      payload: { chatId: "C0123456789" },
+    });
+    await success("resolve_channel_delivery", "posts:write", {
+      ...delivery,
+      outcome: "sent",
+      remoteMessageId: "1734567890.123456",
+    });
+    expect(messages.resolve).toHaveBeenLastCalledWith({
+      params: { workspaceId: "ws", ...delivery },
+      payload: { outcome: "sent", remoteMessageId: "1734567890.123456" },
+    });
   } finally {
     await client.close();
     await server.close();

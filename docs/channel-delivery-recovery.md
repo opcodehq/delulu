@@ -2,6 +2,8 @@
 
 Review each destination separately. A queued delivery can be cancelled until its worker starts. Saving a newer draft leaves the queued revision unchanged.
 
+For confirmed sends and edits, **Delivery history** lists the saved **Provider IDs** in order. Copy the entire ID, including trailing zeros in Slack timestamps. Slack file shares can list file IDs. Use the parent message timestamp for a Slack thread reply.
+
 ## When a send or edit has an unknown outcome
 
 1. In **Channel messages**, use **Older messages** to reach drafts beyond the first 100. Under the affected destination, read **Selected revision** to see the original text, formatting, reply reference and ordered attachment IDs. The editor may show a newer draft. Open the destination using the same workspace, channel and topic. Compare the message with the selected revision, including every attachment. For an edit, check the original message ID.

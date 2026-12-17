@@ -3,9 +3,9 @@ import { Effect } from "effect";
 import {
   type ChannelDeliveryAdapter,
   ChannelDeliveryError,
-  type ChannelMedia,
   type PreparedChannelMessage,
 } from "./channel-delivery";
+import { channelFilename, downloadChannelFile } from "./channel-file";
 
 const endpoint =
   /^https:\/\/discord\.com\/api\/(?:v10\/)?webhooks\/([1-9]\d{16,19})\/[A-Za-z0-9_-]{32,200}$/;
@@ -13,7 +13,6 @@ const snowflake = /^[1-9]\d{16,19}$/;
 const markdownSpecial = /[\\`*_~|[\]<>#]/g;
 const suppressEmbeds = 4;
 const suppressNotifications = 4096;
-const safeExtension = /[^a-z0-9]/gi;
 const maxBytes = 10 * 1024 * 1024;
 const rejected = (message: string, retryAfterMs?: number) =>
   new ChannelDeliveryError({ message, outcome: "rejected", retryAfterMs });
@@ -134,38 +133,6 @@ function validate(message: PreparedChannelMessage) {
   return errors;
 }
 
-// Bound even a misreported source response before building the multipart request.
-async function download(media: ChannelMedia) {
-  const response = await fetch(media.url, {
-    redirect: "error",
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (!(response.ok && response.body)) {
-    throw new Error("Missing media");
-  }
-  const reader = response.body.getReader();
-  const bytes = new Uint8Array(media.sizeBytes);
-  let offset = 0;
-  try {
-    while (true) {
-      const chunk = await reader.read();
-      if (chunk.done) {
-        break;
-      }
-      bytes.set(chunk.value, offset);
-      offset += chunk.value.length;
-    }
-  } finally {
-    await reader.cancel();
-  }
-  if (offset !== bytes.length) {
-    throw new Error("Media size changed");
-  }
-  return new Blob([bytes], {
-    type: media.mimeType ?? "application/octet-stream",
-  });
-}
-
 function matchesAttachments(
   value: unknown,
   media: PreparedChannelMessage["media"]
@@ -213,17 +180,8 @@ const write = (input: Omit<Send, "replyToRemoteId">, editId?: string) =>
               const form = new FormData();
               form.set("payload_json", payload);
               for (const [i, m] of message.media.entries()) {
-                const file = await download(m);
-                const ext =
-                  file.type
-                    .split("/")[1]
-                    ?.split("+")[0]
-                    ?.replaceAll(safeExtension, "") || "bin";
-                form.set(
-                  "files[" + i + "]",
-                  file,
-                  "attachment-" + (i + 1) + "." + ext
-                );
+                const file = await downloadChannelFile(m);
+                form.set("files[" + i + "]", file, channelFilename(file, i));
               }
               return form;
             },
@@ -232,6 +190,7 @@ const write = (input: Omit<Send, "replyToRemoteId">, editId?: string) =>
         : undefined;
     const hook = yield* verifyDiscordWebhook(credentials);
     if (
+      hook.accountId !== destination.accountId ||
       hook.channel !== destination.remoteChatId ||
       destination.remoteThreadId !== null
     ) {

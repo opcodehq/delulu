@@ -138,6 +138,14 @@ describe("channel message HTTP contracts", () => {
     const rejected = await call(discord, "owner", "POST", invalidHook);
     expect(rejected.status).toBe(422);
     expect(await rejected.text()).not.toContain("secret-value");
+    const slack = connections + "/slack";
+    const invalidToken = { botToken: "not-a-valid-bot-secret" };
+    expect((await call(slack, "stranger", "POST", invalidToken)).status).toBe(
+      403
+    );
+    const denied = await call(slack, "owner", "POST", invalidToken);
+    expect(denied.status).toBe(422);
+    expect(await denied.text()).not.toContain(invalidToken.botToken);
   });
 });
 it("keeps the current channel draft and recoverable deliveries but releases superseded media", async () => {

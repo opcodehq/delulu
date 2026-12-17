@@ -53,7 +53,7 @@ export function ChannelMessagesClient() {
   const { workspaceId } = useWorkspaceSelection();
   return (
     <PageShell
-      description="Send saved revisions to Discord channels and Telegram channels, groups and topics."
+      description="Send saved revisions to Slack and Discord channels and Telegram channels, groups and topics."
       page="Channel messages"
       pages={["Publishing"]}
     >
@@ -307,6 +307,22 @@ function WorkspaceChannelMessages({ workspaceId }: { workspaceId: string }) {
                 <p className="text-muted-foreground text-sm">
                   {new Date(delivery.scheduledAt).toLocaleString()}
                 </p>
+                {delivery.status === "succeeded" &&
+                  delivery.remoteMessageIds.length > 0 && (
+                    <div className="text-sm">
+                      <p className="text-muted-foreground">Provider IDs</p>
+                      <ol
+                        aria-label="Provider IDs"
+                        className="list-inside list-disc"
+                      >
+                        {delivery.remoteMessageIds.map((id) => (
+                          <li key={id}>
+                            <code className="select-all break-all">{id}</code>
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  )}
                 {delivery.remoteUrl && (
                   <a
                     className="inline-flex min-h-11 items-center underline"
@@ -385,11 +401,11 @@ function WorkspaceChannelMessages({ workspaceId }: { workspaceId: string }) {
                               htmlFor={`${delivery.id}-remote`}
                             >
                               <span className="text-sm">
-                                Message ID from the message link
+                                Message ID or Slack timestamp
                               </span>
                               <Input
                                 id={`${delivery.id}-remote`}
-                                inputMode="numeric"
+                                inputMode="decimal"
                                 onChange={(event) =>
                                   setRemoteIds({
                                     ...remoteIds,
@@ -904,7 +920,11 @@ function ChannelDestinations({
           <div className="space-y-3 rounded-md border p-4" key={connection.id}>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p>
-                {connection.provider === "discord" ? "Discord webhook" : "Bot"}{" "}
+                {connection.provider === "slack"
+                  ? "Slack workspace"
+                  : connection.provider === "discord"
+                    ? "Discord webhook"
+                    : "Bot"}{" "}
                 {connection.name}
               </p>
               {canManage && (
@@ -950,7 +970,9 @@ function ChannelDestinations({
                     <span className="text-sm">
                       {connection.provider === "discord"
                         ? "Discord channel ID"
-                        : "Channel or group (@username or numeric ID)"}
+                        : connection.provider === "slack"
+                          ? "Slack channel ID"
+                          : "Channel or group (@username or numeric ID)"}
                     </span>
                     <Input
                       id={`${prefix}-${connection.id}-chat`}
@@ -958,7 +980,12 @@ function ChannelDestinations({
                       required
                     />
                   </label>
-                  {connection.provider === "discord" ? (
+                  {connection.provider === "slack" ? (
+                    <p className="text-muted-foreground text-sm">
+                      Invite the app to the channel first. Copy its ID from
+                      channel details.
+                    </p>
+                  ) : connection.provider === "discord" ? (
                     <p className="text-muted-foreground text-sm">
                       Use the channel assigned to this webhook. In Discord,
                       enable Developer Mode and copy the channel ID.
@@ -1060,6 +1087,47 @@ function ChannelDestinations({
               </p>
               <Button className="min-h-11" type="submit">
                 Connect webhook
+              </Button>
+            </fieldset>
+          </form>
+        )}
+        {canManage && available && (
+          <form
+            onSubmit={submit((form) =>
+              runEffect(
+                client.channelDestinations.connectSlack({
+                  params: { workspaceId },
+                  payload: {
+                    botToken: String(form.get("botToken")).trim(),
+                  },
+                })
+              )
+            )}
+          >
+            <fieldset
+              className="space-y-3 rounded-md border p-4"
+              disabled={busy}
+            >
+              <legend className="px-1 text-sm">
+                Connect a Slack workspace
+              </legend>
+              <label className="block space-y-1" htmlFor={prefix + "-slack"}>
+                <span className="text-sm">Slack bot token</span>
+                <Input
+                  autoComplete="off"
+                  id={prefix + "-slack"}
+                  name="botToken"
+                  required
+                  type="password"
+                />
+              </label>
+              <p className="text-muted-foreground text-sm">
+                Install your app with chat:write and channels:read. Add
+                groups:read for private channels and files:write for uploads.
+                Slack does not support silent delivery.
+              </p>
+              <Button className="min-h-11" type="submit">
+                Connect Slack
               </Button>
             </fieldset>
           </form>

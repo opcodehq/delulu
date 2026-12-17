@@ -42,7 +42,9 @@ export class ChannelDeliveryError extends Schema.TaggedError<ChannelDeliveryErro
 
 interface ChannelWriteInput {
   readonly credentials: string;
-  readonly destination: ChannelDestinationTarget;
+  readonly destination: ChannelDestinationTarget & {
+    readonly accountId: string;
+  };
   readonly message: PreparedChannelMessage;
   readonly options: ChannelSendOptions;
   /** Run after provider reads and immediately before the visible mutation. */
@@ -57,7 +59,10 @@ interface ChannelWriteInput {
  */
 export interface ChannelDeliveryAdapter {
   /** Destination-specific limits; an empty list means the send is eligible. */
-  readonly validateSend: (message: PreparedChannelMessage) => readonly string[];
+  readonly validateSend: (
+    message: PreparedChannelMessage,
+    options?: ChannelSendOptions
+  ) => readonly string[];
   /** Whether `next` can be applied to a message sent from `sent`. */
   readonly validateEdit: (
     sent: PreparedChannelMessage,

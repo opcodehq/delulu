@@ -12,6 +12,7 @@ import {
   ChannelMessageSave,
   ChannelMessageSend,
   DiscordWebhookConnect,
+  SlackBotConnect,
   TelegramBotConnect,
 } from "@delulu/core/domain/channel-message";
 import { Schema } from "effect";
@@ -74,6 +75,19 @@ export function createChannelMessageFixtures(
           workspaceId: workspaceId!,
           provider: "telegram",
           name: "@launch_bot",
+          connectedAt: now,
+        };
+        connections.push(connection);
+        return { status: 200, body: connection };
+      }
+      if (tail === "slack" && method === "POST") {
+        Schema.decodeUnknownSync(SlackBotConnect)(body);
+        record(method, path, { botToken: "[redacted]" });
+        const connection: ChannelConnectionView = {
+          id: "slack_new",
+          workspaceId: workspaceId!,
+          provider: "slack",
+          name: "Launch Slack",
           connectedAt: now,
         };
         connections.push(connection);

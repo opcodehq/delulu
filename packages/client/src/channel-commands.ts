@@ -6,6 +6,7 @@ import {
   ChannelMessageSave,
   ChannelMessageSend,
   DiscordWebhookConnect,
+  SlackBotConnect,
   TelegramBotConnect,
 } from "@delulu/core/domain/channel-message";
 import type { ApiClient } from "./client.js";
@@ -39,6 +40,13 @@ export function channelCommands(
         sites.connectDiscord({
           params: workspace,
           payload: decode(DiscordWebhookConnect, input, "Discord credentials"),
+        })
+      ),
+    connectSlack: (input: unknown) =>
+      run(
+        sites.connectSlack({
+          params: workspace,
+          payload: decode(SlackBotConnect, input, "Slack credentials"),
         })
       ),
     addDestination: (id: string, input: unknown) =>

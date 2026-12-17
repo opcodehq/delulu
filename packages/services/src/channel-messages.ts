@@ -25,6 +25,7 @@ import {
   type ChannelProvider,
   type ChannelSendOptions,
   DiscordWebhookConnect,
+  SlackBotConnect,
   TelegramBotConnect,
 } from "@delulu/core/domain/channel-message";
 import { formatChannelText } from "@delulu/core/domain/channel-message-format";
@@ -40,13 +41,19 @@ import {
 } from "./channel-delivery";
 import { discordAdapter, verifyDiscordWebhook } from "./channel-discord";
 import {
+  slackAdapter,
+  slackTimestamp,
+  verifySlackBot,
+  verifySlackChannel,
+} from "./channel-slack";
+import {
   makeTelegramAdapter,
   TelegramBotApi,
   type TelegramVerifyError,
   telegramMessageUrl,
   verifyTelegramBot,
+  verifyTelegramDelivery,
   verifyTelegramDestination,
-  verifyTelegramSend,
 } from "./channel-telegram";
 import { EntitlementPolicy } from "./entitlements";
 import { JobService } from "./jobs";
@@ -279,6 +286,11 @@ export class ChannelMessageService extends Context.Service<
       workspaceId: string,
       input: typeof DiscordWebhookConnect.Type
     ) => Effect.Effect<ChannelConnectionView, ChannelError>;
+    readonly connectSlack: (
+      auth: AuthContext,
+      workspaceId: string,
+      input: typeof SlackBotConnect.Type
+    ) => Effect.Effect<ChannelConnectionView, ChannelError>;
     readonly disconnect: (
       auth: AuthContext,
       workspaceId: string,
@@ -318,6 +330,7 @@ export class ChannelMessageService extends Context.Service<
       const adapters: Record<ChannelProvider, ChannelDeliveryAdapter> = {
         telegram: makeTelegramAdapter(telegramApi),
         discord: discordAdapter,
+        slack: slackAdapter,
       };
       const unavailableReason =
         "Channel messages are not available on this installation yet";
@@ -762,6 +775,45 @@ export class ChannelMessageService extends Context.Service<
               invalid("Select each destination once", "destinationIds")
             );
 
+      interface ReplyTarget {
+        destinationId: string;
+        status: string;
+        remoteMessageIds: string[];
+        rootText: boolean;
+      }
+      const replyTargets = (
+        workspaceId: string,
+        messageId: string,
+        destinationIds: readonly string[]
+      ) =>
+        sql<ReplyTarget>`SELECT d.destination_id, d.status, d.remote_message_ids,
+          (r.content->>'replyToMessageId' IS NULL AND jsonb_array_length(r.content->'media') = 0) AS root_text
+          FROM channel_message_deliveries d
+          JOIN channel_message_revisions r ON r.message_id = d.message_id AND r.id = d.revision_id
+          WHERE d.workspace_id = ${workspaceId} AND d.message_id = ${messageId}
+            AND d.operation = 'send' AND d.status NOT IN ('failed','cancelled')
+            AND d.destination_id IN ${sql.in(destinationIds)}`.pipe(
+          Effect.orDie
+        );
+      const replyIssue = (
+        provider: ChannelProvider,
+        target: ReplyTarget | undefined
+      ) => {
+        if (!target) {
+          return "the replied-to message was not sent here";
+        }
+        if (
+          provider === "slack" &&
+          (target.status !== "succeeded" ||
+            !target.rootText ||
+            target.remoteMessageIds.length !== 1 ||
+            !slackTimestamp.test(target.remoteMessageIds[0]!))
+        ) {
+          return "Choose a confirmed top-level Slack text message as the thread parent";
+        }
+        return null;
+      };
+
       const destinationIssues = (
         rows: readonly EligibleDestination[],
         issues: (row: EligibleDestination) => readonly string[]
@@ -833,7 +885,7 @@ export class ChannelMessageService extends Context.Service<
                 );
               }
               yield* destinationIssues(destinations, (row) =>
-                adapters[row.provider].validateSend(prepared)
+                adapters[row.provider].validateSend(prepared, value.options)
               );
               const live = yield* sql<{
                 title: string;
@@ -846,19 +898,21 @@ export class ChannelMessageService extends Context.Service<
                 );
               }
               if (prepared.replyToMessageId) {
-                const targets = yield* sql<{
-                  destinationId: string;
-                }>`SELECT destination_id FROM channel_message_deliveries WHERE workspace_id = ${workspaceId} AND message_id = ${prepared.replyToMessageId} AND operation = 'send' AND status NOT IN ('failed','cancelled') AND destination_id IN ${sql.in(value.destinationIds)}`.pipe(
-                  Effect.orDie
+                const targets = yield* replyTargets(
+                  workspaceId,
+                  prepared.replyToMessageId,
+                  value.destinationIds
                 );
-                const reachable = new Set(
-                  targets.map((row) => row.destinationId)
+                const byDestination = new Map(
+                  targets.map((row) => [row.destinationId, row])
                 );
-                yield* destinationIssues(destinations, (row) =>
-                  reachable.has(row.id)
-                    ? []
-                    : ["the replied-to message was not sent here"]
-                );
+                yield* destinationIssues(destinations, (row) => {
+                  const issue = replyIssue(
+                    row.provider,
+                    byDestination.get(row.id)
+                  );
+                  return issue ? [issue] : [];
+                });
               }
               const ids: string[] = [];
               for (const destinationId of value.destinationIds) {
@@ -1179,6 +1233,14 @@ export class ChannelMessageService extends Context.Service<
                 }>`SELECT d.remote_chat_id,c.provider FROM channel_destinations d JOIN channel_connections c ON c.id=d.connection_id WHERE d.id = ${delivery.destinationId}`.pipe(
                   Effect.orDie
                 );
+                if (
+                  (destination[0]?.provider === "slack") !==
+                  slackTimestamp.test(value.remoteMessageId)
+                ) {
+                  return yield* invalid(
+                    "Use the original provider message ID or Slack timestamp."
+                  );
+                }
                 const ids =
                   delivery.remoteMessageIds.length > 0
                     ? delivery.remoteMessageIds
@@ -1287,6 +1349,28 @@ export class ChannelMessageService extends Context.Service<
         }
       );
 
+      const connectSlack = Effect.fn("ChannelMessageService.connectSlack")(
+        function* (
+          auth: AuthContext,
+          workspaceId: string,
+          input: typeof SlackBotConnect.Type
+        ) {
+          yield* authorize(auth, workspaceId, "accounts:write");
+          yield* requireEnabled();
+          const value = yield* decode(SlackBotConnect, input);
+          const bot = yield* verifySlackBot(value.botToken).pipe(
+            Effect.mapError((e) => invalid(e.message, "connection"))
+          );
+          return yield* storeConnection(
+            auth,
+            workspaceId,
+            "slack",
+            value.botToken,
+            bot
+          );
+        }
+      );
+
       /** Ends a grant and its destinations; history stays, credentials are wiped. */
       const disconnect = Effect.fn("ChannelMessageService.disconnect")(
         function* (
@@ -1360,33 +1444,40 @@ export class ChannelMessageService extends Context.Service<
               )
             );
           const verified =
-            connection.provider === "discord"
-              ? yield* verifyDiscordWebhook(token).pipe(
-                  Effect.mapError((e) => invalid(e.message, "connection")),
-                  Effect.flatMap((hook) =>
-                    hook.accountId === connection.accountId &&
-                    value.chatId === hook.channel &&
-                    value.threadId === undefined
-                      ? Effect.succeed({
-                          kind: "channel" as const,
-                          remoteChatId: hook.channel,
-                          remoteThreadId: null,
-                          title: hook.name + " · " + hook.channel,
-                          canEdit: true,
-                        })
-                      : Effect.fail(
-                          invalid(
-                            "Enter the Discord channel ID assigned to this webhook."
-                          )
-                        )
-                  )
-                )
-              : yield* verifyTelegramDestination(telegramApi, {
+            connection.provider === "slack"
+              ? yield* verifySlackChannel(
                   token,
-                  botId: connection.accountId,
-                  chatId: value.chatId,
-                  threadId: value.threadId,
-                }).pipe(Effect.mapError(verifyError));
+                  value.chatId,
+                  connection.accountId,
+                  value.threadId
+                ).pipe(Effect.mapError((e) => invalid(e.message, "connection")))
+              : connection.provider === "discord"
+                ? yield* verifyDiscordWebhook(token).pipe(
+                    Effect.mapError((e) => invalid(e.message, "connection")),
+                    Effect.flatMap((hook) =>
+                      hook.accountId === connection.accountId &&
+                      value.chatId === hook.channel &&
+                      value.threadId === undefined
+                        ? Effect.succeed({
+                            kind: "channel" as const,
+                            remoteChatId: hook.channel,
+                            remoteThreadId: null,
+                            title: hook.name + " · " + hook.channel,
+                            canEdit: true,
+                          })
+                        : Effect.fail(
+                            invalid(
+                              "Enter the Discord channel ID assigned to this webhook."
+                            )
+                          )
+                    )
+                  )
+                : yield* verifyTelegramDestination(telegramApi, {
+                    token,
+                    botId: connection.accountId,
+                    chatId: value.chatId,
+                    threadId: value.threadId,
+                  }).pipe(Effect.mapError(verifyError));
           return yield* sql
             .withTransaction(
               Effect.gen(function* () {
@@ -1398,14 +1489,25 @@ export class ChannelMessageService extends Context.Service<
                   verified.remoteChatId,
                   verified.remoteThreadId ?? ""
                 );
-                const live =
-                  yield* sql`SELECT id FROM channel_connections WHERE id = ${connectionId} AND disconnected_at IS NULL FOR UPDATE`.pipe(
-                    Effect.orDie
-                  );
+                const live = yield* sql<{ unchanged: boolean }>`SELECT
+                    (provider = ${connection.provider} AND account_id = ${connection.accountId}
+                      AND encrypted_credentials = ${connection.encryptedCredentials}
+                      AND cipher_version = ${connection.cipherVersion}) AS unchanged
+                    FROM channel_connections
+                    WHERE id = ${connectionId} AND workspace_id = ${workspaceId}
+                      AND disconnected_at IS NULL FOR UPDATE`.pipe(
+                  Effect.orDie
+                );
                 if (!live[0]) {
                   return yield* notFound(
                     "channel_connection",
                     "Channel connection not found"
+                  );
+                }
+                if (!live[0].unchanged) {
+                  return yield* invalid(
+                    "Channel credentials changed. Verify the destination again.",
+                    "connection"
                   );
                 }
                 const previous = yield* sql<{
@@ -1544,22 +1646,29 @@ export class ChannelMessageService extends Context.Service<
           const adapter = adapters[destination.provider];
           let replyToRemoteId: string | null = null;
           if (claim.operation === "send") {
-            const issues = adapter.validateSend(message);
+            const issues = adapter.validateSend(message, claim.options);
             if (issues.length > 0) {
               return yield* invalid(issues.join("; "));
             }
             if (message.replyToMessageId) {
-              const replies = yield* sql<{
-                remoteMessageIds: string[];
-              }>`SELECT remote_message_ids FROM channel_message_deliveries WHERE workspace_id = ${workspaceId} AND message_id = ${message.replyToMessageId} AND destination_id = ${claim.destinationId} AND operation = 'send' AND status = 'succeeded'`.pipe(
-                Effect.orDie
+              const [target] = yield* replyTargets(
+                workspaceId,
+                message.replyToMessageId,
+                [claim.destinationId]
               );
-              if (!replies[0]) {
+              if (
+                target?.status !== "succeeded" ||
+                !target.remoteMessageIds[0]
+              ) {
                 return yield* invalid(
                   "The replied-to message has no confirmed send to this destination"
                 );
               }
-              replyToRemoteId = replies[0].remoteMessageIds[0]!;
+              const issue = replyIssue(destination.provider, target);
+              if (issue) {
+                return yield* invalid(issue);
+              }
+              replyToRemoteId = target.remoteMessageIds[0];
             }
           }
           const credentials = yield* cipher
@@ -1589,6 +1698,14 @@ export class ChannelMessageService extends Context.Service<
         const { destination, message, adapter, replyToRemoteId, credentials } =
           prepared.success;
         const beforeWrite = Effect.gen(function* () {
+          if (destination.provider === "telegram") {
+            yield* verifyTelegramDelivery(
+              telegramApi,
+              credentials,
+              destination,
+              message.media
+            );
+          }
           yield* checkPublisher.pipe(
             Effect.mapError(
               () =>
@@ -1609,6 +1726,10 @@ export class ChannelMessageService extends Context.Service<
               AND delivery.attempts=${claim.attempts} AND delivery.status='running'
               AND d.id=${destination.id} AND d.disconnected_at IS NULL
               AND c.id=${destination.connectionId} AND c.disconnected_at IS NULL
+              AND d.remote_chat_id=${destination.remoteChatId}
+              AND d.remote_thread_id IS NOT DISTINCT FROM ${destination.remoteThreadId}
+              AND c.provider=${destination.provider} AND c.account_id=${destination.accountId}
+              AND c.cipher_version=${destination.cipherVersion}
               AND c.encrypted_credentials=${destination.encryptedCredentials}`.pipe(
               Effect.orDie
             );
@@ -1639,24 +1760,16 @@ export class ChannelMessageService extends Context.Service<
               );
           return null;
         }
-        const result = yield* Effect.gen(function* () {
-          if (destination.provider === "telegram") {
-            yield* verifyTelegramSend(
-              telegramApi,
-              credentials,
-              destination,
-              message.media
-            );
-          }
-          return yield* adapter.send({
+        const result = yield* adapter
+          .send({
             beforeWrite,
             credentials,
             destination,
             message,
             options: claim.options,
             replyToRemoteId,
-          });
-        }).pipe(Effect.result);
+          })
+          .pipe(Effect.result);
         if (result._tag === "Success") {
           yield* sql`UPDATE channel_message_deliveries SET status = 'succeeded', remote_message_ids = ${[...result.success.remoteMessageIds]}::text[], remote_url = ${result.success.remoteUrl}, error = NULL, updated_at = now() WHERE ${owned} AND status IN ('running','unknown')`.pipe(
             Effect.orDie
@@ -1702,6 +1815,7 @@ export class ChannelMessageService extends Context.Service<
         destinations,
         connectTelegram,
         connectDiscord,
+        connectSlack,
         disconnect,
         addDestination,
         removeDestination,

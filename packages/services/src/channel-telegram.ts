@@ -438,7 +438,7 @@ export const verifyTelegramBot = (
             accountId: String(bot.id),
             name: "@" + bot.username,
           })
-        : Effect.fail({ _tag: "unavailable" } as const)
+        : Effect.fail<TelegramVerifyError>({ _tag: "unavailable" })
     )
   );
 
@@ -470,6 +470,12 @@ export const verifyTelegramDestination = Effect.fnUntraced(function* (
   ) {
     return yield* Effect.fail(
       invalid("Invalid Telegram chat or bot identifier")
+    );
+  }
+  const bot = yield* verifyTelegramBot(api, input.token);
+  if (bot.accountId !== input.botId) {
+    return yield* Effect.fail(
+      invalid("The Telegram bot changed. Reconnect the selected bot.")
     );
   }
   const chat = yield* api
@@ -566,7 +572,7 @@ export const verifyTelegramDestination = Effect.fnUntraced(function* (
 });
 
 /** Scheduled permissions can change after connection. These are reads only. */
-export const verifyTelegramSend = Effect.fnUntraced(function* (
+export const verifyTelegramDelivery = Effect.fnUntraced(function* (
   api: TelegramBotApi["Service"],
   token: string,
   destination: ChannelDestinationTarget & { accountId: string },

@@ -88,6 +88,15 @@ export const createChannelDestinationEffects = defineResourceEffects(
             payload,
           }),
       }),
+    connectSlack: (workspaceId: string) =>
+      mutationEffect({
+        mutationKey: workspaceKeys.resource(workspaceId, "channel-connections"),
+        effect: (payload: EndpointPayload<Destinations["connectSlack"]>) =>
+          client.channelDestinations.connectSlack({
+            params: { workspaceId },
+            payload,
+          }),
+      }),
     addDestination: (workspaceId: string, id: string) =>
       mutationEffect({
         mutationKey: workspaceKeys.resource(workspaceId, "channel-connections"),

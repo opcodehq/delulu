@@ -91,6 +91,13 @@ class ClientTests(LocalServer):
         self.assertEqual((method, path, auth), ("POST", "/v1/workspaces/ws/channel-connections/discord", "Bearer fixture"))
         self.assertEqual(json.loads(body), credentials)
 
+    def test_connect_slack(self):
+        credentials = {"botToken": "fixture-bot-token"}
+        self.client.channel_destinations_connect_slack(workspace_id="ws", body=credentials)
+        method, path, auth, body = self.server.calls[0]
+        self.assertEqual((method, path, auth), ("POST", "/v1/workspaces/ws/channel-connections/slack", "Bearer fixture"))
+        self.assertEqual(json.loads(body), credentials)
+
     def test_public_contract(self):
         self.assertGreaterEqual(len(Client.operations), 78)
         for name, method in Client.operations.items():

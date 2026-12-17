@@ -493,7 +493,7 @@ ChannelMessagesResolveBodyOption1 = TypedDict("ChannelMessagesResolveBodyOption1
 ChannelDestinationsListResponseConnectionsItem = TypedDict("ChannelDestinationsListResponseConnectionsItem", {
     'id': str,
     'workspaceId': str,
-    'provider': Literal['telegram', 'discord'],
+    'provider': Literal['telegram', 'discord', 'slack'],
     'name': str,
     'connectedAt': str,
 })
@@ -501,7 +501,7 @@ ChannelDestinationsListResponseConnectionsItem = TypedDict("ChannelDestinationsL
 ChannelDestinationsListResponseDestinationsItem = TypedDict("ChannelDestinationsListResponseDestinationsItem", {
     'id': str,
     'connectionId': str,
-    'provider': Literal['telegram', 'discord'],
+    'provider': Literal['telegram', 'discord', 'slack'],
     'kind': Literal['channel', 'group', 'topic'],
     'title': str,
     'remoteChatId': str,
@@ -523,6 +523,10 @@ ChannelDestinationsConnectTelegramBody = TypedDict("ChannelDestinationsConnectTe
 
 ChannelDestinationsConnectDiscordBody = TypedDict("ChannelDestinationsConnectDiscordBody", {
     'webhookUrl': str,
+})
+
+ChannelDestinationsConnectSlackBody = TypedDict("ChannelDestinationsConnectSlackBody", {
+    'botToken': str,
 })
 
 ChannelDestinationsAddDestinationBody = TypedDict("ChannelDestinationsAddDestinationBody", {
@@ -1450,6 +1454,7 @@ class Client(Transport):
         'channelDestinations.list': 'channel_destinations_list',
         'channelDestinations.connectTelegram': 'channel_destinations_connect_telegram',
         'channelDestinations.connectDiscord': 'channel_destinations_connect_discord',
+        'channelDestinations.connectSlack': 'channel_destinations_connect_slack',
         'channelDestinations.disconnect': 'channel_destinations_disconnect',
         'channelDestinations.addDestination': 'channel_destinations_add_destination',
         'channelDestinations.removeDestination': 'channel_destinations_remove_destination',
@@ -1718,6 +1723,11 @@ class Client(Transport):
     def channel_destinations_connect_discord(self, *, workspace_id: str, body: ChannelDestinationsConnectDiscordBody) -> ChannelDestinationsListResponseConnectionsItem:
         """channelDestinations.connectDiscord"""
         return self._request('POST', '/v1/workspaces/{workspaceId}/channel-connections/discord', authenticated=True,
+                             params={'workspaceId': workspace_id}, query={}, body=body)
+
+    def channel_destinations_connect_slack(self, *, workspace_id: str, body: ChannelDestinationsConnectSlackBody) -> ChannelDestinationsListResponseConnectionsItem:
+        """channelDestinations.connectSlack"""
+        return self._request('POST', '/v1/workspaces/{workspaceId}/channel-connections/slack', authenticated=True,
                              params={'workspaceId': workspace_id}, query={}, body=body)
 
     def channel_destinations_disconnect(self, *, workspace_id: str, id: str) -> CmsConnectionsDisconnectResponse:

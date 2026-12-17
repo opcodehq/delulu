@@ -26,6 +26,7 @@ const input = {
   beforeWrite: Effect.void,
   credentials,
   destination: {
+    accountId: id,
     kind: "channel" as const,
     remoteChatId: channel,
     remoteThreadId: null,
@@ -225,4 +226,21 @@ it("stops an edit when the delivery loses authorization before writing", async (
   );
   expect(result).toBe(error);
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("refuses another webhook in the same channel", async () => {
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(hook())
+    .mockResolvedValueOnce(receipt());
+  vi.stubGlobal("fetch", fetcher);
+  await expect(
+    Effect.runPromise(
+      discordAdapter.send({
+        ...input,
+        destination: { ...input.destination, accountId: guild },
+      })
+    )
+  ).rejects.toMatchObject({ outcome: "rejected" });
+  expect(fetcher).toHaveBeenCalledOnce();
 });

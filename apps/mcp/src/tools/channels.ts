@@ -73,7 +73,7 @@ export function registerChannelTools(server: McpServer, client: ClientSource) {
     "add_channel_destination",
     {
       description:
-        "Verify a destination for an existing connection with user approval. Use a Telegram chat and optional topic ID or a Discord channel ID string.",
+        "Verify a destination for an existing connection with user approval. Use a Telegram chat and optional topic ID or a Discord or Slack channel ID string.",
       inputSchema: z
         .object({
           workspaceId,
