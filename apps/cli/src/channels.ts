@@ -6,7 +6,10 @@ import { type CommandContext, usageError } from "./runtime.js";
 
 type Channels = ReturnType<typeof channelCommands>;
 async function connect(api: Channels, provider: string) {
-  const connectors = new Map([["telegram", api.connectTelegram]]);
+  const connectors = new Map([
+    ["discord", api.connectDiscord],
+    ["telegram", api.connectTelegram],
+  ]);
   const submit = connectors.get(provider);
   if (!submit) {
     throw usageError(
@@ -50,7 +53,7 @@ export function registerChannelCommands(
     .action(() => execute("Channel destinations", (api) => api.destinations()));
   group
     .command("connect <provider>")
-    .description("Connect Telegram using credential JSON on stdin")
+    .description("Connect Telegram or Discord using credential JSON on stdin")
     .action((provider: string) =>
       execute("Channel connection", (api) => connect(api, provider))
     );

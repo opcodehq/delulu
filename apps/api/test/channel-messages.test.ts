@@ -128,6 +128,16 @@ describe("channel message HTTP contracts", () => {
       botToken: "not-a-token",
     });
     expect(malformed.status).toBe(400);
+    const invalidHook = {
+      webhookUrl: "https://untrusted.example/secret-value",
+    };
+    const discord = connections + "/discord";
+    expect((await call(discord, "stranger", "POST", invalidHook)).status).toBe(
+      403
+    );
+    const rejected = await call(discord, "owner", "POST", invalidHook);
+    expect(rejected.status).toBe(422);
+    expect(await rejected.text()).not.toContain("secret-value");
   });
 });
 it("keeps the current channel draft and recoverable deliveries but releases superseded media", async () => {

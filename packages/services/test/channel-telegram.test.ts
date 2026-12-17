@@ -1,5 +1,6 @@
 import { Effect } from "effect";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { ChannelDeliveryError } from "../src/channel-delivery";
 import {
   makeTelegramAdapter,
   verifyTelegramDestination,
@@ -7,6 +8,7 @@ import {
 
 const chat = { id: -1_001_234_567_890 };
 const input = {
+  beforeWrite: Effect.void,
   credentials: "fixture",
   destination: {
     kind: "topic" as const,
@@ -139,4 +141,24 @@ it("checks the actual permissions of every album item", async () => {
   await expect(verify(group, member, "@launch", media)).resolves.toMatchObject({
     kind: "topic",
   });
+});
+
+it("stops an edit when the delivery loses authorization before writing", async () => {
+  const request = vi.fn(() => Effect.succeed(receipt));
+  const provider = makeTelegramAdapter({ request });
+  const error = new ChannelDeliveryError({
+    outcome: "rejected",
+    message: "Access revoked",
+  });
+  const result = await Effect.runPromise(
+    provider
+      .edit({
+        ...input,
+        remoteMessageIds: ["41"],
+        beforeWrite: Effect.fail(error),
+      })
+      .pipe(Effect.flip)
+  );
+  expect(result).toBe(error);
+  expect(request).toHaveBeenCalledTimes(0);
 });

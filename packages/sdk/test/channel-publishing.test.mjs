@@ -23,6 +23,7 @@ test("channel publishing routes require workspace authentication", () => {
 		channelDestinations: [
 			"list",
 			"connectTelegram",
+			"connectDiscord",
 			"addDestination",
 			"removeDestination",
 			"disconnect",
@@ -60,6 +61,13 @@ test("channel destinations send credentials in the body and preserve recovery ID
 		params,
 		body: credentials,
 	});
+	const discordAuth = {
+		webhookUrl: "https://fixture.invalid/hook/test-secret",
+	};
+	await api.request("channelDestinations.connectDiscord", {
+		params,
+		body: discordAuth,
+	});
 	const selection = {
 		expectedVersion: 3,
 		destinationIds: ["one", "two"],
@@ -85,6 +93,13 @@ test("channel destinations send credentials in the body and preserve recovery ID
 			connections + "/telegram",
 			"Bearer workspace-token",
 			credentials,
+			"error",
+		],
+		[
+			"POST",
+			connections + "/discord",
+			"Bearer workspace-token",
+			discordAuth,
 			"error",
 		],
 		[

@@ -2,6 +2,7 @@
 
 import { runEffect, workspaceKeys } from "@delulu/client";
 import type {
+  ChannelConnectionView,
   ChannelDeliveryView,
   ChannelDestinationView,
   ChannelMessageView,
@@ -52,7 +53,7 @@ export function ChannelMessagesClient() {
   const { workspaceId } = useWorkspaceSelection();
   return (
     <PageShell
-      description="Write messages and send saved revisions to Telegram channels, groups and topics."
+      description="Send saved revisions to Discord channels and Telegram channels, groups and topics."
       page="Channel messages"
       pages={["Publishing"]}
     >
@@ -313,7 +314,7 @@ function WorkspaceChannelMessages({ workspaceId }: { workspaceId: string }) {
                     rel="noreferrer"
                     target="_blank"
                   >
-                    Open in Telegram
+                    Open sent message
                   </a>
                 )}
                 {delivery.error && <output>{delivery.error}</output>}
@@ -384,7 +385,7 @@ function WorkspaceChannelMessages({ workspaceId }: { workspaceId: string }) {
                               htmlFor={`${delivery.id}-remote`}
                             >
                               <span className="text-sm">
-                                Telegram message ID (from the message link)
+                                Message ID from the message link
                               </span>
                               <Input
                                 id={`${delivery.id}-remote`}
@@ -441,7 +442,7 @@ function WorkspaceChannelMessages({ workspaceId }: { workspaceId: string }) {
         </Card>
       )}
       {permissions.canViewAccounts && destinations.data && (
-        <TelegramDestinations
+        <ChannelDestinations
           available={available}
           canManage={permissions.canManageSocials}
           data={destinations.data}
@@ -731,7 +732,7 @@ function MessageEditor({
               Send or edit the saved revision
             </legend>
             {destinations.length === 0 && (
-              <p>Connect a Telegram bot and add a destination first.</p>
+              <p>Connect a channel and add a destination first.</p>
             )}
             {destinations.map((destination) => (
               <label className={checkClass} key={destination.id}>
@@ -816,7 +817,7 @@ function MessageEditor({
   );
 }
 
-function TelegramDestinations({
+function ChannelDestinations({
   workspaceId,
   data,
   available,
@@ -824,7 +825,7 @@ function TelegramDestinations({
 }: {
   workspaceId: string;
   data: {
-    connections: readonly { id: string; name: string }[];
+    connections: readonly ChannelConnectionView[];
     destinations: readonly ChannelDestinationView[];
   };
   available: boolean;
@@ -863,7 +864,7 @@ function TelegramDestinations({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Telegram destinations</CardTitle>
+        <CardTitle>Channel destinations</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
         {error && <p role="alert">{error}</p>}
@@ -902,7 +903,10 @@ function TelegramDestinations({
         {data.connections.map((connection) => (
           <div className="space-y-3 rounded-md border p-4" key={connection.id}>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <p>Bot {connection.name}</p>
+              <p>
+                {connection.provider === "discord" ? "Discord webhook" : "Bot"}{" "}
+                {connection.name}
+              </p>
               {canManage && (
                 <Button
                   className="min-h-11"
@@ -944,7 +948,9 @@ function TelegramDestinations({
                     htmlFor={`${prefix}-${connection.id}-chat`}
                   >
                     <span className="text-sm">
-                      Channel or group (@username or numeric ID)
+                      {connection.provider === "discord"
+                        ? "Discord channel ID"
+                        : "Channel or group (@username or numeric ID)"}
                     </span>
                     <Input
                       id={`${prefix}-${connection.id}-chat`}
@@ -952,21 +958,30 @@ function TelegramDestinations({
                       required
                     />
                   </label>
-                  <label
-                    className="block space-y-1"
-                    htmlFor={`${prefix}-${connection.id}-thread`}
-                  >
-                    <span className="text-sm">Topic ID (optional)</span>
-                    <Input
-                      id={`${prefix}-${connection.id}-thread`}
-                      inputMode="numeric"
-                      name="threadId"
-                    />
-                  </label>
-                  <p className="text-muted-foreground text-sm">
-                    Add the bot to the chat first. In channels it must be an
-                    administrator allowed to post messages.
-                  </p>
+                  {connection.provider === "discord" ? (
+                    <p className="text-muted-foreground text-sm">
+                      Use the channel assigned to this webhook. In Discord,
+                      enable Developer Mode and copy the channel ID.
+                    </p>
+                  ) : (
+                    <>
+                      <label
+                        className="block space-y-1"
+                        htmlFor={`${prefix}-${connection.id}-thread`}
+                      >
+                        <span className="text-sm">Topic ID (optional)</span>
+                        <Input
+                          id={`${prefix}-${connection.id}-thread`}
+                          inputMode="numeric"
+                          name="threadId"
+                        />
+                      </label>
+                      <p className="text-muted-foreground text-sm">
+                        Add the bot to the chat first. In channels it must be an
+                        administrator allowed to post messages.
+                      </p>
+                    </>
+                  )}
                   <Button className="min-h-11" type="submit">
                     Add destination
                   </Button>
@@ -1004,6 +1019,47 @@ function TelegramDestinations({
               </label>
               <Button className="min-h-11" type="submit">
                 Connect bot
+              </Button>
+            </fieldset>
+          </form>
+        )}
+        {canManage && available && (
+          <form
+            onSubmit={submit((form) =>
+              runEffect(
+                client.channelDestinations.connectDiscord({
+                  params: { workspaceId },
+                  payload: {
+                    webhookUrl: String(form.get("webhookUrl")).trim(),
+                  },
+                })
+              )
+            )}
+          >
+            <fieldset
+              className="space-y-3 rounded-md border p-4"
+              disabled={busy}
+            >
+              <legend className="px-1 text-sm">
+                Connect a Discord channel
+              </legend>
+              <label className="block space-y-1" htmlFor={prefix + "-webhook"}>
+                <span className="text-sm">Discord webhook URL</span>
+                <Input
+                  autoComplete="off"
+                  id={prefix + "-webhook"}
+                  name="webhookUrl"
+                  required
+                  type="password"
+                />
+              </label>
+              <p className="text-muted-foreground text-sm">
+                Create an incoming webhook in Discord channel settings under
+                Integrations. Messages can contain up to 2,000 formatted
+                characters and 10 MiB of files. Mentions are disabled.
+              </p>
+              <Button className="min-h-11" type="submit">
+                Connect webhook
               </Button>
             </fieldset>
           </form>

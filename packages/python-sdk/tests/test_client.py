@@ -84,6 +84,13 @@ class ClientTests(LocalServer):
             ("GET", "/v1/workspaces/ws/channel-messages?cursor=ws%3A123%3Aabc", "Bearer fixture", None),
         ])
 
+    def test_connect_discord(self):
+        credentials = {"webhookUrl": "https://fixture.invalid/hook/test-secret"}
+        self.client.channel_destinations_connect_discord(workspace_id="ws", body=credentials)
+        method, path, auth, body = self.server.calls[0]
+        self.assertEqual((method, path, auth), ("POST", "/v1/workspaces/ws/channel-connections/discord", "Bearer fixture"))
+        self.assertEqual(json.loads(body), credentials)
+
     def test_public_contract(self):
         self.assertGreaterEqual(len(Client.operations), 78)
         for name, method in Client.operations.items():

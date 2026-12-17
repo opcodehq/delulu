@@ -16713,13 +16713,10 @@
                             "type": "string"
                           },
                           "provider": {
-                            "anyOf": [
-                              {
-                                "type": "string",
-                                "enum": [
-                                  "telegram"
-                                ]
-                              }
+                            "type": "string",
+                            "enum": [
+                              "telegram",
+                              "discord"
                             ]
                           },
                           "name": {
@@ -16751,13 +16748,10 @@
                             "type": "string"
                           },
                           "provider": {
-                            "anyOf": [
-                              {
-                                "type": "string",
-                                "enum": [
-                                  "telegram"
-                                ]
-                              }
+                            "type": "string",
+                            "enum": [
+                              "telegram",
+                              "discord"
                             ]
                           },
                           "kind": {
@@ -16949,13 +16943,10 @@
                       "type": "string"
                     },
                     "provider": {
-                      "anyOf": [
-                        {
-                          "type": "string",
-                          "enum": [
-                            "telegram"
-                          ]
-                        }
+                      "type": "string",
+                      "enum": [
+                        "telegram",
+                        "discord"
                       ]
                     },
                     "name": {
@@ -17071,6 +17062,170 @@
                 },
                 "required": [
                   "botToken"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/v1/workspaces/{workspaceId}/channel-connections/discord": {
+      "post": {
+        "tags": [
+          "Channel connections"
+        ],
+        "operationId": "channelDestinations.connectDiscord",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "workspaceId": {
+                      "type": "string"
+                    },
+                    "provider": {
+                      "type": "string",
+                      "enum": [
+                        "telegram",
+                        "discord"
+                      ]
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "connectedAt": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "workspaceId",
+                    "provider",
+                    "name",
+                    "connectedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "QuotaExceededError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotaExceededErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "ValidationError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorEncoded"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "RateLimitedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ProviderUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "webhookUrl": {
+                    "type": "string",
+                    "maxLength": 300
+                  }
+                },
+                "required": [
+                  "webhookUrl"
                 ],
                 "additionalProperties": false
               }
@@ -17256,13 +17411,10 @@
                       "type": "string"
                     },
                     "provider": {
-                      "anyOf": [
-                        {
-                          "type": "string",
-                          "enum": [
-                            "telegram"
-                          ]
-                        }
+                      "type": "string",
+                      "enum": [
+                        "telegram",
+                        "discord"
                       ]
                     },
                     "kind": {

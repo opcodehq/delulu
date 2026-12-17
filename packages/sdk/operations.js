@@ -562,6 +562,19 @@ const catalog = {
       "200": "json"
     }
   },
+  "channelDestinations.connectDiscord": {
+    "method": "POST",
+    "path": "/v1/workspaces/{workspaceId}/channel-connections/discord",
+    "pathParams": [
+      "workspaceId"
+    ],
+    "queryParams": [],
+    "headerParams": [],
+    "authenticated": true,
+    "successResponses": {
+      "200": "json"
+    }
+  },
   "channelDestinations.disconnect": {
     "method": "DELETE",
     "path": "/v1/workspaces/{workspaceId}/channel-connections/{id}",

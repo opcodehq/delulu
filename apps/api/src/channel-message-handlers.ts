@@ -87,6 +87,11 @@ export const ChannelDestinationHandlers = HttpApiBuilder.group(
           messages.connectTelegram(auth, params.workspaceId, payload)
         )
       )
+      .handle("connectDiscord", ({ params, payload }) =>
+        withAuth((auth) =>
+          messages.connectDiscord(auth, params.workspaceId, payload)
+        )
+      )
       .handle("disconnect", ({ params }) =>
         withAuth((auth) =>
           messages.disconnect(auth, params.workspaceId, params.id)

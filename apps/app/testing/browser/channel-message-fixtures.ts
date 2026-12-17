@@ -11,6 +11,7 @@ import {
   ChannelMessageEdit,
   ChannelMessageSave,
   ChannelMessageSend,
+  DiscordWebhookConnect,
   TelegramBotConnect,
 } from "@delulu/core/domain/channel-message";
 import { Schema } from "effect";
@@ -78,6 +79,19 @@ export function createChannelMessageFixtures(
         connections.push(connection);
         return { status: 200, body: connection };
       }
+      if (tail === "discord" && method === "POST") {
+        Schema.decodeUnknownSync(DiscordWebhookConnect)(body);
+        record(method, path, { webhookUrl: "[redacted]" });
+        const connection: ChannelConnectionView = {
+          id: "discord_new",
+          workspaceId: workspaceId!,
+          provider: "discord",
+          name: "Launch Discord",
+          connectedAt: now,
+        };
+        connections.push(connection);
+        return { status: 200, body: connection };
+      }
       const [connectionId, resource] = tail?.split("/") ?? [];
       if (resource === "destinations" && method === "POST") {
         const input = Schema.decodeUnknownSync(ChannelDestinationAdd)(body);
@@ -85,7 +99,9 @@ export function createChannelMessageFixtures(
         const destination: ChannelDestinationView = {
           id: `destination_${destinations.length + 1}`,
           connectionId: connectionId!,
-          provider: "telegram",
+          provider:
+            connections.find((c) => c.id === connectionId)?.provider ??
+            "telegram",
           kind: input.threadId ? "topic" : "channel",
           title: input.chatId,
           remoteChatId: "-1001234567890",

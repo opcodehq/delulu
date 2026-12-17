@@ -5,6 +5,7 @@ import {
   ChannelMessageEdit,
   ChannelMessageSave,
   ChannelMessageSend,
+  DiscordWebhookConnect,
   TelegramBotConnect,
 } from "@delulu/core/domain/channel-message";
 import type { ApiClient } from "./client.js";
@@ -31,6 +32,13 @@ export function channelCommands(
         sites.connectTelegram({
           params: workspace,
           payload: decode(TelegramBotConnect, input, "Telegram credentials"),
+        })
+      ),
+    connectDiscord: (input: unknown) =>
+      run(
+        sites.connectDiscord({
+          params: workspace,
+          payload: decode(DiscordWebhookConnect, input, "Discord credentials"),
         })
       ),
     addDestination: (id: string, input: unknown) =>

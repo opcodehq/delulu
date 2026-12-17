@@ -295,63 +295,82 @@ export const makeTelegramAdapter = (
     }
     return [...issues, ...textIssues(next, sent.media.length > 0)];
   },
-  send: ({ credentials, destination, message, options, replyToRemoteId }) =>
-    api
-      .request(
-        credentials,
-        buildTelegramSend({
-          chatId: destination.remoteChatId,
-          threadId: destination.remoteThreadId,
-          text: message.formatted.text,
-          entities: telegramEntities(message.formatted.spans),
-          attachments: attachments(message),
-          disableLinkPreview: options.disableLinkPreview,
-          silent: options.silent,
-          replyToMessageId: replyToRemoteId,
-        })
-      )
-      .pipe(
-        Effect.mapError(failure),
-        Effect.flatMap((result) => {
-          const ids = confirmedMessages(
-            result,
-            destination,
-            Math.max(1, message.media.length)
-          );
-          return ids
-            ? Effect.succeed({
-                remoteMessageIds: ids,
-                remoteUrl: telegramMessageUrl(
-                  destination.remoteChatId,
-                  ids[0]!
-                ),
-              })
-            : Effect.fail(unconfirmed());
-        })
-      ),
-  edit: ({ credentials, destination, message, remoteMessageIds, options }) =>
-    api
-      .request(
-        credentials,
-        buildTelegramEdit({
-          chatId: destination.remoteChatId,
-          messageId: remoteMessageIds[0]!,
-          text: message.formatted.text,
-          entities: telegramEntities(message.formatted.spans),
-          hasMedia: message.media.length > 0,
-          disableLinkPreview: options.disableLinkPreview,
-        })
-      )
-      .pipe(
-        Effect.flatMap((result) =>
-          confirmedMessages(result, destination, 1)?.[0] === remoteMessageIds[0]
-            ? Effect.void
-            : Effect.fail(unconfirmed())
-        ),
-        Effect.catchTag("TelegramApiError", (error) =>
-          isNotModified(error) ? Effect.void : Effect.fail(failure(error))
+  send: ({
+    beforeWrite,
+    credentials,
+    destination,
+    message,
+    options,
+    replyToRemoteId,
+  }) =>
+    Effect.andThen(beforeWrite, () =>
+      api
+        .request(
+          credentials,
+          buildTelegramSend({
+            chatId: destination.remoteChatId,
+            threadId: destination.remoteThreadId,
+            text: message.formatted.text,
+            entities: telegramEntities(message.formatted.spans),
+            attachments: attachments(message),
+            disableLinkPreview: options.disableLinkPreview,
+            silent: options.silent,
+            replyToMessageId: replyToRemoteId,
+          })
         )
-      ),
+        .pipe(
+          Effect.mapError(failure),
+          Effect.flatMap((result) => {
+            const ids = confirmedMessages(
+              result,
+              destination,
+              Math.max(1, message.media.length)
+            );
+            return ids
+              ? Effect.succeed({
+                  remoteMessageIds: ids,
+                  remoteUrl: telegramMessageUrl(
+                    destination.remoteChatId,
+                    ids[0]!
+                  ),
+                })
+              : Effect.fail(unconfirmed());
+          })
+        )
+    ),
+  edit: ({
+    beforeWrite,
+    credentials,
+    destination,
+    message,
+    remoteMessageIds,
+    options,
+  }) =>
+    Effect.andThen(beforeWrite, () =>
+      api
+        .request(
+          credentials,
+          buildTelegramEdit({
+            chatId: destination.remoteChatId,
+            messageId: remoteMessageIds[0]!,
+            text: message.formatted.text,
+            entities: telegramEntities(message.formatted.spans),
+            hasMedia: message.media.length > 0,
+            disableLinkPreview: options.disableLinkPreview,
+          })
+        )
+        .pipe(
+          Effect.flatMap((result) =>
+            confirmedMessages(result, destination, 1)?.[0] ===
+            remoteMessageIds[0]
+              ? Effect.void
+              : Effect.fail(unconfirmed())
+          ),
+          Effect.catchTag("TelegramApiError", (error) =>
+            isNotModified(error) ? Effect.void : Effect.fail(failure(error))
+          )
+        )
+    ),
 });
 
 const Bot = Schema.Struct({

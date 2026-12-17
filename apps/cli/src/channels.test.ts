@@ -131,6 +131,10 @@ it("keeps the bot token out of output and passes exact channel selections and re
 
 it.each([
   {
+    provider: "discord",
+    credentials: { webhookUrl: "https://fixture.invalid/hook/private_token" },
+  },
+  {
     provider: "telegram",
     credentials: { botToken: "12345:private_fixture_token_for_tests" },
   },

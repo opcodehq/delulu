@@ -13,7 +13,7 @@ import { PgClient } from "@effect/sql-pg";
 import { Effect, String as EffectString, Fiber, Layer, Redacted } from "effect";
 import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AuthorizationService } from "../../src/authorization";
 import {
   ChannelMessageService,
@@ -1199,6 +1199,111 @@ describe("channel message delivery", () => {
       })
     );
   });
+});
+
+it.each([
+  "normal",
+  "disconnect",
+  "retry",
+  "revocation",
+])("checks Discord delivery ownership during webhook verification (%s)", async (scenario) => {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let wait = false;
+  const id = "123456789012345678";
+  const channel = "234567890123456789";
+  const webhookUrl =
+    "https://discord.com/api/webhooks/" +
+    id +
+    "/fixture_token_1234567890123456789012";
+  const fetcher = vi.fn(async (url: string) => {
+    if (wait && url === webhookUrl) {
+      wait = false;
+      started.resolve();
+      await release.promise;
+    }
+    return url === webhookUrl
+      ? Response.json({
+          type: 1,
+          id,
+          channel_id: channel,
+          guild_id: "345678901234567890",
+          name: "Launch",
+        })
+      : Response.json({
+          id: "456789012345678901",
+          webhook_id: id,
+          channel_id: channel,
+        });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    await harness().run(
+      Effect.gen(function* () {
+        const { auth, service, workspaceId, message } = yield* fixture;
+        const connection = yield* service.connectDiscord(auth, workspaceId, {
+          webhookUrl,
+        });
+        expect(connection.provider).toBe("discord");
+        const sql = yield* SqlClient.SqlClient;
+        const rows = yield* sql<{
+          encryptedCredentials: string;
+        }>`SELECT encrypted_credentials FROM channel_connections WHERE id=${connection.id}`;
+        expect(rows[0]?.encryptedCredentials).not.toContain("fixture_token");
+        const mismatch = yield* service
+          .addDestination(auth, workspaceId, connection.id, { chatId: "1234" })
+          .pipe(Effect.flip);
+        expect(mismatch._tag).toBe("ValidationError");
+        const destination = yield* service.addDestination(
+          auth,
+          workspaceId,
+          connection.id,
+          { chatId: channel }
+        );
+        expect(destination.provider).toBe("discord");
+        const sender =
+          scenario === "revocation"
+            ? yield* addMember(workspaceId, "admin")
+            : auth;
+        const sent = yield* service.send(
+          sender,
+          workspaceId,
+          message.id,
+          sendCommand([destination.id])
+        );
+        const delivery = sent.data[0]!;
+        const args = [auth, workspaceId, message.id] as const;
+        const run = service.executeDelivery(workspaceId, delivery.id);
+        wait = true;
+        const first = yield* Effect.forkChild(run);
+        yield* Effect.promise(() => started.promise);
+        if (scenario === "disconnect") {
+          yield* service.disconnect(auth, workspaceId, connection.id);
+        } else if (scenario === "retry") {
+          yield* run;
+          yield* service.resolve(...args, delivery.id, { outcome: "not_sent" });
+          yield* service.retry(...args, delivery.id);
+          yield* run;
+        } else if (scenario === "revocation") {
+          yield* sql`DELETE FROM workspace_members WHERE workspace_id=${workspaceId} AND user_id=${sender.userId}`;
+        }
+        release.resolve();
+        yield* Fiber.join(first);
+        yield* run;
+        const latest = yield* service.get(...args);
+        const published = scenario === "normal" || scenario === "retry";
+        expect(latest.deliveries[0]).toMatchObject({
+          status: published ? "succeeded" : "failed",
+          remoteMessageIds: published ? ["456789012345678901"] : [],
+        });
+        expect(
+          fetcher.mock.calls.filter(([url]) => url.endsWith("?wait=true"))
+        ).toHaveLength(published ? 1 : 0);
+      })
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it.each([
