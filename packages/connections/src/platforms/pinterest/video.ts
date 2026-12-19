@@ -89,7 +89,7 @@ async function uploadVideo(
     const response = await fetch(upload.upload_url, {
       method: "POST",
       signal,
-      redirect: "error",
+      redirect: "manual",
       duplex: "half",
       headers: {
         "content-type": `multipart/form-data; boundary=${boundary}`,

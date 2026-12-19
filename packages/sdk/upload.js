@@ -77,7 +77,7 @@ export async function uploadMedia(
 		signal,
 		headers: { "content-type": file.type, "if-none-match": "*" },
 		credentials: "omit",
-		redirect: "error",
+		redirect: "manual",
 		referrerPolicy: "no-referrer",
 	}).catch(() => {
 		signal?.throwIfAborted();

@@ -90,7 +90,7 @@ const request = (
           method: read ? "GET" : "POST",
           headers: { authorization: "Bearer " + token },
           body: read ? undefined : body,
-          redirect: "error",
+          redirect: "manual",
           signal: AbortSignal.timeout(20_000),
         }
       );
@@ -298,7 +298,7 @@ const upload = (
           method: "POST",
           body: file,
           headers: { "content-type": "application/octet-stream" },
-          redirect: "error",
+          redirect: "manual",
           signal: AbortSignal.timeout(30_000),
         }),
       catch: unavailable,

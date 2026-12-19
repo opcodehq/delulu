@@ -94,7 +94,7 @@ export const fetchInsightsJson = Effect.fn("LiveInsights.fetchJson")(function* <
         ...(videoPage
           ? { method: "POST", body: JSON.stringify(videoPage) }
           : {}),
-        redirect: "error",
+        redirect: "manual",
         signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
       }),
     catch: () => providerError(provider + " insights request failed", true),

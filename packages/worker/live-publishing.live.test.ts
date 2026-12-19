@@ -1629,7 +1629,7 @@ describe("live publishing case selection", () => {
       expect(request).toHaveBeenCalledTimes(1);
       expect(request).toHaveBeenCalledWith(
         stable,
-        expect.objectContaining({ redirect: "error", credentials: "omit" })
+        expect.objectContaining({ redirect: "manual", credentials: "omit" })
       );
       for (const response of [
         new Response(null, { status: 403 }),

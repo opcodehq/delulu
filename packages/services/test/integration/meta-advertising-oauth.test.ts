@@ -197,7 +197,7 @@ describe("private Meta advertising consent", () => {
     expect(target.searchParams.get("appsecret_proof")).toHaveLength(64);
     expect(target.href).not.toContain(token);
     expect(init).toMatchObject({
-      redirect: "error",
+      redirect: "manual",
       headers: { authorization: "Bearer " + token },
     });
   });
@@ -880,7 +880,7 @@ it("reports exact spend, binds cursors to the account and dates and never follow
     until: query.until,
   });
   expect(options).toMatchObject({
-    redirect: "error",
+    redirect: "manual",
     headers: { authorization: "Bearer " + token },
   });
 });

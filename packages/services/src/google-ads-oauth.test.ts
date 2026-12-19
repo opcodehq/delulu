@@ -83,7 +83,7 @@ it("binds the code exchange to the redirect and PKCE verifier and caps access by
   expect(JSON.stringify(result)).not.toContain("private-");
   const call = fetch.mock.calls[0];
   expect(String(call?.[0])).toBe("https://oauth2.googleapis.com/token");
-  expect(call?.[1]).toMatchObject({ method: "POST", redirect: "error" });
+  expect(call?.[1]).toMatchObject({ method: "POST", redirect: "manual" });
   expect(
     Object.fromEntries(new URLSearchParams(String(call?.[1]?.body)))
   ).toEqual({

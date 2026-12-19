@@ -382,7 +382,7 @@ it.each([
   expect(channel.pathname).toBe("/youtube/v3/channels");
   expect(channel.searchParams.get("mine")).toBe("true");
   expect(channel.searchParams.has("access_token")).toBe(false);
-  expect(fetcher.mock.calls[1][1].redirect).toBe("error");
+  expect(fetcher.mock.calls[1][1].redirect).toBe("manual");
 });
 
 const binding = {

@@ -134,7 +134,7 @@ const streamMedia = async (
   }
   const response = await fetch(uploadUrl, {
     method: "PUT",
-    redirect: "error",
+    redirect: "manual",
     credentials: "omit",
     signal: AbortSignal.timeout(60_000),
     headers: {

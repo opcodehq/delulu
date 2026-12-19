@@ -13,7 +13,7 @@ export function advertisingJson<S extends Schema.Decoder<unknown, never>>(
       try: async (signal) => {
         const response = await fetch(url, {
           ...init,
-          redirect: "error",
+          redirect: "manual",
           signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
         });
         if (!response.ok) {

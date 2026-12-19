@@ -43,7 +43,7 @@ const uploadBlob = (media: MediaType, session: OAuthSession) =>
             body: source.body,
             signal,
             duplex: "half",
-            redirect: "error",
+            redirect: "manual",
             headers: {
               "content-type": type,
               "content-length": String(size),

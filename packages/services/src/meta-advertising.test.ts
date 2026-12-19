@@ -119,7 +119,7 @@ it("exchanges the code in the request body and signs account reads over HTTP", a
     }
     expect(calls[3]?.url.searchParams.get("after")).toBe("a+b=");
     for (const [, init] of transport.mock.calls) {
-      expect(init?.redirect).toBe("error");
+      expect(init?.redirect).toBe("manual");
     }
   } finally {
     server.close();

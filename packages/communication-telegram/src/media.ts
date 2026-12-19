@@ -30,7 +30,7 @@ export async function downloadTelegramFile(
   try {
     response = await fetch(
       `https://api.telegram.org/file/bot${token}/${path}`,
-      { redirect: "error", signal: AbortSignal.timeout(20_000) }
+      { redirect: "manual", signal: AbortSignal.timeout(20_000) }
     );
   } catch {
     throw new Error("Telegram file download unavailable");

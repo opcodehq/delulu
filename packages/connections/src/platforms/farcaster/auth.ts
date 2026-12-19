@@ -26,7 +26,7 @@ export async function verifyFarcasterSigner(credentials: SignerCredentials) {
   url.searchParams.set("signer_uuid", signerUuid);
   const response = await fetch(url, {
     headers: { "x-api-key": apiKey },
-    redirect: "error",
+    redirect: "manual",
     cache: "no-store",
     signal: AbortSignal.timeout(8000),
   });

@@ -40,7 +40,7 @@ const requestToken = async (
   const { clientId, clientSecret, callbackUrl } = pinterestEnv();
   const response = await fetch(`${API_BASE}/oauth/token`, {
     method: "POST",
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(8000),
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
@@ -135,7 +135,7 @@ export const pinterestAuth: PlatformAuth = {
     try {
       const tokenData = await requestToken({ code });
       const userResponse = await fetch(`${API_BASE}/user_account`, {
-        redirect: "error",
+        redirect: "manual",
         signal: AbortSignal.timeout(8000),
         headers: { Authorization: `Bearer ${tokenData.accessToken}` },
       });

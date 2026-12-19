@@ -117,7 +117,7 @@ export class CmsHttp extends Context.Service<
                     ? undefined
                     : new URLSearchParams(input.form)
                   : JSON.stringify(input.json),
-              redirect: "error",
+              redirect: "manual",
               signal: AbortSignal.any([
                 parentSignal,
                 AbortSignal.timeout(cmsRequestTimeoutMs),

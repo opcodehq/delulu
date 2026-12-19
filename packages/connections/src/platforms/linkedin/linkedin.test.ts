@@ -144,7 +144,7 @@ describe("LinkedIn current API contract", () => {
     vi.stubGlobal("fetch", fetchMock);
     await expect(discoverLinkedInOrganizations("access")).resolves.toEqual([]);
     expect(fetchMock).toHaveBeenCalledOnce();
-    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ redirect: "error" });
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ redirect: "manual" });
   });
 
   it("follows relative LinkedIn pagination links", async () => {

@@ -26,7 +26,7 @@ async function readPublic(method: string, params: Record<string, string>) {
   const url = new URL("https://public.api.bsky.app/xrpc/" + method);
   url.search = new URLSearchParams(params).toString();
   const response = await fetch(url.toString(), {
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) {

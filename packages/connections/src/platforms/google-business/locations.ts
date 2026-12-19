@@ -80,7 +80,7 @@ const getJson = async <T>(
     throw new GoogleBusinessDiscoveryError(504, "Location discovery timed out");
   }
   const response = await fetch(url, {
-    redirect: "error",
+    redirect: "manual",
     headers: { Authorization: `Bearer ${accessToken}` },
     signal: AbortSignal.timeout(remainingMs),
   });

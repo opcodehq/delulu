@@ -665,7 +665,7 @@ describe("Pinterest section membership", () => {
     expect(url.pathname).toBe("/v5/boards/222/sections");
     expect(url.searchParams.get("bookmark")).toBe("a+b/c=");
     expect(lookup.mock.calls[1]?.[1]).toMatchObject({
-      redirect: "error",
+      redirect: "manual",
       headers: { authorization: "Bearer private-access" },
     });
     expect(post).toHaveBeenCalledOnce();

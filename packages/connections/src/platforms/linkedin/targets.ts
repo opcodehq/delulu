@@ -72,7 +72,7 @@ const fetchLinkedInJson = async <T>(
   const timeout = setTimeout(() => controller.abort(), remainingMs);
   try {
     const response = await fetch(url, {
-      redirect: "error",
+      redirect: "manual",
       headers: linkedinHeaders(accessToken),
       signal: controller.signal,
     });

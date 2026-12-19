@@ -44,7 +44,7 @@ const fetchTimeout = (url: string, init?: RequestInit, timeoutMs = 15_000) => {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   return fetch(url, {
     ...init,
-    redirect: "error",
+    redirect: "manual",
     signal: controller.signal,
   }).finally(() => clearTimeout(timer));
 };

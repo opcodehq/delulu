@@ -46,7 +46,7 @@ export function deliveryFixture(
       const basePath = `/api/v1/app/${workspaceId}`;
       if (
         url.origin !== "https://api.eu.svix.com" ||
-        init?.redirect !== "error" ||
+        init?.redirect !== "manual" ||
         new Headers(init?.headers).get("authorization") !==
           "Bearer test.eu.fixture" ||
         !url.pathname.startsWith(basePath)

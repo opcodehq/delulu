@@ -74,7 +74,7 @@ it("keeps nested sign-in steps scoped to a published brand without reading works
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(fetch).toHaveBeenCalledWith(
     expect.stringMatching(new RegExp("/v1/brands/" + brand.publicSlug + "$")),
-    { cache: "no-store", redirect: "error" }
+    { cache: "no-store", redirect: "manual" }
   );
 });
 it("returns authenticated visitors to normal workspace selection", async () => {
@@ -142,6 +142,6 @@ it.each([
   );
   expect(fetch).toHaveBeenLastCalledWith(expect.stringMatching(instancePath), {
     cache: "no-store",
-    redirect: "error",
+    redirect: "manual",
   });
 });

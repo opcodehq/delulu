@@ -8,7 +8,7 @@ export async function loadPublicBrand(slug: string) {
   }
   const response = await fetch(
     `${resolveApiBaseUrl()}/v1/brands/${encodeURIComponent(slug)}`,
-    { cache: "no-store", redirect: "error" }
+    { cache: "no-store", redirect: "manual" }
   );
   if (response.status === 404) {
     return null;

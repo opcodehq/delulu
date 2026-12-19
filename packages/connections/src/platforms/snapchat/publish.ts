@@ -195,7 +195,7 @@ const publish = Effect.fn("Snapchat.publish")(function* (ctx: PublishContext) {
     try: () =>
       fetch(api + "/v1/public_profiles/" + profileId + "/spotlights", {
         method: "POST",
-        redirect: "error",
+        redirect: "manual",
         signal: AbortSignal.timeout(30_000),
         headers: {
           Authorization: "Bearer " + current.token,

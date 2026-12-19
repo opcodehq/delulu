@@ -176,7 +176,7 @@ it.each([
     "https://api.linkedin.com/rest/posts",
   ]);
   const init = put.mock.calls[1]![1];
-  expect(init.redirect).toBe("error");
+  expect(init.redirect).toBe("manual");
   const headers = new Headers(init.headers);
   expect(headers.get("media-type-family")).toBe("STILLIMAGE");
   expect(headers.get("content-type")).toBe("application/octet-stream");

@@ -557,7 +557,7 @@ it("validates canonical Meta campaign drafts and rejects stale and tampered gran
   );
   expect(init).toMatchObject({
     method: "POST",
-    redirect: "error",
+    redirect: "manual",
     headers: { authorization: "Bearer private-token" },
   });
   expect(Object.fromEntries(new URLSearchParams(String(init?.body)))).toEqual({

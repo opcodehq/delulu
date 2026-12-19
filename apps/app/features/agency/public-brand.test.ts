@@ -27,7 +27,7 @@ describe("central-host brand resolution", () => {
     expect(await loadPublicBrand(slug)).toEqual(presentation);
     expect(fetch).toHaveBeenCalledWith(
       expect.stringMatching(new RegExp(`/v1/brands/${slug}$`)),
-      { cache: "no-store", redirect: "error" }
+      { cache: "no-store", redirect: "manual" }
     );
   });
   it("rejects arbitrary identifiers before fetching and treats only actual 404 as missing", async () => {

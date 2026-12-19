@@ -239,7 +239,7 @@ const submitOrPollPost = Effect.fnUntraced(function* (
     try: () =>
       fetch(`${LOCAL_POSTS_API}/${resource}`, {
         method: pending ? "GET" : "POST",
-        redirect: "error",
+        redirect: "manual",
         headers: {
           Authorization: `Bearer ${accessToken}`,
           "Content-Type": "application/json",

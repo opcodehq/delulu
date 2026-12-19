@@ -30,7 +30,7 @@ export const verifyDiscordWebhook = (url: string) =>
         throw rejected("Enter an incoming Discord webhook URL.");
       }
       const response = await fetch(url, {
-        redirect: "error",
+        redirect: "manual",
         signal: AbortSignal.timeout(10_000),
       });
       if (!response.ok) {
@@ -203,7 +203,7 @@ const write = (input: Omit<Send, "replyToRemoteId">, editId?: string) =>
       try: () =>
         fetch(credentials + (editId ? "/messages/" + editId : "?wait=true"), {
           method: editId ? "PATCH" : "POST",
-          redirect: "error",
+          redirect: "manual",
           signal: AbortSignal.timeout(30_000),
           headers: files ? undefined : { "content-type": "application/json" },
           body: files ?? payload,

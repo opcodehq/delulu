@@ -72,7 +72,7 @@ it("checks the signer and uses a stable cast key for retry", async () => {
     expect(url).toBe("https://api.neynar.com/v2/farcaster/cast/");
     expect(init).toMatchObject({
       headers: { "x-api-key": "secret" },
-      redirect: "error",
+      redirect: "manual",
     });
     expect(JSON.parse(init.body)).toEqual({
       text: "Hello",

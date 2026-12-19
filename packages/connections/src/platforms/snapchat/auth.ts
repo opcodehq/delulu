@@ -50,7 +50,7 @@ async function exchange(grant: { code: string } | { refresh_token: string }) {
   const response = await fetch(oauth + "/access_token", {
     method: "POST",
     body,
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(10_000),
   });
   if ([400, 401, 403].includes(response.status)) {
@@ -72,7 +72,7 @@ async function exchange(grant: { code: string } | { refresh_token: string }) {
 export async function myProfile(token: string) {
   const response = await fetch(api + "/v1/public_profiles/my_profile", {
     headers: { Authorization: "Bearer " + token },
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(10_000),
   });
   if ([401, 403].includes(response.status)) {

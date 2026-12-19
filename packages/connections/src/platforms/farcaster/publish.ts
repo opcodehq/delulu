@@ -97,7 +97,7 @@ const publish = Effect.fn("Farcaster.publish")(function* (ctx: PublishContext) {
     try: () =>
       fetch(API_BASE + "/cast/", {
         method: "POST",
-        redirect: "error",
+        redirect: "manual",
         signal: AbortSignal.timeout(15_000),
         headers: {
           "x-api-key": credentials.apiKey,

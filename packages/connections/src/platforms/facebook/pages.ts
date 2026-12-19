@@ -42,7 +42,7 @@ export async function discoverFacebookPages(accessToken: string) {
   const signal = AbortSignal.timeout(15_000);
   for (let i = 0; i < 20; i++) {
     const response = await fetch(url.href, {
-      redirect: "error",
+      redirect: "manual",
       headers: { Authorization: "Bearer " + accessToken },
       signal,
     });

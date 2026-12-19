@@ -159,7 +159,7 @@ export const uploadVideo = (
           await checkPublishAccess(ctx, PROVIDER, profile.profileId);
           response = await fetch(uploadUrl, {
             method: "POST",
-            redirect: "error",
+            redirect: "manual",
             body: source.body,
             signal: deadline,
             duplex: "half",

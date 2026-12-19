@@ -84,7 +84,7 @@ it("lists only unique accessible roots without a login customer", async () => {
   );
   expect(fetch.mock.calls[0]?.[1]).toMatchObject({
     method: "GET",
-    redirect: "error",
+    redirect: "manual",
     headers: {
       authorization: "Bearer test-access",
       "developer-token": "test-developer",

@@ -56,7 +56,7 @@ const stageLocalMedia = async (input: {
     throw new Error("Missing media upload reservation");
   }
   const response = await fetch(upload.uploadUrl, {
-    redirect: "error",
+    redirect: "manual",
     credentials: "omit",
     method: "PUT",
     headers: {

@@ -631,7 +631,7 @@ it("binds encrypted Facebook Page choices to the verified attempt and connects o
           request.mock.calls.every(
             ([url, init]) =>
               new URL(String(url)).origin === "https://graph.facebook.com" &&
-              init?.redirect === "error"
+              init?.redirect === "manual"
           )
         ).toBe(true);
         expect(String(request.mock.calls[3]?.[0])).toContain(

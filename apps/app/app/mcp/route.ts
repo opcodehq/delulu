@@ -23,7 +23,7 @@ const validatedAuthInfo = async (request: Request, bearerToken?: string) => {
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ token: bearerToken }),
       cache: "no-store",
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]),
     });
     if (!response.ok) {

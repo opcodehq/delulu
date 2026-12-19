@@ -87,7 +87,7 @@ async function lookup(
 ) {
   const res = await fetch(url, {
     headers,
-    redirect: "error",
+    redirect: "manual",
     signal,
     cache: "no-store",
   });

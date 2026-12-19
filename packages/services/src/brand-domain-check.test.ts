@@ -99,7 +99,7 @@ it("binds a single TXT challenge and CNAME to the exact Cloudflare record", asyn
   for (const request of calls) {
     const url = new URL(request.url);
     expect(request.method).toBe("GET");
-    expect(request.redirect).toBe("error");
+    expect(request.redirect).toBe("manual");
     if (url.hostname === "api.cloudflare.com") {
       expect(url.pathname).toBe(
         "/client/v4/zones/" +

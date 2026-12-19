@@ -166,7 +166,7 @@ const cached = async (url: string, expected: string): Promise<string> => {
  */
 const cachedUrl = async (
   url: string,
-  redirect: "error" | "follow" = "error"
+  redirect: "manual" | "follow" = "manual"
 ): Promise<string> => {
   const file = join(CACHE_DIR, "media", sha256(Buffer.from(url)));
   if (existsSync(file)) {

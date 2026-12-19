@@ -70,7 +70,7 @@ test("encodes workspace and query values and reads fresh credentials for each ca
 		calls.map((c) => c.init.headers.get("Authorization")),
 		["Bearer token-1", "Bearer token-2"],
 	);
-	assert.ok(calls.every((c) => c.init.redirect === "error"));
+	assert.ok(calls.every((c) => c.init.redirect === "manual"));
 });
 
 test("rejects unknown operations, path/query overrides and credential headers before HTTP", async () => {

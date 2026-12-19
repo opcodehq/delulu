@@ -40,7 +40,7 @@ export async function pinterestDestinations(
   }
   const response = await fetch(url.toString(), {
     headers: { authorization: "Bearer " + token },
-    redirect: "error",
+    redirect: "manual",
     signal: deadline
       ? AbortSignal.any([deadline, AbortSignal.timeout(15_000)])
       : AbortSignal.timeout(15_000),

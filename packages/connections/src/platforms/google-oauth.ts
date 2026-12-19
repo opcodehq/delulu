@@ -61,7 +61,7 @@ export const exchangeGoogleCode = async (input: {
   const client = googleClient();
   const response = await fetch(GOOGLE_TOKEN_URL, {
     method: "POST",
-    redirect: "error",
+    redirect: "manual",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       client_id: client.clientId,
@@ -100,7 +100,7 @@ export const refreshGoogleAccessToken = (
       try: (signal) =>
         fetch(GOOGLE_TOKEN_URL, {
           method: "POST",
-          redirect: "error",
+          redirect: "manual",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: new URLSearchParams({
             grant_type: "refresh_token",

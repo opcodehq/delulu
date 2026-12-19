@@ -486,7 +486,7 @@ it("keeps reporting credentials intact during exchange and off profile URLs", as
     new Headers(request.mock.calls[2]?.[1]?.headers).get("Authorization")
   ).toBe("Bearer long-token");
   expect(
-    request.mock.calls.every(([, init]) => init?.redirect === "error")
+    request.mock.calls.every(([, init]) => init?.redirect === "manual")
   ).toBe(true);
   expect(ctx.upsert).toHaveBeenCalledWith(
     expect.objectContaining({ profileId: "123", accessToken: "long-token" })

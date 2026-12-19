@@ -620,7 +620,7 @@ export const makeWhatsAppProvider = (
           return yield* request({
             operation: "download_media",
             url: url.toString(),
-            init: { redirect: "error" },
+            init: { redirect: "manual" },
           });
         })
       )

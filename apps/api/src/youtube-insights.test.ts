@@ -47,7 +47,7 @@ it("uses Pacific calendar dates, keeps zero and leaves delayed days missing", as
   });
   expect(url.href).not.toContain("test-token");
   expect(init).toMatchObject({
-    redirect: "error",
+    redirect: "manual",
     headers: { Authorization: "Bearer test-token" },
   });
 });

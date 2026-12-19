@@ -55,7 +55,7 @@ export async function resolveMediaUrls(
         }
         const response = await fetch(url, {
           credentials: "omit",
-          redirect: "error",
+          redirect: "manual",
           headers: { Range: "bytes=0-0" },
           signal: AbortSignal.timeout(10_000),
         });

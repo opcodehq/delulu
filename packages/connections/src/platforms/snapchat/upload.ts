@@ -41,7 +41,7 @@ async function sendPart(
   }
   const response = await fetch(url, {
     method: "POST",
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(60_000),
     headers: { Authorization: "Bearer " + token },
     body,
@@ -73,7 +73,7 @@ export async function uploadSpotlight(
     api + "/v1/public_profiles/" + profileId + "/media",
     {
       method: "POST",
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(15_000),
       headers: {
         Authorization: "Bearer " + token,

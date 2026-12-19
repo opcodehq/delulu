@@ -33,6 +33,7 @@ export * from "./domain/workspace";
 export * from "./domain/workspace-file";
 export * from "./domain/workspace-member";
 export * from "./kernel/boundary";
+export * from "./kernel/http";
 export * from "./kernel/ids";
 export * from "./kernel/media";
 export * from "./kernel/postgres-url";

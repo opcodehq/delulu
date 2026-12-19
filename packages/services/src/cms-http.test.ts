@@ -50,7 +50,7 @@ describe("CMS provider transport", () => {
     expect(String(url)).toBe(graphql.url);
     expect(init).toMatchObject({
       method: "POST",
-      redirect: "error",
+      redirect: "manual",
       headers: {
         "content-type": "application/json",
         "x-shopify-access-token": token,

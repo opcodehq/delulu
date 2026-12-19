@@ -33,7 +33,7 @@ async function put(
 ) {
   const response = await fetch(url, {
     method: "PUT",
-    redirect: "error",
+    redirect: "manual",
     credentials: "omit",
     signal: AbortSignal.timeout(60_000),
     headers: {

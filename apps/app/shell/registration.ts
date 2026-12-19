@@ -4,7 +4,7 @@ export async function registrationEnabled(): Promise<boolean> {
   try {
     const response = await fetch(`${resolveApiBaseUrl()}/v1/instance`, {
       cache: "no-store",
-      redirect: "error",
+      redirect: "manual",
     });
     if (!response.ok) {
       return false;

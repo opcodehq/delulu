@@ -110,7 +110,7 @@ const pinnedSelfHostedRequest = async (
   try {
     const dnsResponse = await fetch(dnsUrl, {
       headers: { accept: "application/dns-json" },
-      redirect: "error",
+      redirect: "manual",
       signal,
     });
     if (!dnsResponse.ok) {
@@ -255,7 +255,7 @@ export class WordPressHttp extends Context.Service<
                   input.body === undefined
                     ? undefined
                     : JSON.stringify(input.body),
-                redirect: "error",
+                redirect: "manual",
                 signal,
               }
             );
@@ -291,7 +291,7 @@ export const wordpressJson = (
     try: async () => {
       const response = await fetch(url, {
         ...init,
-        redirect: "error",
+        redirect: "manual",
         signal: AbortSignal.timeout(20_000),
       });
       if (!response.ok) {

@@ -118,7 +118,7 @@ const handoff = Effect.fn("workspaceWebhookHandoff")(function* (
   yield* Effect.tryPromise({
     try: async (signal) => {
       const init = {
-        redirect: "error" as const,
+        redirect: "manual" as const,
         signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
         headers: { authorization: `Bearer ${token}` },
       };

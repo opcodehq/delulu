@@ -502,7 +502,7 @@ it.each([
       });
     }
     expect(url.origin).toBe("https://api.linkedin.com");
-    expect(init.redirect).toBe("error");
+    expect(init.redirect).toBe("manual");
     const headers = new Headers(init.headers);
     expect(headers.get("authorization")).toBe("Bearer page-token");
     if (url.pathname === "/v2/userinfo") {
@@ -642,7 +642,7 @@ it("keeps X reporting opt-in, caches rankings with each period and refuses stale
     expect(new Headers(init.headers).get("authorization")).toBe(
       "Bearer x-token"
     );
-    expect(init.redirect).toBe("error");
+    expect(init.redirect).toBe("manual");
     if (url.pathname === "/2/users/me") {
       return Response.json({ data: { id: profile } });
     }
@@ -830,7 +830,7 @@ it("requires an actual TikTok video.list grant and caches video totals by public
   const profile = crypto.randomUUID();
   const request = vi.fn(async (url: URL, init: RequestInit) => {
     expect(url.origin).toBe("https://open.tiktokapis.com");
-    expect(init.redirect).toBe("error");
+    expect(init.redirect).toBe("manual");
     expect(new Headers(init.headers).get("authorization")).toBe(
       "Bearer creator"
     );
@@ -992,7 +992,7 @@ it("isolates Farcaster cast reports by signer and period, and refuses stale data
       const url = new URL(req.url);
       expect(req.headers.get("x-api-key")).toBe("fixture-key");
       expect(req.headers.has("authorization")).toBe(false);
-      expect(req.redirect).toBe("error");
+      expect(req.redirect).toBe("manual");
       expect(req.method).toBe("GET");
       expect(url.origin).toBe("https://api.neynar.com");
       if (url.pathname === "/v2/farcaster/signer/") {

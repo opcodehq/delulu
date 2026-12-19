@@ -302,7 +302,7 @@ describe("exhausted publish jobs", () => {
       const first = send.mock.calls[0]![1]!;
       expect(first).toMatchObject({
         method: "POST",
-        redirect: "error",
+        redirect: "manual",
         headers: {
           "idempotency-key": eventId,
           authorization: "Bearer testsk_fixture.eu.example",

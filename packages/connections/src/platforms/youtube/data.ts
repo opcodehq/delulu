@@ -10,7 +10,7 @@ export async function youtubeData(
   url.search = new URLSearchParams(params).toString();
   const response = await fetch(url.toString(), {
     headers: { authorization: "Bearer " + accessToken },
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) {

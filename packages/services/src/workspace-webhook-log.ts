@@ -148,7 +148,7 @@ const application = Effect.fnUntraced(function* ({
       try: async (signal) => {
         const response = await fetch(base + path, {
           method: key ? "POST" : "GET",
-          redirect: "error",
+          redirect: "manual",
           signal: AbortSignal.any([signal, deadline]),
           headers: {
             authorization: "Bearer " + token,

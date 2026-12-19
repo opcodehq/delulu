@@ -10,7 +10,7 @@ export const channelFilename = (file: Blob, index: number) => {
 // Bound even a misreported source response before building the multipart request.
 export async function downloadChannelFile(media: ChannelMedia) {
   const response = await fetch(media.url, {
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(30_000),
   });
   if (!(response.ok && response.body)) {

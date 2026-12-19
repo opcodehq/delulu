@@ -24,7 +24,7 @@ it("keeps credentials out of URLs and refuses other origins and redirects", asyn
   expect(String(request.mock.calls[0]?.[0])).not.toContain(token);
   expect(request.mock.calls[0]?.[1]).toMatchObject({
     headers: { Authorization: "Bearer " + token },
-    redirect: "error",
+    redirect: "manual",
   });
   expect(await load(new URL("https://other.example"))).toMatchObject({
     failure: { retryable: false },

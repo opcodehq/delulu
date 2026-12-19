@@ -28,7 +28,7 @@ describe("telegramRequest classification", () => {
     const [url, init] = fetch.mock.calls[0] as [string, RequestInit];
     expect(url).toBe(`https://api.telegram.org/bot${token}/sendMessage`);
     expect(init.method).toBe("POST");
-    expect(init.redirect).toBe("error");
+    expect(init.redirect).toBe("manual");
     expect(JSON.parse(String(init.body))).toEqual({ chat_id: 1, text: "hi" });
   });
 

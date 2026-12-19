@@ -104,7 +104,7 @@ const hostedFetch: typeof fetch = async (input, init) => {
   );
   return fetch(input, {
     ...init,
-    redirect: "error",
+    redirect: "manual",
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
 };

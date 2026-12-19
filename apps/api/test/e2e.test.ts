@@ -2135,7 +2135,7 @@ it("lists assignable YouTube categories only for an active workspace connection"
     );
     expect(request.searchParams.get("regionCode")).toBe("US");
     expect(request.searchParams.has("access_token")).toBe(false);
-    expect(init?.redirect).toBe("error");
+    expect(init?.redirect).toBe("manual");
     expect(new Headers(init?.headers).get("authorization")).toBe(
       "Bearer fixture-access"
     );
@@ -2226,7 +2226,7 @@ it("pins the matching public Bluesky post and root without sending workspace cre
     for (const [endpoint, init] of fetcher.mock.calls) {
       const request = new URL(String(endpoint));
       expect(request.origin).toBe("https://public.api.bsky.app");
-      expect(init?.redirect).toBe("error");
+      expect(init?.redirect).toBe("manual");
       expect(new Headers(init?.headers).has("authorization")).toBe(false);
     }
     expect(
@@ -2308,7 +2308,7 @@ it("paginates Pinterest boards and sections only for an active workspace connect
     expect(String(endpoint)).toBe(
       "https://api.pinterest.com/v5/boards?page_size=50"
     );
-    expect(init?.redirect).toBe("error");
+    expect(init?.redirect).toBe("manual");
     expect(new Headers(init?.headers).get("authorization")).toBe(
       "Bearer fixture-access"
     );

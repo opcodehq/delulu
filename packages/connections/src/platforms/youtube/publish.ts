@@ -34,7 +34,7 @@ import { MAX_FILE_SIZE, PROVIDER } from "./constants";
 
 const timedFetch = (url: string, init: RequestInit) =>
   fetch(url, {
-    redirect: "error",
+    redirect: "manual",
     ...init,
     signal: AbortSignal.timeout(60_000),
   });
