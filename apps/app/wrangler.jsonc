@@ -48,6 +48,7 @@
       "vars": {
         "MAINTENANCE_MODE": "false",
         "NEXT_PUBLIC_API_URL": "https://delulu-staging.whizzy.workers.dev",
+        "NEXT_PUBLIC_ENABLE_ALL_FEATURES": "true",
         "NEXT_PUBLIC_ANALYTICS_DISABLED": "true",
         "NEXT_PUBLIC_APP_URL": "https://staging.delulu.social",
         "NEXT_PUBLIC_WEB_URL": "https://delulu.social",

@@ -56,6 +56,12 @@ export const navigationItems = [
     flag: "analytics" as const,
   },
   {
+    title: "Advertising",
+    url: "/advertising",
+    icon: Analytics,
+    dataTour: undefined,
+  },
+  {
     title: "DM Automations",
     url: "/automations",
     icon: Robot,

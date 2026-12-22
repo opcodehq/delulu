@@ -23,12 +23,19 @@ const FLAG_CONFIG = {
   googleBusiness: { adminOnly: true },
 };
 
+const ENABLE_ALL_FEATURES =
+  process.env.NEXT_PUBLIC_ENABLE_ALL_FEATURES === "true";
+
 export function useFeatureFlag(flag: FeatureFlag): boolean {
   const { user } = useUser();
   const config: { adminOnly: boolean } = FLAG_CONFIG[flag];
 
   if (!config) {
     return false;
+  }
+
+  if (ENABLE_ALL_FEATURES) {
+    return true;
   }
 
   if (config.adminOnly) {

@@ -1,4 +1,6 @@
 import { Api } from "@delulu/contracts";
+import { GoogleConsentApi } from "@delulu/contracts/google-advertising";
+import { MetaConsentApi } from "@delulu/contracts/meta-advertising";
 import { publicApi } from "@delulu/contracts/public-api";
 import type { TokenCipher } from "@delulu/core";
 import type {
@@ -94,7 +96,9 @@ import {
   PostsHandlers,
   ReviewsHandlers,
 } from "./domain-handlers";
+import { GoogleConsentHandlers } from "./google-advertising-handlers";
 import { HealthHandlers, InstanceHandlers, MeHandlers } from "./handlers";
+import { MetaConsentHandlers } from "./meta-advertising-handlers";
 import { OAuthRoutes } from "./oauth-routes";
 import {
   PublicSharesHandlers,
@@ -240,8 +244,17 @@ export const buildWebHandler = (
     { global: true }
   );
 
+  const MetaConsentRoutes = HttpApiBuilder.layer(MetaConsentApi).pipe(
+    Layer.provide(MetaConsentHandlers)
+  );
+  const GoogleConsentRoutes = HttpApiBuilder.layer(GoogleConsentApi).pipe(
+    Layer.provide(GoogleConsentHandlers)
+  );
+
   const AllRoutes = Layer.mergeAll(
     ApiRoutes,
+    MetaConsentRoutes,
+    GoogleConsentRoutes,
     DocsRoute,
     OAuthRoutes,
     ConnectionRoutes,
