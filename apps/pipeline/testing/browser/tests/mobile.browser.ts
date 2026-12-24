@@ -1,0 +1,66 @@
+// biome-ignore-all lint/performance/useTopLevelRegex: patterns read best beside the assertion
+import { expect, test } from "./support.ts";
+
+test("reads, moves and finds content on a phone", async ({ page, owner }) => {
+  const { id } = await owner.add({
+    title: "Phone reading with a title long enough to need a second line",
+    stage: "created",
+    script:
+      "## Hook\n\n| Time | Shot |\n|---|---|\n| 0:00 | A long description of the first shot |",
+    platforms: ["INSTAGRAM", "TIKTOK", "YOUTUBE", "LINKEDIN"],
+    tags: ["one", "two"],
+  });
+  await page.goto("/content?search=Phone+reading");
+  await page.getByRole("button", { name: /Phone reading/ }).click();
+  await expect(page.getByRole("heading", { name: "Hook" })).toBeVisible();
+  // Wide tables scroll inside themselves, never the page.
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth
+    )
+  ).toBe(true);
+  await page
+    .getByRole("complementary", { name: "Content" })
+    .getByRole("button", { name: /^Stage/ })
+    .click();
+  await page.getByRole("menuitemradio", { name: "Posted" }).click();
+  await expect.poll(async () => (await owner.read(id)).stage).toBe("posted");
+  await page.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page.getByRole("button", { name: /^Workspace/ }).click();
+  const option = page.getByRole("menuitemradio", { name: "Side project" });
+  // Measured once the menu has finished scaling in.
+  await expect
+    .poll(async () => (await option.boundingBox())?.height)
+    .toBeGreaterThanOrEqual(44);
+  await page.keyboard.press("Escape");
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("dialog")).toBeHidden();
+});
+
+for (const path of ["/", "/content", "/settings", "/content/:id"]) {
+  test(`every control on ${path} is easy to tap`, async ({ page, owner }) => {
+    const { id } = await owner.add({
+      title: "Tap targets",
+      tags: ["tag"],
+      links: [{ url: "https://example.com" }],
+    });
+    await page.goto(path.replace(":id", id));
+    await expect(page.getByRole("button", { name: "Menu" })).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    const small = await page
+      .locator("button:visible, main a:visible")
+      .evaluateAll((nodes) =>
+        nodes
+          // Links inside a sentence follow the text size.
+          .filter((node) => !node.closest("p"))
+          .map((node) => ({
+            name: node.getAttribute("aria-label") ?? node.textContent,
+            height: Math.round(node.getBoundingClientRect().height),
+          }))
+          .filter(({ height }) => height < 44)
+      );
+    expect(small).toEqual([]);
+  });
+}

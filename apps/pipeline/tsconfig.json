@@ -1,0 +1,14 @@
+{
+  "extends": "@delulu/typescript-config/base.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "allowImportingTsExtensions": true,
+    "types": ["vite/client", "node"],
+    "lib": ["ES2023", "DOM", "DOM.Iterable"]
+  },
+  "include": ["shared", "worker", "src", "test", "testing", "*.ts"],
+  "exclude": ["node_modules", "dist"]
+}

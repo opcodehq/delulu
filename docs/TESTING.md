@@ -51,6 +51,14 @@ Report existing unrelated failures separately; do not treat them as passed.
 | Database/API/worker | Existing package `test:integration` scripts | Real Postgres, service contracts, permissions and publishing jobs |
 | Production build | Existing deployment/build checks | Next.js/server integration; separate from the fixture harness |
 
+`apps/pipeline` is a separate app with its own suites. `pnpm turbo test
+--filter=@delulu/pipeline` runs its routes and MCP tools against a real local D1
+database. `pnpm --filter @delulu/pipeline test:browser` builds the Worker and
+drives it in Chromium with a throwaway database and a stand-in for the Delulu
+API on ports 4190 and 4191. Set `PIPELINE_BROWSER_PORT` to use other ports. The
+stand-in copies Delulu's submission rules, so it does not prove that Delulu
+accepts a post.
+
 Browser fixtures replace authentication, Next navigation and API transport only
 inside the Vite harness. Production app entrypoints never import test auth.
 This suite does **not** prove Clerk middleware, Next RSC navigation, provider
