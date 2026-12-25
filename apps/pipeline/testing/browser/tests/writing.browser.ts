@@ -136,20 +136,33 @@ test("keeps a new tag when another property changes right after", async ({
   owner,
 }) => {
   const { id } = await owner.add({ title: "Quick edits", tags: ["first"] });
+  // The first save stays open until every edit has been made.
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   await page.route(`**/api/content/${id}`, async (route) => {
     if (route.request().method() === "PATCH") {
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      await released;
     }
     await route.fallback();
   });
   await page.goto(`/content/${id}`);
   const tag = page.getByLabel("Add a tag");
+  const firstSave = page.waitForRequest(
+    (request) => request.method() === "PATCH"
+  );
   await tag.fill("second");
   await tag.press("Enter");
+  await firstSave;
   await page.getByRole("button", { name: /^Format/ }).click();
   await page.getByRole("menuitemradio", { name: "Carousel" }).click();
   await tag.fill("third");
   await tag.press("Enter");
+  await expect(
+    page.getByRole("button", { name: "Remove tag third" })
+  ).toBeVisible();
+  release();
   await expect
     .poll(async () => {
       const { tags, format } = await owner.read(id);

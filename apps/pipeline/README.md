@@ -53,7 +53,8 @@ security policy in `public/_headers` names that Clerk instance too.
 - Only owners and admins can create or revoke agent tokens. A token works in the
   workspace it was made in.
 - Deleting a workspace in Delulu does not end its agent tokens, because agents have
-  no Delulu session to check. Take it out of `PIPELINE_WORKSPACES` and deploy.
+  no Delulu session to check. Take it out of `PIPELINE_WORKSPACES` and deploy. If
+  that is `*`, first replace it with the IDs that should stay open.
 
 ## Connect an agent
 
@@ -96,9 +97,9 @@ so clients that only offer an OAuth sign-in cannot connect.
   instead.
 - **Posting happens once.** The browser makes an ID for each attempt, the request
   is saved under it before it is sent, and Delulu deduplicates by it. If a reply is
-  lost, sending again or Check again repeats the same request and finds the original
-  post. Only the sender can check, because checking may be the first time Delulu
-  gets it. Dismissing an unconfirmed post makes room for another, so it warns first.
+  lost, sending again shows the saved attempt instead of making another. Check again
+  looks for the post in Delulu, and if it is not there repeats the same request.
+  Only the sender can repeat it, because it goes out with their role. Dismissing an unconfirmed post makes room for another, so it warns first.
 - **Status follows Delulu while someone has Pipeline open.** A schedule or a
   published post moves the card, checked about once a minute. With no page open,
   nothing is signed in to ask Delulu, so an agent can read an old stage until then.

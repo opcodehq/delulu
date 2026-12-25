@@ -49,7 +49,7 @@ export const usePeek = () => {
       }
       return next;
     });
-  return { peek: params.get("open"), setPeek };
+  return { peek: params.get("open") || null, setPeek };
 };
 
 // Tailwind's `lg`, below which the open piece covers the page.

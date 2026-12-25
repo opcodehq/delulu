@@ -16,7 +16,6 @@ import {
   queryClient,
   refreshLists,
 } from "../lib/queries.ts";
-import { useSession } from "../lib/session.tsx";
 import { fullTime } from "../lib/time.ts";
 import { Confirm } from "./confirm.tsx";
 import { AnyPlatformIcon } from "./marks.tsx";
@@ -76,8 +75,6 @@ const DeliveryRow = ({ delivery }: { delivery: Delivery }) => {
     retry: false,
     refetchInterval: postStatus === "publishing" ? PUBLISHING_POLL : false,
   });
-  const { user } = useSession();
-  const mine = delivery.sentBy.userId === user.id;
   const [dismissing, setDismissing] = useState(false);
   const check = useMutation({
     mutationFn: () => api.post<Delivery>(`/deliveries/${id}/refresh`),
@@ -111,15 +108,9 @@ const DeliveryRow = ({ delivery }: { delivery: Delivery }) => {
       {delivery.error && (
         <p className="text-muted-foreground">{delivery.error}</p>
       )}
-      {state === "unconfirmed" && !mine && (
-        <p className="text-muted-foreground">
-          Only {delivery.sentBy.name} can check it, because checking may post
-          it.
-        </p>
-      )}
       {(state === "unconfirmed" || state === "rejected") && (
         <div className="flex flex-wrap gap-2">
-          {state === "unconfirmed" && mine && (
+          {state === "unconfirmed" && (
             <Button disabled={check.isPending} onClick={() => check.mutate()}>
               Check again
             </Button>

@@ -19,7 +19,7 @@ import {
 } from "../shared/content.ts";
 import { recordActivity } from "./activity.ts";
 import { notFound, PipelineError, versionConflict } from "./errors.ts";
-import { searchWords } from "./search.ts";
+import { matchWords } from "./search.ts";
 import type { Space } from "./space.ts";
 
 const BOARD_COLUMN_SIZE = 40;
@@ -119,10 +119,11 @@ const filters = (
   if (query.createdSince !== undefined) {
     add("created_at >= ?", query.createdSince);
   }
-  for (const word of searchWords(query.search)) {
-    const text =
-      "lower(title || char(10) || positioning || char(10) || tags || char(10) || caption || char(10) || script)";
-    add(`(instr(${text}, ?) > 0 OR instr(${text}, ?) > 0)`, ...word);
+  for (const { sql, word } of matchWords(
+    ["title", "positioning", "tags", "caption", "script"],
+    query.search
+  )) {
+    add(sql, word);
   }
   return { where: where.join(" AND "), values };
 };

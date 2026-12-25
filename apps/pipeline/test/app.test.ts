@@ -292,11 +292,36 @@ describe("content", () => {
   });
 
   it("finds accented words whatever their case", async () => {
-    await add({ title: "Élodie explains CAFÉ prices" });
-    for (const search of ["élodie", "ÉLODIE", "café", "Prices"]) {
-      const found = await board(`&search=${encodeURIComponent(search)}`);
-      expect(found.columns.idea.total, search).toBe(1);
+    const title = "Éléonore explains CAFÉ prices: ПРИВЕТ, 日本";
+    await add({ title });
+    await t.call("POST", "/api/docs", { title });
+    for (const search of [
+      "Éléonore",
+      "éléonore",
+      "ÉLÉONORE",
+      "café Prices",
+      "привет",
+      "Привет 日本",
+    ]) {
+      const query = encodeURIComponent(search);
+      expect((await board(`&search=${query}`)).columns.idea.total, search).toBe(
+        1
+      );
+      const docs = await t.call("GET", `/api/docs?search=${query}`);
+      expect(docs.body, search).toHaveLength(1);
     }
+    // Still the letters asked for, and never too much for the database.
+    expect((await board("&search=eleonore")).columns.idea.total).toBe(0);
+    const everything = Array.from({ length: 200 }, (_, index) =>
+      String.fromCharCode(0x4_30 + (index % 32), index % 20 ? 0x4_30 : 0x20)
+    )
+      .join("")
+      .slice(0, 200);
+    const heavy = await t.call(
+      "GET",
+      `/api/content?search=${encodeURIComponent(everything)}`
+    );
+    expect(heavy.status).toBe(200);
   });
 
   it("groups an editing session into one activity line", async () => {

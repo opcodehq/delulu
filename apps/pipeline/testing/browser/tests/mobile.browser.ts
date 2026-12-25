@@ -64,6 +64,15 @@ test("moves focus into the open piece and back to its card", async ({
   await expect(card).toBeFocused();
 });
 
+test("ignores a link that opens nothing", async ({ page, owner }) => {
+  await owner.add({ title: "Reachable" });
+  await page.goto("/content?search=Reachable&open=");
+  await page.getByRole("button", { name: /Reachable/ }).click();
+  await expect(
+    page.getByRole("complementary", { name: "Content" })
+  ).toBeVisible();
+});
+
 for (const path of ["/", "/content", "/settings", "/content/:id"]) {
   test(`every control on ${path} is easy to tap`, async ({ page, owner }) => {
     const { id } = await owner.add({

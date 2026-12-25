@@ -27,6 +27,7 @@ import {
 import { api, errorMessage } from "../lib/api.ts";
 import { deluluUrl } from "../lib/config.ts";
 import { accountsQuery, mediaQuery } from "../lib/queries.ts";
+import { useReturnFocus } from "../lib/use-return-focus.ts";
 import { ChoiceMenu, rowTriggerStyle } from "./choice-menu.tsx";
 import { refreshDeliveries } from "./deliveries.tsx";
 import { AnyPlatformIcon } from "./marks.tsx";
@@ -336,6 +337,7 @@ export const SendDialog = ({
   onOpenChange: (open: boolean) => void;
 }) => {
   const accounts = useQuery({ ...accountsQuery, enabled: open });
+  const returnFocus = useReturnFocus(open);
   // Start fresh each time, so an old choice never decides where a post goes.
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -373,6 +375,7 @@ export const SendDialog = ({
     <Dialog onOpenChange={onOpenChange} open={open}>
       <DialogContent
         className="max-h-[calc(100dvh-2rem)] overflow-y-auto outline-none sm:max-w-xl"
+        onCloseAutoFocus={returnFocus}
         // The form is still loading, so focus would land on Close.
         onOpenAutoFocus={(event) => {
           event.preventDefault();

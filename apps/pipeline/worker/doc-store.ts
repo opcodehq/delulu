@@ -7,7 +7,7 @@ import type {
 } from "../shared/content.ts";
 import { recordActivity } from "./activity.ts";
 import { notFound, versionConflict } from "./errors.ts";
-import { searchWords } from "./search.ts";
+import { matchWords } from "./search.ts";
 import type { Space } from "./space.ts";
 
 interface SummaryRow {
@@ -39,16 +39,15 @@ const toDoc = (row: DocRow): Doc => ({
 });
 
 export const listDocs = async ({ db, workspaceId }: Space, search?: string) => {
-  const words = searchWords(search);
-  const text = "lower(title || char(10) || body)";
+  const words = matchWords(["title", "body"], search);
   const { results } = await db
     .prepare(
       `SELECT id, title, created_by, created_by_user_id, created_at, updated_at FROM docs
        WHERE workspace_id = ? AND archived_at IS NULL
-       ${words.map(() => `AND (instr(${text}, ?) > 0 OR instr(${text}, ?) > 0)`).join(" ")}
+       ${words.map(({ sql }) => `AND ${sql}`).join(" ")}
        ORDER BY created_at, id`
     )
-    .bind(workspaceId, ...words.flat())
+    .bind(workspaceId, ...words.map(({ word }) => word))
     .all<SummaryRow>();
   return results.map(toSummary);
 };

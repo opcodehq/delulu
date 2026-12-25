@@ -98,25 +98,52 @@ describe("posting", () => {
     expect((await send({ mode: "schedule" })).status).toBe(422);
   });
 
-  it("recovers a lost reply without posting twice", async () => {
+  it("finds a post whose reply was lost, for anyone on the team", async () => {
     delulu.state.loseNextReply = true;
     const { body } = await send();
     expect(body.state).toBe("unconfirmed");
     const blocked = await send();
     expect(blocked.body).toMatchObject({ error: { code: "send_unconfirmed" } });
+    t.signIn("theo");
+    expect((await refresh(body.id)).body.state).toBe("accepted");
+    // Found by reading, so nothing was sent as Theo.
+    expect(delulu.state.creates).toHaveLength(1);
+  });
 
+  it("repeats a request that never arrived, only as its sender", async () => {
+    delulu.state.dropNext = true;
+    const { body } = await send();
+    t.signIn("theo");
+    const other = await refresh(body.id);
+    expect(other.status).toBe(403);
+    expect(JSON.stringify(other.body)).toContain("Only Maya");
+    expect(delulu.state.creates).toHaveLength(1);
+
+    t.signIn("maya");
     // A refused repeat proves nothing about the first attempt.
     delulu.state.refuseNext = {
       status: 403,
       error: { code: "ForbiddenError", message: "No", details: {} },
     };
     expect((await refresh(body.id)).body.state).toBe("unconfirmed");
-
-    const confirmed = await refresh(body.id);
-    expect(confirmed.body.state).toBe("accepted");
+    expect((await refresh(body.id)).body.state).toBe("accepted");
     expect(delulu.state.posts.size).toBe(1);
     expect(delulu.state.creates).toHaveLength(3);
     expect(delulu.state.creates[2]).toEqual(delulu.state.creates[0]);
+  });
+
+  it("does not call a send refused while a repeat may still land", async () => {
+    const id = crypto.randomUUID();
+    const first = delulu.holdNext("refusal");
+    const sending = send({ id });
+    await first.reached;
+    delulu.state.dropNext = true;
+    expect((await refresh(id)).body.state).toBe("unconfirmed");
+    first.now();
+    expect((await sending).body.state).toBe("unconfirmed");
+    expect((await send()).body).toMatchObject({
+      error: { code: "send_unconfirmed" },
+    });
   });
 
   it("shows why Delulu refused and lets the owner try again", async () => {
@@ -198,19 +225,13 @@ describe("posting", () => {
     expect((await send()).body.state).toBe("accepted");
   });
 
-  it("lets only the sender repeat an unconfirmed send", async () => {
+  it("records who sent a recovered post, once", async () => {
     t.signIn("theo");
     delulu.state.loseNextReply = true;
     const { body } = await send();
     t.signIn("maya");
-    const other = await refresh(body.id);
-    expect(other.status).toBe(403);
-    expect(JSON.stringify(other.body)).toContain("Only Theo");
-    expect(delulu.state.creates).toHaveLength(1);
-    t.signIn("theo");
     await refresh(body.id);
     await refresh(body.id);
-    // Recovering the post also recovers who sent it, once.
     const { body: activity } = await t.call(
       "GET",
       `/api/activity?subjectId=${content.id}`
@@ -222,10 +243,52 @@ describe("posting", () => {
     ).toEqual([["Theo", "delulu"]]);
   });
 
+  it("recognises an attempt after the card and accounts changed", async () => {
+    const id = crypto.randomUUID();
+    await send({ id });
+    await t.call("PATCH", `/api/content/${content.id}`, {
+      title: "Renamed by a teammate",
+      expectedVersion: content.version,
+    });
+    const before = delulu.state.requests;
+    expect((await send({ id })).body).toMatchObject({ id, state: "accepted" });
+    // Answered from the saved copy, so Delulu being down does not matter.
+    expect(delulu.state.requests).toBe(before);
+  });
+
+  it("does not report a dismissed attempt as sent", async () => {
+    const id = crypto.randomUUID();
+    delulu.state.refuseNext = {
+      status: 403,
+      error: { code: "ForbiddenError", message: "No", details: {} },
+    };
+    await send({ id });
+    await t.call("DELETE", `/api/deliveries/${id}`);
+    expect((await send({ id })).body).toMatchObject({
+      error: { code: "dismissed" },
+    });
+    expect(delulu.state.posts.size).toBe(0);
+  });
+
+  it("drops an answer that is older than one already saved", async () => {
+    const { body } = await send();
+    setStatus("scheduled");
+    await refresh(body.id);
+    const late = delulu.holdNext("read");
+    const slow = refresh(body.id);
+    await late.reached;
+    setStatus("published");
+    await refresh(body.id);
+    await t.call("PATCH", `/api/content/${content.id}`, { stage: "created" });
+    late.now();
+    expect((await slow).body.postStatus).toBe("published");
+    expect(await stage()).toBe("created");
+  });
+
   it("keeps a manual move when two checks see the same new status", async () => {
     const { body } = await send();
     setStatus("published");
-    const release = delulu.holdNextRead();
+    const release = delulu.holdNext("read");
     const slow = refresh(body.id);
     await release.reached;
     await refresh(body.id);

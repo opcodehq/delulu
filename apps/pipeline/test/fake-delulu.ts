@@ -70,15 +70,24 @@ export const startDelulu = async (port = 0) => {
     requests: 0,
     /** Drop the reply after saving, as a lost connection would. */
     loseNextReply: false,
+    /** Drop the request before saving it. */
+    dropNext: false,
     refuseNext: null as null | { status: number; error: unknown },
     reviewRequired: false,
   };
-  let held: { arrive: () => void; released: Promise<void> } | null = null;
-  /** Makes the next read of a post answer late, with what it saw at first. */
-  const holdNextRead = () => {
+  let held: {
+    kind: "read" | "refusal";
+    arrive: () => void;
+    released: Promise<void>;
+  } | null = null;
+  /**
+   * Makes one answer late: the next read of a post, with what it saw at first,
+   * or the next create, which is then refused.
+   */
+  const holdNext = (kind: "read" | "refusal") => {
     const reached = signal();
     const released = signal();
-    held = { arrive: reached.resolve, released: released.promise };
+    held = { kind, arrive: reached.resolve, released: released.promise };
     return { reached: reached.promise, now: released.resolve };
   };
   const server = createServer(async (request, response) => {
@@ -148,8 +157,31 @@ export const startDelulu = async (port = 0) => {
     if (url.pathname === `${base}/media`) {
       return page([]);
     }
+    if (url.pathname === `${base}/posts` && request.method === "GET") {
+      const from = Number(url.searchParams.get("offset") ?? 0);
+      const newest = [...posts.values()].reverse();
+      return send(200, {
+        data: newest.slice(from, from + 100),
+        total: newest.length,
+        limit: 100,
+        offset: from,
+      });
+    }
     if (url.pathname === `${base}/posts` && request.method === "POST") {
       state.creates.push(body);
+      if (held?.kind === "refusal") {
+        const { arrive, released } = held;
+        held = null;
+        arrive();
+        await released;
+        return send(403, {
+          error: { code: "ForbiddenError", message: "Late no", details: {} },
+        });
+      }
+      if (state.dropNext) {
+        state.dropNext = false;
+        return request.socket.destroy();
+      }
       if (state.refuseNext) {
         const { status, error } = state.refuseNext;
         state.refuseNext = null;
@@ -197,7 +229,7 @@ export const startDelulu = async (port = 0) => {
     const post = [...posts.values()].find(
       (item) => url.pathname === `${base}/posts/${item.id}`
     );
-    if (post && held) {
+    if (post && held?.kind === "read") {
       const { arrive, released } = held;
       held = null;
       const seen = structuredClone(post);
@@ -220,7 +252,7 @@ export const startDelulu = async (port = 0) => {
   );
   return {
     state,
-    holdNextRead,
+    holdNext,
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     accountIds: {
       instagram: connections[0]!.id,

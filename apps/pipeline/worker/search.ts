@@ -1,21 +1,34 @@
 const SPACES = /\s+/;
-const ASCII_CAPITALS = /[A-Z]/g;
-
-/** What SQLite's lower() does: it leaves letters like "É" as they are. */
-const sqlLower = (text: string) =>
-  text.replace(ASCII_CAPITALS, (letter) => letter.toLowerCase());
+const BEYOND_ASCII = /[^\0-\x7f]/;
+const MAX_LETTERS = 24;
 
 /**
- * Every word must appear somewhere, in either form: "élodie" also finds
- * "Élodie", which lower() turns into "Élodie" again. D1 rejects LIKE patterns
- * over 50 bytes, so callers match with instr() and bind both forms.
+ * SQLite's lower() only knows A to Z. This also lowers every other letter the
+ * search uses, so "éléonore" finds "Éléonore" and "привет" finds "ПРИВЕТ".
+ * Character codes keep the search itself out of the SQL.
  */
-export const searchWords = (search?: string): [string, string][] =>
-  (search ?? "")
+const lowered = (text: string, search: string) =>
+  [...new Set(search)]
+    .filter((letter) => BEYOND_ASCII.test(letter))
+    .map((letter) => [letter.toUpperCase(), letter])
+    .filter(([upper, lower]) => upper !== lower && [...upper!].length === 1)
+    .slice(0, MAX_LETTERS)
+    .reduce(
+      (sql, [upper, lower]) =>
+        `replace(${sql}, char(${upper!.codePointAt(0)}), char(${lower!.codePointAt(0)}))`,
+      `lower(${text})`
+    );
+
+/**
+ * Conditions for text that holds every word somewhere. D1 rejects LIKE patterns
+ * over 50 bytes, so they match with instr() and bind one word each.
+ */
+export const matchWords = (columns: readonly string[], search = "") => {
+  const wanted = search.toLowerCase();
+  const text = lowered(columns.join(" || char(10) || "), wanted);
+  return wanted
     .split(SPACES)
     .filter(Boolean)
     .slice(0, 10)
-    .map((word) => [
-      sqlLower(word.toLowerCase()),
-      sqlLower(word.toUpperCase()),
-    ]);
+    .map((word) => ({ sql: `instr(${text}, ?) > 0`, word }));
+};

@@ -194,6 +194,33 @@ test("says when search fails and tries again", async ({ page, owner }) => {
   const dialog = page.getByRole("dialog", { name: "Search" });
   await expect(dialog.getByRole("alert")).toContainText("Broken");
   down = false;
-  await dialog.getByPlaceholder("Search titles").fill("Findable");
-  await expect(dialog.getByText("Findable")).toBeVisible();
+  await dialog.getByRole("button", { name: "Try again" }).press("Enter");
+  await expect(dialog.getByRole("alert")).toBeHidden();
+  await expect(dialog.getByText("Findable").first()).toBeVisible();
+});
+
+test("returns focus to what opened a dialog", async ({ page, owner }) => {
+  await owner.add({ title: "Seed" });
+  await owner.agent("Focus bot");
+  await page.goto("/settings");
+  const revoke = page
+    .getByRole("listitem")
+    .filter({ hasText: "Focus bot" })
+    .getByRole("button", { name: "Revoke" });
+  await revoke.press("Enter");
+  await expect(
+    page.getByRole("dialog", { name: "Revoke Focus bot?" })
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(revoke).toBeFocused();
+
+  for (const name of [/^Search/, "New"]) {
+    const opener = page
+      .getByRole("navigation")
+      .getByRole("button", { name, exact: true });
+    await opener.press("Enter");
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(opener).toBeFocused();
+  }
 });

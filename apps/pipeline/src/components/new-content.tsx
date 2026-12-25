@@ -19,6 +19,7 @@ import {
 } from "../../shared/content.ts";
 import { api, errorMessage } from "../lib/api.ts";
 import { contentSaved } from "../lib/queries.ts";
+import { useReturnFocus } from "../lib/use-return-focus.ts";
 import {
   ChoiceMenu,
   formatChoices,
@@ -56,6 +57,7 @@ export const NewContent = ({
   const [format, setFormat] = useState<Format>(lastFormat);
   const [platforms, setPlatforms] = useState<Platform[]>([]);
   const create = useCreateContent();
+  const returnFocus = useReturnFocus(open);
 
   useEffect(() => {
     if (open) {
@@ -85,7 +87,7 @@ export const NewContent = ({
 
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent className="sm:max-w-xl" onCloseAutoFocus={returnFocus}>
         <DialogHeader className="sr-only">
           <DialogTitle>New content</DialogTitle>
           <DialogDescription>
