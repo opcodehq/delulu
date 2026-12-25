@@ -307,4 +307,75 @@ describe("posting", () => {
     await makeDue();
     expect((await sync()).body).toEqual({ changed: true });
   });
+
+  it("lets only the newest post move the card", async () => {
+    const older = await send({
+      mode: "schedule",
+      scheduledAt: "2030-01-01T09:00:00.000Z",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const newer = await send();
+    setStatus("published");
+    await refresh(newer.body.id);
+    expect(await stage()).toBe("posted");
+    setStatus("publishing");
+    expect((await refresh(older.body.id)).body.postStatus).toBe("publishing");
+    expect(await stage()).toBe("posted");
+
+    // A later draft is not a post, so it does not hold the card.
+    await t.call("PATCH", `/api/content/${content.id}`, { stage: "created" });
+    await send({ mode: "draft" });
+    setStatus("scheduled");
+    await refresh(newer.body.id);
+    expect(await stage()).toBe("scheduled");
+  });
+
+  it("asks again when an overlapping check saved an older answer", async () => {
+    const { body } = await send();
+    setStatus("failed");
+    const early = delulu.holdNext("read");
+    const slow = refresh(body.id);
+    await early.reached;
+    // Someone retries it in Delulu, and another check sees that first.
+    setStatus("publishing");
+    await refresh(body.id);
+    setStatus("published");
+    early.now();
+    expect((await slow).body.postStatus).toBe("published");
+  });
+
+  it("notices when a failed post is retried in Delulu", async () => {
+    await send();
+    setStatus("failed");
+    await makeDue();
+    await sync();
+    setStatus("published");
+    await makeDue();
+    expect((await sync()).body).toEqual({ changed: true });
+    expect(await stage()).toBe("posted");
+  });
+
+  it("does not call a post missing when it could not look far enough", async () => {
+    delulu.state.loseNextReply = true;
+    const { body } = await send();
+    const [saved] = delulu.state.posts.values();
+    const bury = (count: number) => {
+      for (let index = delulu.state.posts.size; index <= count; index += 1) {
+        delulu.state.posts.set(`other-${index}`, {
+          ...saved,
+          id: `other_${index}`,
+          externalSubmissionId: null,
+          createdAt: new Date(Date.now() + 1000).toISOString(),
+        });
+      }
+    };
+    t.signIn("theo");
+    bury(2000);
+    const lost = await refresh(body.id);
+    expect(JSON.stringify(lost.body)).toContain("Too many newer posts");
+    for (let index = 1000; index <= 2000; index += 1) {
+      delulu.state.posts.delete(`other-${index}`);
+    }
+    expect((await refresh(body.id)).body.state).toBe("accepted");
+  });
 });

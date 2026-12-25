@@ -34,14 +34,14 @@ import type { Space } from "./space.ts";
 
 const MEDIA_PAGE = 24;
 const LOOKUP_PAGE = 100;
-const LOOKUP_LIMIT = 500;
+const LOOKUP_LIMIT = 2000;
 /** How far Delulu's clock and this one may disagree. */
 const CLOCK_SKEW = 5 * 60_000;
 const SYNC_BATCH = 10;
 /** Many open tabs still ask Delulu about each post once a minute. */
 const SYNC_EVERY = 60_000;
-/** Drafts left in Delulu for a month stop being checked. */
-const DRAFT_WINDOW = 30 * 24 * 60 * 60 * 1000;
+/** Drafts and failed posts can move on in Delulu, but not after a month. */
+const QUIET_WINDOW = 30 * 24 * 60 * 60 * 1000;
 
 const DELULU: Actor = { name: "Delulu", userId: null };
 
@@ -184,7 +184,10 @@ const stageFor = (status: PostStatus): Stage | null => {
     : null;
 };
 
-/** Saves what Delulu reports, and moves the content when the status changed. */
+/**
+ * Saves what Delulu reports, and moves the content when the status changed.
+ * False means a newer answer was saved meanwhile, so nothing was.
+ */
 const applyPost = async (space: Space, row: DeliveryRow, post: Post) => {
   const { db } = space;
   if (post.workspaceId !== row.workspace_id) {
@@ -213,7 +216,7 @@ const applyPost = async (space: Space, row: DeliveryRow, post: Post) => {
   // answer may be the older of the two, so all of it is dropped. The database
   // compares, and the delivery itself is updated last.
   const current = "id = ? AND (post_id IS NULL OR updated_at = ?)";
-  await db.batch([
+  const results = await db.batch([
     db
       .prepare(
         `INSERT INTO activity (at, workspace_id, actor, actor_user_id, action, subject_type, subject_id, detail)
@@ -225,14 +228,20 @@ const applyPost = async (space: Space, row: DeliveryRow, post: Post) => {
         [...accounts.values()].map(({ name }) => name).join(", "),
         row.id
       ),
-    // Only a new status moves the card, so a manual move afterwards sticks.
+    // Only a new status moves the card, so a manual move afterwards sticks. And
+    // only the newest post does, so an older one cannot pull it back.
     ...(stage
       ? [
           db
             .prepare(
               `UPDATE content SET stage = ?1, stage_changed_at = ?2, updated_at = ?2, change_id = ?3
                WHERE id = ?4 AND stage <> ?1 AND EXISTS (
-                 SELECT 1 FROM deliveries WHERE ${current} AND post_status IS NOT ?)`
+                 SELECT 1 FROM deliveries WHERE ${current} AND post_status IS NOT ?)
+               AND NOT EXISTS (
+                 SELECT 1 FROM deliveries newer JOIN deliveries this ON this.id = ?
+                 WHERE newer.content_id = this.content_id AND newer.state = 'accepted'
+                   AND newer.created_at > this.created_at
+                   AND newer.post_status IN ('scheduled', 'publishing', 'published', 'partially_failed'))`
             )
             .bind(
               stage,
@@ -241,7 +250,8 @@ const applyPost = async (space: Space, row: DeliveryRow, post: Post) => {
               row.content_id,
               row.id,
               row.updated_at,
-              post.status
+              post.status,
+              row.id
             ),
           ...recordActivity(space, {
             changeId,
@@ -271,6 +281,7 @@ const applyPost = async (space: Space, row: DeliveryRow, post: Post) => {
         row.updated_at
       ),
   ]);
+  return Boolean(results.at(-1)?.meta.changes);
 };
 
 /**
@@ -311,7 +322,10 @@ const submit = async (connection: Connection, row: DeliveryRow) => {
   await applyPost(connection.space, row, post);
 };
 
-/** Looks for the post in Delulu, newest first, without sending anything. */
+/**
+ * Looks for the post in Delulu, newest first, without sending anything. Null
+ * means it is not there, and undefined that there was too much to look through.
+ */
 const findSent = async (
   { client, space: { workspaceId } }: Connection,
   row: DeliveryRow
@@ -336,7 +350,6 @@ const findSent = async (
       return null;
     }
   }
-  return null;
 };
 
 /** The saved result, when the browser repeats an attempt it got no answer to. */
@@ -496,14 +509,18 @@ export const refreshDelivery = async (
   space: Space,
   id: string
 ) => {
-  const row = await findDelivery(space, id);
+  let row = await findDelivery(space, id);
   const connection = openConnection(env, member, space);
   if (row.post_id) {
-    await applyPost(
-      space,
-      row,
-      await reading(readPost(connection, row.post_id))
-    );
+    // When another check saved its answer first, ask again: either of the two
+    // answers may have been the newer one.
+    for (let tries = 0; tries < 3; tries += 1) {
+      const post = await reading(readPost(connection, row.post_id!));
+      if (await applyPost(space, row, post)) {
+        break;
+      }
+      row = await findDelivery(space, id);
+    }
   } else if (row.state === "unconfirmed") {
     const post = await reading(findSent(connection, row));
     if (post) {
@@ -521,7 +538,9 @@ export const refreshDelivery = async (
     } else {
       // Delulu would post it with this person's role instead of the sender's.
       throw forbidden(
-        `This is not in Delulu yet. Only ${row.sent_by} can send it again.`
+        post === null
+          ? `This is not in Delulu yet. Only ${row.sent_by} can send it again.`
+          : `Too many newer posts to look through. Find it in Delulu, or ask ${row.sent_by} to check.`
       );
     }
   }
@@ -573,8 +592,8 @@ export const syncDeliveries = async (
       `UPDATE deliveries SET checked_at = ?1 WHERE id IN (
          SELECT id FROM deliveries
          WHERE workspace_id = ?2 AND state = 'accepted' AND checked_at <= ?3
-           AND (post_status <> 'draft' OR created_at > ?4)
-           AND post_status NOT IN ('published', 'partially_failed', 'failed')
+           AND post_status <> 'published'
+           AND (post_status NOT IN ('draft', 'partially_failed', 'failed') OR created_at > ?4)
          ORDER BY checked_at LIMIT ?5)
        RETURNING *`
     )
@@ -582,7 +601,7 @@ export const syncDeliveries = async (
       now,
       space.workspaceId,
       now - SYNC_EVERY,
-      now - DRAFT_WINDOW,
+      now - QUIET_WINDOW,
       SYNC_BATCH
     )
     .all<DeliveryRow>();

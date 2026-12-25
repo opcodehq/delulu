@@ -97,7 +97,8 @@ so clients that only offer an OAuth sign-in cannot connect.
   instead.
 - **Posting happens once.** The browser makes an ID for each attempt, the request
   is saved under it before it is sent, and Delulu deduplicates by it. If a reply is
-  lost, sending again shows the saved attempt instead of making another. Check again
+  lost, sending again from that browser, even after closing the form or the page,
+  shows the saved attempt instead of making another. Check again
   looks for the post in Delulu, and if it is not there repeats the same request.
   Only the sender can repeat it, because it goes out with their role. Dismissing an unconfirmed post makes room for another, so it warns first.
 - **Status follows Delulu while someone has Pipeline open.** A schedule or a

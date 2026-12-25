@@ -193,8 +193,11 @@ test("says when search fails and tries again", async ({ page, owner }) => {
   await page.keyboard.press("Control+k");
   const dialog = page.getByRole("dialog", { name: "Search" });
   await expect(dialog.getByRole("alert")).toContainText("Broken");
+  const retry = dialog.getByRole("button", { name: "Try again" });
+  await retry.press("Tab");
+  await expect(dialog.getByPlaceholder("Search titles")).toBeFocused();
   down = false;
-  await dialog.getByRole("button", { name: "Try again" }).press("Enter");
+  await retry.press("Enter");
   await expect(dialog.getByRole("alert")).toBeHidden();
   await expect(dialog.getByText("Findable").first()).toBeVisible();
 });

@@ -162,6 +162,43 @@ test("does not post again when only the answer was lost", async ({
   expect((await delulu()).posts.length).toBe(before + 1);
 });
 
+test("recognises a lost send after the form was closed", async ({
+  page,
+  owner,
+}) => {
+  const { id } = await owner.add({
+    title: "Closed too soon",
+    caption: "Once",
+    platforms: ["INSTAGRAM"],
+  });
+  const before = (await delulu()).posts.length;
+  let lost = false;
+  await page.route(`**/api/content/${id}/deliveries`, async (route) => {
+    if (route.request().method() !== "POST" || lost) {
+      return route.fallback();
+    }
+    lost = true;
+    await route.fetch();
+    await route.abort();
+  });
+  const post = async () => {
+    await page.goto(`/content/${id}`);
+    await page.getByRole("button", { name: "Post", exact: true }).click();
+    await page.getByRole("button", { name: "Post to 1 account" }).click();
+  };
+  const dialog = page.getByRole("dialog", { name: "Post with Delulu" });
+  await post();
+  await expect(page.getByText("Could not reach Pipeline")).toBeVisible();
+  // A new page, as after closing the tab.
+  await post();
+  await expect(dialog).toBeHidden();
+  expect((await delulu()).posts.length).toBe(before + 1);
+  // Now that the first is known, sending again is a choice.
+  await post();
+  await expect(dialog).toBeHidden();
+  expect((await delulu()).posts.length).toBe(before + 2);
+});
+
 test("warns before giving up on a post that may be live", async ({
   page,
   owner,

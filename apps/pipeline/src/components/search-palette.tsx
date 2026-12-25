@@ -92,7 +92,11 @@ export const SearchPalette = ({
                   <Button
                     onClick={() => results.refetch()}
                     // The list around it takes Enter for its selected row.
-                    onKeyDown={(event) => event.stopPropagation()}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.stopPropagation();
+                      }
+                    }}
                     variant="outline"
                   >
                     Try again

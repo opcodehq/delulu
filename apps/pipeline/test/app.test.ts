@@ -310,18 +310,38 @@ describe("content", () => {
       const docs = await t.call("GET", `/api/docs?search=${query}`);
       expect(docs.body, search).toHaveLength(1);
     }
-    // Still the letters asked for, and never too much for the database.
     expect((await board("&search=eleonore")).columns.idea.total).toBe(0);
-    const everything = Array.from({ length: 200 }, (_, index) =>
-      String.fromCharCode(0x4_30 + (index % 32), index % 20 ? 0x4_30 : 0x20)
-    )
-      .join("")
-      .slice(0, 200);
-    const heavy = await t.call(
-      "GET",
-      `/api/content?search=${encodeURIComponent(everything)}`
-    );
-    expect(heavy.status).toBe(200);
+  });
+
+  it("finds long words and the Turkish capital I", async () => {
+    // Every letter of the Armenian alphabet, more than any real word has.
+    const alphabet = Array.from({ length: 38 }, (_, index) =>
+      String.fromCharCode(0x5_31 + index)
+    ).join("");
+    for (const [title, search] of [
+      [alphabet, alphabet.toLowerCase()],
+      ["İstanbul diary", "İstanbul"],
+      ["İzmir diary", "izmir"],
+    ] as const) {
+      await add({ title });
+      const query = encodeURIComponent(search);
+      expect((await board(`&search=${query}`)).columns.idea.total, title).toBe(
+        1
+      );
+    }
+    // The longest search with the most different letters still runs.
+    const letters = Array.from({ length: 0x2_40 }, (_, index) =>
+      String.fromCharCode(0x3_90 + index)
+    ).filter((letter) => letter.toUpperCase() !== letter);
+    const rare = letters.join("");
+    for (const search of [
+      rare.slice(0, 200),
+      `a b c d e f g h i ${rare.slice(0, 180)}`,
+    ]) {
+      const query = `search=${encodeURIComponent(search)}&stage=idea&platform=TIKTOK&format=reel&tag=x`;
+      const heavy = await t.call("GET", `/api/content?${query}`);
+      expect(heavy.status).toBe(200);
+    }
   });
 
   it("groups an editing session into one activity line", async () => {

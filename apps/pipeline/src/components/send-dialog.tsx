@@ -24,9 +24,10 @@ import {
   type TikTokAudience,
   tikTokAudiences,
 } from "../../shared/delulu.ts";
-import { api, errorMessage } from "../lib/api.ts";
+import { ApiError, api, errorMessage } from "../lib/api.ts";
 import { deluluUrl } from "../lib/config.ts";
 import { accountsQuery, mediaQuery } from "../lib/queries.ts";
+import { attemptId, endAttempt, startAttempt } from "../lib/send-attempt.ts";
 import { useReturnFocus } from "../lib/use-return-focus.ts";
 import { ChoiceMenu, rowTriggerStyle } from "./choice-menu.tsx";
 import { refreshDeliveries } from "./deliveries.tsx";
@@ -165,9 +166,7 @@ const SendForm = ({
         ? content.script
         : "")
   );
-  // Kept until Delulu refuses it, so sending again after a lost reply cannot
-  // post twice.
-  const [sendId, setSendId] = useState(() => crypto.randomUUID());
+  const [sendId, setSendId] = useState(() => attemptId(content.id));
   const [mediaIds, setMediaIds] = useState<string[]>([]);
   const [when, setWhen] = useState<When>({ mode: "publish_now" });
   const { mode } = when;
@@ -187,8 +186,9 @@ const SendForm = ({
   ].find(([wrong]) => wrong)?.[1] as string | undefined;
 
   const send = useMutation({
-    mutationFn: () =>
-      api.post<Delivery>(`/content/${content.id}/deliveries`, {
+    mutationFn: () => {
+      startAttempt(content.id, sendId);
+      return api.post<Delivery>(`/content/${content.id}/deliveries`, {
         id: sendId,
         mode,
         accountIds,
@@ -198,8 +198,10 @@ const SendForm = ({
           ? { scheduledAt: when.time.toISOString() }
           : {}),
         ...(needsAudience && audience ? { tikTokAudience: audience } : {}),
-      } satisfies SendRequest),
+      } satisfies SendRequest);
+    },
     onSuccess: (delivery) => {
+      endAttempt(content.id);
       refreshDeliveries(content.id);
       if (delivery.state === "rejected") {
         setSendId(crypto.randomUUID());
@@ -222,6 +224,14 @@ const SendForm = ({
       }
     },
     onError: (error) => {
+      // These say what became of the attempt. After anything else it may still
+      // be on its way.
+      if (
+        error instanceof ApiError &&
+        (error.code === "already_sent" || error.code === "dismissed")
+      ) {
+        endAttempt(content.id);
+      }
       refreshDeliveries(content.id);
       toast.error(errorMessage(error));
     },
