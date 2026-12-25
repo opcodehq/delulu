@@ -1,4 +1,5 @@
 import { Button } from "@delulu/design-system/components/ui/button";
+import { useState } from "react";
 import { toast } from "sonner";
 import { errorMessage } from "../lib/api.ts";
 import type { SaveStatus } from "../lib/autosave.ts";
@@ -35,8 +36,14 @@ export const ConflictBanner = ({
 }: {
   saver: { resolve(choice: "mine" | "theirs"): Promise<void> };
 }) => {
-  const resolve = (choice: "mine" | "theirs") =>
-    saver.resolve(choice).catch((error) => toast.error(errorMessage(error)));
+  const [resolving, setResolving] = useState(false);
+  const resolve = (choice: "mine" | "theirs") => {
+    setResolving(true);
+    saver
+      .resolve(choice)
+      .catch((error) => toast.error(errorMessage(error)))
+      .finally(() => setResolving(false));
+  };
   return (
     <div
       className="frame flex flex-wrap items-center gap-2 rounded-xl bg-tray px-4 py-3 text-sm"
@@ -46,10 +53,16 @@ export const ConflictBanner = ({
         This was changed somewhere else while you were writing. Your text is
         still here but is not saved.
       </p>
-      <Button onClick={() => resolve("theirs")} variant="outline">
+      <Button
+        disabled={resolving}
+        onClick={() => resolve("theirs")}
+        variant="outline"
+      >
         Use the other version
       </Button>
-      <Button onClick={() => resolve("mine")}>Keep mine</Button>
+      <Button disabled={resolving} onClick={() => resolve("mine")}>
+        Keep mine
+      </Button>
     </div>
   );
 };

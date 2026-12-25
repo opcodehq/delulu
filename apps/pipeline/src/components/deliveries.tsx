@@ -2,7 +2,7 @@ import { Button } from "@delulu/design-system/components/ui/button";
 import { Icon } from "@delulu/design-system/providers/icon";
 import { ArrowUpRight01Icon } from "@delulu/icons";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import {
   type Delivery,
@@ -16,7 +16,9 @@ import {
   queryClient,
   refreshLists,
 } from "../lib/queries.ts";
+import { useSession } from "../lib/session.tsx";
 import { fullTime } from "../lib/time.ts";
+import { Confirm } from "./confirm.tsx";
 import { AnyPlatformIcon } from "./marks.tsx";
 import { Frame } from "./page.tsx";
 
@@ -57,20 +59,26 @@ const DeliveryRow = ({ delivery }: { delivery: Delivery }) => {
   const { id, contentId, state, postStatus } = delivery;
   const settled = isSettled(delivery);
   // Catch up once on opening, and closely follow a post that is going out now.
-  const latest = useQuery({
+  useQuery({
     queryKey: ["delivery", id],
-    queryFn: () => api.post<Delivery>(`/deliveries/${id}/refresh`),
+    queryFn: async () => {
+      const next = await api.post<Delivery>(`/deliveries/${id}/refresh`);
+      // Times, links and errors can change while the status does not.
+      queryClient.setQueryData(deliveriesQuery(contentId).queryKey, (list) =>
+        list?.map((item) => (item.id === id ? next : item))
+      );
+      if (next.postStatus !== postStatus) {
+        refreshDeliveries(contentId);
+      }
+      return next;
+    },
     enabled: !settled,
     retry: false,
     refetchInterval: postStatus === "publishing" ? PUBLISHING_POLL : false,
   });
-  const newStatus = latest.data?.postStatus;
-  useEffect(() => {
-    if (newStatus && newStatus !== postStatus) {
-      refreshDeliveries(contentId);
-    }
-  }, [newStatus, postStatus, contentId]);
-
+  const { user } = useSession();
+  const mine = delivery.sentBy.userId === user.id;
+  const [dismissing, setDismissing] = useState(false);
   const check = useMutation({
     mutationFn: () => api.post<Delivery>(`/deliveries/${id}/refresh`),
     onSuccess: (result) => {
@@ -82,7 +90,7 @@ const DeliveryRow = ({ delivery }: { delivery: Delivery }) => {
     onError: (error) => toast.error(errorMessage(error)),
   });
   const dismiss = useMutation({
-    mutationFn: () => api.delete(`/deliveries/${id}`),
+    mutationFn: () => api.delete(`/deliveries/${id}?acceptDuplicate=true`),
     onSuccess: () => refreshDeliveries(contentId),
     onError: (error) => toast.error(errorMessage(error)),
   });
@@ -103,22 +111,38 @@ const DeliveryRow = ({ delivery }: { delivery: Delivery }) => {
       {delivery.error && (
         <p className="text-muted-foreground">{delivery.error}</p>
       )}
+      {state === "unconfirmed" && !mine && (
+        <p className="text-muted-foreground">
+          Only {delivery.sentBy.name} can check it, because checking may post
+          it.
+        </p>
+      )}
       {(state === "unconfirmed" || state === "rejected") && (
         <div className="flex flex-wrap gap-2">
-          {state === "unconfirmed" && (
+          {state === "unconfirmed" && mine && (
             <Button disabled={check.isPending} onClick={() => check.mutate()}>
               Check again
             </Button>
           )}
           <Button
             disabled={dismiss.isPending}
-            onClick={() => dismiss.mutate()}
+            onClick={() =>
+              state === "unconfirmed" ? setDismissing(true) : dismiss.mutate()
+            }
             variant="outline"
           >
             Dismiss
           </Button>
         </div>
       )}
+      <Confirm
+        action="Dismiss anyway"
+        description="It may already be posted. Look in Delulu first, because posting again could publish it twice."
+        onClose={() => setDismissing(false)}
+        onConfirm={() => dismiss.mutate()}
+        open={dismissing}
+        title="Stop tracking this post?"
+      />
       {delivery.targets.map((target, index) => (
         <div
           className="flex items-center gap-2 text-muted-foreground"

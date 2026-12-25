@@ -128,4 +128,40 @@ describe("Autosaver", () => {
     saver.receive(page({ body: "older" }));
     expect(saver.getSnapshot().value.body).toBe("from the agent");
   });
+
+  it("waits for the save under way, and anything typed during it", async () => {
+    const { saver, server } = setup();
+    saver.edit({ body: "a" });
+    saver.flush();
+    saver.edit({ body: "ab" });
+    expect(await saver.flush()).toBe(true);
+    expect(server().body).toBe("ab");
+    expect(saver.isDirty).toBe(false);
+  });
+
+  it("says when the text did not reach the server", async () => {
+    const { saver, save, changeElsewhere } = setup();
+    expect(await saver.flush()).toBe(true);
+    save.mockRejectedValueOnce(new ApiError(0, "offline", "Offline"));
+    saver.edit({ body: "mine" });
+    expect(await saver.flush()).toBe(false);
+    changeElsewhere({ body: "theirs" });
+    expect(await saver.flush()).toBe(false);
+    // Still in conflict, so asking again does not make it saved.
+    expect(await saver.flush()).toBe(false);
+    expect(saver.getSnapshot()).toMatchObject({
+      status: "conflict",
+      value: { body: "mine" },
+    });
+  });
+
+  it("keeps the first of two hasty choices", async () => {
+    const { saver, server, changeElsewhere } = setup();
+    changeElsewhere({ body: "theirs" });
+    saver.edit({ body: "mine" });
+    await vi.advanceTimersByTimeAsync(700);
+    await Promise.all([saver.resolve("mine"), saver.resolve("theirs")]);
+    expect(server().body).toBe("mine");
+    expect(saver.getSnapshot().value.body).toBe("mine");
+  });
 });

@@ -24,8 +24,11 @@ import {
 } from "@dnd-kit/core";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { Link } from "wouter";
 import {
+  type Content,
+  type ContentCreate,
   type ContentSummary,
   formatLabels,
   type Stage,
@@ -34,11 +37,17 @@ import {
 } from "../../shared/content.ts";
 import { FilterBar } from "../components/filter-bar.tsx";
 import { PlatformIcons, StageMark, stagePill } from "../components/marks.tsx";
-import { useCreateContent } from "../components/new-content.tsx";
 import { PageHeader } from "../components/page.tsx";
 import { PeekLayout } from "../components/peek-layout.tsx";
 import { EmptyState, LoadError } from "../components/states.tsx";
-import { boardQuery, useMoveCard } from "../lib/queries.ts";
+import { api, errorMessage } from "../lib/api.ts";
+import {
+  boardQuery,
+  contentSaved,
+  type Filters,
+  toQuery,
+  useMoveCard,
+} from "../lib/queries.ts";
 import { useActorName } from "../lib/session.tsx";
 import { fullTime, shortAge } from "../lib/time.ts";
 import { useFilters, usePeek } from "../lib/use-filters.ts";
@@ -153,6 +162,20 @@ const Card = ({
   );
 };
 
+/** A title that did not save stays on screen until it is added or dismissed. */
+const addIdea = async (input: ContentCreate) => {
+  try {
+    contentSaved(await api.post<Content>("/content", input));
+  } catch (error) {
+    toast.error(`"${input.title}" was not added`, {
+      description: errorMessage(error),
+      duration: Number.POSITIVE_INFINITY,
+      // The same key, so a lost reply does not add it twice.
+      action: { label: "Try again", onClick: () => addIdea(input) },
+    });
+  }
+};
+
 const QuickAdd = ({
   stage,
   onClose,
@@ -161,17 +184,18 @@ const QuickAdd = ({
   onClose: () => void;
 }) => {
   const [title, setTitle] = useState("");
-  const create = useCreateContent();
-  const add = async () => {
+  const add = () => {
     const value = title.trim();
     if (!value) {
       return;
     }
     // Clear first so a burst of ideas is not slowed by the network.
     setTitle("");
-    await create
-      .mutateAsync({ title: value, stage })
-      .catch(() => setTitle((current) => current || value));
+    addIdea({
+      title: value,
+      stage,
+      externalKey: `quick:${crypto.randomUUID()}`,
+    });
   };
   return (
     <textarea
@@ -209,12 +233,14 @@ const Column = ({
   total,
   cards,
   openId,
+  filters,
   onOpen,
 }: {
   stage: Stage;
   total: number;
   cards: readonly ContentSummary[];
   openId: string | null;
+  filters: Filters;
   onOpen: (id: string) => void;
 }) => {
   const { setNodeRef, isOver } = useDroppable({ id: stage });
@@ -261,7 +287,9 @@ const Column = ({
         ))}
         {total > cards.length && (
           <Button asChild className="shrink-0" variant="ghost">
-            <Link href={`/content?stage=${stage}`}>See all {total}</Link>
+            <Link href={`/content?${toQuery({ ...filters, stage })}`}>
+              See all {total}
+            </Link>
           </Button>
         )}
       </div>
@@ -272,10 +300,9 @@ const Column = ({
 export const BoardPage = () => {
   const { filters, setFilter } = useFilters();
   const { peek, setPeek } = usePeek();
-  const board = useQuery(
-    // Columns already are stages, so that filter only applies to the list.
-    boardQuery({ ...filters, stage: undefined, archived: undefined })
-  );
+  // Columns already are stages, so that filter only applies to the list.
+  const boardFilters = { ...filters, stage: undefined, archived: undefined };
+  const board = useQuery(boardQuery(boardFilters));
   const move = useMoveCard();
   const [dragged, setDragged] = useState<ContentSummary | null>(null);
   const sensors = useSensors(
@@ -357,6 +384,7 @@ export const BoardPage = () => {
           {stages.map((stage) => (
             <Column
               cards={data.columns[stage].items}
+              filters={boardFilters}
               key={stage}
               onOpen={setPeek}
               openId={peek}

@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { useSearchParams } from "wouter";
 import type { Filters } from "./queries.ts";
 
@@ -50,3 +51,14 @@ export const usePeek = () => {
     });
   return { peek: params.get("open"), setPeek };
 };
+
+// Tailwind's `lg`, below which the open piece covers the page.
+const narrow = window.matchMedia("(width < 64rem)");
+const watchWidth = (listener: () => void) => {
+  narrow.addEventListener("change", listener);
+  return () => narrow.removeEventListener("change", listener);
+};
+
+/** Whether an open piece hides the rest of the page, which then goes inert. */
+export const useCovered = (isOpen: boolean) =>
+  useSyncExternalStore(watchWidth, () => narrow.matches) && isOpen;

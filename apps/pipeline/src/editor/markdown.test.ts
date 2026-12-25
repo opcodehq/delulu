@@ -2,7 +2,8 @@
 import { Editor } from "@tiptap/core";
 import { describe, expect, it } from "vitest";
 import { editorExtensions } from "./extensions.ts";
-import { fitsVisualEditor, readMarkdown } from "./markdown.ts";
+import { fitsVisualEditor } from "./fits.ts";
+import { keepsEverything, readMarkdown } from "./markdown.ts";
 
 const roundTrip = (content: string) => {
   const editor = new Editor({
@@ -40,7 +41,49 @@ describe("editing keeps scripts intact", () => {
   });
 });
 
+describe("keepsEverything", () => {
+  const survives = (content: string) => {
+    const editor = new Editor({
+      extensions: editorExtensions(""),
+      content,
+      contentType: "markdown",
+    });
+    const result = keepsEverything(editor, content);
+    editor.destroy();
+    return result;
+  };
+  it.each([
+    "[![Cover](https://x.com/c.png)](https://x.com/article)",
+    "<!DOCTYPE html>\n\nhi",
+    "a <![CDATA[x]]> b",
+    "[a](<https://x.com/a b>)",
+    "![a \\] b](https://x.com/i.png)",
+  ])("refuses %j, which it would cut", (markdown) => {
+    expect(survives(markdown)).toBe(false);
+  });
+  it.each([
+    "# Hook\n\n**Bold** _and_ __more__ ~~x~~\n\n* a\n* b\n\n  c\n\n1) one\n2) two",
+    "Title\n===\n\ntext  \nbreak\n\n\n\nend",
+    "- a\n\n- b",
+    "- [ ] shoot\n  - [x] edit",
+    "| A | B |\n|:-:|--:|\n| 1 | **2** |",
+    '[a][r] https://x.com/x_y_z\n\n[r]: https://x.com "t"',
+    "> a\n> - b\n\n    code\n\n~~~js\nx < 1\n~~~",
+    "5 * 3 < 4 & 2 > 1, [HOOK] &copy; snake_case",
+    "",
+  ])("opens %j, which only changes spelling", (markdown) => {
+    expect(survives(markdown)).toBe(true);
+  });
+});
+
 describe("fitsVisualEditor", () => {
+  it("stays quick on text full of unfinished tags and notes", () => {
+    const start = performance.now();
+    fitsVisualEditor("<a".repeat(100_000));
+    fitsVisualEditor("[^a".repeat(60_000));
+    expect(performance.now() - start).toBeLessThan(200);
+  });
+
   it.each([
     ["---\ntitle: x\n---\n\nbody", false],
     ["<!-- note -->", false],

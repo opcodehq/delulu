@@ -15,7 +15,7 @@ import {
   WritingArea,
   WritingTools,
 } from "../editor/writing-area.tsx";
-import { api, errorMessage } from "../lib/api.ts";
+import { ApiError, api, errorMessage } from "../lib/api.ts";
 import { docQuery, docsQuery, queryClient } from "../lib/queries.ts";
 import { fullTime } from "../lib/time.ts";
 import { useAutosaved } from "../lib/use-autosaved.ts";
@@ -52,7 +52,9 @@ const DocEditor = ({ doc }: { doc: Doc }) => {
   });
   const archive = useMutation({
     mutationFn: async (archived: boolean) => {
-      await saver.flush();
+      if (!(await saver.flush())) {
+        throw new ApiError(0, "unsaved", "Your latest text is not saved yet");
+      }
       return api.patch<Doc>(path, { archived });
     },
     onSuccess: (saved) => {

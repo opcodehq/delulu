@@ -128,3 +128,61 @@ test("schedules for a suggested time or any time from the calendar", async ({
   });
   expect((await delulu()).posts.at(-1).targets[0].scheduledAt).toBe(expected);
 });
+
+test("does not post again when only the answer was lost", async ({
+  page,
+  owner,
+}) => {
+  const { id } = await owner.add({
+    title: "Lost answer",
+    caption: "Once",
+    platforms: ["INSTAGRAM"],
+  });
+  const before = (await delulu()).posts.length;
+  // The server gets the request and the page never hears back.
+  let lost = false;
+  await page.route(`**/api/content/${id}/deliveries`, async (route) => {
+    if (route.request().method() !== "POST" || lost) {
+      return route.fallback();
+    }
+    lost = true;
+    await route.fetch();
+    await route.abort();
+  });
+  await page.goto(`/content/${id}`);
+  await page.getByRole("button", { name: "Post", exact: true }).click();
+  const submit = page.getByRole("button", { name: "Post to 1 account" });
+  await submit.click();
+  await expect(page.getByText("Could not reach Pipeline")).toBeVisible();
+  await submit.click();
+  await expect(
+    page.getByRole("dialog", { name: "Post with Delulu" })
+  ).toBeHidden();
+  await expect(page.getByTestId("deliveries")).toContainText("Publishing");
+  expect((await delulu()).posts.length).toBe(before + 1);
+});
+
+test("warns before giving up on a post that may be live", async ({
+  page,
+  owner,
+}) => {
+  const { id } = await owner.add({
+    title: "Maybe live",
+    caption: "Hm",
+    platforms: ["INSTAGRAM"],
+  });
+  await delulu({ loseNextReply: true });
+  await page.goto(`/content/${id}`);
+  await page.getByRole("button", { name: "Post", exact: true }).click();
+  await page.getByRole("button", { name: "Post to 1 account" }).click();
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  const warning = page.getByRole("dialog", {
+    name: "Stop tracking this post?",
+  });
+  await expect(warning).toContainText("could publish it twice");
+  await warning.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByTestId("deliveries")).toContainText("Not confirmed");
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  await warning.getByRole("button", { name: "Dismiss anyway" }).click();
+  await expect(page.getByTestId("deliveries")).toBeHidden();
+});

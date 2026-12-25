@@ -49,6 +49,14 @@ const connections = [
   ...item,
 }));
 
+const signal = () => {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+};
+
 /**
  * Stands in for the Delulu API with its deduplication and review rules. It
  * validates nothing else, so it is not proof that Delulu accepts a request.
@@ -64,6 +72,14 @@ export const startDelulu = async (port = 0) => {
     loseNextReply: false,
     refuseNext: null as null | { status: number; error: unknown },
     reviewRequired: false,
+  };
+  let held: { arrive: () => void; released: Promise<void> } | null = null;
+  /** Makes the next read of a post answer late, with what it saw at first. */
+  const holdNextRead = () => {
+    const reached = signal();
+    const released = signal();
+    held = { arrive: reached.resolve, released: released.promise };
+    return { reached: reached.promise, now: released.resolve };
   };
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://delulu.test");
@@ -181,6 +197,14 @@ export const startDelulu = async (port = 0) => {
     const post = [...posts.values()].find(
       (item) => url.pathname === `${base}/posts/${item.id}`
     );
+    if (post && held) {
+      const { arrive, released } = held;
+      held = null;
+      const seen = structuredClone(post);
+      arrive();
+      await released;
+      return send(200, seen);
+    }
     return post
       ? send(200, post)
       : send(404, {
@@ -196,6 +220,7 @@ export const startDelulu = async (port = 0) => {
   );
   return {
     state,
+    holdNextRead,
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     accountIds: {
       instagram: connections[0]!.id,

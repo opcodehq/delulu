@@ -19,6 +19,8 @@ import { signRequests } from "./lib/api.ts";
 import { useAuth } from "./lib/clerk.ts";
 import { sessionQuery, syncQuery } from "./lib/queries.ts";
 import { SessionProvider } from "./lib/session.tsx";
+import { abandonDrafts } from "./lib/use-autosaved.ts";
+import { useCovered, usePeek } from "./lib/use-filters.ts";
 import { ActivityPage } from "./pages/activity.tsx";
 import { BoardPage } from "./pages/board.tsx";
 import { DocPage } from "./pages/doc.tsx";
@@ -37,6 +39,7 @@ const Shell = () => {
   const [searching, setSearching] = useState(false);
   const [menu, setMenu] = useState(false);
   useQuery(syncQuery);
+  const covered = useCovered(usePeek().peek !== null);
 
   useEffect(() => setMenu(false), [path]);
   useEffect(() => {
@@ -74,8 +77,13 @@ const Shell = () => {
   );
   return (
     <div className="flex h-full max-md:flex-col">
-      <div className="w-52 shrink-0 border-r max-md:hidden">{sidebar}</div>
-      <div className="flex shrink-0 items-center gap-1 border-b bg-canvas px-2 py-1 md:hidden">
+      <div className="w-52 shrink-0 border-r max-md:hidden" inert={covered}>
+        {sidebar}
+      </div>
+      <div
+        className="flex shrink-0 items-center gap-1 border-b bg-canvas px-2 py-1 md:hidden"
+        inert={covered}
+      >
         <Button
           aria-label="Menu"
           onClick={() => setMenu(true)}
@@ -172,6 +180,15 @@ const SignedIn = ({ userId }: { userId: string }) => {
   );
 };
 
+/** Someone else signed in. A new page is sure to hold nothing of the last one's. */
+const Restart = () => {
+  useEffect(() => {
+    abandonDrafts();
+    window.location.reload();
+  }, []);
+  return null;
+};
+
 export const App = () => {
   const { isLoaded, isSignedIn, userId, getToken } = useAuth();
   if (!isLoaded) {
@@ -180,6 +197,9 @@ export const App = () => {
   if (!(isSignedIn && userId)) {
     return <SignInPage />;
   }
-  signRequests(getToken);
-  return <SignedIn key={userId} userId={userId} />;
+  return signRequests(userId, getToken) ? (
+    <SignedIn userId={userId} />
+  ) : (
+    <Restart />
+  );
 };

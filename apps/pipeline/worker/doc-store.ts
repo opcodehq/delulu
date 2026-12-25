@@ -40,14 +40,15 @@ const toDoc = (row: DocRow): Doc => ({
 
 export const listDocs = async ({ db, workspaceId }: Space, search?: string) => {
   const words = searchWords(search);
+  const text = "lower(title || char(10) || body)";
   const { results } = await db
     .prepare(
       `SELECT id, title, created_by, created_by_user_id, created_at, updated_at FROM docs
        WHERE workspace_id = ? AND archived_at IS NULL
-       ${words.map(() => "AND instr(lower(title || char(10) || body), ?) > 0").join(" ")}
+       ${words.map(() => `AND (instr(${text}, ?) > 0 OR instr(${text}, ?) > 0)`).join(" ")}
        ORDER BY created_at, id`
     )
-    .bind(workspaceId, ...words)
+    .bind(workspaceId, ...words.flat())
     .all<SummaryRow>();
   return results.map(toSummary);
 };
@@ -74,8 +75,8 @@ export const createDoc = async (
   await db.batch([
     db
       .prepare(
-        `INSERT INTO docs (id, title, body, created_by, created_at, updated_at, created_by_user_id, workspace_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)`
+        `INSERT INTO docs (id, title, body, created_by, created_at, updated_at, created_by_user_id, workspace_id, change_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?1)`
       )
       .bind(
         id,
@@ -87,6 +88,7 @@ export const createDoc = async (
         workspaceId
       ),
     ...recordActivity(space, {
+      changeId: id,
       at: now,
       actor,
       action: "created",
@@ -118,22 +120,32 @@ export const updateDoc = async (
   if (!(edited || archiving)) {
     return current;
   }
-  const entry = { at: now, actor, subjectType: "doc", subjectId: id } as const;
+  const changeId = crypto.randomUUID();
+  const entry = {
+    changeId,
+    at: now,
+    actor,
+    subjectType: "doc",
+    subjectId: id,
+  } as const;
+  // Only what this request changes, so an edit never undoes someone's archive.
+  const set = ["updated_at = ?", "change_id = ?"];
+  const values: (string | number | null)[] = [now, changeId];
+  if (edited) {
+    set.push("title = ?", "body = ?", "version = version + 1");
+    values.push(title, body);
+  }
+  if (archiving) {
+    set.push("archived_at = ?");
+    values.push(input.archived ? now : null);
+  }
   const [updated] = await db.batch<DocRow>([
     db
       .prepare(
-        `UPDATE docs SET title = ?, body = ?, archived_at = ?, updated_at = ?, version = version + ?
-         WHERE id = ? AND version = ? RETURNING *`
+        `UPDATE docs SET ${set.join(", ")} WHERE id = ?
+         ${edited ? "AND version = ?" : ""} RETURNING *`
       )
-      .bind(
-        title,
-        body,
-        archiving ? (input.archived ? now : null) : current.archivedAt,
-        now,
-        edited ? 1 : 0,
-        id,
-        current.version
-      ),
+      .bind(...values, id, ...(edited ? [current.version] : [])),
     ...(edited ? recordActivity(space, { ...entry, action: "edited" }) : []),
     ...(archiving
       ? recordActivity(space, {

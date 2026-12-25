@@ -70,3 +70,38 @@ test("gives an agent its setup", async ({ page, owner }) => {
   await page.getByRole("button", { name: "Create token" }).click();
   await expect(page.getByText('"mcpServers"')).toBeVisible();
 });
+
+test("keeps an unsaved draft from the next person", async ({ page, owner }) => {
+  const { id } = await owner.add({ title: "Shared", script: "Saved line" });
+  const writes: string[] = [];
+  await page.route(`**/api/content/${id}`, (route) => {
+    if (route.request().method() !== "PATCH") {
+      return route.fallback();
+    }
+    const [, payload = ""] = (
+      route.request().headers().authorization ?? ""
+    ).split(".");
+    writes.push(JSON.parse(atob(payload)).sub);
+    return route.abort();
+  });
+  await page.goto(`/content/${id}`);
+  const script = page.getByRole("textbox", { name: "Script", exact: true });
+  await script.click();
+  await page.keyboard.type("Maya's secret. ");
+  await expect(page.getByRole("status")).toContainText("Not saved yet");
+  await page.evaluate(() =>
+    (window as unknown as { fixtureBecome(who: string): void }).fixtureBecome(
+      "theo"
+    )
+  );
+  await expect(
+    page.getByRole("status").filter({ hasText: "Saved" })
+  ).toBeVisible();
+  await expect(script).toContainText("Saved line");
+  await expect(script).not.toContainText("secret");
+  await page.getByRole("button", { name: /^Workspace/ }).click();
+  await expect(page.getByText("theo@delulu.test")).toBeVisible();
+  // Long enough for the first two retries, had they survived.
+  await page.waitForTimeout(3000);
+  expect(new Set(writes)).toEqual(new Set(["maya"]));
+});

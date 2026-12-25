@@ -120,10 +120,9 @@ const filters = (
     add("created_at >= ?", query.createdSince);
   }
   for (const word of searchWords(query.search)) {
-    add(
-      "instr(lower(title || char(10) || positioning || char(10) || tags || char(10) || caption || char(10) || script), ?) > 0",
-      word
-    );
+    const text =
+      "lower(title || char(10) || positioning || char(10) || tags || char(10) || caption || char(10) || script)";
+    add(`(instr(${text}, ?) > 0 OR instr(${text}, ?) > 0)`, ...word);
   }
   return { where: where.join(" AND "), values };
 };
@@ -246,8 +245,8 @@ export const createContent = async (
       .prepare(
         `INSERT INTO content (id, title, stage, format, platforms, tags, links, positioning,
            script, caption, external_key, created_by, created_at, updated_at, stage_changed_at,
-           created_by_user_id, workspace_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?13, ?14, ?15)
+           created_by_user_id, workspace_id, change_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?13, ?14, ?15, ?1)
          ON CONFLICT (workspace_id, external_key) DO NOTHING`
       )
       .bind(
@@ -268,6 +267,7 @@ export const createContent = async (
         workspaceId
       ),
     ...recordActivity(space, {
+      changeId: id,
       at: now,
       actor,
       action: "created",
@@ -341,12 +341,15 @@ export const updateContent = async (
   if (!set.length) {
     return current;
   }
+  const changeId = crypto.randomUUID();
   assign("updated_at", now);
+  assign("change_id", changeId);
   if (writing.length) {
     set.push("version = version + 1");
   }
 
   const entry = {
+    changeId,
     at: now,
     actor,
     subjectType: "content",

@@ -11,7 +11,11 @@ import {
   studio,
 } from "./fake-session.ts";
 
-const migrations = ["0001_initial", "0002_workspaces"].map((name) =>
+const migrations = [
+  "0001_initial",
+  "0002_workspaces",
+  "0003_delivery_safety",
+].map((name) =>
   readFileSync(new URL(`../migrations/${name}.sql`, import.meta.url), "utf8")
 );
 const tables = ["deliveries", "content", "docs", "activity", "agent_tokens"];

@@ -289,7 +289,11 @@ app.post("/api/deliveries/:id/refresh", async (c) =>
   )
 );
 app.delete("/api/deliveries/:id", async (c) => {
-  await dismissDelivery(c.get("space"), c.req.param("id"));
+  await dismissDelivery(
+    c.get("space"),
+    c.req.param("id"),
+    c.req.query("acceptDuplicate") === "true"
+  );
   return c.body(null, 204);
 });
 

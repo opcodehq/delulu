@@ -8,6 +8,9 @@ type AnySaver = Pick<
 // Savers outlive their editor, so closing a page never cuts off a save.
 const savers = new Map<string, AnySaver>();
 
+/** Forgets unsaved text, for when the next person may be someone else. */
+export const abandonDrafts = () => savers.clear();
+
 const flushAll = () => {
   for (const saver of savers.values()) {
     saver.flush();

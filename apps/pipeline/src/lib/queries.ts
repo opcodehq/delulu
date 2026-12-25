@@ -59,6 +59,7 @@ export const syncQuery = queryOptions({
     );
     if (changed) {
       refreshLists();
+      queryClient.invalidateQueries({ queryKey: ["deliveries"] });
     }
     return changed;
   },
@@ -74,7 +75,7 @@ export interface Filters {
   readonly stage?: string;
   readonly archived?: string;
 }
-const toQuery = (values: object) => {
+export const toQuery = (values: object) => {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(values)) {
     if (value !== undefined && value !== "") {

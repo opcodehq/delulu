@@ -1,3 +1,4 @@
+import { Button } from "@delulu/design-system/components/ui/button";
 import {
   Command,
   CommandEmpty,
@@ -18,7 +19,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import type { ContentPage, DocSummary } from "../../shared/content.ts";
-import { api } from "../lib/api.ts";
+import { api, errorMessage } from "../lib/api.ts";
 import { shortAge } from "../lib/time.ts";
 import { StageMark } from "./marks.tsx";
 import { Panel } from "./page.tsx";
@@ -77,7 +78,19 @@ export const SearchPalette = ({
               value={text}
             />
             <CommandList className="max-h-[60vh]">
-              {results.data && <CommandEmpty>Nothing matches</CommandEmpty>}
+              {results.isError ? (
+                <div
+                  className="flex flex-col items-center gap-2 py-6 text-sm"
+                  role="alert"
+                >
+                  Search did not work: {errorMessage(results.error)}
+                  <Button onClick={() => results.refetch()} variant="outline">
+                    Try again
+                  </Button>
+                </div>
+              ) : (
+                results.data && <CommandEmpty>Nothing matches</CommandEmpty>
+              )}
               {Boolean(results.data?.content.length) && (
                 <CommandGroup heading={search ? "Content" : "Recent"}>
                   {results.data?.content.map((item) => (

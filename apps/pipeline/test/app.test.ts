@@ -1,6 +1,14 @@
 // biome-ignore-all lint/performance/useTopLevelRegex: patterns read best beside the assertion
 import { readFileSync } from "node:fs";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { Board, Content, ContentPage, Doc } from "../shared/content.ts";
 import { startDelulu } from "./fake-delulu.ts";
 import { sessionToken, sideProject, studio } from "./fake-session.ts";
@@ -259,6 +267,38 @@ describe("content", () => {
     ]);
   });
 
+  it("records nothing for an edit that lost, even in the same millisecond", async () => {
+    const { id, version } = await add();
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1000);
+    const results = await Promise.all(
+      ["maya", "theo"].map((person) => {
+        t.signIn(person as "maya" | "theo");
+        return t.call("PATCH", `/api/content/${id}`, {
+          script: person,
+          expectedVersion: version,
+        });
+      })
+    );
+    vi.restoreAllMocks();
+    expect(results.map(({ status }) => status).sort()).toEqual([200, 409]);
+    t.signIn();
+    const winner = (await t.call("GET", `/api/content/${id}`)).body.script;
+    const { body } = await t.call("GET", `/api/activity?subjectId=${id}`);
+    expect(
+      body.data
+        .filter((item: any) => item.action === "edited")
+        .map((item: any) => item.actor.name.toLowerCase())
+    ).toEqual([winner]);
+  });
+
+  it("finds accented words whatever their case", async () => {
+    await add({ title: "Élodie explains CAFÉ prices" });
+    for (const search of ["élodie", "ÉLODIE", "café", "Prices"]) {
+      const found = await board(`&search=${encodeURIComponent(search)}`);
+      expect(found.columns.idea.total, search).toBe(1);
+    }
+  });
+
   it("groups an editing session into one activity line", async () => {
     let { id, version } = await add();
     for (const script of ["a", "ab", "abc"]) {
@@ -356,6 +396,37 @@ describe("docs", () => {
     expect(stale.status).toBe(409);
     await t.call("PATCH", `/api/docs/${doc.id}`, { archived: true });
     expect((await t.call("GET", "/api/docs")).body).toEqual([]);
+  });
+
+  it("stays archived when an edit was already on its way", async () => {
+    const { body: doc } = await t.call<Doc>("POST", "/api/docs", {
+      title: "Old notes",
+    });
+    // Someone archives it after the edit has read it and before it writes.
+    const DB = new Proxy(t.db, {
+      get: (db, name) => {
+        if (name === "batch") {
+          return async (statements: D1PreparedStatement[]) => {
+            await db.prepare("UPDATE docs SET archived_at = 5").run();
+            return db.batch(statements);
+          };
+        }
+        const value = Reflect.get(db, name);
+        return typeof value === "function" ? value.bind(db) : value;
+      },
+    });
+    const edit = await t.request(
+      `/api/docs/${doc.id}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ body: "Last words", expectedVersion: 1 }),
+      },
+      { ...t.env, DB }
+    );
+    expect(await edit.json()).toMatchObject({
+      body: "Last words",
+      archivedAt: 5,
+    });
   });
 });
 

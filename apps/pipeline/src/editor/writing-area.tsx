@@ -5,7 +5,7 @@ import { Icon } from "@delulu/design-system/providers/icon";
 import { Copy01Icon, SourceCodeIcon, Tick02Icon } from "@delulu/icons";
 import { lazy, Suspense, useState } from "react";
 import { toast } from "sonner";
-import { fitsVisualEditor } from "./markdown.ts";
+import { fitsVisualEditor } from "./fits.ts";
 
 const MarkdownEditor = lazy(() => import("./markdown-editor.tsx"));
 
@@ -42,12 +42,18 @@ export const CopyButton = ({
 /** Visual writing by default, with the Markdown source one click away. */
 export const useWritingMode = (value: string) => {
   const [source, setSource] = useState(() => !fitsVisualEditor(value));
-  const fits = fitsVisualEditor(value);
+  const [refused, setRefused] = useState<string | null>(null);
+  const fits = fitsVisualEditor(value) && value !== refused;
   return {
     fits,
     // Text that arrives later, from an agent for example, gets the same check.
     showSource: source || !fits,
     toggle: () => setSource(!source),
+    /** The editor opened this text and could not hold all of it. */
+    refuse: (text: string) => {
+      setRefused(text);
+      setSource(true);
+    },
   };
 };
 type WritingMode = ReturnType<typeof useWritingMode>;
@@ -72,7 +78,7 @@ export const WritingTools = ({
       title={
         fits
           ? "Edit as Markdown"
-          : "This text uses HTML, footnotes or front matter, which the visual editor would lose"
+          : "The visual editor would lose part of this text, such as HTML, footnotes or a linked image"
       }
       variant="ghost"
     >
@@ -117,6 +123,7 @@ export const WritingArea = ({
       <MarkdownEditor
         label={label}
         onChange={onChange}
+        onRefuse={mode.refuse}
         placeholder={placeholder}
         value={value}
       />

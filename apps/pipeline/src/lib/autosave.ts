@@ -35,7 +35,8 @@ export class Autosaver<
   private sending: Partial<Patch> = {};
   private status: SaveStatus = "saved";
   private error: string | null = null;
-  private busy = false;
+  private active: Promise<boolean> | null = null;
+  private resolving = false;
   private failures = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private snapshot: Snapshot<T>;
@@ -58,7 +59,7 @@ export class Autosaver<
 
   get isDirty() {
     return (
-      this.busy ||
+      this.active !== null ||
       Object.keys(this.pending).length + Object.keys(this.sending).length > 0
     );
   }
@@ -77,7 +78,7 @@ export class Autosaver<
 
   /** Takes in a newer copy from the server unless there are unsaved edits. */
   receive(value: T) {
-    if (value === this.saved || this.busy) {
+    if (value === this.saved || this.active) {
       return;
     }
     // With edits pending, keep the old version so the save reports a conflict
@@ -91,55 +92,77 @@ export class Autosaver<
     }
   }
 
-  async flush(): Promise<void> {
+  /**
+   * Saves everything, including edits made on the way, and says whether it all
+   * landed. False means the text is still here and not on the server.
+   */
+  flush(): Promise<boolean> {
     clearTimeout(this.timer);
-    if (
-      this.busy ||
-      this.status === "conflict" ||
-      Object.keys(this.pending).length === 0
-    ) {
-      return;
+    if (this.active) {
+      return this.active;
     }
-    this.busy = true;
-    this.sending = this.pending;
-    this.pending = {};
-    this.status = "saving";
-    this.publish();
-    try {
-      this.saved = await this.options.save({
-        ...(this.sending as Patch),
-        expectedVersion: this.saved.version,
-      });
+    if (this.status === "conflict" || !this.hasPending) {
+      return Promise.resolve(!this.hasPending);
+    }
+    this.active = this.drain();
+    return this.active;
+  }
+
+  private get hasPending() {
+    return Object.keys(this.pending).length > 0;
+  }
+
+  private async drain(): Promise<boolean> {
+    while (this.hasPending) {
+      this.sending = this.pending;
+      this.pending = {};
+      this.status = "saving";
+      this.publish();
+      try {
+        this.saved = await this.options.save({
+          ...(this.sending as Patch),
+          expectedVersion: this.saved.version,
+        });
+      } catch (error) {
+        this.pending = { ...this.sending, ...this.pending };
+        this.sending = {};
+        this.active = null;
+        this.fail(error);
+        this.publish();
+        return false;
+      }
       this.sending = {};
-      this.busy = false;
       this.failures = 0;
       this.error = null;
       this.options.onSaved?.(this.saved);
-      if (Object.keys(this.pending).length > 0) {
-        this.publish();
-        return this.flush();
-      }
-      this.status = "saved";
-    } catch (error) {
-      this.pending = { ...this.sending, ...this.pending };
-      this.sending = {};
-      this.busy = false;
-      this.fail(error);
     }
+    // Cleared in the same step as the last check, so no edit falls between.
+    this.active = null;
+    this.status = "saved";
     this.publish();
+    return true;
   }
 
   /** Settles a conflict by keeping this text or taking the saved one. */
   async resolve(choice: "mine" | "theirs") {
-    const latest = await this.options.load();
-    this.saved = latest;
-    this.status = "saved";
-    this.error = null;
-    if (choice === "theirs") {
-      this.pending = {};
-      this.options.onSaved?.(latest);
+    // The first choice stands. A second one could undo half of it.
+    if (this.resolving || this.status !== "conflict") {
+      return;
     }
-    this.publish();
+    this.resolving = true;
+    try {
+      const latest = await this.options.load();
+      this.saved = latest;
+      this.status = "saved";
+      this.error = null;
+      if (choice === "theirs") {
+        this.pending = {};
+        this.options.onSaved?.(latest);
+      }
+      this.publish();
+    } finally {
+      this.resolving = false;
+    }
     await this.flush();
   }
 

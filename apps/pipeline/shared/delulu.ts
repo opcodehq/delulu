@@ -1,5 +1,6 @@
 import type { TikTokSettings } from "@delulu/core/publishing/post";
 import { z } from "zod";
+import type { Actor } from "./content.ts";
 
 export const tikTokAudiences = {
   PUBLIC_TO_EVERYONE: "Everyone",
@@ -11,6 +12,8 @@ export type TikTokAudience = keyof typeof tikTokAudiences;
 
 export const sendRequest = z
   .object({
+    /** Made once per attempt, so repeating a lost request cannot post twice. */
+    id: z.string().uuid(),
     mode: z.enum(["draft", "publish_now", "schedule"]),
     accountIds: z.array(z.string().min(1)).min(1).max(30),
     text: z.string().max(65_000),
@@ -81,6 +84,7 @@ export interface Delivery {
   readonly targets: readonly DeliveryTarget[];
   readonly scheduledAt: number | null;
   readonly error: string | null;
+  readonly sentBy: Actor;
   readonly createdAt: number;
 }
 

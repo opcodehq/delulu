@@ -164,6 +164,9 @@ const SendForm = ({
         ? content.script
         : "")
   );
+  // Kept until Delulu refuses it, so sending again after a lost reply cannot
+  // post twice.
+  const [sendId, setSendId] = useState(() => crypto.randomUUID());
   const [mediaIds, setMediaIds] = useState<string[]>([]);
   const [when, setWhen] = useState<When>({ mode: "publish_now" });
   const { mode } = when;
@@ -185,6 +188,7 @@ const SendForm = ({
   const send = useMutation({
     mutationFn: () =>
       api.post<Delivery>(`/content/${content.id}/deliveries`, {
+        id: sendId,
         mode,
         accountIds,
         text,
@@ -197,6 +201,7 @@ const SendForm = ({
     onSuccess: (delivery) => {
       refreshDeliveries(content.id);
       if (delivery.state === "rejected") {
+        setSendId(crypto.randomUUID());
         toast.error(delivery.error ?? "Delulu did not accept this");
         return;
       }

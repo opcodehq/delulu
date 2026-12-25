@@ -28,7 +28,7 @@ import {
   run,
 } from "./delulu-client.ts";
 import type { Env } from "./env.ts";
-import { notFound, PipelineError } from "./errors.ts";
+import { forbidden, notFound, PipelineError } from "./errors.ts";
 import type { Member } from "./identity.ts";
 import type { Space } from "./space.ts";
 
@@ -120,6 +120,8 @@ interface DeliveryRow {
   targets: string;
   scheduled_at: number | null;
   error: string | null;
+  sent_by: string;
+  sent_by_user_id: string;
   created_at: number;
 }
 
@@ -135,6 +137,7 @@ const toDelivery = (row: DeliveryRow, appUrl: string): Delivery => ({
   targets: JSON.parse(row.targets) as DeliveryTarget[],
   scheduledAt: row.scheduled_at,
   error: row.error,
+  sentBy: { name: row.sent_by, userId: row.sent_by_user_id },
   createdAt: row.created_at,
 });
 
@@ -198,9 +201,43 @@ const applyPost = async (space: Space, row: DeliveryRow, post: Post) => {
     target.scheduledAt ? [Date.parse(target.scheduledAt)] : []
   );
   const now = Date.now();
-  // Only a status change moves the card, so a manual move afterwards sticks.
-  const stage = post.status === row.post_status ? null : stageFor(post.status);
+  const stage = stageFor(post.status);
+  const changeId = crypto.randomUUID();
+  // The database compares, not this request, because another check may have
+  // finished meanwhile. These run before the delivery itself is updated.
   await db.batch([
+    db
+      .prepare(
+        `INSERT INTO activity (at, workspace_id, actor, actor_user_id, action, subject_type, subject_id, detail)
+         SELECT ?1, workspace_id, sent_by, sent_by_user_id, 'sent', 'content', content_id, ?2
+         FROM deliveries WHERE id = ?3 AND post_id IS NULL`
+      )
+      .bind(
+        now,
+        [...accounts.values()].map(({ name }) => name).join(", "),
+        row.id
+      ),
+    // Only a new status moves the card, so a manual move afterwards sticks.
+    ...(stage
+      ? [
+          db
+            .prepare(
+              `UPDATE content SET stage = ?1, stage_changed_at = ?2, updated_at = ?2, change_id = ?3
+               WHERE id = ?4 AND stage <> ?1 AND EXISTS (
+                 SELECT 1 FROM deliveries WHERE id = ?5 AND post_status IS NOT ?6)`
+            )
+            .bind(stage, now, changeId, row.content_id, row.id, post.status),
+          ...recordActivity(space, {
+            changeId,
+            at: now,
+            actor: DELULU,
+            action: "moved",
+            subjectType: "content",
+            subjectId: row.content_id,
+            detail: `to ${stageLabels[stage]}`,
+          }),
+        ]
+      : []),
     db
       .prepare(
         `UPDATE deliveries SET state = 'accepted', post_id = ?, post_status = ?, targets = ?,
@@ -215,24 +252,6 @@ const applyPost = async (space: Space, row: DeliveryRow, post: Post) => {
         now,
         row.id
       ),
-    ...(stage
-      ? [
-          db
-            .prepare(
-              `UPDATE content SET stage = ?1, stage_changed_at = ?2, updated_at = ?2
-               WHERE id = ?3 AND stage <> ?1`
-            )
-            .bind(stage, now, row.content_id),
-          ...recordActivity(space, {
-            at: now,
-            actor: DELULU,
-            action: "moved",
-            subjectType: "content",
-            subjectId: row.content_id,
-            detail: `to ${stageLabels[stage]}`,
-          }),
-        ]
-      : []),
   ]);
 };
 
@@ -261,7 +280,7 @@ const submit = async (
     }
     await connection.space.db
       .prepare(
-        "UPDATE deliveries SET state = ?, error = ?, updated_at = ? WHERE id = ?"
+        "UPDATE deliveries SET state = ?, error = ?, updated_at = ? WHERE id = ? AND post_id IS NULL"
       )
       .bind(
         refusal && attempt === "first" ? "rejected" : "unconfirmed",
@@ -286,7 +305,7 @@ export const sendToDelulu = async (
   const { db, workspaceId } = space;
   const connection = openConnection(env, member, space);
   const accounts = await reading(readAccounts(connection, input.accountIds));
-  const id = crypto.randomUUID();
+  const { id } = input;
   let request: PostWrite;
   try {
     request = makeComposerPostWrite({
@@ -339,14 +358,16 @@ export const sendToDelulu = async (
     targets: "[]",
     scheduled_at: input.scheduledAt ? Date.parse(input.scheduledAt) : null,
     error: null,
+    sent_by: member.user.name,
+    sent_by_user_id: member.user.id,
     created_at: now,
   };
   const inserted = await db
     .prepare(
       `INSERT INTO deliveries (id, content_id, workspace_id, request, accounts, state,
-       scheduled_at, created_at, updated_at, checked_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, 'unconfirmed', ?6, ?7, ?7, ?7)
-     ON CONFLICT (content_id) WHERE state = 'unconfirmed' DO NOTHING`
+         scheduled_at, sent_by, sent_by_user_id, created_at, updated_at, checked_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, 'unconfirmed', ?6, ?7, ?8, ?9, ?9, ?9)
+       ON CONFLICT DO NOTHING`
     )
     .bind(
       row.id,
@@ -355,15 +376,34 @@ export const sendToDelulu = async (
       row.request,
       row.accounts,
       row.scheduled_at,
+      row.sent_by,
+      row.sent_by_user_id,
       now
     )
     .run();
   if (!inserted.meta.changes) {
-    throw new PipelineError(
-      409,
-      "send_unconfirmed",
-      "An earlier send is still unconfirmed. Check it before posting again."
-    );
+    const earlier = await db
+      .prepare(
+        "SELECT * FROM deliveries WHERE id = ? AND content_id = ? AND workspace_id = ?"
+      )
+      .bind(id, content.id, workspaceId)
+      .first<DeliveryRow>();
+    if (!earlier) {
+      throw new PipelineError(
+        409,
+        "send_unconfirmed",
+        "An earlier send is still unconfirmed. Check it before posting again."
+      );
+    }
+    // The browser is repeating an attempt whose answer it never got.
+    if (earlier.request !== row.request) {
+      throw new PipelineError(
+        409,
+        "already_sent",
+        "Your first attempt went out before you changed this. Close this to see it."
+      );
+    }
+    return toDelivery(earlier, env.DELULU_APP_URL);
   }
   // This attempt replaces any earlier one that Delulu refused.
   await db
@@ -373,27 +413,7 @@ export const sendToDelulu = async (
     .bind(content.id)
     .run();
   await submit(connection, row, "first");
-  const delivery = toDelivery(
-    await findDelivery(space, id),
-    env.DELULU_APP_URL
-  );
-  if (delivery.state === "accepted") {
-    await db
-      .prepare(
-        `INSERT INTO activity (at, workspace_id, actor, actor_user_id, action, subject_type, subject_id, detail)
-       VALUES (?, ?, ?, ?, 'sent', 'content', ?, ?)`
-      )
-      .bind(
-        Date.now(),
-        workspaceId,
-        member.user.name,
-        member.user.id,
-        content.id,
-        accounts.map((account) => account.name).join(", ")
-      )
-      .run();
-  }
-  return delivery;
+  return toDelivery(await findDelivery(space, id), env.DELULU_APP_URL);
 };
 
 /** Confirms an uncertain send, or reads the latest status of an accepted one. */
@@ -412,23 +432,42 @@ export const refreshDelivery = async (
       await reading(readPost(connection, row.post_id))
     );
   } else if (row.state === "unconfirmed") {
+    // Delulu may never have had it, and would then post it as whoever asks.
+    if (row.sent_by_user_id !== member.user.id) {
+      throw forbidden(
+        `Only ${row.sent_by} can check this, because checking may post it.`
+      );
+    }
     await submit(connection, row, "repeat");
   }
   return toDelivery(await findDelivery(space, id), env.DELULU_APP_URL);
 };
 
+/**
+ * Hides a refused post. Hiding an unconfirmed one allows another send although
+ * the first may be live, so it needs the person to say they accept that.
+ */
 export const dismissDelivery = async (
   { db, workspaceId }: Space,
-  id: string
+  id: string,
+  acceptDuplicate: boolean
 ) => {
   const result = await db
     .prepare(
-      "UPDATE deliveries SET state = 'dismissed', updated_at = ? WHERE id = ? AND workspace_id = ? AND state IN ('unconfirmed', 'rejected')"
+      `UPDATE deliveries SET state = 'dismissed', updated_at = ?
+       WHERE id = ? AND workspace_id = ? AND (state = 'rejected' OR (state = 'unconfirmed' AND ?))`
     )
-    .bind(Date.now(), id, workspaceId)
+    .bind(Date.now(), id, workspaceId, acceptDuplicate ? 1 : 0)
     .run();
   if (!result.meta.changes) {
-    throw notFound("That unconfirmed post");
+    const { state } = await findDelivery({ db, workspaceId }, id);
+    throw state === "unconfirmed"
+      ? new PipelineError(
+          409,
+          "may_be_live",
+          "This may already be posted. Check it before posting again."
+        )
+      : notFound("That unconfirmed post");
   }
 };
 
@@ -452,7 +491,7 @@ export const syncDeliveries = async (
            AND (post_status <> 'draft' OR created_at > ?4)
            AND post_status NOT IN ('published', 'partially_failed', 'failed')
          ORDER BY checked_at LIMIT ?5)
-       RETURNING id, post_status`
+       RETURNING *`
     )
     .bind(
       now,
@@ -461,14 +500,18 @@ export const syncDeliveries = async (
       now - DRAFT_WINDOW,
       SYNC_BATCH
     )
-    .all<{ id: string; post_status: PostStatus }>();
+    .all<DeliveryRow>();
   const changed = await Promise.all(
-    results.map(async ({ id, post_status }) => {
+    results.map(async (row) => {
       try {
-        const latest = await refreshDelivery(env, member, space, id);
-        return latest.postStatus !== post_status;
+        const latest = await refreshDelivery(env, member, space, row.id);
+        // Times, links and errors can change while the status does not.
+        return (
+          JSON.stringify(latest) !==
+          JSON.stringify(toDelivery(row, env.DELULU_APP_URL))
+        );
       } catch (error) {
-        console.error("Could not refresh delivery", id, describe(error));
+        console.error("Could not refresh delivery", row.id, describe(error));
         return false;
       }
     })

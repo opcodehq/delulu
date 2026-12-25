@@ -123,6 +123,9 @@ export const FilterBar = ({
         <Button
           className="text-muted-foreground"
           onClick={() => {
+            // Also drops text typed a moment ago that has not been applied.
+            sent.current = "";
+            setSearch("");
             for (const name of active) {
               setFilter(name, undefined);
             }

@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig, devices } from "@playwright/test";
 import { appOrigin } from "./settings.ts";
 
@@ -40,7 +41,7 @@ export default defineConfig({
   ],
   webServer: {
     command: "node testing/browser/serve.ts",
-    cwd: new URL("../..", import.meta.url).pathname,
+    cwd: fileURLToPath(new URL("../..", import.meta.url)),
     url: appOrigin,
     reuseExistingServer: false,
     timeout: 45_000,

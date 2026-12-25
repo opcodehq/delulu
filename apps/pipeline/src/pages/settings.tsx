@@ -1,19 +1,12 @@
 import { Button } from "@delulu/design-system/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@delulu/design-system/components/ui/dialog";
 import { Input } from "@delulu/design-system/components/ui/input";
 import { cn } from "@delulu/design-system/lib/utils";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import type { AgentToken } from "../../shared/content.ts";
-import { Frame, Panel, ReadingPage } from "../components/page.tsx";
+import { Confirm } from "../components/confirm.tsx";
+import { Frame, ReadingPage } from "../components/page.tsx";
 import { CopyButton } from "../editor/writing-area.tsx";
 import { api, errorMessage } from "../lib/api.ts";
 import { queryClient, tokensQuery } from "../lib/queries.ts";
@@ -45,47 +38,6 @@ const Section = ({
       {children}
     </div>
   </Frame>
-);
-
-const Confirm = ({
-  open,
-  title,
-  description,
-  action,
-  onConfirm,
-  onClose,
-}: {
-  open: boolean;
-  title: string;
-  description: string;
-  action: string;
-  onConfirm: () => void;
-  onClose: () => void;
-}) => (
-  <Dialog onOpenChange={(next) => !next && onClose()} open={open}>
-    <DialogContent>
-      <Panel className="p-4">
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-        </DialogHeader>
-      </Panel>
-      <DialogFooter className="px-2 pt-2 pb-1">
-        <Button onClick={onClose} variant="outline">
-          Cancel
-        </Button>
-        <Button
-          onClick={() => {
-            onConfirm();
-            onClose();
-          }}
-          variant="destructive"
-        >
-          {action}
-        </Button>
-      </DialogFooter>
-    </DialogContent>
-  </Dialog>
 );
 
 const Snippet = ({ label, text }: { label: string; text: string }) => (

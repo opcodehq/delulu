@@ -14,6 +14,8 @@ const become = (person: string) => {
     listener();
   }
 };
+// Another tab, or Clerk's account switcher, can change who is signed in.
+Object.assign(window, { fixtureBecome: become });
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);

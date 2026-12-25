@@ -52,6 +52,8 @@ security policy in `public/_headers` names that Clerk instance too.
 - Owners, admins and editors can use a workspace. Viewers and approvers cannot.
 - Only owners and admins can create or revoke agent tokens. A token works in the
   workspace it was made in.
+- Deleting a workspace in Delulu does not end its agent tokens, because agents have
+  no Delulu session to check. Take it out of `PIPELINE_WORKSPACES` and deploy.
 
 ## Connect an agent
 
@@ -90,10 +92,13 @@ so clients that only offer an OAuth sign-in cannot connect.
   post text needs the version you read. An agent with an old copy is told to read
   again. You are asked which version to keep.
 - **Scripts stay exact.** The visual editor saves plain Markdown. Text it cannot
-  represent (HTML, footnotes, front matter) opens as Markdown source instead.
-- **Posting happens once.** The request is saved before it is sent, with an ID
-  that Delulu deduplicates. If the reply is lost, Check again repeats the same
-  request and finds the original post.
+  represent (HTML, footnotes, front matter, linked images) opens as Markdown source
+  instead.
+- **Posting happens once.** The browser makes an ID for each attempt, the request
+  is saved under it before it is sent, and Delulu deduplicates by it. If a reply is
+  lost, sending again or Check again repeats the same request and finds the original
+  post. Only the sender can check, because checking may be the first time Delulu
+  gets it. Dismissing an unconfirmed post makes room for another, so it warns first.
 - **Status follows Delulu while someone has Pipeline open.** A schedule or a
   published post moves the card, checked about once a minute. With no page open,
   nothing is signed in to ask Delulu, so an agent can read an old stage until then.

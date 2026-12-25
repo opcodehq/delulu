@@ -15,9 +15,29 @@ let getToken: (options?: { skipCache?: boolean }) => Promise<string | null> =
   async () => null;
 let workspaceId: string | null = null;
 
-/** Set before anything renders that could make a request. */
-export const signRequests = (source: typeof getToken) => {
+let owner: string | null = null;
+
+/**
+ * Set before anything renders that could make a request. A page belongs to the
+ * first person it serves, and says false for anyone after them.
+ */
+export const signRequests = (userId: string, source: typeof getToken) => {
+  owner ??= userId;
+  if (owner !== userId) {
+    return false;
+  }
   getToken = source;
+  return true;
+};
+
+const tokenUser = (token: string) => {
+  try {
+    const [, payload = ""] = token.split(".");
+    return JSON.parse(atob(payload.replaceAll("-", "+").replaceAll("_", "/")))
+      .sub;
+  } catch {
+    return null;
+  }
 };
 export const sendAsWorkspace = (id: string) => {
   workspaceId = id;
@@ -36,11 +56,16 @@ const request = async <T>(
   let response: Response;
   try {
     const token = await getToken({ skipCache: retried });
+    // Clerk hands out the current person's token, and a late retry may hold
+    // what the last one wrote. Unsent, it stays theirs.
+    if (!token || tokenUser(token) !== owner) {
+      throw new ApiError(401, "signed_out", "Sign in to continue");
+    }
     response = await fetch(`/api${path}`, {
       method,
       body: payload,
       headers: {
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        authorization: `Bearer ${token}`,
         ...(workspaceId ? { [WORKSPACE_HEADER]: workspaceId } : {}),
         ...(payload ? { "content-type": "application/json" } : {}),
       },
@@ -48,7 +73,10 @@ const request = async <T>(
       keepalive:
         method !== "GET" && new Blob([payload ?? ""]).size < KEEPALIVE_LIMIT,
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof ApiError) {
+      throw error;
+    }
     throw new ApiError(0, "offline", "Could not reach Pipeline");
   }
   // A token can expire on the way, for example as a laptop wakes up.

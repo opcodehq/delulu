@@ -14,7 +14,7 @@ import {
   Cancel01Icon,
   MoreHorizontalIcon,
 } from "@delulu/icons";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useMutationState, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Link } from "wouter";
@@ -68,18 +68,24 @@ const Detail = ({
       onSaved: contentSaved,
     }
   );
+  const mutationKey = ["content", content.id];
   const update = useMutation({
+    mutationKey,
+    // One at a time, so an earlier answer never lands on a later one.
+    scope: { id: path },
     mutationFn: (patch: ContentUpdate) => api.patch<Content>(path, patch),
     onSuccess: contentSaved,
     onError: (failure) => toast.error(errorMessage(failure)),
   });
+  // Show every picked property at once while it saves. The next edit builds on
+  // these, so a tag still on its way is not left out.
+  const saving = useMutationState({
+    filters: { mutationKey, status: "pending" },
+    select: (mutation) => mutation.state.variables as Partial<Content>,
+  });
+  const shown: Content = Object.assign({}, content, ...saving);
   const [tab, setTab] = useState<Tab>("script");
   const [sending, setSending] = useState(false);
-  // Show a picked property at once while it saves.
-  const shown: Content = {
-    ...content,
-    ...(update.isPending ? (update.variables as Partial<Content>) : {}),
-  };
   const archived = content.archivedAt !== null;
   const { words, spoken } = scriptLength(value.script);
   const mode = useWritingMode(value.script);
@@ -153,8 +159,11 @@ const Detail = ({
           disabled={status === "conflict"}
           onClick={async () => {
             // The dialog starts from the saved copy.
-            await saver.flush();
-            setSending(true);
+            if (await saver.flush()) {
+              setSending(true);
+            } else {
+              toast.error("Your latest text is not saved yet");
+            }
           }}
         >
           Post

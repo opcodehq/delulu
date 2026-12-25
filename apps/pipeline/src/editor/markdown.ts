@@ -1,4 +1,5 @@
 import type { Editor } from "@tiptap/core";
+import { Marked } from "marked";
 
 /**
  * The editor escapes defensively: "[HOOK]" becomes "\[HOOK\]" and "<" becomes
@@ -28,18 +29,19 @@ export const readMarkdown = (editor: Editor): string => {
   return result.trim();
 };
 
-const code = /```[\s\S]*?(?:```|$)|`[^`\n]*`/g;
-const unsupported = [
-  /^---\r?\n[\s\S]*?\r?\n---/, // front matter
-  /<!--|<\/?[a-z][^>]*>/i, // comments and HTML
-  /\[\^[^\]]+\]/, // footnotes
-];
+const parser = new Marked({ gfm: true });
+/** What a document looks like, apart from spacing and paragraphs in lists. */
+const rendered = (markdown: string) =>
+  parser
+    .parse(markdown, { async: false })
+    .replace(/<\/?p>/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/ ?(<[^>]*>) ?/g, "$1")
+    .trim();
 
 /**
- * Whether the visual editor can hold this text without losing anything. When
- * it cannot, the source is edited directly.
+ * Whether the editor still holds everything in the text it was given. It drops
+ * what its blocks cannot express, such as the link around an image.
  */
-export const fitsVisualEditor = (markdown: string) => {
-  const prose = markdown.replace(code, "");
-  return !unsupported.some((pattern) => pattern.test(prose));
-};
+export const keepsEverything = (editor: Editor, markdown: string) =>
+  rendered(readMarkdown(editor)) === rendered(markdown);

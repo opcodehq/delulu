@@ -3,6 +3,8 @@ import type { Space } from "./space.ts";
 
 type SubjectType = Activity["subjectType"];
 interface Entry {
+  /** The `change_id` that the described change saves on its record. */
+  readonly changeId: string;
   readonly at: number;
   readonly actor: Actor;
   readonly action: Activity["action"];
@@ -16,13 +18,13 @@ const EDIT_SESSION = 30 * 60 * 1000;
 
 /**
  * Statements to run in the same batch as the change they describe. They only
- * take effect if that change landed, which its `updated_at` proves.
+ * take effect if that change landed, which its `change_id` proves.
  */
 export const recordActivity = (
   { db, workspaceId }: Space,
   entry: Entry
 ): D1PreparedStatement[] => {
-  const landed = `EXISTS (SELECT 1 FROM ${tables[entry.subjectType]} WHERE id = ?5 AND updated_at = ?1)`;
+  const landed = `EXISTS (SELECT 1 FROM ${tables[entry.subjectType]} WHERE id = ?5 AND change_id = ?9)`;
   const values = [
     entry.at,
     entry.actor.name,
@@ -32,6 +34,7 @@ export const recordActivity = (
     entry.detail ?? "",
     entry.actor.userId,
     workspaceId,
+    entry.changeId,
   ];
   const insert = `INSERT INTO activity (at, actor, action, subject_type, subject_id, detail, actor_user_id, workspace_id)
     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE ${landed}`;
@@ -43,10 +46,10 @@ export const recordActivity = (
     db
       .prepare(
         `DELETE FROM activity WHERE subject_id = ?2 AND actor = ?3 AND actor_user_id IS ?5 AND action = 'edited' AND at > ?4
-         AND EXISTS (SELECT 1 FROM ${tables[entry.subjectType]} WHERE id = ?2 AND updated_at = ?1)`
+         AND EXISTS (SELECT 1 FROM ${tables[entry.subjectType]} WHERE id = ?2 AND change_id = ?1)`
       )
       .bind(
-        entry.at,
+        entry.changeId,
         entry.subjectId,
         entry.actor.name,
         entry.at - EDIT_SESSION,

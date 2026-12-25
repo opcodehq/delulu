@@ -121,3 +121,79 @@ test("archives and undoes it", async ({ page, owner }) => {
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(row).toBeVisible();
 });
+
+test("keeps an idea that failed to save, even after moving on", async ({
+  page,
+  owner,
+}) => {
+  await owner.add({ title: "Seed" });
+  await page.goto("/");
+  let down = true;
+  await page.route("**/api/content", (route) =>
+    down && route.request().method() === "POST"
+      ? route.abort()
+      : route.fallback()
+  );
+  await page.getByRole("button", { name: "Add to Idea" }).click();
+  const field = page.getByLabel("New title in Idea");
+  await field.fill("Fragile idea");
+  await field.press("Enter");
+  await field.fill("Second fragile idea");
+  await page.getByRole("heading", { name: "Board" }).click();
+  await expect(field).toBeHidden();
+  const failed = page.locator("[data-sonner-toast]");
+  await expect(failed).toHaveCount(2);
+  down = false;
+  for (const title of ["Second fragile idea", "Fragile idea"]) {
+    await failed
+      .filter({ hasText: `"${title}"` })
+      .getByRole("button", { name: "Try again" })
+      .click();
+    await expect(
+      page.getByRole("button", { name: new RegExp(`^${title}`) })
+    ).toBeVisible();
+  }
+});
+
+test("clears a search that was still being typed", async ({ page, owner }) => {
+  await owner.add({ title: "Seed" });
+  await page.goto("/content?platform=TIKTOK&format=reel");
+  await page.getByLabel("Filter by text").fill("late");
+  await page.getByRole("button", { name: "Clear" }).click();
+  await page.waitForTimeout(500);
+  await expect(page).toHaveURL("/content");
+  await expect(page.getByLabel("Filter by text")).toHaveValue("");
+});
+
+test("shows everything a filtered column counted", async ({ page, owner }) => {
+  const tag = "see-all";
+  await Promise.all(
+    Array.from({ length: 41 }, (_, index) =>
+      owner.add({ title: `Many ${index}`, stage: "scripting", tags: [tag] })
+    )
+  );
+  await page.goto(`/?tag=${tag}`);
+  await page.getByRole("link", { name: "See all 41" }).click();
+  await expect(page).toHaveURL(`/content?tag=${tag}&stage=scripting`);
+});
+
+test("says when search fails and tries again", async ({ page, owner }) => {
+  await owner.add({ title: "Findable" });
+  await page.goto("/");
+  let down = true;
+  await page.route(/\/api\/docs\?/, (route) =>
+    down
+      ? route.fulfill({
+          status: 422,
+          json: { error: { code: "x", message: "Broken" } },
+        })
+      : route.fallback()
+  );
+  await expect(page.getByRole("heading", { name: "Board" })).toBeVisible();
+  await page.keyboard.press("Control+k");
+  const dialog = page.getByRole("dialog", { name: "Search" });
+  await expect(dialog.getByRole("alert")).toContainText("Broken");
+  down = false;
+  await dialog.getByPlaceholder("Search titles").fill("Findable");
+  await expect(dialog.getByText("Findable")).toBeVisible();
+});

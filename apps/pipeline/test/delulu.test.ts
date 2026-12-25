@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noExplicitAny: loosely typed JSON from the API
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Content } from "../shared/content.ts";
 import type { Delivery } from "../shared/delulu.ts";
@@ -32,6 +33,7 @@ beforeEach(async () => {
 
 const send = (input: Record<string, unknown> = {}) =>
   t.call<Delivery>("POST", `/api/content/${content.id}/deliveries`, {
+    id: crypto.randomUUID(),
     mode: "publish_now",
     accountIds: [delulu.accountIds.instagram],
     text: "Out now",
@@ -158,15 +160,88 @@ describe("posting", () => {
       "GET",
       `/api/activity?subjectId=${content.id}`
     );
-    expect(activity.body.data[0]).toMatchObject({
-      action: "sent",
-      actor: { name: "Theo" },
-    });
+    expect(
+      activity.body.data.find((item: any) => item.action === "sent").actor
+    ).toMatchObject({ name: "Theo" });
     t.signIn("noor", "workspace_noor0000");
     expect((await send()).status).toBe(404);
     expect((await refresh(body.id)).status).toBe(404);
     await makeDue();
     expect((await sync()).body).toEqual({ changed: false });
     expect(delulu.state.creates).toHaveLength(1);
+  });
+
+  it("returns the first post when the browser repeats an attempt", async () => {
+    const id = crypto.randomUUID();
+    const [first, raced] = await Promise.all([send({ id }), send({ id })]);
+    const again = await send({ id });
+    expect([first.body.id, raced.body.id, again.body.id]).toEqual([id, id, id]);
+    expect(again.body.state).toBe("accepted");
+    const edited = await send({ id, text: "Changed my mind" });
+    expect(edited.body).toMatchObject({ error: { code: "already_sent" } });
+    expect(delulu.state.posts.size).toBe(1);
+    // A new attempt is a new post.
+    await send();
+    expect(delulu.state.posts.size).toBe(2);
+  });
+
+  it("does not make room for another post while one may be live", async () => {
+    delulu.state.loseNextReply = true;
+    const { body } = await send();
+    const dismiss = (query = "") =>
+      t.call("DELETE", `/api/deliveries/${body.id}${query}`);
+    expect((await dismiss()).body.error.code).toBe("may_be_live");
+    expect((await send()).body).toMatchObject({
+      error: { code: "send_unconfirmed" },
+    });
+    expect((await dismiss("?acceptDuplicate=true")).status).toBe(204);
+    expect((await send()).body.state).toBe("accepted");
+  });
+
+  it("lets only the sender repeat an unconfirmed send", async () => {
+    t.signIn("theo");
+    delulu.state.loseNextReply = true;
+    const { body } = await send();
+    t.signIn("maya");
+    const other = await refresh(body.id);
+    expect(other.status).toBe(403);
+    expect(JSON.stringify(other.body)).toContain("Only Theo");
+    expect(delulu.state.creates).toHaveLength(1);
+    t.signIn("theo");
+    await refresh(body.id);
+    await refresh(body.id);
+    // Recovering the post also recovers who sent it, once.
+    const { body: activity } = await t.call(
+      "GET",
+      `/api/activity?subjectId=${content.id}`
+    );
+    expect(
+      activity.data
+        .filter((item: any) => item.action === "sent")
+        .map((item: any) => [item.actor.name, item.detail])
+    ).toEqual([["Theo", "delulu"]]);
+  });
+
+  it("keeps a manual move when two checks see the same new status", async () => {
+    const { body } = await send();
+    setStatus("published");
+    const release = delulu.holdNextRead();
+    const slow = refresh(body.id);
+    await release.reached;
+    await refresh(body.id);
+    expect(await stage()).toBe("posted");
+    await t.call("PATCH", `/api/content/${content.id}`, { stage: "created" });
+    release.now();
+    await slow;
+    expect(await stage()).toBe("created");
+  });
+
+  it("reports a new time even when the status is the same", async () => {
+    await send({ mode: "schedule", scheduledAt: "2030-01-01T09:00:00.000Z" });
+    for (const post of delulu.state.posts.values()) {
+      post.targets[0].scheduledAt = "2030-02-02T09:00:00.000Z";
+    }
+    await makeDue();
+    expect((await sync()).body).toEqual({ changed: true });
   });
 });

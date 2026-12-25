@@ -39,6 +39,31 @@ test("reads, moves and finds content on a phone", async ({ page, owner }) => {
   await expect(page.getByRole("dialog")).toBeHidden();
 });
 
+test("moves focus into the open piece and back to its card", async ({
+  page,
+  owner,
+}) => {
+  await owner.add({ title: "Focus me" });
+  await page.goto("/content?search=Focus");
+  const card = page.getByRole("button", { name: /Focus me/ });
+  await card.focus();
+  await page.keyboard.press("Enter");
+  const panel = page.getByRole("complementary", { name: "Content" });
+  await expect(panel).toBeFocused();
+  // Tab goes around the piece and never to what it covers.
+  for (let presses = 0; presses < 25; presses += 1) {
+    await page.keyboard.press("Tab");
+    expect(
+      await page.evaluate(() => {
+        const at = document.activeElement;
+        return at === document.body || Boolean(at?.closest("aside"));
+      })
+    ).toBe(true);
+  }
+  await page.getByRole("button", { name: "Close" }).click();
+  await expect(card).toBeFocused();
+});
+
 for (const path of ["/", "/content", "/settings", "/content/:id"]) {
   test(`every control on ${path} is easy to tap`, async ({ page, owner }) => {
     const { id } = await owner.add({

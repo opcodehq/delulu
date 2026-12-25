@@ -113,3 +113,47 @@ test("writes reference docs", async ({ page, owner }) => {
   await page.reload();
   await expect(page.getByText("Plain words.")).toBeVisible();
 });
+
+test("opens a linked image as Markdown so the link survives", async ({
+  page,
+  owner,
+}) => {
+  const image = "[![Cover](/icon.svg)](https://example.com/a)";
+  const { id } = await owner.add({ title: "Linked cover", script: image });
+  await page.goto(`/content/${id}`);
+  const source = page.getByRole("textbox", { name: "Script Markdown" });
+  await expect(source).toHaveValue(image);
+  await source.press("Control+End");
+  await page.keyboard.type(" more");
+  await expect(page.getByRole("status")).toHaveText("Saved");
+  await expect
+    .poll(async () => (await owner.read(id)).script)
+    .toBe(`${image} more`);
+});
+
+test("keeps a new tag when another property changes right after", async ({
+  page,
+  owner,
+}) => {
+  const { id } = await owner.add({ title: "Quick edits", tags: ["first"] });
+  await page.route(`**/api/content/${id}`, async (route) => {
+    if (route.request().method() === "PATCH") {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+    await route.fallback();
+  });
+  await page.goto(`/content/${id}`);
+  const tag = page.getByLabel("Add a tag");
+  await tag.fill("second");
+  await tag.press("Enter");
+  await page.getByRole("button", { name: /^Format/ }).click();
+  await page.getByRole("menuitemradio", { name: "Carousel" }).click();
+  await tag.fill("third");
+  await tag.press("Enter");
+  await expect
+    .poll(async () => {
+      const { tags, format } = await owner.read(id);
+      return { tags, format };
+    })
+    .toEqual({ tags: ["first", "second", "third"], format: "carousel" });
+});
