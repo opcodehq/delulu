@@ -1,0 +1,4 @@
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://clerk.delulu.social https://challenges.cloudflare.com; connect-src 'self' https://clerk.delulu.social; frame-src https://challenges.cloudflare.com; worker-src 'self' blob:; img-src 'self' https: data:; media-src https:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+  Referrer-Policy: strict-origin
+  X-Content-Type-Options: nosniff

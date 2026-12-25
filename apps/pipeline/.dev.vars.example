@@ -1,0 +1,6 @@
+# Copy to .dev.vars for local development beside a local Delulu API.
+DELULU_API_URL=http://localhost:8788
+DELULU_APP_URL=http://localhost:3000
+# The issuer of the Clerk development instance that API uses.
+CLERK_ISSUER=https://your-instance.clerk.accounts.dev
+PIPELINE_WORKSPACES=*

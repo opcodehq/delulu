@@ -14,6 +14,7 @@
     "dev:app": "turbo dev --filter=app",
     "dev:web": "turbo dev --filter=web",
     "dev:api": "turbo dev --filter=@delulu/http-api",
+    "dev:pipeline": "turbo dev --filter=@delulu/pipeline",
     "dev:docs": "turbo dev --filter=@delulu/docs",
     "deploy:docs": "pnpm --filter=@delulu/docs run deploy",
     "dev:app+api": "turbo dev --filter=app --filter=@delulu/http-api",

@@ -105,6 +105,7 @@ apps/
   docs/        Product, CLI, MCP, and API documentation
   cli/         Agent-first command line interface
   mcp/         MCP server and tool definitions
+  pipeline/    Standalone content tracker with its own database and MCP server
 packages/
   contracts/   Public request, response, and error schemas
   core/        Domain types, policies, publishing validation and defaults

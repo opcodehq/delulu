@@ -76,6 +76,7 @@ jobs:
       - uses: ./.github/actions/restore-install
       - run: pnpm --filter app exec playwright install --with-deps chromium
       - run: pnpm verify:browser
+      - run: pnpm --filter @delulu/pipeline test:browser
       - name: Browser report and failure traces
         if: always()
         uses: actions/upload-artifact@v4
@@ -84,6 +85,8 @@ jobs:
           path: |
             apps/app/testing/browser/.cache/browser-report
             apps/app/.cache/browser-results
+            apps/pipeline/.cache/browser-report
+            apps/pipeline/.cache/browser-results
           retention-days: 14
 
   postgres-integration:

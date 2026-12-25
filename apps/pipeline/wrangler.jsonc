@@ -1,0 +1,33 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "delulu-pipeline",
+  "main": "./worker/index.ts",
+  "compatibility_date": "2026-07-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  // Clerk shares Delulu's sign-in with every subdomain of delulu.social, and with
+  // nothing else, so the app only runs there.
+  "workers_dev": false,
+  "routes": [{ "pattern": "pipeline.delulu.social", "custom_domain": true }],
+  "observability": { "enabled": true },
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/mcp"]
+  },
+  // The app's own database. Nothing here reads or migrates Delulu's Postgres.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "delulu-pipeline",
+      "database_id": "1f34bb51-0bab-4289-b411-195017b39f3e",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "DELULU_API_URL": "https://api.delulu.social",
+    "DELULU_APP_URL": "https://solulu.delulu.social",
+    "CLERK_ISSUER": "https://clerk.delulu.social",
+    // Workspace IDs that may use Pipeline, separated by commas. Empty keeps it
+    // closed. "*" opens it to every Delulu workspace.
+    "PIPELINE_WORKSPACES": ""
+  }
+}

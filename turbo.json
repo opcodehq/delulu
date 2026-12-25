@@ -28,6 +28,9 @@
     "@delulu/mcp#test": {
       "dependsOn": ["^test", "@delulu/client#build"]
     },
+    "@delulu/pipeline#test": {
+      "dependsOn": ["^test", "@delulu/client#build"]
+    },
     "analyze": {
       "dependsOn": ["^analyze"]
     },

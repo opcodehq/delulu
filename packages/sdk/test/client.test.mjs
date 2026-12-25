@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import test from "node:test";
 import { createClient, DeluluApiError, operations } from "../index.js";
 
@@ -71,6 +72,34 @@ test("encodes workspace and query values and reads fresh credentials for each ca
 		["Bearer token-1", "Bearer token-2"],
 	);
 	assert.ok(calls.every((c) => c.init.redirect === "manual"));
+});
+
+test("refuses a redirect without sending anything to its target", async () => {
+	const seen = [];
+	const server = createServer((request, response) => {
+		seen.push([request.url, request.headers.authorization]);
+		if (request.url === "/elsewhere") {
+			response.end("{}");
+			return;
+		}
+		response.writeHead(307, { location: "/elsewhere" }).end();
+	});
+	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	try {
+		const api = createClient({
+			baseUrl: `http://127.0.0.1:${server.address().port}`,
+			token: "workspace-token",
+		});
+		await assert.rejects(
+			api.request("media.list", { params: { workspaceId: "workspace" } }),
+			(error) => error instanceof DeluluApiError && error.status === 307,
+		);
+		assert.deepEqual(seen, [
+			["/v1/workspaces/workspace/media", "Bearer workspace-token"],
+		]);
+	} finally {
+		server.close();
+	}
 });
 
 test("rejects unknown operations, path/query overrides and credential headers before HTTP", async () => {

@@ -1,0 +1,180 @@
+/* Pipeline's look, as tokens over the shared components.
+   Dense and sharp, with one bright indigo for actions and selection. Things
+   sit in frames: a tinted tray, a raised panel, and details in the tray.
+   Dotted guides run through the page and the frames sit on top of them. */
+:root {
+  --canvas: #fafafa;
+  --tray: #f3f3f5;
+  --background: oklch(1 0 0);
+  --foreground: #212126;
+  --card: oklch(1 0 0);
+  --card-foreground: var(--foreground);
+  --popover: oklch(1 0 0);
+  --popover-foreground: var(--foreground);
+  --primary: #6c47ff;
+  --primary-edge: #5a32ee;
+  --primary-foreground: oklch(1 0 0);
+  --muted-foreground: #5f606d;
+  --destructive: oklch(0.57 0.22 22);
+  /* Translucent, so one value works on every surface. */
+  --secondary: oklch(0.25 0.015 285 / 0.08);
+  --secondary-foreground: var(--foreground);
+  --muted: oklch(0.25 0.015 285 / 0.045);
+  --accent: oklch(0.25 0.015 285 / 0.065);
+  --accent-foreground: var(--foreground);
+  --border: oklch(0.25 0.015 285 / 0.1);
+  --input: oklch(0.25 0.015 285 / 0.15);
+  --ring: #6c47ff;
+
+  --dotted-line: oklch(0.25 0.015 285 / 0.27);
+  --shadow-card:
+    0 0 0 1px oklch(0.25 0.015 285 / 0.075),
+    0 1px 2px oklch(0.25 0.015 285 / 0.09),
+    0 3px 6px -3px oklch(0.25 0.015 285 / 0.08);
+  --shadow-float:
+    0 0 0 1px oklch(0.25 0.015 285 / 0.09),
+    0 28px 64px -16px oklch(0.2 0.02 285 / 0.3);
+  --scrim: oklch(0.2 0.01 285 / 0.28);
+
+  --stage-idea: oklch(0.58 0.04 270);
+  --stage-scripting: oklch(0.7 0.17 58);
+  --stage-created: oklch(0.62 0.23 350);
+  --stage-scheduled: oklch(0.62 0.17 245);
+  --stage-posted: oklch(0.61 0.16 153);
+}
+
+.dark {
+  --canvas: #0f0f12;
+  --tray: #1b1b1f;
+  --background: #131316;
+  --foreground: oklch(0.955 0.005 285);
+  --card: #242429;
+  --popover: #242429;
+  --primary: #6c47ff;
+  --primary-edge: oklch(0.66 0.2 279);
+  --muted-foreground: #a0a1ad;
+  --destructive: oklch(0.57 0.2 22);
+  --secondary: oklch(0.93 0.01 285 / 0.1);
+  --muted: oklch(0.93 0.01 285 / 0.05);
+  --accent: oklch(0.93 0.01 285 / 0.075);
+  --border: oklch(0.93 0.01 285 / 0.09);
+  --input: oklch(0.93 0.01 285 / 0.15);
+  --ring: oklch(0.66 0.2 279);
+
+  --dotted-line: oklch(0.93 0.01 285 / 0.27);
+  --shadow-card:
+    inset 0 1px 0 oklch(1 0 0 / 0.05), 0 0 0 1px oklch(0.93 0.01 285 / 0.075),
+    0 2px 5px oklch(0 0 0 / 0.3);
+  --shadow-float:
+    0 0 0 1px oklch(0.93 0.01 285 / 0.12), 0 28px 64px -12px oklch(0 0 0 / 0.75);
+  --scrim: oklch(0.08 0.01 285 / 0.62);
+
+  --stage-idea: oklch(0.72 0.035 270);
+  --stage-scripting: oklch(0.78 0.15 65);
+  --stage-created: oklch(0.73 0.18 350);
+  --stage-scheduled: oklch(0.74 0.13 240);
+  --stage-posted: oklch(0.76 0.16 155);
+}
+
+:root,
+.dark {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --tracking-normal: 0em;
+  --radius: 0.5rem;
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-tray: var(--tray);
+  --shadow-card: var(--shadow-card);
+  --shadow-float: var(--shadow-float);
+}
+
+/* Bright, slightly raised primary actions. */
+[data-slot="button"][data-variant="default"] {
+  border: 0;
+  background-image: linear-gradient(oklch(1 0 0 / 0.16), oklch(1 0 0 / 0));
+  box-shadow:
+    inset 0 1px 0 oklch(1 0 0 / 0.22),
+    0 0 0 1px var(--primary-edge),
+    0 2px 6px -1px color-mix(in oklab, var(--primary), transparent 60%);
+}
+[data-slot="button"][data-variant="outline"] {
+  border: 0;
+  background-color: var(--card);
+  box-shadow: var(--shadow-card);
+}
+[data-slot="button"][data-variant="outline"]:hover {
+  background-image: linear-gradient(var(--muted), var(--muted));
+}
+[data-slot="button"][data-variant="outline"][aria-pressed="true"] {
+  background-image: none;
+  background-color: color-mix(in oklab, var(--primary) 12%, var(--card));
+  box-shadow: 0 0 0 1.5px var(--ring);
+}
+[data-slot="button"]:is(
+    [data-variant="default"],
+    [data-variant="outline"]
+  ):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+:is([data-slot="dialog-overlay"], [data-slot="sheet-overlay"]) {
+  background: var(--scrim);
+  backdrop-filter: blur(3px);
+}
+/* A dialog is a frame: its content sits in panels, its actions in the tray. */
+[data-density="compact"] [data-slot="dialog-content"] {
+  gap: 0;
+  padding: 0.25rem;
+  border: 0;
+  border-radius: 0.875rem;
+  background: var(--tray);
+  box-shadow: var(--shadow-float);
+}
+:is([data-slot="dropdown-menu-content"], [data-slot="popover-content"]) {
+  border: 0;
+  border-radius: 0.625rem;
+  box-shadow: var(--shadow-float);
+}
+
+/* Choices in a menu are as easy to tap as its other items. */
+@media (max-width: 767px), (pointer: coarse) {
+  :is([role="menuitemradio"], [role="menuitemcheckbox"]) {
+    min-height: 2.75rem;
+  }
+}
+
+/* Guides. A column draws a line down each side, and one line runs across the
+   page in the gap between two frames. Neighbours always share a line. */
+.rails {
+  position: relative;
+  isolation: isolate;
+}
+.rails::before,
+.rails .frame:not(:first-child)::before {
+  position: absolute;
+  z-index: -1;
+  border: 0 dotted var(--dotted-line);
+  content: "";
+  pointer-events: none;
+}
+.rails::before {
+  inset: 0;
+  border-inline-width: 1.5px;
+}
+.rails .frame {
+  position: relative;
+}
+.rails .frame:not(:first-child)::before {
+  /* Half of the gap-4 between frames. */
+  inset: -0.5rem -100vw auto;
+  border-top-width: 1.5px;
+}
+.guide-below {
+  border-bottom: 1.5px dotted var(--dotted-line);
+}
+.guide-between > * + * {
+  border-left: 1.5px dotted var(--dotted-line);
+}
