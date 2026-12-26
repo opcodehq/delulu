@@ -7,9 +7,7 @@ import { runMigrations } from "../src/migrations";
 import { makePostgresTypes } from "../src/postgres-types";
 import { executeSqlScript } from "../src/sql-script";
 
-export function proposalDatabase(
-  proposal: "meta-advertising" | "google-advertising" | "brand-domains"
-) {
+export function proposalDatabase(proposal?: "brand-domains") {
   const schema = "proposal_" + crypto.randomUUID().replaceAll("-", "");
   const pg = PgClient.layer({
     types: makePostgresTypes(),
@@ -31,12 +29,14 @@ export function proposalDatabase(
       throw new Error("Missing isolated schema");
     }
     yield* runMigrations({ table: "effect_sql_migrations" });
-    yield* executeSqlScript(
-      readFileSync(
-        new URL("../proposals/" + proposal + ".sql", import.meta.url),
-        "utf8"
-      )
-    );
+    if (proposal) {
+      yield* executeSqlScript(
+        readFileSync(
+          new URL("../proposals/" + proposal + ".sql", import.meta.url),
+          "utf8"
+        )
+      );
+    }
   });
   const drop = Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;

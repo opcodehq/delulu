@@ -133,6 +133,47 @@ export const pinnedApp = Effect.fnUntraced(function* (
   };
 });
 
+/**
+ * Gives a workspace the platform's Meta app on first use and follows a rotated
+ * secret or return address. A workspace with its own app keeps it.
+ */
+export const ensureMetaApp = Effect.fnUntraced(function* (
+  input: MetaSession,
+  app: MetaApp
+) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* authorizeMeta(input);
+  const current = Effect.gen(function* () {
+    const [row] =
+      yield* sql<Revision>`SELECT id AS revision_id,app_id,redirect_uri,encrypted_secret
+        FROM meta_ad_app_revisions WHERE workspace_id=${input.workspaceId} AND revoked_at IS NULL`;
+    if (!row) {
+      return false;
+    }
+    if (row.appId !== app.appId) {
+      return true;
+    }
+    const saved = yield* pinnedApp(input.workspaceId, row);
+    return (
+      saved.redirectUri === app.redirectUri &&
+      Redacted.value(saved.secret) === Redacted.value(app.secret)
+    );
+  });
+  if (yield* current) {
+    return;
+  }
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      // Concurrent first connections must agree on one revision.
+      yield* sql`SELECT id FROM workspaces WHERE id=${input.workspaceId} FOR UPDATE`;
+      yield* authorizeMeta(input);
+      if (!(yield* current)) {
+        yield* installMetaRevision(input.workspaceId, app);
+      }
+    })
+  );
+});
+
 export const loadAttempt = Effect.fnUntraced(function* (
   input: MetaAttempt,
   lock = false

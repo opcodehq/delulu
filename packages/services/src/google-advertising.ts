@@ -40,6 +40,7 @@ export {
   revokeGoogleSpend,
 } from "./google-ads-spend";
 export {
+  ensureGoogleAdsApp,
   installGoogleAdsApp,
   retireGoogleAdsCredentials,
 } from "./google-ads-store";

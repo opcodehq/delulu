@@ -6,6 +6,7 @@ import type { TokenCipher } from "@delulu/core";
 import type {
   AccountBillingWebhookService,
   AdminService,
+  AdvertisingApps,
   AgencyCustomerService,
   AgencyFundingService,
   AgencyService,
@@ -111,6 +112,7 @@ import { WorkspaceWebhookHandlers } from "./workspace-webhook-handlers";
 
 /** Everything the assembled routes need a per-request environment to provide. */
 export type AppServices =
+  | AdvertisingApps
   | TokenCipher
   | SqlClient.SqlClient
   | DeploymentConfig

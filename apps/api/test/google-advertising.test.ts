@@ -51,7 +51,6 @@ beforeEach(async () => {
       const id = user.personalWorkspace!.id;
       yield* installGoogleAdsApp(id, {
         clientId: "ads-client",
-        developerToken: Redacted.make("private-developer"),
         clientSecret: Redacted.make("test-private-secret"),
         redirectUri: "https://app.example.com/ads/google",
       });

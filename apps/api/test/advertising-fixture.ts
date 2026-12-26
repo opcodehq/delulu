@@ -31,6 +31,12 @@ export const advertisingBase = (
     | "BRAND_DOMAIN_RECHECKS"
     | "CONNECTION_STATE_SECRET"
     | "JOBS"
+    | "META_ADS_REDIRECT_URI"
+    | "GOOGLE_ADS_REDIRECT_URI"
+    | "FACEBOOK_CLIENT_ID"
+    | "FACEBOOK_CLIENT_SECRET"
+    | "GOOGLE_CLIENT_ID"
+    | "GOOGLE_CLIENT_SECRET"
   > = {}
 ) =>
   makeBaseLayer(
