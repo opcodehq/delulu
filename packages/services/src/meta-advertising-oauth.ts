@@ -362,6 +362,7 @@ export const completeMetaAds = Effect.fnUntraced(function* (
 });
 
 export {
+  ensureMetaApp,
   installMetaRevision,
   retireMetaAttempts,
   retireMetaCredentials,

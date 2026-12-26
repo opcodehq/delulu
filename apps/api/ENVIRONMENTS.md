@@ -79,9 +79,15 @@ Leave both `DELULU_WEBHOOK_WORKSPACES` (posts) and
 [operator enrollment and verification](../../docs/workspace-webhooks.md)
 before configuring the workspace allowlist and `DELULU_WEBHOOK_SVIX_TOKEN`.
 
+### Advertising apps
+
+`META_ADS_REDIRECT_URI` and `GOOGLE_ADS_REDIRECT_URI` opt a deployment in to offering its own ad apps, using `FACEBOOK_CLIENT_ID`/`FACEBOOK_CLIENT_SECRET` and `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`. Each value is the dashboard page (`/advertising/meta`, `/advertising/google`) and must be registered with the provider exactly. Apply migration 0050 first. Without a value, only workspaces with their own installed app can connect.
+
+Google Ads API access belongs to the Google Cloud project that owns the OAuth client. No developer token is used.
+
 ### Advertising credential cleanup
 
-The Worker cron and the self-hosted Node maintenance loop share the same database leases. Both advertising cleanup jobs default to off while the candidate tables are outside the migration journal. Enable each flag only after verifying its provider's tables and upgrade path in the target environment.
+The Worker cron and the self-hosted Node maintenance loop share the same database leases. Both advertising cleanup jobs default to off. Enable each flag after migration 0050 is applied in the target environment.
 
 | Flag | Job key | Credentials cleared |
 | --- | --- | --- |

@@ -3,7 +3,6 @@ import { Effect, Redacted, Schema } from "effect";
 import { advertisingJson } from "./advertising-http";
 
 export interface GoogleAdsCredentials {
-  readonly developerToken: Redacted.Redacted<string>;
   readonly accessToken: Redacted.Redacted<string>;
 }
 export interface GoogleAdsRoute {
@@ -86,7 +85,6 @@ function request<S extends Schema.Decoder<unknown, never>>(
 ) {
   const headers: Record<string, string> = {
     authorization: "Bearer " + Redacted.value(credentials.accessToken),
-    "developer-token": Redacted.value(credentials.developerToken),
   };
   if (post) {
     headers["content-type"] = "application/json";

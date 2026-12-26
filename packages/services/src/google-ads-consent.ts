@@ -188,7 +188,6 @@ export const selectingGoogleAds = Effect.fnUntraced(function* (
 ) {
   const row = yield* loadAttempt(input);
   yield* requirePhase(row, "selecting");
-  const app = yield* readApp(row);
   const tokens = yield* readTokens(row.encryptedPayload, attemptBinding(row));
   if (tokens.accessExpiresAt <= (yield* Clock.currentTimeMillis)) {
     return yield* googleAdsFailure("expired");
@@ -197,7 +196,6 @@ export const selectingGoogleAds = Effect.fnUntraced(function* (
     row,
     tokens,
     credentials: {
-      developerToken: app.developerToken,
       accessToken: tokens.accessToken,
     },
   };

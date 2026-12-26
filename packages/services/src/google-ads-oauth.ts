@@ -9,7 +9,6 @@ import { deriveChallengeS256 } from "./pkce";
 export interface GoogleAdsApp {
   readonly clientId: string;
   readonly clientSecret: Redacted.Redacted<string>;
-  readonly developerToken: Redacted.Redacted<string>;
   readonly redirectUri: string;
 }
 export interface GoogleAdsRefresh {
@@ -40,8 +39,7 @@ export function validGoogleAdsApp(app: GoogleAdsApp) {
     !uri.search &&
     uri.href === app.redirectUri &&
     Schema.is(token)(app.clientId) &&
-    Schema.is(token)(Redacted.value(app.clientSecret)) &&
-    Schema.is(token)(Redacted.value(app.developerToken))
+    Schema.is(token)(Redacted.value(app.clientSecret))
   );
 }
 

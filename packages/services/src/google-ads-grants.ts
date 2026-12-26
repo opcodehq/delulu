@@ -153,7 +153,6 @@ export const credentialsFor = Effect.fnUntraced(function* (
       tokens.accessExpiresAt === tokens.refreshExpiresAt)
   ) {
     return {
-      developerToken: app.developerToken,
       accessToken: tokens.accessToken,
     };
   }
@@ -191,7 +190,6 @@ export const credentialsFor = Effect.fnUntraced(function* (
   }
   yield* loadAccount(input, row);
   return {
-    developerToken: app.developerToken,
     accessToken: issued.success.accessToken,
   };
 });

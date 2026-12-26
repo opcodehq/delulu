@@ -7,7 +7,6 @@ const run = Effect.runPromise;
 const app = {
   clientId: "ads-client",
   clientSecret: Redacted.make("private-client"),
-  developerToken: Redacted.make("private-developer"),
   redirectUri: "https://ads.example.test/callback",
 };
 const grant = { code: "sample-code", verifier: Redacted.make("v".repeat(43)) };

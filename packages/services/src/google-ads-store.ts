@@ -56,7 +56,6 @@ export const installGoogleAdsApp = Effect.fnUntraced(function* (
     clientId: app.clientId,
     redirectUri: app.redirectUri,
     clientSecret: Redacted.value(app.clientSecret),
-    developerToken: Redacted.value(app.developerToken),
   });
   yield* sql.withTransaction(
     Effect.gen(function* () {
@@ -83,7 +82,6 @@ export const readApp = Effect.fnUntraced(function* (row: Revision) {
     clientId: Schema.NonEmptyString,
     redirectUri: Schema.NonEmptyString,
     clientSecret: Schema.NonEmptyString,
-    developerToken: Schema.NonEmptyString,
   });
   if (!Schema.is(schema)(data)) {
     return yield* googleAdsFailure("invalid");
@@ -92,8 +90,46 @@ export const readApp = Effect.fnUntraced(function* (row: Revision) {
     clientId: data.clientId,
     redirectUri: data.redirectUri,
     clientSecret: Redacted.make(data.clientSecret),
-    developerToken: Redacted.make(data.developerToken),
   };
+});
+
+/**
+ * Gives a workspace the platform's Google app on first use and follows a
+ * rotated secret or return address. A workspace with its own app keeps it.
+ */
+export const ensureGoogleAdsApp = Effect.fnUntraced(function* (
+  input: AdvertisingSession,
+  app: GoogleAdsApp
+) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* authorize(input);
+  const current = Effect.gen(function* () {
+    const [row] =
+      yield* sql<Revision>`SELECT workspace_id,revision_id,encrypted_app
+        FROM google_ad_apps WHERE workspace_id=${input.workspaceId}`;
+    if (!row) {
+      return false;
+    }
+    const saved = yield* readApp(row);
+    return (
+      saved.clientId !== app.clientId ||
+      (saved.redirectUri === app.redirectUri &&
+        Redacted.value(saved.clientSecret) === Redacted.value(app.clientSecret))
+    );
+  });
+  if (yield* current) {
+    return;
+  }
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      // Concurrent first connections must agree on one revision.
+      yield* sql`SELECT id FROM workspaces WHERE id=${input.workspaceId} FOR UPDATE`;
+      yield* authorize(input);
+      if (!(yield* current)) {
+        yield* installGoogleAdsApp(input.workspaceId, app);
+      }
+    })
+  );
 });
 
 export const loadAttempt = Effect.fnUntraced(function* (

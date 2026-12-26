@@ -45,7 +45,6 @@ afterEach(() => vi.restoreAllMocks());
 const app = {
   clientId: "ads-only",
   clientSecret: Redacted.make("private-client"),
-  developerToken: Redacted.make("private-developer"),
   redirectUri: "https://ads.example.test/callback",
 };
 const fixture = Effect.gen(function* () {

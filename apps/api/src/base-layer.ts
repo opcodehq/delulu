@@ -3,6 +3,7 @@ import { makePostgresTypes } from "@delulu/db/postgres-types";
 import {
   AccountBillingWebhookService,
   AdminService,
+  AdvertisingApps,
   AgencyCustomerService,
   AgencyFundingService,
   AgencyService,
@@ -443,6 +444,27 @@ export const makeBaseLayer = (
       token: env.DELULU_WEBHOOK_SVIX_TOKEN
         ? Redacted.make(env.DELULU_WEBHOOK_SVIX_TOKEN)
         : undefined,
+    }),
+    // A return address opts this deployment in to offering its own ad apps.
+    Layer.succeed(AdvertisingApps, {
+      ...(env.META_ADS_REDIRECT_URI &&
+        env.FACEBOOK_CLIENT_ID &&
+        env.FACEBOOK_CLIENT_SECRET && {
+          meta: {
+            appId: env.FACEBOOK_CLIENT_ID,
+            secret: Redacted.make(env.FACEBOOK_CLIENT_SECRET),
+            redirectUri: env.META_ADS_REDIRECT_URI,
+          },
+        }),
+      ...(env.GOOGLE_ADS_REDIRECT_URI &&
+        env.GOOGLE_CLIENT_ID &&
+        env.GOOGLE_CLIENT_SECRET && {
+          google: {
+            clientId: env.GOOGLE_CLIENT_ID,
+            clientSecret: Redacted.make(env.GOOGLE_CLIENT_SECRET),
+            redirectUri: env.GOOGLE_ADS_REDIRECT_URI,
+          },
+        }),
     }),
     ClerkAdmin,
     ClerkAdminConfig,

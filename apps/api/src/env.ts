@@ -155,6 +155,12 @@ export interface Env {
   readonly BRAND_CONNECTION_RETURNS?: string;
   readonly BRAND_DOMAIN_RECHECKS?: string;
   readonly BRAND_DOMAIN_READ_TOKEN?: string;
+  readonly FACEBOOK_CLIENT_ID?: string;
+  readonly FACEBOOK_CLIENT_SECRET?: string;
+  readonly GOOGLE_CLIENT_ID?: string;
+  readonly GOOGLE_CLIENT_SECRET?: string;
+  readonly META_ADS_REDIRECT_URI?: string;
+  readonly GOOGLE_ADS_REDIRECT_URI?: string;
   readonly GOOGLE_ADS_CLEANUP?: string;
   readonly META_ADS_CLEANUP?: string;
   readonly API_MAINTENANCE?: string;

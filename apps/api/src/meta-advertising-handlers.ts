@@ -1,4 +1,5 @@
 import { MetaConsentApi } from "@delulu/contracts/meta-advertising";
+import { AdvertisingApps } from "@delulu/services";
 import {
   acceptMetaCode,
   approveMetaBudget,
@@ -7,6 +8,7 @@ import {
   completeMetaAds,
   createPausedMetaCampaign,
   disconnectMetaAccount,
+  ensureMetaApp,
   listLinkedMetaAccounts,
   listMetaAccounts,
   metaAdCreatives,
@@ -231,9 +233,14 @@ export const MetaConsentHandlers = HttpApiBuilder.group(
       .handle(
         "start",
         Effect.fnUntraced(function* ({ params, payload }) {
-          return yield* startMetaAds(yield* session(params), payload.mode).pipe(
-            Effect.mapError(failure)
-          );
+          const input = yield* session(params);
+          const { meta } = yield* AdvertisingApps;
+          return yield* Effect.gen(function* () {
+            if (meta) {
+              yield* ensureMetaApp(input, meta);
+            }
+            return yield* startMetaAds(input, payload.mode);
+          }).pipe(Effect.mapError(failure));
         })
       )
       .handle(

@@ -17,7 +17,6 @@ const privateData = /private-provider-body|test-access|test-developer/;
 const run = Effect.runPromise;
 const credentials = {
   accessToken: Redacted.make("test-access"),
-  developerToken: Redacted.make("test-developer"),
 };
 const direct = { customerId: "22", loginCustomerId: null };
 const managed = { customerId: "22", loginCustomerId: "11" };
@@ -87,11 +86,14 @@ it("lists only unique accessible roots without a login customer", async () => {
     redirect: "manual",
     headers: {
       authorization: "Bearer test-access",
-      "developer-token": "test-developer",
     },
   });
   expect(fetch.mock.calls[0]?.[1]?.headers).not.toHaveProperty(
     "login-customer-id"
+  );
+  // Google ignores developer tokens and plans to reject them.
+  expect(fetch.mock.calls[0]?.[1]?.headers).not.toHaveProperty(
+    "developer-token"
   );
 });
 it("paginates indirect clients with stable queries", async () => {
