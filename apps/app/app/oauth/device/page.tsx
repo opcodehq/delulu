@@ -88,6 +88,9 @@ function DeviceApprovalForm() {
           const body = (await transactionResponse.json().catch(() => null)) as {
             error_description?: string;
           } | null;
+          if (!active) {
+            return;
+          }
           setError(
             body?.error_description ??
               "This verification code is invalid or expired. Start login again from your CLI."
@@ -101,15 +104,21 @@ function DeviceApprovalForm() {
           );
           return;
         }
-        const transaction = (await transactionResponse.json()) as {
-          clientId: string;
-          clientName: string;
-          scopes: string[];
-          resource: string | null;
-        };
-        const memberships = (await workspacesResponse.json()) as {
-          data: Membership[];
-        };
+        const [transaction, memberships] = (await Promise.all([
+          transactionResponse.json(),
+          workspacesResponse.json(),
+        ])) as [
+          {
+            clientId: string;
+            clientName: string;
+            scopes: string[];
+            resource: string | null;
+          },
+          { data: Membership[] },
+        ];
+        if (!active) {
+          return;
+        }
         const list = memberships.data ?? [];
         setDetails(transaction);
         setWorkspaces(list);

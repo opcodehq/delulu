@@ -149,11 +149,20 @@ const retryAfterMs = (header: string | null): number | null => {
   if (!header) {
     return null;
   }
-  const seconds = Number(header);
-  if (!Number.isFinite(seconds) || seconds <= 0) {
+  const trimmed = header.trim();
+  if (!trimmed) {
     return null;
   }
-  return Math.min(seconds * 1000, 30_000);
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds)) {
+    return seconds > 0 ? seconds * 1000 : null;
+  }
+  const retryAt = Date.parse(trimmed);
+  if (Number.isFinite(retryAt)) {
+    const delta = retryAt - Date.now();
+    return delta > 0 ? delta : null;
+  }
+  return null;
 };
 
 async function loginWithDevice(options: LoginOptions) {
@@ -234,23 +243,6 @@ async function loginWithDevice(options: LoginOptions) {
       continue;
     }
 
-    if (tokenResponse.status >= 500 || tokenResponse.status === 429) {
-      consecutivePollErrors += 1;
-      const retryDelay = retryAfterMs(tokenResponse.headers.get("retry-after"));
-      if (retryDelay !== null) {
-        nextDelay = Math.max(interval, retryDelay);
-      }
-      if (
-        consecutivePollErrors >= MAX_CONSECUTIVE_POLL_ERRORS ||
-        Date.now() >= deadline
-      ) {
-        throw new Error(
-          `Device login poll failed with network or server error (${tokenResponse.status})`
-        );
-      }
-      continue;
-    }
-
     const tokenData = (await tokenResponse.json().catch(() => null)) as {
       access_token?: string;
       refresh_token?: string;
@@ -260,22 +252,7 @@ async function loginWithDevice(options: LoginOptions) {
       error_description?: string;
     } | null;
 
-    if (!tokenData) {
-      consecutivePollErrors += 1;
-      if (
-        consecutivePollErrors >= MAX_CONSECUTIVE_POLL_ERRORS ||
-        Date.now() >= deadline
-      ) {
-        throw new Error(
-          `Device login received an invalid network response (${tokenResponse.status})`
-        );
-      }
-      continue;
-    }
-
-    consecutivePollErrors = 0;
-
-    if (tokenResponse.ok && tokenData.access_token) {
+    if (tokenResponse.ok && tokenData?.access_token) {
       await storeTokens(
         {
           access_token: tokenData.access_token,
@@ -287,17 +264,50 @@ async function loginWithDevice(options: LoginOptions) {
       );
       return { loggedIn: true as const };
     }
-    if (tokenData.error === "authorization_pending") {
+
+    if (tokenData?.error === "authorization_pending") {
+      consecutivePollErrors = 0;
       continue;
     }
-    if (tokenData.error === "slow_down") {
+    if (tokenData?.error === "slow_down") {
+      consecutivePollErrors = 0;
       interval += 5000;
       nextDelay = interval;
       continue;
     }
-    throw new Error(
-      tokenData.error_description || tokenData.error || "Device login failed"
-    );
+    if (tokenData?.error && tokenResponse.status < 500) {
+      throw new Error(
+        tokenData.error_description || tokenData.error || "Device login failed"
+      );
+    }
+
+    if (
+      tokenResponse.status >= 500 ||
+      tokenResponse.status === 429 ||
+      !tokenData
+    ) {
+      consecutivePollErrors += 1;
+      const retryDelay = retryAfterMs(tokenResponse.headers.get("retry-after"));
+      if (retryDelay !== null) {
+        if (Date.now() + retryDelay >= deadline) {
+          break;
+        }
+        nextDelay = Math.max(interval, retryDelay);
+      }
+      if (
+        consecutivePollErrors >= MAX_CONSECUTIVE_POLL_ERRORS ||
+        Date.now() >= deadline
+      ) {
+        throw new Error(
+          tokenData
+            ? `Device login poll failed with network or server error (${tokenResponse.status})`
+            : `Device login received an invalid network response (${tokenResponse.status})`
+        );
+      }
+      continue;
+    }
+
+    throw new Error("Device login failed");
   }
   throw new Error("Device login expired before authorization completed");
 }

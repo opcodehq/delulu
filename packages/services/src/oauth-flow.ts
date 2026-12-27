@@ -581,13 +581,14 @@ export class OAuthFlowService extends Context.Service<
           Effect.promise(() => sha256Hex(normalizeUserCode(userCode))),
         ]);
         const id = `oauth_device_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
-        const expiresAt = new Date(Date.now() + DEVICE_CODE_TTL_SECONDS * 1000);
         yield* sql`INSERT INTO oauth_device_authorizations
           (id, device_code_hash, user_code_hash, client_id, scopes, resource,
            interval_seconds, expires_at)
           VALUES (${id}, ${deviceCodeHash}, ${userCodeHash}, ${input.clientId},
             ${input.scopes}, ${input.resource}, ${DEVICE_POLL_INTERVAL_SECONDS},
-            ${expiresAt})`.pipe(Effect.orDie);
+            now() + make_interval(secs => ${DEVICE_CODE_TTL_SECONDS}))`.pipe(
+          Effect.orDie
+        );
         const complete = new URL(input.verificationUri);
         complete.searchParams.set("user_code", userCode);
         if (input.workspaceHint) {

@@ -32,6 +32,7 @@ afterEach(() => {
 async function setupTempHome() {
   const home = await mkdtemp(join(tmpdir(), "delulu-oauth-"));
   vi.stubEnv("HOME", home);
+  vi.stubEnv("USERPROFILE", home);
   return home;
 }
 
@@ -146,6 +147,88 @@ describe("CLI device login", () => {
             error_description: "The user denied this authorization request",
           },
           { status: 400 }
+        )
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const pending = login({
+      issuer: ISSUER,
+      openUrl: () => undefined,
+    });
+    const assertion = expect(pending).rejects.toThrow(
+      "The user denied this authorization request"
+    );
+    await vi.runAllTimersAsync();
+    await assertion;
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("honors numeric and HTTP-date Retry-After delays without shortening them", async () => {
+    await setupTempHome();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-28T00:00:00.000Z"));
+
+    const pollTimes: number[] = [];
+    let pollAttempt = 0;
+    const fetchMock = vi.fn<typeof globalThis.fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/.well-known/oauth-authorization-server")) {
+        return Response.json(METADATA);
+      }
+      if (url.endsWith("/oauth/device/authorize")) {
+        return Response.json(DEVICE_START);
+      }
+      pollAttempt += 1;
+      pollTimes.push(Date.now());
+      if (pollAttempt === 1) {
+        return new Response(null, {
+          status: 429,
+          headers: { "retry-after": "120" },
+        });
+      }
+      if (pollAttempt === 2) {
+        return new Response(null, {
+          status: 429,
+          headers: {
+            "retry-after": new Date(Date.now() + 45_000).toUTCString(),
+          },
+        });
+      }
+      return Response.json({
+        access_token: "access_after_retry_after",
+        refresh_token: "refresh_after_retry_after",
+        expires_in: 900,
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const pending = login({
+      issuer: ISSUER,
+      openUrl: () => undefined,
+    });
+    await vi.runAllTimersAsync();
+    await expect(pending).resolves.toEqual({ loggedIn: true });
+
+    expect(pollTimes).toHaveLength(3);
+    expect(pollTimes[1]! - pollTimes[0]!).toBe(120_000);
+    expect(pollTimes[2]! - pollTimes[1]!).toBe(45_000);
+  });
+
+  it("fails immediately when HTTP 429 carries a terminal OAuth error", async () => {
+    await setupTempHome();
+    vi.useFakeTimers();
+
+    const fetchMock = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json(METADATA))
+      .mockResolvedValueOnce(Response.json(DEVICE_START))
+      .mockResolvedValueOnce(
+        Response.json(
+          {
+            error: "access_denied",
+            error_description: "The user denied this authorization request",
+          },
+          { status: 429 }
         )
       );
     vi.stubGlobal("fetch", fetchMock);

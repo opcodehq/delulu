@@ -43,7 +43,52 @@ afterEach(() => {
 });
 
 describe("DeviceApprovalPage", () => {
-  it("waits for Clerk session hydration after a sign-in redirect and completes approval", async () => {
+  it("waits until Clerk finishes loading before requesting a token or fetching transaction details", async () => {
+    authState.isLoaded = false;
+
+    const fetchMock = vi.fn<typeof globalThis.fetch>(async (input) => {
+      const url = String(input);
+      if (url.includes("/oauth/device/transaction")) {
+        return Response.json({
+          clientId: "delulu-cli",
+          clientName: "Delulu CLI",
+          scopes: ["posts:read"],
+          resource: "https://api.delulu.social",
+          expiresAt: "2026-12-28T00:00:00.000Z",
+        });
+      }
+      if (url.includes("/v1/me/workspaces")) {
+        return Response.json({
+          data: [
+            {
+              workspaceId: "ws_personal",
+              name: "Personal",
+              isPersonal: true,
+              role: "owner",
+            },
+          ],
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { rerender } = render(<DeviceApprovalPage />);
+
+    expect(authState.getToken).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    authState.isLoaded = true;
+    rerender(<DeviceApprovalPage />);
+
+    await waitFor(() =>
+      expect(screen.getByText("Authorize Delulu CLI")).toBeTruthy()
+    );
+    expect(authState.getToken).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries null Clerk tokens after a sign-in redirect and completes approval", async () => {
     authState.getToken
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(null)

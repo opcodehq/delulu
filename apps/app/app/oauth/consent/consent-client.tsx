@@ -109,6 +109,7 @@ export function ConsentClient({
         if (cancelled) {
           return;
         }
+        setError(null);
         const list = payload.data ?? [];
         setWorkspaces(list);
         const initial =
