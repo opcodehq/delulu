@@ -24,6 +24,7 @@ export interface LoginOptions {
   loopback?: boolean;
   workspaceHint?: string;
   scopes?: string;
+  openUrl?: (url: string) => void;
   onChallenge?: (challenge: {
     readonly event: "authorization_required";
     readonly url: string;
@@ -33,6 +34,8 @@ export interface LoginOptions {
 }
 
 const DEVICE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code";
+const DEVICE_POLL_TIMEOUT_MS = 15_000;
+const MAX_CONSECUTIVE_POLL_ERRORS = 8;
 
 export function openBrowser(url: string) {
   const command =
@@ -42,7 +45,9 @@ export function openBrowser(url: string) {
         ? "cmd"
         : "xdg-open";
   const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
-  spawn(command, args, { stdio: "ignore", detached: true }).unref();
+  const child = spawn(command, args, { stdio: "ignore", detached: true });
+  child.on("error", () => undefined);
+  child.unref();
 }
 
 function waitForCallback(state: string) {
@@ -140,6 +145,17 @@ const storeTokens = async (
 const sleep = (milliseconds: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
 
+const retryAfterMs = (header: string | null): number | null => {
+  if (!header) {
+    return null;
+  }
+  const seconds = Number(header);
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    return null;
+  }
+  return Math.min(seconds * 1000, 30_000);
+};
+
 async function loginWithDevice(options: LoginOptions) {
   const { clientId, issuer } = resolveLoginConfig(options);
   const metadata = await fetchMetadata(issuer);
@@ -177,29 +193,88 @@ async function loginWithDevice(options: LoginOptions) {
     code: device.user_code,
     expiresIn: device.expires_in,
   });
-  openBrowser(verificationUrl);
+  (options.openUrl ?? openBrowser)(verificationUrl);
 
   const deadline = Date.now() + device.expires_in * 1000;
   let interval = Math.max(1, device.interval) * 1000;
+  let nextDelay = interval;
+  let consecutivePollErrors = 0;
+
   while (Date.now() < deadline) {
-    await sleep(interval);
-    const tokenResponse = await fetch(metadata.token_endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: DEVICE_GRANT_TYPE,
-        device_code: device.device_code,
-        client_id: clientId,
-      }),
-    });
-    const tokenData = (await tokenResponse.json()) as {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      break;
+    }
+    await sleep(Math.min(nextDelay, remaining));
+    nextDelay = interval;
+    if (Date.now() >= deadline) {
+      break;
+    }
+
+    let tokenResponse: Response;
+    try {
+      tokenResponse = await fetch(metadata.token_endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: DEVICE_GRANT_TYPE,
+          device_code: device.device_code,
+          client_id: clientId,
+        }),
+        signal: AbortSignal.timeout(DEVICE_POLL_TIMEOUT_MS),
+      });
+    } catch (cause) {
+      consecutivePollErrors += 1;
+      if (
+        consecutivePollErrors >= MAX_CONSECUTIVE_POLL_ERRORS ||
+        Date.now() >= deadline
+      ) {
+        throw cause;
+      }
+      continue;
+    }
+
+    if (tokenResponse.status >= 500 || tokenResponse.status === 429) {
+      consecutivePollErrors += 1;
+      const retryDelay = retryAfterMs(tokenResponse.headers.get("retry-after"));
+      if (retryDelay !== null) {
+        nextDelay = Math.max(interval, retryDelay);
+      }
+      if (
+        consecutivePollErrors >= MAX_CONSECUTIVE_POLL_ERRORS ||
+        Date.now() >= deadline
+      ) {
+        throw new Error(
+          `Device login poll failed with network or server error (${tokenResponse.status})`
+        );
+      }
+      continue;
+    }
+
+    const tokenData = (await tokenResponse.json().catch(() => null)) as {
       access_token?: string;
       refresh_token?: string;
       expires_in?: number;
       scope?: string;
       error?: string;
       error_description?: string;
-    };
+    } | null;
+
+    if (!tokenData) {
+      consecutivePollErrors += 1;
+      if (
+        consecutivePollErrors >= MAX_CONSECUTIVE_POLL_ERRORS ||
+        Date.now() >= deadline
+      ) {
+        throw new Error(
+          `Device login received an invalid network response (${tokenResponse.status})`
+        );
+      }
+      continue;
+    }
+
+    consecutivePollErrors = 0;
+
     if (tokenResponse.ok && tokenData.access_token) {
       await storeTokens(
         {
@@ -217,6 +292,7 @@ async function loginWithDevice(options: LoginOptions) {
     }
     if (tokenData.error === "slow_down") {
       interval += 5000;
+      nextDelay = interval;
       continue;
     }
     throw new Error(
@@ -244,7 +320,7 @@ async function loginWithLoopback(options: LoginOptions) {
   authorizeUrl.searchParams.set("code_challenge_method", "S256");
 
   const callbackPromise = waitForCallback(state);
-  openBrowser(authorizeUrl.toString());
+  (options.openUrl ?? openBrowser)(authorizeUrl.toString());
   options.onChallenge?.({
     event: "authorization_required",
     url: authorizeUrl.toString(),

@@ -20,13 +20,11 @@ import {
   SCOPE_LABELS,
   type WorkspaceRole,
 } from "@/app/oauth/scope-labels";
+import { resolveAuthenticatedToken } from "@/shell/authenticated-token";
 import { AuthorizationShell } from "@/shell/navigation/authorization-shell";
+import { resolveApiBaseUrl } from "@/shell/public-api-client";
 
-const apiBaseUrl =
-  process.env.NEXT_PUBLIC_API_URL ??
-  (process.env.NODE_ENV === "development"
-    ? "http://localhost:8788"
-    : "https://api.delulu.social");
+const apiBaseUrl = resolveApiBaseUrl();
 
 interface Membership {
   workspaceId: string;
@@ -37,7 +35,7 @@ interface Membership {
 
 function DeviceApprovalForm() {
   const params = useSearchParams();
-  const { getToken } = useAuth();
+  const { getToken, isLoaded, isSignedIn } = useAuth();
   const { user } = useUser();
   const [userCode, setUserCode] = useState(params.get("user_code") ?? "");
   const [status, setStatus] = useState<
@@ -56,50 +54,87 @@ function DeviceApprovalForm() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
   useEffect(() => {
-    if (!userCode) {
+    const trimmedCode = userCode.trim();
+    if (!trimmedCode) {
+      setDetails(undefined);
+      setError(undefined);
+      return;
+    }
+    if (!isLoaded) {
+      return;
+    }
+    if (!isSignedIn) {
+      setDetails(undefined);
+      setError("Your sign-in session is unavailable. Please sign in again.");
       return;
     }
     let active = true;
-    getToken()
+    setDetails(undefined);
+    setError(undefined);
+    resolveAuthenticatedToken(getToken)
       .then(async (token) => {
-        if (!token) {
-          return;
-        }
         const headers = { authorization: `Bearer ${token}` };
         const [transactionResponse, workspacesResponse] = await Promise.all([
           fetch(
-            `${apiBaseUrl}/oauth/device/transaction?user_code=${encodeURIComponent(userCode)}`,
+            `${apiBaseUrl}/oauth/device/transaction?user_code=${encodeURIComponent(trimmedCode)}`,
             { headers }
           ),
           fetch(`${apiBaseUrl}/v1/me/workspaces`, { headers }),
         ]);
-        if (active && transactionResponse.ok && workspacesResponse.ok) {
-          const transaction = (await transactionResponse.json()) as {
-            clientId: string;
-            clientName: string;
-            scopes: string[];
-            resource: string | null;
-          };
-          const memberships = (await workspacesResponse.json()) as {
-            data: Membership[];
-          };
-          const list = memberships.data ?? [];
-          setDetails(transaction);
-          setWorkspaces(list);
-          setWorkspaceId(
-            list.find((workspace) => workspace.workspaceId === workspaceHint)
-              ?.workspaceId ??
-              list.find((workspace) => workspace.isPersonal)?.workspaceId ??
-              list[0]?.workspaceId ??
-              ""
-          );
+        if (!active) {
+          return;
         }
+        if (!transactionResponse.ok) {
+          const body = (await transactionResponse.json().catch(() => null)) as {
+            error_description?: string;
+          } | null;
+          setError(
+            body?.error_description ??
+              "This verification code is invalid or expired. Start login again from your CLI."
+          );
+          return;
+        }
+        if (!workspacesResponse.ok) {
+          setWorkspaces([]);
+          setError(
+            "Could not load your workspaces. Please refresh and try again."
+          );
+          return;
+        }
+        const transaction = (await transactionResponse.json()) as {
+          clientId: string;
+          clientName: string;
+          scopes: string[];
+          resource: string | null;
+        };
+        const memberships = (await workspacesResponse.json()) as {
+          data: Membership[];
+        };
+        const list = memberships.data ?? [];
+        setDetails(transaction);
+        setWorkspaces(list);
+        setWorkspaceId(
+          list.find((workspace) => workspace.workspaceId === workspaceHint)
+            ?.workspaceId ??
+            list.find((workspace) => workspace.isPersonal)?.workspaceId ??
+            list[0]?.workspaceId ??
+            ""
+        );
       })
-      .catch(() => undefined);
+      .catch((cause) => {
+        if (!active) {
+          return;
+        }
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "Could not load this authorization request."
+        );
+      });
     return () => {
       active = false;
     };
-  }, [getToken, userCode, workspaceHint]);
+  }, [getToken, isLoaded, isSignedIn, userCode, workspaceHint]);
 
   const activeWorkspace = workspaces?.find(
     (workspace) => workspace.workspaceId === workspaceId
@@ -132,10 +167,7 @@ function DeviceApprovalForm() {
     setStatus("working");
     setError(undefined);
     try {
-      const token = await getToken();
-      if (!token) {
-        throw new Error("Your sign-in session is unavailable");
-      }
+      const token = await resolveAuthenticatedToken(getToken);
       const response = await fetch(`${apiBaseUrl}/oauth/device/${decision}`, {
         method: "POST",
         headers: {
@@ -273,6 +305,10 @@ function DeviceApprovalForm() {
               </li>
             ))}
           </ul>
+        ) : error || !userCode.trim() ? (
+          <p className="text-muted-foreground text-sm">
+            Enter a valid verification code to review permissions.
+          </p>
         ) : (
           <p className="text-muted-foreground text-sm">Loading permissions…</p>
         )}
