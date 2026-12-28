@@ -28,6 +28,9 @@ import { verifyPkceS256 } from "./pkce";
 const AUTHORIZATION_CODE_TTL_SECONDS = 60;
 const DEVICE_CODE_TTL_SECONDS = 600;
 const DEVICE_POLL_INTERVAL_SECONDS = 5;
+// Small tolerance for client timer / network RTT jitter so compliant pollers
+// sleeping the advertised interval do not cascade into slow_down backoff.
+const DEVICE_POLL_JITTER_MS = 500;
 const DEVICE_GRANT_TYPE =
   "urn:ietf:params:oauth:grant-type:device_code" as const;
 const DEVICE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -118,6 +121,7 @@ interface DeviceAuthorizationRow {
   readonly intervalSeconds: number;
   readonly lastPolledAt: DateTime.Utc | null;
   readonly expiresAt: DateTime.Utc;
+  readonly serverNow: DateTime.Utc;
 }
 
 const deviceUserCode = (): string => {
@@ -239,6 +243,8 @@ export class OAuthFlowService extends Context.Service<
           sql`SELECT * FROM oauth_authorization_codes WHERE code_hash = ${codeHash}`,
       });
 
+      // Hyperdrive does not invalidate cached SELECTs after writes. Include a
+      // stable timestamp expression so mutable OAuth state is always read live.
       const findGrant = SqlSchema.findOneOption({
         Request: Schema.Struct({
           userId: Schema.String,
@@ -246,14 +252,18 @@ export class OAuthFlowService extends Context.Service<
         }),
         Result: OAuthGrant,
         execute: ({ userId, clientId }) =>
-          sql`SELECT * FROM oauth_grants WHERE user_id = ${userId} AND client_id = ${clientId}`,
+          sql`SELECT * FROM oauth_grants
+            WHERE user_id = ${userId} AND client_id = ${clientId}
+              AND CURRENT_TIMESTAMP IS NOT NULL`,
       });
 
       const findRefresh = SqlSchema.findOneOption({
         Request: Schema.String,
         Result: OAuthRefreshToken,
         execute: (tokenHash) =>
-          sql`SELECT * FROM oauth_refresh_tokens WHERE token_hash = ${tokenHash}`,
+          sql`SELECT * FROM oauth_refresh_tokens
+            WHERE token_hash = ${tokenHash}
+              AND CURRENT_TIMESTAMP IS NOT NULL`,
       });
 
       const findDeviceByHash = SqlSchema.findOneOption({
@@ -274,12 +284,14 @@ export class OAuthFlowService extends Context.Service<
           intervalSeconds: Schema.Number,
           lastPolledAt: Schema.NullOr(Schema.DateTimeUtcFromDate),
           expiresAt: Schema.DateTimeUtcFromDate,
+          serverNow: Schema.DateTimeUtcFromDate,
         }),
         execute: (deviceCodeHash) =>
           sql`SELECT id, client_id, user_id, workspace_id, scopes, resource, status,
-            interval_seconds, last_polled_at, expires_at
+            interval_seconds, last_polled_at, expires_at, now() AS server_now
             FROM oauth_device_authorizations
-            WHERE device_code_hash = ${deviceCodeHash}`,
+            WHERE device_code_hash = ${deviceCodeHash}
+              AND CURRENT_TIMESTAMP IS NOT NULL`,
       });
 
       const ensureGrant = (
@@ -569,13 +581,14 @@ export class OAuthFlowService extends Context.Service<
           Effect.promise(() => sha256Hex(normalizeUserCode(userCode))),
         ]);
         const id = `oauth_device_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
-        const expiresAt = new Date(Date.now() + DEVICE_CODE_TTL_SECONDS * 1000);
         yield* sql`INSERT INTO oauth_device_authorizations
           (id, device_code_hash, user_code_hash, client_id, scopes, resource,
            interval_seconds, expires_at)
           VALUES (${id}, ${deviceCodeHash}, ${userCodeHash}, ${input.clientId},
             ${input.scopes}, ${input.resource}, ${DEVICE_POLL_INTERVAL_SECONDS},
-            ${expiresAt})`.pipe(Effect.orDie);
+            now() + make_interval(secs => ${DEVICE_CODE_TTL_SECONDS}))`.pipe(
+          Effect.orDie
+        );
         const complete = new URL(input.verificationUri);
         complete.searchParams.set("user_code", userCode);
         if (input.workspaceHint) {
@@ -699,9 +712,10 @@ export class OAuthFlowService extends Context.Service<
           return yield* deviceError("expired_token", "Device code is unknown");
         }
         const device = maybeDevice.value as DeviceAuthorizationRow;
+        const serverNowMs = DateTime.toEpochMillis(device.serverNow);
         if (
           device.clientId !== input.clientId ||
-          DateTime.toEpochMillis(device.expiresAt) <= Date.now() ||
+          DateTime.toEpochMillis(device.expiresAt) <= serverNowMs ||
           device.status === "consumed"
         ) {
           return yield* deviceError(
@@ -716,10 +730,14 @@ export class OAuthFlowService extends Context.Service<
           );
         }
         if (device.status === "pending") {
+          const minIntervalMs = Math.max(
+            1000,
+            device.intervalSeconds * 1000 - DEVICE_POLL_JITTER_MS
+          );
           if (
             device.lastPolledAt &&
-            Date.now() - DateTime.toEpochMillis(device.lastPolledAt) <
-              device.intervalSeconds * 1000
+            serverNowMs - DateTime.toEpochMillis(device.lastPolledAt) <
+              minIntervalMs
           ) {
             yield* sql`UPDATE oauth_device_authorizations
               SET last_polled_at = now(), interval_seconds = interval_seconds + 5

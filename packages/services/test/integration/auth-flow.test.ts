@@ -401,4 +401,72 @@ describe("OAuth 2.1 authorization-code flow", () => {
     );
     expect(error.error).toBe("invalid_request");
   });
+
+  it("recognizes device approval immediately after pending polls and tolerates minor poll jitter", async () => {
+    const sub = `clerk_${crypto.randomUUID()}`;
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const identity = yield* IdentityService;
+        const flow = yield* OAuthFlowService;
+        const sql = yield* SqlClient.SqlClient;
+        const resolved = yield* identity.resolve({ sub });
+        const workspaceId = resolved.personalWorkspace!.id;
+
+        const started = yield* flow.startDeviceAuthorization({
+          clientId: "delulu-cli",
+          scopes: ["posts:read", "accounts:read"],
+          resource: RESOURCE,
+          verificationUri: "https://solulu.delulu.social/oauth/device",
+          workspaceHint: workspaceId,
+        });
+
+        const firstPoll = yield* flow
+          .exchangeDeviceCode({
+            deviceCode: started.device_code,
+            clientId: "delulu-cli",
+          })
+          .pipe(Effect.flip);
+
+        const tooFastPoll = yield* flow
+          .exchangeDeviceCode({
+            deviceCode: started.device_code,
+            clientId: "delulu-cli",
+          })
+          .pipe(Effect.flip);
+
+        // Simulate a compliant poll arriving 200ms early due to timer/RTT jitter
+        // against the incremented 10s interval (9.8s elapsed).
+        yield* sql`UPDATE oauth_device_authorizations
+          SET last_polled_at = now() - interval '9800 milliseconds'
+          WHERE client_id = 'delulu-cli' AND status = 'pending'`;
+        const jitterPoll = yield* flow
+          .exchangeDeviceCode({
+            deviceCode: started.device_code,
+            clientId: "delulu-cli",
+          })
+          .pipe(Effect.flip);
+
+        yield* flow.approveDeviceAuthorization({
+          userCode: started.user_code,
+          userId: resolved.user.id,
+          workspaceId,
+          scopes: ["posts:read"],
+        });
+
+        const tokens = yield* flow.exchangeDeviceCode({
+          deviceCode: started.device_code,
+          clientId: "delulu-cli",
+        });
+        const claims = yield* flow.verifyAccessToken(tokens.access_token);
+
+        return { firstPoll, tooFastPoll, jitterPoll, claims, workspaceId };
+      }).pipe(Effect.provide(AppLayer))
+    );
+
+    expect(result.firstPoll.error).toBe("authorization_pending");
+    expect(result.tooFastPoll.error).toBe("slow_down");
+    expect(result.jitterPoll.error).toBe("authorization_pending");
+    expect(result.claims.workspaceId).toBe(result.workspaceId);
+    expect(result.claims.scopes).toEqual(["posts:read"]);
+  });
 });

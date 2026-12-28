@@ -18,14 +18,11 @@ import {
   SCOPE_LABELS,
   type WorkspaceRole,
 } from "@/app/oauth/scope-labels";
+import { resolveAuthenticatedToken } from "@/shell/authenticated-token";
 import { AuthorizationShell } from "@/shell/navigation/authorization-shell";
+import { resolveApiBaseUrl } from "@/shell/public-api-client";
 
-// Same resolution the app-wide API client uses (see providers/api-client.tsx).
-const apiBaseUrl =
-  process.env.NEXT_PUBLIC_API_URL ??
-  (process.env.NODE_ENV === "development"
-    ? "http://localhost:8788"
-    : "https://api.delulu.social");
+const apiBaseUrl = resolveApiBaseUrl();
 
 const WHITESPACE = /\s+/;
 
@@ -54,7 +51,7 @@ export function ConsentClient({
   readonly request: ConsentRequest;
   readonly clientName: string;
 }) {
-  const { getToken } = useAuth();
+  const { getToken, isLoaded, isSignedIn } = useAuth();
   const { user } = useUser();
 
   const [workspaces, setWorkspaces] = useState<Membership[] | null>(null);
@@ -90,13 +87,18 @@ export function ConsentClient({
 
   // Load the user's workspaces once, default to the personal workspace.
   useEffect(() => {
+    if (!isLoaded) {
+      return;
+    }
+    if (!isSignedIn) {
+      setError("Your session has expired. Please sign in again.");
+      setWorkspaces([]);
+      return;
+    }
     let cancelled = false;
     (async () => {
       try {
-        const token = await getToken();
-        if (!token) {
-          throw new Error("Your session has expired. Please sign in again.");
-        }
+        const token = await resolveAuthenticatedToken(getToken);
         const response = await fetch(`${apiBaseUrl}/v1/me/workspaces`, {
           headers: { authorization: `Bearer ${token}` },
         });
@@ -107,6 +109,7 @@ export function ConsentClient({
         if (cancelled) {
           return;
         }
+        setError(null);
         const list = payload.data ?? [];
         setWorkspaces(list);
         const initial =
@@ -124,7 +127,7 @@ export function ConsentClient({
     return () => {
       cancelled = true;
     };
-  }, [getToken]);
+  }, [getToken, isLoaded, isSignedIn]);
 
   // Default every grantable scope to checked whenever the workspace changes.
   useEffect(() => {
@@ -162,10 +165,7 @@ export function ConsentClient({
     setStatus("approving");
     setError(null);
     try {
-      const token = await getToken();
-      if (!token) {
-        throw new Error("Your session has expired. Please sign in again.");
-      }
+      const token = await resolveAuthenticatedToken(getToken);
       const scope = grantableScopes.filter((s) => selected.has(s)).join(" ");
       const response = await fetch(`${apiBaseUrl}/oauth/authorize/finalize`, {
         method: "POST",
