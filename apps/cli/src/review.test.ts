@@ -158,45 +158,59 @@ it("previews only selected segments with the exact destination and settings", as
   });
 }, 15_000);
 
-it("refuses approval and rejection without a revision and rejects unsafe timing options before HTTP", async () => {
+// One CLI launch per case, so a slow runner cannot use up a shared time limit.
+it.each([
+  { name: "approval without a revision", args: ["--approve"] },
+  { name: "rejection without a revision", args: ["--reject", "change"] },
+  {
+    name: "submission with a revision",
+    args: ["--submit", "--revision", revisionId],
+  },
+  { name: "preview combined with approval", args: ["--preview", "--approve"] },
+  {
+    name: "rejection with a missed-time option",
+    args: ["--reject", "change", "--revision", revisionId, "--missed-now"],
+  },
+  {
+    name: "two missed-time options",
+    args: [
+      "--approve",
+      "--revision",
+      revisionId,
+      "--missed-now",
+      "--missed-at",
+      when,
+    ],
+  },
+  {
+    name: "a missed time in the past",
+    args: [
+      "--approve",
+      "--revision",
+      revisionId,
+      "--missed-at",
+      "2020-01-01T00:00:00Z",
+    ],
+  },
+  {
+    name: "a missed time without a time zone",
+    args: [
+      "--approve",
+      "--revision",
+      revisionId,
+      "--missed-at",
+      "2099-03-04T10:00",
+    ],
+  },
+])("refuses $name before HTTP", async ({ args }) => {
   await withReview(async (run, state) => {
-    for (const args of [
-      ["--approve"],
-      ["--reject", "change"],
-      ["--submit", "--revision", revisionId],
-      ["--preview", "--approve"],
-      ["--reject", "change", "--revision", revisionId, "--missed-now"],
-      [
-        "--approve",
-        "--revision",
-        revisionId,
-        "--missed-now",
-        "--missed-at",
-        when,
-      ],
-      [
-        "--approve",
-        "--revision",
-        revisionId,
-        "--missed-at",
-        "2020-01-01T00:00:00Z",
-      ],
-      [
-        "--approve",
-        "--revision",
-        revisionId,
-        "--missed-at",
-        "2099-03-04T10:00",
-      ],
-    ]) {
-      await expect(run("review", postId, ...args)).rejects.toMatchObject({
-        code: 2,
-      });
-    }
+    await expect(run("review", postId, ...args)).rejects.toMatchObject({
+      code: 2,
+    });
     expect(state.writes).toEqual([]);
     expect(state.reads).toEqual([]);
   });
-}, 20_000);
+}, 15_000);
 
 it("binds decisions to the inspected revision and never replays an approval for its replacement", async () => {
   await withReview(async (run, state) => {
