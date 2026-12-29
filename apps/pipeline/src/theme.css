@@ -146,17 +146,11 @@
   }
 }
 
-/* Guides. Whatever sits between them is enclosed on all four sides and never
-   touches them: there is always the same 1px gap. */
+/* Guides. Whatever sits between them is enclosed on all four sides, 1px away.
+   Browsers round the thickness of a line to whole device pixels, so lines are
+   always laid out beyond that 1px and never take part in it. */
 :root {
-  --guide: 1px;
-  --guide-inset: calc(-1px - var(--guide));
-}
-/* Browsers round 1.5px down on standard screens, which would widen the gap. */
-@media (min-resolution: 2dppx) {
-  :root {
-    --guide: 1.5px;
-  }
+  --guide: 1.5px;
 }
 /* A column draws a line down each side. Every frame in it has one above and one
    below that run across the page. */
@@ -168,19 +162,24 @@
 .rails .frame::before {
   position: absolute;
   z-index: -1;
+  box-sizing: content-box;
+  margin: auto;
   border: 0 dotted var(--dotted-line);
   content: "";
   pointer-events: none;
 }
+/* Centred, and 1px larger than what it encloses, with the lines outside that. */
 .rails::before {
-  inset: 0 var(--guide-inset);
+  inset: 0 -0.5rem;
+  width: calc(100% + 2px);
   border-inline-width: var(--guide);
 }
 .rails .frame {
   position: relative;
 }
 .rails .frame::before {
-  inset: var(--guide-inset) -100vw;
+  inset: -0.5rem -100vw;
+  height: calc(100% + 2px);
   border-block-width: var(--guide);
 }
 .guide-below {
@@ -193,19 +192,8 @@
 .guide-columns > :last-child {
   border-right: var(--guide) dotted var(--dotted-line);
 }
-/* A stack that fills a column. Each item has a line below it, which is also the
-   line above the next. */
-.guide-stack {
-  gap: calc(2px + var(--guide));
-  padding: 1px 1px 2rem;
-}
+/* Fills a column. The line below each item is also the one above the next. */
 .guide-stack > * {
-  position: relative;
-}
-.guide-stack > *::after {
-  position: absolute;
-  inset: auto -1px var(--guide-inset);
+  padding: 1px;
   border-bottom: var(--guide) dotted var(--dotted-line);
-  content: "";
-  pointer-events: none;
 }

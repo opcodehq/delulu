@@ -133,6 +133,12 @@ test("fits long workspace names on a phone when Pipeline is not open", async ({
       () => document.documentElement.scrollWidth <= window.innerWidth
     )
   ).toBe(true);
+  // The page scrolls inside main, so the document alone would not show it.
+  expect(
+    await page
+      .getByRole("main")
+      .evaluate((main) => main.scrollWidth <= main.clientWidth)
+  ).toBe(true);
   for (const button of await page.getByRole("button").all()) {
     expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(44);
   }

@@ -1,4 +1,5 @@
 import { Button } from "@delulu/design-system/components/ui/button";
+import { ScrollArea } from "@delulu/design-system/components/ui/scroll-area";
 import { Skeleton } from "@delulu/design-system/components/ui/skeleton";
 import { cn } from "@delulu/design-system/lib/utils";
 import { Icon } from "@delulu/design-system/providers/icon";
@@ -146,7 +147,7 @@ const Card = ({
       aria-roledescription="Movable card"
       className={cn(
         cardStyle,
-        "shrink-0 touch-manipulation ring-primary/35 ring-inset transition-[box-shadow] duration-100 hover:ring-2 focus-visible:ring-2 focus-visible:ring-ring",
+        "touch-manipulation ring-primary/35 ring-inset transition-[box-shadow] duration-100 hover:ring-2 focus-visible:ring-2 focus-visible:ring-ring",
         isOpen && "ring-2 ring-primary hover:ring-primary",
         isDragging && "opacity-35"
       )}
@@ -275,28 +276,43 @@ const Column = ({
           <Icon icon={Add01Icon} size={15} />
         </Button>
       </header>
-      <div className="guide-stack flex min-h-0 flex-1 flex-col overflow-y-auto">
-        {adding && (
-          <div className="shrink-0">
-            <QuickAdd onClose={() => setAdding(false)} stage={stage} />
-          </div>
-        )}
-        {cards.map((card) => (
-          <Card
-            card={card}
-            isOpen={card.id === openId}
-            key={card.id}
-            onOpen={() => onOpen(card.id)}
-          />
-        ))}
-        {total > cards.length && (
-          <Button asChild className="shrink-0" variant="ghost">
-            <Link href={`/content?${toQuery({ ...filters, stage })}`}>
-              See all {total}
-            </Link>
-          </Button>
-        )}
-      </div>
+      {/* Its scrollbar floats, so cards keep their place beside the guide. */}
+      <ScrollArea
+        className="min-h-0 flex-1"
+        maskHeight={0}
+        // The viewport's own wrapper is a table, which long words would widen.
+        viewportClassName="[&>div]:block!"
+      >
+        <div className="guide-stack pb-8">
+          {adding && (
+            <div>
+              <QuickAdd onClose={() => setAdding(false)} stage={stage} />
+            </div>
+          )}
+          {cards.map((card) => (
+            <div key={card.id}>
+              <Card
+                card={card}
+                isOpen={card.id === openId}
+                onOpen={() => onOpen(card.id)}
+              />
+            </div>
+          ))}
+          {total > cards.length && (
+            <div>
+              <Button
+                asChild
+                className="flex focus-visible:ring-inset"
+                variant="ghost"
+              >
+                <Link href={`/content?${toQuery({ ...filters, stage })}`}>
+                  See all {total}
+                </Link>
+              </Button>
+            </div>
+          )}
+        </div>
+      </ScrollArea>
     </section>
   );
 };
