@@ -98,3 +98,48 @@ for (const path of ["/", "/content", "/settings", "/content/:id"]) {
     expect(small).toEqual([]);
   });
 }
+
+test("fits long workspace names on a phone when Pipeline is not open", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("fixture:person", "noor")
+  );
+  await page.route("**/api/session", async (route) => {
+    const response = await route.fetch();
+    const session = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...session,
+        workspaces: Array.from({ length: 12 }, (_, index) => ({
+          ...session.workspaces[0],
+          id: `workspace_long${index}_${"0".repeat(40)}`,
+          name: `A workspace with a name much too long for a phone ${index}`,
+        })),
+      },
+    });
+  });
+  await page.goto("/");
+  // The first and last things on the page can both be reached.
+  await page.getByRole("button", { name: "Use another account" }).tap({
+    trial: true,
+  });
+  const heading = page.getByRole("heading", { level: 1 });
+  await heading.scrollIntoViewIfNeeded();
+  await expect(heading).toBeInViewport({ ratio: 1 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth
+    )
+  ).toBe(true);
+  // The page scrolls inside main, so the document alone would not show it.
+  expect(
+    await page
+      .getByRole("main")
+      .evaluate((main) => main.scrollWidth <= main.clientWidth)
+  ).toBe(true);
+  for (const button of await page.getByRole("button").all()) {
+    expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  }
+});

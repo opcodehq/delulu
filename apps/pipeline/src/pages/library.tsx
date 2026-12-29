@@ -157,6 +157,7 @@ export const LibraryPage = () => {
           ))}
           {query.hasNextPage && (
             <Button
+              className="mx-auto flex"
               disabled={query.isFetchingNextPage}
               onClick={() => query.fetchNextPage()}
               variant="outline"
