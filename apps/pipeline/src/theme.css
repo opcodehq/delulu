@@ -1,7 +1,7 @@
 /* Pipeline's look, as tokens over the shared components.
    Dense and sharp, with one bright indigo for actions and selection. Things
    sit in frames: a tinted tray, a raised panel, and details in the tray.
-   Dotted guides run through the page and the frames sit on top of them. */
+   Dotted guides run through the page and enclose each frame. */
 :root {
   --canvas: #fafafa;
   --tray: #f3f3f5;
@@ -146,14 +146,26 @@
   }
 }
 
-/* Guides. A column draws a line down each side, and one line runs across the
-   page in the gap between two frames. Neighbours always share a line. */
+/* Guides. Whatever sits between them is enclosed on all four sides and never
+   touches them: there is always the same 1px gap. */
+:root {
+  --guide: 1px;
+  --guide-inset: calc(-1px - var(--guide));
+}
+/* Browsers round 1.5px down on standard screens, which would widen the gap. */
+@media (min-resolution: 2dppx) {
+  :root {
+    --guide: 1.5px;
+  }
+}
+/* A column draws a line down each side. Every frame in it has one above and one
+   below that run across the page. */
 .rails {
   position: relative;
   isolation: isolate;
 }
 .rails::before,
-.rails .frame:not(:first-child)::before {
+.rails .frame::before {
   position: absolute;
   z-index: -1;
   border: 0 dotted var(--dotted-line);
@@ -161,20 +173,39 @@
   pointer-events: none;
 }
 .rails::before {
-  inset: 0;
-  border-inline-width: 1.5px;
+  inset: 0 var(--guide-inset);
+  border-inline-width: var(--guide);
 }
 .rails .frame {
   position: relative;
 }
-.rails .frame:not(:first-child)::before {
-  /* Half of the gap-4 between frames. */
-  inset: -0.5rem -100vw auto;
-  border-top-width: 1.5px;
+.rails .frame::before {
+  inset: var(--guide-inset) -100vw;
+  border-block-width: var(--guide);
 }
 .guide-below {
-  border-bottom: 1.5px dotted var(--dotted-line);
+  border-bottom: var(--guide) dotted var(--dotted-line);
 }
-.guide-between > * + * {
-  border-left: 1.5px dotted var(--dotted-line);
+/* Columns side by side. Neighbours share a line, and the outer two are closed. */
+.guide-columns > * {
+  border-left: var(--guide) dotted var(--dotted-line);
+}
+.guide-columns > :last-child {
+  border-right: var(--guide) dotted var(--dotted-line);
+}
+/* A stack that fills a column. Each item has a line below it, which is also the
+   line above the next. */
+.guide-stack {
+  gap: calc(2px + var(--guide));
+  padding: 1px 1px 2rem;
+}
+.guide-stack > * {
+  position: relative;
+}
+.guide-stack > *::after {
+  position: absolute;
+  inset: auto -1px var(--guide-inset);
+  border-bottom: var(--guide) dotted var(--dotted-line);
+  content: "";
+  pointer-events: none;
 }

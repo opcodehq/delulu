@@ -12,9 +12,12 @@ const MarkdownEditor = lazy(() => import("./markdown-editor.tsx"));
 export const CopyButton = ({
   text,
   label,
+  children,
 }: {
   text: string;
   label: string;
+  /** Words beside the icon, for places where it would not explain itself. */
+  children?: string;
 }) => {
   const [copied, setCopied] = useState(false);
   return (
@@ -30,11 +33,12 @@ export const CopyButton = ({
           toast.error("Your browser blocked copying");
         }
       }}
-      size="icon"
+      size={children ? "default" : "icon"}
       title={copied ? "Copied" : "Copy"}
       variant="ghost"
     >
       <Icon icon={copied ? Tick02Icon : Copy01Icon} size={16} />
+      {children}
     </Button>
   );
 };

@@ -57,10 +57,30 @@ test("says so when Pipeline is not open to someone", async ({ page }) => {
   await arriveAs(page, "noor");
   await page.goto("/");
   await expect(page.getByText("Pipeline is not open to you yet")).toBeVisible();
-  await page.getByRole("button", { name: "Copy workspace ID" }).click();
+  await expect(page.getByText("noor@delulu.test")).toBeVisible();
+  await expect(page.getByText(elsewhere)).toBeVisible();
+  await page.getByRole("button", { name: "Copy ID for Elsewhere" }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
     elsewhere
   );
+  await page.getByRole("button", { name: "Use another account" }).click();
+  await expect(
+    page.getByRole("button", { name: "Sign in as Maya" })
+  ).toBeVisible();
+});
+
+test("does not offer IDs to someone without a workspace", async ({ page }) => {
+  await arriveAs(page, "noor");
+  await page.route("**/api/session", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), workspaces: [] },
+    });
+  });
+  await page.goto("/");
+  await expect(page.getByText("not in a Delulu workspace")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Copy ID/ })).toHaveCount(0);
 });
 
 test("gives an agent its setup", async ({ page, owner }) => {

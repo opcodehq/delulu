@@ -146,7 +146,7 @@ const Card = ({
       aria-roledescription="Movable card"
       className={cn(
         cardStyle,
-        "shrink-0 touch-manipulation ring-primary/35 transition-[box-shadow] duration-100 hover:ring-2 focus-visible:ring-2 focus-visible:ring-ring",
+        "shrink-0 touch-manipulation ring-primary/35 ring-inset transition-[box-shadow] duration-100 hover:ring-2 focus-visible:ring-2 focus-visible:ring-ring",
         isOpen && "ring-2 ring-primary hover:ring-primary",
         isDragging && "opacity-35"
       )}
@@ -203,7 +203,7 @@ const QuickAdd = ({
       autoFocus
       className={cn(
         cardStyle,
-        "auto-grow shrink-0 bg-card px-3 py-2.5 font-medium text-[0.8125rem] leading-[1.45] ring-2 ring-primary max-md:text-base"
+        "auto-grow bg-card px-3 py-2.5 font-medium text-[0.8125rem] leading-[1.45] ring-2 ring-primary ring-inset max-md:text-base"
       )}
       maxLength={300}
       onBlur={() => {
@@ -275,8 +275,12 @@ const Column = ({
           <Icon icon={Add01Icon} size={15} />
         </Button>
       </header>
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pt-2 pb-8">
-        {adding && <QuickAdd onClose={() => setAdding(false)} stage={stage} />}
+      <div className="guide-stack flex min-h-0 flex-1 flex-col overflow-y-auto">
+        {adding && (
+          <div className="shrink-0">
+            <QuickAdd onClose={() => setAdding(false)} stage={stage} />
+          </div>
+        )}
         {cards.map((card) => (
           <Card
             card={card}
@@ -380,7 +384,7 @@ export const BoardPage = () => {
         onDragStart={(event) => setDragged(cardOf(event))}
         sensors={sensors}
       >
-        <div className="guide-between flex min-h-0 flex-1 overflow-x-auto max-md:snap-x max-md:snap-mandatory">
+        <div className="guide-columns flex min-h-0 flex-1 overflow-x-auto px-3 max-md:snap-x max-md:snap-mandatory max-md:scroll-px-3">
           {stages.map((stage) => (
             <Column
               cards={data.columns[stage].items}

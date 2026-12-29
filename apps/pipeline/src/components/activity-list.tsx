@@ -102,7 +102,7 @@ export const ActivityList = ({ subjectId }: { subjectId?: string }) => {
       ))}
       {query.hasNextPage && (
         <Button
-          className={subjectId && "m-3"}
+          className={subjectId ? "m-3" : "mx-auto flex"}
           disabled={query.isFetchingNextPage}
           onClick={() => query.fetchNextPage()}
           variant="outline"

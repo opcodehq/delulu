@@ -41,7 +41,7 @@ export const Frame = ({
   </section>
 );
 
-/** The column that carries the guides. Frames inside it sit on the lines. */
+/** The column that carries the guides. They enclose the frames inside it. */
 export const Rails = ({
   children,
   className,

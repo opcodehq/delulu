@@ -28,6 +28,6 @@
     "CLERK_ISSUER": "https://clerk.delulu.social",
     // Workspace IDs that may use Pipeline, separated by commas. Empty keeps it
     // closed. "*" opens it to every Delulu workspace.
-    "PIPELINE_WORKSPACES": ""
+    "PIPELINE_WORKSPACES": "workspace_8Fd8TQhSopW0,workspace_08b8zuhM0LNj"
   }
 }
