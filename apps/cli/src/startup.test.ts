@@ -12,7 +12,7 @@ describe("CLI command registration", () => {
   it("declares the repository used by trusted publishing", () => {
     expect(packageMetadata.repository).toEqual({
       type: "git",
-      url: "https://github.com/thegesturs/delulu",
+      url: "https://github.com/opcodehq/delulu",
       directory: "apps/cli",
     });
   });

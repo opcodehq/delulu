@@ -6,7 +6,7 @@ name: Publish CLI
 #
 # Auth is npm Trusted Publishing (OIDC) — NO token/secret is stored or rotated.
 # One-time setup on npmjs.com: package delulu-cli -> Settings -> Trusted
-# Publisher -> GitHub Actions, repo `thegesturs/delulu`, workflow
+# Publisher -> GitHub Actions, repo `opcodehq/delulu`, workflow
 # `publish-cli.yml`, environment `production`. (The package must exist first;
 # do the initial `npm publish` once locally, then OIDC handles every release.)
 

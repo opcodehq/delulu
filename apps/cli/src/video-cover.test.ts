@@ -297,7 +297,11 @@ it("retries a lost post acknowledgment without reuploading the video or its cove
     if (!address || typeof address === "string") {
       throw new Error("Missing upload listener");
     }
-    const uploads: string[] = [];
+    const uploads: {
+      filename: string;
+      contentType: string;
+      sizeBytes: number;
+    }[] = [];
     const completions: string[] = [];
     const writes: unknown[] = [];
     await withCliApi(
@@ -318,8 +322,14 @@ it("retries a lost post acknowledgment without reuploading the video or its cove
             })
           );
         } else if (path === root + "media/uploads") {
-          const [{ filename }] = JSON.parse(body);
-          uploads.push(filename);
+          const [{ filename, contentType, sizeBytes }] = JSON.parse(body);
+          if (typeof sizeBytes !== "number" || sizeBytes < 0) {
+            response
+              .writeHead(400)
+              .end(JSON.stringify({ error: "sizeBytes is required" }));
+            return;
+          }
+          uploads.push({ filename, contentType, sizeBytes });
           const mediaId = filename === "film.mp4" ? video : image;
           response.end(
             JSON.stringify([
@@ -370,18 +380,28 @@ it("retries a lost post acknowledgment without reuploading the video or its cove
         expect(completions).toEqual([video]);
         await expect(run(...args)).rejects.toThrow();
         expect(completions).toEqual([video, video, image]);
-        expect(uploads).toEqual(["film.mp4", "cover.jpg"]);
+        const filmUpload = {
+          filename: "film.mp4",
+          contentType: "video/mp4",
+          sizeBytes: 5,
+        };
+        const coverUpload = {
+          filename: "cover.jpg",
+          contentType: "image/jpeg",
+          sizeBytes: 5,
+        };
+        expect(uploads).toEqual([filmUpload, coverUpload]);
         expect(writes).toHaveLength(1);
         await run(...args);
         expect(writes).toEqual([writes[0], writes[0]]);
-        expect(uploads).toEqual(["film.mp4", "cover.jpg"]);
+        expect(uploads).toEqual([filmUpload, coverUpload]);
         expect(received).toEqual(["video", "cover"]);
         await run(...args, "--new");
         expect(uploads).toEqual([
-          "film.mp4",
-          "cover.jpg",
-          "film.mp4",
-          "cover.jpg",
+          filmUpload,
+          coverUpload,
+          filmUpload,
+          coverUpload,
         ]);
       },
       () => "Film"
